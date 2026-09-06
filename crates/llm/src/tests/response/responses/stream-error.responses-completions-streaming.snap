@@ -1,0 +1,15 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/responses/stream-error.json
+---
+data: {"error":{"param":null,"message":"provider failed","code":"rate_limit_exceeded","type":"server_error"}}
+
+
+
+{
+  "provider_model": "gpt-5.6-luna",
+  "response_id": "resp_terminal",
+  "completion": [
+    ""
+  ]
+}

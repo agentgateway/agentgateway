@@ -376,6 +376,7 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		// Completions
 		chat(InputFormat::Completions, ChatFormat::AnthropicMessages),
 		chat(InputFormat::Completions, ChatFormat::BedrockConverse),
+		chat(InputFormat::Completions, ChatFormat::OpenAIResponses),
 		// Messages
 		chat(InputFormat::Messages, ChatFormat::OpenAIResponses),
 		chat(InputFormat::Messages, ChatFormat::OpenAICompletions),
@@ -469,6 +470,11 @@ fn render_openai_responses(
 		},
 		types::ChatRequest::Messages(req) => {
 			let mut translated = conversion::responses::from_messages::translate_request(&req)?;
+			apply_openai_moderation(&mut translated.moderation, ctx)?;
+			serde_json::to_vec(&translated).map_err(AIError::RequestMarshal)
+		},
+		types::ChatRequest::Completions(req) => {
+			let mut translated = conversion::responses::from_completions::translate_request(&req)?;
 			apply_openai_moderation(&mut translated.moderation, ctx)?;
 			serde_json::to_vec(&translated).map_err(AIError::RequestMarshal)
 		},
@@ -654,6 +660,9 @@ impl ChatTranslation {
 			ChatFormat::OpenAIResponses => match self.input {
 				InputFormat::Responses => AIProvider::parse_response::<types::responses::Response>(bytes),
 				InputFormat::Messages => conversion::responses::from_messages::translate_response(bytes),
+				InputFormat::Completions => {
+					conversion::responses::from_completions::translate_response(bytes)
+				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
 					self.output,
@@ -745,6 +754,14 @@ impl ChatTranslation {
 				}),
 				InputFormat::Messages => resp.map(|b| {
 					conversion::responses::from_messages::translate_stream(
+						b,
+						ctx.buffer_limit,
+						ctx.logger,
+						ctx.log_content,
+					)
+				}),
+				InputFormat::Completions => resp.map(|b| {
+					conversion::responses::from_completions::translate_stream(
 						b,
 						ctx.buffer_limit,
 						ctx.logger,
@@ -881,7 +898,7 @@ impl ChatTranslation {
 
 			ChatFormat::OpenAIResponses => match format {
 				ChatErrorFormat::OpenAI => match self.input {
-					InputFormat::Responses => Ok(bytes.clone()),
+					InputFormat::Responses | InputFormat::Completions => Ok(bytes.clone()),
 					InputFormat::Messages => {
 						conversion::responses::from_messages::translate_error(bytes, status)
 					},
@@ -1836,7 +1853,14 @@ impl AIProvider {
 				| AIProvider::Copilot(_)
 				| AIProvider::Azure(_)
 				| AIProvider::Bedrock(_)
-		) {
+		) && self
+			.chat_translation(
+				InputFormat::Completions,
+				req.model.as_deref().unwrap_or_default(),
+				catalog,
+			)
+			.is_ok_and(|t| t.output != ChatFormat::OpenAIResponses)
+		{
 			req.normalize_openai_token_limit();
 		}
 		self
