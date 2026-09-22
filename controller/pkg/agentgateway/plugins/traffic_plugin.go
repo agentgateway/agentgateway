@@ -868,34 +868,44 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 			Audiences:            pp.Audiences,
 			JwtValidationOptions: translateJWTValidationOptions(pp.Validation),
 		}
-		if i := pp.JWKS.Inline; i != nil {
-			if ks, err := jwks.ParseKeySet([]byte(*i)); err != nil {
-				errs = append(errs, fmt.Errorf("provider %d (issuer %q): invalid inline JWKS", idx, pp.Issuer))
-			} else {
-				// The data plane rejects the whole provider for any of these, so surface them here.
-				for _, k := range ks.Keys {
-					if k.KeyID == "" {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key is missing `kid`", idx, pp.Issuer))
-					} else if _, symmetric := k.Key.([]byte); symmetric {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", idx, pp.Issuer, k.KeyID))
+		if pp.JWKS != nil {
+			if i := pp.JWKS.Inline; i != nil {
+				if ks, err := jwks.ParseKeySet([]byte(*i)); err != nil {
+					errs = append(errs, fmt.Errorf("provider %d (issuer %q): invalid inline JWKS", idx, pp.Issuer))
+				} else {
+					// The data plane rejects the whole provider for any of these, so surface them here.
+					for _, k := range ks.Keys {
+						if k.KeyID == "" {
+							errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key is missing `kid`", idx, pp.Issuer))
+						} else if _, symmetric := k.Key.([]byte); symmetric {
+							errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", idx, pp.Issuer, k.KeyID))
+						}
 					}
 				}
-			}
-			jp.JwksSource = &api.TrafficPolicySpec_JWTProvider_Inline{Inline: *i}
-			p.Providers = append(p.Providers, jp)
-			continue
-		}
-		if r := pp.JWKS.Remote; r != nil {
-			owner, ok := jwks.PolicyJWTProviderLookupOwner(policy.Namespace, policy.Name, idx, pp)
-			if !ok {
+				jp.JwksSource = &api.TrafficPolicySpec_JWTProvider_Inline{Inline: *i}
+				p.Providers = append(p.Providers, jp)
 				continue
 			}
-			inline, err := resolveJWKSInlineForOwner(ctx, owner)
+			if r := pp.JWKS.Remote; r != nil {
+				owner, ok := jwks.PolicyJWTProviderLookupOwner(policy.Namespace, policy.Name, idx, pp)
+				if !ok {
+					continue
+				}
+				inline, err := resolveJWKSInlineForOwner(ctx, owner)
+				if err != nil {
+					errs = append(errs, err)
+				}
+				jp.JwksSource = &api.TrafficPolicySpec_JWTProvider_Inline{Inline: inline}
+				p.Providers = append(p.Providers, jp)
+			}
+		} else if pp.Introspection != nil {
+			intro, err := translateTokenIntrospection(ctx, pp.Introspection, policy)
 			if err != nil {
 				errs = append(errs, err)
+			} else {
+				jp.Introspection = intro
+				p.Providers = append(p.Providers, jp)
 			}
-			jp.JwksSource = &api.TrafficPolicySpec_JWTProvider_Inline{Inline: inline}
-			p.Providers = append(p.Providers, jp)
 		}
 	}
 
