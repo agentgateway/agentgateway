@@ -348,6 +348,10 @@ impl H2Pool {
 				debug!("removing past-deadline http2 connection");
 				continue;
 			}
+			if h.load.is_retired() {
+				debug!("removing retired http2 connection");
+				continue;
+			}
 			match h.load.try_reserve_stream_slot() {
 				CapacityReservationResult::NoCapacity => {
 					self.0.push_back(h);
@@ -437,6 +441,13 @@ impl HttpConnection {
 	pub fn past_deadline(&self, now: Instant) -> bool {
 		self.conn_info().past_deadline(now)
 	}
+	/// Returns whether an HTTP/2 connection was retired after the peer refused a stream on it.
+	pub fn is_retired(&self) -> bool {
+		match self {
+			HttpConnection::Http1(_) => false,
+			HttpConnection::Http2(h2) => h2.load.is_retired(),
+		}
+	}
 }
 
 #[derive(Debug)]
@@ -468,6 +479,8 @@ pub(crate) struct H2Load {
 	max_streams: AtomicUsize,
 	// Reads the current max streams from the connection, if available.
 	peer_max_streams: Box<dyn Fn() -> Option<usize> + Send + Sync>,
+	// Set once the peer refused a stream: the connection takes no new streams.
+	retired: AtomicBool,
 }
 
 impl Debug for H2Load {
@@ -475,6 +488,7 @@ impl Debug for H2Load {
 		f.debug_struct("H2Load")
 			.field("active_streams", &self.active_streams)
 			.field("max_streams", &self.max_streams)
+			.field("retired", &self.retired)
 			.finish_non_exhaustive()
 	}
 }
@@ -495,6 +509,7 @@ impl H2Load {
 			active_streams: AtomicUsize::new(0),
 			max_streams: AtomicUsize::new(max_streams.max(1)),
 			peer_max_streams: Box::new(peer_max_streams),
+			retired: AtomicBool::new(false),
 		}
 	}
 
@@ -507,6 +522,10 @@ impl H2Load {
 			},
 			None => self.max_streams.load(Ordering::Acquire),
 		}
+	}
+
+	fn is_retired(&self) -> bool {
+		self.retired.load(Ordering::Acquire)
 	}
 
 	fn remaining_capacity(&self) -> usize {
@@ -706,6 +725,10 @@ impl<K: Key> HostPool<K> {
 		// to a request waiting for a connection
 		if conn.past_deadline(settings.timer.now()) {
 			debug!("dropping past-deadline connection for {:?}", key);
+			return Deliveries::none();
+		}
+		if conn.is_retired() {
+			debug!("dropping retired connection for {:?}", key);
 			return Deliveries::none();
 		}
 		trace!(waiters=%self.waiters.len(), "return idle");
@@ -1205,6 +1228,23 @@ impl<K: Key> Drop for Pooled<K> {
 			}
 		};
 		deliveries.deliver();
+	}
+}
+
+impl<K: Key> H2CapacityGuard<K> {
+	/// Retires the connection: it takes no new streams and is dropped instead of parked idle once
+	/// its streams finish. Streams already on it run to completion.
+	pub(crate) fn retire(&self) {
+		let Some((k, load)) = self.value.as_ref() else {
+			return;
+		};
+		load.retired.store(true, Ordering::Release);
+		let Some(pool) = self.pool.upgrade() else {
+			return;
+		};
+		Pool::lock_hosts(pool.as_ref(), k)
+			.active_h2
+			.remove_by_load(load);
 	}
 }
 
