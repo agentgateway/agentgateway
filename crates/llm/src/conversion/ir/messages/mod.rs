@@ -31,6 +31,7 @@ pub mod request {
 			thinking,
 			output_config,
 			cache_control,
+			speed,
 		} = typed;
 		let wire::OutputConfig { effort, format } = output_config.unwrap_or_default();
 
@@ -59,6 +60,8 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls: parallel_tool_calls.flatten(),
 			cache: cache_control.map(CacheMark::from),
+			// Anthropic fast mode is the OpenAI priority tier.
+			service_tier: (speed.as_deref() == Some("fast")).then(|| "priority".to_string()),
 		})
 	}
 

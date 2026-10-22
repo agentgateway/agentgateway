@@ -37,6 +37,7 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls,
 			cache,
+			service_tier,
 		} = req;
 		let mut writer = RequestWriter {
 			supports_cache: conversion::supports_prompt_cache_breakpoint(&model),
@@ -87,6 +88,9 @@ pub mod request {
 				"parallel_tool_calls".to_string(),
 				Value::Bool(parallel_tool_calls),
 			);
+		}
+		if let Some(service_tier) = service_tier {
+			rest.insert("service_tier".to_string(), Value::String(service_tier));
 		}
 
 		for (index, message) in messages.into_iter().enumerate() {

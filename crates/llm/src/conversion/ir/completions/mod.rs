@@ -54,6 +54,7 @@ pub mod request {
 				parallel_tool_calls,
 				top_k,
 				cache,
+				service_tier,
 			} = req;
 
 			let request_messages = self.messages(instructions, messages)?;
@@ -119,6 +120,7 @@ pub mod request {
 				tools: (!tools.is_empty()).then_some(tools),
 				tool_choice: tool_choice.map(Into::into),
 				parallel_tool_calls,
+				service_tier,
 				..Default::default()
 			})
 		}
