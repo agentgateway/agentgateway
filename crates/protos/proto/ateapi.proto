@@ -9,6 +9,8 @@ service Control {
   rpc ResumeActor(ResumeActorRequest) returns (ResumeActorResponse) {}
   rpc GetActorEgressPolicy(GetActorEgressPolicyRequest) returns (EgressPolicy) {}
   rpc MintActorJwt(MintActorJwtRequest) returns (MintActorJwtResponse) {}
+  // Signs a gateway-generated CSR for an actor client certificate.
+  rpc MintActorCertificate(MintActorCertificateRequest) returns (MintActorCertificateResponse) {}
 }
 
 message Actor {
@@ -88,7 +90,40 @@ message HTTPSRule {
   // Defaults to port 443 when absent.
   Ports ports = 2;
   HttpRuleEffects effects = 3;
+  HttpsUpstreamTlsEffects tls_effects = 4;
 }
+
+message HttpsUpstreamTlsEffects {
+  // Required by Substrate when tls_effects is set.
+  ClientCertificateSource client_certificate = 1;
+}
+
+message ClientCertificateSource {
+  oneof source {
+    ActorClientCertificateSource actor_certificate = 1;
+    ClientCertificateProviderBundle credential_provider_bundle = 2;
+  }
+}
+
+message ClientCertificateProviderBundle {
+  // Resolves a PEM bundle from a credential provider using
+  // `ate-secret://<provider-class>/<provider-name>/<provider-specific-tail>`.
+  // The bundle contains a private key and a certificate chain with the leaf
+  // before any intermediates. For example:
+  //
+  // ```text
+  // -----BEGIN PRIVATE KEY-----
+  // xxx
+  // -----END PRIVATE KEY-----
+  // -----BEGIN CERTIFICATE-----
+  // xxx
+  // -----END CERTIFICATE-----
+  // ```
+  string credential_uri = 1;
+}
+
+// Reserved for the Substrate egress gateway's actor certificate issuer.
+message ActorClientCertificateSource {}
 
 message TLSPassthroughRule {
   repeated string hostnames = 1;
@@ -128,8 +163,25 @@ message MintActorJwtRequest {
   ObjectRef actor = 1;
   repeated string audiences = 2;
   int64 expiration_seconds = 3;
+  // Raw SHA-256 digest of the DER leaf client certificate. When present it
+  // must be exactly 32 bytes and binds the JWT through `cnf.x5t#S256`.
+  bytes client_certificate_sha256 = 4;
 }
 
 message MintActorJwtResponse {
   string actor_jwt = 1;
+}
+
+message MintActorCertificateRequest {
+  // The actor's atespace and name are required.
+  ObjectRef actor = 1;
+  string actor_uid = 2;
+  bytes certificate_signing_request = 3;
+}
+
+message MintActorCertificateResponse {
+  // DER certificates in leaf-to-root order, starting with the leaf.
+  // The leaf expires one hour after issuance and allows only client authentication.
+  // It carries `spiffe://<trust-domain>/actor/<atespace>/<name>` as its URI SAN.
+  repeated bytes actor_certificates = 1;
 }
