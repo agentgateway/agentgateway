@@ -1381,6 +1381,7 @@ pub mod typed {
 			#[serde(default, skip_serializing_if = "Option::is_none")]
 			display: Option<String>,
 		},
+		BetweenTools {},
 	}
 
 	#[derive(Clone, Copy, Serialize, Deserialize, Debug, Eq, PartialEq)]

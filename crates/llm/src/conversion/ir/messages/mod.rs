@@ -68,7 +68,9 @@ pub mod request {
 	) -> Reasoning {
 		let (mode, display) = match thinking {
 			None => (None, None),
-			Some(wire::ThinkingInput::Disabled {}) => (Some(ReasoningMode::Off), None),
+			Some(wire::ThinkingInput::Disabled {} | wire::ThinkingInput::BetweenTools {}) => {
+				(Some(ReasoningMode::Off), None)
+			},
 			Some(wire::ThinkingInput::Adaptive { display }) => (Some(ReasoningMode::Adaptive), display),
 			Some(wire::ThinkingInput::Enabled {
 				budget_tokens,
