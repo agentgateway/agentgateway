@@ -280,7 +280,7 @@ pub fn string<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 		Value::UInt(v) => Value::String(v.to_string().into()),
 		Value::Float(v) => Value::String(v.to_string().into()),
 		Value::Bytes(v) => Value::String(StringValue::Owned(Arc::from(
-			String::from_utf8_lossy(v.as_ref()).as_ref(),
+			std::str::from_utf8(v.as_ref()).map_err(|e| ftx.error(format!("invalid UTF-8: {e}")))?,
 		))),
 		v => return Err(ftx.error(format!("cannot convert {v:?} to string"))),
 	})
@@ -1283,6 +1283,11 @@ mod tests {
 		]
 		.iter()
 		.for_each(assert_script);
+		assert_error(&(
+			"invalid UTF-8",
+			"string(b'\\xff')",
+			"Error executing function 'string': invalid UTF-8: invalid utf-8 sequence of 1 bytes from index 0",
+		));
 	}
 
 	#[test]
