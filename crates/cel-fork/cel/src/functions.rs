@@ -343,6 +343,21 @@ pub fn uint<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 }
 
 // Performs a type conversion on the target.
+pub fn bool<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
+	let this = ftx.this_or_arg_value()?;
+	Ok(match this {
+		Value::Bool(v) => Value::Bool(v),
+		// The same strings cel-cpp and cel-java accept.
+		Value::String(v) => match v.as_ref() {
+			"1" | "t" | "true" | "TRUE" | "True" => Value::Bool(true),
+			"0" | "f" | "false" | "FALSE" | "False" => Value::Bool(false),
+			s => return Err(ftx.error(format!("cannot convert {s:?} to bool"))),
+		},
+		v => return Err(ftx.error(format!("cannot convert {v:?} to bool"))),
+	})
+}
+
+// Performs a type conversion on the target.
 pub fn int<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 	let this = ftx.this_or_arg_value()?;
 	Ok(match this {
@@ -1357,6 +1372,25 @@ mod tests {
 		]
 		.iter()
 		.for_each(assert_error);
+	}
+
+	#[test]
+	fn test_bool() {
+		[
+			("bool", "bool(true)"),
+			(
+				"string",
+				"bool('true') && bool('True') && bool('t') && bool('1')",
+			),
+			("string false", "!bool('FALSE') && !bool('f') && !bool('0')"),
+		]
+		.iter()
+		.for_each(assert_script);
+		assert_error(&(
+			"invalid string",
+			"bool('yes')",
+			"Error executing function 'bool': cannot convert \"yes\" to bool",
+		));
 	}
 
 	#[test]
