@@ -960,13 +960,19 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 	}
 
 	fn visit_Int(&mut self, ctx: &IntContext<'_>) -> Self::Return {
-		let string = ctx.get_text();
 		if let Some(token) = ctx.tok.as_ref() {
-			let val = match if let Some(string) = string.strip_prefix("0x") {
-				i64::from_str_radix(string, 16)
+			// The sign is a separate token; strip `0x` from the digits before re-attaching it.
+			let raw = token.get_text();
+			let (radix, digits) = match raw.strip_prefix("0x") {
+				Some(rest) => (16, rest),
+				None => (10, raw),
+			};
+			let signed = if ctx.sign.is_some() {
+				format!("-{digits}")
 			} else {
-				string.parse::<i64>()
-			} {
+				digits.to_string()
+			};
+			let val = match i64::from_str_radix(&signed, radix) {
 				Ok(v) => v,
 				Err(e) => return self.report_error(token, Some(e), "invalid int literal"),
 			};
@@ -1393,6 +1399,12 @@ mod tests {
             TestInfo {
                 i: "-1",
                 p: "-1^#1:*expr.Constant_Int64Value#",
+                e: "",
+                ..Default::default()
+            },
+            TestInfo {
+                i: "-0x10",
+                p: "-16^#1:*expr.Constant_Int64Value#",
                 e: "",
                 ..Default::default()
             },
