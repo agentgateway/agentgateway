@@ -276,7 +276,7 @@ impl Parser {
 					continue;
 				},
 				Some(ident) => {
-					let field_name = ident.get_text().to_string();
+					let field_name = unescape_ident(ident.get_text());
 					let value = self.visit(ctx.values[i].as_ref());
 					let is_optional = match (&field.opt, self.enable_optional_syntax) {
 						(Some(opt), false) => {
@@ -788,7 +788,7 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 	fn visit_Select(&mut self, ctx: &SelectContext<'_>) -> Self::Return {
 		if let (Some(member), Some(id), Some(op)) = (&ctx.member(), &ctx.id, &ctx.op) {
 			let operand = self.visit(member.as_ref());
-			let field = id.get_text();
+			let field = unescape_ident(id.get_text());
 			if let Some(_opt) = &ctx.opt {
 				return if self.enable_optional_syntax {
 					let field_literal = self
@@ -1177,6 +1177,14 @@ impl LogicManager {
 	}
 }
 
+/// Strips the backticks from an escaped identifier (`` `x-foo` ``); simple identifiers are returned as is.
+fn unescape_ident(ident: String) -> String {
+	match ident.strip_prefix('`').and_then(|i| i.strip_suffix('`')) {
+		Some(inner) => inner.to_string(),
+		None => ident,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::iter;
@@ -1455,6 +1463,12 @@ mod tests {
             TestInfo {
                 i: "--a",
                 p: "a^#1:*expr.Expr_IdentExpr#",
+                e: "",
+                ..Default::default()
+            },
+            TestInfo {
+                i: "a.`b-c`",
+                p: "a^#1:*expr.Expr_IdentExpr#.b-c^#2:*expr.Expr_SelectExpr#",
                 e: "",
                 ..Default::default()
             },
