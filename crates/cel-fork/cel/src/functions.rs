@@ -548,12 +548,12 @@ pub mod time {
 	}
 	//
 	pub fn timestamp_year<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
 		Ok(Value::Int(this.year() as i64))
 	}
 
 	pub fn timestamp_month<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
 		Ok(Value::Int(this.month0() as i64))
 	}
 
@@ -561,7 +561,7 @@ pub mod time {
 		ftx: &mut FunctionContext<'a, '_>,
 		this: This,
 	) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
 		Ok(Value::Int(this.ordinal0() as i64))
 	}
 
@@ -569,24 +569,24 @@ pub mod time {
 		ftx: &mut FunctionContext<'a, '_>,
 		this: This,
 	) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
 		Ok(Value::Int(this.day0() as i64))
 	}
 
 	pub fn timestamp_date<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
 		Ok(Value::Int(this.day() as i64))
 	}
 
 	pub fn timestamp_weekday<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
 		Ok(Value::Int(this.weekday().num_days_from_sunday() as i64))
 	}
 
 	pub fn get_hours<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
-			Value::Timestamp(ts) => (ts.hour() as i32).into(),
+			Value::Timestamp(ts) => (ts.naive_utc().hour() as i32).into(),
 			Value::Duration(d) => (d.num_hours() as i32).into(),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
@@ -595,7 +595,7 @@ pub mod time {
 	pub fn get_minutes<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
-			Value::Timestamp(ts) => (ts.minute() as i32).into(),
+			Value::Timestamp(ts) => (ts.naive_utc().minute() as i32).into(),
 			Value::Duration(d) => (d.num_minutes() as i32).into(),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
@@ -604,7 +604,7 @@ pub mod time {
 	pub fn get_seconds<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
-			Value::Timestamp(ts) => (ts.second() as i32).into(),
+			Value::Timestamp(ts) => (ts.naive_utc().second() as i32).into(),
 			Value::Duration(d) => (d.num_seconds() as i32).into(),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
@@ -971,6 +971,10 @@ mod tests {
 			(
 				"timestamp getDayOfWeek",
 				"timestamp('2023-05-28T00:00:00Z').getDayOfWeek() == 0",
+			),
+			(
+				"timestamp getters use UTC",
+				"timestamp('2023-05-28T02:00:00+05:00').getHours() == 21 && timestamp('2023-05-28T02:00:00+05:00').getDate() == 27",
 			),
 			(
 				"timestamp getHours",
