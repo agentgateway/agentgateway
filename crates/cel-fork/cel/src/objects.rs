@@ -911,7 +911,14 @@ impl<'a> Value<'a> {
 				},
 				operators::NEGATE => {
 					return match resolve_materialized(&call.args[0])? {
-						Value::Int(i) => Ok(Value::Int(-i)),
+						Value::Int(i) => i
+							.checked_neg()
+							.map(Value::Int)
+							.ok_or(ExecutionError::Overflow(
+								"negate",
+								Value::Int(i),
+								Value::Null,
+							)),
 						Value::Float(f) => Ok(Value::Float(-f)),
 						value => Err(ExecutionError::UnsupportedUnaryOperator(
 							"minus",
@@ -1636,6 +1643,10 @@ mod tests {
 			(
 				&format!("{} % -1", i64::MIN),
 				Overflow("rem", i64::MIN.into(), (-1).into()),
+			),
+			(
+				&format!("-({})", i64::MIN),
+				Overflow("negate", i64::MIN.into(), Value::Null),
 			),
 		];
 
