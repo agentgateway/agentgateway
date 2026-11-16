@@ -13,6 +13,8 @@ pub fn insert_all(ctx: &mut Context) {
 	ctx.add_function_direct("cidr", wrapnew(Cidr::parse));
 	ctx.add_function_direct("ip", wrapnew(IP::parse));
 	ctx.add_function("isIP", is_ip);
+	ctx.add_function("isCIDR", is_cidr);
+	ctx.add_qualified_function("ip", "isCanonical", is_canonical);
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize)]
@@ -93,11 +95,22 @@ fn is_ip<'a>(ftx: &mut FunctionContext<'a, '_>, s: Argument) -> FVResult<'a> {
 	Ok(IpAddr::from_str(&s).is_ok().into())
 }
 
+fn is_cidr<'a>(ftx: &mut FunctionContext<'a, '_>, s: Argument) -> FVResult<'a> {
+	let s: StringValue = s.load_value(ftx)?;
+	Ok(ipnet::IpNet::from_str(&s).is_ok().into())
+}
+
+/// Whether the IP string is in canonical form, e.g. `2001:db8::68` rather than `2001:DB8::68`.
+fn is_canonical<'a>(ftx: &mut FunctionContext<'a, '_>, s: Argument) -> FVResult<'a> {
+	let s: StringValue = s.load_value(ftx)?;
+	let ip = IP::parse(ftx, &s)?;
+	Ok((ip.0.to_string() == s.as_ref()).into())
+}
+
 impl IP {
 	crate::impl_functions! {
 		{
 			family => "family",
-			// is_canonical =>  "isCanonical",
 			is_unspecified => "isUnspecified",
 			is_loopback => "isLoopback",
 			is_link_local_multicast => "isLinkLocalMulticast",

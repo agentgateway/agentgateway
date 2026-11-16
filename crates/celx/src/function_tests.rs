@@ -695,11 +695,11 @@ fn ip() {
 	let expr = r#"isIP('192.168.0.1.0')"#;
 	assert(json!(false), expr);
 
-	// let expr = r#"ip.isCanonical("127.0.0.1")"#;
-	// assert(json!(true), expr);
-	//
-	// let expr = r#"ip.isCanonical("127.0.0.1.0")"#;
-	// assert_fails(expr);
+	let expr = r#"ip.isCanonical("127.0.0.1")"#;
+	assert(json!(true), expr);
+
+	let expr = r#"ip.isCanonical("127.0.0.1.0")"#;
+	assert_fails(expr);
 
 	let expr = r#"ip("192.168.0.1").family()"#;
 	assert(json!(4), expr);
@@ -744,14 +744,14 @@ fn ip() {
 	let expr = r#"isIP("2001:db8:::68")"#;
 	assert(json!(false), expr);
 
-	// let expr = r#"ip.isCanonical("2001:db8::68")"#;
-	// assert(json!(true), expr);
-	//
-	// let expr = r#"ip.isCanonical("2001:DB8::68")"#;
-	// assert(json!(false), expr);
-	//
-	// let expr = r#"ip.isCanonical("2001:db8:::68")"#;
-	// assert_fails(expr);
+	let expr = r#"ip.isCanonical("2001:db8::68")"#;
+	assert(json!(true), expr);
+
+	let expr = r#"ip.isCanonical("2001:DB8::68")"#;
+	assert(json!(false), expr);
+
+	let expr = r#"ip.isCanonical("2001:db8:::68")"#;
+	assert_fails(expr);
 
 	let expr = r#"ip("2001:db8::68").family()"#;
 	assert(json!(6), expr);
@@ -801,6 +801,11 @@ fn ip() {
 fn cidr() {
 	let expr = r#"cidr('127.0.0.1/8')"#;
 	assert(json!("127.0.0.1/8"), expr);
+
+	let expr = r#"isCIDR('127.0.0.1/8')"#;
+	assert(json!(true), expr);
+	let expr = r#"isCIDR('127.0.0.1')"#;
+	assert(json!(false), expr);
 
 	let expr = r#"cidr('127.0.0.1/8').containsIP(ip('127.0.0.1'))"#;
 	assert(json!(true), expr);
