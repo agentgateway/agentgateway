@@ -57,6 +57,8 @@ fn eval_non_static(expr: &str, f: impl FnOnce(Value<'_>)) -> anyhow::Result<()> 
 fn with() {
 	let expr = r#"[1,2].with(a, a + a)"#;
 	assert(json!([1, 2, 1, 2]), expr);
+	let expr = r#"cel.bind(a, [1,2], a + a)"#;
+	assert(json!([1, 2, 1, 2]), expr);
 
 	// with() should not materialize
 	eval_non_static("vars.with(v, v)", |r| {
