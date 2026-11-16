@@ -253,6 +253,23 @@ impl PartialEq for Value<'_> {
 	}
 }
 
+/// Applies an ordering operator. NaN compared against any number is false.
+fn compare<'a>(left: Value<'_>, right: Value<'_>, op: fn(Ordering) -> bool) -> ResolveResult<'a> {
+	match left.partial_cmp(&right) {
+		Some(o) => Ok(Value::Bool(op(o))),
+		None
+			if matches!(left, Value::Int(_) | Value::UInt(_) | Value::Float(_))
+				&& matches!(right, Value::Int(_) | Value::UInt(_) | Value::Float(_)) =>
+		{
+			Ok(Value::Bool(false))
+		},
+		None => Err(ExecutionError::ValuesNotComparable(
+			left.as_static(),
+			right.as_static(),
+		)),
+	}
+}
+
 impl Eq for Value<'_> {}
 
 impl PartialOrd for Value<'_> {
@@ -691,58 +708,22 @@ impl<'a> Value<'a> {
 				operators::LESS => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							== Ordering::Less,
-					)
-					.into();
+					return compare(left, right, |o| o == Ordering::Less);
 				},
 				operators::LESS_EQUALS => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							!= Ordering::Greater,
-					)
-					.into();
+					return compare(left, right, |o| o != Ordering::Greater);
 				},
 				operators::GREATER => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							== Ordering::Greater,
-					)
-					.into();
+					return compare(left, right, |o| o == Ordering::Greater);
 				},
 				operators::GREATER_EQUALS => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							!= Ordering::Less,
-					)
-					.into();
+					return compare(left, right, |o| o != Ordering::Less);
 				},
 				operators::IN => {
 					let left = resolve_materialized(&call.args[0])?;
@@ -1443,12 +1424,15 @@ mod tests {
 		let value = program.execute(&context).unwrap();
 		assert_eq!(value, false.into(), "NaN should not equal itself");
 
-		let program = Program::compile("1.0 > double('NaN')").unwrap();
-		let result = program.execute(&context);
-		assert!(
-			result.is_err(),
-			"NaN should not be comparable with inequality operators"
-		);
+		for expr in [
+			"1.0 > double('NaN')",
+			"double('NaN') <= 1",
+			"double('NaN') >= double('NaN')",
+		] {
+			let program = Program::compile(expr).unwrap();
+			let value = program.execute(&context).unwrap();
+			assert_eq!(value, false.into(), "{expr}");
+		}
 	}
 
 	#[test]
