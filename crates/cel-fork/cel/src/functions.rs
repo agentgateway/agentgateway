@@ -360,6 +360,7 @@ pub fn int<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 		},
 		Value::Int(v) => Value::Int(v),
 		Value::UInt(v) => Value::Int(v.try_into().map_err(|_| ftx.error("integer overflow"))?),
+		Value::Timestamp(t) => Value::Int(t.timestamp()),
 		v => return Err(ftx.error(format!("cannot convert {v:?} to int"))),
 	})
 }
@@ -1333,6 +1334,7 @@ mod tests {
 			("int", "10.int() == 10"),
 			("uint", "10.uint().int() == 10"),
 			("double", "10.5.int() == 10"),
+			("timestamp", "int(timestamp('1970-01-01T00:01:00Z')) == 60"),
 		]
 		.iter()
 		.for_each(assert_script);
