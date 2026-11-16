@@ -253,6 +253,41 @@ impl PartialEq for Value<'_> {
 	}
 }
 
+/// For `all()` / `exists()`, whose loop step is `@result && x` / `@result || x`, the step value
+/// that decides the result even if another element errored: `false` for `&&`, `true` for `||`.
+fn absorbing_value(comprehension: &crate::common::ast::ComprehensionExpr) -> Option<bool> {
+	let Expr::Call(call) = &comprehension.loop_step.expr else {
+		return None;
+	};
+	let folds_accu = call.target.is_none()
+		&& matches!(call.args.first().map(|a| &a.expr), Some(Expr::Ident(n)) if *n == comprehension.accu_var);
+	match call.func_name.as_str() {
+		operators::LOGICAL_AND if folds_accu => Some(false),
+		operators::LOGICAL_OR if folds_accu => Some(true),
+		_ => None,
+	}
+}
+
+/// Applies one comprehension loop step. As in cel-go, an error from an `all()` / `exists()` element
+/// is held as pending and only surfaces if no later element produces the absorbing value.
+fn fold_step<'a>(
+	step: ResolveResult<'a>,
+	absorbing: Option<bool>,
+	pending: &mut Option<ExecutionError>,
+	accu: &mut Value<'a>,
+) -> Result<(), ExecutionError> {
+	match (step, absorbing) {
+		(Err(err), Some(_)) => *pending = Some(err),
+		(Err(err), None) => return Err(err),
+		(Ok(v), Some(a)) if pending.is_some() && v != Value::Bool(a) => {},
+		(Ok(v), _) => {
+			*pending = None;
+			*accu = v;
+		},
+	}
+	Ok(())
+}
+
 /// Applies an ordering operator. NaN compared against any number is false.
 fn compare<'a>(left: Value<'_>, right: Value<'_>, op: fn(Ordering) -> bool) -> ResolveResult<'a> {
 	match left.partial_cmp(&right) {
@@ -1059,6 +1094,8 @@ impl<'a> Value<'a> {
 		let accu_init = Value::resolve(&comprehension.accu_init, ctx, resolver)?;
 		let iter = Value::resolve_materialized(&comprehension.iter_range, ctx, resolver)?;
 		let mut accu = accu_init;
+		let absorbing = absorbing_value(comprehension);
+		let mut pending = None;
 		match iter {
 			Value::List(items) => {
 				for item in items.as_ref() {
@@ -1069,7 +1106,8 @@ impl<'a> Value<'a> {
 					}
 					let with_iter =
 						SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, item.clone());
-					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
+					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
+					fold_step(step, absorbing, &mut pending, &mut accu)?;
 				}
 			},
 			Value::Map(map) => {
@@ -1081,10 +1119,14 @@ impl<'a> Value<'a> {
 					}
 					let kv = Value::from(key);
 					let with_iter = SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, kv);
-					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
+					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
+					fold_step(step, absorbing, &mut pending, &mut accu)?;
 				}
 			},
 			_ => return Err(crate::ExecutionError::NoSuchOverload),
+		}
+		if let Some(err) = pending {
+			return Err(err);
 		}
 		let comp_resolver = SingleVarResolver::new(resolver, &comprehension.accu_var, accu);
 		Value::resolve(&comprehension.result, ctx, &comp_resolver)
@@ -1597,6 +1639,27 @@ mod tests {
 			program.execute_with(&ctx, &vars),
 			Err(ExecutionError::UnsupportedListIndex(Value::Float(0.5)))
 		);
+	}
+
+	#[test]
+	fn test_all_and_exists_absorb_element_errors() {
+		let context = Context::default();
+		let eval = |expr: &str| {
+			Program::compile(expr)
+				.unwrap()
+				.execute(&context)
+				.map(|v| v.as_static())
+		};
+		assert_eq!(eval("[1, 2, 3].all(e, 6 / (2 - e) == 6)"), Ok(false.into()));
+		assert_eq!(eval("[2, 0].exists(e, 6 / (2 - e) == 3)"), Ok(true.into()));
+		assert_eq!(
+			eval("[1, 'admin'].exists(g, g.startsWith('adm'))"),
+			Ok(true.into())
+		);
+		assert!(matches!(
+			eval("[2, 1].all(e, 6 / (2 - e) == 6)"),
+			Err(ExecutionError::DivisionByZero(_))
+		));
 	}
 
 	#[test]
