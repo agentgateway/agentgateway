@@ -1037,7 +1037,7 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 	fn visit_Bytes(&mut self, ctx: &BytesContext<'_>) -> Self::Return {
 		if let Some(token) = ctx.tok.as_deref() {
 			let string = ctx.get_text();
-			match parse::parse_bytes(&string[2..string.len() - 1]) {
+			match parse::parse_bytes(&string) {
 				Ok(bytes) => self
 					.helper
 					.next_expr(token, Expr::Literal(CelVal::Bytes(bytes))),
