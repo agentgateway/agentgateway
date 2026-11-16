@@ -744,7 +744,7 @@ impl<'a> Value<'a> {
 							return Value::Bool(v.as_ref().contains(&any)).into();
 						},
 						(any, Value::Map(m)) => match KeyRef::try_from(&any) {
-							Ok(key) => return Value::Bool(m.contains_key(&key)).into(),
+							Ok(key) => return Value::Bool(m.get(&key).is_some()).into(),
 							Err(_) => return Value::Bool(false).into(),
 						},
 						(left, right) => Err(ExecutionError::ValuesNotComparable(
@@ -847,6 +847,14 @@ impl<'a> Value<'a> {
 							.get(&KeyRef::Uint(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
+						(Value::Map(map), Value::Float(property)) => {
+							let idx = Value::Float(property);
+							match KeyRef::try_from(&idx) {
+								Ok(key) => map.get(&key).cloned(),
+								Err(_) => None,
+							}
+							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into()))
+						},
 						(Value::Map(_), index) => Err(ExecutionError::UnsupportedMapIndex(index.as_static())),
 						(Value::List(_), index) => Err(ExecutionError::UnsupportedListIndex(index.as_static())),
 						(value, index) => Err(ExecutionError::UnsupportedIndex(
@@ -1385,10 +1393,28 @@ mod tests {
 		let mut vars = MapResolver::new();
 		vars.add_variable_from_value("numbers", numbers);
 
-		let program = Program::compile("numbers[1]").unwrap();
 		let ctx = Context::default();
-		let value = program.execute_with(&ctx, &vars).unwrap();
-		assert_eq!(value, "one".into());
+		for expr in [
+			"numbers[1]",
+			"numbers[1.0]",
+			"{1: 'one'}[1u]",
+			"{1: 'one'}[1.0]",
+		] {
+			let program = Program::compile(expr).unwrap();
+			let value = program.execute_with(&ctx, &vars).unwrap();
+			assert_eq!(value, "one".into(), "{expr}");
+		}
+		for expr in [
+			"1 in numbers",
+			"1.0 in numbers",
+			"1u in {1: 'one'}",
+			"!(1.5 in {1: 'one'})",
+			"{1: 'one'}.contains(1u)",
+		] {
+			let program = Program::compile(expr).unwrap();
+			let value = program.execute_with(&ctx, &vars).unwrap();
+			assert_eq!(value, true.into(), "{expr}");
+		}
 	}
 
 	#[test]

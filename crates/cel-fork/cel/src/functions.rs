@@ -223,9 +223,11 @@ pub fn contains<'a>(
 	let arg: Value<'a> = arg.load_value(ftx)?;
 	Ok(Value::Bool(match this {
 		Value::List(v) => v.as_ref().contains(&arg),
-		Value::Map(v) => v.contains_key(
-			&KeyRef::try_from(&arg).map_err(|v| ExecutionError::UnsupportedKeyType(v.as_static()))?,
-		),
+		Value::Map(v) => match KeyRef::try_from(&arg) {
+			Ok(key) => v.get(&key).is_some(),
+			Err(Value::Float(_)) => false,
+			Err(v) => return Err(ExecutionError::UnsupportedKeyType(v.as_static())),
+		},
 		Value::String(s) => {
 			if let Value::String(arg) = arg {
 				s.as_ref().contains(arg.as_ref())
