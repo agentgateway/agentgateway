@@ -27,6 +27,7 @@ impl Cidr {
 				ip => "ip",
 				masked => "masked",
 				prefix_length => "prefixLength",
+				string => "string",
 			},
 			{
 				contains_ip_or_string => "containsIP",
@@ -81,6 +82,10 @@ impl Cidr {
 		))))
 	}
 
+	fn string(&self) -> FVResult<'static> {
+		Ok(Value::String(self.0.to_string().into()))
+	}
+
 	fn prefix_length(&self) -> FVResult<'static> {
 		Ok((self.0.prefix_len() as u64).into())
 	}
@@ -116,6 +121,7 @@ impl IP {
 			is_link_local_multicast => "isLinkLocalMulticast",
 			is_link_local_unicast => "isLinkLocalUnicast",
 			is_global_unicast => "isGlobalUnicast",
+			string => "string",
 		},
 		{
 
@@ -126,6 +132,10 @@ impl IP {
 	}
 	fn parse(ftx: &FunctionContext, s: &str) -> FResult<IP> {
 		Ok(IP(net::IpAddr::from_str(s).map_err(|x| ftx.error(x))?))
+	}
+
+	fn string(&self) -> FVResult<'static> {
+		Ok(Value::String(self.0.to_string().into()))
 	}
 
 	fn family(&self) -> FVResult<'static> {

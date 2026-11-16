@@ -282,6 +282,11 @@ pub fn string<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 		Value::Bytes(v) => Value::String(StringValue::Owned(Arc::from(
 			std::str::from_utf8(v.as_ref()).map_err(|e| ftx.error(format!("invalid UTF-8: {e}")))?,
 		))),
+		// Opaque types may provide their own `string` conversion.
+		Value::Object(o) => match o.call_function("string", ftx) {
+			Some(res) => return res,
+			None => return Err(ftx.error(format!("cannot convert {o:?} to string"))),
+		},
 		v => return Err(ftx.error(format!("cannot convert {v:?} to string"))),
 	})
 }
