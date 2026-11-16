@@ -320,7 +320,8 @@ pub fn uint<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 			.map(Value::UInt)
 			.map_err(|e| ftx.error(format!("string parse error: {e}")))?,
 		Value::Float(v) => {
-			if v > u64::MAX as f64 || v < u64::MIN as f64 {
+			// `u64::MAX as f64` rounds up to 2^64, so the exclusive bound also rejects saturating values. NaN fails both comparisons.
+			if !(v >= 0.0 && v < u64::MAX as f64) {
 				return Err(ftx.error("unsigned integer overflow"));
 			}
 			Value::UInt(v as u64)
@@ -344,7 +345,8 @@ pub fn int<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 			.map(Value::Int)
 			.map_err(|e| ftx.error(format!("string parse error: {e}")))?,
 		Value::Float(v) => {
-			if v > i64::MAX as f64 || v < i64::MIN as f64 {
+			// `i64::MAX as f64` rounds up to 2^63, so the exclusive bounds also reject saturating values. NaN fails both comparisons.
+			if !(v > i64::MIN as f64 && v < i64::MAX as f64) {
 				return Err(ftx.error("integer overflow"));
 			}
 			Value::Int(v as i64)
@@ -1271,6 +1273,25 @@ mod tests {
 		]
 		.iter()
 		.for_each(assert_script);
+		[
+			(
+				"NaN",
+				"int(double('NaN'))",
+				"Error executing function 'int': integer overflow",
+			),
+			(
+				"saturating double",
+				"int(9223372036854775807.0)",
+				"Error executing function 'int': integer overflow",
+			),
+			(
+				"NaN to uint",
+				"uint(double('NaN'))",
+				"Error executing function 'uint': unsigned integer overflow",
+			),
+		]
+		.iter()
+		.for_each(assert_error);
 	}
 
 	#[test]
