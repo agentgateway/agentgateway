@@ -538,11 +538,23 @@ pub mod time {
 		}))
 	}
 
-	/// A wrapper around [`parse_duration`] that converts errors into [`ExecutionError`].
-	/// and only returns the duration, rather than returning the remaining input.
+	/// A wrapper around [`parse_duration`] that converts errors into [`ExecutionError`],
+	/// and rejects trailing input and durations outside the CEL range.
 	fn _duration(i: &str) -> Result<chrono::Duration> {
-		let (_, duration) = crate::duration::parse_duration(i)
+		let (rest, duration) = crate::duration::parse_duration(i)
 			.map_err(|e| ExecutionError::function_error("duration", e.to_string()))?;
+		if !rest.is_empty() {
+			return Err(ExecutionError::function_error(
+				"duration",
+				format!("invalid duration: trailing input {rest:?}"),
+			));
+		}
+		if crate::duration::out_of_range(&duration) {
+			return Err(ExecutionError::function_error(
+				"duration",
+				"range error parsing duration",
+			));
+		}
 		Ok(duration)
 	}
 
@@ -1115,9 +1127,28 @@ mod tests {
 				"duration duration",
 				"duration(duration('13s')).getSeconds() == 13",
 			),
+			(
+				"duration beyond 292 years",
+				"duration('80000000h').getHours() == 80000000",
+			),
 		]
 		.iter()
 		.for_each(assert_script);
+
+		[
+			(
+				"trailing input",
+				"duration('1sfoo')",
+				"Error executing function 'duration': invalid duration: trailing input \"foo\"",
+			),
+			(
+				"out of range",
+				"duration('100000000000h')",
+				"Error executing function 'duration': range error parsing duration",
+			),
+		]
+		.iter()
+		.for_each(assert_error);
 	}
 
 	#[test]
