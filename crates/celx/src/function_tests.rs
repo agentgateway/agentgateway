@@ -634,6 +634,21 @@ fn merge_maps() {
 }
 
 #[test]
+fn lists() {
+	assert(json!([2, 3]), "[1, 2, 3, 4].slice(1, 3)");
+	assert(json!([]), "[1, 2, 3, 4].slice(4, 4)");
+	assert_fails("[1, 2, 3, 4].slice(1, 5)");
+	assert(json!([1, 2]), "[1, 2, 1, 2].distinct()");
+	assert(json!([3, 2, 1]), "[1, 2, 3].reverse()");
+	assert(json!(["a", "b", "c"]), "['c', 'a', 'b'].sort()");
+	assert_fails("[1, 1u].sort()");
+	assert(
+		json!(["b", "a", "c"]),
+		"[{'n': 'a', 'k': 2}, {'n': 'b', 'k': 1}, {'n': 'c', 'k': 2}].sortBy(e, e.k).map(e, e.n)",
+	);
+}
+
+#[test]
 fn json_merge_preserves_key_order() {
 	let body = r#"{
 		"model": "random",
