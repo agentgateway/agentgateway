@@ -745,7 +745,7 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 			},
 			Some(member) => {
 				if ctx.ops.len().is_multiple_of(2) {
-					self.visit(member.as_ref());
+					return self.visit(member.as_ref());
 				}
 				let op_id = self.helper.next_id(&ctx.ops[0]);
 				let target = self.visit(member.as_ref());
@@ -759,7 +759,7 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 			None => self.report_error::<ParseError, _>(&ctx.start(), None, "No `MemberContextAll`!"),
 			Some(member) => {
 				if ctx.ops.len().is_multiple_of(2) {
-					self.visit(member.as_ref());
+					return self.visit(member.as_ref());
 				}
 				let op_id = self.helper.next_id(&ctx.ops[0]);
 				let target = self.visit(member.as_ref());
@@ -1431,6 +1431,18 @@ mod tests {
                 p: "!_(
     a^#2:*expr.Expr_IdentExpr#
 )^#1:*expr.Expr_CallExpr#",
+                e: "",
+                ..Default::default()
+            },
+            TestInfo {
+                i: "!!a",
+                p: "a^#1:*expr.Expr_IdentExpr#",
+                e: "",
+                ..Default::default()
+            },
+            TestInfo {
+                i: "--a",
+                p: "a^#1:*expr.Expr_IdentExpr#",
                 e: "",
                 ..Default::default()
             },
