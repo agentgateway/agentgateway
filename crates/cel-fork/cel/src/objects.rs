@@ -1257,10 +1257,7 @@ impl<'a> ops::Add<Value<'a>> for Value<'a> {
 
 			(Value::Timestamp(l), Value::Duration(r)) => checked_op(TsOp::Add, &l, &r),
 
-			(Value::Duration(l), Value::Timestamp(r)) => r
-				.checked_add_signed(l)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
-				.map(Value::Timestamp),
+			(Value::Duration(l), Value::Timestamp(r)) => checked_op(TsOp::Add, &r, &l),
 			(left, right) => Err(ExecutionError::UnsupportedBinaryOperator(
 				"add",
 				left.as_static(),

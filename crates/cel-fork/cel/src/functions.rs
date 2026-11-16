@@ -526,7 +526,7 @@ pub mod time {
 	/// Timestamp converts the provided argument into a [`Value::Timestamp`] value.
 	pub fn timestamp<'a>(ftx: &mut FunctionContext<'a, '_>, value: Argument) -> ResolveResult<'a> {
 		let value: Value = value.load_value(ftx)?;
-		Ok(Value::Timestamp(match value {
+		let ts = match value {
 			Value::String(value) => _timestamp(value.as_ref())?,
 			Value::Timestamp(value) => value,
 			Value::Int(value) => chrono::FixedOffset::east_opt(0)
@@ -535,7 +535,11 @@ pub mod time {
 				.single()
 				.ok_or_else(|| ftx.error("timestamp out of range"))?,
 			v => return Err(ftx.error(format!("cannot convert {v:?} to timestamp"))),
-		}))
+		};
+		if crate::types::time::out_of_range(&ts) {
+			return Err(ftx.error("timestamp out of range"));
+		}
+		Ok(Value::Timestamp(ts))
 	}
 
 	/// A wrapper around [`parse_duration`] that converts errors into [`ExecutionError`],
@@ -1062,6 +1066,21 @@ mod tests {
                 "timestamp underflow",
                 "timestamp('0001-01-01T00:00:00Z') - duration('1s')",
                 "Overflow from binary operator 'sub': Timestamp(0001-01-01T00:00:00+00:00), Duration(TimeDelta { secs: 1, nanos: 0 })",
+            ),
+            (
+                "timestamp before year 1",
+                "timestamp('0000-01-01T00:00:00Z')",
+                "Error executing function 'timestamp': timestamp out of range",
+            ),
+            (
+                "timestamp after year 9999",
+                "timestamp(253402300800)",
+                "Error executing function 'timestamp': timestamp out of range",
+            ),
+            (
+                "duration plus timestamp overflow",
+                "duration('1s') + timestamp('9999-12-31T23:59:59Z')",
+                "Overflow from binary operator 'add': Timestamp(9999-12-31T23:59:59+00:00), Duration(TimeDelta { secs: 1, nanos: 0 })",
             ),
             (
                 "timezone argument",
