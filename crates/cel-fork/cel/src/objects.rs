@@ -828,6 +828,16 @@ impl<'a> Value<'a> {
 								Err(ExecutionError::IndexOutOfBounds(idx.into()))
 							}
 						},
+						(Value::List(items), Value::Float(idx)) => {
+							// Whole-number doubles index like an int.
+							if idx.fract() == 0.0 && idx >= 0.0 && idx < items.len() as f64 {
+								items.as_ref()[idx as usize].clone().into()
+							} else if idx.fract() == 0.0 {
+								Err(ExecutionError::IndexOutOfBounds(idx.into()))
+							} else {
+								Err(ExecutionError::UnsupportedListIndex(idx.into()))
+							}
+						},
 						(Value::String(_), Value::Int(idx)) => {
 							Err(ExecutionError::NoSuchKey(idx.to_string().into()))
 						},
@@ -1579,6 +1589,14 @@ mod tests {
 		let ctx = Context::default();
 		let result = program.execute_with(&ctx, &vars);
 		assert_eq!(result, Ok(Value::Int(2.into())));
+
+		let program = Program::compile("list[1.0]").unwrap();
+		assert_eq!(program.execute_with(&ctx, &vars), Ok(Value::Int(2)));
+		let program = Program::compile("list[0.5]").unwrap();
+		assert_eq!(
+			program.execute_with(&ctx, &vars),
+			Err(ExecutionError::UnsupportedListIndex(Value::Float(0.5)))
+		);
 	}
 
 	#[test]
