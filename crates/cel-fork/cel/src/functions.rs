@@ -176,7 +176,7 @@ pub fn size<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<
 	let size = match value {
 		Value::List(l) => l.len(),
 		Value::Map(m) => m.len(),
-		Value::String(s) => s.as_ref().len(),
+		Value::String(s) => s.as_ref().chars().count(),
 		Value::Bytes(b) => b.as_ref().len(),
 		value => return Err(ftx.error(format!("cannot determine the size of {value:?}"))),
 	};
@@ -787,6 +787,7 @@ mod tests {
 			("size of list", "size([1, 2, 3]) == 3"),
 			("size of map", "size({'a': 1, 'b': 2, 'c': 3}) == 3"),
 			("size of string", "size('foo') == 3"),
+			("size of string counts code points", "size('héllo') == 5"),
 			("size of bytes", "size(b'foo') == 3"),
 			("size as a list method", "[1, 2, 3].size() == 3"),
 			("size as a string method", "'foobar'.size() == 6"),
