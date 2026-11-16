@@ -96,6 +96,7 @@ impl Default for Context {
 		ctx.add_function("bool", functions::bool);
 		ctx.add_function("uint", functions::uint);
 		ctx.add_function("type", functions::type_);
+		ctx.add_function("dyn", functions::dyn_);
 
 		ctx.add_qualified_function("optional", "none", functions::optional_none);
 		ctx.add_qualified_function("optional", "of", functions::optional_of);

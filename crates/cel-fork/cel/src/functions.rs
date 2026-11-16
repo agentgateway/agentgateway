@@ -296,6 +296,11 @@ pub fn type_<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 	Ok(Value::Type(crate::objects::type_of_value(&value)))
 }
 
+/// `dyn(x)` returns `x` unchanged; it only affects type checking.
+pub fn dyn_<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
+	ftx.value_unmaterialized(0)
+}
+
 pub fn bytes<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 	let value: StringValue = ftx.arg(0)?;
 	Ok(Value::Bytes(BytesValue::Owned(value.as_bytes().into())))
@@ -1372,6 +1377,11 @@ mod tests {
 		]
 		.iter()
 		.for_each(assert_error);
+	}
+
+	#[test]
+	fn test_dyn() {
+		assert_script(&("dyn", "dyn(1) == 1 && dyn([1]).size() == 1"));
 	}
 
 	#[test]
