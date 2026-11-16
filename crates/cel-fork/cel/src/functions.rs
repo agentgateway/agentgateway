@@ -587,7 +587,7 @@ pub mod time {
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.naive_utc().hour() as i32).into(),
-			Value::Duration(d) => (d.num_hours() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_hours()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
@@ -596,7 +596,7 @@ pub mod time {
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.naive_utc().minute() as i32).into(),
-			Value::Duration(d) => (d.num_minutes() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_minutes()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
@@ -605,7 +605,7 @@ pub mod time {
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.naive_utc().second() as i32).into(),
-			Value::Duration(d) => (d.num_seconds() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_seconds()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
@@ -614,7 +614,7 @@ pub mod time {
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.timestamp_subsec_millis() as i32).into(),
-			Value::Duration(d) => (d.num_milliseconds() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_milliseconds()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
@@ -1055,6 +1055,10 @@ mod tests {
 			(
 				"duration getMilliseconds",
 				"duration('1s500ms').getMilliseconds() == 1500",
+			),
+			(
+				"duration getMilliseconds beyond i32",
+				"duration('600h').getMilliseconds() == 2160000000",
 			),
 			(
 				"duration getHours overflow",
