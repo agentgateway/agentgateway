@@ -547,13 +547,27 @@ pub mod time {
 			.map_err(|e| ExecutionError::function_error("timestamp", e.to_string()))
 	}
 	//
+	/// Timezone arguments (`ts.getHours('America/New_York')`) are not supported.
+	fn reject_timezone(ftx: &FunctionContext) -> Result<()> {
+		if ftx.args.len() > usize::from(ftx.this.is_none()) {
+			return Err(ftx.error("timezone argument is not supported"));
+		}
+		Ok(())
+	}
+
 	pub fn timestamp_year<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.year() as i64))
 	}
 
 	pub fn timestamp_month<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.month0() as i64))
 	}
 
@@ -561,7 +575,10 @@ pub mod time {
 		ftx: &mut FunctionContext<'a, '_>,
 		this: This,
 	) -> ResolveResult<'a> {
-		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.ordinal0() as i64))
 	}
 
@@ -569,21 +586,31 @@ pub mod time {
 		ftx: &mut FunctionContext<'a, '_>,
 		this: This,
 	) -> ResolveResult<'a> {
-		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.day0() as i64))
 	}
 
 	pub fn timestamp_date<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.day() as i64))
 	}
 
 	pub fn timestamp_weekday<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this = this.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?.naive_utc();
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.weekday().num_days_from_sunday() as i64))
 	}
 
 	pub fn get_hours<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.naive_utc().hour() as i32).into(),
@@ -593,6 +620,7 @@ pub mod time {
 	}
 
 	pub fn get_minutes<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.naive_utc().minute() as i32).into(),
@@ -602,6 +630,7 @@ pub mod time {
 	}
 
 	pub fn get_seconds<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.naive_utc().second() as i32).into(),
@@ -611,6 +640,7 @@ pub mod time {
 	}
 
 	pub fn get_milliseconds<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.timestamp_subsec_millis() as i32).into(),
@@ -1016,6 +1046,11 @@ mod tests {
                 "timestamp underflow",
                 "timestamp('0001-01-01T00:00:00Z') - duration('1s')",
                 "Overflow from binary operator 'sub': Timestamp(0001-01-01T00:00:00+00:00), Duration(TimeDelta { secs: 1, nanos: 0 })",
+            ),
+            (
+                "timezone argument",
+                "timestamp('2023-05-28T00:00:00Z').getHours('America/New_York')",
+                "Error executing function 'getHours': timezone argument is not supported",
             ),
             (
                 "timestamp underflow",
