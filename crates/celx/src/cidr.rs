@@ -55,8 +55,17 @@ impl Cidr {
 	}
 
 	fn contains_cidr(&self, ftx: &FunctionContext) -> FVResult<'static> {
-		let cidr = ftx.arg(0)?;
-		let cidr: &Cidr = cast(&cidr)?;
+		let v: Value = ftx.arg(0)?;
+		let cidr = match v {
+			Value::String(s) => Cidr::parse(ftx, s.as_ref())?,
+			Value::Object(o) => cast::<Cidr>(&o)?.clone(),
+			_ => {
+				return Err(ExecutionError::UnexpectedType {
+					got: v.type_of().as_str(),
+					want: "string or CIDR",
+				});
+			},
+		};
 		Ok(self.0.contains(&cidr.0).into())
 	}
 

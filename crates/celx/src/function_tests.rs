@@ -826,6 +826,8 @@ fn cidr() {
 
 	let expr = r#"cidr('127.0.0.1/8').containsIP('127.0.0.1')"#;
 	assert(json!(true), expr);
+	let expr = r#"cidr('127.0.0.1/8').containsCIDR('127.0.0.1/27')"#;
+	assert(json!(true), expr);
 }
 
 #[test]
