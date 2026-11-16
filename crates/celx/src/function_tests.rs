@@ -786,6 +786,9 @@ fn ip() {
 	let expr = r#"ip("ff00::1").isGlobalUnicast()"#;
 	assert(json!(false), expr);
 
+	let expr = r#"ip("fd00::1").isGlobalUnicast()"#;
+	assert(json!(true), expr);
+
 	// Type conversion test. TODO
 	// let expr = r#"string(ip("192.168.0.1"))"#;
 	// assert(json!("192.168.0.1"), expr);

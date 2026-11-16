@@ -150,16 +150,9 @@ impl IP {
 		Ok(b.into())
 	}
 	fn is_global_unicast(&self) -> FVResult<'static> {
+		// Matches Go's `netip.Addr.IsGlobalUnicast`: private and unique local addresses are included.
 		let b = match self.0 {
 			net::IpAddr::V4(ip) => {
-				// Global if it's unicast and NOT:
-				// - private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)
-				// - loopback (127.0.0.0/8)
-				// - link-local (169.254.0.0/16)
-				// - broadcast (255.255.255.255)
-				// - multicast (224.0.0.0/4)
-				// - reserved (0.0.0.0/8, 240.0.0.0/4)
-
 				!ip.is_loopback()
 					&& !ip.is_link_local()
 					&& !ip.is_broadcast()
@@ -167,18 +160,10 @@ impl IP {
 					&& !ip.is_unspecified()
 			},
 			net::IpAddr::V6(ip) => {
-				// Global if it's unicast and NOT:
-				// - loopback (::1)
-				// - unspecified (::)
-				// - link-local (fe80::/10)
-				// - unique local (fc00::/7)
-				// - multicast (ff00::/8)
-
 				!ip.is_loopback()
-                  && !ip.is_unspecified()
-                  && !ip.is_multicast()
-                  && (ip.segments()[0] & 0xfe00) != 0xfc00  // Not fc00::/7 (ULA)
-                  && (ip.segments()[0] & 0xffc0) != 0xfe80 // Not fe80::/10 (link-local)
+					&& !ip.is_unspecified()
+					&& !ip.is_multicast()
+					&& (ip.segments()[0] & 0xffc0) != 0xfe80
 			},
 		};
 		Ok(b.into())
