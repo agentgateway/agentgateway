@@ -333,6 +333,9 @@ pub struct BackendConfig {
 	/// gateway.
 	#[serde(default)]
 	allow_dynamic_loopback: bool,
+	#[serde(skip)]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	dynamic_backend_blocked_cidrs: Vec<ipnet::IpNet>,
 }
 
 #[apply(schema!)]
@@ -385,6 +388,7 @@ impl Default for BackendConfig {
 			h2_keepalive_interval: Duration::ZERO,
 			h2_keepalive_timeout: defaults::h2_keepalive_timeout(),
 			allow_dynamic_loopback: false,
+			dynamic_backend_blocked_cidrs: defaults::dynamic_backend_blocked_cidrs(),
 		}
 	}
 }
@@ -402,6 +406,22 @@ mod defaults {
 	}
 	pub fn h2_keepalive_timeout() -> Duration {
 		Duration::from_secs(5)
+	}
+	pub fn dynamic_backend_blocked_cidrs() -> Vec<ipnet::IpNet> {
+		[
+			"0.0.0.0/8",
+			"127.0.0.0/8",
+			"169.254.0.0/16",
+			"::/128",
+			"::1/128",
+			"fe80::/10",
+			"fd20:ce::254/128",
+			"fd00:ec2::254/128",
+			"fd00:ec2::23/128",
+		]
+		.into_iter()
+		.map(|cidr| cidr.parse().expect("default CIDR is valid"))
+		.collect()
 	}
 
 	/// Semi-trusted, controller-configured gRPC services that return body mutations do not impose
