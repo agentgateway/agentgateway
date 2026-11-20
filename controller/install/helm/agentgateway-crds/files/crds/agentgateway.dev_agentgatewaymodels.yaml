@@ -2099,25 +2099,6 @@ spec:
                                         Originates TLS to the backend. An empty object uses system trust roots and the destination
                                         as SNI.
                                       properties:
-                                        additionalTrustDomains:
-                                          description: |-
-                                            AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                                            Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                                            implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                                            them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                                            deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                                            domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                                            is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                                            unusable additional bundles are skipped without affecting other trust domains.
-                                          items:
-                                            maxLength: 255
-                                            minLength: 1
-                                            pattern: ^[A-Za-z0-9._-]+$
-                                            type: string
-                                          maxItems: 64
-                                          minItems: 1
-                                          type: array
-                                          x-kubernetes-list-type: set
                                         alpnProtocols:
                                           description: ALPN protocols for the TLS
                                             handshake. Defaults to `["h2", "http/1.1"]`.
@@ -2278,9 +2259,13 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                           type: string
                                         verifySubjectAltNames:
-                                          description: SANs to verify in the server
-                                            certificate. Defaults to `sni`, or the
-                                            destination hostname.
+                                          description: |-
+                                            Subject Alternative Names (`SAN`)
+                                            to verify in the server certificate.
+                                            If not present, the destination hostname is automatically used.
+                                            When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                                            the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                                            If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                                           items:
                                             maxLength: 256
                                             minLength: 1
@@ -2311,11 +2296,6 @@ spec:
                                         rule: '!has(self.certificateSource) || self.certificateSource
                                           != ''SPIFFE'' || (!has(self.mtlsCertificateRef)
                                           && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))'
-                                      - message: additionalTrustDomains may only be
-                                          set when certificateSource is SPIFFE
-                                        rule: '!has(self.additionalTrustDomains) ||
-                                          (has(self.certificateSource) && self.certificateSource
-                                          == ''SPIFFE'')'
                                       - message: at most one of the fields in [verifySubjectAltNames
                                           insecureSkipVerify] may be set
                                         rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
@@ -2601,25 +2581,6 @@ spec:
                                         Originates TLS to the backend. An empty object uses system trust roots and the destination
                                         as SNI.
                                       properties:
-                                        additionalTrustDomains:
-                                          description: |-
-                                            AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                                            Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                                            implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                                            them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                                            deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                                            domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                                            is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                                            unusable additional bundles are skipped without affecting other trust domains.
-                                          items:
-                                            maxLength: 255
-                                            minLength: 1
-                                            pattern: ^[A-Za-z0-9._-]+$
-                                            type: string
-                                          maxItems: 64
-                                          minItems: 1
-                                          type: array
-                                          x-kubernetes-list-type: set
                                         alpnProtocols:
                                           description: ALPN protocols for the TLS
                                             handshake. Defaults to `["h2", "http/1.1"]`.
@@ -2780,9 +2741,13 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                           type: string
                                         verifySubjectAltNames:
-                                          description: SANs to verify in the server
-                                            certificate. Defaults to `sni`, or the
-                                            destination hostname.
+                                          description: |-
+                                            Subject Alternative Names (`SAN`)
+                                            to verify in the server certificate.
+                                            If not present, the destination hostname is automatically used.
+                                            When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                                            the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                                            If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                                           items:
                                             maxLength: 256
                                             minLength: 1
@@ -2813,11 +2778,6 @@ spec:
                                         rule: '!has(self.certificateSource) || self.certificateSource
                                           != ''SPIFFE'' || (!has(self.mtlsCertificateRef)
                                           && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))'
-                                      - message: additionalTrustDomains may only be
-                                          set when certificateSource is SPIFFE
-                                        rule: '!has(self.additionalTrustDomains) ||
-                                          (has(self.certificateSource) && self.certificateSource
-                                          == ''SPIFFE'')'
                                       - message: at most one of the fields in [verifySubjectAltNames
                                           insecureSkipVerify] may be set
                                         rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
@@ -3130,25 +3090,6 @@ spec:
                                         Originates TLS to the backend. An empty object uses system trust roots and the destination
                                         as SNI.
                                       properties:
-                                        additionalTrustDomains:
-                                          description: |-
-                                            AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                                            Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                                            implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                                            them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                                            deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                                            domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                                            is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                                            unusable additional bundles are skipped without affecting other trust domains.
-                                          items:
-                                            maxLength: 255
-                                            minLength: 1
-                                            pattern: ^[A-Za-z0-9._-]+$
-                                            type: string
-                                          maxItems: 64
-                                          minItems: 1
-                                          type: array
-                                          x-kubernetes-list-type: set
                                         alpnProtocols:
                                           description: ALPN protocols for the TLS
                                             handshake. Defaults to `["h2", "http/1.1"]`.
@@ -3309,9 +3250,13 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                           type: string
                                         verifySubjectAltNames:
-                                          description: SANs to verify in the server
-                                            certificate. Defaults to `sni`, or the
-                                            destination hostname.
+                                          description: |-
+                                            Subject Alternative Names (`SAN`)
+                                            to verify in the server certificate.
+                                            If not present, the destination hostname is automatically used.
+                                            When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                                            the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                                            If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                                           items:
                                             maxLength: 256
                                             minLength: 1
@@ -3342,11 +3287,6 @@ spec:
                                         rule: '!has(self.certificateSource) || self.certificateSource
                                           != ''SPIFFE'' || (!has(self.mtlsCertificateRef)
                                           && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))'
-                                      - message: additionalTrustDomains may only be
-                                          set when certificateSource is SPIFFE
-                                        rule: '!has(self.additionalTrustDomains) ||
-                                          (has(self.certificateSource) && self.certificateSource
-                                          == ''SPIFFE'')'
                                       - message: at most one of the fields in [verifySubjectAltNames
                                           insecureSkipVerify] may be set
                                         rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
@@ -3945,25 +3885,6 @@ spec:
                                     Originates TLS to the backend. An empty object uses system trust roots and the destination
                                     as SNI.
                                   properties:
-                                    additionalTrustDomains:
-                                      description: |-
-                                        AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                                        Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                                        implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                                        them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                                        deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                                        domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                                        is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                                        unusable additional bundles are skipped without affecting other trust domains.
-                                      items:
-                                        maxLength: 255
-                                        minLength: 1
-                                        pattern: ^[A-Za-z0-9._-]+$
-                                        type: string
-                                      maxItems: 64
-                                      minItems: 1
-                                      type: array
-                                      x-kubernetes-list-type: set
                                     alpnProtocols:
                                       description: ALPN protocols for the TLS handshake.
                                         Defaults to `["h2", "http/1.1"]`.
@@ -4123,8 +4044,13 @@ spec:
                                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                       type: string
                                     verifySubjectAltNames:
-                                      description: SANs to verify in the server certificate.
-                                        Defaults to `sni`, or the destination hostname.
+                                      description: |-
+                                        Subject Alternative Names (`SAN`)
+                                        to verify in the server certificate.
+                                        If not present, the destination hostname is automatically used.
+                                        When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                                        the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                                        If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                                       items:
                                         maxLength: 256
                                         minLength: 1
@@ -4155,10 +4081,6 @@ spec:
                                     rule: '!has(self.certificateSource) || self.certificateSource
                                       != ''SPIFFE'' || (!has(self.mtlsCertificateRef)
                                       && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))'
-                                  - message: additionalTrustDomains may only be set
-                                      when certificateSource is SPIFFE
-                                    rule: '!has(self.additionalTrustDomains) || (has(self.certificateSource)
-                                      && self.certificateSource == ''SPIFFE'')'
                                   - message: at most one of the fields in [verifySubjectAltNames
                                       insecureSkipVerify] may be set
                                     rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
@@ -4953,25 +4875,6 @@ spec:
                                         Originates TLS to the backend. An empty object uses system trust roots and the destination
                                         as SNI.
                                       properties:
-                                        additionalTrustDomains:
-                                          description: |-
-                                            AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                                            Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                                            implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                                            them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                                            deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                                            domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                                            is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                                            unusable additional bundles are skipped without affecting other trust domains.
-                                          items:
-                                            maxLength: 255
-                                            minLength: 1
-                                            pattern: ^[A-Za-z0-9._-]+$
-                                            type: string
-                                          maxItems: 64
-                                          minItems: 1
-                                          type: array
-                                          x-kubernetes-list-type: set
                                         alpnProtocols:
                                           description: ALPN protocols for the TLS
                                             handshake. Defaults to `["h2", "http/1.1"]`.
@@ -5132,9 +5035,13 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                           type: string
                                         verifySubjectAltNames:
-                                          description: SANs to verify in the server
-                                            certificate. Defaults to `sni`, or the
-                                            destination hostname.
+                                          description: |-
+                                            Subject Alternative Names (`SAN`)
+                                            to verify in the server certificate.
+                                            If not present, the destination hostname is automatically used.
+                                            When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                                            the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                                            If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                                           items:
                                             maxLength: 256
                                             minLength: 1
@@ -5165,11 +5072,6 @@ spec:
                                         rule: '!has(self.certificateSource) || self.certificateSource
                                           != ''SPIFFE'' || (!has(self.mtlsCertificateRef)
                                           && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))'
-                                      - message: additionalTrustDomains may only be
-                                          set when certificateSource is SPIFFE
-                                        rule: '!has(self.additionalTrustDomains) ||
-                                          (has(self.certificateSource) && self.certificateSource
-                                          == ''SPIFFE'')'
                                       - message: at most one of the fields in [verifySubjectAltNames
                                           insecureSkipVerify] may be set
                                         rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
@@ -5455,25 +5357,6 @@ spec:
                                         Originates TLS to the backend. An empty object uses system trust roots and the destination
                                         as SNI.
                                       properties:
-                                        additionalTrustDomains:
-                                          description: |-
-                                            AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                                            Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                                            implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                                            them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                                            deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                                            domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                                            is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                                            unusable additional bundles are skipped without affecting other trust domains.
-                                          items:
-                                            maxLength: 255
-                                            minLength: 1
-                                            pattern: ^[A-Za-z0-9._-]+$
-                                            type: string
-                                          maxItems: 64
-                                          minItems: 1
-                                          type: array
-                                          x-kubernetes-list-type: set
                                         alpnProtocols:
                                           description: ALPN protocols for the TLS
                                             handshake. Defaults to `["h2", "http/1.1"]`.
@@ -5634,9 +5517,13 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                           type: string
                                         verifySubjectAltNames:
-                                          description: SANs to verify in the server
-                                            certificate. Defaults to `sni`, or the
-                                            destination hostname.
+                                          description: |-
+                                            Subject Alternative Names (`SAN`)
+                                            to verify in the server certificate.
+                                            If not present, the destination hostname is automatically used.
+                                            When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                                            the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                                            If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                                           items:
                                             maxLength: 256
                                             minLength: 1
@@ -5667,11 +5554,6 @@ spec:
                                         rule: '!has(self.certificateSource) || self.certificateSource
                                           != ''SPIFFE'' || (!has(self.mtlsCertificateRef)
                                           && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))'
-                                      - message: additionalTrustDomains may only be
-                                          set when certificateSource is SPIFFE
-                                        rule: '!has(self.additionalTrustDomains) ||
-                                          (has(self.certificateSource) && self.certificateSource
-                                          == ''SPIFFE'')'
                                       - message: at most one of the fields in [verifySubjectAltNames
                                           insecureSkipVerify] may be set
                                         rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
@@ -6283,25 +6165,6 @@ spec:
                                     Originates TLS to the backend. An empty object uses system trust roots and the destination
                                     as SNI.
                                   properties:
-                                    additionalTrustDomains:
-                                      description: |-
-                                        AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                                        Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                                        implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                                        them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                                        deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                                        domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                                        is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                                        unusable additional bundles are skipped without affecting other trust domains.
-                                      items:
-                                        maxLength: 255
-                                        minLength: 1
-                                        pattern: ^[A-Za-z0-9._-]+$
-                                        type: string
-                                      maxItems: 64
-                                      minItems: 1
-                                      type: array
-                                      x-kubernetes-list-type: set
                                     alpnProtocols:
                                       description: ALPN protocols for the TLS handshake.
                                         Defaults to `["h2", "http/1.1"]`.
@@ -6461,8 +6324,13 @@ spec:
                                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                       type: string
                                     verifySubjectAltNames:
-                                      description: SANs to verify in the server certificate.
-                                        Defaults to `sni`, or the destination hostname.
+                                      description: |-
+                                        Subject Alternative Names (`SAN`)
+                                        to verify in the server certificate.
+                                        If not present, the destination hostname is automatically used.
+                                        When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                                        the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                                        If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                                       items:
                                         maxLength: 256
                                         minLength: 1
@@ -6493,10 +6361,6 @@ spec:
                                     rule: '!has(self.certificateSource) || self.certificateSource
                                       != ''SPIFFE'' || (!has(self.mtlsCertificateRef)
                                       && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))'
-                                  - message: additionalTrustDomains may only be set
-                                      when certificateSource is SPIFFE
-                                    rule: '!has(self.additionalTrustDomains) || (has(self.certificateSource)
-                                      && self.certificateSource == ''SPIFFE'')'
                                   - message: at most one of the fields in [verifySubjectAltNames
                                       insecureSkipVerify] may be set
                                     rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
@@ -6870,25 +6734,6 @@ spec:
                   tls:
                     description: TLS settings for connections to this model provider.
                     properties:
-                      additionalTrustDomains:
-                        description: |-
-                          AdditionalTrustDomains restricts which SPIFFE trust domains an upstream SVID may chain to.
-                          Only valid when certificateSource is SPIFFE. The gateway's own local trust domain is always
-                          implicitly accepted; listing additional trust domains here additionally accepts SVIDs from
-                          them (the gateway must set `spiffe.allowAdditionalTrustDomains` and the Workload API must
-                          deliver the bundle, otherwise the connection fails closed). When empty, only the local trust
-                          domain is accepted. Combine with `verifySubjectAltNames` to pin exact SPIFFE IDs. Each entry
-                          is a trust domain name without the `spiffe://` prefix (e.g. `prod.example.com`). Unavailable or
-                          unusable additional bundles are skipped without affecting other trust domains.
-                        items:
-                          maxLength: 255
-                          minLength: 1
-                          pattern: ^[A-Za-z0-9._-]+$
-                          type: string
-                        maxItems: 64
-                        minItems: 1
-                        type: array
-                        x-kubernetes-list-type: set
                       alpnProtocols:
                         description: ALPN protocols for the TLS handshake. Defaults
                           to `["h2", "http/1.1"]`.
@@ -7038,8 +6883,13 @@ spec:
                         pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                         type: string
                       verifySubjectAltNames:
-                        description: SANs to verify in the server certificate. Defaults
-                          to `sni`, or the destination hostname.
+                        description: |-
+                          Subject Alternative Names (`SAN`)
+                          to verify in the server certificate.
+                          If not present, the destination hostname is automatically used.
+                          When certificateSource is SPIFFE, each entry must be a SPIFFE ID. Its trust domain selects
+                          the SPIRE-supplied bundle used for verification, and the backend must match one of these IDs.
+                          If omitted with SPIFFE, any SVID from the gateway's local trust domain is accepted.
                         items:
                           maxLength: 256
                           minLength: 1
@@ -7067,10 +6917,6 @@ spec:
                       rule: '!has(self.certificateSource) || self.certificateSource
                         != ''SPIFFE'' || (!has(self.mtlsCertificateRef) && !has(self.caCertificateRefs)
                         && !has(self.insecureSkipVerify))'
-                    - message: additionalTrustDomains may only be set when certificateSource
-                        is SPIFFE
-                      rule: '!has(self.additionalTrustDomains) || (has(self.certificateSource)
-                        && self.certificateSource == ''SPIFFE'')'
                     - message: at most one of the fields in [verifySubjectAltNames
                         insecureSkipVerify] may be set
                       rule: (has(self.verifySubjectAltNames)?1:0)+(has(self.insecureSkipVerify)?1:0)
