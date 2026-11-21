@@ -7,6 +7,7 @@ import type { ConfigResource, LlmSettingsResource } from '@/api/configResourcesA
 import type { RuntimeEndpoint } from '@/api/runtimeApi';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
 import { configWarnings, llmSettingsFields, mcpSettingsFields } from '@/config';
+import { duplicateModelNamesDocsUrl, isDuplicateModelNamesWarning } from '@/duplicateModelNames';
 import {
 	runtimeConfigError,
 	useConfigDumpMode,
@@ -259,7 +260,23 @@ export function HomePage() {
 				>
 					<ul className="banner-warning-list">
 						{warnings.map(warning => (
-							<li key={warning}>{warning}</li>
+							<li key={warning}>
+								{warning}
+								{isDuplicateModelNamesWarning(warning) ? (
+									<>
+										{' '}
+										<Button
+											type="link"
+											className="inline-link-button"
+											href={duplicateModelNamesDocsUrl}
+											rel="noreferrer"
+											target="_blank"
+										>
+											Docs
+										</Button>
+									</>
+								) : null}
+							</li>
 						))}
 					</ul>
 				</StatusBanner>
