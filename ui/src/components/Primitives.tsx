@@ -77,6 +77,9 @@ export type DrawerRaw = {
 	// The value of a blank form. Clearing the raw text loads it, so the form can
 	// start over.
 	empty?: unknown;
+	// The value checked against `schemaPath`, for a saved value that may omit
+	// fields the schema requires.
+	validationValue?: (value: unknown) => unknown;
 };
 
 // Provided by a drawer with raw mode; pins it to raw with a reason.
@@ -368,7 +371,10 @@ function checkRaw(text: string, raw: DrawerRaw): { value?: unknown; error: strin
 	if (!text.trim() && 'empty' in raw) return { value: raw.empty, error: null };
 	try {
 		const value = parseSchemaYamlEditorValue(text);
-		return { value, error: configValueError(raw.schemaPath, value) || null };
+		return {
+			value,
+			error: configValueError(raw.schemaPath, raw.validationValue?.(value) ?? value) || null
+		};
 	} catch (err) {
 		return { error: err instanceof Error ? err.message : 'Invalid YAML' };
 	}
@@ -431,9 +437,11 @@ export function Drawer(props: {
 		if (lastErrors.current?.value !== value) {
 			lastErrors.current = {
 				value,
-				errors: configValueErrors(raw.schemaPath, withoutEmptyStrings(value), [
-					...fieldPaths.current.keys()
-				])
+				errors: configValueErrors(
+					raw.schemaPath,
+					withoutEmptyStrings(raw.validationValue?.(value) ?? value),
+					[...fieldPaths.current.keys()]
+				)
 			};
 		}
 		return lastErrors.current.errors;
