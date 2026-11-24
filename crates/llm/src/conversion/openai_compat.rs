@@ -210,4 +210,346 @@ pub mod to_responses {
 			"completions stream fields not sent to responses",
 		)
 	}
+
+	/// Records the first token time, or the gap since the previous token.
+	fn record_token(last_token_at: &mut Option<Instant>, log: &StreamingUsageGuard) {
+		let now = Instant::now();
+		match last_token_at.replace(now) {
+			None => log.update(|r| r.response.first_token = Some(now)),
+			Some(prev) => {
+				let gap = now.duration_since(prev);
+				log.update(|r| r.response.inter_chunk_latencies.record(gap));
+			},
+		}
+	}
+
+	/// Emits the message's `output_item.added` the first time it is needed and returns its index.
+	fn open_message(
+		events: &mut Vec<(&'static str, responses::ResponseStreamEvent)>,
+		sequence_number: &mut u64,
+		message_output_index: &mut Option<u32>,
+		next_output_index: &mut u32,
+		message_item_id: &str,
+	) -> u32 {
+		*message_output_index.get_or_insert_with(|| {
+			let output_index = *next_output_index;
+			*next_output_index += 1;
+			*sequence_number += 1;
+			events.push((
+				"event",
+				responses::ResponseStreamEvent::ResponseOutputItemAdded(
+					responses::ResponseOutputItemAddedEvent {
+						sequence_number: *sequence_number,
+						output_index,
+						item: responses::OutputItem::Message(responses::OutputMessage {
+							content: Vec::new(),
+							id: message_item_id.to_string(),
+							role: responses::AssistantRole::Assistant,
+							phase: None,
+							status: responses::OutputStatus::InProgress,
+						}),
+					},
+				),
+			));
+			output_index
+		})
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn flush_end(
+		events: &mut Vec<(&'static str, responses::ResponseStreamEvent)>,
+		sequence_number: &mut u64,
+		tool_calls: &mut HashMap<u32, (String, String, String, u32)>,
+		reasoning: &mut Option<(String, u32, String)>,
+		pending_stop_reason: &mut Option<completions::FinishReason>,
+		pending_usage: &mut Option<completions::Usage>,
+		message_item_id: &str,
+		message_output_index: &mut Option<u32>,
+		next_output_index: &mut u32,
+		sent_content_part: &bool,
+		text: &str,
+		log: &StreamingUsageGuard,
+		response_builder: &types::responses::ResponseBuilder,
+		completion: &mut Option<String>,
+		logged_tool_calls: &mut Option<LoggedToolCalls>,
+	) {
+		use responses::{
+			AssistantRole, FunctionToolCall, IncompleteDetails, InputTokenDetails, OutputContent,
+			OutputItem, OutputMessage, OutputMessageContent, OutputStatus, OutputTextContent,
+			OutputTokenDetails, ReasoningItem, ReasoningItemContent, ReasoningTextContent,
+			ResponseContentPartDoneEvent, ResponseError, ResponseFunctionCallArgumentsDoneEvent,
+			ResponseOutputItemDoneEvent, ResponseReasoningTextDoneEvent, ResponseStreamEvent,
+			ResponseTextDoneEvent, ResponseUsage,
+		};
+
+		let stop_reason = pending_stop_reason.take();
+		let usage = pending_usage.take();
+		let response_status = match stop_reason.as_ref() {
+			Some(completions::FinishReason::Stop)
+			| Some(completions::FinishReason::ToolCalls)
+			| Some(completions::FinishReason::FunctionCall)
+			| None => responses::Status::Completed,
+			Some(completions::FinishReason::Length) => responses::Status::Incomplete,
+			Some(completions::FinishReason::ContentFilter) => responses::Status::Failed,
+		};
+		let finish_reason = crate::types::serialize_str(&response_status);
+		let tool_parts = logged_tool_calls.as_mut().and_then(|logged_tool_calls| {
+			crate::conversion::completions::finalize_streaming_tool_calls(
+				logged_tool_calls
+					.drain()
+					.map(|(idx, (id, name, arguments))| (idx, id, name, arguments)),
+			)
+		});
+		let mut tool_parts = tool_parts;
+		let mut finish_reason = finish_reason;
+		log.update(|r| {
+			if let Some(completion) = completion.take() {
+				r.response.completion = Some(vec![completion]);
+			}
+			crate::conversion::completions::build_output_messages(
+				&mut r.response,
+				tool_parts.take(),
+				finish_reason.take(),
+			);
+		});
+
+		// Finished items, sorted into output order below — what `response.completed` carries.
+		let mut output: Vec<(u32, OutputItem)> = Vec::new();
+
+		if let Some((item_id, output_index, text)) = reasoning.take() {
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseReasoningTextDone(ResponseReasoningTextDoneEvent {
+					sequence_number: *sequence_number,
+					item_id: item_id.clone(),
+					output_index,
+					content_index: 0,
+					text: text.clone(),
+				}),
+			));
+			let item = OutputItem::Reasoning(ReasoningItem {
+				id: Some(item_id),
+				summary: vec![],
+				content: Some(vec![ReasoningItemContent::ReasoningText(
+					ReasoningTextContent { text },
+				)]),
+				encrypted_content: None,
+				status: Some(OutputStatus::Completed),
+			});
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
+					sequence_number: *sequence_number,
+					output_index,
+					item: item.clone(),
+				}),
+			));
+			output.push((output_index, item));
+		}
+
+		let message_output_index = open_message(
+			events,
+			sequence_number,
+			message_output_index,
+			next_output_index,
+			message_item_id,
+		);
+
+		// Clients record items as their `output_item.done` arrives, so finish them in output
+		// order: a tool call the model made after writing text must not finish before that text.
+		let mut sorted_tools: Vec<_> = tool_calls.drain().collect();
+		sorted_tools.sort_by_key(|(_, (_, _, _, output_index))| *output_index);
+		let tools_after_message = sorted_tools.split_off(
+			sorted_tools
+				.partition_point(|(_, (_, _, _, output_index))| *output_index < message_output_index),
+		);
+
+		let finish_tool_call =
+			|events: &mut Vec<(&'static str, ResponseStreamEvent)>,
+			 sequence_number: &mut u64,
+			 output: &mut Vec<(u32, OutputItem)>,
+			 (item_id, name, buffer, output_index): (String, String, String, u32)| {
+				*sequence_number += 1;
+				events.push((
+					"event",
+					ResponseStreamEvent::ResponseFunctionCallArgumentsDone(
+						ResponseFunctionCallArgumentsDoneEvent {
+							sequence_number: *sequence_number,
+							output_index,
+							name: Some(name.clone()),
+							item_id: item_id.clone(),
+							arguments: buffer.clone(),
+						},
+					),
+				));
+
+				let item = OutputItem::FunctionCall(FunctionToolCall {
+					arguments: buffer,
+					call_id: item_id.clone(),
+					namespace: None,
+					name,
+					caller: None,
+					id: Some(item_id),
+					status: Some(OutputStatus::Completed),
+					r#async: None,
+				});
+				*sequence_number += 1;
+				events.push((
+					"event",
+					ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
+						sequence_number: *sequence_number,
+						output_index,
+						item: item.clone(),
+					}),
+				));
+				output.push((output_index, item));
+			};
+
+		for (_, tool) in sorted_tools {
+			finish_tool_call(events, sequence_number, &mut output, tool);
+		}
+
+		let mut content = Vec::new();
+		if *sent_content_part {
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseOutputTextDone(ResponseTextDoneEvent {
+					sequence_number: *sequence_number,
+					item_id: message_item_id.to_string(),
+					output_index: message_output_index,
+					content_index: 0,
+					text: text.to_string(),
+					logprobs: None,
+				}),
+			));
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseContentPartDone(ResponseContentPartDoneEvent {
+					sequence_number: *sequence_number,
+					item_id: message_item_id.to_string(),
+					output_index: message_output_index,
+					content_index: 0,
+					part: OutputContent::OutputText(OutputTextContent {
+						annotations: Vec::new(),
+						logprobs: None,
+						text: text.to_string(),
+					}),
+				}),
+			));
+			content.push(OutputMessageContent::OutputText(OutputTextContent {
+				annotations: Vec::new(),
+				logprobs: None,
+				text: text.to_string(),
+			}));
+		}
+
+		let message = OutputItem::Message(OutputMessage {
+			content,
+			id: message_item_id.to_string(),
+			role: AssistantRole::Assistant,
+			phase: None,
+			status: OutputStatus::Completed,
+		});
+		*sequence_number += 1;
+		events.push((
+			"event",
+			ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
+				sequence_number: *sequence_number,
+				output_index: message_output_index,
+				item: message.clone(),
+			}),
+		));
+		output.push((message_output_index, message));
+
+		for (_, tool) in tools_after_message {
+			finish_tool_call(events, sequence_number, &mut output, tool);
+		}
+		output.sort_by_key(|(output_index, _)| *output_index);
+		let output: Vec<OutputItem> = output.into_iter().map(|(_, item)| item).collect();
+
+		if let Some(ref u) = usage {
+			log.update(|r| {
+				r.response.input_tokens = Some(u.prompt_tokens as u64);
+				r.response.output_tokens = Some(u.output_tokens() as u64);
+				r.response.total_tokens = Some(u.total_tokens as u64);
+				r.response.cached_input_tokens = u
+					.prompt_tokens_details
+					.as_ref()
+					.and_then(|d| d.cached_tokens);
+				r.response.cache_creation_input_tokens = u
+					.prompt_tokens_details
+					.as_ref()
+					.and_then(|d| d.cache_write_tokens)
+					.or(u.cache_creation_input_tokens);
+				r.response.reasoning_tokens = u
+					.completion_tokens_details
+					.as_ref()
+					.and_then(|d| d.reasoning_tokens);
+			});
+		}
+
+		let usage_obj = usage.map(|u| ResponseUsage {
+			input_tokens: u.prompt_tokens,
+			output_tokens: u.output_tokens(),
+			total_tokens: u.total_tokens,
+			input_tokens_details: InputTokenDetails {
+				cached_tokens: u
+					.prompt_tokens_details
+					.as_ref()
+					.and_then(|d| d.cached_tokens)
+					.unwrap_or(0) as u32,
+				cache_write_tokens: u
+					.prompt_tokens_details
+					.as_ref()
+					.and_then(|d| d.cache_write_tokens)
+					.or(u.cache_creation_input_tokens)
+					.map(|tokens| tokens as i64),
+				cache_write_tokens_details: None,
+			},
+			output_tokens_details: OutputTokenDetails {
+				reasoning_tokens: u
+					.completion_tokens_details
+					.as_ref()
+					.and_then(|d| d.reasoning_tokens)
+					.unwrap_or(0) as u32,
+			},
+		});
+
+		*sequence_number += 1;
+		let mut done_event = match stop_reason {
+			Some(completions::FinishReason::Stop)
+			| Some(completions::FinishReason::ToolCalls)
+			| Some(completions::FinishReason::FunctionCall)
+			| None => response_builder.completed_event(*sequence_number, usage_obj),
+			Some(completions::FinishReason::Length) => response_builder.incomplete_event(
+				*sequence_number,
+				usage_obj,
+				IncompleteDetails {
+					reason: "max_tokens".to_string(),
+				},
+			),
+			Some(completions::FinishReason::ContentFilter) => response_builder.failed_event(
+				*sequence_number,
+				usage_obj,
+				ResponseError {
+					code: responses::ResponseErrorCode::Other("content_filter".to_string()),
+					message: "Content filtered".to_string(),
+					misalignment: None,
+				},
+			),
+		};
+
+		match &mut done_event {
+			ResponseStreamEvent::ResponseCompleted(e) => e.response.output = output,
+			ResponseStreamEvent::ResponseIncomplete(e) => e.response.output = output,
+			ResponseStreamEvent::ResponseFailed(e) => e.response.output = output,
+			_ => {},
+		}
+
+		events.push(("event", done_event));
+	}
 }
