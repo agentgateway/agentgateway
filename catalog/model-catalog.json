@@ -37224,6 +37224,9 @@
               }
             }
           ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
+          ],
           "limits": {
             "context": 1050000,
             "input": 922000,
@@ -37281,6 +37284,9 @@
               }
             }
           ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
+          ],
           "limits": {
             "context": 400000,
             "input": 272000,
@@ -37329,6 +37335,9 @@
                 "cacheRead": "0.01"
               }
             }
+          ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
           ],
           "limits": {
             "context": 400000,
@@ -37470,6 +37479,9 @@
                 "cacheRead": "2.5"
               }
             }
+          ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
           ],
           "limits": {
             "context": 1050000,
@@ -37638,6 +37650,9 @@
               }
             }
           ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
+          ],
           "limits": {
             "context": 1050000,
             "input": 922000,
@@ -37682,6 +37697,9 @@
               "12h": "31.25"
             }
           },
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
+          ],
           "limits": {
             "context": 400000,
             "input": 272000,
@@ -37788,6 +37806,9 @@
                 }
               }
             }
+          ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
           ],
           "limits": {
             "context": 1050000,
@@ -37897,6 +37918,9 @@
               }
             }
           ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
+          ],
           "limits": {
             "context": 1050000,
             "input": 922000,
@@ -38004,6 +38028,9 @@
                 }
               }
             }
+          ],
+          "tags": [
+            "chat_completions_tools_require_no_reasoning"
           ],
           "limits": {
             "context": 1050000,

@@ -1,39 +1,23 @@
-//! Drop records, refusals and reasoning for Messages -> Responses requests, and drops and usage for
-//! Responses -> Messages buffered replies. Translated requests and replies are covered by the goldens.
+//! Prefer golden tests in `golden_tests.rs` for general coverage of request and reply
+//! translations. Use focused tests here for IR behavior the snapshots don't show, such as drop records.
 
 use std::fs;
 
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use crate::conversion::ir::{self, DropReason, Dropped, Effort, Reasoning, ReasoningMode};
+use crate::conversion::ir::{
+	self, DropReason, Dropped, Effort, Reasoning, ReasoningField, ReasoningMode,
+};
 use crate::conversion::responses::from_messages;
+use crate::model_catalog::{Catalog, TestCatalog, tags};
 use crate::types::messages::typed::MessagesResponse;
 use crate::types::responses::typed as responses;
 use crate::{AIError, types};
 
 #[test]
 fn records_request_drops() {
-	let request: types::messages::Request = serde_json::from_value(json!({
-		"model": "gpt-5.6-terra",
-		"max_tokens": 1024,
-		"stop_sequences": ["</end>"],
-		"top_k": 40,
-		"cache_control": {"type": "ephemeral"},
-		"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"},
-		"output_config": {"effort": "low"},
-		"system": [{"type": "text", "text": "cached", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
-		"messages": [{
-			"role": "user",
-			"content": [
-				{"type": "text", "text": "hello", "citations": []},
-				{"type": "mystery"},
-				{"type": "document", "source": {"type": "url", "url": "https://example.com/a.pdf"}, "title": "a.pdf", "context": "ctx"},
-				{"type": "tool_result", "tool_use_id": "call_1", "content": [{"type": "text", "text": "ok"}, {"type": "mystery"}]}
-			]
-		}]
-	}))
-	.expect("failed to parse request");
+	let request = drop_request();
 	let (_, dropped) = translate_request(&request).expect("translates");
 	let dropped = dropped
 		.iter()
@@ -57,6 +41,77 @@ fn records_request_drops() {
 			unsupported("messages[0].content[2].title"),
 		]
 	);
+}
+
+#[test]
+fn records_completions_request_drops() {
+	let (_, dropped) = translate_completions(&drop_request(), None).expect("translates");
+	let dropped = dropped
+		.iter()
+		.map(|dropped| (dropped.path.as_str(), dropped.reason))
+		.collect::<Vec<_>>();
+	let unread = |path| (path, DropReason::Unread);
+	let unsupported = |path| (path, DropReason::Unsupported);
+	assert_eq!(
+		dropped,
+		vec![
+			unread("messages[0].content[1]"),
+			unread("messages[0].content[3].content[1]"),
+			unsupported("system[0].cache_control.ttl"),
+			unsupported("messages[0].content[0].citations"),
+			unsupported("messages[0].content[2]"),
+			unsupported("thinking.budget_tokens"),
+			unsupported("thinking.display"),
+			unsupported("top_k"),
+			unsupported("cache_control"),
+		]
+	);
+}
+
+#[test]
+fn records_unmatched_gemini_signature() {
+	let signature = crate::conversion::GeminiThoughtSignature::encode("missing_call", "signature");
+	let request = serde_json::from_value(json!({
+		"model": "gemini-3.8-flash",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "assistant",
+			"content": [{"type": "thinking", "thinking": "", "signature": signature}],
+		}],
+	}))
+	.expect("failed to parse request");
+
+	let (_, dropped) = translate_completions(&request, None).expect("translates");
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![("messages[0].content[0]", DropReason::Unsupported)]
+	);
+}
+
+fn drop_request() -> types::messages::Request {
+	serde_json::from_value(json!({
+		"model": "gpt-5.6-terra",
+		"max_tokens": 1024,
+		"stop_sequences": ["</end>"],
+		"top_k": 40,
+		"cache_control": {"type": "ephemeral"},
+		"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"},
+		"output_config": {"effort": "low"},
+		"system": [{"type": "text", "text": "cached", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+		"messages": [{
+			"role": "user",
+			"content": [
+				{"type": "text", "text": "hello", "citations": []},
+				{"type": "mystery"},
+				{"type": "document", "source": {"type": "url", "url": "https://example.com/a.pdf"}, "title": "a.pdf", "context": "ctx"},
+				{"type": "tool_result", "tool_use_id": "call_1", "content": [{"type": "text", "text": "ok"}, {"type": "mystery"}]}
+			]
+		}]
+	}))
+	.expect("failed to parse request")
 }
 
 #[test]
@@ -131,6 +186,51 @@ fn refuses_max_tokens_over_u32() {
 	assert_eq!(
 		refusal(request),
 		"messages max_tokens exceeds responses max_output_tokens range"
+	);
+}
+
+#[test]
+fn refuses_completions_max_tokens_over_u32() {
+	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
+	request["max_tokens"] = json!(u64::from(u32::MAX) + 1);
+	let request = serde_json::from_value(request).expect("failed to parse request");
+	match translate_completions(&request, None) {
+		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
+			reason.as_str(),
+			"messages max_tokens exceeds completions max_completion_tokens range"
+		),
+		other => panic!("expected a refusal, got {other:?}"),
+	}
+}
+
+#[test]
+fn refuses_completions_choice_of_dropped_tool() {
+	let fixture = fs::read_to_string("src/tests/requests/messages/server_tools.json")
+		.expect("failed to read fixture");
+	let mut request: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
+	request["tool_choice"] = json!({"type": "tool", "name": "web_search"});
+	let request = serde_json::from_value(request).expect("failed to parse request");
+	match translate_completions(&request, None) {
+		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
+			reason.as_str(),
+			"tool_choice requires a tool that completions cannot send"
+		),
+		other => panic!("expected a refusal, got {other:?}"),
+	}
+}
+
+/// The provider reports a choice of a tool the client never declared.
+#[test]
+fn keeps_completions_choice_of_undeclared_tool() {
+	let fixture = fs::read_to_string("src/tests/requests/messages/server_tools.json")
+		.expect("failed to read fixture");
+	let mut request: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
+	request["tool_choice"] = json!({"type": "tool", "name": "missing"});
+	let request = serde_json::from_value(request).expect("failed to parse request");
+	let (request, _) = translate_completions(&request, None).expect("translates");
+	assert_eq!(
+		serde_json::to_value(request.tool_choice).expect("tool choice serializes"),
+		json!({"type": "function", "function": {"name": "missing"}})
 	);
 }
 
@@ -210,11 +310,19 @@ fn parallel_tool_calls(#[case] disable: Option<bool>, #[case] expected: Option<b
 		"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"},
 		"output_config": {"effort": "max"},
 	}),
-	Reasoning { mode: Some(BUDGET), effort: Some(Effort::Max), display: Some("summarized".to_string()) }
+	Reasoning {
+		mode: Some(BUDGET),
+		effort: Some(ReasoningField::new(Effort::Max, "output_config.effort")),
+		display: Some(ReasoningField::new("summarized".to_string(), "thinking.display")),
+	}
 )]
 #[case::effort_only(
 	json!({"output_config": {"effort": "medium"}}),
-	Reasoning { mode: None, effort: Some(Effort::Medium), display: None }
+	Reasoning {
+		mode: None,
+		effort: Some(ReasoningField::new(Effort::Medium, "output_config.effort")),
+		display: None,
+	}
 )]
 fn reads_reasoning(#[case] fields: Value, #[case] expected: Reasoning) {
 	let read =
@@ -222,10 +330,13 @@ fn reads_reasoning(#[case] fields: Value, #[case] expected: Reasoning) {
 	assert_eq!(read.reasoning, expected);
 }
 
-const BUDGET: ReasoningMode = ReasoningMode::Budget {
-	tokens: 1024,
-	fallback_effort: Effort::Low,
-};
+const BUDGET: ReasoningField<ReasoningMode> = ReasoningField::new(
+	ReasoningMode::Budget {
+		tokens: ReasoningField::new(1024, "thinking.budget_tokens"),
+		fallback_effort: Effort::Low,
+	},
+	"thinking",
+);
 
 #[rstest]
 #[case::effort_only(json!({"output_config": {"effort": "medium"}}), json!({"effort": "medium"}), &[])]
@@ -251,6 +362,55 @@ fn sends_reasoning(#[case] fields: Value, #[case] reasoning: Value, #[case] drop
 	assert_eq!(wire["reasoning"], reasoning);
 }
 
+/// The drop names the field that requested reasoning.
+#[rstest]
+#[case::thinking(json!({"thinking": {"type": "adaptive"}}), &["thinking"])]
+#[case::effort(json!({"output_config": {"effort": "low"}}), &["output_config.effort"])]
+#[case::adaptive_with_effort(
+	json!({"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}}),
+	&["output_config.effort"]
+)]
+#[case::budget(
+	json!({"thinking": {"type": "enabled", "budget_tokens": 1024}}),
+	&["thinking.budget_tokens"]
+)]
+#[case::budget_with_effort(
+	json!({
+		"thinking": {"type": "enabled", "budget_tokens": 1024},
+		"output_config": {"effort": "low"},
+	}),
+	&["thinking.budget_tokens", "output_config.effort"]
+)]
+fn drops_reasoning_with_tools(#[case] mut fields: Value, #[case] expected_paths: &[&str]) {
+	fields["tools"] = json!([{"name": "lookup", "input_schema": {"type": "object"}}]);
+	let request = request_with(fields);
+	let catalog = TestCatalog::new([(
+		request.model.as_deref().unwrap(),
+		&[tags::CHAT_COMPLETIONS_TOOLS_REQUIRE_NO_REASONING][..],
+	)]);
+	let (request, dropped) = translate_completions(&request, Some(&catalog)).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+	assert_eq!(wire["reasoning_effort"], "none");
+	let paths = dropped
+		.iter()
+		.map(|dropped| dropped.path.as_str())
+		.collect::<Vec<_>>();
+	assert_eq!(paths, expected_paths);
+}
+
+#[test]
+fn keeps_reasoning_with_tools_for_untagged_model() {
+	let fields = json!({
+		"output_config": {"effort": "low"},
+		"tools": [{"name": "lookup", "input_schema": {"type": "object"}}],
+	});
+	let (request, dropped) =
+		translate_completions(&request_with(fields), Some(&TestCatalog::new([]))).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+	assert_eq!(wire["reasoning_effort"], "low");
+	assert_eq!(dropped, []);
+}
+
 /// The request sent upstream and what was left out of it.
 fn translate_request(
 	request: &types::messages::Request,
@@ -258,6 +418,17 @@ fn translate_request(
 	let mut dropped = ir::Drops::new(true);
 	let request = ir::messages::request::parse(request, &mut dropped)?;
 	let request = ir::responses::request::render(request, &mut dropped)?;
+	Ok((request, dropped.list))
+}
+
+/// The Chat Completions request sent upstream and what was left out of it.
+fn translate_completions(
+	request: &types::messages::Request,
+	catalog: Catalog<'_>,
+) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
+	let mut dropped = ir::Drops::new(true);
+	let request = ir::messages::request::parse(request, &mut dropped)?;
+	let request = ir::completions::request::render(request, catalog, &mut dropped)?;
 	Ok((request, dropped.list))
 }
 
@@ -338,6 +509,50 @@ fn records_reply_drops() {
 	assert_eq!(wire["stop_reason"], "tool_use");
 }
 
+#[test]
+fn records_completions_reply_drops() {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "tool_calls", "message": {
+			"role": "assistant",
+			"content": null,
+			"tool_calls": [
+				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": "{\"q\":\"docs\"}"}},
+				{"type": "custom", "id": "call_2", "custom_tool": {"name": "grep", "input": "docs"}},
+			],
+		}},
+		{"index": 1, "finish_reason": "stop", "message": {"role": "assistant", "content": "other"}},
+	]));
+	let mut dropped = ir::Drops::new(true);
+	ir::completions::reply::parse(reply, &mut dropped).expect("parses");
+	let dropped = dropped
+		.list
+		.iter()
+		.map(|dropped| (dropped.path.as_str(), dropped.reason))
+		.collect::<Vec<_>>();
+	assert_eq!(
+		dropped,
+		vec![
+			("choices[1]", DropReason::Unread),
+			("choices[0].message.tool_calls[1]", DropReason::Unread),
+		]
+	);
+}
+
+#[test]
+fn skips_empty_completions_text_and_refusal() {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "stop", "message": {
+			"role": "assistant",
+			"content": "",
+			"refusal": "",
+		}},
+	]));
+	let reply = ir::completions::reply::parse(reply, &mut ir::Drops::new(true)).expect("parses");
+	let wire = serde_json::to_value(ir::messages::reply::render(reply)).expect("serializes");
+	assert_eq!(wire["content"], json!([]));
+	assert_eq!(wire["stop_reason"], "end_turn");
+}
+
 /// Responses counts cached tokens inside `input_tokens`; Messages counts them apart.
 #[test]
 fn splits_cache_from_input() {
@@ -371,6 +586,18 @@ fn translate_reply(reply: responses::Response) -> (MessagesResponse, Vec<Dropped
 	let mut dropped = ir::Drops::new(true);
 	let reply = ir::responses::reply::parse(reply, &mut dropped).expect("parses");
 	(ir::messages::reply::render(reply), dropped.list)
+}
+
+/// A buffered Chat Completions reply with `choices` and no usage.
+fn completions_reply(choices: &Value) -> types::completions::typed::Response {
+	serde_json::from_value(json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 0,
+		"model": "gpt-5",
+		"choices": choices,
+	}))
+	.expect("failed to parse reply")
 }
 
 /// The reasoning fixture with its output and usage replaced.

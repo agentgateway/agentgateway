@@ -8,6 +8,7 @@ use std::mem::DropGuard;
 
 use serde_json::Value;
 
+pub mod completions;
 pub mod messages;
 pub mod responses;
 
@@ -17,7 +18,7 @@ pub struct Request {
 	pub model: String,
 	pub max_output_tokens: usize,
 	/// The leading system prompt; later system turns stay in `messages`.
-	pub instructions: Vec<TextPart>,
+	pub instructions: Option<Instructions>,
 	pub messages: Vec<Message>,
 	pub temperature: Option<f32>,
 	pub top_p: Option<f32>,
@@ -33,6 +34,14 @@ pub struct Request {
 	pub parallel_tool_calls: Option<bool>,
 	/// Request-wide automatic cache mark.
 	pub cache: Option<CacheMark>,
+}
+
+/// The leading system prompt in the shape the client sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Instructions {
+	/// A plain string, which some destinations send in a different shape from a single part.
+	Text(String),
+	Parts(Vec<TextPart>),
 }
 
 /// One turn of the conversation history.
@@ -78,7 +87,7 @@ pub enum Part {
 	},
 	ToolResult {
 		call_id: String,
-		content: Vec<ToolResultPart>,
+		content: ToolResultContent,
 		is_error: Option<bool>,
 		cache: Option<CacheMark>,
 	},
@@ -102,6 +111,14 @@ pub struct Document {
 	pub context: Option<String>,
 	pub citations: Option<Value>,
 	pub cache: Option<CacheMark>,
+}
+
+/// A tool result in the shape the client sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolResultContent {
+	/// A plain string, which some destinations send in a different shape from a single part.
+	Text(String),
+	Parts(Vec<ToolResultPart>),
 }
 
 /// One piece of a tool result.
@@ -142,11 +159,24 @@ pub enum Source {
 /// Reasoning controls as the client gave them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reasoning {
-	pub mode: Option<ReasoningMode>,
+	pub mode: Option<ReasoningField<ReasoningMode>>,
 	/// Never derived from a budget.
-	pub effort: Option<Effort>,
+	pub effort: Option<ReasoningField<Effort>>,
 	/// How the client wants reasoning shown, such as `summarized`.
-	pub display: Option<String>,
+	pub display: Option<ReasoningField<String>>,
+}
+
+/// A reasoning setting and its location in the client's request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReasoningField<T> {
+	pub value: T,
+	pub path: &'static str,
+}
+
+impl<T> ReasoningField<T> {
+	pub const fn new(value: T, path: &'static str) -> Self {
+		Self { value, path }
+	}
 }
 
 /// Whether and how the model may reason before it answers.
@@ -156,7 +186,7 @@ pub enum ReasoningMode {
 	/// The model decides how much to reason.
 	Adaptive,
 	Budget {
-		tokens: u64,
+		tokens: ReasoningField<u64>,
 		/// For destinations that take an effort instead of a budget.
 		fallback_effort: Effort,
 	},
@@ -233,6 +263,11 @@ pub enum ReplyPart {
 		citations: Vec<Citation>,
 	},
 	Refusal(String),
+	/// Reasoning the model reported, with the signature a later turn must replay.
+	Reasoning {
+		text: String,
+		signature: String,
+	},
 	ToolCall {
 		id: String,
 		name: String,
@@ -248,9 +283,11 @@ pub struct Citation {
 }
 
 /// Why the model stopped. Tool-call and refusal stops are left to the writer, which sees the parts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopReason {
 	Completed,
+	/// The output matched this client stop sequence.
+	StopSequence(String),
 	/// The output reached a token limit.
 	Length,
 	ContentFilter,
@@ -266,6 +303,8 @@ pub struct Usage {
 	/// `None` when the provider did not say, which is not the same as zero.
 	pub cache_read_tokens: Option<u64>,
 	pub cache_write_tokens: Option<u64>,
+	pub input_audio_tokens: Option<u64>,
+	pub output_audio_tokens: Option<u64>,
 }
 
 /// The fields and parts one translation left out, kept only while `recording`.
@@ -297,6 +336,14 @@ impl Drops {
 		)
 	}
 
+	pub fn unsupported(&mut self, path: impl FnOnce() -> String) {
+		self.record(DropReason::Unsupported, path);
+	}
+
+	pub fn unread(&mut self, path: impl FnOnce() -> String) {
+		self.record(DropReason::Unread, path);
+	}
+
 	/// Notes a drop at the path `path` builds.
 	pub fn record(&mut self, reason: DropReason, path: impl FnOnce() -> String) {
 		if self.recording {
@@ -304,6 +351,13 @@ impl Drops {
 				path: path(),
 				reason,
 			});
+		}
+	}
+
+	/// Runs `record` only while recording, for drops that take work to find.
+	pub fn when_recording(&mut self, record: impl FnOnce(&mut Self)) {
+		if self.recording {
+			record(self);
 		}
 	}
 }

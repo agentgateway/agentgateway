@@ -222,7 +222,7 @@ fn gemini_thought_signature_round_trips_through_messages_thinking_block() {
 		]
 	}))
 	.unwrap();
-	let translated = super::from_messages::translate_request(&request).unwrap();
+	let translated = super::from_messages::translate_request(&request, None).unwrap();
 	let next_request: Value = serde_json::to_value(&translated).unwrap();
 	let calls = next_request["messages"][1]["tool_calls"]
 		.as_array()
@@ -273,7 +273,7 @@ fn messages_stop_sequences_are_forwarded_as_chat_completions_stop() {
 		"messages": [{"role": "user", "content": "hello"}]
 	}))
 	.unwrap();
-	let translated = super::from_messages::translate(&request).unwrap();
+	let translated = super::from_messages::translate(&request, None).unwrap();
 	let translated: serde_json::Value = serde_json::from_slice(&translated).unwrap();
 	assert_eq!(translated["stop"], serde_json::json!(["STOPPROBE", "DONE"]));
 }
@@ -484,7 +484,7 @@ mod thinking_round_trip {
 		}))
 		.unwrap();
 		let translated: Value =
-			serde_json::from_slice(&from_messages::translate(&request).unwrap()).unwrap();
+			serde_json::from_slice(&from_messages::translate(&request, None).unwrap()).unwrap();
 		let msgs = translated["messages"].as_array().unwrap();
 		assert_eq!(msgs.len(), 4);
 		// A redacted block holds nothing an engine can replay, so the turn keeps its signed block.

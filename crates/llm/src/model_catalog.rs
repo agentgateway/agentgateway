@@ -25,6 +25,10 @@ pub mod tags {
 	/// Accepts Google's native Gemini request format.
 	pub const VERTEX_GEMINI: &str = "vertex_gemini";
 
+	/// Chat Completions accepts function tools only with reasoning effort set to `none`.
+	pub const CHAT_COMPLETIONS_TOOLS_REQUIRE_NO_REASONING: &str =
+		"chat_completions_tools_require_no_reasoning";
+
 	// Anthropic thinking capabilities.
 
 	/// Supports Anthropic adaptive thinking with an effort level.
