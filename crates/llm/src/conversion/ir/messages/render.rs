@@ -756,11 +756,46 @@ fn split_data_url(mut url: String) -> Result<(String, String), String> {
 /// Messages takes only a schema; any JSON object is a schema that allows any properties.
 impl From<ir::OutputFormat> for messages::OutputFormat {
 	fn from(format: ir::OutputFormat) -> Self {
-		let schema = match format {
+		let mut schema = match format {
 			ir::OutputFormat::JsonObject => json!({"type": "object", "additionalProperties": true}),
 			ir::OutputFormat::JsonSchema { schema, .. } => schema,
 		};
+		normalize_output_schema(&mut schema);
 		Self::JsonSchema { schema }
+	}
+}
+
+fn normalize_output_schema(schema: &mut Value) {
+	let Some(node) = schema.as_object_mut() else {
+		return;
+	};
+	let is_object = match node.get("type") {
+		Some(Value::String(kind)) => kind == "object",
+		Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind.as_str() == Some("object")),
+		_ => false,
+	};
+	if is_object {
+		node
+			.entry("additionalProperties")
+			.or_insert(Value::Bool(false));
+		node.remove("propertyOrdering");
+	}
+	for key in ["properties", "$defs", "definitions"] {
+		if let Some(Value::Object(children)) = node.get_mut(key) {
+			for child in children.values_mut() {
+				normalize_output_schema(child);
+			}
+		}
+	}
+	for key in ["anyOf", "allOf"] {
+		if let Some(Value::Array(children)) = node.get_mut(key) {
+			for child in children {
+				normalize_output_schema(child);
+			}
+		}
+	}
+	if let Some(child) = node.get_mut("items") {
+		normalize_output_schema(child);
 	}
 }
 
