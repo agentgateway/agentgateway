@@ -15,6 +15,7 @@ use tonic_types::{ErrorDetails, StatusExt};
 use crate::common::prelude::*;
 
 const ACTOR_UID: &str = "6f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f";
+const WORKER_SPIFFE_ID: &str = "spiffe://cluster.local/ns/ate-system/sa/ateworker";
 // Port 1 is privileged and outside the ephemeral range: nothing in the test process listens there.
 const UNREACHABLE_ADDR: &str = "127.0.0.1:1";
 
@@ -25,6 +26,11 @@ fn substrate_control_api_wire_tags() {
 	let status = actor.status.unwrap();
 	assert_eq!(status.state, ActorState::Running as i32);
 	assert!(status.worker_assignment.is_some());
+
+	// WorkerAssignment.worker_spiffe_id is field 10 (wire tag 0x52 = (10 << 3) | 2).
+	let decoded =
+		<protos::ateapi::WorkerAssignment as prost::Message>::decode(&b"\x52\x01a"[..]).unwrap();
+	assert_eq!(decoded.worker_spiffe_id, "a");
 
 	let request = protos::ateapi::MintActorJwtRequest {
 		actor: Some(protos::ateapi::ObjectRef {
@@ -235,6 +241,7 @@ impl ateapimock::Handler for IngressHandler {
 					state: 0,
 					worker_assignment: Some(protos::ateapi::WorkerAssignment {
 						worker_pod_ips: vec![self.pod_ip.clone()],
+						worker_spiffe_id: WORKER_SPIFFE_ID.to_owned(),
 					}),
 				}),
 			}),
@@ -303,6 +310,7 @@ impl ateapimock::Handler for SelectiveParkingHandler {
 					state: 0,
 					worker_assignment: Some(protos::ateapi::WorkerAssignment {
 						worker_pod_ips: vec![self.pod_ip.clone()],
+						worker_spiffe_id: WORKER_SPIFFE_ID.to_owned(),
 					}),
 				}),
 			}),
@@ -336,6 +344,7 @@ impl ateapimock::Handler for ParkingHandler {
 					state: 0,
 					worker_assignment: Some(protos::ateapi::WorkerAssignment {
 						worker_pod_ips: vec![self.pod_ip.clone()],
+						worker_spiffe_id: WORKER_SPIFFE_ID.to_owned(),
 					}),
 				}),
 				..Default::default()
