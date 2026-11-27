@@ -38,6 +38,7 @@ enum ActorState {
 // The minimal running-actor assignment required by AgentGateway ingress.
 message WorkerAssignment {
   repeated string worker_pod_ips = 5;
+  string worker_spiffe_id = 10;
 }
 
 message ResourceMetadata {
