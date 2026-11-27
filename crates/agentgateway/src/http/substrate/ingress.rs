@@ -140,6 +140,7 @@ fn status_reason(status: &Status) -> Option<String> {
 #[derive(Debug, Clone)]
 struct CachedAssignment {
 	target: SocketAddr,
+	worker_spiffe_sans: Arc<[crate::transport::tls::ExtendedServerName]>,
 	expires_at: Instant,
 	generation: u64,
 	resumed: bool,
@@ -347,7 +348,15 @@ impl SubstrateIngress {
 		&self,
 		client: &PolicyClient,
 		actor: &ActorRef,
-	) -> Result<(SocketAddr, bool, Option<String>), ResumeError> {
+	) -> Result<
+		(
+			SocketAddr,
+			Arc<[crate::transport::tls::ExtendedServerName]>,
+			bool,
+			Option<String>,
+		),
+		ResumeError,
+	> {
 		let budget = self.request_parking.budget();
 		let deadline = tokio::time::Instant::now() + budget;
 		let result = async {
@@ -422,8 +431,30 @@ impl SubstrateIngress {
 								"invalid worker_assignment.worker_pod_ips[0] {worker_pod_ip:?}: {error}"
 							))
 						})?;
+						let worker_spiffe_id = assignment.worker_spiffe_id;
+						if worker_spiffe_id.is_empty() {
+							return Err(ResumeError::InvalidResponse(
+								"ResumeActor worker assignment did not include a worker SPIFFE ID".to_owned(),
+							));
+						}
+						let spiffe_id = worker_spiffe_id
+							.parse::<::spiffe::SpiffeId>()
+							.map_err(|error| {
+								ResumeError::InvalidResponse(format!(
+									"invalid worker_assignment.worker_spiffe_id {worker_spiffe_id:?}: {error}"
+								))
+							})?;
+						if spiffe_id.path().is_empty() {
+							return Err(ResumeError::InvalidResponse(format!(
+								"worker_assignment.worker_spiffe_id {worker_spiffe_id:?} must include a workload path"
+							)));
+						}
+						let worker_spiffe_sans = Arc::from([crate::transport::tls::ExtendedServerName::URI(
+							spiffe_id.to_string(),
+						)]);
 						return Ok((
 							SocketAddr::new(ip, self.connect_target_port.get()),
+							worker_spiffe_sans,
 							resumed,
 							uid,
 						));
@@ -512,16 +543,16 @@ impl SubstrateIngress {
 					return Err((error, ResolutionSource::Cache));
 				},
 				Err(guard) => {
-					let result = self
-						.resume_actor(client, &actor)
-						.await
-						.map(|(target, resumed, uid)| CachedAssignment {
+					let result = self.resume_actor(client, &actor).await.map(
+						|(target, worker_spiffe_sans, resumed, uid)| CachedAssignment {
 							target,
+							worker_spiffe_sans,
 							expires_at: Instant::now() + self.cache_ttl,
 							generation: self.cache.next_generation.fetch_add(1, Ordering::Relaxed),
 							resumed,
 							uid,
-						});
+						},
+					);
 					let _ = guard.insert(result.clone());
 					match &result {
 						Err(_) => {
@@ -575,6 +606,15 @@ impl SubstrateRequestState {
 			.current
 			.as_ref()
 			.and_then(|current| current.uid.clone())
+	}
+
+	pub(crate) fn worker_spiffe_sans(
+		&self,
+	) -> Option<Arc<[crate::transport::tls::ExtendedServerName]>> {
+		self
+			.current
+			.as_ref()
+			.map(|current| current.worker_spiffe_sans.clone())
 	}
 
 	pub(crate) async fn resolve_target(&mut self) -> Result<Target, ProxyError> {
@@ -704,7 +744,8 @@ impl RequestPolicyTrait for SubstrateIngress {
 			.extensions()
 			.get::<crate::transport::stream::ConnectAuthority>()
 			.map(|authority| authority.0.as_str());
-		let from_connect_tunnel = connect_authority.is_some();
+		let from_connect_tunnel =
+			connect_authority.is_some() || req.method() == ::http::Method::CONNECT;
 		// The application request authority is forwarded unchanged. Its port only
 		// selects an actor port for CONNECT traffic; regular HTTP addresses port 80.
 		let authority = connect_authority
@@ -888,9 +929,12 @@ mod tests {
 		assert!(super::single_header(&headers, TARGET_ACTOR_HEADER).is_none());
 	}
 
+	const TEST_WORKER_SPIFFE_ID: &str = "spiffe://cluster.local/ns/ate-system/sa/ateworker";
+
 	#[derive(Clone)]
 	struct MockControl {
 		pod_ips: Vec<String>,
+		worker_spiffe_id: String,
 		calls: Arc<AtomicUsize>,
 		resumed: bool,
 	}
@@ -919,6 +963,7 @@ mod tests {
 						state: 0,
 						worker_assignment: Some(protos::ateapi::WorkerAssignment {
 							worker_pod_ips: self.pod_ips.clone(),
+							worker_spiffe_id: self.worker_spiffe_id.clone(),
 						}),
 					}),
 					..Default::default()
@@ -968,6 +1013,7 @@ mod tests {
 		let control_calls = Arc::new(AtomicUsize::new(0));
 		let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
 			pod_ips: vec![actor.address().ip().to_string(), "not-an-ip".to_owned()],
+			worker_spiffe_id: TEST_WORKER_SPIFFE_ID.to_owned(),
 			calls: control_calls.clone(),
 			resumed: true,
 		}))
@@ -1019,6 +1065,7 @@ mod tests {
 			.await;
 		let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
 			pod_ips: vec![actor.address().ip().to_string()],
+			worker_spiffe_id: TEST_WORKER_SPIFFE_ID.to_owned(),
 			calls: Arc::new(AtomicUsize::new(0)),
 			resumed: true,
 		}))
@@ -1048,5 +1095,61 @@ mod tests {
 
 		assert_eq!(response.status(), ::http::StatusCode::SERVICE_UNAVAILABLE);
 		assert!(response.headers().get(STALE_ASSIGNMENT_HEADER).is_none());
+	}
+
+	#[tokio::test]
+	async fn rejects_missing_or_invalid_worker_spiffe_id_without_caching() {
+		for bad_spiffe_id in [
+			"",
+			"https://cluster.local/ns/ate-system/sa/ateworker",
+			"spiffe://cluster.local",
+			"not-a-spiffe-id",
+		] {
+			let control_calls = Arc::new(AtomicUsize::new(0));
+			let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
+				pod_ips: vec!["127.0.0.1".to_owned()],
+				worker_spiffe_id: bad_spiffe_id.to_owned(),
+				calls: control_calls.clone(),
+				resumed: true,
+			}))
+			.await;
+
+			let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+			let mut proxy = setup_proxy_test("{}")
+				.unwrap()
+				.with_raw_backend(dynamic.into())
+				.with_bind(simple_bind())
+				.with_route(basic_named_route(strng::literal!("/dynamic")));
+			proxy
+				.attach_route_policy(serde_json::json!({
+					"substrateIngress": {
+						"host": control.address.to_string(),
+						"connectTargetPort": 8443,
+						"cacheTtl": "5s"
+					}
+				}))
+				.await;
+			let client = proxy.serve_http("bind".into());
+
+			for attempt in 1..=2 {
+				let response = send_request_headers(
+					client.clone(),
+					Method::GET,
+					"http://application.example/",
+					&[(TARGET_ACTOR_HEADER, "my-space/my-actor")],
+				)
+				.await;
+				assert_eq!(
+					response.status(),
+					::http::StatusCode::INTERNAL_SERVER_ERROR,
+					"bad worker_spiffe_id {bad_spiffe_id:?} must fail closed on attempt {attempt}"
+				);
+			}
+			assert_eq!(
+				control_calls.load(Ordering::Relaxed),
+				2,
+				"invalid worker_spiffe_id {bad_spiffe_id:?} must not be cached"
+			);
+		}
 	}
 }
