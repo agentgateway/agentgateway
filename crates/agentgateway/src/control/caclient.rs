@@ -28,7 +28,7 @@ use istio::ca::IstioCertificateRequest;
 use istio::ca::istio_certificate_service_client::IstioCertificateServiceClient;
 
 use crate::control::{AuthSource, RootCert};
-use crate::http::backendtls::{ExpectedIdentities, VersionedBackendTLS};
+use crate::http::backendtls::{ExpectedIdentities, ExpectedPeerIdentities, VersionedBackendTLS};
 
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum Error {
@@ -216,7 +216,7 @@ impl WorkloadCertificate {
 			config: base.clone(),
 			expected_identities: Some(ExpectedIdentities {
 				roots: self.roots.clone(),
-				identities: identity,
+				identities: ExpectedPeerIdentities::Istio(identity),
 			}),
 			peer_identity_mode: transport::tls::PeerIdentityMode::Istio,
 			client_certificate: None,
