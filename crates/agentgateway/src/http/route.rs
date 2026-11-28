@@ -114,6 +114,15 @@ pub fn select_best_route(
 	listener: &Listener,
 	request: &Request,
 ) -> Option<(Arc<Route>, PathMatch)> {
+	select_best_route_with_mcp(stores, dst, listener, request).map(|(route, path, _)| (route, path))
+}
+
+pub(crate) fn select_best_route_with_mcp(
+	stores: Stores,
+	dst: SocketAddr,
+	listener: &Listener,
+	request: &Request,
+) -> Option<(Arc<Route>, PathMatch, Option<crate::mcp::McpRoute>)> {
 	// Order:
 	// * "Exact" path match.
 	// * "Prefix" path match with largest number of characters.
@@ -166,7 +175,7 @@ pub fn select_best_route(
 				None => (false, None),
 			};
 			if let Some(result) = svc_route_match {
-				return Some(result);
+				return Some((result.0, result.1, None));
 			}
 			if has_svc_routes {
 				// GAMMA: service routes exist but none matched -> reject
@@ -206,9 +215,12 @@ pub fn select_best_route(
 		} else {
 			(None, lowercase_host(host))
 		};
-	let listener_routes = {
+	let (listener_routes, policies) = {
 		let binds = stores.read_binds();
-		binds.get_listener_routes(&listener.key)
+		(
+			binds.get_listener_routes(&listener.key),
+			(request.method() == http::Method::POST).then(|| binds.mcp_tool_lists.applied.clone()),
+		)
 	};
 
 	if let Some(routes) = listener_routes {
@@ -229,14 +241,15 @@ pub fn select_best_route(
 					let selected = route.key.clone();
 					d.route_selection(Some(selected), get_all());
 				});
-				return Some((route, matcher.path.clone()));
+				let mcp_route = policies.and_then(|policies| policies.matched(&route.key));
+				return Some((route, matcher.path.clone(), mcp_route));
 			}
 		}
 		dtrace::trace(|d| {
 			d.route_selection(None, get_all());
 		});
 	}
-	default_response
+	default_response.map(|(route, path)| (route, path, None))
 }
 
 pub fn select_best_route_group(
