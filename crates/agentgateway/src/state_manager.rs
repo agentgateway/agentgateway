@@ -287,7 +287,7 @@ impl LocalClient {
 
 		// Sync binds first, but always run discovery sync even when a new bind cannot open.
 		// Propagating bind errors before discovery sync would skip workload/service state.
-		let bind_result = self.stores.binds.sync_local(
+		let bind_result = self.stores.binds.sync_local_with_tool_lists(
 			config.binds,
 			config.listener_routes,
 			config.listener_tcp_routes,
@@ -295,6 +295,7 @@ impl LocalClient {
 			config.policies,
 			config.backends,
 			config.route_groups,
+			config.mcp_route_policies,
 			prev.binds,
 		);
 		let next_discovery =
@@ -307,6 +308,7 @@ impl LocalClient {
 			.config
 			.budget_policy
 			.apply_registration(config.budget_registration)?;
+		self.stores.binds.write().mcp_tool_lists.reload_succeeded();
 		self.config.config_reload_status.record_success();
 
 		Ok(PreviousState {
@@ -735,6 +737,127 @@ frontendPolicies:
 		assert_eq!(exec.eval(expression).unwrap().as_string().unwrap(), "third");
 	}
 
+	fn file_client(path: &Path) -> LocalClient {
+		let mut config = test_config();
+		config.xds.local_config = Some(ConfigSource::File(path.to_owned()));
+		let config = Arc::new(config);
+		let stores = test_stores();
+		let mut registry = prometheus_client::registry::Registry::default();
+		let metrics = Arc::new(agent_xds::Metrics::new(&mut registry));
+		let client = test_client();
+		let resource_manager = crate::resource_manager::ResourceManager::new(client.clone()).unwrap();
+		LocalClient {
+			config: config.clone(),
+			cfg: ConfigSource::File(path.to_owned()),
+			config_resource_store: None,
+			model_catalog: crate::llm::catalog::ModelCatalog::empty(),
+			stores,
+			client,
+			resource_manager,
+			gateway: config.gateway(),
+			metrics,
+		}
+	}
+
+	fn write_tool_route(path: &Path, routes: &[(&str, &str)], occupied_port: Option<u16>) {
+		use serde_json::json;
+		let mut gateways = json!({"default": {"port": 0, "bindAddress": "127.0.0.1"}});
+		if let Some(port) = occupied_port {
+			gateways["occupied"] = json!({"port": port, "bindAddress": "127.0.0.1"});
+		}
+		let routes: Vec<_> = routes.iter().map(|(name, tool)| json!({
+			"name": name, "gateways": ["default"],
+			"notifyOnMcpAuthorizationChange": true,
+			"policies": {"mcpAuthorization": {"rules": [format!("mcp.tool.name == '{tool}'")]}},
+			"backends": [{"mcp": {"targets": [{"name": "fixture", "mcp": {"host": "http://127.0.0.1:1/mcp"}}]}}]
+		})).collect();
+		fs_err::write(
+			path,
+			json!({"gateways": gateways, "routes": routes}).to_string(),
+		)
+		.unwrap();
+	}
+
+	#[tokio::test]
+	async fn mcp_tool_list_partial_reload_invalidates_on_recovery_to_original_rules() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.json");
+		let local = file_client(&path);
+		let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		write_tool_route(&path, &[("tools", "lookup")], None);
+		let prev = local.reload_config(PreviousState::default()).await.unwrap();
+		let mut changes = {
+			let mut store = local.stores.binds.write();
+			let matched = store
+				.mcp_tool_lists
+				.applied
+				.matched(&"gateway/default/default/tools".into())
+				.unwrap();
+			store.mcp_tool_lists.subscribe(&matched)
+		};
+
+		write_tool_route(
+			&path,
+			&[("tools", "export")],
+			Some(occupied.local_addr().unwrap().port()),
+		);
+		let error = local.reload_config(prev.clone()).await.unwrap_err();
+		assert!(error.to_string().contains("failed to start bind listener"));
+		assert!(!changes.has_changed().unwrap());
+
+		write_tool_route(&path, &[("tools", "lookup")], None);
+		let recovered = local.reload_config(prev).await.unwrap();
+		assert!(changes.has_changed().unwrap());
+		changes.borrow_and_update();
+		local.reload_config(recovered).await.unwrap();
+		assert!(!changes.has_changed().unwrap());
+	}
+
+	#[tokio::test]
+	async fn mcp_tool_list_route_accepts_subscribers_during_partial_reload() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.json");
+		let local = file_client(&path);
+		let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		write_tool_route(&path, &[], None);
+		let prev = local.reload_config(PreviousState::default()).await.unwrap();
+
+		write_tool_route(
+			&path,
+			&[("new", "lookup")],
+			Some(occupied.local_addr().unwrap().port()),
+		);
+		let error = local.reload_config(prev.clone()).await.unwrap_err();
+		assert!(error.to_string().contains("failed to start bind listener"));
+		let key = "gateway/default/default/new".into();
+		let early = {
+			let mut store = local.stores.binds.write();
+			assert!(
+				store
+					.get_listener_routes(&"gateway/default".into())
+					.unwrap()
+					.contains(&key)
+			);
+			let matched = store
+				.mcp_tool_lists
+				.applied
+				.matched(&key)
+				.expect("a live route must already accept watches");
+			store.mcp_tool_lists.subscribe(&matched)
+		};
+
+		write_tool_route(&path, &[("new", "lookup")], None);
+		let recovered = local.reload_config(prev).await.unwrap();
+		let fresh = {
+			let mut store = local.stores.binds.write();
+			let matched = store.mcp_tool_lists.applied.matched(&key).unwrap();
+			store.mcp_tool_lists.subscribe(&matched)
+		};
+		write_tool_route(&path, &[("new", "export")], None);
+		local.reload_config(recovered).await.unwrap();
+		assert!(early.has_changed().unwrap() && fresh.has_changed().unwrap());
+	}
+
 	#[tokio::test]
 	async fn rejected_reload_records_error_and_recovery_clears_it() {
 		let dir = tempfile::tempdir().unwrap();
@@ -743,25 +866,8 @@ frontendPolicies:
 			.await
 			.unwrap();
 
-		let mut config = test_config();
-		config.xds.local_config = Some(ConfigSource::File(path.clone()));
-		let config = Arc::new(config);
-		let stores = test_stores();
-		let mut registry = prometheus_client::registry::Registry::default();
-		let metrics = Arc::new(agent_xds::Metrics::new(&mut registry));
-		let client = test_client();
-		let resource_manager = crate::resource_manager::ResourceManager::new(client.clone()).unwrap();
-		let local_client = LocalClient {
-			config: config.clone(),
-			cfg: ConfigSource::File(path.clone()),
-			config_resource_store: None,
-			model_catalog: crate::llm::catalog::ModelCatalog::empty(),
-			stores,
-			client,
-			resource_manager,
-			gateway: config.gateway(),
-			metrics,
-		};
+		let local_client = file_client(&path);
+		let config = &local_client.config;
 
 		// The initial successful load starts with no recorded error.
 		let prev = local_client
