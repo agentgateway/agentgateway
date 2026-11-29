@@ -764,3 +764,25 @@ fn test_source_connect_headers_sensitive_redacted_in_debug() {
 		"non-sensitive header should still be visible in Debug: {debug}"
 	);
 }
+
+#[test]
+fn request_snapshot_exposes_request_model() {
+	let mut req = ::http::Request::new(Body::empty());
+	req.extensions_mut().insert(RequestModel {
+		request_model: "general".into(),
+		original_model: "general-alias".into(),
+	});
+	let snapshot = snapshot_request(&mut req, true);
+	let exec = Executor::new_request_snapshot(Some(&snapshot));
+	for (expr, want) in [
+		("llm.requestModel", "general"),
+		("llm.originalModel", "general-alias"),
+	] {
+		let exp = Expression::new_strict(expr).unwrap();
+		assert_eq!(
+			exec.eval(&exp).unwrap().json().unwrap(),
+			json!(want),
+			"{expr}"
+		);
+	}
+}

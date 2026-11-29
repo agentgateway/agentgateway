@@ -336,6 +336,33 @@ mod tests {
 		cel::snapshot_request(&mut req, false)
 	}
 
+	/// Response guardrails only see the request snapshot; `llm.requestModel` must still resolve
+	/// so header expressions behave the same in both phases.
+	#[test]
+	fn response_webhook_headers_see_request_model() {
+		let mut req = ::http::Request::builder()
+			.uri("http://example.com/v1/chat/completions")
+			.body(crate::http::Body::empty())
+			.unwrap();
+		req.extensions_mut().insert(cel::RequestModel {
+			request_model: "general".into(),
+			original_model: "general".into(),
+		});
+		let snap = cel::snapshot_request(&mut req, false);
+		let wh = webhook(vec![(
+			HeaderOrPseudo::Header(::http::HeaderName::from_static("x-model")),
+			expr("llm.requestModel"),
+		)]);
+		let resp = build_request_for_response(
+			&wh,
+			EvaluationContext::new(Some(&snap), None),
+			&HeaderMap::new(),
+			vec![],
+		)
+		.unwrap();
+		assert_eq!(resp.headers().get("x-model").unwrap(), "general");
+	}
+
 	fn claims() -> Claims {
 		Claims {
 			inner: serde_json::from_value(serde_json::json!({"sub": "user-123"})).unwrap(),

@@ -606,7 +606,13 @@ impl<'a> Executor<'a> {
 		self.request = Some(req.into());
 		self.api_key = ExtensionOrDirect::Direct(req.api_key.as_ref());
 		self.jwt = ExtensionOrDirect::Direct(req.jwt.as_ref());
-		self.llm = req.llm.as_ref().into();
+		// Same fallback as `set_request_extensions`: the snapshot is usually taken before the LLM
+		// context exists, but the requested model is already known.
+		self.llm = match (&req.llm, &req.request_model) {
+			(Some(llm), _) => LLMView::Context(llm),
+			(None, Some(model)) => LLMView::RequestModel(model),
+			(None, None) => LLMView::None,
+		};
 		self.basic_auth = ExtensionOrDirect::Direct(req.basic_auth.as_ref());
 		self.extauthz = ExtensionOrDirect::Direct(req.extauthz.as_ref());
 		self.extproc = ExtensionOrDirect::Direct(req.extproc.as_ref());
@@ -883,6 +889,7 @@ pub fn snapshot_request(req: &mut crate::http::Request, clear: bool) -> RequestS
 		mcp_guardrails: ext::<McpGuardrailsDynamicMetadata>(req, clear),
 		metadata: ext::<TransformationMetadata>(req, clear),
 		llm: ext::<LLMContext>(req, clear),
+		request_model: ext::<RequestModel>(req, clear),
 		agent: ext::<AgentContext>(req, clear),
 		start_time: ext::<RequestTime>(req, clear),
 	}
@@ -941,6 +948,9 @@ pub struct RequestSnapshot {
 	pub metadata: Option<TransformationMetadata>,
 
 	pub llm: Option<LLMContext>,
+	/// The requested model, so `llm.requestModel` resolves in phases that only see the snapshot
+	/// (such as response guardrails).
+	pub request_model: Option<RequestModel>,
 
 	pub agent: Option<AgentContext>,
 }
