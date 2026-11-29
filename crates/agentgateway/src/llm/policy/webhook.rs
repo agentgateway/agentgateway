@@ -240,6 +240,16 @@ fn apply_header_expressions(
 	}
 }
 
+/// A mask reply carries the whole (masked) conversation back, so it can be as large as the LLM
+/// request itself. The generic response limit (2 MiB) would turn every mask of a long
+/// conversation into a webhook failure; use the LLM buffer limit instead.
+async fn read_webhook_response<T: serde::de::DeserializeOwned>(
+	res: crate::http::Response,
+) -> Result<T, crate::http::Error> {
+	let limit = crate::http::response_buffer_limit(&res).max(crate::llm::DEFAULT_BUFFER_LIMIT);
+	json::from_body_with_limit(res.into_body(), limit).await
+}
+
 pub(super) async fn send_request(
 	client: &PolicyClient,
 	webhook: &Webhook,
@@ -263,7 +273,7 @@ pub(super) async fn send_request(
 			),
 	)
 	.await?;
-	let parsed = json::from_response_body(res).await?;
+	let parsed = read_webhook_response(res).await?;
 	Ok(parsed)
 }
 
@@ -288,7 +298,7 @@ pub(super) async fn send_response(
 			webhook.target.policies.as_slice(),
 		)
 		.await?;
-	let parsed = json::from_response_body(res).await?;
+	let parsed = read_webhook_response(res).await?;
 	Ok(parsed)
 }
 
@@ -555,6 +565,47 @@ mod tests {
 		assert!(matches!(pass, Ok(RequestAction::Pass(_))));
 		let pass = serde_json::from_value::<ResponseAction>(serde_json::json!({}));
 		assert!(matches!(pass, Ok(ResponseAction::Pass(_))));
+	}
+
+	/// A mask reply echoes the whole conversation back; it must not be cut off at the
+	/// generic 2 MiB response limit.
+	#[tokio::test]
+	async fn mask_reply_larger_than_default_response_limit_is_read() {
+		use wiremock::matchers::{method, path};
+		use wiremock::{Mock, MockServer, ResponseTemplate};
+
+		use crate::types::agent::Target;
+
+		let server = MockServer::start().await;
+		let masked = "x".repeat(3 * 1024 * 1024);
+		Mock::given(method("POST"))
+			.and(path("/request"))
+			.respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+				"action": {"body": {"messages": [{"role": "user", "content": masked}]}}
+			})))
+			.mount(&server)
+			.await;
+		let mut wh = webhook(vec![]);
+		wh.target = SimpleBackendReferenceWithPolicies {
+			target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
+				*server.address(),
+			))),
+			policies: vec![],
+		};
+		let verdict = send_request(
+			&crate::test_helpers::policy_client(),
+			&wh,
+			EvaluationContext::new(None, None),
+			&HeaderMap::new(),
+			vec![],
+		)
+		.await
+		.expect("large mask reply is read");
+		assert!(matches!(
+			verdict.action,
+			RequestAction::Mask(MaskAction { body: MaskActionBody::PromptMessages(PromptMessages { ref messages }), .. })
+				if messages[0].content.len() == 3 * 1024 * 1024
+		));
 	}
 
 	/// The policies are honored on the wire: an https webhook is reached with
