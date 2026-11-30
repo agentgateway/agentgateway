@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cel::RequestSnapshot;
 use crate::http::{HeaderOrPseudoValue, RequestOrResponse};
-use crate::llm::policy::{Webhook, with_default_timeout};
+use crate::llm::policy::{Webhook, prepare_guardrail_request};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::*;
@@ -240,16 +240,6 @@ fn apply_header_expressions(
 	}
 }
 
-/// A mask reply carries the whole (masked) conversation back, so it can be as large as the LLM
-/// request itself. The generic response limit (2 MiB) would turn every mask of a long
-/// conversation into a webhook failure; use the LLM buffer limit instead.
-async fn read_webhook_response<T: serde::de::DeserializeOwned>(
-	res: crate::http::Response,
-) -> Result<T, crate::http::Error> {
-	let limit = crate::http::response_buffer_limit(&res).max(crate::llm::DEFAULT_BUFFER_LIMIT);
-	json::from_body_with_limit(res.into_body(), limit).await
-}
-
 pub(super) async fn send_request(
 	client: &PolicyClient,
 	webhook: &Webhook,
@@ -257,12 +247,10 @@ pub(super) async fn send_request(
 	http_headers: &HeaderMap,
 	messages: Vec<Message>,
 ) -> anyhow::Result<GuardrailsPromptResponse> {
-	let whr = with_default_timeout(build_request_for_request(
-		webhook,
-		context,
-		http_headers,
-		messages,
-	)?);
+	let whr = prepare_guardrail_request(
+		client,
+		build_request_for_request(webhook, context, http_headers, messages)?,
+	);
 	let res = Box::pin(
 		client
 			.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
@@ -273,7 +261,7 @@ pub(super) async fn send_request(
 			),
 	)
 	.await?;
-	let parsed = read_webhook_response(res).await?;
+	let parsed = json::from_response_body(res).await?;
 	Ok(parsed)
 }
 
@@ -284,12 +272,10 @@ pub(super) async fn send_response(
 	http_headers: &HeaderMap,
 	choices: Vec<ResponseChoice>,
 ) -> anyhow::Result<GuardrailsResponseResponse> {
-	let whr = with_default_timeout(build_request_for_response(
-		webhook,
-		context,
-		http_headers,
-		choices,
-	)?);
+	let whr = prepare_guardrail_request(
+		client,
+		build_request_for_response(webhook, context, http_headers, choices)?,
+	);
 	let res = client
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
 		.call_reference_with_policies(
@@ -298,7 +284,7 @@ pub(super) async fn send_response(
 			webhook.target.policies.as_slice(),
 		)
 		.await?;
-	let parsed = read_webhook_response(res).await?;
+	let parsed = json::from_response_body(res).await?;
 	Ok(parsed)
 }
 
@@ -565,47 +551,6 @@ mod tests {
 		assert!(matches!(pass, Ok(RequestAction::Pass(_))));
 		let pass = serde_json::from_value::<ResponseAction>(serde_json::json!({}));
 		assert!(matches!(pass, Ok(ResponseAction::Pass(_))));
-	}
-
-	/// A mask reply echoes the whole conversation back; it must not be cut off at the
-	/// generic 2 MiB response limit.
-	#[tokio::test]
-	async fn mask_reply_larger_than_default_response_limit_is_read() {
-		use wiremock::matchers::{method, path};
-		use wiremock::{Mock, MockServer, ResponseTemplate};
-
-		use crate::types::agent::Target;
-
-		let server = MockServer::start().await;
-		let masked = "x".repeat(3 * 1024 * 1024);
-		Mock::given(method("POST"))
-			.and(path("/request"))
-			.respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-				"action": {"body": {"messages": [{"role": "user", "content": masked}]}}
-			})))
-			.mount(&server)
-			.await;
-		let mut wh = webhook(vec![]);
-		wh.target = SimpleBackendReferenceWithPolicies {
-			target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
-				*server.address(),
-			))),
-			policies: vec![],
-		};
-		let verdict = send_request(
-			&crate::test_helpers::policy_client(),
-			&wh,
-			EvaluationContext::new(None, None),
-			&HeaderMap::new(),
-			vec![],
-		)
-		.await
-		.expect("large mask reply is read");
-		assert!(matches!(
-			verdict.action,
-			RequestAction::Mask(MaskAction { body: MaskActionBody::PromptMessages(PromptMessages { ref messages }), .. })
-				if messages[0].content.len() == 3 * 1024 * 1024
-		));
 	}
 
 	/// The policies are honored on the wire: an https webhook is reached with

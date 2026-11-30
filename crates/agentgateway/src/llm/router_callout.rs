@@ -183,6 +183,7 @@ impl VirtualModelCallout {
 			.method(Method::POST)
 			.uri(path)
 			.header(CONTENT_TYPE, content_type)
+			.extension(http::BufferLimit::new(http::buffer_limit(req)))
 			.body(http::Body::from(body))?;
 		for (k, expr) in &self.headers {
 			let value = HeaderOrPseudoValue::from_cel_result(k, exec.eval(expr).ok());

@@ -18,7 +18,11 @@ use crate::telemetry::metrics::{GuardrailAction, GuardrailPhase};
 use crate::types::agent::{BackendTrafficPolicy, HeaderMatch, SimpleBackendReferenceWithPolicies};
 use crate::*;
 
-fn with_default_timeout(mut req: crate::http::Request) -> crate::http::Request {
+fn prepare_guardrail_request(
+	client: &PolicyClient,
+	mut req: crate::http::Request,
+) -> crate::http::Request {
+	client.copy_parent_buffer_limit(&mut req);
 	req
 		.extensions_mut()
 		.insert(BackendRequestTimeout(Duration::from_secs(10)));
