@@ -4,7 +4,8 @@ use std::path::{Component, Path, PathBuf, absolute};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
-use notify::{EventKind, RecursiveMode};
+use notify::{EventKind, EventKindMask, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::RecommendedCache;
 use tokio::sync::mpsc;
 use tracing::warn;
 
@@ -76,13 +77,21 @@ pub fn watch_files_with_options(
 ) -> anyhow::Result<WatchedFiles> {
 	let (raw_tx, mut raw_rx) = mpsc::channel(1);
 
-	let mut watcher =
-		notify_debouncer_full::new_debouncer(Duration::from_millis(250), None, move |res| {
+	let notify_config =
+		notify::Config::default().with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
+	let debounce_config = notify_debouncer_full::Config::default()
+		.with_timeout(Duration::from_millis(250))
+		.with_notify_config(notify_config);
+	let mut watcher = notify_debouncer_full::new_debouncer_opt::<_, RecommendedWatcher, _>(
+		debounce_config,
+		move |res| {
 			futures::executor::block_on(async {
 				let _ = raw_tx.send(res).await;
 			})
-		})
-		.map_err(|e| anyhow!("failed to create file watcher: {e}"))?;
+		},
+		RecommendedCache::new(),
+	)
+	.map_err(|e| anyhow!("failed to create file watcher: {e}"))?;
 
 	let paths = paths
 		.iter()
@@ -258,6 +267,8 @@ fn notify_error_reason(e: &notify::Error) -> String {
 		notify::ErrorKind::WatchNotFound => "No watch was found.".to_string(),
 		notify::ErrorKind::InvalidConfig(config) => format!("Invalid configuration: {config:?}"),
 		notify::ErrorKind::MaxFilesWatch => "OS file watch limit reached.".to_string(),
+		notify::ErrorKind::WatchStartFailed => "Failed to start watching.".to_string(),
+		kind => format!("{kind:?}"),
 	}
 }
 
