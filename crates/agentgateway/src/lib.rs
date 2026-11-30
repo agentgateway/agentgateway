@@ -588,7 +588,8 @@ pub struct RawMetrics {
 	/// Metric names to exclude from collection.
 	#[serde(default)]
 	remove: Vec<String>,
-	/// Custom fields to add to all metrics.
+	/// Custom fields to add to all metrics. Values are not bounded; each distinct value creates a
+	/// new time series.
 	fields: Option<RawMetricFields>,
 }
 

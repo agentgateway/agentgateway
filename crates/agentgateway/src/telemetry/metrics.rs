@@ -363,7 +363,7 @@ impl LabelLimits {
 
 /// Bounds the distinct values recorded for a label. A new value is only admitted when vouched for
 /// (for example, the upstream accepted it); once admitted it is always recorded. Anything else is
-/// recorded as `other`.
+/// recorded as `_OTHER`.
 #[derive(Debug)]
 pub struct LabelValueLimit {
 	name: &'static str,
@@ -390,16 +390,16 @@ impl LabelValueLimit {
 				return Some(value);
 			}
 			if !admit {
-				return Some(strng::literal!("other"));
+				return Some(strng::literal!("_OTHER"));
 			}
 			if seen.len() >= self.max {
 				if !self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
 					warn!(
-						"metric label {} reached its limit of {} distinct values; new values are recorded as \"other\" (set METRICS_LABEL_VALUE_LIMIT to raise it)",
+						"metric label {} reached its limit of {} distinct values; new values are recorded as \"_OTHER\" (set METRICS_LABEL_VALUE_LIMIT to raise it)",
 						self.name, self.max
 					);
 				}
-				return Some(strng::literal!("other"));
+				return Some(strng::literal!("_OTHER"));
 			}
 		}
 		// Admissions are bounded by the limit, so copying the set on each one is cheap overall and
@@ -416,7 +416,7 @@ impl LabelValueLimit {
 		Some(if admitted {
 			value
 		} else {
-			strng::literal!("other")
+			strng::literal!("_OTHER")
 		})
 	}
 }

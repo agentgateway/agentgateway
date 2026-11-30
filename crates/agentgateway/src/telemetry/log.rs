@@ -942,6 +942,13 @@ impl DropOnLog {
 					response.cost_status,
 					Some(CostLookupStatus::Exact | CostLookupStatus::Unpriced)
 				)
+			})
+			|| request_model.as_ref().is_some_and(|model| {
+				log
+					.model_catalog
+					.snapshot()
+					.model(provider.as_str(), model.as_str())
+					.is_some()
 			});
 		let limits = &log.metrics.label_limits;
 		let gen_ai_labels = Arc::new(GenAILabels {
@@ -1772,13 +1779,21 @@ impl Drop for DropOnLog {
 					if mcp::is_known_client_method(&method) {
 						method
 					} else {
-						strng::literal!("other")
+						strng::literal!("_OTHER")
 					}
 				});
+				// Servers commonly report a tool they do not have as a tool error.
+				let unknown_tool = outcome == MCPOutcome::tool_error
+					&& mcp
+						.tool
+						.as_ref()
+						.and_then(|tool| tool.result.as_ref())
+						.and_then(|result| result["content"][0]["text"].as_str())
+						.is_some_and(|text| text.to_ascii_lowercase().contains("unknown tool"));
 				// Resource names are client supplied, so only admit ones the server handled.
 				let resource = log.metrics.label_limits.mcp_resource.limit(
 					mcp.metric_resource_name().map(strng::new),
-					matches!(outcome, MCPOutcome::success | MCPOutcome::tool_error),
+					matches!(outcome, MCPOutcome::success | MCPOutcome::tool_error) && !unknown_tool,
 				);
 				log
 					.metrics
