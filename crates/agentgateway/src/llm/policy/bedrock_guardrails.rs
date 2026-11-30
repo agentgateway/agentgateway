@@ -6,7 +6,7 @@ use crate::cel::GuardDetail;
 use crate::http::auth::{AwsAuth, BackendAuthKind};
 use crate::http::jwt::Claims;
 use crate::llm::bedrock::AwsRegion;
-use crate::llm::policy::{BedrockGuardrails, with_default_timeout};
+use crate::llm::policy::{BedrockGuardrails, prepare_guardrail_request};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName};
@@ -276,7 +276,7 @@ pub async fn send(
 
 	let resp = client
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
-		.call_with_explicit_policies_list(with_default_timeout(req), mock_be, pols)
+		.call_with_explicit_policies_list(prepare_guardrail_request(client, req), mock_be, pols)
 		.await?;
 
 	let status = resp.status();

@@ -5,7 +5,7 @@ use tracing::{debug, warn};
 use crate::http::auth::{AuthorizationLocation, BackendAuth, BackendAuthKind};
 use crate::http::jwt::Claims;
 use crate::llm::policy::{
-	AnalyzeTextConfig, AzureContentSafety, DetectJailbreakConfig, with_default_timeout,
+	AnalyzeTextConfig, AzureContentSafety, DetectJailbreakConfig, prepare_guardrail_request,
 };
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
@@ -219,7 +219,7 @@ async fn send_content_safety_request<Req: Serialize, Resp: serde::de::Deserializ
 
 	let resp = client
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
-		.call_with_explicit_policies_list(with_default_timeout(req), mock_be, pols)
+		.call_with_explicit_policies_list(prepare_guardrail_request(client, req), mock_be, pols)
 		.await?;
 
 	let status = resp.status();

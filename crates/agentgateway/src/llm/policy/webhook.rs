@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cel::RequestSnapshot;
 use crate::http::{HeaderOrPseudoValue, RequestOrResponse};
-use crate::llm::policy::{Webhook, with_default_timeout};
+use crate::llm::policy::{Webhook, prepare_guardrail_request};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::*;
@@ -247,12 +247,10 @@ pub(super) async fn send_request(
 	http_headers: &HeaderMap,
 	messages: Vec<Message>,
 ) -> anyhow::Result<GuardrailsPromptResponse> {
-	let whr = with_default_timeout(build_request_for_request(
-		webhook,
-		context,
-		http_headers,
-		messages,
-	)?);
+	let whr = prepare_guardrail_request(
+		client,
+		build_request_for_request(webhook, context, http_headers, messages)?,
+	);
 	let res = Box::pin(
 		client
 			.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
@@ -274,12 +272,10 @@ pub(super) async fn send_response(
 	http_headers: &HeaderMap,
 	choices: Vec<ResponseChoice>,
 ) -> anyhow::Result<GuardrailsResponseResponse> {
-	let whr = with_default_timeout(build_request_for_response(
-		webhook,
-		context,
-		http_headers,
-		choices,
-	)?);
+	let whr = prepare_guardrail_request(
+		client,
+		build_request_for_response(webhook, context, http_headers, choices)?,
+	);
 	let res = client
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
 		.call_reference_with_policies(
