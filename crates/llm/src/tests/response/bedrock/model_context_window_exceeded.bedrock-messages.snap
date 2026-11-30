@@ -1,0 +1,44 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/model_context_window_exceeded.json
+info:
+  output:
+    message:
+      role: assistant
+      content:
+        - text: The summary so far covers the first
+  stopReason: model_context_window_exceeded
+  usage:
+    inputTokens: 199990
+    outputTokens: 10
+    totalTokens: 200000
+---
+{
+  "response": {
+    "id": "[id]",
+    "type": "message",
+    "role": "assistant",
+    "model": "input-model",
+    "stop_reason": "model_context_window_exceeded",
+    "stop_sequence": null,
+    "usage": {
+      "input_tokens": 199990,
+      "output_tokens": 10
+    },
+    "content": [
+      {
+        "text": "The summary so far covers the first",
+        "type": "text"
+      }
+    ]
+  },
+  "parsed": {
+    "input_tokens": 199990,
+    "output_tokens": 10,
+    "total_tokens": 200000,
+    "provider_model": "input-model",
+    "finish_reasons": [
+      "model_context_window_exceeded"
+    ]
+  }
+}

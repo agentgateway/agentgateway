@@ -1,0 +1,27 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [{ "text": "First candidate: the provider is Gemini." }]
+      },
+      "finishReason": "STOP",
+      "index": 0
+    },
+    {
+      "content": {
+        "role": "model",
+        "parts": [{ "text": "Second candidate: partial" }]
+      },
+      "finishReason": "SAFETY",
+      "index": 1
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 8,
+    "candidatesTokenCount": 11,
+    "totalTokenCount": 19
+  },
+  "modelVersion": "gemini-2.5-pro",
+  "responseId": "resp-multiple-candidates-1"
+}

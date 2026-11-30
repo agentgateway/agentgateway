@@ -1,0 +1,68 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stop_sequence.json
+info:
+  id: chatcmpl-stop-sequence
+  object: chat.completion
+  created: 1772656915
+  model: test-model
+  choices:
+    - index: 0
+      message:
+        role: assistant
+        content: before stop
+      finish_reason: stop
+      stop_reason: STOPPROBE
+  usage:
+    prompt_tokens: 4
+    completion_tokens: 2
+    total_tokens: 6
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "completed",
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": "before stop"
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "completed"
+      }
+    ],
+    "model": "input-model",
+    "usage": {
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 6
+    },
+    "created_at": "[date]",
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 4,
+    "output_tokens": 2,
+    "total_tokens": 6,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 0,
+    "provider_model": "input-model",
+    "response_id": "chatcmpl-stop-sequence",
+    "finish_reasons": [
+      "stop"
+    ]
+  }
+}
