@@ -14,9 +14,10 @@ use rmcp::model::{
 	CacheScope, CallToolRequestMethod, ClientJsonRpcMessage, ClientNotification, ClientRequest,
 	ConstString, DiscoverResult, ExtensionCapabilities, Extensions, GetMeta, Implementation,
 	JsonRpcNotification, JsonRpcRequest, ListPromptsResult, ListResourceTemplatesResult,
-	ListResourcesResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion, RequestId,
-	RequestMetaObject, ResultType, ServerCapabilities, ServerConfig, ServerJsonRpcMessage,
-	ServerNotification, ServerRequest, ServerResult, SubscriptionFilter,
+	ListResourcesResult, ListSkillsRequestMethod, ListSkillsResult, ListToolsResult,
+	PaginatedRequestParams, ProtocolVersion, RequestId, RequestMetaObject, ResultType,
+	ServerCapabilities, ServerConfig, ServerJsonRpcMessage, ServerNotification, ServerRequest,
+	ServerResult, SubscriptionFilter,
 };
 use tracing::{debug, info, warn};
 
@@ -54,6 +55,7 @@ struct ListCursor {
 fn list_params_mut(request: &mut ClientRequest) -> Option<&mut Option<PaginatedRequestParams>> {
 	match request {
 		ClientRequest::ListToolsRequest(r) => Some(&mut r.params),
+		ClientRequest::ListSkillsRequest(r) => Some(&mut r.params),
 		ClientRequest::ListPromptsRequest(r) => Some(&mut r.params),
 		ClientRequest::ListResourcesRequest(r) => Some(&mut r.params),
 		ClientRequest::ListResourceTemplatesRequest(r) => Some(&mut r.params),
@@ -64,6 +66,7 @@ fn list_params_mut(request: &mut ClientRequest) -> Option<&mut Option<PaginatedR
 fn list_next_cursor_mut(result: &mut ServerResult) -> Option<&mut Option<String>> {
 	match result {
 		ServerResult::ListToolsResult(r) => Some(&mut r.next_cursor),
+		ServerResult::ListSkillsResult(r) => Some(&mut r.next_cursor),
 		ServerResult::ListPromptsResult(r) => Some(&mut r.next_cursor),
 		ServerResult::ListResourcesResult(r) => Some(&mut r.next_cursor),
 		ServerResult::ListResourceTemplatesResult(r) => Some(&mut r.next_cursor),
@@ -161,6 +164,11 @@ fn resource_uri(default_target_name: Option<&String>, target: &str, uri: &str) -
 		if let Some(rewritten) = apps::encode_ui_uri(target, uri) {
 			return rewritten;
 		}
+		// Keep the skill scheme and the path leading to SKILL.md intact for manifest
+		// verification and relative references.
+		if let Some(path) = uri.strip_prefix("skill://") {
+			return format!("skill://{target}/{path}");
+		}
 		// Prefix with `service+` for multiplexing whenever the URI has a scheme.
 		// e.g. "http://example.com" → "service+http://example.com"
 		//      "memo:insights"      → "service+memo:insights"
@@ -204,6 +212,26 @@ pub(super) fn rewrite_resource_messages(
 		}
 	}
 	message
+}
+
+/// Rewrites a skill's URIs for the client, keeping only the manifest files that
+/// `allowed` accepts by their upstream URI.
+fn rewrite_skill(
+	default_target_name: Option<&String>,
+	target: &str,
+	skill: &mut rmcp::model::Skill,
+	mut allowed: impl FnMut(&str) -> bool,
+) {
+	skill.uri = resource_uri(default_target_name, target, &skill.uri);
+	if let rmcp::model::SkillResources::Files(resources) = &mut skill.resources {
+		resources.retain_mut(|resource| {
+			if !allowed(&resource.uri) {
+				return false;
+			}
+			resource.uri = resource_uri(default_target_name, target, &resource.uri);
+			true
+		});
+	}
 }
 
 // Namespaces a task id as `<target>+<task id>`, mirroring `resource_uri`.
@@ -348,49 +376,45 @@ pub struct RelayInputs {
 }
 
 impl RelayInputs {
-	pub fn build_new_connections(
+	/// Builds the relay for a request. Targets, clients, and policies always come from these
+	/// inputs; `prev`, the session's existing relay, only supplies upstream connection state.
+	pub fn build(
 		self,
 		ctx: &upstream::IncomingRequestContext,
+		prev: Option<&Relay>,
 	) -> Result<Relay, mcp::Error> {
-		let r = Relay::new_for_request(self.backend, self.policies, self.client, ctx)?;
+		let client = PolicyClient::new(self.client.inputs.clone());
 		Ok(Relay {
+			upstreams: Arc::new(upstream::UpstreamGroup::new_for_request(
+				client.clone(),
+				self.backend,
+				ctx,
+				prev.map(|p| p.upstreams.as_ref()),
+			)?),
+			policies: self.policies,
 			mcp_guardrails: self.mcp_guardrails,
+			policy_client: client,
 			backend_id: Some(self.backend_id),
-			..r
 		})
 	}
 }
 
 impl Relay {
+	#[cfg(test)]
 	pub fn new_for_request(
 		backend: McpBackendGroup,
 		policies: McpAuthorizationSet,
 		client: PolicyClient,
 		ctx: &upstream::IncomingRequestContext,
 	) -> Result<Self, mcp::Error> {
-		let client = PolicyClient::new(client.inputs.clone());
-		Ok(Self {
-			upstreams: Arc::new(upstream::UpstreamGroup::new_for_request(
-				client.clone(),
-				backend,
-				ctx,
-			)?),
+		RelayInputs {
+			backend_id: ResourceName::new("test".into(), "".into()),
+			backend,
 			policies,
 			mcp_guardrails: None,
-			policy_client: client,
-			backend_id: None,
-		})
-	}
-	/// Rebind a reused session to the current route's policies; the session may have been
-	/// created on a different route to the same backend group.
-	pub fn with_inputs(&self, inputs: RelayInputs) -> Self {
-		Self {
-			upstreams: self.upstreams.clone(),
-			policies: inputs.policies,
-			mcp_guardrails: inputs.mcp_guardrails,
-			policy_client: PolicyClient::new(inputs.client.inputs.clone()),
-			backend_id: Some(inputs.backend_id),
+			client,
 		}
+		.build(ctx, None)
 	}
 
 	fn rewrite_outbound_server_messages(
@@ -404,7 +428,23 @@ impl Relay {
 		let policies = self.policies.clone();
 		stream.map_server_messages(move |message| {
 			let message = rewrite_resource_messages(default_target_name.as_ref(), &target, message);
-			let message = rewrite_task_messages(default_target_name.as_ref(), &target, message);
+			let mut message = rewrite_task_messages(default_target_name.as_ref(), &target, message);
+			if let ServerJsonRpcMessage::Response(resp) = &mut message
+				&& let ServerResult::GetSkillResult(get) = &mut resp.result
+			{
+				rewrite_skill(
+					default_target_name.as_ref(),
+					&target,
+					&mut get.skill,
+					|uri| {
+						policies.validate(
+							&rbac::ResourceType::Resource(rbac::ResourceId::new(target.clone(), uri.to_string())),
+							&crate::mcp::guardrails::methods::SKILLS_GET,
+							&cel,
+						)
+					},
+				);
+			}
 
 			let mut resource_allowed = |uri: &str| {
 				// rewrite_tool_list_ui_meta extracts app URIs from tool metadata, apply RBAC against
@@ -596,10 +636,21 @@ impl Relay {
 
 	/// Reverse of `resource_uri`: extracts the service name and original URI from a
 	/// multiplexed URI of the form `service+<original-uri>` (hierarchical or opaque),
-	/// or `ui://service+rest` for Apps UI resources.
+	/// `ui://service+rest` for Apps UI resources, or `skill://service/rest` for skill files.
 	pub fn parse_resource_uri<'a>(&'a self, uri: &str) -> Result<(&'a str, String), UpstreamError> {
 		if let Some(default) = self.upstreams.default_target_name.as_ref() {
 			Ok((default.as_str(), uri.to_string()))
+		} else if let Some(path) = uri.strip_prefix("skill://") {
+			let invalid = || UpstreamError::InvalidRequest("invalid resource URI".to_string());
+			let (target, path) = path.split_once('/').ok_or_else(invalid)?;
+			if path.is_empty() {
+				return Err(invalid());
+			}
+			let validated_name = self
+				.upstreams
+				.get_name(target)
+				.ok_or_else(|| UpstreamError::InvalidRequest(format!("unknown service {target}")))?;
+			Ok((validated_name, format!("skill://{path}")))
 		} else if apps::is_ui_uri(uri) {
 			let (service_name, original_uri) = apps::decode_ui_uri(uri)
 				.ok_or_else(|| UpstreamError::InvalidRequest("invalid resource URI".to_string()))?;
@@ -756,12 +807,7 @@ impl Relay {
 		ctx: &mut IncomingRequestContext,
 	) -> Result<(), UpstreamError>
 	where
-		P: serde::Serialize
-			+ serde::de::DeserializeOwned
-			+ std::fmt::Debug
-			+ Send
-			+ Sync
-			+ rmcp::model::RequestParamsMeta,
+		P: mcp::guardrails::GuardrailParams,
 	{
 		let Some(ext) = self.mcp_guardrails.as_ref() else {
 			return Ok(());
@@ -1031,6 +1077,58 @@ impl Relay {
 			)
 		})
 	}
+
+	pub fn merge_skills(&self) -> Box<MergeFn> {
+		let policies = self.policies.clone();
+		let multiplex = self.is_multiplexing();
+		let default_target_name = self.upstreams.default_target_name.clone();
+		Box::new(move |streams, cel| {
+			let mut merged = ListSkillsResult::default();
+			for (server_name, result) in streams {
+				let ServerResult::ListSkillsResult(mut list) = result else {
+					return Err(incompatible_upstream_result(ListSkillsRequestMethod::VALUE));
+				};
+				if !multiplex {
+					merged.meta = list.meta.take();
+					merged.result_type = list.result_type;
+				}
+				// Authorize against the originating target and the upstream's URI.
+				merged
+					.skills
+					.extend(list.skills.into_iter().filter_map(|mut skill| {
+						policies
+							.validate(
+								&rbac::ResourceType::Resource(rbac::ResourceId::new(
+									server_name.to_string(),
+									skill.uri.clone(),
+								)),
+								&crate::mcp::guardrails::methods::SKILLS_LIST,
+								cel,
+							)
+							.then(|| {
+								rewrite_skill(
+									default_target_name.as_ref(),
+									server_name.as_str(),
+									&mut skill,
+									|uri| {
+										policies.validate(
+											&rbac::ResourceType::Resource(rbac::ResourceId::new(
+												server_name.to_string(),
+												uri.to_string(),
+											)),
+											&crate::mcp::guardrails::methods::SKILLS_LIST,
+											cel,
+										)
+									},
+								);
+								skill
+							})
+					}));
+			}
+			Ok(merged.into())
+		})
+	}
+
 	pub fn merge_resources(&self) -> Box<MergeFn> {
 		let policies = self.policies.clone();
 		let default_target_name = self.upstreams.default_target_name.clone();
@@ -1158,6 +1256,8 @@ impl Relay {
 			&r.request,
 			ClientRequest::DiscoverRequest(_) | ClientRequest::SubscriptionsListenRequest(_)
 		);
+		let skip_unsupported_skills =
+			self.is_multiplexing() && matches!(&r.request, ClientRequest::ListSkillsRequest(_));
 		let selected_upstreams = self
 			.upstreams
 			.iter_named()
@@ -1212,7 +1312,41 @@ impl Relay {
 				let r = request_for_target(name.as_str(), r);
 				let ctx = &*ctx;
 				async move {
-					let result = con.generic_stream(name.as_str(), r, ctx).await;
+					let id = r.id.clone();
+					let mut result = con.generic_stream(name.as_str(), r, ctx).await;
+					if skip_unsupported_skills {
+						// A non-skills target contributes an empty page. Preserve unrelated
+						// HTTP 404s, including a legacy upstream losing its session.
+						result = match result {
+							Err(UpstreamError::InvalidMethod(_)) => {
+								Ok(Messages::from_result(id, ListSkillsResult::default()))
+							},
+							Err(UpstreamError::Http(ClientError::Status(mut response)))
+								if response.status() == StatusCode::NOT_FOUND =>
+							{
+								if let Ok(agent_http::BodyInspection::Complete(body)) =
+									Box::pin(crate::http::inspect_response_body(&mut response)).await
+									&& let Ok(ServerJsonRpcMessage::Error(error)) = serde_json::from_slice(&body)
+									&& error.id.as_ref() == Some(&id)
+									&& error.error.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND
+								{
+									Ok(Messages::from_result(id, ListSkillsResult::default()))
+								} else {
+									Err(UpstreamError::Http(ClientError::Status(response)))
+								}
+							},
+							Ok(stream) => Ok(stream.map_server_messages(move |message| match message {
+								ServerJsonRpcMessage::Error(error)
+									if error.id.as_ref() == Some(&id)
+										&& error.error.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND =>
+								{
+									ServerJsonRpcMessage::response(ListSkillsResult::default().into(), id.clone())
+								},
+								other => other,
+							})),
+							other => other,
+						};
+					}
 					(name, result)
 				}
 			})
@@ -1391,15 +1525,40 @@ impl Relay {
 		let guardrails = self.build_guardrails_ctx(&r, &ctx, vec![service_name.to_string()]);
 		let mcp_log = mcp_log.or_else(|| ctx.extensions().get::<AsyncLog<MCPInfo>>().cloned());
 		let cel = CelExecWrapper::from(ctx.clone());
-		let stream = self.rewrite_outbound_server_messages(
+		let is_directory = matches!(&r.request, ClientRequest::ReadResourceDirectoryRequest(_));
+		let mut stream = self.rewrite_outbound_server_messages(
 			service_name,
 			Box::pin(
 				us.generic_stream(service_name, r, &ctx)
 					.assert_size::<{ GENERIC_STREAM_FUTURE_SIZE }>(),
 			)
 			.await?,
-			cel,
+			cel.clone(),
 		);
+		if is_directory {
+			// Authorize each entry against the upstream's URI.
+			let policies = self.policies.clone();
+			let default_target_name = self.upstreams.default_target_name.clone();
+			let target = service_name.to_string();
+			stream = stream.map_server_messages(move |mut message| {
+				if let ServerJsonRpcMessage::Response(resp) = &mut message
+					&& let ServerResult::ListResourcesResult(dir) = &mut resp.result
+				{
+					dir.resources.retain_mut(|r| {
+						if !policies.validate(
+							&rbac::ResourceType::Resource(rbac::ResourceId::new(target.clone(), r.uri.clone())),
+							&crate::mcp::guardrails::methods::RESOURCES_DIRECTORY_READ,
+							&cel,
+						) {
+							return false;
+						}
+						r.uri = resource_uri(default_target_name.as_ref(), &target, &r.uri);
+						true
+					});
+				}
+				message
+			});
+		}
 		let stream = track_outbound_server_requests_for_downstream(
 			service_name.into(),
 			stream,
@@ -2112,6 +2271,14 @@ fn normalize_outbound_for_protocol(
 			normalize_result_type(&mut r.result_type, downstream_modern);
 			normalize_cache_fields(&mut r.ttl_ms, &mut r.cache_scope, downstream_modern);
 		},
+		ServerResult::ListSkillsResult(r) => {
+			normalize_result_type(&mut r.result_type, downstream_modern);
+			normalize_cache_fields(&mut r.ttl_ms, &mut r.cache_scope, downstream_modern);
+		},
+		ServerResult::GetSkillResult(r) => {
+			normalize_result_type(&mut r.result_type, downstream_modern);
+			normalize_cache_fields(&mut r.ttl_ms, &mut r.cache_scope, downstream_modern);
+		},
 		ServerResult::CompleteResult(r) => normalize_result_type(&mut r.result_type, downstream_modern),
 		ServerResult::GetPromptResult(r) => {
 			normalize_result_type(&mut r.result_type, downstream_modern)
@@ -2172,6 +2339,14 @@ fn with_gateway_cache_policy(mut msg: ServerJsonRpcMessage) -> ServerJsonRpcMess
 			r.cache_scope = Some(CacheScope::Private);
 		},
 		ServerResult::ListPromptsResult(r) => {
+			r.ttl_ms = Some(0);
+			r.cache_scope = Some(CacheScope::Private);
+		},
+		ServerResult::ListSkillsResult(r) => {
+			r.ttl_ms = Some(0);
+			r.cache_scope = Some(CacheScope::Private);
+		},
+		ServerResult::GetSkillResult(r) => {
 			r.ttl_ms = Some(0);
 			r.cache_scope = Some(CacheScope::Private);
 		},

@@ -118,6 +118,15 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 		template: path,
 	})
 	.collect::<Vec<_>>();
+	// Before the generic `:rawPredict` route, which would treat `count-tokens` as a model.
+	endpoints.push(ServingEndpoint {
+		matcher: EndpointMatch::Regex(regex::Regex::new(
+			r"^/(?P<version>v(?:[0-9]+|[0-9]+beta[0-9]+))/projects/[^/]+/locations/[^/]+/publishers/anthropic/models/count-tokens:rawPredict$"
+		).expect("valid Vertex count-tokens route regex")),
+		route_type: Some(AnthropicTokenCount),
+		operation: Some(Op::CountTokens),
+		template: "/${version}/projects/{project}/locations/{location}/publishers/anthropic/models/count-tokens:rawPredict",
+	});
 	for (suffix, route_type, operation, gemini) in [
 		("rawPredict|streamRawPredict", Messages, Op::Chat, false),
 		(
@@ -285,8 +294,7 @@ pub struct ResolvedBackend {
 }
 
 pub enum ResolveResult {
-	/// A response the router serves itself, such as the model list.
-	DirectResponse(Response),
+	ModelDiscovery(Response),
 	Rejected(ProxyResponseReason, Response),
 	Error(Error),
 	Backend(ResolvedBackend),
@@ -448,7 +456,7 @@ impl ModelRouter {
 			return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, response);
 		}
 		if is_model_list_request(req) {
-			return ResolveResult::DirectResponse(self.model_list_response(req, catalog));
+			return ResolveResult::ModelDiscovery(self.model_list_response(req, catalog));
 		}
 		let requested_model = match requested_model(req).await {
 			Ok(requested_model) => requested_model,
@@ -1812,7 +1820,7 @@ mod tests {
 			router.trace_path(&req).as_deref(),
 			Some("/public/foo/v1/models")
 		);
-		let ResolveResult::DirectResponse(response) = router
+		let ResolveResult::ModelDiscovery(response) = router
 			.resolve(
 				&mut req,
 				&llm::catalog::ModelCatalog::default(),
@@ -2516,6 +2524,10 @@ mod tests {
 		assert_eq!(
 			classify("/v1/projects/p/locations/us/publishers/anthropic/models/m:streamRawPredict"),
 			llm::RouteType::Messages
+		);
+		assert_eq!(
+			classify("/v1/projects/p/locations/us/publishers/anthropic/models/count-tokens:rawPredict"),
+			llm::RouteType::AnthropicTokenCount
 		);
 		assert_eq!(classify("/v1/messages"), llm::RouteType::Messages);
 		assert_eq!(

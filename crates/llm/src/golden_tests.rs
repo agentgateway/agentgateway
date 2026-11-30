@@ -244,7 +244,8 @@ mod requests {
 		("codex-assistant-history", &[BEDROCK, GEMINI]),
 		("parallel-tool-call", &[BEDROCK, GEMINI]),
 		("structured-output", &[BEDROCK]),
-		("input-media", &[BEDROCK]),
+		("input-media", &[BEDROCK, COMPLETIONS]),
+		("input-images", &[COMPLETIONS]),
 		("cache_control", &[BEDROCK, GEMINI]),
 		("cache_control_tool_outputs", &[BEDROCK]),
 	];
@@ -330,7 +331,7 @@ mod requests {
 						|i: &mut types::completions::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_completions::translate(&resolved, true)
+							conversion::vertex_gemini::from_completions::translate(&resolved)
 						},
 					),
 					other => panic!("unsupported provider in COMPLETION_REQUESTS: {other}"),
@@ -462,7 +463,7 @@ mod requests {
 						conversion::bedrock::from_responses::translate(i, &bedrock, None, None, None)
 							.map(|r| r.body)
 					}),
-					GEMINI => test_request(GEMINI, &path, |i| {
+					provider @ (COMPLETIONS | GEMINI) => test_request(provider, &path, |i| {
 						conversion::openai_compat::from_responses::translate(i)
 					}),
 					other => panic!("unsupported provider in RESPONSES_REQUESTS: {other}"),
@@ -895,16 +896,11 @@ mod responses {
 			.unwrap_or_else(|e| panic!("{relative_path}: failed to read streaming input file: {e}"));
 		let info = Arc::new(Mutex::new(LLMInfo::new(
 			LLMRequest {
-				input_tokens: None,
 				input_format: InputFormat::Detect(None),
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: strng::literal!("input-model"),
-				original_model: None,
-				provider: Default::default(),
 				streaming: true,
-				params: Default::default(),
-				prompt: None,
-				provider_state: None,
+				..Default::default()
 			},
 			LLMResponse::default(),
 		)));
@@ -1943,16 +1939,11 @@ data: {"type":"message_stop"}
 			.expect("failed to read streaming input file");
 		let info = Arc::new(Mutex::new(LLMInfo::new(
 			LLMRequest {
-				input_tokens: None,
 				input_format: InputFormat::Detect(None),
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: strng::literal!("input-model"),
-				original_model: None,
-				provider: Default::default(),
 				streaming: true,
-				params: Default::default(),
-				prompt: None,
-				provider_state: None,
+				..Default::default()
 			},
 			LLMResponse::default(),
 		)));
@@ -1979,16 +1970,11 @@ data: {"type":"message_stop"}
 			.expect("failed to read streaming input file");
 		let info = Arc::new(Mutex::new(LLMInfo::new(
 			LLMRequest {
-				input_tokens: None,
 				input_format: InputFormat::Detect(None),
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: strng::literal!("input-model"),
-				original_model: None,
-				provider: Default::default(),
 				streaming: true,
-				params: Default::default(),
-				prompt: None,
-				provider_state: None,
+				..Default::default()
 			},
 			LLMResponse::default(),
 		)));

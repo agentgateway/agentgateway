@@ -1,11 +1,17 @@
+import { Link } from '@tanstack/react-router';
 import { Button, Checkbox, Input, Table, Tag } from 'antd';
-import { Info, Pencil, Plus, Server, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Info, Pencil, Plus, Server, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 
-import type { McpSettingsResource } from '@/api/configResourcesApi';
+import type {
+	ConfigResource,
+	McpSettingsResource,
+	McpTargetResource
+} from '@/api/configResourcesApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
-import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
+import { LostFieldsWarning, useChangedFields, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
+import { FreeformCombobox } from '@/components/FreeformCombobox';
 import { GatewayBindingEditor, type GatewayBindingValue } from '@/components/GatewayBindingEditor';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import {
@@ -20,15 +26,15 @@ import {
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
-import {
-	ensureMcp,
-	fileOwnedMcpSettingFields,
-	isDatabaseConfigResource,
-	makeEmptyMcpTarget,
-	upsertMcpTarget
-} from '@/config';
+import { makeEmptyMcpTarget, mcpSettingsFields } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
-import { useDeleteConfigResource, useMcpConfigData, useUpsertConfigResource } from '@/hooks';
+import {
+	useConfigResourcesByKind,
+	useDeleteConfigResource,
+	useRuntimeInfo,
+	useUpsertConfigResource
+} from '@/hooks';
+import { splitMcpResourceId, trimTrailingSlash } from '@/mcp';
 import { BackendPoliciesField } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection, PolicySection } from '@/policies/PolicyLayout';
 import { parseYamlText, toYamlMappingText } from '@/policies/policyUtils';
@@ -36,6 +42,7 @@ import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type {
 	GatewayConfig,
 	McpConfig,
+	McpEndpoint,
 	McpFailureMode,
 	McpPrefixMode,
 	McpStatefulMode,
@@ -45,60 +52,115 @@ import type {
 
 const targetKinds: McpTargetKind[] = ['mcp', 'sse', 'stdio', 'openapi'];
 
-type McpSettingsPatch = Partial<Omit<McpConfig, 'gateways' | 'port' | 'dnsRebindingProtection'>> & {
+type McpSettingsPatch = Partial<
+	Omit<McpConfig, 'gateways' | 'port' | 'statefulMode' | 'dnsRebindingProtection'>
+> & {
+	statefulMode?: McpStatefulMode | null;
 	gateways?: McpConfig['gateways'] | null;
 	port?: number | null;
 	dnsRebindingProtection?: boolean | null;
 };
 
+type McpServerRow = Pick<ConfigResource<'mcp.target'>, 'id' | 'source'> & {
+	target: McpTarget;
+	endpoint?: string;
+};
+
 export function McpServersPage() {
-	const mcpData = useMcpConfigData();
-	const rawConfig = mcpData.rawConfig;
-	const hybrid = mcpData.hybrid;
+	const [serverDrawer, setServerDrawer] = useStickyQueryParam('server');
+	const settingsOpen = serverDrawer === 'settings';
+	const [settingsEndpoint, setSettingsEndpoint] = useState<string | null>(null);
+	const settingsDrawerOpen = settingsOpen || settingsEndpoint !== null;
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const targetQuery = useConfigResourcesByKind('mcp.target');
+	const policyQuery = useConfigResourcesByKind('mcp.policy');
+	const settingsQuery = useConfigResourcesByKind('mcp.settings');
+	const gatewayQuery = useConfigResourcesByKind('traffic.gateway', {
+		enabled: settingsOpen && settingsEndpoint === null
+	});
 	const upsertResource = useUpsertConfigResource();
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
-	const resources = mcpData.resources;
-	const effectiveConfig = mcpData.data;
-	const mcp = effectiveConfig?.mcp;
-	const targets = useMemo(() => mcp?.targets ?? [], [mcp]);
-	const fileOwnedSettingFields = fileOwnedMcpSettingFields(rawConfig.data, hybrid);
+	const targets: McpServerRow[] = (targetQuery.data?.resources ?? []).map(
+		({ id, source, value: { endpoint, ...target } }) => ({ id, source, target, endpoint })
+	);
+	const scopedPaths = new Set(targets.flatMap(({ endpoint }) => endpoint ?? []));
+	const overrideCounts = new Map<string, number>();
+	for (const { id } of policyQuery.data?.resources ?? []) {
+		const { endpoint } = splitMcpResourceId(id);
+		if (!endpoint) continue;
+		scopedPaths.add(endpoint);
+		overrideCounts.set(endpoint, (overrideCounts.get(endpoint) ?? 0) + 1);
+	}
+	const settings = settingsQuery.data?.resources ?? [];
+	const settingOverrideFields = new Map<string, Set<string>>();
+	for (const { id, value } of settings) {
+		if (id === 'default') continue;
+		scopedPaths.add(id);
+		const fields = settingOverrideFields.get(id) ?? new Set<string>();
+		for (const field of mcpSettingsFields) {
+			if (value[field] != null) fields.add(field);
+		}
+		settingOverrideFields.set(id, fields);
+	}
+	const endpointPaths = [...scopedPaths].filter(path => path !== '/mcp');
+	const rowsByEndpoint = new Map<string, McpServerRow[]>();
+	if (!scopedPaths.has('/mcp')) rowsByEndpoint.set('/mcp', []);
+	for (const path of scopedPaths) rowsByEndpoint.set(path, []);
+	for (const row of targets) rowsByEndpoint.get(row.endpoint ?? '/mcp')?.push(row);
+	const mcpEndpointHasTargets = targets.some(row => row.endpoint === '/mcp');
+	const isLoading =
+		runtime.isLoading || targetQuery.isLoading || policyQuery.isLoading || settingsQuery.isLoading;
+	const error = runtime.error ?? targetQuery.error ?? policyQuery.error ?? settingsQuery.error;
+	const settingsLoading = runtime.isLoading || settingsQuery.isLoading || gatewayQuery.isLoading;
+	const settingsError = runtime.error ?? settingsQuery.error ?? gatewayQuery.error;
+	const sharedSettings = {
+		...settings.find(resource => resource.id === 'default' && resource.source === 'database')
+			?.value,
+		...settings.find(resource => resource.id === 'default' && resource.source === 'file')?.value
+	};
+	const settingsId = settingsEndpoint ?? 'default';
+	const fileSettings = settings.find(
+		resource => resource.id === settingsId && resource.source === 'file'
+	)?.value;
+	const storedSettings = settings.find(
+		resource => resource.id === settingsId && resource.source === 'database'
+	)?.value;
+	const fileOwnedSettingFields = hybrid
+		? new Set(mcpSettingsFields.filter(field => Object.hasOwn(fileSettings ?? {}, field)))
+		: undefined;
 	const saving = upsertResource.isPending || deleteResource.isPending;
 	const saveError = upsertResource.error?.message ?? deleteResource.error?.message ?? null;
-	const [editing, setEditing] = useState<{
-		previousName?: string;
-		target: McpTarget;
-	} | null>(null);
+	const [newEndpoint, setNewEndpoint] = useState<string>();
 	const [deletingServer, setDeletingServer] = useState<string | null>(null);
-	const [serverDrawer, setServerDrawer] = useStickyQueryParam('server');
 	const linkedTarget =
 		serverDrawer && serverDrawer !== 'new' && serverDrawer !== 'settings'
-			? targets.find(target => target.name === serverDrawer)
+			? targets.find(target => target.id === serverDrawer)
 			: null;
 	const activeEditing =
-		editing ??
-		(serverDrawer === 'new'
-			? { target: makeEmptyMcpTarget() }
+		serverDrawer === 'new'
+			? { target: makeEmptyMcpTarget(), endpoint: newEndpoint }
 			: linkedTarget
 				? {
-						previousName: linkedTarget.name,
-						target: structuredClone(linkedTarget)
+						previousId: linkedTarget.id,
+						endpoint: linkedTarget.endpoint,
+						target: structuredClone(linkedTarget.target)
 					}
-				: null);
-	const settingsOpen = serverDrawer === 'settings';
+				: null;
 
-	function openNewServer() {
-		setEditing(null);
+	function openNewServer(endpoint?: string) {
+		setNewEndpoint(endpoint);
 		setServerDrawer('new');
 	}
 
-	function openEditServer(target: McpTarget) {
-		setEditing(null);
-		setServerDrawer(target.name);
+	function closeSettingsDrawer() {
+		if (settingsEndpoint !== null) setSettingsEndpoint(null);
+		else closeServerDrawer();
 	}
 
 	function closeServerDrawer() {
-		setEditing(null);
+		setNewEndpoint(undefined);
 		setServerDrawer(null, 'replace');
 	}
 
@@ -115,14 +177,14 @@ export function McpServersPage() {
 						>
 							Settings
 						</Button>
-						<Button type="primary" icon={<Plus size={16} />} onClick={openNewServer}>
+						<Button type="primary" icon={<Plus size={16} />} onClick={() => openNewServer()}>
 							Add server
 						</Button>
 					</div>
 				}
 			/>
 
-			{saveError && !activeEditing && !settingsOpen ? (
+			{saveError && !activeEditing && !settingsDrawerOpen ? (
 				<StatusBanner state="bad" title="Save failed">
 					{saveError}
 				</StatusBanner>
@@ -131,113 +193,109 @@ export function McpServersPage() {
 				<StatusBanner state="ok" title="Configuration saved" />
 			) : null}
 
-			<Panel>
-				{mcpData.isLoading ? (
-					<StatusBanner state="loading" title="Loading MCP servers" />
-				) : mcpData.error ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
-						{mcpData.error.message}
-					</StatusBanner>
-				) : targets.length === 0 ? (
-					<EmptyState
-						title="No MCP servers configured"
-						description="Add a target so the gateway can expose MCP traffic."
-						action={
-							<Button type="primary" icon={<Server size={16} />} onClick={openNewServer}>
-								Add server
-							</Button>
-						}
-					/>
-				) : (
-					<Table<McpTarget>
-						rowKey="name"
-						dataSource={targets}
-						pagination={false}
-						columns={[
-							{ title: 'Name', dataIndex: 'name', className: 'strong' },
-							{
-								title: 'Type',
-								key: 'type',
-								render: (_, target) => <Tag>{transportLabel(targetKind(target))}</Tag>
-							},
-							{
-								title: 'Endpoint',
-								key: 'endpoint',
-								render: (_, target) => <code>{targetEndpoint(target)}</code>
-							},
-							{
-								title: 'State',
-								key: 'state',
-								render: (_, target) => {
-									const warnings = targetWarnings(target);
-									return warnings.length ? (
-										<Tag color="warning">{warnings.length} warnings</Tag>
-									) : (
-										<Tag color="success">ready</Tag>
-									);
-								}
-							},
-							{
-								key: 'actions',
-								align: 'right',
-								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
-								render: (_, target) => {
-									const databaseBacked = isDatabaseConfigResource(
-										resources,
-										'mcp.target',
-										target.name
-									);
-									return (
-										<div className="row-actions">
-											<Tooltip content="Edit server">
-												<Button
-													aria-label="Edit server"
-													icon={<Pencil size={16} />}
-													onClick={() => openEditServer(target)}
-												/>
-											</Tooltip>
-											<Tooltip
-												content={
-													hybrid && !databaseBacked
-														? 'File-owned servers cannot be deleted here'
-														: 'Delete server'
-												}
-											>
-												<Button
-													danger
-													aria-label="Delete server"
-													icon={<Trash2 size={16} />}
-													disabled={saving || (hybrid && !databaseBacked)}
-													onClick={() => setDeletingServer(target.name)}
-												/>
-											</Tooltip>
-										</div>
-									);
-								}
+			{isLoading || error || scopedPaths.size === 0 ? (
+				<Panel>
+					{isLoading ? (
+						<StatusBanner state="loading" title="Loading MCP servers" />
+					) : error ? (
+						<StatusBanner state="bad" title="Configuration API unavailable">
+							{error.message}
+						</StatusBanner>
+					) : targets.length === 0 ? (
+						<EmptyState
+							title="No MCP servers configured"
+							description="Add a target so the gateway can expose MCP traffic."
+							action={
+								<Button type="primary" icon={<Server size={16} />} onClick={() => openNewServer()}>
+									Add server
+								</Button>
 							}
-						]}
-					/>
-				)}
-			</Panel>
+						/>
+					) : (
+						<McpServerTable
+							rows={targets}
+							hybrid={hybrid}
+							saving={saving}
+							onEdit={setServerDrawer}
+							onDelete={setDeletingServer}
+						/>
+					)}
+				</Panel>
+			) : (
+				[...rowsByEndpoint].map(([path, rows]) => {
+					const overrides = overrideCounts.get(path) ?? 0;
+					const settingOverrides = settingOverrideFields.get(path)?.size ?? 0;
+					return (
+						<Panel key={path} className="mcp-endpoint-panel">
+							<div className="mcp-endpoint-header">
+								<div>
+									<h3>{path}</h3>
+									<p>
+										{rows.length} {rows.length === 1 ? 'server' : 'servers'}
+									</p>
+								</div>
+								<div className="page-actions">
+									<Link to="/mcp/policies" search={{ endpoint: path }}>
+										<Button size="small" icon={<ShieldCheck size={14} />}>
+											Policies
+											{overrides ? (
+												<Tag color="purple">
+													{overrides} {overrides === 1 ? 'override' : 'overrides'}
+												</Tag>
+											) : null}
+										</Button>
+									</Link>
+									<Button
+										size="small"
+										icon={<SlidersHorizontal size={14} />}
+										onClick={() => setSettingsEndpoint(path)}
+									>
+										Settings
+										{settingOverrides ? (
+											<Tag color="purple">
+												{settingOverrides} {settingOverrides === 1 ? 'override' : 'overrides'}
+											</Tag>
+										) : null}
+									</Button>
+									<Button
+										size="small"
+										icon={<Plus size={14} />}
+										onClick={() => openNewServer(path === '/mcp' ? undefined : path)}
+									>
+										Add server
+									</Button>
+								</div>
+							</div>
+							{rows.length ? (
+								<McpServerTable
+									rows={rows}
+									hybrid={hybrid}
+									saving={saving}
+									onEdit={setServerDrawer}
+									onDelete={setDeletingServer}
+								/>
+							) : null}
+						</Panel>
+					);
+				})
+			)}
 
-			{activeEditing ? (
+			{activeEditing && !isLoading && !error ? (
 				<McpServerEditor
-					key={activeEditing.previousName ?? 'new'}
+					key={activeEditing.previousId ?? 'new'}
 					initial={activeEditing.target}
-					config={effectiveConfig}
-					previousName={activeEditing.previousName}
-					databaseBacked={
-						hybrid &&
-						(!activeEditing.previousName ||
-							isDatabaseConfigResource(resources, 'mcp.target', activeEditing.previousName))
-					}
+					initialEndpoint={activeEditing.endpoint}
+					endpointOptions={endpointPaths}
+					mcpEndpointHasTargets={mcpEndpointHasTargets}
+					previousId={activeEditing.previousId}
+					allowHybridWrite={!activeEditing.previousId || linkedTarget?.source === 'database'}
 					help={help}
 					saving={saving}
 					saveError={saveError}
 					onCancel={closeServerDrawer}
-					onSave={(target, previousName) => {
+					onSave={(value, previousId) => {
 						upsertResource.mutate(
-							{ kind: 'mcp.target', value: target, previousId: previousName },
+							{ kind: 'mcp.target', value, previousId },
 							{
 								onSuccess: closeServerDrawer
 							}
@@ -245,25 +303,52 @@ export function McpServersPage() {
 					}}
 				/>
 			) : null}
-			{settingsOpen ? (
+			{settingsDrawerOpen && (settingsLoading || settingsError) ? (
+				<Drawer
+					title={settingsEndpoint ? `Settings for ${settingsEndpoint}` : 'Settings'}
+					onClose={closeSettingsDrawer}
+				>
+					{settingsLoading ? (
+						<StatusBanner state="loading" title="Loading MCP settings" />
+					) : (
+						<StatusBanner state="bad" title="Configuration API unavailable">
+							{settingsError?.message}
+						</StatusBanner>
+					)}
+				</Drawer>
+			) : settingsDrawerOpen ? (
 				<McpSettingsDrawer
-					config={effectiveConfig}
-					mcp={mcp}
-					databaseBacked={hybrid}
+					key={settingsId}
+					endpoint={settingsEndpoint ?? undefined}
+					sharedSettings={sharedSettings}
+					config={{
+						gateways: Object.fromEntries(
+							(gatewayQuery.data?.resources ?? []).map(({ id, value }) => [id, value])
+						)
+					}}
+					mcp={{ ...storedSettings, ...fileSettings }}
 					readOnlyFields={fileOwnedSettingFields}
 					help={help}
 					saving={saving}
 					saveError={saveError}
-					onClose={closeServerDrawer}
-					onSave={settings => {
-						const value = Object.fromEntries(
-							Object.entries(settings).filter(([, field]) => field != null)
-						) as McpSettingsResource;
-						upsertResource.mutate(
-							{ kind: 'mcp.settings', value },
-							{
-								onSuccess: closeServerDrawer
+					onClose={closeSettingsDrawer}
+					onSave={value => {
+						const done = { onSuccess: closeSettingsDrawer };
+						// A stored resource without settings would keep an otherwise empty endpoint alive.
+						if (settingsEndpoint && hybrid && Object.keys(value).length === 0) {
+							if (storedSettings) {
+								deleteResource.mutate({ kind: 'mcp.settings', id: settingsId }, done);
+							} else {
+								closeSettingsDrawer();
 							}
+							return;
+						}
+						upsertResource.mutate(
+							{
+								kind: 'mcp.settings',
+								value: settingsEndpoint ? { ...value, endpoint: settingsEndpoint } : value
+							},
+							done
 						);
 					}}
 				/>
@@ -285,7 +370,11 @@ export function McpServersPage() {
 					}}
 				>
 					<p>
-						Delete <strong>{deletingServer}</strong>? Traffic can no longer be sent to this target.
+						Delete <strong>{splitMcpResourceId(deletingServer).name}</strong>
+						{splitMcpResourceId(deletingServer).endpoint
+							? ` from ${splitMcpResourceId(deletingServer).endpoint}`
+							: ''}
+						? Traffic can no longer be sent to this target.
 					</p>
 				</ConfirmDialog>
 			) : null}
@@ -293,23 +382,115 @@ export function McpServersPage() {
 	);
 }
 
+function McpServerTable(props: {
+	rows: McpServerRow[];
+	hybrid: boolean;
+	saving: boolean;
+	onEdit: (id: string) => void;
+	onDelete: (id: string) => void;
+}) {
+	return (
+		<Table<McpServerRow>
+			className="mcp-server-table"
+			rowKey="id"
+			dataSource={props.rows}
+			pagination={false}
+			tableLayout="fixed"
+			columns={[
+				{
+					title: 'Name',
+					key: 'name',
+					width: '24%',
+					className: 'strong',
+					render: (_, { target }) => {
+						const warnings = targetWarnings(target);
+						return (
+							<>
+								{target.name}
+								{warnings.length ? (
+									<Tooltip content={warnings.join(' ')}>
+										<Tag color="warning">
+											{warnings.length} {warnings.length === 1 ? 'warning' : 'warnings'}
+										</Tag>
+									</Tooltip>
+								) : null}
+							</>
+						);
+					}
+				},
+				{
+					title: 'Transport',
+					key: 'transport',
+					width: 160,
+					render: (_, { target }) => <Tag>{transportLabel(targetKind(target))}</Tag>
+				},
+				{
+					title: 'Target',
+					key: 'target',
+					ellipsis: true,
+					render: (_, { target }) => <code>{targetEndpoint(target)}</code>
+				},
+				{
+					key: 'actions',
+					align: 'right',
+					width: 104,
+					onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+					render: (_, { id, source }) => {
+						const canDelete = !props.hybrid || source === 'database';
+						return (
+							<div className="row-actions">
+								<Tooltip content="Edit server">
+									<Button
+										aria-label="Edit server"
+										icon={<Pencil size={16} />}
+										onClick={() => props.onEdit(id)}
+									/>
+								</Tooltip>
+								<Tooltip
+									content={
+										canDelete ? 'Delete server' : 'File-owned servers cannot be deleted here'
+									}
+								>
+									<Button
+										danger
+										aria-label="Delete server"
+										icon={<Trash2 size={16} />}
+										disabled={props.saving || !canDelete}
+										onClick={() => props.onDelete(id)}
+									/>
+								</Tooltip>
+							</div>
+						);
+					}
+				}
+			]}
+		/>
+	);
+}
+
 export function McpSettingsDrawer(props: {
-	config?: GatewayConfig | null;
-	mcp?: McpConfig | null;
-	databaseBacked?: boolean;
+	config?: Pick<GatewayConfig, 'gateways'> | null;
+	endpoint?: string;
+	sharedSettings?: McpSettingsResource;
+	mcp?: McpSettingsResource | null;
 	readOnlyFields?: ReadonlySet<string>;
 	help: SchemaHelp;
 	saving: boolean;
 	saveError?: string | null;
 	onClose: () => void;
-	onSave: (settings: McpSettingsPatch) => void;
+	onSave: (settings: McpSettingsResource) => void;
 }) {
 	return (
-		<Drawer title="Settings" onClose={props.onClose} error={props.saveError}>
+		<Drawer
+			title={props.endpoint ? `Settings for ${props.endpoint}` : 'Settings'}
+			onClose={props.onClose}
+			error={props.saveError}
+		>
 			<McpSettings
 				config={props.config}
+				endpoint={props.endpoint}
+				sharedSettings={props.sharedSettings}
 				mcp={props.mcp}
-				databaseBacked={props.databaseBacked}
 				readOnlyFields={props.readOnlyFields}
 				help={props.help}
 				saving={props.saving}
@@ -320,26 +501,32 @@ export function McpSettingsDrawer(props: {
 }
 
 function McpSettings(props: {
-	config?: GatewayConfig | null;
-	mcp?: McpConfig | null;
-	databaseBacked?: boolean;
+	config?: Pick<GatewayConfig, 'gateways'> | null;
+	endpoint?: string;
+	sharedSettings?: McpSettingsResource;
+	mcp?: McpSettingsResource | null;
 	readOnlyFields?: ReadonlySet<string>;
 	help: SchemaHelp;
 	saving: boolean;
-	onSave: (settings: McpSettingsPatch) => void;
+	onSave: (settings: McpSettingsResource) => void;
 }) {
 	const [binding, setBinding] = useState<GatewayBindingValue>({
 		gateways: props.mcp?.gateways ?? null,
 		port: props.mcp?.port ?? null
 	});
-	const [statefulMode, setStatefulMode] = useState<McpStatefulMode>(
-		props.mcp?.statefulMode ?? 'stateless'
+	// Settings an endpoint leaves unset come from the shared settings.
+	const shared = props.sharedSettings;
+	const inheritLabel = (value?: string | null) => (value ? `Inherit (${value})` : 'Inherit');
+	const inheritDescription = 'Use the shared MCP setting.';
+	const overrideHint = props.endpoint ? 'Overrides the shared MCP setting.' : undefined;
+	const [statefulMode, setStatefulMode] = useState<McpStatefulMode | 'inherit'>(
+		props.mcp?.statefulMode ?? (props.endpoint ? 'inherit' : 'stateful')
 	);
-	const [prefixMode, setPrefixMode] = useState<McpPrefixMode | 'none'>(
-		props.mcp?.prefixMode ?? 'none'
+	const [prefixMode, setPrefixMode] = useState<McpPrefixMode | 'inherit'>(
+		props.mcp?.prefixMode ?? (props.endpoint ? 'inherit' : 'conditional')
 	);
-	const [failureMode, setFailureMode] = useState<McpFailureMode>(
-		props.mcp?.failureMode ?? 'failClosed'
+	const [failureMode, setFailureMode] = useState<McpFailureMode | 'inherit'>(
+		props.mcp?.failureMode ?? (props.endpoint ? 'inherit' : 'failClosed')
 	);
 	const [sseKeepAlive, setSseKeepAlive] = useState(props.mcp?.sseKeepAlive ?? '');
 	const [server, setServer] = useState({
@@ -353,35 +540,32 @@ function McpSettings(props: {
 	);
 	const serverReadOnly = props.readOnlyFields?.has('server');
 	const patch: McpSettingsPatch = {
-		gateways: binding.gateways ?? [],
-		port: binding.gateways != null && binding.gateways.length > 0 ? null : binding.port,
-		statefulMode,
-		prefixMode: prefixMode === 'none' ? null : prefixMode,
-		failureMode,
+		...(props.endpoint
+			? {}
+			: {
+					gateways: binding.gateways ?? [],
+					port: binding.gateways != null && binding.gateways.length > 0 ? null : binding.port
+				}),
+		statefulMode: statefulMode === 'inherit' ? null : statefulMode,
+		prefixMode: prefixMode === 'inherit' ? null : prefixMode,
+		failureMode: failureMode === 'inherit' ? null : failureMode,
 		sseKeepAlive: sseKeepAlive.trim() || null,
-		dnsRebindingProtection: props.mcp?.dnsRebindingProtection || null,
+		dnsRebindingProtection: props.mcp?.dnsRebindingProtection ?? null,
 		server: Object.keys(serverOverrides).length > 0 ? serverOverrides : null
 	};
-	const originalResourceValue = Object.fromEntries(
-		Object.entries({
-			gateways: props.mcp?.gateways,
-			port: props.mcp?.port,
-			statefulMode: props.mcp?.statefulMode,
-			prefixMode: props.mcp?.prefixMode,
-			failureMode: props.mcp?.failureMode,
-			sseKeepAlive: props.mcp?.sseKeepAlive,
-			dnsRebindingProtection: props.mcp?.dnsRebindingProtection || null,
-			server: props.mcp?.server
-		}).filter(([field, value]) => value != null && !props.readOnlyFields?.has(field))
-	);
-	const resourceValue = Object.fromEntries(
-		Object.entries(patch).filter(
-			([field, value]) => value != null && !props.readOnlyFields?.has(field)
-		)
-	);
-	const writablePatch = Object.fromEntries(
-		Object.entries(patch).filter(([field]) => !props.readOnlyFields?.has(field))
-	) as McpSettingsPatch;
+	// The settings resource is replaced as a whole. Fields the form was not used to change keep
+	// their configured value, so defaults the form displays are not written.
+	const writable = (settings: object) =>
+		Object.fromEntries(
+			Object.entries(settings).filter(
+				([field, value]) =>
+					value != null &&
+					mcpSettingsFields.some(known => known === field) &&
+					!props.readOnlyFields?.has(field)
+			)
+		) as McpSettingsResource;
+	const original = writable(props.mcp ?? {});
+	const settings = useChangedFields(original, writable(patch));
 	const bindingReadOnly = Boolean(
 		props.readOnlyFields?.has('gateways') || props.readOnlyFields?.has('port')
 	);
@@ -391,7 +575,7 @@ function McpSettings(props: {
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
-				props.onSave(writablePatch);
+				props.onSave(settings);
 			}}
 		>
 			{props.readOnlyFields?.size ? (
@@ -400,28 +584,30 @@ function McpSettings(props: {
 					saved to the database.
 				</StatusBanner>
 			) : null}
-			<PolicySection
-				icon={<Server size={17} />}
-				title="Gateway binding"
-				description="Choose how MCP is exposed."
-			>
-				<div className="form-grid">
-					<GatewayBindingEditor
-						config={props.config}
-						value={binding}
-						defaultPort={3000}
-						portLabel="Port"
-						portPlaceholder="3000"
-						portTooltip={props.help.field<McpConfig>(
-							'LocalSimpleMcpConfig',
-							'port',
-							'Gateway port for MCP traffic.'
-						)}
-						disabled={bindingReadOnly}
-						onChange={setBinding}
-					/>
-				</div>
-			</PolicySection>
+			{props.endpoint ? null : (
+				<PolicySection
+					icon={<Server size={17} />}
+					title="Gateway binding"
+					description="Choose how MCP is exposed."
+				>
+					<div className="form-grid">
+						<GatewayBindingEditor
+							config={props.config}
+							value={binding}
+							defaultPort={3000}
+							portLabel="Port"
+							portPlaceholder="3000"
+							portTooltip={props.help.field<McpConfig>(
+								'LocalSimpleMcpConfig',
+								'port',
+								'Gateway port for MCP traffic.'
+							)}
+							disabled={bindingReadOnly}
+							onChange={setBinding}
+						/>
+					</div>
+				</PolicySection>
+			)}
 			<CollapsiblePolicySection
 				icon={<SlidersHorizontal size={17} />}
 				title="MCP behavior"
@@ -430,6 +616,7 @@ function McpSettings(props: {
 				<div className="form-grid">
 					<FieldGroup
 						label="State mode"
+						hint={statefulMode === 'inherit' ? undefined : overrideHint}
 						tooltip={props.help.field<McpConfig>(
 							'LocalSimpleMcpConfig',
 							'statefulMode',
@@ -440,6 +627,15 @@ function McpSettings(props: {
 							ariaLabel="State mode"
 							value={statefulMode}
 							options={[
+								...(props.endpoint
+									? [
+											{
+												value: 'inherit' as const,
+												label: inheritLabel(shared?.statefulMode ?? 'stateful'),
+												description: inheritDescription
+											}
+										]
+									: []),
 								{
 									value: 'stateless',
 									label: 'Stateless',
@@ -463,6 +659,7 @@ function McpSettings(props: {
 					</FieldGroup>
 					<FieldGroup
 						label="Prefix mode"
+						hint={prefixMode === 'inherit' ? undefined : overrideHint}
 						tooltip={props.help.field<McpConfig>(
 							'LocalSimpleMcpConfig',
 							'prefixMode',
@@ -473,27 +670,18 @@ function McpSettings(props: {
 							ariaLabel="Prefix mode"
 							value={prefixMode}
 							options={[
-								{
-									value: 'none',
-									label: 'None',
-									description: 'Expose tool names without adding the target name.'
-								},
-								{
-									value: 'always',
-									label: 'Always',
-									description: 'Always prefix exposed tool names with the target name.'
-								},
-								{
-									value: 'conditional',
-									label: 'Conditional',
-									description: 'Prefix only when needed to avoid tool-name conflicts.'
-								},
-								{
-									value: 'never',
-									label: 'Never',
-									description:
-										'Never prefix; calls are routed by tool name, which must be unique across targets.'
-								}
+								...(props.endpoint
+									? [
+											{
+												value: 'inherit' as const,
+												label: inheritLabel(shared?.prefixMode ?? 'conditional'),
+												description: inheritDescription
+											}
+										]
+									: []),
+								{ value: 'conditional', label: 'Conditional' },
+								{ value: 'always', label: 'Always' },
+								{ value: 'never', label: 'Never' }
 							]}
 							schema={props.help.node([
 								'$defs',
@@ -507,12 +695,22 @@ function McpSettings(props: {
 					</FieldGroup>
 					<FieldGroup
 						label="Failure mode"
+						hint={failureMode === 'inherit' ? undefined : overrideHint}
 						tooltip={props.help.field<McpConfig>('LocalSimpleMcpConfig', 'failureMode')}
 					>
 						<EnumSelector
 							ariaLabel="Failure mode"
 							value={failureMode}
 							options={[
+								...(props.endpoint
+									? [
+											{
+												value: 'inherit' as const,
+												label: inheritLabel(shared?.failureMode),
+												description: inheritDescription
+											}
+										]
+									: []),
 								{ value: 'failClosed', label: 'Fail closed' },
 								{ value: 'failOpen', label: 'Fail open' }
 							]}
@@ -523,13 +721,14 @@ function McpSettings(props: {
 					</FieldGroup>
 					<Field
 						label="SSE keep-alive"
+						hint={sseKeepAlive.trim() ? overrideHint : undefined}
 						tooltip={props.help.field<McpConfig>('LocalSimpleMcpConfig', 'sseKeepAlive')}
 					>
 						<Input
 							value={sseKeepAlive}
 							disabled={props.readOnlyFields?.has('sseKeepAlive')}
 							onChange={event => setSseKeepAlive(event.target.value)}
-							placeholder="15s"
+							placeholder={shared?.sseKeepAlive ?? '15s'}
 						/>
 					</Field>
 				</div>
@@ -537,7 +736,16 @@ function McpSettings(props: {
 			<CollapsiblePolicySection
 				icon={<Info size={17} />}
 				title="Server info"
-				description="Override the server info and instructions reported to clients when multiplexing targets."
+				description={
+					props.endpoint
+						? 'Setting any field replaces the shared server info and instructions as a whole.'
+						: 'Override the server info and instructions reported to clients when multiplexing targets.'
+				}
+				summary={
+					props.endpoint && Object.keys(serverOverrides).length > 0 ? (
+						<Tag color="purple">override</Tag>
+					) : undefined
+				}
 			>
 				<div className="form-grid">
 					<Field
@@ -596,23 +804,14 @@ function McpSettings(props: {
 				</Field>
 			</CollapsiblePolicySection>
 			<ConfigDiffSaveActions
-				config={props.config}
-				diffTitle="MCP settings config diff"
+				diffTitle="MCP settings resource diff"
 				saveLabel="Save settings"
 				saving={props.saving}
-				saveDisabled={Object.keys(writablePatch).length === 0}
-				onSave={() => props.onSave(writablePatch)}
-				resourceDiff={
-					props.databaseBacked
-						? {
-								original: originalResourceValue,
-								modified: resourceValue
-							}
-						: undefined
-				}
-				applyDiff={next => {
-					Object.assign(ensureMcp(next), patch);
-				}}
+				saveDisabled={mcpSettingsFields
+					.filter(field => !props.endpoint || (field !== 'gateways' && field !== 'port'))
+					.every(field => props.readOnlyFields?.has(field))}
+				onSave={() => props.onSave(settings)}
+				resourceDiff={{ original, modified: settings }}
 			/>
 		</form>
 	);
@@ -644,17 +843,31 @@ function formFrom(target: McpTarget) {
 
 function McpServerEditor(props: {
 	initial: McpTarget;
-	config?: GatewayConfig | null;
-	previousName?: string;
-	databaseBacked?: boolean;
+	initialEndpoint?: string;
+	endpointOptions: string[];
+	mcpEndpointHasTargets: boolean;
+	previousId?: string;
+	allowHybridWrite: boolean;
 	help: SchemaHelp;
 	saving: boolean;
 	saveError?: string | null;
 	onCancel: () => void;
-	onSave: (target: McpTarget, previousName?: string) => void;
+	onSave: (value: McpTargetResource, previousId?: string) => void;
 }) {
 	const [form, setForm] = useState(() => formFrom(props.initial));
 	const [initialForm] = useState(form);
+	const [endpointText, setEndpointText] = useState(props.initialEndpoint ?? '');
+	// An existing server stays where it is until the endpoint is edited. Otherwise servers for /mcp
+	// go in the top-level list, unless an explicit /mcp endpoint already lists them.
+	const typedEndpoint = trimTrailingSlash(endpointText.trim());
+	const endpoint =
+		props.previousId && endpointText === (props.initialEndpoint ?? '')
+			? props.initialEndpoint
+			: typedEndpoint && typedEndpoint !== '/mcp'
+				? typedEndpoint
+				: props.mcpEndpointHasTargets
+					? '/mcp'
+					: undefined;
 	const {
 		source,
 		name,
@@ -677,11 +890,11 @@ function McpServerEditor(props: {
 			? String(network.backend)
 			: null;
 
-	const merged = useMergedEdits(
-		props.previousName ? props.initial : undefined,
-		safeTargetPreview(),
-		['$defs', 'LocalMcpTarget']
-	);
+	const merged = useMergedEdits(props.previousId ? props.initial : undefined, safeTargetPreview(), [
+		'$defs',
+		'LocalMcpTarget'
+	]);
+	const resource = { ...(merged.value as McpTarget), endpoint };
 
 	function targetPreview() {
 		const base = {
@@ -733,6 +946,8 @@ function McpServerEditor(props: {
 	function validTargetPreview() {
 		try {
 			setError(null);
+			if (endpoint && !endpoint.startsWith('/'))
+				throw new Error('Endpoint path must start with /.');
 			return targetPreview();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Invalid server configuration');
@@ -742,12 +957,12 @@ function McpServerEditor(props: {
 
 	function save() {
 		if (!validTargetPreview()) return;
-		props.onSave(merged.value as McpTarget, props.previousName);
+		props.onSave(resource, props.previousId);
 	}
 
 	return (
 		<Drawer
-			title={props.previousName ? 'Edit MCP server' : 'Add MCP server'}
+			title={props.previousId ? 'Edit MCP server' : 'Add MCP server'}
 			onClose={props.onCancel}
 			error={props.saveError}
 			raw={{
@@ -759,26 +974,24 @@ function McpServerEditor(props: {
 				},
 				empty: makeEmptyMcpTarget()
 			}}
-			dirty={JSON.stringify(form) !== JSON.stringify(initialForm)}
+			dirty={
+				JSON.stringify(form) !== JSON.stringify(initialForm) ||
+				endpointText !== (props.initialEndpoint ?? '')
+			}
 			saving={props.saving}
 			footer={requestClose => (
 				<ConfigDiffSaveActions
-					config={props.config}
-					diffTitle="MCP server config diff"
+					allowHybridWrite={props.allowHybridWrite}
+					diffTitle="MCP server resource diff"
 					saveLabel="Save server"
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={save}
 					beforeDiff={() => Boolean(validTargetPreview())}
-					resourceDiff={
-						props.databaseBacked
-							? () => ({
-									original: props.previousName ? props.initial : {},
-									modified: merged.value
-								})
-							: undefined
-					}
-					applyDiff={next => upsertMcpTarget(next, merged.value as McpTarget, props.previousName)}
+					resourceDiff={{
+						original: props.previousId ? { ...props.initial, endpoint: props.initialEndpoint } : {},
+						modified: resource
+					}}
 				/>
 			)}
 		>
@@ -797,6 +1010,23 @@ function McpServerEditor(props: {
 						value={name}
 						onChange={event => update({ name: event.target.value })}
 						placeholder="weather"
+					/>
+				</Field>
+				<Field
+					label="Endpoint"
+					path="endpoint"
+					tooltip={props.help.field<McpEndpoint>(
+						'LocalMcpEndpoint',
+						'path',
+						'Path of the MCP endpoint serving this target. Leave empty to serve it at /mcp.'
+					)}
+				>
+					<FreeformCombobox
+						ariaLabel="Endpoint"
+						value={endpointText}
+						options={props.endpointOptions}
+						onChange={setEndpointText}
+						placeholder="Default (/mcp)"
 					/>
 				</Field>
 			</div>
@@ -1022,6 +1252,7 @@ function shellDisplayArg(value: string) {
 function targetWarnings(target: McpTarget) {
 	const warnings: string[] = [];
 	if (!target.name.trim()) warnings.push('Server name is required.');
+	if (target.name.includes(':')) warnings.push('Server name must not contain ":".');
 	if ('stdio' in target && !target.stdio.cmd.trim()) warnings.push('Command is required.');
 	if (!('stdio' in target)) {
 		const network = networkTarget(target);

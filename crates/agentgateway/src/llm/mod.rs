@@ -17,7 +17,6 @@ pub use agent_llm::{
 use axum_extra::headers::authorization::Bearer;
 use headers::{ContentEncoding, HeaderMapExt};
 pub use policy::Policy;
-use rand::RngExt;
 use serde::de::DeserializeOwned;
 
 use crate::http::auth::{
@@ -29,7 +28,7 @@ use crate::proxy::httpproxy::PolicyClient;
 use crate::store::{BackendPolicies, LLMResponsePolicies};
 use crate::telemetry::log::{AsyncLog, GuardrailLog, RequestLog};
 use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference, Target};
-use crate::types::loadbalancer::{ActiveHandle, EndpointWithInfo};
+use crate::types::loadbalancer::ActiveHandle;
 use crate::*;
 pub mod model_list;
 pub mod model_router;
@@ -98,35 +97,20 @@ impl AIBackend {
 		}
 	}
 
+	/// Selects a provider the same way service endpoints are selected. `availability` scales a
+	/// provider's score; providers it returns `None` for are used only when no other provider is
+	/// available.
 	pub fn select_provider(
 		&self,
 		affinity_key: Option<u64>,
+		availability: impl Fn(&NamedAIProvider) -> Option<f64>,
 	) -> Option<(Arc<NamedAIProvider>, ActiveHandle)> {
-		if let Some(affinity_key) = affinity_key {
-			let (provider, info) = self.providers.select_by_affinity(affinity_key)?;
-			let handle = self.providers.start_request(provider.name.clone(), &info);
-			return Some((provider, handle));
-		}
-		let iter = self.providers.iter();
-		let index = iter.index();
-		if index.is_empty() {
-			return None;
-		}
-		// Intentionally allow `rand::seq::index::sample` so we can pick the same element twice
-		// This avoids starvation where the worst endpoint gets 0 traffic
-		let a = rand::rng().random_range(0..index.len());
-		let b = rand::rng().random_range(0..index.len());
-		let best = [a, b]
-			.into_iter()
-			.map(|idx| {
-				let (_, EndpointWithInfo { endpoint, info, .. }) =
-					index.get_index(idx).expect("index already checked");
-				(endpoint.clone(), info)
-			})
-			.max_by(|(_, a), (_, b)| a.score().total_cmp(&b.score()));
-		let (ep, ep_info) = best?;
-		let handle = self.providers.start_request(ep.name.clone(), ep_info);
-		Some((ep, handle))
+		let (provider, info, ()) = self.providers.select(affinity_key, |e, last_resort| {
+			let availability = availability(&e.endpoint).or(last_resort.then_some(1.0))?;
+			Some((e.info.score() * availability, ()))
+		})?;
+		let handle = self.providers.start_request(provider.name.clone(), &info);
+		Some((provider, handle))
 	}
 }
 
@@ -422,16 +406,28 @@ fn render_openai_completions(
 			serde_json::to_vec(&translated).map_err(AIError::RequestMarshal)
 		},
 		types::ChatRequest::Responses(req) => {
-			let translated = conversion::openai_compat::from_responses::translate_request(&req)?;
-			let mut request = translated.request;
-			if !preserves_gemini_signatures(ctx.provider, req.model.as_deref()) {
-				request.strip_tool_call_extra_content();
-			}
-			let namespaces = translated.namespaces;
+			let conversion::openai_compat::from_responses::TranslatedRequest {
+				mut request,
+				namespaces,
+			} = conversion::openai_compat::from_responses::translate_request(&req)?;
 			if !namespaces.is_empty() {
 				provider_state = Some(ProviderState::OpenAICompletions {
 					namespaces: Arc::new(namespaces),
 				});
+			}
+			if !preserves_gemini_signatures(ctx.provider, req.model.as_deref()) {
+				request.strip_tool_call_extra_content();
+			}
+			// Google's OpenAI-compatible endpoints have no `file` part but read documents from `image_url`
+			// data URLs. Vertex maps `detail` to Gemini media resolution, which has no `original`.
+			// https://docs.cloud.google.com/vertex-ai/generative-ai/docs/migrate/openai/overview
+			match ctx.provider {
+				AIProvider::Gemini(_) => request.send_files_as_image_urls()?,
+				AIProvider::Vertex(_) => {
+					request.send_files_as_image_urls()?;
+					request.replace_original_image_detail_with_high();
+				},
+				_ => {},
 			}
 			apply_openai_moderation(&mut request.moderation, ctx)?;
 			serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
@@ -519,17 +515,13 @@ fn render_anthropic_messages(
 	}
 }
 
-fn render_vertex_gemini(
-	req: types::ChatRequest,
-	ctx: &ChatRequestContext<'_>,
-) -> Result<Vec<u8>, AIError> {
+fn render_vertex_gemini(req: types::ChatRequest) -> Result<Vec<u8>, AIError> {
 	match req {
 		// Native Gemini inbound is a passthrough, so unlike the completions conversion it does
 		// not depend on Vertex specifics; the Gemini API provider renders through here too.
 		types::ChatRequest::Gemini(req) => serde_json::to_vec(&req).map_err(AIError::RequestMarshal),
 		types::ChatRequest::Completions(req) => {
-			let is_vertex = matches!(ctx.provider, AIProvider::Vertex(_));
-			conversion::vertex_gemini::from_completions::translate(&req, is_vertex)
+			conversion::vertex_gemini::from_completions::translate(&req)
 		},
 		_ => Err(AIError::UnsupportedConversion(strng::literal!(
 			"vertex gemini only supports completions or native gemini input"
@@ -619,7 +611,7 @@ impl ChatTranslation {
 			ChatFormat::BedrockConverse => return render_bedrock_converse(req, ctx),
 			ChatFormat::VertexGemini => {
 				return Ok(RenderedChatRequest {
-					body: render_vertex_gemini(req, ctx)?,
+					body: render_vertex_gemini(req)?,
 					provider_state: Some(ProviderState::VertexGemini),
 				});
 			},
@@ -1899,18 +1891,12 @@ impl AIProvider {
 		// The Gemini wire body carries neither model nor a stream flag; both come from the
 		// URI: models/{model}:generateContent vs models/{model}:streamGenerateContent.
 		let streaming = req.uri().path().ends_with(":streamGenerateContent");
-		if streaming && !query_requests_sse(req.uri()) {
-			// Without alt=sse Google streams a JSON array, which we cannot parse incrementally.
-			// This can never succeed, so answer with a terminal client error rather than an
-			// AIError, which would surface as a retryable 503 and invite SDK retry storms.
-			return Ok(RequestResult::Rejected(google_invalid_argument(
-				"streamGenerateContent requires alt=sse; the JSON-array streaming variant is not supported",
-			)));
-		}
+		let json_stream = streaming && !query_requests_sse(req.uri());
 		let (parts, managed_body, mut req) = self
 			.read_gemini_body_and_default_model::<types::gemini::Request>(policies, req, log)
 			.await?;
 		req.streaming = streaming;
+		req.json_stream = json_stream;
 		self.apply_model_alias(policies, &mut req);
 
 		self
@@ -2900,6 +2886,14 @@ impl AIProvider {
 			{
 				llm_resp.service_tier = Some(strng::new(tier));
 			}
+			if matches!(self, AIProvider::Azure(_))
+				&& let Some(model) = parts
+					.headers
+					.get("x-ms-served-model")
+					.and_then(|value| value.to_str().ok())
+			{
+				llm_resp.served_model = Some(strng::new(model));
+			}
 			let body = resp.serialize().map_err(AIError::ResponseParsing)?;
 			(llm_resp, Bytes::copy_from_slice(&body))
 		};
@@ -3007,8 +3001,17 @@ impl AIProvider {
 			));
 		}
 		let (bytes, count) = match self {
-			AIProvider::Anthropic(_) | AIProvider::Vertex(_) | AIProvider::Bedrock(_) => {
+			AIProvider::Anthropic(_) | AIProvider::Vertex(_) => {
 				types::count_tokens::Response::translate_response(bytes)?
+			},
+			AIProvider::Bedrock(_) => {
+				// Bedrock answers `{"inputTokens": N}`; clients expect the Anthropic shape.
+				let (_, count) = types::count_tokens::Response::translate_response(bytes)?;
+				let body = serde_json::to_vec(&types::count_tokens::Response {
+					input_tokens: count,
+				})
+				.map_err(AIError::ResponseMarshal)?;
+				(Bytes::from(body), count)
 			},
 			AIProvider::Azure(p)
 				if matches!(p.resource_type, azure::AzureResourceType::Foundry)
@@ -3286,6 +3289,7 @@ impl AIProvider {
 		} = logging;
 		let model = req.request_model.clone();
 		let input_format = req.input_format;
+		let gemini_json_stream = req.gemini_json_stream;
 		let bedrock_tool_name_map = bedrock_tool_name_map(&req).cloned();
 		let namespaces = namespace_tool_map(&req).cloned();
 		let chat_translation = if input_format.is_chat() {
@@ -3309,6 +3313,14 @@ impl AIProvider {
 				.and_then(|value| value.to_str().ok())
 		{
 			llmresp.response.service_tier = Some(strng::new(tier));
+		}
+		if matches!(self, AIProvider::Azure(_))
+			&& let Some(model) = resp
+				.headers()
+				.get("x-ms-served-model")
+				.and_then(|value| value.to_str().ok())
+		{
+			llmresp.response.served_model = Some(strng::new(model));
 		}
 		let buffer = http::response_buffer_limit(&resp);
 
@@ -3414,14 +3426,20 @@ impl AIProvider {
 			}
 		};
 
-		if !evaluators.is_empty() {
+		let mut resp = if evaluators.is_empty() {
+			translated
+		} else {
 			// `logger` is owned by the translated body; pass None to avoid double-logging.
-			return Ok(
-				translated
-					.map(|b| b.transform_stream(|b| GuardedSseBody::new(b, evaluators, buffer, None))),
+			translated.map(|b| b.transform_stream(|b| GuardedSseBody::new(b, evaluators, buffer, None)))
+		};
+		if gemini_json_stream {
+			resp.headers_mut().insert(
+				header::CONTENT_TYPE,
+				HeaderValue::from_static("application/json; charset=UTF-8"),
 			);
+			resp = resp.map(|b| agent_llm::parse::sse::to_json_array(b, buffer));
 		}
-		Ok(translated)
+		Ok(resp)
 	}
 
 	async fn read_body_and_default_model<T: RequestType + DeserializeOwned>(
@@ -3643,22 +3661,6 @@ fn query_requests_sse(uri: &::http::Uri) -> bool {
 	uri.query().is_some_and(|q| {
 		url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| k == "alt" && v == "sse")
 	})
-}
-
-/// Terminal 400 in the Google error shape, which the Gemini SDKs know how to parse.
-fn google_invalid_argument(message: &str) -> ::http::Response<Body> {
-	let body = serde_json::json!({
-		"error": {
-			"code": 400,
-			"message": message,
-			"status": "INVALID_ARGUMENT",
-		}
-	});
-	::http::Response::builder()
-		.status(::http::StatusCode::BAD_REQUEST)
-		.header(::http::header::CONTENT_TYPE, "application/json")
-		.body(Body::from(body.to_string()))
-		.expect("failed to build gemini error response")
 }
 
 fn strip_translated_query(provider: &AIProvider, req: &mut Request) -> anyhow::Result<()> {
