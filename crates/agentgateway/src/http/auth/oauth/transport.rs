@@ -20,8 +20,8 @@ use crate::http::oauth::{
 };
 use crate::http::{self, Body};
 use crate::json;
-use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
+use crate::proxy::{ProxyError, dtrace};
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference};
 
@@ -237,11 +237,12 @@ pub(super) async fn request_token(
 	spec: &TokenRequestSpec<'_>,
 	req: &ExchangeRequest,
 ) -> Result<TokenEndpointResponse, FetchError> {
-	let mut req = build_token_request(spec, req)?;
+	let (mut req, sent_credentials) = build_token_request(spec, req)?;
 	// Default timeout, overridable by backend request-timeout policy
 	req
 		.extensions_mut()
 		.insert(BackendRequestTimeout(DEFAULT_TOKEN_ENDPOINT_TIMEOUT));
+	req.extensions_mut().insert(dtrace::UntracedRequest);
 
 	let resp = client
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
@@ -255,7 +256,8 @@ pub(super) async fn request_token(
 		let body = http::read_body_with_limit(resp.into_body(), limit)
 			.await
 			.unwrap_or_default();
-		let body = format_token_endpoint_error_body(&body, 256);
+		let body = redact_sent_credentials(&body, &sent_credentials);
+		let body = format_token_endpoint_error_body(body.as_bytes(), 256);
 		return Err(classify_token_endpoint_error(status, body));
 	}
 
@@ -311,11 +313,36 @@ fn classify_token_endpoint_error(status: StatusCode, body: String) -> FetchError
 	}
 }
 
+/// Replaces every credential the token request carried, raw or form encoded,
+/// so a token endpoint (or a proxy in between) that echoes them in an error body
+/// cannot put them in the gateway's logs. Runs before the body is truncated.
+fn redact_sent_credentials(body: &[u8], credentials: &[SecretString]) -> String {
+	let mut text = String::from_utf8_lossy(body).into_owned();
+	// Longest first, so a short credential inside a longer one cannot break its match.
+	let mut credentials: Vec<&str> = credentials.iter().map(|c| c.expose_secret()).collect();
+	credentials.sort_by_key(|c| std::cmp::Reverse(c.len()));
+	for raw in credentials {
+		if raw.is_empty() {
+			continue;
+		}
+		let encoded: String = form_urlencoded::byte_serialize(raw.as_bytes()).collect();
+		for form in [raw, encoded.as_str()] {
+			if text.contains(form) {
+				text = text.replace(form, "<redacted>");
+			}
+		}
+	}
+	text
+}
+
+type SentCredentials = Vec<SecretString>;
+
 fn build_token_request(
 	spec: &TokenRequestSpec<'_>,
 	req: &ExchangeRequest,
-) -> Result<::http::Request<Body>, FetchError> {
+) -> Result<(::http::Request<Body>, SentCredentials), FetchError> {
 	let form = build_token_request_form(spec, req)?;
+	let credentials = form.credentials;
 
 	let builder = ::http::Request::builder()
 		.method(::http::Method::POST)
@@ -323,21 +350,22 @@ fn build_token_request(
 		.header(CONTENT_TYPE, "application/x-www-form-urlencoded")
 		.header(ACCEPT, "application/json");
 
-	Ok(
-		form
-			.basic_auth
-			.iter()
-			.fold(builder, |builder, basic| {
-				builder.header(AUTHORIZATION, format!("Basic {basic}"))
-			})
-			.body(Body::from(form.body.into_bytes()))
-			.map_err(BackendAuthError::local)?,
-	)
+	let request = form
+		.basic_auth
+		.iter()
+		.fold(builder, |builder, basic| {
+			builder.header(AUTHORIZATION, format!("Basic {basic}"))
+		})
+		.body(Body::from(form.body.into_bytes()))
+		.map_err(BackendAuthError::local)?;
+	Ok((request, credentials))
 }
 
 struct TokenRequestForm {
 	body: String,
 	basic_auth: Option<String>,
+	/// Every credential in the request, for redaction of echoed error bodies.
+	credentials: SentCredentials,
 }
 
 fn build_token_request_form(
@@ -345,6 +373,7 @@ fn build_token_request_form(
 	req: &ExchangeRequest,
 ) -> Result<TokenRequestForm, FetchError> {
 	let mut basic_auth = None;
+	let mut credentials = vec![req.subject_token.clone()];
 	let mut ser = form_urlencoded::Serializer::new(String::new());
 	let subject_token = req.subject_token.expose_secret();
 	match spec.grant_type {
@@ -355,6 +384,7 @@ fn build_token_request_form(
 				.append_pair("subject_token", subject_token)
 				.append_pair("subject_token_type", req.subject_token_type.as_str());
 			if let Some((actor_token, actor_token_type)) = &req.actor {
+				credentials.push(actor_token.clone());
 				ser
 					.append_pair("actor_token", actor_token.expose_secret())
 					.append_pair("actor_token_type", actor_token_type.as_str());
@@ -386,14 +416,15 @@ fn build_token_request_form(
 		match &client_auth.method {
 			OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
 				// Basic auth stays in the header, not the form body
-				basic_auth = Some(encode_client_secret_basic(
-					&client_auth.client_id,
-					client_secret,
-				));
+				let basic = encode_client_secret_basic(&client_auth.client_id, client_secret);
+				credentials.push(client_secret.clone());
+				credentials.push(SecretString::from(basic.clone()));
+				basic_auth = Some(basic);
 			},
 			OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
 				ser.append_pair("client_id", &client_auth.client_id);
 				if let Some(secret) = client_secret {
+					credentials.push(secret.clone());
 					ser.append_pair("client_secret", secret.expose_secret());
 				}
 			},
@@ -405,6 +436,7 @@ fn build_token_request_form(
 				ser.append_pair("client_id", &client_auth.client_id);
 				ser.append_pair("client_assertion_type", CLIENT_ASSERTION_TYPE_JWT_BEARER);
 				ser.append_pair("client_assertion", &assertion);
+				credentials.push(SecretString::from(assertion));
 			},
 		}
 	}
@@ -412,5 +444,6 @@ fn build_token_request_form(
 	Ok(TokenRequestForm {
 		body: ser.finish(),
 		basic_auth,
+		credentials,
 	})
 }

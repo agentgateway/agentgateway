@@ -872,20 +872,38 @@ impl Client {
 					metrics::GaugeGuard::new(gauge)
 				});
 			let key = PoolKey(target.clone(), dest, connection, version);
-			trace!(?req, ?key, "sending request");
+			// Untraced requests carry credentials (such as OAuth token requests): log
+			// the request line only, never the headers or the body.
+			let untraced = crate::proxy::dtrace::is_untraced(&req);
+			if untraced {
+				trace!(method = ?req.method(), uri = ?req.uri(), ?key, "sending request");
+			} else {
+				trace!(?req, ?key, "sending request");
+			}
 			req.extensions_mut().insert(key);
 			let method = req.method().clone();
 			let uri = req.uri().clone();
 			let path = uri.path();
 			let host = uri.authority().to_owned();
-			event!(
-				target: "upstream request",
-				parent: None,
-				tracing::Level::TRACE,
+			if untraced {
+				event!(
+					target: "upstream request",
+					parent: None,
+					tracing::Level::TRACE,
 
-				request =? req,
-				extensions =? crate::http::DebugExtensions(&req)
-			);
+					method =? req.method(),
+					uri =? req.uri(),
+				);
+			} else {
+				event!(
+					target: "upstream request",
+					parent: None,
+					tracing::Level::TRACE,
+
+					request =? req,
+					extensions =? crate::http::DebugExtensions(&req)
+				);
+			}
 			let buffer_limit = http::buffer_limit(&req);
 			let to = req.extensions().get::<BackendRequestTimeout>().cloned();
 			let deadline = to.map(|to| tokio::time::Instant::now() + to.0);
@@ -939,13 +957,23 @@ impl Client {
 			);
 			let mut resp = resp?;
 
-			event!(
-				target: "upstream response",
-				parent: None,
-				tracing::Level::TRACE,
+			if untraced {
+				event!(
+					target: "upstream response",
+					parent: None,
+					tracing::Level::TRACE,
 
-				response =?resp
-			);
+					status =? resp.status(),
+				);
+			} else {
+				event!(
+					target: "upstream response",
+					parent: None,
+					tracing::Level::TRACE,
+
+					response =?resp
+				);
+			}
 
 			resp
 				.extensions_mut()

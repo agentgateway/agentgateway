@@ -18,6 +18,13 @@ tokio::task_local! {
 
 pub struct TracingBody;
 
+#[derive(Clone, Copy, Debug)]
+pub struct UntracedRequest;
+
+pub fn is_untraced(req: &Request) -> bool {
+	req.extensions().get::<UntracedRequest>().is_some()
+}
+
 impl TracingBody {
 	pub fn maybe_wrap(stage: &'static str, b: agent_http::Body, limit: usize) -> agent_http::Body {
 		if let Some(tracer) = ACTIVE.try_with(|f| f.clone()).ok().flatten() {
@@ -143,10 +150,13 @@ pub(crate) use pol_event;
 macro_rules! snapshot {
 	(Request, $kind:expr, $request:expr) => {{
 		$crate::proxy::dtrace::trace(|trace| {
-			trace.request_snapshot(
-				$kind,
-				crate::cel::Executor::new_request($request).debug_snapshot(),
-			)
+			let __request = $request;
+			if !$crate::proxy::dtrace::is_untraced(__request) {
+				trace.request_snapshot(
+					$kind,
+					crate::cel::Executor::new_request(__request).debug_snapshot(),
+				)
+			}
 		});
 	}};
 	(Response, $kind:expr, $log:expr, $resp:expr) => {{
