@@ -12536,7 +12536,7 @@
       "type": "object",
       "properties": {
         "notifyOnMcpAuthorizationChange": {
-          "description": "Notify active MCP tool-list subscriptions when this named route's policies.mcpAuthorization rules change.\nEnabling notifications requires an explicit name unique on the listener.",
+          "description": "Disabled by default. When enabled, eligible active MCP tool-list subscriptions receive `notifications/tools/list_changed` whenever updates to this route's `policies.mcpAuthorization` take effect; requires an explicit route `name` that is unique within the listener.",
           "type": "boolean",
           "default": false
         },
@@ -14725,7 +14725,7 @@
       "type": "object",
       "properties": {
         "notifyOnMcpAuthorizationChange": {
-          "description": "Notify active MCP tool-list subscriptions when this named route's policies.mcpAuthorization rules change.\nEnabling notifications requires an explicit name unique on the listener.",
+          "description": "Disabled by default. When enabled, eligible active MCP tool-list subscriptions receive `notifications/tools/list_changed` whenever updates to this route's `policies.mcpAuthorization` take effect; requires an explicit route `name` that is unique within the listener.",
           "type": "boolean",
           "default": false
         },

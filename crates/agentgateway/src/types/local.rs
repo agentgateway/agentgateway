@@ -1238,8 +1238,7 @@ struct LocalGateway {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 struct LocalAttachedRoute {
-	/// Notify active MCP tool-list subscriptions when this named route's policies.mcpAuthorization rules change.
-	/// Enabling notifications requires an explicit name unique on the listener.
+	/// Disabled by default. When enabled, eligible active MCP tool-list subscriptions receive `notifications/tools/list_changed` whenever updates to this route's `policies.mcpAuthorization` take effect; requires an explicit route `name` that is unique within the listener.
 	#[serde(default)]
 	notify_on_mcp_authorization_change: bool,
 	/// gateways attaches this route to named gateways or gateway listeners.
