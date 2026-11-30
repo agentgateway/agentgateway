@@ -4668,7 +4668,7 @@
 |`gateways.*.apiKey.location.cookie.name`|string|Cookie name containing the credential.|
 |`gateways.*.apiKey.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`routes`|[]object|routes defines HTTP routes attached to one or more named gateways.|
-|`routes[].notifyOnMcpAuthorizationChange`|boolean|Notify active MCP tool-list subscriptions when this named route's policies.mcpAuthorization rules change.<br>Enabling notifications requires an explicit name unique on the listener.|
+|`routes[].notifyOnMcpAuthorizationChange`|boolean|Disabled by default. When enabled, eligible active MCP tool-list subscriptions receive `notifications/tools/list_changed` whenever updates to this route's `policies.mcpAuthorization` take effect; requires an explicit route `name` that is unique within the listener.|
 |`routes[].gateways`|string|gateways attaches this route to named gateways or gateway listeners.<br>This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.<br>If unset, the 'default' gateway will be used.|
 |`routes[].name`|string|Name identifying this route.|
 |`routes[].namespace`|string|Namespace scoping this route.|

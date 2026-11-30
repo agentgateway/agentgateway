@@ -229,7 +229,6 @@ async fn mcp_tool_list_notifications_require_a_stable_route_name() {
 		.unwrap();
 	assert!(named.mcp_route_policies["gateway/default/default/tools"].0);
 
-	// An explicit name can also collide with another route's generated name.
 	let collision = "gateways: {default: {port: 3000}}\nroutes:\n- {}\n- name: route0\n  notifyOnMcpAuthorizationChange: true";
 	let err = normalize_test_yaml(collision).await.unwrap_err();
 	assert!(

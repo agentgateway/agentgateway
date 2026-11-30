@@ -4662,7 +4662,9 @@ async fn listen_matched_before_route_removal_refreshes_after_restore() {
 	.expect("gateway did not request the listen body")
 	.unwrap();
 	assert_eq!(interim, "HTTP/1.1 100 Continue\r\n");
-	// The proxy has matched the route and is waiting for the listen body.
+	// Receiving `100 Continue` proves the gateway has matched the route before the
+	// `subscriptions/listen` request body is sent, letting us deterministically delete the
+	// route in the window between routing and subscription registration.
 	apply(None);
 	io.get_mut().write_all(body.as_bytes()).await.unwrap();
 	let mut lines = io.lines();

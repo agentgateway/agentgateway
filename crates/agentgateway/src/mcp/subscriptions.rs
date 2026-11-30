@@ -20,7 +20,8 @@ use crate::types::agent::RouteKey;
 #[derive(Clone, Debug)]
 pub(crate) struct McpRoute(RouteKey);
 
-/// Snapshot taken with the listener's routes so an in-flight listen retains its named route.
+// Captures the matched named route at request-routing time so the subscription can still be
+// bound to that route when registered later, even if the route is deleted in between.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AppliedRoutePolicies(Arc<HashMap<RouteKey, Option<serde_json::Value>>>);
 
@@ -45,7 +46,6 @@ pub(crate) struct RouteToolLists {
 }
 
 impl RouteToolLists {
-	/// Updated under the bind store write lock, including on partially applied reloads.
 	pub(crate) fn route_applied(
 		&mut self,
 		key: &RouteKey,
@@ -60,8 +60,9 @@ impl RouteToolLists {
 				Arc::make_mut(&mut self.applied.0).insert(key.clone(), rules);
 			}
 		} else {
-			// Keep watches for online clients. A restored named route will have no previous
-			// policy to compare against, even if it comes back with identical rules.
+			// Clears the cached policy state while keeping active subscriber channels so existing
+			// connections still receive a refresh notification if a route with the same name
+			// is restored with identical rules.
 			if self.applied.0.contains_key(key) {
 				Arc::make_mut(&mut self.applied.0).remove(key);
 			}
@@ -101,7 +102,6 @@ fn tool_list_invalidation(id: &RequestId) -> ServerJsonRpcMessage {
 	ServerJsonRpcMessage::notification(notification)
 }
 
-/// A local policy watch must never keep a finished upstream subscription alive.
 pub(super) fn with_route_changes(
 	upstream: crate::mcp::mergestream::MergeStream,
 	changes: Option<watch::Receiver<()>>,
