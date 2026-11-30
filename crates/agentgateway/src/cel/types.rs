@@ -2674,6 +2674,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 			resources_list: None,
 			resource_templates_list: None,
 			error: None,
+			authorization: None,
 		}),
 		backend: Some(BackendContext {
 			name: "my-backend".into(),

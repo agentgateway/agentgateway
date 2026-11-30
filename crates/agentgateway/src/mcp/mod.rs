@@ -37,6 +37,7 @@ use thiserror::Error;
 pub(crate) use upstream::{OpenAPITools, openapi_server_prefix, parse_openapi_schema};
 
 use crate::http::SyncResponse;
+use crate::http::authorization::AuthorizationDecision;
 use crate::proxy::ProxyError;
 use crate::{apply, schema};
 
@@ -619,6 +620,11 @@ pub struct MCPInfo {
 	#[cfg_attr(feature = "schema", schemars(skip))]
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub error: Option<MCPError>,
+	// Authorization decisions are telemetry, not inputs to CEL policies.
+	#[dynamic(skip)]
+	#[serde(skip)]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	pub(crate) authorization: Option<AuthorizationDecision>,
 }
 
 /// `mcp` in CEL; params and result are borrowed while guardrails evaluate.
@@ -734,6 +740,7 @@ impl MCPInfo {
 			&& self.resources_list.is_none()
 			&& self.resource_templates_list.is_none()
 			&& self.error.is_none()
+			&& self.authorization.is_none()
 	}
 
 	pub fn resource_type(&self) -> Option<MCPOperation> {

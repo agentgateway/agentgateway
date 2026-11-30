@@ -7,7 +7,7 @@ use serde::Serialize;
 use vector_map::VecMap;
 
 use crate::cel::ContextBuilder;
-use crate::http::authorization::{RuleSet, RuleSets};
+use crate::http::authorization::{AuthorizationDecision, RuleSet, RuleSets};
 use crate::*;
 
 #[apply(schema!)]
@@ -51,15 +51,24 @@ impl McpAuthorizationSet {
 	}
 
 	pub fn validate(&self, res: &ResourceType, method_name: &Strng, cel: &CelExecWrapper) -> bool {
+		self.evaluate(res, method_name, cel).allowed()
+	}
+
+	pub(crate) fn evaluate(
+		&self,
+		res: &ResourceType,
+		method_name: &Strng,
+		cel: &CelExecWrapper,
+	) -> AuthorizationDecision {
 		if !self.0.has_rules() {
-			return true;
+			return AuthorizationDecision::NotConfigured;
 		}
 		tracing::debug!("Checking RBAC for resource: {:?}", res);
 		let mut mcp = crate::mcp::MCPInfo::from(res);
 		mcp.method_name = Some(method_name.clone());
 		let mut exec = cel.0.executor();
 		exec.mcp = Some(crate::mcp::MCPView::new(&mcp));
-		self.0.validate(&exec)
+		self.0.evaluate(&exec)
 	}
 
 	pub fn register(&self, cel: &mut ContextBuilder) {

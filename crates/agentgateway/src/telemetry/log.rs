@@ -1857,6 +1857,8 @@ impl Drop for DropOnLog {
 				.and_then(|m| m.target_name())
 				.map(str::to_owned);
 			let mcp_resource_type = mcp.as_ref().and_then(|m| m.resource_type());
+			let mcp_authorization = mcp.as_ref().and_then(|m| m.authorization);
+			let mcp_authorization_rule = mcp_authorization.and_then(|decision| decision.rule_id());
 			let mcp_resource_uri = mcp.as_ref().and_then(|m| {
 				if matches!(m.resource_type(), Some(MCPOperation::Resource)) {
 					m.resource_name().map(str::to_owned)
@@ -2009,6 +2011,14 @@ impl Drop for DropOnLog {
 						.as_ref()
 						.and_then(|m| m.error.as_ref())
 						.map(|error| quoted(&error.message)),
+				),
+				(
+					"mcp.authorization.outcome",
+					mcp_authorization.map(|decision| decision.outcome().into()),
+				),
+				(
+					"mcp.authorization.rule",
+					mcp_authorization_rule.as_deref().map(Into::into),
 				),
 				(
 					"inferencepool.selected_endpoint",

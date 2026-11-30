@@ -83,3 +83,9 @@ This is because our third policy allows access when `jwt.nested.key == "value"`,
 
 When the policy doesn't allow the connecting user to access a tool, it is automatically filtered from the tools list.
 If the user does still attempt to call the tool, it is also denied.
+
+For `tools/call` requests that reach authorization, the access log includes
+`mcp.authorization.outcome` (`allow`, `deny`, or `not_configured`). When an individual rule
+decides the outcome, `mcp.authorization.rule` identifies it by its zero-based position in the
+effective rule sets and within its mode. For example, the rule for `get-sum` above is
+`ruleSet[0].allow[1]`. Default decisions have no rule field. Denials retain `reason: Authorization`.

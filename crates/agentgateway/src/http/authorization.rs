@@ -212,6 +212,44 @@ where
 #[apply(schema!)]
 pub struct RuleSets(Vec<Arc<RuleSet>>);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AuthorizationDecision {
+	NotConfigured,
+	DefaultAllow,
+	DefaultDeny,
+	// Rule decisions carry the effective rule-set index and the index within that mode.
+	Allow(usize, usize),
+	Deny(usize, usize),
+	RequireFailed(usize, usize),
+}
+
+impl AuthorizationDecision {
+	pub(crate) fn allowed(self) -> bool {
+		matches!(
+			self,
+			Self::NotConfigured | Self::DefaultAllow | Self::Allow(..)
+		)
+	}
+
+	pub(crate) fn outcome(self) -> &'static str {
+		match self {
+			Self::NotConfigured => "not_configured",
+			Self::DefaultAllow | Self::Allow(..) => "allow",
+			Self::DefaultDeny | Self::Deny(..) | Self::RequireFailed(..) => "deny",
+		}
+	}
+
+	pub(crate) fn rule_id(self) -> Option<String> {
+		let (set, mode, rule) = match self {
+			Self::Allow(set, rule) => (set, "allow", rule),
+			Self::Deny(set, rule) => (set, "deny", rule),
+			Self::RequireFailed(set, rule) => (set, "require", rule),
+			_ => return None,
+		};
+		Some(format!("ruleSet[{set}].{mode}[{rule}]"))
+	}
+}
+
 impl From<Vec<RuleSet>> for RuleSets {
 	fn from(value: Vec<RuleSet>) -> Self {
 		Self(value.into_iter().map(Arc::new).collect())
@@ -252,25 +290,23 @@ impl RuleSets {
 		self.0.iter().any(|r| r.has_rules())
 	}
 	pub fn validate(&self, exec: &Executor) -> bool {
+		self.evaluate(exec).allowed()
+	}
+
+	pub(crate) fn evaluate(&self, exec: &Executor) -> AuthorizationDecision {
 		let rule_sets = &self.0;
-		let has_rules = self.has_rules();
-		// If there are no rule sets, everyone has access
-		#[allow(clippy::if_same_then_else)] // This is intentional to make things explicit.
-		let allowed = if !has_rules {
-			true
-		// If there are any DENY, deny
-		} else if rule_sets.iter().any(|r| r.denies(exec)) {
-			false
-		// All REQUIRE policies must match when present.
-		} else if rule_sets.iter().any(|r| !r.all_requires_match(exec)) {
-			false
-		// If there are any ALLOW, allow
-		} else if rule_sets.iter().any(|r| r.allows(exec)) {
-			true
+		let decision = if !self.has_rules() {
+			AuthorizationDecision::NotConfigured
+		} else if let Some((set, rule)) = self.find_rule(exec, |p| &p.deny, true) {
+			AuthorizationDecision::Deny(set, rule)
+		} else if let Some((set, rule)) = self.find_rule(exec, |p| &p.require, false) {
+			AuthorizationDecision::RequireFailed(set, rule)
+		} else if let Some((set, rule)) = self.find_rule(exec, |p| &p.allow, true) {
+			AuthorizationDecision::Allow(set, rule)
+		} else if rule_sets.iter().any(|r| r.has_allow_rules()) {
+			AuthorizationDecision::DefaultDeny
 		} else {
-			// If only deny rules exist (no allow rules), default to allow (denylist semantics).
-			// If allow rules exist but none matched, default to deny (allowlist semantics).
-			!rule_sets.iter().any(|r| r.has_allow_rules())
+			AuthorizationDecision::DefaultAllow
 		};
 
 		dtrace::trace(|trace| {
@@ -303,7 +339,7 @@ impl RuleSets {
 
 			trace.authorization_result(
 				rules,
-				if allowed {
+				if decision.allowed() {
 					TraceAuthorizationResult::Allow
 				} else {
 					TraceAuthorizationResult::Deny
@@ -311,12 +347,29 @@ impl RuleSets {
 			)
 		});
 
-		allowed
+		decision
+	}
+
+	fn find_rule(
+		&self,
+		exec: &Executor,
+		rules: impl Fn(&PolicySet) -> &[Arc<cel::Expression>],
+		expected: bool,
+	) -> Option<(usize, usize)> {
+		self.0.iter().enumerate().find_map(|(set, policy)| {
+			first_rule(rules(&policy.rules), exec, expected).map(|rule| (set, rule))
+		})
 	}
 
 	pub fn is_empty(&self) -> bool {
 		self.0.is_empty()
 	}
+}
+
+fn first_rule(rules: &[Arc<cel::Expression>], exec: &Executor, expected: bool) -> Option<usize> {
+	rules
+		.iter()
+		.position(|rule| exec.eval_bool(rule.as_ref()) == expected)
 }
 
 impl RuleSet {
@@ -332,35 +385,15 @@ impl RuleSet {
 		!self.rules.allow.is_empty()
 	}
 	pub fn denies(&self, exec: &cel::Executor) -> bool {
-		if self.rules.deny.is_empty() {
-			false
-		} else {
-			self
-				.rules
-				.deny
-				.iter()
-				.any(|rule| exec.eval_bool(rule.as_ref()))
-		}
+		first_rule(&self.rules.deny, exec, true).is_some()
 	}
 
 	pub fn allows(&self, exec: &cel::Executor) -> bool {
-		if self.rules.allow.is_empty() {
-			false
-		} else {
-			self
-				.rules
-				.allow
-				.iter()
-				.any(|rule| exec.eval_bool(rule.as_ref()))
-		}
+		first_rule(&self.rules.allow, exec, true).is_some()
 	}
 
 	pub fn all_requires_match(&self, exec: &cel::Executor) -> bool {
-		self
-			.rules
-			.require
-			.iter()
-			.all(|rule| exec.eval_bool(rule.as_ref()))
+		first_rule(&self.rules.require, exec, false).is_none()
 	}
 }
 

@@ -5162,7 +5162,14 @@ fn access_log_payload_policy() -> crate::types::frontend::LoggingPolicy {
 }
 
 async fn setup_access_log_mcp_proxy(mock: &MockServer) -> (TestBind, SocketAddr) {
-	let (mut t, io) = setup_proxy(mock, true, false).await;
+	setup_access_log_mcp_proxy_with_policies(mock, vec![]).await
+}
+
+async fn setup_access_log_mcp_proxy_with_policies(
+	mock: &MockServer,
+	policies: Vec<BackendTrafficPolicy>,
+) -> (TestBind, SocketAddr) {
+	let (mut t, io) = setup_proxy_policies(mock, true, false, policies).await;
 	let listener_name = t
 		.pi
 		.stores
@@ -5226,6 +5233,81 @@ async fn setup_proxy_with_max_buffer_size(
 		Some(max_buffer_size)
 	);
 	(t, io)
+}
+
+#[tokio::test]
+async fn tool_call_logs_authorization_decision() {
+	let mock = mock_streamable_http_server(true).await;
+	let authz = serde_norway::from_str::<McpAuthorization>(
+		r#"
+rules:
+  - 'false'
+  - allow: 'mcp.tool.name == "echo" && json(request.body).params.arguments.action in ["allow", "deny", "require"]'
+  - deny: 'json(request.body).params.arguments.action == "deny"'
+  - require: 'json(request.body).params.arguments.action != "require"'
+"#,
+	)
+	.unwrap();
+	let (_t, io) = setup_access_log_mcp_proxy_with_policies(
+		&mock,
+		vec![BackendTrafficPolicy::McpAuthorization(authz)],
+	)
+	.await;
+	let client = mcp_streamable_client(io).await;
+	let (_no_policy, no_policy_io) = setup_access_log_mcp_proxy(&mock).await;
+	let no_policy_client = mcp_streamable_client(no_policy_io).await;
+
+	let mut logged_decisions = Vec::new();
+	for (client, action, outcome, rule) in [
+		(&client, "allow", "allow", Some("ruleSet[0].allow[1]")),
+		(&client, "deny", "deny", Some("ruleSet[0].deny[0]")),
+		(&client, "require", "deny", Some("ruleSet[0].require[0]")),
+		(&client, "no_match", "deny", None),
+		(&no_policy_client, "allow", "not_configured", None),
+	] {
+		let trace_id = format!("mcp-authz-{}", uuid::Uuid::new_v4());
+		let result = client
+			.call_tool(
+				rmcp::model::CallToolRequestParams::new("echo").with_arguments(
+					serde_json::json!({"traceId": trace_id, "action": action})
+						.as_object()
+						.cloned()
+						.unwrap(),
+				),
+			)
+			.await;
+		if outcome == "deny" {
+			match result.unwrap_err() {
+				rmcp::ServiceError::McpError(error) => {
+					assert_eq!(error.code.0, -32602);
+					assert_eq!(error.message.as_ref(), "unknown resource");
+				},
+				other => panic!("Expected ServiceError::McpError, got: {other:?}"),
+			}
+		} else {
+			assert_ne!(result.unwrap().is_error, Some(true));
+		}
+
+		let log = agent_core::telemetry::testing::eventually_find(&[
+			("scope", "request"),
+			("mcp_trace", &trace_id),
+		])
+		.await
+		.unwrap();
+		assert_eq!(log["mcp.method.name"], "tools/call");
+		assert_eq!(log["gen_ai.tool.name"], "echo");
+		if outcome == "deny" {
+			assert_eq!(log["reason"], "Authorization");
+		}
+		logged_decisions.push((action, log, outcome, rule));
+	}
+	for (action, log, outcome, rule) in logged_decisions {
+		assert_eq!(
+			log["mcp.authorization.outcome"], outcome,
+			"{action}: authorization outcome"
+		);
+		assert_eq!(log["mcp.authorization.rule"].as_str(), rule);
+	}
 }
 
 #[tokio::test]

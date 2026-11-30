@@ -344,7 +344,13 @@ impl Session {
 			.maybe_run_guardrails_call_request(backend, method, params, extensions, ctx)
 			.await?;
 		let cel = rbac::CelExecWrapper::from(ctx.clone());
-		if self.relay.policies.validate(&res, method, &cel) {
+		let decision = self.relay.policies.evaluate(&res, method, &cel);
+		if method == &mcp::guardrails::methods::TOOLS_CALL
+			&& let Some(log) = ctx.extensions().get::<AsyncLog<mcp::MCPInfo>>()
+		{
+			log.non_atomic_mutate(|mcp| mcp.authorization = Some(decision));
+		}
+		if decision.allowed() {
 			Ok(())
 		} else {
 			Err(UpstreamError::Authorization {
