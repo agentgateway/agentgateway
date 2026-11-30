@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use agent_core::metrics::CustomField;
 use agent_core::strng::{RichStrng, Strng};
 use agent_core::telemetry::{
-	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted,
+	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted, untrusted,
 };
 use agent_core::{Timestamp, strng};
 use bytes::{Buf, Bytes};
@@ -1001,13 +1001,13 @@ impl DropOnLog {
 				match status {
 					CostLookupStatus::Missing => debug!(
 						provider = %llm_response.provider,
-						request_model = %llm_response.request_model,
+						request_model = llm_response.request_model.as_str(),
 						response_model = ?llm_response.response_model,
 						"no model cost: model not found in catalog"
 					),
 					CostLookupStatus::Unpriced => debug!(
 						provider = %llm_response.provider,
-						request_model = %llm_response.request_model,
+						request_model = llm_response.request_model.as_str(),
 						response_model = ?llm_response.response_model,
 						"no model cost: model found but has no rates"
 					),
@@ -1978,7 +1978,7 @@ impl Drop for DropOnLog {
 				),
 				("http.method", log.method.display()),
 				("http.host", log.host.display()),
-				("http.path", log.path.display()),
+				("http.path", log.path.untrusted()),
 				// TODO: incoming vs outgoing
 				("http.version", log.version.as_ref().map(debug)),
 				(
@@ -1989,16 +1989,19 @@ impl Drop for DropOnLog {
 				(
 					"tls.sni",
 					if log.host.is_none() {
-						log.tls_info.as_ref().and_then(|s| s.server_name.display())
+						log
+							.tls_info
+							.as_ref()
+							.and_then(|s| s.server_name.untrusted())
 					} else {
 						None
 					},
 				),
 				("trace.id", trace_id.display()),
 				("span.id", span_id.display()),
-				("jwt.sub", log.jwt_sub.display()),
+				("jwt.sub", log.jwt_sub.untrusted()),
 				("protocol", log.backend_protocol.as_ref().map(debug)),
-				("a2a.method", log.a2a_method.display()),
+				("a2a.method", log.a2a_method.untrusted()),
 				(
 					"a2a.response.outcome",
 					log.a2a_response.as_ref().map(|r| r.outcome.as_str().into()),
@@ -2017,7 +2020,7 @@ impl Drop for DropOnLog {
 						.a2a_response
 						.as_ref()
 						.and_then(|r| r.result_kind.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"a2a.task.state",
@@ -2025,7 +2028,7 @@ impl Drop for DropOnLog {
 						.a2a_response
 						.as_ref()
 						.and_then(|r| r.task_state.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"a2a.context.id",
@@ -2033,26 +2036,26 @@ impl Drop for DropOnLog {
 						.a2a_response
 						.as_ref()
 						.and_then(|r| r.context_id.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"mcp.method.name",
 					mcp
 						.as_ref()
 						.and_then(|m| m.method_name.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				("mcp.target", mcp_target.as_ref().map(display)),
 				("mcp.resource.type", mcp_resource_type.as_ref().map(display)),
-				("mcp.resource.uri", mcp_resource_uri.as_ref().map(display)),
-				("gen_ai.tool.name", mcp_tool_name.as_ref().map(display)),
-				("gen_ai.prompt.name", mcp_prompt_name.as_ref().map(display)),
+				("mcp.resource.uri", mcp_resource_uri.untrusted()),
+				("gen_ai.tool.name", mcp_tool_name.untrusted()),
+				("gen_ai.prompt.name", mcp_prompt_name.untrusted()),
 				(
 					"mcp.session.id",
 					mcp
 						.as_ref()
 						.and_then(|m| m.session_id.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"mcp.error.code",
@@ -2073,7 +2076,7 @@ impl Drop for DropOnLog {
 					log.inference_pool.display(),
 				),
 				(ateattr::ATE_ACTOR_NAME, log.ate_actor_name.display()),
-				(ateattr::ATE_ACTOR_UID, log.ate_actor_uid.display()),
+				(ateattr::ATE_ACTOR_UID, log.ate_actor_uid.untrusted()),
 				(ateattr::ATE_ATESPACE, log.ate_atespace.display()),
 				(ateattr::ATE_ROUTER_RESUME, log.ate_router_resume.display()),
 				(
@@ -2088,17 +2091,22 @@ impl Drop for DropOnLog {
 				),
 				(
 					"gen_ai.request.model",
-					log.llm_request.as_ref().map(|l| display(&l.request_model)),
+					log
+						.llm_request
+						.as_ref()
+						.map(|l| untrusted(&l.request_model)),
 				),
 				(
 					"gen_ai.response.model",
 					llm_response
 						.as_ref()
-						.and_then(|l| l.response_model.display()),
+						.and_then(|l| l.response_model.untrusted()),
 				),
 				(
 					"gen_ai.response.id",
-					llm_response.as_ref().and_then(|l| l.response_id.display()),
+					llm_response
+						.as_ref()
+						.and_then(|l| l.response_id.untrusted()),
 				),
 				(
 					"gen_ai.response.finish_reasons",
@@ -2107,10 +2115,7 @@ impl Drop for DropOnLog {
 						.and_then(|l| l.finish_reasons.as_ref())
 						.map(ValueBag::capture_serde1),
 				),
-				(
-					"agw.ai.original_model",
-					log.original_model.as_deref().map(Into::into),
-				),
+				("agw.ai.original_model", log.original_model.untrusted()),
 				("gen_ai.usage.input_tokens", input_tokens.map(Into::into)),
 				(
 					"gen_ai.usage.cache_creation.input_tokens",
@@ -2206,7 +2211,7 @@ impl Drop for DropOnLog {
 					log
 						.llm_request
 						.as_ref()
-						.and_then(|l| l.params.encoding_format.display()),
+						.and_then(|l| l.params.encoding_format.untrusted()),
 				),
 				(
 					"gen_ai.request.top_p",
