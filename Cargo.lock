@@ -64,7 +64,7 @@ dependencies = [
  "macro_rules_attribute",
  "once_cell",
  "pin-project-lite",
- "prometheus-client 0.26.0",
+ "prometheus-client",
  "rustc_version",
  "schemars 1.2.1",
  "secrecy",
@@ -232,7 +232,7 @@ dependencies = [
  "axum-core",
  "futures",
  "http",
- "prometheus-client 0.26.0",
+ "prometheus-client",
  "prost",
  "prost-wkt-types",
  "protos",
@@ -337,7 +337,7 @@ dependencies = [
  "ppp",
  "pprof",
  "pprof-alloc",
- "prometheus-client 0.26.0",
+ "prometheus-client",
  "prost",
  "prost-types",
  "prost-wkt-types",
@@ -1408,7 +1408,7 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "log",
- "prettyplease 0.2.37",
+ "prettyplease 0.3.0",
  "proc-macro2",
  "quote",
  "regex",
@@ -5137,7 +5137,7 @@ dependencies = [
  "nom",
  "once_cell",
  "postcard",
- "quick-xml",
+ "quick-xml 0.41.0",
  "regex",
  "regex-cache",
  "serde",
@@ -5344,9 +5344,9 @@ dependencies = [
 
 [[package]]
 name = "pprof-alloc"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "369923102862bdc5493697885f78575fae27b20103f301e9390e21adfe48f0cd"
+checksum = "1fdac0720fffb554628eedade09cb5758639d651a5f91e36c24cb2e28ed1f69e"
 dependencies = [
  "ahash",
  "anyhow",
@@ -5362,9 +5362,9 @@ dependencies = [
  "num",
  "once_cell",
  "paste",
- "prometheus-client 0.25.2",
+ "prometheus-client",
  "prost",
- "quick-xml",
+ "quick-xml 0.42.0",
  "regex",
  "serde",
  "smallvec",
@@ -5469,18 +5469,6 @@ dependencies = [
  "tokio",
  "tracing",
  "windows",
-]
-
-[[package]]
-name = "prometheus-client"
-version = "0.25.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d150ad7bf80e60f45769d18a0a8c01028ab8f56355f33ed7bfce3a31f82e696"
-dependencies = [
- "dtoa",
- "itoa",
- "parking_lot 0.12.5",
- "prometheus-client-derive-encode",
 ]
 
 [[package]]
@@ -5808,6 +5796,15 @@ name = "quick-xml"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
  "serde",
@@ -9103,7 +9100,7 @@ dependencies = [
  "anyhow",
  "cel",
  "fs-err",
- "prometheus-client 0.26.0",
+ "prometheus-client",
  "schemars 1.2.1",
  "serde_json",
 ]
