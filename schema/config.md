@@ -128,7 +128,7 @@
 |`config.logging.database.maxConnections`|integer|Maximum number of connections to open in this database's connection pool. Defaults to 5.<br>Can only be set together with `url`. Without a `url`, the `config.database` pool and its limit<br>are used. With a `url`, the pool is shared only when both `url` and `maxConnections` match<br>`config.database`.|
 |`config.metrics`|object|Metrics configuration, including metric removal and custom fields.|
 |`config.metrics.remove`|[]string|Metric names to exclude from collection.|
-|`config.metrics.fields`|object|Custom fields to add to all metrics.|
+|`config.metrics.fields`|object|Custom fields to add to all metrics. Values are not bounded; each distinct value creates a<br>new time series.|
 |`config.metrics.fields.add`|object|Map of field name to a CEL expression that computes the value to add to metrics.|
 |`config.backend`|object|Configuration for upstream connections, including keepalives, timeouts, and pooling.|
 |`config.backend.keepalives`|object|TCP keepalive configuration for upstream connections.|

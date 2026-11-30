@@ -1425,7 +1425,7 @@
           "default": []
         },
         "fields": {
-          "description": "Custom fields to add to all metrics.",
+          "description": "Custom fields to add to all metrics. Values are not bounded; each distinct value creates a\nnew time series.",
           "anyOf": [
             {
               "$ref": "#/$defs/RawMetricFields"
