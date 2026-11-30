@@ -4885,6 +4885,10 @@ async fn convert_llm_config(
 	let mut routes = Vec::new();
 	let mut llm_request_policies = Vec::new();
 	let mut shared_prompt_guard = None;
+	let budget_status = attach_policies_to_route
+		&& policies
+			.as_ref()
+			.is_some_and(|p| p.gateway.api_key.is_some());
 	let (listener_gateway_policies, listener_route_policies) = if let Some(pol) = policies {
 		let LocalLLMPolicy {
 			gateway,
@@ -5283,6 +5287,7 @@ async fn convert_llm_config(
 
 	let router = llm::model_router::ModelRouter::new(router_models, router_virtual_models)
 		.with_path_prefix(path_prefix.to_string())
+		.with_budget_status(budget_status)
 		.with_discovery(discovery);
 	let router_backend_key = strng::new("llm:router");
 	all_backends.push(BackendWithPolicies {

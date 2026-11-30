@@ -1,7 +1,9 @@
 use chrono::Utc;
 use rust_decimal::Decimal;
 
-use super::{BudgetPolicy, UNBOUNDED_WINDOW};
+use super::{BudgetCounter, BudgetPolicy, MatchedBudgets, UNBOUNDED_WINDOW, UnixDate, budget_id};
+use crate::http::{Body, Request, Response, apikey};
+use crate::proxy::ProxyError;
 
 /// A point-in-time status of budgets.
 #[derive(Debug, serde::Serialize)]
@@ -78,49 +80,79 @@ impl BudgetPolicy {
 		let mut budgets = self
 			.counters
 			.iter()
-			.filter_map(|counter| {
-				let definition = counter.definition.as_ref()?;
-				if !api_key_name.is_none_or(|name| definition.api_key == name) {
-					return None;
-				}
-				let limit = definition.budget.limit.amount.decimal();
-				let expired = observed_at >= counter.window_end;
-				let used = if expired {
-					Decimal::ZERO
-				} else {
-					counter.amount
-				};
-				let remaining = (limit - used).max(Decimal::ZERO);
-				Some(BudgetStatus {
-					api_key_name: definition.api_key.clone(),
-					name: definition.budget.name.clone(),
-					limit: BudgetStatusLimit {
-						unit: definition.budget.limit.unit.as_str().to_owned(),
-						amount: limit.normalize().to_string(),
-					},
-					usage: BudgetStatusUsage {
-						used: used.normalize().to_string(),
-						remaining: remaining.normalize().to_string(),
-						exceeded: !expired && used >= limit,
-					},
-					window: BudgetStatusWindow {
-						start: counter.window_start.timestamp_millis(),
-						end: (counter.rolling != UNBOUNDED_WINDOW)
-							.then(|| counter.window_end.timestamp_millis()),
-						duration_ms: (counter.rolling != UNBOUNDED_WINDOW).then(|| {
-							i64::try_from(counter.rolling.as_millis()).expect("budget duration was validated")
-						}),
-						expired,
-					},
-					on_budget_exceeded: definition.budget.on_budget_exceeded.as_str().to_owned(),
-					updated_at: counter.updated_at.timestamp_millis(),
-				})
-			})
+			.filter_map(|counter| counter.status(observed_at, api_key_name))
 			.collect::<Vec<_>>();
 		budgets.sort_by(|a, b| (&a.api_key_name, &a.name).cmp(&(&b.api_key_name, &b.name)));
 		Ok(BudgetStatusResponse {
 			observed_at: observed_at.timestamp_millis(),
 			budgets,
+		})
+	}
+
+	#[allow(clippy::result_large_err)]
+	pub(crate) fn status_response(&self, req: &Request) -> Result<Response, ProxyError> {
+		let Some(claims) = req.extensions().get::<apikey::Claims>() else {
+			return Err(ProxyError::APIKeyAuthenticationFailure(
+				apikey::Error::Missing,
+			));
+		};
+		let observed_at = Utc::now();
+		let mut budgets = Vec::new();
+		if let Some(matched) = req.extensions().get::<MatchedBudgets>()
+			&& matched.api_key_id == claims.key.sha256().as_str()
+		{
+			budgets.extend(matched.budgets.iter().filter_map(|budget| {
+				let counter = self.counters.get(&budget_id(&matched.api_key_id, budget))?;
+				counter.status(observed_at, None)
+			}));
+			budgets.sort_by(|a, b| a.name.cmp(&b.name));
+		}
+		let body = serde_json::to_vec(&BudgetStatusResponse {
+			observed_at: observed_at.timestamp_millis(),
+			budgets,
+		})
+		.map_err(|err| ProxyError::Processing(err.into()))?;
+		Ok(
+			::http::Response::builder()
+				.header(::http::header::CONTENT_TYPE, "application/json")
+				.header(::http::header::CACHE_CONTROL, "no-store")
+				.body(Body::from(body))
+				.expect("budget status response is valid"),
+		)
+	}
+}
+
+impl BudgetCounter {
+	fn status(&self, observed_at: UnixDate, api_key_name: Option<&str>) -> Option<BudgetStatus> {
+		let definition = self.definition.as_ref()?;
+		if !api_key_name.is_none_or(|name| definition.api_key == name) {
+			return None;
+		}
+		let limit = definition.budget.limit.amount.decimal();
+		let expired = observed_at >= self.window_end;
+		let used = if expired { Decimal::ZERO } else { self.amount };
+		let remaining = (limit - used).max(Decimal::ZERO);
+		Some(BudgetStatus {
+			api_key_name: definition.api_key.clone(),
+			name: definition.budget.name.clone(),
+			limit: BudgetStatusLimit {
+				unit: definition.budget.limit.unit.as_str().to_owned(),
+				amount: limit.normalize().to_string(),
+			},
+			usage: BudgetStatusUsage {
+				used: used.normalize().to_string(),
+				remaining: remaining.normalize().to_string(),
+				exceeded: !expired && used >= limit,
+			},
+			window: BudgetStatusWindow {
+				start: self.window_start.timestamp_millis(),
+				end: (self.rolling != UNBOUNDED_WINDOW).then(|| self.window_end.timestamp_millis()),
+				duration_ms: (self.rolling != UNBOUNDED_WINDOW)
+					.then(|| i64::try_from(self.rolling.as_millis()).expect("budget duration was validated")),
+				expired,
+			},
+			on_budget_exceeded: definition.budget.on_budget_exceeded.as_str().to_owned(),
+			updated_at: self.updated_at.timestamp_millis(),
 		})
 	}
 }

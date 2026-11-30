@@ -57,6 +57,89 @@ async fn hybrid_resources_reload_and_survive_restart() -> anyhow::Result<()> {
 	Ok(())
 }
 
+#[tokio::test]
+async fn hybrid_api_key_can_read_only_its_own_budget() -> anyhow::Result<()> {
+	let dir = tempfile::tempdir()?;
+	let database_url = format!("sqlite://{}", dir.path().join("config.db").display());
+	let config = hybrid_config(&database_url)
+		+ r#"  pathPrefix: /llm
+  policies:
+    apiKey:
+      mode: permissive
+      keys: []
+"#;
+	let gateway = AgentGateway::new(config).await?;
+	let budget = |amount| {
+		json!({
+			"name": "tokens",
+			"limit": {"unit": "Tokens", "amount": amount},
+			"onBudgetExceeded": "Block"
+		})
+	};
+	let response = gateway
+		.send_request_json_method(
+			Method::PUT,
+			"http://localhost/api/config/resources/llm.apiKey",
+			json!({"resources": [
+				{"value": {"key": "sk-budget", "metadata": {"name": "shared"}, "budgets": [budget(0)]}},
+				{"value": {"key": "sk-other", "metadata": {"name": "shared"}, "budgets": [budget(40)]}},
+				{"value": {"key": "sk-unbudgeted", "metadata": {"name": "shared"}}}
+			]}),
+		)
+		.await;
+	let status = response.status();
+	let body = response.into_body().collect().await?.to_bytes();
+	assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+	let client = reqwest::Client::new();
+	let get = |path: &str| client.get(format!("http://localhost:{}{path}", gateway.port()));
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		let response = get("/llm/v1/models")
+			.bearer_auth("sk-budget")
+			.send()
+			.await?;
+		if response.status() == StatusCode::TOO_MANY_REQUESTS {
+			break;
+		}
+		anyhow::ensure!(Instant::now() < deadline, "budgeted DB key was not loaded");
+		tokio::time::sleep(Duration::from_millis(25)).await;
+	}
+	assert_eq!(
+		get("/llm/v1/models")
+			.bearer_auth("sk-other")
+			.send()
+			.await?
+			.status(),
+		StatusCode::OK
+	);
+
+	let path = "/llm/v1/budget?apiKeyName=shared";
+	for (key, expected) in [("sk-budget", "0"), ("sk-other", "40")] {
+		let response = get(path).bearer_auth(key).send().await?;
+		assert_eq!(response.status(), StatusCode::OK, "budget status for {key}");
+		assert_eq!(response.headers()["cache-control"], "no-store");
+		let body: Value = serde_json::from_slice(&response.bytes().await?)?;
+		let budgets = body["budgets"].as_array().expect("budget status array");
+		assert_eq!(budgets.len(), 1);
+		assert_eq!(budgets[0]["name"], "tokens");
+		assert_eq!(budgets[0]["limit"]["amount"], expected);
+		assert_eq!(budgets[0]["usage"]["remaining"], expected);
+		assert_eq!(budgets[0]["usage"]["exceeded"], expected == "0");
+	}
+	let response = get(path).bearer_auth("sk-unbudgeted").send().await?;
+	assert_eq!(response.status(), StatusCode::OK);
+	let body: Value = serde_json::from_slice(&response.bytes().await?)?;
+	assert_eq!(body["budgets"], json!([]));
+	assert_eq!(get(path).send().await?.status(), StatusCode::UNAUTHORIZED);
+	assert_eq!(
+		get(path).bearer_auth("sk-invalid").send().await?.status(),
+		StatusCode::UNAUTHORIZED
+	);
+
+	Ok(())
+}
+
 fn unused_port() -> anyhow::Result<u16> {
 	let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
 	Ok(listener.local_addr()?.port())

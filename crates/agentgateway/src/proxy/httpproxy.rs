@@ -238,6 +238,7 @@ async fn apply_request_policies(
 	l: &mut RequestLog,
 	req: &mut Request,
 	rp: &mut ResponsePolicies,
+	budget_status: bool,
 ) -> Result<Option<Arc<retry::Policy>>, ProxyError> {
 	// TODO we only need allow policies to be timeout-aware because we odn't have
 	// a unified timeout guard that applies during policy evalutation
@@ -275,10 +276,13 @@ async fn apply_request_policies(
 		.api_key
 		.apply_without_response("api key", c, l, req, rp.headers())
 		.await?;
-	pol
-		.budget
-		.apply_without_response("budget", c, l, req, rp.headers())
-		.await?;
+	// Budget status is a terminal local response and never reaches a model backend.
+	if !budget_status {
+		pol
+			.budget
+			.apply_without_response("budget", c, l, req, rp.headers())
+			.await?;
+	}
 
 	pol
 		.ext_authz
@@ -409,6 +413,11 @@ async fn apply_request_policies(
 
 	// Mirror is handled separately
 	crate::http::mark_sensitive_headers(req, &c.inputs.cfg.sensitive_headers);
+	if budget_status {
+		return Err(ProxyError::direct_response(
+			c.inputs.cfg.budget_policy.status_response(req)?,
+		));
+	}
 	Ok(route_retry)
 }
 
@@ -1075,6 +1084,11 @@ impl HTTPProxy {
 			.backend
 			.map(|backend| resolve_backend(backend, self.inputs.as_ref()))
 			.transpose();
+		let budget_status = matches!(
+			&selected_backend,
+			Ok(Some(backend)) if matches!(&backend.backend.backend,
+				Backend::LLMRouter(_, router) if router.is_budget_status_request(&req))
+		);
 		let request_protocol = selected_backend
 			.as_ref()
 			.ok()
@@ -1110,6 +1124,7 @@ impl HTTPProxy {
 			log,
 			&mut req,
 			response_policies,
+			budget_status,
 		)
 		.await;
 		let route_retry = mcp::maybe_convert_mcp_error(route_retry, request_protocol, &mut req).await;

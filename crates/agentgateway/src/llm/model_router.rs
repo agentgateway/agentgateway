@@ -282,6 +282,8 @@ pub struct ModelRouter {
 	discovery: llm::discovery::Discovery,
 	#[serde(skip_serializing_if = "String::is_empty")]
 	path_prefix: String,
+	#[serde(skip)]
+	budget_status: bool,
 	models: Vec<ModelRoute>,
 	virtual_models: Vec<VirtualModelRoute>,
 }
@@ -369,6 +371,7 @@ impl ModelRouter {
 		Self {
 			path_prefix: String::new(),
 			discovery: Default::default(),
+			budget_status: false,
 			models,
 			virtual_models,
 		}
@@ -382,6 +385,17 @@ impl ModelRouter {
 	pub fn with_path_prefix(mut self, path_prefix: String) -> Self {
 		self.path_prefix = path_prefix;
 		self
+	}
+
+	pub(crate) fn with_budget_status(mut self, enabled: bool) -> Self {
+		self.budget_status = enabled;
+		self
+	}
+
+	pub(crate) fn is_budget_status_request(&self, req: &Request) -> bool {
+		self.budget_status
+			&& req.method() == ::http::Method::GET
+			&& req.uri().path().strip_prefix(&self.path_prefix) == Some("/v1/budget")
 	}
 
 	/// Describe the public serving path before model selection or provider rewrites.
