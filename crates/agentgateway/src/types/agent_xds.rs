@@ -4446,6 +4446,14 @@ fn convert_azure_content_safety(
 			.as_ref()
 			.map(|at| llm::policy::AnalyzeTextConfig {
 				severity_threshold: at.severity_threshold,
+				category_thresholds: at.category_thresholds.as_ref().map(|ct| {
+					llm::policy::CategoryThresholds {
+						hate: ct.hate,
+						self_harm: ct.self_harm,
+						sexual: ct.sexual,
+						violence: ct.violence,
+					}
+				}),
 				api_version: at.api_version.as_ref().map(strng::new),
 				blocklist_names: if at.blocklist_names.is_empty() {
 					None
@@ -4791,6 +4799,7 @@ mod tests {
 				api_version: Some("2024-09-01".to_string()),
 				blocklist_names: vec!["list-a".to_string()],
 				halt_on_blocklist_hit: Some(true),
+				category_thresholds: None,
 			}),
 			detect_jailbreak: Some(DetectJailbreak {
 				api_version: Some("2024-02-15-preview".to_string()),
@@ -4829,6 +4838,7 @@ mod tests {
 		assert_eq!(at.api_version.as_deref(), Some("2024-09-01"));
 		assert_eq!(at.blocklist_names, Some(vec!["list-a".to_string()]));
 		assert_eq!(at.halt_on_blocklist_hit, Some(true));
+		assert!(at.category_thresholds.is_none());
 		assert_eq!(
 			req
 				.detect_jailbreak
@@ -4848,6 +4858,85 @@ mod tests {
 			resp.detect_jailbreak.is_none(),
 			"jailbreak detection is request-only"
 		);
+	}
+
+	#[test]
+	fn azure_category_thresholds_from_proto() {
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::AnalyzeText;
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::analyze_text::CategoryThresholds;
+		use proto::agent::backend_policy_spec::ai::{AzureContentSafety, PromptGuard, RequestGuard};
+
+		let acs = AzureContentSafety {
+			endpoint: "test.cognitiveservices.azure.com".to_string(),
+			analyze_text: Some(AnalyzeText {
+				category_thresholds: Some(CategoryThresholds {
+					hate: Some(4),
+					self_harm: Some(2),
+					sexual: Some(4),
+					violence: Some(6),
+				}),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let ai = Ai {
+			prompt_guard: Some(PromptGuard {
+				request: vec![RequestGuard {
+					rejection: None,
+					kind: Some(Kind::AzureContentSafety(acs)),
+					scope: vec![],
+				}],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let pg = convert_backend_ai_policy(&ai, &mut Diagnostics::default())
+			.unwrap()
+			.prompt_guard
+			.unwrap();
+		let llm::policy::RequestGuardKind::AzureContentSafety(req) = &pg.request[0].kind else {
+			panic!("expected azure content safety request guard");
+		};
+		let at = req.analyze_text.as_ref().unwrap();
+		assert_eq!(at.severity_threshold, None);
+		let ct = at.category_thresholds.as_ref().unwrap();
+		assert_eq!(ct.hate, Some(4));
+		assert_eq!(ct.self_harm, Some(2));
+		assert_eq!(ct.sexual, Some(4));
+		assert_eq!(ct.violence, Some(6));
+	}
+
+	#[test]
+	fn azure_thresholds_mutually_exclusive_from_proto() {
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::AnalyzeText;
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::analyze_text::CategoryThresholds;
+		use proto::agent::backend_policy_spec::ai::{AzureContentSafety, PromptGuard, RequestGuard};
+
+		let acs = AzureContentSafety {
+			endpoint: "test.cognitiveservices.azure.com".to_string(),
+			analyze_text: Some(AnalyzeText {
+				severity_threshold: Some(2),
+				category_thresholds: Some(CategoryThresholds {
+					hate: Some(4),
+					..Default::default()
+				}),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let ai = Ai {
+			prompt_guard: Some(PromptGuard {
+				request: vec![RequestGuard {
+					rejection: None,
+					kind: Some(Kind::AzureContentSafety(acs)),
+					scope: vec![],
+				}],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let err = convert_backend_ai_policy(&ai, &mut Diagnostics::default()).unwrap_err();
+		assert!(err.to_string().contains("mutually exclusive"), "{err}");
 	}
 
 	#[test]

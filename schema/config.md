@@ -7831,6 +7831,11 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<Guardrails>.request[].azureContentSafety.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies for Azure authentication (optional, defaults to implicit Azure auth).<br>Key auth without a location uses the `Ocp-Apim-Subscription-Key` header.|
 |`<Guardrails>.request[].azureContentSafety.analyzeText`|object|Analyze Text configuration for detecting harmful content categories<br>(Hate, SelfHarm, Sexual, Violence) and blocklist matches.|
 |`<Guardrails>.request[].azureContentSafety.analyzeText.severityThreshold`|integer|Severity threshold (0-6 for FourSeverityLevels). Content at or above this level is blocked. Default: 2.|
+|`<Guardrails>.request[].azureContentSafety.analyzeText.categoryThresholds`|object|Per-category thresholds; omitted categories are never blocked.<br>Mutually exclusive with `severityThreshold`.|
+|`<Guardrails>.request[].azureContentSafety.analyzeText.categoryThresholds.hate`|integer|Hate category threshold. Content at or above this level is blocked.|
+|`<Guardrails>.request[].azureContentSafety.analyzeText.categoryThresholds.selfHarm`|integer|SelfHarm category threshold. Content at or above this level is blocked.|
+|`<Guardrails>.request[].azureContentSafety.analyzeText.categoryThresholds.sexual`|integer|Sexual category threshold. Content at or above this level is blocked.|
+|`<Guardrails>.request[].azureContentSafety.analyzeText.categoryThresholds.violence`|integer|Violence category threshold. Content at or above this level is blocked.|
 |`<Guardrails>.request[].azureContentSafety.analyzeText.apiVersion`|string|API version to use (default: "2024-09-01")|
 |`<Guardrails>.request[].azureContentSafety.analyzeText.blocklistNames`|[]string|Blocklist names to check against|
 |`<Guardrails>.request[].azureContentSafety.analyzeText.haltOnBlocklistHit`|boolean|When true, further analysis stops if a blocklist is hit|
@@ -7887,6 +7892,11 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<Guardrails>.response[].azureContentSafety.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies for Azure authentication (optional, defaults to implicit Azure auth).<br>Key auth without a location uses the `Ocp-Apim-Subscription-Key` header.|
 |`<Guardrails>.response[].azureContentSafety.analyzeText`|object|Analyze Text configuration for detecting harmful content categories<br>(Hate, SelfHarm, Sexual, Violence) and blocklist matches.|
 |`<Guardrails>.response[].azureContentSafety.analyzeText.severityThreshold`|integer|Severity threshold (0-6 for FourSeverityLevels). Content at or above this level is blocked. Default: 2.|
+|`<Guardrails>.response[].azureContentSafety.analyzeText.categoryThresholds`|object|Per-category thresholds; omitted categories are never blocked.<br>Mutually exclusive with `severityThreshold`.|
+|`<Guardrails>.response[].azureContentSafety.analyzeText.categoryThresholds.hate`|integer|Hate category threshold. Content at or above this level is blocked.|
+|`<Guardrails>.response[].azureContentSafety.analyzeText.categoryThresholds.selfHarm`|integer|SelfHarm category threshold. Content at or above this level is blocked.|
+|`<Guardrails>.response[].azureContentSafety.analyzeText.categoryThresholds.sexual`|integer|Sexual category threshold. Content at or above this level is blocked.|
+|`<Guardrails>.response[].azureContentSafety.analyzeText.categoryThresholds.violence`|integer|Violence category threshold. Content at or above this level is blocked.|
 |`<Guardrails>.response[].azureContentSafety.analyzeText.apiVersion`|string|API version to use (default: "2024-09-01")|
 |`<Guardrails>.response[].azureContentSafety.analyzeText.blocklistNames`|[]string|Blocklist names to check against|
 |`<Guardrails>.response[].azureContentSafety.analyzeText.haltOnBlocklistHit`|boolean|When true, further analysis stops if a blocklist is hit|

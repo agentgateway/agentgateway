@@ -322,9 +322,11 @@ impl PromptGuard {
 	pub(crate) fn validate(&self) -> Result<(), String> {
 		for guard in &self.request {
 			guard.validate_scope()?;
+			guard.kind.validate()?;
 		}
 		for guard in &self.response {
 			guard.validate_scope()?;
+			guard.kind.validate()?;
 			if self.streaming.is_enabled()
 				&& guard
 					.scope
@@ -1351,11 +1353,10 @@ impl Policy {
 				&content,
 			)
 			.await?;
-			let threshold = analyze_text.severity_threshold.unwrap_or(2);
-			if resp.is_blocked(threshold) {
+			if resp.is_blocked(analyze_text) {
 				return Ok((
 					reject_or_audit(audit, rejection),
-					Some(Self::azure_analyze_detail(&resp, threshold)),
+					Some(Self::azure_analyze_detail(&resp, analyze_text)),
 				));
 			}
 		}
@@ -1384,13 +1385,18 @@ impl Policy {
 	/// Severities and blocklist names only; matched text is never included.
 	fn azure_analyze_detail(
 		resp: &azure_content_safety::AnalyzeTextResponse,
-		threshold: i32,
+		config: &AnalyzeTextConfig,
 	) -> GuardDetail {
 		let categories: Vec<_> = resp
-			.categories_analysis
-			.iter()
-			.filter(|c| c.severity >= threshold)
-			.map(|c| serde_json::json!({"category": c.category, "severity": c.severity}))
+			.tripped_categories(config)
+			.into_iter()
+			.map(|(c, threshold)| {
+				serde_json::json!({
+					"category": c.category,
+					"severity": c.severity,
+					"threshold": threshold,
+				})
+			})
 			.collect();
 		let blocklists: Vec<_> = resp
 			.blocklists_match
@@ -1452,11 +1458,10 @@ impl Policy {
 				&content.join("\n"),
 			)
 			.await?;
-			let threshold = analyze_text.severity_threshold.unwrap_or(2);
-			if guardrail_resp.is_blocked(threshold) {
+			if guardrail_resp.is_blocked(analyze_text) {
 				return Ok((
 					reject_or_audit(config.action == RejectAuditAction::Audit, rejection),
-					Some(Self::azure_analyze_detail(&guardrail_resp, threshold)),
+					Some(Self::azure_analyze_detail(&guardrail_resp, analyze_text)),
 				));
 			}
 		}
@@ -2223,6 +2228,15 @@ impl RequestGuardKind {
 			RequestGuardKind::AzureContentSafety(_) => "azureContentSafety",
 		}
 	}
+
+	fn validate(&self) -> Result<(), String> {
+		if let RequestGuardKind::AzureContentSafety(acs) = self
+			&& let Some(at) = &acs.analyze_text
+		{
+			at.validate()?;
+		}
+		Ok(())
+	}
 }
 
 #[apply(schema!)]
@@ -2469,12 +2483,66 @@ pub struct AzureContentSafety {
 	pub detect_jailbreak: Option<DetectJailbreakConfig>,
 }
 
+/// Per-category severity thresholds. Only listed categories are checked;
+/// omitted categories are never blocked. Mutually exclusive with `severityThreshold`.
+#[apply(schema!)]
+#[derive(Default)]
+pub struct CategoryThresholds {
+	/// Hate category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hate: Option<i32>,
+	/// SelfHarm category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub self_harm: Option<i32>,
+	/// Sexual category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sexual: Option<i32>,
+	/// Violence category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub violence: Option<i32>,
+}
+
+impl CategoryThresholds {
+	/// Threshold for an API category name ("Hate", "SelfHarm", "Sexual", "Violence"); None = off.
+	pub fn threshold_for(&self, category: &str) -> Option<i32> {
+		match category {
+			"Hate" => self.hate,
+			"SelfHarm" => self.self_harm,
+			"Sexual" => self.sexual,
+			"Violence" => self.violence,
+			_ => None,
+		}
+	}
+
+	/// Configured categories, for the analyze request `categories` field.
+	pub fn configured_categories(&self) -> Vec<azure_content_safety::TextCategory> {
+		let mut categories = Vec::new();
+		if self.hate.is_some() {
+			categories.push(azure_content_safety::TextCategory::Hate);
+		}
+		if self.self_harm.is_some() {
+			categories.push(azure_content_safety::TextCategory::SelfHarm);
+		}
+		if self.sexual.is_some() {
+			categories.push(azure_content_safety::TextCategory::Sexual);
+		}
+		if self.violence.is_some() {
+			categories.push(azure_content_safety::TextCategory::Violence);
+		}
+		categories
+	}
+}
+
 /// Configuration for the Analyze Text API.
 #[apply(schema!)]
 pub struct AnalyzeTextConfig {
 	/// Severity threshold (0-6 for FourSeverityLevels). Content at or above this level is blocked. Default: 2.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub severity_threshold: Option<i32>,
+	/// Per-category thresholds; omitted categories are never blocked.
+	/// Mutually exclusive with `severityThreshold`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub category_thresholds: Option<CategoryThresholds>,
 	/// API version to use (default: "2024-09-01")
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub api_version: Option<Strng>,
@@ -2484,6 +2552,15 @@ pub struct AnalyzeTextConfig {
 	/// When true, further analysis stops if a blocklist is hit
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub halt_on_blocklist_hit: Option<bool>,
+}
+
+impl AnalyzeTextConfig {
+	pub(crate) fn validate(&self) -> Result<(), String> {
+		if self.severity_threshold.is_some() && self.category_thresholds.is_some() {
+			return Err("'severityThreshold' and 'categoryThresholds' are mutually exclusive".into());
+		}
+		Ok(())
+	}
 }
 
 /// Configuration for the Detect Jailbreak API.
@@ -2633,6 +2710,15 @@ impl ResponseGuardKind {
 			ResponseGuardKind::GoogleModelArmor(_) => "googleModelArmor",
 			ResponseGuardKind::AzureContentSafety(_) => "azureContentSafety",
 		}
+	}
+
+	fn validate(&self) -> Result<(), String> {
+		if let ResponseGuardKind::AzureContentSafety(acs) = self
+			&& let Some(at) = &acs.analyze_text
+		{
+			at.validate()?;
+		}
+		Ok(())
 	}
 }
 

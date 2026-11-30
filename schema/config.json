@@ -6404,6 +6404,17 @@
           ],
           "format": "int32"
         },
+        "categoryThresholds": {
+          "description": "Per-category thresholds; omitted categories are never blocked.\nMutually exclusive with `severityThreshold`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CategoryThresholds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "apiVersion": {
           "description": "API version to use (default: \"2024-09-01\")",
           "type": [
@@ -6427,6 +6438,45 @@
             "boolean",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CategoryThresholds": {
+      "description": "Per-category severity thresholds. Only listed categories are checked;\nomitted categories are never blocked. Mutually exclusive with `severityThreshold`.",
+      "type": "object",
+      "properties": {
+        "hate": {
+          "description": "Hate category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "selfHarm": {
+          "description": "SelfHarm category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "sexual": {
+          "description": "Sexual category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "violence": {
+          "description": "Violence category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
         }
       },
       "additionalProperties": false

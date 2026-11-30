@@ -381,6 +381,14 @@ func processAzureContentSafety(ctx PolicyCtx, namespace string, acs *agentgatewa
 			BlocklistNames:     at.BlocklistNames,
 			HaltOnBlocklistHit: at.HaltOnBlocklistHit,
 		}
+		if ct := at.CategoryThresholds; ct != nil {
+			pgACS.AnalyzeText.CategoryThresholds = &api.BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText_CategoryThresholds{
+				Hate:     ct.Hate,
+				SelfHarm: ct.SelfHarm,
+				Sexual:   ct.Sexual,
+				Violence: ct.Violence,
+			}
+		}
 	}
 	if dj := acs.DetectJailbreak; dj != nil {
 		pgACS.DetectJailbreak = &api.BackendPolicySpec_Ai_AzureContentSafety_DetectJailbreak{

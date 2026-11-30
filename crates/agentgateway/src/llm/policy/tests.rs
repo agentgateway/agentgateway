@@ -276,11 +276,18 @@ fn azure_blocked_records_guardrail_info_without_matched_text() {
 		]
 	}))
 	.unwrap();
-	let detail = Policy::azure_analyze_detail(&resp, 2);
+	let config = AnalyzeTextConfig {
+		severity_threshold: Some(2),
+		category_thresholds: None,
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	let detail = Policy::azure_analyze_detail(&resp, &config);
 	let assessment = &detail.assessments[0];
 	assert_eq!(
 		assessment["categoriesAnalysis"],
-		serde_json::json!([{"category": "Violence", "severity": 4}])
+		serde_json::json!([{"category": "Violence", "severity": 4, "threshold": 2}])
 	);
 	assert_eq!(
 		assessment["blocklistMatches"],
@@ -290,6 +297,225 @@ fn azure_blocked_records_guardrail_info_without_matched_text() {
 		!serde_json::to_string(assessment)
 			.unwrap()
 			.contains("secretword")
+	);
+}
+
+#[cfg(test)]
+fn azure_guard_with_analyze(at: AnalyzeTextConfig) -> AzureContentSafety {
+	AzureContentSafety {
+		failure_mode: FailureMode::FailClosed,
+		endpoint: strng::new("test.cognitiveservices.azure.com"),
+		action: RejectAuditAction::Reject,
+		policies: Default::default(),
+		cached_azure_auth: Default::default(),
+		analyze_text: Some(at),
+		detect_jailbreak: None,
+	}
+}
+
+#[cfg(test)]
+fn prompt_guard_with_azure_request(at: AnalyzeTextConfig) -> PromptGuard {
+	PromptGuard {
+		streaming: Default::default(),
+		request: vec![RequestGuard {
+			rejection: Default::default(),
+			scope: vec![],
+			kind: RequestGuardKind::AzureContentSafety(azure_guard_with_analyze(at)),
+		}],
+		response: vec![],
+	}
+}
+
+#[test]
+fn azure_category_thresholds_mutually_exclusive_with_severity_threshold() {
+	let at = AnalyzeTextConfig {
+		severity_threshold: Some(2),
+		category_thresholds: Some(CategoryThresholds {
+			hate: Some(4),
+			..Default::default()
+		}),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	let err = prompt_guard_with_azure_request(at).validate().unwrap_err();
+	assert!(err.contains("mutually exclusive"), "{err}");
+}
+
+#[test]
+fn azure_category_thresholds_mutually_exclusive_on_response_guard() {
+	let at = AnalyzeTextConfig {
+		severity_threshold: Some(2),
+		category_thresholds: Some(CategoryThresholds::default()),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	let pg = PromptGuard {
+		streaming: Default::default(),
+		request: vec![],
+		response: vec![ResponseGuard {
+			rejection: Default::default(),
+			scope: vec![],
+			kind: ResponseGuardKind::AzureContentSafety(azure_guard_with_analyze(at)),
+		}],
+	};
+	let err = pg.validate().unwrap_err();
+	assert!(err.contains("mutually exclusive"), "{err}");
+}
+
+#[test]
+fn azure_empty_category_thresholds_is_valid() {
+	let at = AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: Some(CategoryThresholds::default()),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	prompt_guard_with_azure_request(at).validate().unwrap();
+}
+
+#[test]
+fn azure_category_thresholds_serde_camel_case_and_unknown_rejected() {
+	let at: AnalyzeTextConfig =
+		serde_json::from_str(r#"{"categoryThresholds":{"selfHarm":2,"violence":6}}"#).unwrap();
+	let ct = at.category_thresholds.unwrap();
+	assert_eq!(ct.self_harm, Some(2));
+	assert_eq!(ct.violence, Some(6));
+	assert_eq!(ct.hate, None);
+	assert_eq!(ct.sexual, None);
+	// deny_unknown_fields: a misspelled category must fail config load.
+	assert!(
+		serde_json::from_str::<AnalyzeTextConfig>(r#"{"categoryThresholds":{"selfharm":2}}"#).is_err()
+	);
+}
+
+#[cfg(test)]
+fn analyze_response(entries: &[(&str, i32)]) -> azure_content_safety::AnalyzeTextResponse {
+	serde_json::from_value(serde_json::json!({
+		"categoriesAnalysis": entries
+			.iter()
+			.map(|(c, s)| serde_json::json!({"category": c, "severity": s}))
+			.collect::<Vec<_>>()
+	}))
+	.unwrap()
+}
+
+#[cfg(test)]
+fn category_config(ct: CategoryThresholds) -> AnalyzeTextConfig {
+	AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: Some(ct),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	}
+}
+
+#[test]
+fn azure_per_category_thresholds_verdict() {
+	let config = category_config(CategoryThresholds {
+		hate: Some(4),
+		self_harm: Some(2),
+		sexual: None, // Off
+		violence: Some(6),
+	});
+	// Hate at 4 trips (>=4); SelfHarm at 2 trips (>=2); Sexual at 6 is Off;
+	// Violence at 4 is below 6.
+	let resp = analyze_response(&[("Hate", 4), ("SelfHarm", 2), ("Sexual", 6), ("Violence", 4)]);
+	let tripped = resp.tripped_categories(&config);
+	assert_eq!(
+		tripped
+			.iter()
+			.map(|(c, t)| (c.category.as_str(), *t))
+			.collect::<Vec<_>>(),
+		vec![("Hate", 4), ("SelfHarm", 2)]
+	);
+	assert!(resp.is_blocked(&config));
+	// Only Violence at 4: nothing trips.
+	let resp = analyze_response(&[("Hate", 0), ("SelfHarm", 0), ("Sexual", 0), ("Violence", 4)]);
+	assert!(!resp.is_blocked(&config));
+}
+
+#[test]
+fn azure_legacy_threshold_behavior_unchanged() {
+	let default_config = AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: None,
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	// Default threshold 2.
+	assert!(analyze_response(&[("Violence", 2)]).is_blocked(&default_config));
+	assert!(!analyze_response(&[("Violence", 0)]).is_blocked(&default_config));
+	// Explicit threshold 4.
+	let config = AnalyzeTextConfig {
+		severity_threshold: Some(4),
+		..default_config
+	};
+	assert!(!analyze_response(&[("Violence", 2)]).is_blocked(&config));
+	assert!(analyze_response(&[("Violence", 4)]).is_blocked(&config));
+}
+
+#[test]
+fn azure_all_off_blocklist_still_blocks() {
+	let config = category_config(CategoryThresholds::default()); // {} = all Off
+	let mut resp = analyze_response(&[("Sexual", 6)]);
+	assert!(!resp.is_blocked(&config));
+	resp.blocklists_match = vec![azure_content_safety::TextBlocklistMatch {
+		blocklist_name: "banned-terms".to_string(),
+		blocklist_item_id: "item-1".to_string(),
+		blocklist_item_text: "secretword".to_string(),
+	}];
+	assert!(resp.is_blocked(&config));
+}
+
+#[test]
+fn azure_request_categories_match_configured_only() {
+	let ct = CategoryThresholds {
+		hate: Some(4),
+		self_harm: Some(2),
+		..Default::default()
+	};
+	let req = azure_content_safety::AnalyzeTextRequest {
+		text: "t".to_string(),
+		categories: ct.configured_categories(),
+		blocklist_names: vec![],
+		halt_on_blocklist_hit: None,
+		output_type: None,
+	};
+	let v = serde_json::to_value(&req).unwrap();
+	assert_eq!(v["categories"], serde_json::json!(["Hate", "SelfHarm"]));
+	// Legacy (no categoryThresholds): categories stays empty and is omitted on the wire.
+	let req = azure_content_safety::AnalyzeTextRequest {
+		text: "t".to_string(),
+		categories: vec![],
+		blocklist_names: vec![],
+		halt_on_blocklist_hit: None,
+		output_type: None,
+	};
+	assert!(
+		serde_json::to_value(&req)
+			.unwrap()
+			.get("categories")
+			.is_none()
+	);
+}
+
+#[test]
+fn azure_detail_names_only_tripped_categories_with_their_thresholds() {
+	let config = category_config(CategoryThresholds {
+		self_harm: Some(2),
+		violence: Some(6),
+		..Default::default()
+	});
+	let resp = analyze_response(&[("SelfHarm", 2), ("Violence", 4), ("Hate", 6)]);
+	let detail = Policy::azure_analyze_detail(&resp, &config);
+	assert_eq!(
+		detail.assessments[0]["categoriesAnalysis"],
+		serde_json::json!([{"category": "SelfHarm", "severity": 2, "threshold": 2}])
 	);
 }
 
@@ -2498,6 +2724,7 @@ fn azure_content_safety_with_policies(
 		cached_azure_auth: Default::default(),
 		analyze_text: Some(AnalyzeTextConfig {
 			severity_threshold: None,
+			category_thresholds: None,
 			api_version: None,
 			blocklist_names: None,
 			halt_on_blocklist_hit: None,

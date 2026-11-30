@@ -293,6 +293,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -306,6 +344,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -3120,6 +3162,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -3133,6 +3213,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).

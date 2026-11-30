@@ -82,16 +82,38 @@ pub struct TextCategoriesAnalysis {
 }
 
 impl AnalyzeTextResponse {
-	/// Returns true if any category exceeds the severity threshold,
-	/// or if any blocklist was matched.
-	pub fn is_blocked(&self, severity_threshold: i32) -> bool {
-		if !self.blocklists_match.is_empty() {
-			return true;
+	/// Categories whose severity meets their configured threshold, paired with
+	/// that threshold. With `category_thresholds`, omitted categories are off;
+	/// otherwise `severity_threshold` (default 2) applies to every category.
+	pub fn tripped_categories(
+		&self,
+		config: &AnalyzeTextConfig,
+	) -> Vec<(&TextCategoriesAnalysis, i32)> {
+		match &config.category_thresholds {
+			Some(ct) => self
+				.categories_analysis
+				.iter()
+				.filter_map(|c| {
+					ct.threshold_for(&c.category)
+						.filter(|&t| c.severity >= t)
+						.map(|t| (c, t))
+				})
+				.collect(),
+			None => {
+				let threshold = config.severity_threshold.unwrap_or(2);
+				self
+					.categories_analysis
+					.iter()
+					.filter(|c| c.severity >= threshold)
+					.map(|c| (c, threshold))
+					.collect()
+			},
 		}
-		self
-			.categories_analysis
-			.iter()
-			.any(|c| c.severity >= severity_threshold)
+	}
+
+	/// Returns true if any category trips its threshold, or a blocklist matched.
+	pub fn is_blocked(&self, config: &AnalyzeTextConfig) -> bool {
+		!self.blocklists_match.is_empty() || !self.tripped_categories(config).is_empty()
 	}
 }
 
@@ -264,7 +286,11 @@ pub async fn send_analyze_text(
 ) -> anyhow::Result<AnalyzeTextResponse> {
 	let request_body = AnalyzeTextRequest {
 		text: text.to_string(),
-		categories: Vec::new(),
+		categories: config
+			.category_thresholds
+			.as_ref()
+			.map(|ct| ct.configured_categories())
+			.unwrap_or_default(),
 		blocklist_names: config.blocklist_names.as_ref().cloned().unwrap_or_default(),
 		halt_on_blocklist_hit: config.halt_on_blocklist_hit,
 		output_type: None,
@@ -287,11 +313,11 @@ pub async fn send_analyze_text(
 	)
 	.await?;
 
-	let threshold = config.severity_threshold.unwrap_or(2);
-	if resp.is_blocked(threshold) {
+	if resp.is_blocked(config) {
 		warn!(
 			endpoint = %root.endpoint,
-			severity_threshold = threshold,
+			category_thresholds = ?config.category_thresholds,
+			severity_threshold = ?config.severity_threshold,
 			categories = ?resp.categories_analysis.iter().map(|c| (&c.category, c.severity)).collect::<Vec<_>>(),
 			blocklist_matches = resp.blocklists_match.len(),
 			"Content BLOCKED by text analysis"
