@@ -1749,6 +1749,10 @@ fn setup_custom_llm_provider_backend_mock_with_formats(
 					strng::new("/v1/chat/completions"),
 					agentgateway::llm::RouteType::Completions,
 				),
+				(
+					strng::new("/v1/responses"),
+					agentgateway::llm::RouteType::Responses,
+				),
 			]
 			.into_iter()
 			.collect(),
@@ -1777,6 +1781,89 @@ async fn llm_custom_provider_routes_to_provider_backend() {
 	let upstream_body: Value =
 		serde_json::from_slice(&request.body).expect("upstream request should be JSON");
 	assert_eq!(upstream_body["model"], "replaceme");
+}
+
+#[tokio::test]
+async fn llm_custom_provider_rejects_previous_response_id_for_completions() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let (mock, _bind, io) =
+		setup_custom_llm_provider_backend_mock(mock, vec![custom::ProviderFormat::Completions]);
+	let url = "http://lo/v1/responses";
+	let first = send_request_body(
+		io.clone(),
+		Method::POST,
+		url,
+		br#"{"model":"stub","input":"My train leaves at six.","store":true}"#,
+	)
+	.await;
+	assert_eq!(first.status(), StatusCode::OK);
+	let first: Value = serde_json::from_slice(&read_body_raw(first.into_body()).await).unwrap();
+	let id = first["id"].as_str().expect("response id");
+
+	let history = send_request_body(
+		io.clone(),
+		Method::POST,
+		url,
+		br#"{"model":"stub","previous_response_id":null,"input":[
+			{"role":"user","content":"My train leaves at six."},
+			{"role":"assistant","content":"Got it."},
+			{"role":"user","content":"When does it leave?"}
+		]}"#,
+	)
+	.await;
+	assert_eq!(history.status(), StatusCode::OK);
+	let _ = read_body_raw(history.into_body()).await;
+	let requests = mock.received_requests().await.unwrap();
+	assert_eq!(requests.len(), 2);
+	assert_eq!(requests[1].url.path(), "/v1/chat/completions");
+	let upstream_body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+	assert_eq!(
+		upstream_body["messages"],
+		json!([
+			{"role":"user","content":"My train leaves at six."},
+			{"role":"assistant","content":"Got it."},
+			{"role":"user","content":"When does it leave?"}
+		])
+	);
+
+	let follow_up = json!({
+		"model": "stub",
+		"input": "When does it leave?",
+		"previous_response_id": id,
+	});
+	let response = send_request_body(io, Method::POST, url, follow_up.to_string().as_bytes()).await;
+	let status = response.status();
+	let body = read_body_raw(response.into_body()).await;
+	let requests = mock.received_requests().await.unwrap();
+	assert_eq!(
+		status,
+		StatusCode::BAD_REQUEST,
+		"response: {}; follow-up sent upstream: {:?}",
+		String::from_utf8_lossy(&body),
+		requests.get(2).map(|r| String::from_utf8_lossy(&r.body))
+	);
+	assert!(String::from_utf8_lossy(&body).contains("previous_response_id"));
+	assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn llm_custom_provider_forwards_previous_response_id_to_native_responses() {
+	let mock = body_mock(llm_body!("response/responses/basic.json")).await;
+	let (mock, _bind, io) =
+		setup_custom_llm_provider_backend_mock(mock, vec![custom::ProviderFormat::Responses]);
+	let response = send_request_body(
+		io,
+		Method::POST,
+		"http://lo/v1/responses",
+		br#"{"model":"stub","input":"When does it leave?","previous_response_id":"resp_123"}"#,
+	)
+	.await;
+	assert_eq!(response.status(), StatusCode::OK);
+	let _ = read_body_raw(response.into_body()).await;
+	let request = single_upstream_request(&mock).await;
+	assert_eq!(request.url.path(), "/v1/responses");
+	let upstream_body: Value = serde_json::from_slice(&request.body).unwrap();
+	assert_eq!(upstream_body["previous_response_id"], "resp_123");
 }
 
 #[tokio::test]

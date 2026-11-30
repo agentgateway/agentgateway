@@ -22,6 +22,11 @@ pub mod from_responses {
 	pub fn translate_request(req: &types::responses::Request) -> Result<TranslatedRequest, AIError> {
 		let mut typed = json::convert::<_, responses::CreateResponse>(req)
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Responses, err))?;
+		if typed.previous_response_id.is_some() {
+			return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+				"previous_response_id is not supported for Chat Completions; pass conversation history in input"
+			)));
+		}
 		let namespaces =
 			crate::conversion::namespace_tools::NamespaceToolMap::rewrite_request(&mut typed)?;
 		Ok(TranslatedRequest {
