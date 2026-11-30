@@ -84,6 +84,9 @@ pub struct Executor<'a> {
 	pub upstream_calls: Option<&'a Vec<crate::telemetry::upstream::UpstreamCall>>,
 
 	pub metadata: ExtensionOrDirect<'a, TransformationMetadata>,
+
+	#[dynamic(skip)]
+	pub(crate) untraced: bool,
 }
 
 #[apply(schema!)]
@@ -592,6 +595,7 @@ impl<'a> Executor<'a> {
 		self.set_request_extensions(req.extensions());
 	}
 	fn set_request_extensions(&mut self, ext: &'a Extensions) {
+		self.untraced = ext.get::<dtrace::UntracedRequest>().is_some();
 		self.api_key = ExtensionOrDirect::Extension(ext);
 		self.jwt = ExtensionOrDirect::Extension(ext);
 		self.llm = LLMView::new(ext.get::<LLMContext>(), ext.get::<RequestModel>());
@@ -792,6 +796,9 @@ impl<'a> Executor<'a> {
 		let start = dtrace::timed_start();
 		let res = Value::resolve(expr.ast(), context(), &resolver);
 		dtrace::trace(|t| {
+			if self.untraced {
+				return;
+			}
 			t.cel_eval(
 				start,
 				Instant::now(),

@@ -189,6 +189,7 @@ rustc_version = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["tls12", "std", "logging"] }
 rustls-native-certs = "0.8"
 rustls-pki-types = "1.14"
+same-file = "1.0"
 schemars = { version = "=1.2.1", git = "https://github.com/howardjohn/schemars", rev = "f3e45a59786debf49e67d6bd6d8dcffc004d39ff", features = [
     "bytes1",
     "arcstr1",

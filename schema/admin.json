@@ -2807,7 +2807,7 @@
       "properties": {
         "source": {
           "description": "Where the actor token is read from in the incoming request. The CEL\n`expression` source is permitted (extraction only). Unlike subject tokens,\nactor tokens have no default source.",
-          "$ref": "#/$defs/AuthorizationLocation"
+          "$ref": "#/$defs/RawActorTokenSource"
         },
         "tokenType": {
           "description": "RFC 8693 actor token type URN; when omitted defaults to access_token and is still sent",
@@ -2825,6 +2825,28 @@
         "source",
         "tokenType",
         "enforceMayAct"
+      ]
+    },
+    "RawActorTokenSource": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RawActorTokenFile"
+        },
+        {
+          "$ref": "#/$defs/AuthorizationLocation"
+        }
+      ]
+    },
+    "RawActorTokenFile": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file"
       ]
     },
     "OAuthClientAuth": {

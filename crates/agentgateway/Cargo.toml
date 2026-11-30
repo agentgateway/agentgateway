@@ -187,6 +187,7 @@ pprof.workspace = true
 # Windows only dependencies
 [target.'cfg(target_family = "windows")'.dependencies]
 which.workspace = true
+same-file.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tokio = { workspace = true, features = ["taskdump"] }

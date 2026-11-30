@@ -575,6 +575,10 @@ pub fn set_file_access(file_access: FileAccess) {
 	FILE_ACCESS.store(Arc::new(file_access));
 }
 
+pub fn file_access() -> Arc<FileAccess> {
+	FILE_ACCESS.load_full()
+}
+
 /// Files a config reads its cert, key and root from, and the access rules they must pass.
 #[derive(Clone)]
 struct FileSources {
