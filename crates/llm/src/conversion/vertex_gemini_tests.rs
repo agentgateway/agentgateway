@@ -632,15 +632,53 @@ fn response_json_schema(schema: Value) -> Value {
 	g["generationConfig"]["responseJsonSchema"].clone()
 }
 
-/// Translate a request carrying `schema` as a tool function's parameters; return the egress
-/// `functionDeclarations[0].parameters` (the `normalize_gemini_schema` path).
-fn tool_parameters(schema: Value) -> Value {
+/// Tool parameters egress as `parametersJsonSchema`: `allOf` is flattened into its parent and
+/// `const` becomes a single-value `enum`, at any depth; every other keyword passes through. A
+/// multi-member `allOf` inlines its `$ref` members so their fields merge; a lone one keeps its `$ref`.
+#[test]
+fn tool_parameters_flatten_allof_and_rewrite_const() {
 	let g = to_gemini(json!({
 		"model": "gemini-2.5-flash",
 		"messages": [{ "role": "user", "content": "x" }],
-		"tools": [{ "type": "function", "function": { "name": "T", "parameters": schema } }]
+		"tools": [{ "type": "function", "function": { "name": "T", "parameters": {
+			"$defs": {
+				"Click": {
+					"type": "object",
+					"properties": { "kind": { "const": "click" }, "x": { "type": ["integer", "null"] } },
+					"additionalProperties": false
+				},
+				"A": { "properties": { "a": { "type": "string" } }, "required": ["a"] }
+			},
+			"type": "object",
+			"allOf": [
+				{ "$ref": "#/$defs/A" },
+				{ "properties": { "b": { "type": "integer", "enum": [1, 2] } }, "required": ["b"] }
+			],
+			"properties": {
+				"event": { "allOf": [{ "$ref": "#/$defs/Click" }], "description": "the event" }
+			}
+		} } }]
 	}));
-	g["tools"][0]["functionDeclarations"][0]["parameters"].clone()
+	assert_eq!(
+		g["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"],
+		json!({
+			"$defs": {
+				"Click": {
+					"type": "object",
+					"properties": { "kind": { "enum": ["click"] }, "x": { "type": ["integer", "null"] } },
+					"additionalProperties": false
+				},
+				"A": { "properties": { "a": { "type": "string" } }, "required": ["a"] }
+			},
+			"type": "object",
+			"properties": {
+				"event": { "$ref": "#/$defs/Click", "description": "the event" },
+				"a": { "type": "string" },
+				"b": { "type": "integer", "enum": [1, 2] }
+			},
+			"required": ["a", "b"]
+		})
+	);
 }
 
 // Case 1: additionalProperties: false must be preserved at every level (responseJsonSchema
@@ -668,320 +706,6 @@ fn response_json_schema_preserves_additional_properties_false() {
 	);
 }
 
-// Case 2: tool parameters go through normalize_gemini_schema ($defs/$ref inlined, subset enforced).
-#[test]
-fn tool_parameters_inline_defs_and_refs() {
-	let g = to_gemini(json!({
-		"model": "gemini-2.5-flash",
-		"messages": [{ "role": "user", "content": "x" }],
-		"tools": [{
-			"type": "function",
-			"function": {
-				"name": "save",
-				"description": "save events",
-				"parameters": {
-					"$defs": {
-						"Event": {
-							"type": "object",
-							"additionalProperties": false,
-							"properties": { "name": { "type": "string" } },
-							"required": ["name"]
-						}
-					},
-					"type": "object",
-					"additionalProperties": false,
-					"properties": {
-						"events": { "type": "array", "items": { "$ref": "#/$defs/Event" } }
-					},
-					"required": ["events"]
-				}
-			}
-		}]
-	}));
-	let params = &g["tools"][0]["functionDeclarations"][0]["parameters"];
-	let txt = serde_json::to_string(params).unwrap();
-	assert!(
-		!txt.contains("$ref"),
-		"tool parameters must inline $ref: {txt}"
-	);
-	assert!(
-		!txt.contains("$defs"),
-		"tool parameters must drop $defs: {txt}"
-	);
-	// Gemini rejects additionalProperties in functionDeclarations parameters, so it is stripped.
-	assert!(
-		!txt.contains("additionalProperties"),
-		"tool parameters must drop additionalProperties: {txt}"
-	);
-	assert_eq!(params["properties"]["events"]["items"]["type"], "object");
-}
-
-// Case 3: Pydantic wraps a described nested-model field as {allOf:[{$ref}], description} (or a
-// $ref with siblings). Gemini supports neither; the single allOf member must be flattened into the
-// parent, not dropped (dropping would lose the type).
-#[test]
-fn gemini_schema_flattens_allof_single_ref() {
-	let s = tool_parameters(json!({
-		"$defs": {
-			"Inner": {
-				"type": "object",
-				"additionalProperties": false,
-				"properties": { "a": { "type": "string" } }
-			}
-		},
-		"type": "object",
-		"additionalProperties": false,
-		"properties": {
-			"inner": { "allOf": [{ "$ref": "#/$defs/Inner" }], "description": "the inner object" }
-		}
-	}));
-	let txt = serde_json::to_string(&s).unwrap();
-	assert!(
-		!txt.contains("allOf"),
-		"single-member allOf must be flattened: {txt}"
-	);
-	assert!(
-		!txt.contains("$ref"),
-		"the ref inside allOf must be inlined: {txt}"
-	);
-	assert!(!txt.contains("$defs"), "must drop $defs: {txt}");
-	assert_eq!(
-		s["properties"]["inner"]["type"], "object",
-		"flattened type lost: {txt}"
-	);
-	assert_eq!(
-		s["properties"]["inner"]["description"], "the inner object",
-		"sibling description must be preserved: {txt}"
-	);
-}
-
-// Case 3b: a multi-member allOf must merge every member's `properties` and `required` into the
-// parent, not keep only the first. JSON-Schema composition (`allOf: [A, B]`) commonly carries
-// disjoint property sets; first-wins insertion silently drops all but the first member.
-#[test]
-fn gemini_schema_merges_multi_member_allof() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"allOf": [
-			{ "properties": { "a": { "type": "string" } }, "required": ["a"] },
-			{ "properties": { "b": { "type": "integer" } }, "required": ["b"] }
-		]
-	}));
-	let txt = serde_json::to_string(&s).unwrap();
-	assert!(!txt.contains("allOf"), "allOf must be flattened: {txt}");
-	assert_eq!(
-		s["properties"]["a"]["type"], "string",
-		"first member's property must survive: {txt}"
-	);
-	assert_eq!(
-		s["properties"]["b"]["type"], "integer",
-		"second member's property must not be dropped: {txt}"
-	);
-	let required = s["required"].as_array().expect("required array");
-	assert!(
-		required.iter().any(|r| r == "a"),
-		"first member's required must survive: {txt}"
-	);
-	assert!(
-		required.iter().any(|r| r == "b"),
-		"second member's required must be unioned in, not dropped: {txt}"
-	);
-}
-
-// Case 4: Pydantic `Literal["a"]` emits {const: "a"}. Gemini has no const; preserve the constraint
-// as a single-value string enum (litellm drops const, which silently loses it).
-#[test]
-fn gemini_schema_converts_const_to_enum() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": { "kind": { "const": "a", "title": "Kind" } }
-	}));
-	let txt = serde_json::to_string(&s).unwrap();
-	assert!(!txt.contains("\"const\""), "Gemini rejects const: {txt}");
-	assert_eq!(
-		s["properties"]["kind"]["enum"][0], "a",
-		"const value must be preserved as a single-element enum: {txt}"
-	);
-	assert_eq!(
-		s["properties"]["kind"]["type"], "string",
-		"enum needs a string type: {txt}"
-	);
-}
-
-// Case 4b: JSON Schema `oneOf` is how tagged unions are expressed (zod, TypeBox, OpenAPI). Gemini's
-// Schema proto only has `any_of`; it silently ignores `oneOf` rather than rejecting it, and the
-// normalizer used to strip it, so the node lost its type and Gemini returned empty objects.
-// `oneOf` must be rewritten to `anyOf` with every member intact.
-#[test]
-fn gemini_schema_rewrites_oneof_to_anyof() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"required": ["events"],
-		"properties": {
-			"events": {
-				"type": "array",
-				"items": {
-					"oneOf": [
-						{
-							"type": "object",
-							"required": ["kind", "x", "y"],
-							"properties": {
-								"kind": { "type": "string", "enum": ["click"] },
-								"x": { "type": "integer" },
-								"y": { "type": "integer" }
-							}
-						},
-						{
-							"type": "object",
-							"required": ["kind", "key"],
-							"properties": {
-								"kind": { "type": "string", "enum": ["keypress"] },
-								"key": { "type": "string" }
-							}
-						}
-					]
-				}
-			}
-		}
-	}));
-	let txt = serde_json::to_string(&s).unwrap();
-	assert!(!txt.contains("oneOf"), "oneOf must be rewritten: {txt}");
-	let items = &s["properties"]["events"]["items"];
-	let any_of = items["anyOf"]
-		.as_array()
-		.unwrap_or_else(|| panic!("oneOf must become anyOf, not be dropped: {txt}"));
-	assert_eq!(any_of.len(), 2, "both branches must survive: {txt}");
-	assert_eq!(any_of[0]["properties"]["kind"]["enum"][0], "click", "{txt}");
-	assert_eq!(any_of[0]["properties"]["x"]["type"], "integer", "{txt}");
-	assert_eq!(
-		any_of[1]["properties"]["kind"]["enum"][0], "keypress",
-		"{txt}"
-	);
-	assert_eq!(any_of[1]["properties"]["key"]["type"], "string", "{txt}");
-}
-
-// Case 4c: the same rewrite must apply on the tool-parameters path. This is the exact payload from
-// agentgateway/agentgateway#3880, where Gemini answered `{"events":[{},{}]}`.
-#[test]
-fn tool_parameters_rewrite_oneof_to_anyof() {
-	let g = to_gemini(json!({
-		"model": "gemini-2.5-flash",
-		"tool_choice": "required",
-		"messages": [{
-			"role": "user",
-			"content": "The user clicked at (10, 20), then pressed Enter. Record both events."
-		}],
-		"tools": [{
-			"type": "function",
-			"function": {
-				"name": "record_events",
-				"parameters": {
-					"type": "object",
-					"required": ["events"],
-					"properties": {
-						"events": {
-							"type": "array",
-							"items": {
-								"oneOf": [
-									{
-										"type": "object",
-										"required": ["kind", "x", "y"],
-										"properties": {
-											"kind": { "type": "string", "enum": ["click"] },
-											"x": { "type": "integer" },
-											"y": { "type": "integer" }
-										}
-									},
-									{
-										"type": "object",
-										"required": ["kind", "key"],
-										"properties": {
-											"kind": { "type": "string", "enum": ["keypress"] },
-											"key": { "type": "string" }
-										}
-									}
-								]
-							}
-						}
-					}
-				}
-			}
-		}]
-	}));
-	let params = &g["tools"][0]["functionDeclarations"][0]["parameters"];
-	let txt = serde_json::to_string(params).unwrap();
-	assert!(!txt.contains("oneOf"), "oneOf must be rewritten: {txt}");
-	let items = &params["properties"]["events"]["items"];
-	assert_ne!(
-		items,
-		&json!({}),
-		"items must not collapse to an empty schema: {txt}"
-	);
-	let any_of = items["anyOf"]
-		.as_array()
-		.unwrap_or_else(|| panic!("oneOf must become anyOf, not be dropped: {txt}"));
-	assert_eq!(any_of.len(), 2, "both branches must survive: {txt}");
-	assert_eq!(any_of[0]["type"], "object", "{txt}");
-	assert_eq!(any_of[1]["type"], "object", "{txt}");
-}
-
-// Case 4d: Pydantic emits a discriminated union as `{oneOf: [{$ref}, {$ref}], discriminator: {...}}`.
-// The refs inside the rewritten members must still be inlined, the sibling description kept, and
-// the unsupported `discriminator` dropped.
-#[test]
-fn gemini_schema_rewrites_oneof_of_refs() {
-	let s = tool_parameters(json!({
-		"$defs": {
-			"Click": {
-				"type": "object",
-				"properties": { "kind": { "const": "click" }, "x": { "type": "integer" } },
-				"required": ["kind", "x"]
-			},
-			"Keypress": {
-				"type": "object",
-				"properties": { "kind": { "const": "keypress" }, "key": { "type": "string" } },
-				"required": ["kind", "key"]
-			}
-		},
-		"type": "object",
-		"properties": {
-			"event": {
-				"oneOf": [{ "$ref": "#/$defs/Click" }, { "$ref": "#/$defs/Keypress" }],
-				"discriminator": { "propertyName": "kind" },
-				"description": "what happened"
-			}
-		}
-	}));
-	let txt = serde_json::to_string(&s).unwrap();
-	assert!(!txt.contains("oneOf"), "oneOf must be rewritten: {txt}");
-	assert!(
-		!txt.contains("$ref"),
-		"refs inside oneOf must be inlined: {txt}"
-	);
-	assert!(!txt.contains("$defs"), "must drop $defs: {txt}");
-	assert!(
-		!txt.contains("discriminator"),
-		"Gemini has no discriminator: {txt}"
-	);
-	let event = &s["properties"]["event"];
-	assert_eq!(
-		event["description"], "what happened",
-		"sibling description must be preserved: {txt}"
-	);
-	let any_of = event["anyOf"]
-		.as_array()
-		.unwrap_or_else(|| panic!("oneOf must become anyOf, not be dropped: {txt}"));
-	assert_eq!(any_of.len(), 2, "both branches must survive: {txt}");
-	assert_eq!(any_of[0]["properties"]["kind"]["enum"][0], "click", "{txt}");
-	assert_eq!(any_of[0]["properties"]["x"]["type"], "integer", "{txt}");
-	assert_eq!(
-		any_of[1]["properties"]["kind"]["enum"][0], "keypress",
-		"{txt}"
-	);
-	assert_eq!(any_of[1]["properties"]["key"]["type"], "string", "{txt}");
-}
-
 // Case 5: string formats pass through to Gemini.
 #[test]
 fn response_json_schema_keeps_formats() {
@@ -998,130 +722,6 @@ fn response_json_schema_keeps_formats() {
 		}
 	});
 	assert_eq!(response_json_schema(schema.clone()), schema);
-}
-
-#[test]
-fn tool_parameters_keep_string_formats() {
-	let g = to_gemini(json!({
-		"model": "gemini-2.5-flash",
-		"messages": [{ "role": "user", "content": "x" }],
-		"tools": [{
-			"type": "function",
-			"function": {
-				"name": "book",
-				"parameters": {
-					"type": "object",
-					"properties": {
-						"day": { "type": "string", "format": "date" },
-						"id": { "type": "string", "format": "uuid" }
-					}
-				}
-			}
-		}]
-	}));
-	let props = &g["tools"][0]["functionDeclarations"][0]["parameters"]["properties"];
-	assert_eq!(props["day"]["format"], "date", "{props}");
-	assert_eq!(props["id"]["format"], "uuid", "{props}");
-}
-
-// Case 6: JSON Schema `type` arrays are not allowed. A `null` member becomes `nullable`; a genuine
-// union becomes `anyOf`.
-#[test]
-fn gemini_schema_normalizes_multitype_arrays() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": {
-			"u": { "type": ["string", "integer"] },
-			"o": { "type": ["string", "null"] }
-		}
-	}));
-	assert!(
-		!s["properties"]["u"]["type"].is_array(),
-		"a multi-type union must not stay a type array: {s}"
-	);
-	assert!(
-		s["properties"]["u"].get("anyOf").is_some(),
-		"a multi-type union should become anyOf: {s}"
-	);
-	assert_eq!(
-		s["properties"]["o"]["type"], "string",
-		"null member should drop to a single type: {s}"
-	);
-	assert_eq!(
-		s["properties"]["o"]["nullable"], true,
-		"null member should set nullable: {s}"
-	);
-}
-
-// Case 7: Gemini requires `items` on arrays; a bare array (List[Any]) must get a default item schema.
-#[test]
-fn gemini_schema_array_without_items_gets_items() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": { "tags": { "type": "array" } }
-	}));
-	assert!(
-		s["properties"]["tags"].get("items").is_some(),
-		"array must have items: {s}"
-	);
-}
-
-// Case 8: minItems/maxItems on array types must be preserved so callers can enforce response
-// length constraints (e.g. "return exactly 3 items"). They were previously stripped because they
-// were absent from ALLOWED_SCHEMA_FIELDS.
-#[test]
-fn gemini_schema_preserves_array_length_constraints() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"properties": {
-			"tags": {
-				"type": "array",
-				"items": { "type": "string" },
-				"minItems": 2,
-				"maxItems": 5
-			}
-		}
-	}));
-	assert_eq!(
-		s["properties"]["tags"]["minItems"], 2,
-		"minItems must be preserved: {s}"
-	);
-	assert_eq!(
-		s["properties"]["tags"]["maxItems"], 5,
-		"maxItems must be preserved: {s}"
-	);
-}
-
-// Case 9: minProperties/maxProperties constrain the number of keys on an object. Like minItems/
-// maxItems they were absent from ALLOWED_SCHEMA_FIELDS and were silently stripped.
-#[test]
-fn gemini_schema_preserves_object_property_count_constraints() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"minProperties": 1,
-		"maxProperties": 4,
-		"properties": { "a": { "type": "string" } }
-	}));
-	assert_eq!(
-		s["minProperties"], 1,
-		"minProperties must be preserved: {s}"
-	);
-	assert_eq!(
-		s["maxProperties"], 4,
-		"maxProperties must be preserved: {s}"
-	);
-}
-
-// Case 10: example provides a sample value for a schema node and is passed through to Gemini.
-#[test]
-fn gemini_schema_preserves_example() {
-	let s = tool_parameters(json!({
-		"type": "string",
-		"example": "hello"
-	}));
-	assert_eq!(s["example"], "hello", "example must be preserved: {s}");
 }
 
 // Case 11: Dict[str, X] emits a typed `additionalProperties` schema. responseJsonSchema supports
@@ -1192,200 +792,6 @@ fn response_json_schema_leaves_empty_additional_properties_alone() {
 		s["properties"]["meta"]["additionalProperties"],
 		json!({}),
 		"empty additionalProperties must stay empty: {s}"
-	);
-}
-
-// Case 9: a self-referential model must not make the inliner hang. Recursion cannot be represented
-// in Gemini's subset, so $defs is still dropped; the guarantee is termination and a bounded result.
-#[test]
-fn gemini_schema_recursive_model_terminates() {
-	let s = tool_parameters(json!({
-		"$defs": {
-			"Node": {
-				"type": "object",
-				"additionalProperties": false,
-				"properties": {
-					"value": { "type": "string" },
-					"children": { "type": "array", "items": { "$ref": "#/$defs/Node" } }
-				}
-			}
-		},
-		"type": "object",
-		"additionalProperties": false,
-		"properties": { "root": { "$ref": "#/$defs/Node" } }
-	}));
-	// Reaching this line at all proves the normalizer terminated (no infinite inline loop).
-	let txt = serde_json::to_string(&s).unwrap();
-	assert!(
-		!txt.contains("$defs"),
-		"must drop $defs even for recursive models: {txt}"
-	);
-}
-
-// Case 10: an object schema that omits `type` must get `type: object`.
-#[test]
-fn gemini_schema_adds_missing_object_type() {
-	let s = tool_parameters(json!({
-		"additionalProperties": false,
-		"properties": { "a": { "type": "string" } }
-	}));
-	assert_eq!(
-		s["type"], "object",
-		"missing object type must be added: {s}"
-	);
-}
-
-// Case 11: Gemini's enum applies to string types; an enum on a non-string field must be dropped.
-#[test]
-fn gemini_schema_drops_enum_on_non_string() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": { "n": { "type": "integer", "enum": [1, 2, 3] } }
-	}));
-	assert!(
-		s["properties"]["n"].get("enum").is_none(),
-		"enum on a non-string field must be dropped: {s}"
-	);
-}
-
-// Optional[Literal["a"]] = {anyOf:[{const:"a"},{type:null}]}. The single-member collapse
-// merges `const` into the parent AFTER the const->enum pass already ran, so the literal is dropped by
-// the whitelist and the field becomes an object. It must survive as a nullable string enum.
-#[test]
-fn gemini_schema_anyof_const_member_preserved_as_nullable_enum() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": {
-			"x": { "anyOf": [{ "const": "a" }, { "type": "null" }], "default": null, "title": "X" }
-		}
-	}));
-	let x = &s["properties"]["x"];
-	assert_eq!(
-		x["type"], "string",
-		"Optional[Literal] must stay a string, not become object: {s}"
-	);
-	assert_eq!(
-		x["enum"][0], "a",
-		"the literal value must be preserved: {s}"
-	);
-	assert_eq!(
-		x["nullable"], true,
-		"the null branch must become nullable: {s}"
-	);
-}
-
-// A `type` array inside a collapsed anyOf member escapes the type-array pass (which ran
-// before the collapse), shipping an illegal JSON-Schema type array to Gemini.
-#[test]
-fn gemini_schema_anyof_type_array_member_normalized() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": {
-			"u": { "anyOf": [{ "type": ["string", "integer"] }, { "type": "null" }] }
-		}
-	}));
-	let u = &s["properties"]["u"];
-	assert!(
-		!u["type"].is_array(),
-		"a type array merged from an anyOf member must be normalized, not shipped: {s}"
-	);
-	assert_eq!(
-		u["nullable"], true,
-		"the null branch must become nullable: {s}"
-	);
-}
-
-// An `allOf` inside a collapsed anyOf member escapes the allOf-flatten (which ran before
-// the collapse), so the inlined inner schema is dropped by the whitelist and its fields are lost.
-#[test]
-fn gemini_schema_anyof_allof_member_flattened() {
-	let s = tool_parameters(json!({
-		"$defs": {
-			"Inner": {
-				"type": "object",
-				"additionalProperties": false,
-				"properties": { "a": { "type": "string" } }
-			}
-		},
-		"type": "object",
-		"additionalProperties": false,
-		"properties": {
-			"w": { "anyOf": [{ "allOf": [{ "$ref": "#/$defs/Inner" }] }, { "type": "null" }] }
-		}
-	}));
-	let w = &s["properties"]["w"];
-	let txt = serde_json::to_string(w).unwrap();
-	assert!(
-		!txt.contains("allOf"),
-		"allOf merged from an anyOf member must be flattened: {s}"
-	);
-	assert_eq!(
-		w["type"], "object",
-		"the inlined inner type must survive: {s}"
-	);
-	assert!(
-		w["properties"].get("a").is_some(),
-		"the inlined inner properties must survive: {s}"
-	);
-	assert_eq!(
-		w["nullable"], true,
-		"the null branch must become nullable: {s}"
-	);
-}
-
-// A typeless enum ({enum:[...]} with no `type`) is dropped by the enum-on-non-string step
-// (which treats an absent type as non-string) and then retyped as an object, losing the constraint.
-#[test]
-fn gemini_schema_typeless_enum_kept_as_string_enum() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": {
-			"color": { "enum": ["red", "green"] }
-		}
-	}));
-	let color = &s["properties"]["color"];
-	assert_eq!(
-		color["type"], "string",
-		"a typeless enum must default to a string type, not object: {s}"
-	);
-	assert_eq!(
-		color["enum"][0], "red",
-		"the enum values must be preserved: {s}"
-	);
-}
-
-// A non-string const must be typed by its JSON kind, not forced to `string` (which yields
-// an invalid string-typed numeric/boolean enum). A string const stays a string enum.
-#[test]
-fn gemini_schema_non_string_const_typed_by_value_kind() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"additionalProperties": false,
-		"properties": {
-			"i": { "const": 5 },
-			"b": { "const": true },
-			"str": { "const": "x" }
-		}
-	}));
-	assert_eq!(
-		s["properties"]["i"]["type"], "integer",
-		"integer const must be typed integer, not string: {s}"
-	);
-	assert_eq!(
-		s["properties"]["b"]["type"], "boolean",
-		"boolean const must be typed boolean, not string: {s}"
-	);
-	assert_eq!(
-		s["properties"]["str"]["type"], "string",
-		"string const stays string: {s}"
-	);
-	assert_eq!(
-		s["properties"]["str"]["enum"][0], "x",
-		"string const preserved as enum: {s}"
 	);
 }
 
@@ -1797,56 +1203,6 @@ fn streaming_usage_suppressed_on_interim_content_chunks() {
 	.unwrap();
 	assert_eq!(c2["usage"]["total_tokens"], 7);
 	assert_eq!(c2["choices"][0]["finish_reason"], "stop");
-}
-
-// Issue #4227: Gemini's constrained decoding can loop on a single field until the token
-// budget is exhausted when a multi-property object schema lacks propertyOrdering. That only
-// affects structured output, which now egresses via responseJsonSchema untouched. Tool
-// parameters get no injection either — a caller-provided ordering is preserved as-is.
-#[test]
-fn property_ordering_not_injected_for_tool_parameters() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"properties": {
-			"title": { "type": "string" },
-			"meta": {
-				"type": "object",
-				"properties": {
-					"author": { "type": "string" },
-					"version": { "type": "integer" }
-				}
-			},
-			"tags": {
-				"type": "array",
-				"items": {
-					"type": "object",
-					"properties": {
-						"name": { "type": "string" },
-						"weight": { "type": "number" }
-					}
-				}
-			}
-		}
-	}));
-	let txt = serde_json::to_string(&s).unwrap();
-	assert!(
-		!txt.contains("propertyOrdering"),
-		"no ordering may be injected at any level: {txt}"
-	);
-}
-
-#[test]
-fn existing_property_ordering_is_preserved() {
-	let s = tool_parameters(json!({
-		"type": "object",
-		"propertyOrdering": ["b", "a"],
-		"properties": { "a": { "type": "string" }, "b": { "type": "string" } }
-	}));
-	assert_eq!(
-		s["propertyOrdering"],
-		json!(["b", "a"]),
-		"caller-provided ordering wins: {s}"
-	);
 }
 
 #[test]
