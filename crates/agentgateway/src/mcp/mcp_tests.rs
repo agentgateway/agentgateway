@@ -2134,6 +2134,52 @@ fn mcp_initialize_body() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn oauth_paths_do_not_fall_through_to_mcp() {
+	let mock = mock_streamable_http_server(true).await;
+	let (mut bind, io) = setup_proxy(&mock, true, false).await;
+	let client = reqwest::Client::new();
+
+	let response = mcp_json_post(
+		&client,
+		&format!("http://{io}/mcp/client-registration"),
+		&mcp_initialize_body(),
+	)
+	.send()
+	.await
+	.unwrap();
+	assert_eq!(response.status(), reqwest::StatusCode::OK);
+
+	for path in [
+		"/.well-known/oauth-authorization-server/mcp/client-registration",
+		"/.well-known/oauth-protected-resource/mcp",
+		"/.well-known/oauth-authorization-server/mcp",
+	] {
+		let response = mcp_json_post(
+			&client,
+			&format!("http://{io}{path}"),
+			&serde_json::json!({}),
+		)
+		.send()
+		.await
+		.unwrap();
+		assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND, "{path}");
+	}
+
+	bind
+		.attach_route_policy(serde_json::json!({"urlRewrite": {"path": {"full": "/mcp"}}}))
+		.await;
+	let response = mcp_json_post(
+		&client,
+		&format!("http://{io}/.well-known/oauth-protected-resource/mcp"),
+		&serde_json::json!({}),
+	)
+	.send()
+	.await
+	.unwrap();
+	assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn streamable_http_post_accepts_comma_separated_accept_header() {
 	let mock = mock_streamable_http_server(true).await;
 	let (_bind, io) = setup_proxy(&mock, true, false).await;

@@ -91,17 +91,17 @@ pub(crate) enum RequestProtocol {
 	AI,
 }
 
-fn classify_request_protocol(req: &Request, backend: &Backend) -> RequestProtocol {
+fn classify_request_protocol(req: &mut Request, backend: &Backend) -> RequestProtocol {
 	match backend {
-		// Only JSON-RPC traffic is handled as MCP; transport and discovery endpoints
-		// continue through the ordinary HTTP path.
-		Backend::MCP(_, _)
-			if req.method() == ::http::Method::POST
-				&& !mcp::auth::is_well_known_endpoint(req.uri().path())
-				&& !req.uri().path().ends_with("client-registration")
-				&& !crate::http::is_grpc_request(req) =>
-		{
-			RequestProtocol::Mcp
+		Backend::MCP(_, _) => {
+			if mcp::auth::is_well_known_endpoint(req.uri().path()) {
+				req.extensions_mut().insert(mcp::auth::ReservedOAuthPath);
+				RequestProtocol::Http
+			} else if req.method() == ::http::Method::POST && !crate::http::is_grpc_request(req) {
+				RequestProtocol::Mcp
+			} else {
+				RequestProtocol::Http
+			}
 		},
 		Backend::AI(_, _) | Backend::LLMRouter(_, _) => RequestProtocol::AI,
 		_ => RequestProtocol::Http,
@@ -1079,7 +1079,7 @@ impl HTTPProxy {
 			.as_ref()
 			.ok()
 			.and_then(Option::as_ref)
-			.map(|backend| classify_request_protocol(&req, &backend.backend.backend))
+			.map(|backend| classify_request_protocol(&mut req, &backend.backend.backend))
 			.unwrap_or(RequestProtocol::Http);
 		if request_protocol == RequestProtocol::AI {
 			req
