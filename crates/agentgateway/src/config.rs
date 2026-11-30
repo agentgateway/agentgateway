@@ -7,6 +7,7 @@ use std::{cmp, env};
 use agent_core::durfmt;
 use agent_core::env::ENV;
 use agent_core::prelude::*;
+use ipnet::IpNet;
 use secrecy::ExposeSecret;
 
 use crate::control::caclient;
@@ -22,6 +23,7 @@ use crate::{
 
 const DEFAULT_UI_USER_ATTRIBUTE: &str = r#"coalesce(jwt.email, jwt.sub, apiKey["agentgateway.dev/owner"], apiKey.user, apiKey.owner, basicAuth.username, source.identity.namespace + "/" + source.identity.serviceAccount, source.subjectCn, null)"#;
 const DEFAULT_UI_GROUP_ATTRIBUTE: &str = r#"coalesce(apiKey.group, jwt.groups[0], null)"#;
+const DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV: &str = "AGENTGATEWAY_DYNAMIC_BACKEND_BLOCKED_CIDRS";
 
 #[derive(Default)]
 struct TracingEnvOverrides {
@@ -79,7 +81,8 @@ pub fn parse_config(
 	let contents = contents.replace("# yaml-language-server: $schema", "#");
 	let contents = shellexpand::full(&contents)?;
 	let nested: NestedRawConfig = serdes::yaml::from_str(&contents).ctx("invalid config")?;
-	let raw = nested.config.unwrap_or_default();
+	let mut raw = nested.config.unwrap_or_default();
+	raw.backend.dynamic_backend_blocked_cidrs = parse_dynamic_backend_blocked_cidrs()?;
 	cel::register_custom_functions(&raw.custom_functions).ctx("invalid config.customFunctions")?;
 	let sensitive_headers = raw
 		.sensitive_headers
@@ -845,6 +848,25 @@ fn parse_dynamic_ca_cert_cache_config() -> anyhow::Result<crate::DynamicCaCertCa
 		anyhow::bail!("invalid env var DYNAMIC_CA_CERT_CACHE_CAPACITY=0 (must be greater than 0)");
 	}
 	Ok(crate::DynamicCaCertCacheConfig { ttl, capacity })
+}
+
+fn parse_dynamic_backend_blocked_cidrs() -> anyhow::Result<Vec<IpNet>> {
+	let mut cidrs = crate::defaults::dynamic_backend_blocked_cidrs();
+	let Some(value) = parse::<String>(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV)? else {
+		return Ok(cidrs);
+	};
+	for cidr in value
+		.split(',')
+		.map(str::trim)
+		.filter(|cidr| !cidr.is_empty())
+	{
+		cidrs.push(cidr.parse().map_err(|error| {
+			anyhow::anyhow!(
+				"invalid env var {DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV}={value} ({cidr}: {error})"
+			)
+		})?);
+	}
+	Ok(cidrs)
 }
 
 pub fn empty_to_none<A: AsRef<str>>(inp: Option<A>) -> Option<A> {
@@ -1857,6 +1879,32 @@ config:
 				.to_string()
 				.contains("invalid env var DYNAMIC_CA_CERT_CACHE_CAPACITY=0 (must be greater than 0)"),
 			"unexpected error: {err}"
+		);
+	}
+
+	#[test]
+	fn dynamic_backend_blocked_cidrs_use_defaults_and_env_additions() {
+		{
+			let _env = TestEnv::set(&[(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV, "10.0.0.0/8, fd42::/16")]);
+			let config = parse_config("{}".to_string(), None).expect("config should parse");
+			for ip in ["127.0.0.1", "fd00:ec2::254", "10.1.2.3", "fd42::123"] {
+				let ip = ip.parse::<std::net::IpAddr>().unwrap();
+				assert!(
+					config
+						.backend
+						.dynamic_backend_blocked_cidrs
+						.iter()
+						.any(|cidr| cidr.contains(&ip))
+				);
+			}
+		}
+
+		let _env = TestEnv::set(&[(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV, "not-a-cidr")]);
+		let error = parse_config("{}".to_string(), None).expect_err("invalid CIDR should fail");
+		assert!(
+			error
+				.to_string()
+				.contains(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV)
 		);
 	}
 
