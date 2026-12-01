@@ -126,6 +126,7 @@ impl ContextBuilder {
 			|| self.any_has(Attributes::BasicAuth)
 			|| self.any_has(Attributes::Extauthz)
 			|| self.any_has(Attributes::Extproc)
+			|| self.any_has(Attributes::McpGuardrails)
 			|| self.any_has(Attributes::Metadata)
 		{
 			// TODO: support partial snapshots based on what is requested

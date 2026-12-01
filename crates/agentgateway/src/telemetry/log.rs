@@ -797,9 +797,6 @@ impl CelLogging {
 			)
 		};
 		executor.upstream_calls = inputs.upstream_calls;
-		if let Some(md) = inputs.mcp_guardrails {
-			executor.mcp_guardrails = cel::ExtensionOrDirect::Direct(Some(md));
-		}
 		CelLoggingExecutor {
 			executor,
 			filter,
@@ -819,7 +816,6 @@ pub struct CelLoggingBuildInputs<'a> {
 	pub llm_response: Option<&'a LLMContext>,
 	pub mcp: Option<&'a MCPInfo>,
 	pub guardrails: Option<&'a Vec<cel::GuardrailInfo>>,
-	pub mcp_guardrails: Option<&'a mcp::guardrails::McpGuardrailsDynamicMetadata>,
 	pub end_time: &'a cel::RequestTime,
 	pub proxy: Option<&'a cel::ProxyContext>,
 	pub source_context: Option<&'a cel::SourceContext>,
@@ -1355,7 +1351,6 @@ impl RequestLog {
 			llm_response,
 			mcp: mcp.filter(|m| !m.is_empty()),
 			guardrails: None,
-			mcp_guardrails: None,
 			end_time: &cel_end_time,
 			source_context: self.source_context.as_ref(),
 			upstream_calls: None,
@@ -1643,7 +1638,6 @@ impl Drop for DropOnLog {
 
 			let mcp = log.mcp_status.take();
 			let guardrails = log.guardrails.take().filter(|g| !g.is_empty());
-			let mcp_guardrails = log.mcp_guardrails.take();
 			let request_handle = log.request_handle.take();
 			let delegated_provider_request_handle = log.delegated_provider_request_handle.take();
 			let cel_end_time = cel::RequestTime(end_time.as_datetime());
@@ -1670,7 +1664,6 @@ impl Drop for DropOnLog {
 				llm_response: llm_response.as_ref(),
 				mcp: mcp.as_ref().filter(|m| !m.is_empty()),
 				guardrails: guardrails.as_ref(),
-				mcp_guardrails: mcp_guardrails.as_ref(),
 				end_time: &cel_end_time,
 				proxy: Some(&proxy_timing),
 				source_context: log.source_context.as_ref(),
