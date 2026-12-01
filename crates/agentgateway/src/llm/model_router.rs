@@ -86,6 +86,7 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			Some(Op::CountTokens),
 		),
 		("/v1/chat/completions", Some(Completions), Some(Op::Chat)),
+		("/v1/completions", Some(Detect), Some(Op::TextCompletion)),
 		("/v1/messages", Some(Messages), Some(Op::Chat)),
 		("/v1/responses", Some(Responses), Some(Op::Chat)),
 		("/v1/responses/compact", Some(Detect), Some(Op::Compaction)),
@@ -2516,6 +2517,10 @@ mod tests {
 	#[test]
 	fn native_routes_send_custom_endpoints_through_detect() {
 		assert_eq!(classify_route("/v1/ocr"), Some(llm::RouteType::Detect));
+		assert_eq!(
+			classify_route("/v1/completions"),
+			Some(llm::RouteType::Detect)
+		);
 	}
 
 	#[test]
