@@ -105,7 +105,7 @@ function playgroundEndpoint(
 	};
 }
 
-function llmGatewayRefs(config: GatewayConfig | null | undefined) {
+export function llmGatewayRefs(config: GatewayConfig | null | undefined) {
 	const refs = gatewayRefs(config?.llm?.gateways);
 	if (refs.length) return refs;
 	if (
@@ -119,7 +119,7 @@ function llmGatewayRefs(config: GatewayConfig | null | undefined) {
 	return [];
 }
 
-function mcpGatewayRefs(config: GatewayConfig | null | undefined) {
+export function mcpGatewayRefs(config: GatewayConfig | null | undefined) {
 	const refs = gatewayRefs(config?.mcp?.gateways);
 	if (refs.length) return refs;
 	if (config?.mcp && config.gateways?.default && config.mcp.port == null) {

@@ -371,6 +371,34 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	await expect(page.locator('.nav-list').getByRole('link', { name: 'Gateways' })).toBeVisible();
 });
 
+test('home names the default gateway when LLM and MCP set no gateways or port', async ({
+	page
+}) => {
+	await mockGateway(page, {
+		config: {},
+		gateways: {
+			default: {
+				port: 4000
+			}
+		},
+		ui: {
+			gateways: 'default'
+		},
+		llm: {
+			models: [{ name: 'gpt-4', provider: 'openAI' }]
+		},
+		mcp: {
+			targets: [{ name: 'time', mcp: { host: 'http://localhost:3001/mcp' } }]
+		}
+	});
+	await page.goto('/');
+
+	await expect(page.getByRole('heading', { name: 'Gateway Overview' })).toBeVisible();
+	await expect(page.getByText('Gateway default')).toHaveCount(2);
+	await expect(page.getByText('Port 3000')).toHaveCount(0);
+	await expect(page.getByText('Port 4000')).toHaveCount(0);
+});
+
 test('attaches traffic routes to gateways', async ({ page }) => {
 	const gateway = await mockGateway(page, {
 		gateways: {

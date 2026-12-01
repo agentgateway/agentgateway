@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import type { LlmSettingsResource } from '@/api/configResourcesApi';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
 import { fileOwnedLlmSettingFields, fileOwnedMcpSettingFields } from '@/config';
+import { llmGatewayRefs, mcpGatewayRefs } from '@/gatewayUrls';
 import {
 	useConfigDumpMode,
 	useEnableSurface,
@@ -234,7 +235,7 @@ export function HomePage() {
 						`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
 						`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
 						`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
-						surfaceEndpointLabel(config.data?.llm?.gateways, config.data?.llm?.port ?? 4000)
+						surfaceEndpointLabel(llmGatewayRefs(config.data), config.data?.llm?.port ?? 4000)
 					]}
 					actions={
 						<Button
@@ -258,7 +259,7 @@ export function HomePage() {
 					setupLabel="Set up servers"
 					overview={[
 						`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
-						surfaceEndpointLabel(mcpData.data?.mcp?.gateways, mcpData.data?.mcp?.port ?? 3000)
+						surfaceEndpointLabel(mcpGatewayRefs(mcpData.data), mcpData.data?.mcp?.port ?? 3000)
 					]}
 					actions={
 						<Button
