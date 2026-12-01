@@ -206,7 +206,7 @@ impl FromStr for ConfigResourceKind {
 
 /// Resources of one kind to create or replace.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigResourceUpsertRequest {
 	/// The resources to write. Policy kinds cannot be written with this request; use
 	/// `PUT /api/config/resources/{kind}/{id}` with the policy id. For other kinds, the server assigns
@@ -218,7 +218,7 @@ pub struct ConfigResourceUpsertRequest {
 
 /// A resource to write.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigResourceUpsert {
 	/// The resource, in the configuration file format of its kind. The value is an object for
 	/// non-policy kinds. For policy kinds, it has the policy's configuration shape, which can be an
