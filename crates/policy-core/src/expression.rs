@@ -105,6 +105,7 @@ flagset::flags! {
 
 		Extauthz,
 		Extproc,
+		McpGuardrails,
 		Metadata,
 		Proxy,
 	}
@@ -255,6 +256,9 @@ pub fn attributes_for(expression: &cel::IdedExpr) -> FlagSet<Attributes> {
 			},
 			["extproc", ..] => {
 				attributes |= Attributes::Extproc;
+			},
+			["mcpGuardrails", ..] => {
+				attributes |= Attributes::McpGuardrails;
 			},
 			["metadata", ..] => {
 				attributes |= Attributes::Metadata;
