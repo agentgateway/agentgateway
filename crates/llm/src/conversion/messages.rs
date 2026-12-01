@@ -1183,6 +1183,7 @@ pub mod from_completions {
 										name: Some(name),
 										arguments: None,
 									}),
+									extra_content: None,
 								},
 							]),
 						);
@@ -1228,6 +1229,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some(partial_json),
 										}),
+										extra_content: None,
 									}]);
 								},
 								None => emit_chunk = false,
@@ -1310,6 +1312,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some("{}".to_string()),
 										}),
+										extra_content: None,
 									},
 								]),
 							);

@@ -1807,6 +1807,82 @@ data: [DONE]
 	}
 
 	#[tokio::test]
+	async fn completions_to_responses_stream_keeps_gemini_thought_signature() {
+		let input = r#"data: {"id":"chunk","object":"chat.completion.chunk","created":0,"model":"google/gemini-3.8-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"},"extra_content":{"google":{"thought_signature":"sig-paris"}}}]}}]}
+
+data: {"id":"chunk","object":"chat.completion.chunk","created":0,"model":"google/gemini-3.8-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Lyon\"}"}}]}}]}
+
+data: {"id":"chunk","object":"chat.completion.chunk","created":0,"model":"google/gemini-3.8-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}
+
+data: [DONE]
+
+"#;
+		let output = conversion::openai_compat::to_responses::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+			None,
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+		let events: Vec<Value> = String::from_utf8(output.to_vec())
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+			.collect();
+		let added: Vec<_> = events
+			.iter()
+			.filter(|e| e["type"] == "response.output_item.added")
+			.map(|e| e["item"]["type"].as_str().unwrap())
+			.collect();
+		assert_eq!(
+			added,
+			["message", "reasoning", "function_call", "function_call"]
+		);
+
+		let completed = events
+			.iter()
+			.find(|e| e["type"] == "response.completed")
+			.unwrap();
+		let mut input: Vec<Value> = completed["response"]["output"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.filter(|item| item["type"] != "message")
+			.cloned()
+			.collect();
+		let types: Vec<_> = input.iter().map(|i| i["type"].as_str().unwrap()).collect();
+		assert_eq!(types, ["reasoning", "function_call", "function_call"]);
+		let paris = input[1]["call_id"].as_str().unwrap().to_string();
+		let lyon = input[2]["call_id"].as_str().unwrap().to_string();
+		input.push(json!({"type": "function_call_output", "call_id": paris, "output": "sunny"}));
+		input.push(json!({"type": "function_call_output", "call_id": lyon, "output": "rain"}));
+
+		let request: crate::types::responses::Request = serde_json::from_value(json!({
+			"model": "gemini-3.8-flash",
+			"input": input,
+			"tools": [],
+			"store": false
+		}))
+		.unwrap();
+		let translated =
+			conversion::openai_compat::from_responses::translate_request(&request).unwrap();
+		let next: Value = serde_json::to_value(&translated.request).unwrap();
+		let calls = next["messages"][0]["tool_calls"].as_array().unwrap();
+		assert_eq!(calls[0]["id"], json!(paris));
+		assert_eq!(
+			calls[0]["extra_content"]["google"]["thought_signature"],
+			"sig-paris"
+		);
+		assert_eq!(calls[1]["id"], json!(lyon));
+		assert!(calls[1].get("extra_content").is_none());
+	}
+
+	#[tokio::test]
 	async fn completions_to_messages_stream_reports_matched_stop_sequence() {
 		let input = r#"data: {"id":"chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop","matched_stop":"STOPPROBE"}],"model":"gpt-5","usage":null}
 
