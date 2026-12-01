@@ -2933,6 +2933,7 @@ async fn make_backend_call(
 			))
 			.await?;
 		}
+		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await;
 	}
 	set_backend_cel_context(
 		&mut req,
