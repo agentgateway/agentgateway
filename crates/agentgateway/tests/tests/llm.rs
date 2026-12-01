@@ -1505,6 +1505,38 @@ llm:
 }
 
 #[tokio::test]
+async fn llm_model_router_provider_policy_sees_body_of_path_model_request() {
+	let mock = body_mock(llm_body!("response/bedrock/basic.json")).await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: path-model
+    provider: bedrock
+    params:
+      awsRegion: us-east-1
+      hostOverride: "{}"
+      pathPrefix: /
+    requestTransformation:
+      set:
+        x-has-secret: string(string(request.body).contains('secret'))
+"#,
+		mock.address()
+	);
+	let t = setup_local_llm_config(&config).await;
+	let res = RequestBuilder::new(Method::POST, "http://lo/model/path-model/converse")
+		.json(&json!({"messages": [{"role": "user", "content": [{"text": "secret"}]}]}))
+		.send(t.serve_http(strng::literal!("bind/0")))
+		.await
+		.unwrap();
+	assert_eq!(res.status(), StatusCode::OK);
+
+	let request = single_upstream_request(&mock).await;
+	assert_eq!(request.headers["x-has-secret"], "true");
+}
+
+#[tokio::test]
 async fn llm_model_router_rewrites_multipart_virtual_model() {
 	let mock = body_mock(include_bytes!(
 		"../../../llm/src/tests/response/completions/basic.json"
