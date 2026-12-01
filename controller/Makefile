@@ -511,6 +511,8 @@ HELM_PACKAGE_ARGS ?= --version $(HELM_CHART_VERSION_NO_V) --app-version $(HELM_C
 EXTRA_HELM_TAG ?=
 HELM_CHART_DIR_AGW=install/helm/agentgateway
 HELM_CHART_DIR_AGW_CRD=install/helm/agentgateway-crds
+# Copy of the CRD chart that gets packaged, with the CRDs stored as compact JSON.
+HELM_CHART_DIR_AGW_CRD_STAGED=$(TEST_ASSET_DIR)/staged/agentgateway-crds
 HELM_CHART_DIR_AGW_STANDALONE=install/helm/agentgateway-standalone
 HELM_ADDITIONAL_VALUES ?= hack/helm/dev.yaml
 
@@ -525,8 +527,11 @@ package-agentgateway-chart: ## Package the agentgateway chart
 
 .PHONY: package-agentgateway-crd-chart
 package-agentgateway-crd-chart: ## Package the agentgateway crd chart
-	mkdir -p $(TEST_ASSET_DIR); \
-	$(HELM) package $(HELM_PACKAGE_ARGS) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD); \
+	rm -rf $(HELM_CHART_DIR_AGW_CRD_STAGED); \
+	mkdir -p $(dir $(HELM_CHART_DIR_AGW_CRD_STAGED)); \
+	cp -r $(HELM_CHART_DIR_AGW_CRD) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
+	go run ./hack/compactcrds $(HELM_CHART_DIR_AGW_CRD_STAGED)/files/crds; \
+	$(HELM) package $(HELM_PACKAGE_ARGS) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
 	$(HELM) repo index $(TEST_ASSET_DIR);
 
 .PHONY: package-agentgateway-standalone-chart
@@ -543,7 +548,7 @@ release-charts: package-agentgateway-charts
 	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW); \
 	$(HELM) repo index $(TEST_ASSET_DIR);
 	mkdir -p $(TEST_ASSET_DIR); \
-	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD); \
+	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
 	$(HELM) repo index $(TEST_ASSET_DIR);
 	mkdir -p $(TEST_ASSET_DIR); \
 	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_STANDALONE); \
@@ -553,7 +558,7 @@ release-charts: package-agentgateway-charts
 		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW); \
 		$(HELM) repo index $(TEST_ASSET_DIR); \
 		mkdir -p $(TEST_ASSET_DIR); \
-		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD); \
+		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
 		$(HELM) repo index $(TEST_ASSET_DIR); \
 		mkdir -p $(TEST_ASSET_DIR); \
 		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_STANDALONE); \
