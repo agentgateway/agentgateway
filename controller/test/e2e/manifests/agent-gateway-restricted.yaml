@@ -1,0 +1,6 @@
+gatewayClassName: agentgateway-restricted
+controllerName: test.agentgateway.dev/restricted
+
+discoveryNamespaceSelectors:
+  - matchLabels:
+      e2e.agentgateway.dev/controller: restricted
