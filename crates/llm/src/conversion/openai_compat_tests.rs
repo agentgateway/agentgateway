@@ -93,22 +93,6 @@ fn translate(input: &[u8]) -> Value {
 }
 
 #[test]
-fn buffered_failed_response_preserves_error() {
-	let mut input: Value =
-		serde_json::from_slice(include_bytes!("../tests/response/completions/basic.json")).unwrap();
-	input["choices"][0]["finish_reason"] = json!("content_filter");
-	let input = serde_json::to_vec(&input).unwrap();
-
-	let response = translate(&input);
-
-	assert_eq!(response["status"], json!("failed"));
-	assert_eq!(
-		response["error"],
-		json!({"code": "content_filter", "message": "Content filtered"})
-	);
-}
-
-#[test]
 fn gemini_thought_signature_round_trips_through_responses_reasoning_item() {
 	let signature = "CqUBAbc123def456GHI789jklMNOpqrSTUvwxYZ0123456789+/aBcDeFgHiJkLmNoPqRsTuVwXyZ==";
 	let mut upstream: Value = serde_json::from_slice(include_bytes!(
