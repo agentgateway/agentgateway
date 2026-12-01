@@ -438,6 +438,11 @@ pub struct EmbedContentRequest {
 	pub embed_content_config: Option<EmbedContentConfig>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct BatchEmbedContentsRequest {
+	pub requests: Vec<EmbedContentRequest>,
+}
+
 /// embedContent also accepts these four fields at the top level of the request, but Vertex
 /// marks that form deprecated in favour of this nested config.
 #[derive(Debug, Serialize, Clone)]
@@ -456,7 +461,11 @@ pub struct EmbedContentConfig {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbedContentResponse {
-	pub embedding: EmbedContentEmbedding,
+	/// Set by `embedContent`.
+	pub embedding: Option<EmbedContentEmbedding>,
+	/// Set by `batchEmbedContents`.
+	#[serde(default)]
+	pub embeddings: Vec<EmbedContentEmbedding>,
 	#[serde(default)]
 	pub usage_metadata: Option<UsageMetadata>,
 	#[serde(flatten, default)]

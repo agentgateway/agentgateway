@@ -189,21 +189,7 @@ impl Provider {
 					location
 				)
 			},
-			(RouteType::Embeddings, _, _) => {
-				let model = strip_google_model_prefix(request_model);
-				let method = if self.uses_embed_content(request_model) {
-					"embedContent"
-				} else {
-					"predict"
-				};
-				strng::format!(
-					"/v1/projects/{}/locations/{}/publishers/google/models/{}:{}",
-					self.project_id,
-					location,
-					model,
-					method
-				)
-			},
+			(RouteType::Embeddings, _, _) => self.embeddings_path(request_model, false),
 			(_, Some(model), _) => {
 				strng::format!(
 					"/v1/projects/{}/locations/{}/publishers/anthropic/models/{}:{}",
@@ -257,6 +243,22 @@ impl Provider {
 		}
 	}
 
+	pub fn embeddings_path(&self, request_model: &str, batch_embed_contents: bool) -> Strng {
+		let model = strip_google_model_prefix(request_model);
+		let location = self.region.as_deref().unwrap_or("global");
+		let method = if batch_embed_contents {
+			"batchEmbedContents"
+		} else if self.uses_embed_content(request_model) {
+			"embedContent"
+		} else {
+			"predict"
+		};
+		strng::format!(
+			"/v1/projects/{}/locations/{location}/publishers/google/models/{model}:{method}",
+			self.project_id
+		)
+	}
+
 	pub fn get_host(&self, route_type: RouteType) -> Strng {
 		// Rerank is served by the Discovery Engine ranking endpoint, not the aiplatform host. Deciding
 		// it here keeps the request authority (Host header) and the TCP/TLS connection target in sync.
@@ -273,9 +275,7 @@ impl Provider {
 		}
 	}
 
-	/// `gemini-embedding-2` and later are served only by `:embedContent`; `:predict`
-	/// returns FAILED_PRECONDITION for them. `-001` stays on `:predict`, that supports
-	/// batch prediction and avoids regression
+	/// `gemini-embedding-2` and later use the native embed content methods.
 	pub fn uses_embed_content(&self, request_model: &str) -> bool {
 		let model = strip_google_model_prefix(request_model);
 		model.starts_with("gemini-embedding-") && !model.starts_with("gemini-embedding-001")
