@@ -457,6 +457,89 @@ fn thought_signature_parallel_first_only_round_trips() {
 	assert!(responses[0].get("id").is_none());
 }
 
+fn tool_messages_request(results: Vec<Value>) -> Value {
+	let calls: Vec<Value> = (0..results.len())
+		.map(|i| {
+			json!({ "id": format!("call_{i}"), "type": "function",
+			"function": { "name": "grab", "arguments": "{}" } })
+		})
+		.collect();
+	let mut messages = vec![
+		json!({ "role": "user", "content": "Screenshot?" }),
+		json!({ "role": "assistant", "content": null, "tool_calls": calls }),
+	];
+	messages.extend(results.into_iter().enumerate().map(
+		|(i, content)| json!({ "role": "tool", "tool_call_id": format!("call_{i}"), "content": content }),
+	));
+	json!({ "model": "gemini-2.5-pro", "messages": messages })
+}
+
+fn png(data: &str) -> Value {
+	json!({ "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{data}") } })
+}
+
+#[test]
+fn tool_message_image_follows_the_function_responses() {
+	let g = to_gemini(tool_messages_request(vec![json!([
+		{ "type": "text", "text": "captured" },
+		png("AAAA")
+	])]));
+
+	let responses = g["contents"][2]["parts"]
+		.as_array()
+		.expect("function responses");
+	assert_eq!(responses.len(), 1, "got: {g}");
+	assert_eq!(
+		responses[0]["functionResponse"]["response"]["content"],
+		"captured"
+	);
+	assert_eq!(g["contents"][3]["role"], "user");
+	assert_eq!(
+		g["contents"][3]["parts"],
+		json!([
+			{ "inlineData": { "mimeType": "image/png", "data": "AAAA" } },
+			{ "text": " " }
+		]),
+		"got: {g}"
+	);
+}
+
+#[test]
+fn parallel_tool_message_images_keep_function_responses_together() {
+	let g = to_gemini(tool_messages_request(vec![
+		json!([png("AAAA")]),
+		json!([png("BBBB")]),
+	]));
+
+	let responses = g["contents"][2]["parts"]
+		.as_array()
+		.expect("function responses");
+	assert_eq!(responses.len(), 2, "got: {g}");
+	assert!(
+		responses
+			.iter()
+			.all(|p| p.get("functionResponse").is_some())
+	);
+	let images: Vec<&Value> = g["contents"][3]["parts"]
+		.as_array()
+		.expect("images")
+		.iter()
+		.filter_map(|p| p.get("inlineData").map(|d| &d["data"]))
+		.collect();
+	assert_eq!(images, [&json!("AAAA"), &json!("BBBB")]);
+}
+
+#[test]
+fn text_tool_messages_add_no_user_entry() {
+	let g = to_gemini(tool_messages_request(vec![json!("sunny")]));
+
+	assert_eq!(g["contents"].as_array().map(Vec::len), Some(3), "got: {g}");
+	assert_eq!(
+		g["contents"][2]["parts"][0]["functionResponse"]["response"]["content"],
+		"sunny"
+	);
+}
+
 #[test]
 fn out_of_order_tool_results_reorder_to_call_order() {
 	// Vertex rejects `id` and correlates functionResponse to functionCall positionally, so for

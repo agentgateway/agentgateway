@@ -267,7 +267,11 @@ pub mod from_completions {
 		let mut call_meta: std::collections::HashMap<String, (String, usize)> = Default::default();
 		let mut system_text: Vec<String> = Vec::new();
 		let mut contents: Vec<vg::Content> = Vec::new();
+		let mut tool_media: Vec<vg::Part> = Vec::new();
 		for m in messages {
+			if !matches!(m.role.as_str(), "tool" | "function") {
+				push_content(&mut contents, "user", std::mem::take(&mut tool_media));
+			}
 			match m.role.as_str() {
 				"system" | "developer" => {
 					system_text.extend(content_text(&m.content).filter(|t| !t.is_empty()));
@@ -316,6 +320,11 @@ pub mod from_completions {
 					let response = content_text(&m.content)
 						.map(|t| json!({ "content": t }))
 						.unwrap_or_else(|| json!({}));
+					tool_media.extend(
+						user_parts(&m.content)?
+							.into_iter()
+							.filter(|p| !is_text_part(p)),
+					);
 					// Carry the base id as a transient correlation key, the post-loop pass orders the
 					// responses to match the call order, then strips it.
 					let part = vg::Part::FunctionResponse(vg::FunctionResponsePart {
@@ -332,6 +341,8 @@ pub mod from_completions {
 				_ => {},
 			}
 		}
+
+		push_content(&mut contents, "user", tool_media);
 
 		// Vertex rejects `id` and correlates functionResponse to functionCall positionally, so each
 		// response group must follow the assistant's tool_calls order even when a client returns the
