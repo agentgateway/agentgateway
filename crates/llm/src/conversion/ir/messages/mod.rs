@@ -4,8 +4,8 @@ pub mod request {
 	use serde_json::{Map, Value};
 
 	use crate::conversion::ir::{
-		CacheMark, Document, Drops, Effort, Instructions, Message, OutputFormat, Part, Reasoning,
-		ReasoningField, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice,
+		CacheMark, Document, Drops, Effort, Instructions, Item, ItemKind, Location, OutputFormat, Part,
+		Reasoning, ReasoningField, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice,
 		ToolResultContent, ToolResultPart,
 	};
 	use crate::types::messages::typed as wire;
@@ -34,11 +34,10 @@ pub mod request {
 		} = typed;
 		let wire::OutputConfig { effort, format } = output_config.unwrap_or_default();
 
-		let messages = messages
-			.into_iter()
-			.enumerate()
-			.map(|(index, message)| read_message(index, message, dropped))
-			.collect();
+		let mut history = Vec::with_capacity(messages.len());
+		for (index, message) in messages.into_iter().enumerate() {
+			read_message(index, message, dropped, &mut history);
+		}
 
 		let (tool_choice, parallel_tool_calls) = tool_choice.map(read_tool_choice).unzip();
 
@@ -46,7 +45,7 @@ pub mod request {
 			model,
 			max_output_tokens: max_tokens,
 			instructions: system.map(Instructions::from),
-			messages,
+			history,
 			temperature,
 			top_p,
 			top_k,
@@ -137,87 +136,149 @@ pub mod request {
 		(choice, disable_parallel_tool_use.map(|disable| !disable))
 	}
 
-	fn read_message(index: usize, message: wire::Message, dropped: &mut Drops) -> Message {
+	/// Splits a message into ordered items. A block that does not belong to the author's side, such
+	/// as a tool call in a user turn, is not read.
+	fn read_message(
+		index: usize,
+		message: wire::Message,
+		dropped: &mut Drops,
+		history: &mut Vec<Item>,
+	) {
 		let role = match message.role {
 			wire::Role::User => Role::User,
 			wire::Role::Assistant => Role::Assistant,
 			wire::Role::System => Role::System,
 		};
-		let parts = message
-			.content
-			.into_iter()
-			.enumerate()
-			.map(|(part_index, block)| {
-				read_part(block, dropped, || {
-					format!("messages[{index}].content[{part_index}]")
-				})
-			})
-			.collect();
-		Message { role, parts }
+		let message_location = Location {
+			field: "messages",
+			index,
+			part: None,
+		};
+		let mut parts = Vec::new();
+		for (part_index, block) in message.content.into_iter().enumerate() {
+			let location = Location {
+				part: Some(part_index),
+				..message_location
+			};
+			let path = || location.to_string();
+			let kind = match (role, block) {
+				(_, wire::ContentBlock::Text(text)) => {
+					parts.push((location, Part::Text(read_text(text))));
+					continue;
+				},
+				(
+					_,
+					wire::ContentBlock::Image(wire::ContentImageBlock {
+						source,
+						cache_control,
+					}),
+				) => {
+					let image = Part::Image {
+						source: read_image_source(source),
+						cache: cache_control.map(CacheMark::from),
+					};
+					parts.push((location, image));
+					continue;
+				},
+				(
+					_,
+					wire::ContentBlock::Document(wire::ContentDocumentBlock {
+						source,
+						cache_control,
+						citations,
+						context,
+						title,
+					}),
+				) => {
+					let document = Part::Document(Document {
+						source: read_document_source(source),
+						title,
+						context,
+						citations,
+						cache: cache_control.map(CacheMark::from),
+					});
+					parts.push((location, document));
+					continue;
+				},
+				(
+					Role::Assistant,
+					wire::ContentBlock::Thinking {
+						thinking,
+						signature,
+					},
+				) => ItemKind::Reasoning {
+					text: thinking,
+					signature,
+				},
+				(Role::Assistant, wire::ContentBlock::RedactedThinking { data }) => {
+					ItemKind::RedactedReasoning { data }
+				},
+				(
+					Role::Assistant,
+					wire::ContentBlock::ToolUse {
+						id,
+						name,
+						input,
+						cache_control,
+					},
+				) => ItemKind::ToolCall {
+					id,
+					name,
+					arguments: input,
+					cache: cache_control.map(CacheMark::from),
+				},
+				(
+					Role::User,
+					wire::ContentBlock::ToolResult {
+						tool_use_id,
+						content,
+						cache_control,
+						is_error,
+					},
+				) => ItemKind::ToolResult {
+					call_id: tool_use_id,
+					content: read_tool_result_content(content, dropped, path),
+					is_error,
+					cache: cache_control.map(CacheMark::from),
+				},
+				// Server tool calls and results are modeled once both halves can be normalized together.
+				(
+					_,
+					wire::ContentBlock::Thinking { .. }
+					| wire::ContentBlock::RedactedThinking { .. }
+					| wire::ContentBlock::ToolUse { .. }
+					| wire::ContentBlock::ToolResult { .. }
+					| wire::ContentBlock::SearchResult(_)
+					| wire::ContentBlock::ServerToolUse { .. }
+					| wire::ContentBlock::WebSearchToolResult { .. }
+					| wire::ContentBlock::Unknown,
+				) => {
+					dropped.unread(path);
+					continue;
+				},
+			};
+			push_message(role, message_location, &mut parts, history);
+			history.push(Item { location, kind });
+		}
+		push_message(role, message_location, &mut parts, history);
 	}
 
-	fn read_part(block: wire::ContentBlock, dropped: &mut Drops, path: impl Fn() -> String) -> Part {
-		match block {
-			wire::ContentBlock::Text(text) => Part::Text(read_text(text)),
-			wire::ContentBlock::Image(wire::ContentImageBlock {
-				source,
-				cache_control,
-			}) => Part::Image {
-				source: read_image_source(source),
-				cache: cache_control.map(CacheMark::from),
-			},
-			wire::ContentBlock::Document(wire::ContentDocumentBlock {
-				source,
-				cache_control,
-				citations,
-				context,
-				title,
-			}) => Part::Document(Document {
-				source: read_document_source(source),
-				title,
-				context,
-				citations,
-				cache: cache_control.map(CacheMark::from),
-			}),
-			wire::ContentBlock::Thinking {
-				thinking,
-				signature,
-			} => Part::Reasoning {
-				text: thinking,
-				signature,
-			},
-			wire::ContentBlock::RedactedThinking { data } => Part::RedactedReasoning { data },
-			wire::ContentBlock::ToolUse {
-				id,
-				name,
-				input,
-				cache_control,
-			} => Part::ToolCall {
-				id,
-				name,
-				arguments: input,
-				cache: cache_control.map(CacheMark::from),
-			},
-			wire::ContentBlock::ToolResult {
-				tool_use_id,
-				content,
-				cache_control,
-				is_error,
-			} => Part::ToolResult {
-				call_id: tool_use_id,
-				content: read_tool_result_content(content, dropped, path),
-				is_error,
-				cache: cache_control.map(CacheMark::from),
-			},
-			// Server tool calls and results are modeled once both halves can be normalized together.
-			wire::ContentBlock::SearchResult(_)
-			| wire::ContentBlock::ServerToolUse { .. }
-			| wire::ContentBlock::WebSearchToolResult { .. }
-			| wire::ContentBlock::Unknown => {
-				dropped.unread(path);
-				Part::Unread
-			},
+	fn push_message(
+		role: Role,
+		location: Location,
+		parts: &mut Vec<(Location, Part)>,
+		history: &mut Vec<Item>,
+	) {
+		if parts.is_empty() {
+			return;
 		}
+		history.push(Item {
+			location,
+			kind: ItemKind::Message {
+				role,
+				parts: std::mem::take(parts),
+			},
+		});
 	}
 
 	fn read_text(text: wire::ContentTextBlock) -> TextPart {
