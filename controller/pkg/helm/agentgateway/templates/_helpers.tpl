@@ -110,6 +110,8 @@ metadata:
 spec:
   serviceAccountName: {{ include "kgateway.gateway.fullname" . }}
   securityContext:
+    seccompProfile:
+      type: RuntimeDefault
     sysctls:
       - name: net.ipv4.ip_unprivileged_port_start
         value: "0"
@@ -124,9 +126,12 @@ spec:
         capabilities:
           drop:
             - ALL
+        privileged: false
         readOnlyRootFilesystem: true
         runAsNonRoot: true
         runAsUser: 10101
+        seccompProfile:
+          type: RuntimeDefault
       readinessProbe:
         httpGet:
           path: /healthz/ready
