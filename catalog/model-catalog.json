@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "generatedAt": "2026-11-30T08:28:04Z"
+    "generatedAt": "2026-12-01T08:32:39Z"
   },
   "providers": {
     "anthropic": {
@@ -666,92 +666,6 @@
               "xhigh",
               "max"
             ]
-          }
-        },
-        "claude-sonnet-4-5": {
-          "name": "Claude Sonnet 4.5 (latest)",
-          "status": "deprecated",
-          "released": "2025-09-29",
-          "rates": {
-            "input": "3",
-            "output": "15",
-            "cacheRead": "0.3",
-            "cacheWrite": "3.75",
-            "cacheWriteDetails": {
-              "1h": "6"
-            }
-          },
-          "tags": [
-            "legacy_thinking"
-          ],
-          "limits": {
-            "context": 200000,
-            "output": 64000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "toggle": true,
-            "budgetTokens": {
-              "min": 1024
-            }
-          }
-        },
-        "claude-sonnet-4-5-20250929": {
-          "name": "Claude Sonnet 4.5",
-          "status": "deprecated",
-          "released": "2025-09-29",
-          "rates": {
-            "input": "3",
-            "output": "15",
-            "cacheRead": "0.3",
-            "cacheWrite": "3.75",
-            "cacheWriteDetails": {
-              "1h": "6"
-            }
-          },
-          "tags": [
-            "legacy_thinking"
-          ],
-          "limits": {
-            "context": 200000,
-            "output": 64000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "toggle": true,
-            "budgetTokens": {
-              "min": 1024
-            }
           }
         },
         "claude-sonnet-4-6": {
@@ -14054,7 +13968,10 @@
             "input": "0.2",
             "output": "1.2",
             "cacheRead": "0.02",
-            "cacheWrite": "0.25"
+            "cacheWrite": "0.25",
+            "cacheWriteDetails": {
+              "12h": "0.5"
+            }
           },
           "tiers": [
             {
@@ -14063,7 +13980,10 @@
                 "input": "0.4",
                 "output": "1.8",
                 "cacheRead": "0.04",
-                "cacheWrite": "0.5"
+                "cacheWrite": "0.5",
+                "cacheWriteDetails": {
+                  "12h": "1"
+                }
               }
             },
             {
@@ -14072,7 +13992,10 @@
                 "input": "0.1",
                 "output": "0.6",
                 "cacheRead": "0.01",
-                "cacheWrite": "0.125"
+                "cacheWrite": "0.125",
+                "cacheWriteDetails": {
+                  "12h": "0.25"
+                }
               }
             },
             {
@@ -14082,7 +14005,10 @@
                 "input": "0.2",
                 "output": "0.9",
                 "cacheRead": "0.02",
-                "cacheWrite": "0.25"
+                "cacheWrite": "0.25",
+                "cacheWriteDetails": {
+                  "12h": "0.5"
+                }
               }
             }
           ],
@@ -14125,7 +14051,10 @@
             "input": "4",
             "output": "20",
             "cacheRead": "0.4",
-            "cacheWrite": "5"
+            "cacheWrite": "5",
+            "cacheWriteDetails": {
+              "12h": "10"
+            }
           },
           "tiers": [
             {
@@ -14134,7 +14063,10 @@
                 "input": "8",
                 "output": "30",
                 "cacheRead": "0.8",
-                "cacheWrite": "10"
+                "cacheWrite": "10",
+                "cacheWriteDetails": {
+                  "12h": "20"
+                }
               }
             },
             {
@@ -14143,7 +14075,10 @@
                 "input": "2",
                 "output": "10",
                 "cacheRead": "0.2",
-                "cacheWrite": "2.5"
+                "cacheWrite": "2.5",
+                "cacheWriteDetails": {
+                  "12h": "5"
+                }
               }
             },
             {
@@ -14153,7 +14088,10 @@
                 "input": "4",
                 "output": "15",
                 "cacheRead": "0.4",
-                "cacheWrite": "5"
+                "cacheWrite": "5",
+                "cacheWriteDetails": {
+                  "12h": "10"
+                }
               }
             },
             {
@@ -14162,7 +14100,10 @@
                 "input": "8",
                 "output": "40",
                 "cacheRead": "0.8",
-                "cacheWrite": "10"
+                "cacheWrite": "10",
+                "cacheWriteDetails": {
+                  "12h": "20"
+                }
               }
             },
             {
@@ -14172,7 +14113,10 @@
                 "input": "16",
                 "output": "60",
                 "cacheRead": "1.6",
-                "cacheWrite": "20"
+                "cacheWrite": "20",
+                "cacheWriteDetails": {
+                  "12h": "40"
+                }
               }
             }
           ],
@@ -14215,7 +14159,10 @@
             "input": "2",
             "output": "12",
             "cacheRead": "0.2",
-            "cacheWrite": "2.5"
+            "cacheWrite": "2.5",
+            "cacheWriteDetails": {
+              "12h": "5"
+            }
           },
           "tiers": [
             {
@@ -14224,7 +14171,10 @@
                 "input": "4",
                 "output": "18",
                 "cacheRead": "0.4",
-                "cacheWrite": "5"
+                "cacheWrite": "5",
+                "cacheWriteDetails": {
+                  "12h": "10"
+                }
               }
             },
             {
@@ -14233,7 +14183,10 @@
                 "input": "1",
                 "output": "6",
                 "cacheRead": "0.1",
-                "cacheWrite": "1.25"
+                "cacheWrite": "1.25",
+                "cacheWriteDetails": {
+                  "12h": "2.5"
+                }
               }
             },
             {
@@ -14243,7 +14196,10 @@
                 "input": "2",
                 "output": "9",
                 "cacheRead": "0.2",
-                "cacheWrite": "2.5"
+                "cacheWrite": "2.5",
+                "cacheWriteDetails": {
+                  "12h": "5"
+                }
               }
             },
             {
@@ -14252,7 +14208,10 @@
                 "input": "4",
                 "output": "24",
                 "cacheRead": "0.4",
-                "cacheWrite": "5"
+                "cacheWrite": "5",
+                "cacheWriteDetails": {
+                  "12h": "10"
+                }
               }
             },
             {
@@ -14262,7 +14221,10 @@
                 "input": "8",
                 "output": "36",
                 "cacheRead": "0.8",
-                "cacheWrite": "10"
+                "cacheWrite": "10",
+                "cacheWriteDetails": {
+                  "12h": "20"
+                }
               }
             }
           ],
@@ -14305,7 +14267,10 @@
             "input": "10",
             "output": "50",
             "cacheRead": "1",
-            "cacheWrite": "12.5"
+            "cacheWrite": "12.5",
+            "cacheWriteDetails": {
+              "12h": "25"
+            }
           },
           "tiers": [
             {
@@ -14314,7 +14279,10 @@
                 "input": "20",
                 "output": "75",
                 "cacheRead": "2",
-                "cacheWrite": "25"
+                "cacheWrite": "25",
+                "cacheWriteDetails": {
+                  "12h": "50"
+                }
               }
             },
             {
@@ -14323,7 +14291,10 @@
                 "input": "5",
                 "output": "25",
                 "cacheRead": "0.5",
-                "cacheWrite": "6.25"
+                "cacheWrite": "6.25",
+                "cacheWriteDetails": {
+                  "12h": "12.5"
+                }
               }
             },
             {
@@ -14333,7 +14304,10 @@
                 "input": "10",
                 "output": "37.5",
                 "cacheRead": "1",
-                "cacheWrite": "12.5"
+                "cacheWrite": "12.5",
+                "cacheWriteDetails": {
+                  "12h": "25"
+                }
               }
             }
           ],
@@ -14376,7 +14350,10 @@
             "input": "0.1",
             "output": "0.5",
             "cacheRead": "0.01",
-            "cacheWrite": "0.125"
+            "cacheWrite": "0.125",
+            "cacheWriteDetails": {
+              "12h": "0.25"
+            }
           },
           "tiers": [
             {
@@ -14385,7 +14362,10 @@
                 "input": "0.2",
                 "output": "0.75",
                 "cacheRead": "0.02",
-                "cacheWrite": "0.25"
+                "cacheWrite": "0.25",
+                "cacheWriteDetails": {
+                  "12h": "0.5"
+                }
               }
             },
             {
@@ -14394,7 +14374,10 @@
                 "input": "0.05",
                 "output": "0.25",
                 "cacheRead": "0.005",
-                "cacheWrite": "0.0625"
+                "cacheWrite": "0.0625",
+                "cacheWriteDetails": {
+                  "12h": "0.125"
+                }
               }
             },
             {
@@ -14404,7 +14387,10 @@
                 "input": "0.1",
                 "output": "0.375",
                 "cacheRead": "0.01",
-                "cacheWrite": "0.125"
+                "cacheWrite": "0.125",
+                "cacheWriteDetails": {
+                  "12h": "0.25"
+                }
               }
             }
           ],
@@ -14447,7 +14433,10 @@
             "input": "2",
             "output": "10",
             "cacheRead": "0.2",
-            "cacheWrite": "2.5"
+            "cacheWrite": "2.5",
+            "cacheWriteDetails": {
+              "12h": "5"
+            }
           },
           "tiers": [
             {
@@ -14456,7 +14445,10 @@
                 "input": "4",
                 "output": "15",
                 "cacheRead": "0.4",
-                "cacheWrite": "5"
+                "cacheWrite": "5",
+                "cacheWriteDetails": {
+                  "12h": "10"
+                }
               }
             },
             {
@@ -14465,7 +14457,10 @@
                 "input": "1",
                 "output": "5",
                 "cacheRead": "0.1",
-                "cacheWrite": "1.25"
+                "cacheWrite": "1.25",
+                "cacheWriteDetails": {
+                  "12h": "2.5"
+                }
               }
             },
             {
@@ -14475,7 +14470,10 @@
                 "input": "2",
                 "output": "7.5",
                 "cacheRead": "0.2",
-                "cacheWrite": "2.5"
+                "cacheWrite": "2.5",
+                "cacheWriteDetails": {
+                  "12h": "5"
+                }
               }
             },
             {
@@ -14484,7 +14482,10 @@
                 "input": "4",
                 "output": "20",
                 "cacheRead": "0.4",
-                "cacheWrite": "5"
+                "cacheWrite": "5",
+                "cacheWriteDetails": {
+                  "12h": "10"
+                }
               }
             },
             {
@@ -14494,7 +14495,10 @@
                 "input": "8",
                 "output": "30",
                 "cacheRead": "0.8",
-                "cacheWrite": "10"
+                "cacheWrite": "10",
+                "cacheWriteDetails": {
+                  "12h": "20"
+                }
               }
             }
           ],
@@ -14537,7 +14541,10 @@
             "input": "2",
             "output": "10",
             "cacheRead": "0.1",
-            "cacheWrite": "2.5"
+            "cacheWrite": "2.5",
+            "cacheWriteDetails": {
+              "12h": "5"
+            }
           },
           "tiers": [
             {
@@ -14546,7 +14553,10 @@
                 "input": "4",
                 "output": "15",
                 "cacheRead": "0.2",
-                "cacheWrite": "5"
+                "cacheWrite": "5",
+                "cacheWriteDetails": {
+                  "12h": "10"
+                }
               }
             },
             {
@@ -14555,7 +14565,10 @@
                 "input": "1",
                 "output": "5",
                 "cacheRead": "0.05",
-                "cacheWrite": "1.25"
+                "cacheWrite": "1.25",
+                "cacheWriteDetails": {
+                  "12h": "2.5"
+                }
               }
             },
             {
@@ -14565,7 +14578,10 @@
                 "input": "2",
                 "output": "7.5",
                 "cacheRead": "0.1",
-                "cacheWrite": "2.5"
+                "cacheWrite": "2.5",
+                "cacheWriteDetails": {
+                  "12h": "5"
+                }
               }
             }
           ],
@@ -14607,7 +14623,10 @@
             "input": "1",
             "output": "5",
             "cacheRead": "0.05",
-            "cacheWrite": "1.25"
+            "cacheWrite": "1.25",
+            "cacheWriteDetails": {
+              "12h": "2.5"
+            }
           },
           "tiers": [
             {
@@ -14616,7 +14635,10 @@
                 "input": "2",
                 "output": "7.5",
                 "cacheRead": "0.1",
-                "cacheWrite": "2.5"
+                "cacheWrite": "2.5",
+                "cacheWriteDetails": {
+                  "12h": "5"
+                }
               }
             }
           ],
@@ -15822,7 +15844,7 @@
             "output": "0"
           },
           "limits": {
-            "context": 32768
+            "context": 135168
           },
           "modalities": {
             "input": [
@@ -20449,31 +20471,31 @@
           "name": "Qwen3.8 27B",
           "released": "2026-08-14",
           "rates": {
-            "input": "0.2",
-            "output": "2.5",
-            "cacheRead": "0.05"
+            "input": "0.15",
+            "output": "1.875",
+            "cacheRead": "0.0375"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "0.16",
-                "output": "2",
-                "cacheRead": "0.04"
+                "input": "0.12",
+                "output": "1.5",
+                "cacheRead": "0.03"
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "0.3",
-                "output": "3.75",
-                "cacheRead": "0.075"
+                "input": "0.225",
+                "output": "2.8125",
+                "cacheRead": "0.05625"
               }
             }
           ],
           "limits": {
             "context": 262144,
-            "output": 32768
+            "output": 131072
           },
           "modalities": {
             "input": [
@@ -20596,8 +20618,45 @@
             ]
           }
         },
+        "RadixArk/DaisyRose-27B": {
+          "name": "DaisyRose-27B",
+          "released": "2026-11-18",
+          "rates": {
+            "input": "0.15",
+            "output": "1.875",
+            "cacheRead": "0.0375"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true,
+            "effort": [
+              "low",
+              "medium",
+              "xhigh"
+            ]
+          }
+        },
         "Sao10K/L3-8B-Lunaris-v1-Turbo": {
           "name": "Llama 3 8B Lunaris",
+          "status": "deprecated",
           "released": "2024-08-13",
           "rates": {
             "input": "0.04",
@@ -20633,6 +20692,7 @@
         },
         "Sao10K/L3.1-70B-Euryale-v2.2": {
           "name": "Llama 3.1 Euryale 70B v2.2",
+          "status": "deprecated",
           "released": "2024-08-28",
           "rates": {
             "input": "0.85",
@@ -20703,9 +20763,9 @@
           "name": "MiMo-V2.6-Pro",
           "released": "2026-09-22",
           "rates": {
-            "input": "0.43",
-            "output": "0.87",
-            "cacheRead": "0.0036"
+            "input": "0.387",
+            "output": "0.783",
+            "cacheRead": "0.00324"
           },
           "limits": {
             "context": 1048576,
@@ -21046,25 +21106,25 @@
           "name": "DeepSeek V4 Flash Vision Exp",
           "released": "2026-08-21",
           "rates": {
-            "input": "0.44",
-            "output": "1.32",
-            "cacheRead": "0.014"
+            "input": "0.2156",
+            "output": "0.6468",
+            "cacheRead": "0.00686"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "0.352",
-                "output": "1.056",
-                "cacheRead": "0.0112"
+                "input": "0.17248",
+                "output": "0.51744",
+                "cacheRead": "0.005488"
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "0.66",
-                "output": "1.98",
-                "cacheRead": "0.021"
+                "input": "0.3234",
+                "output": "0.9702",
+                "cacheRead": "0.01029"
               }
             }
           ],
@@ -21206,25 +21266,25 @@
           "name": "DeepSeek V4.1 Flash",
           "released": "2026-09-10",
           "rates": {
-            "input": "0.2",
-            "output": "0.6",
-            "cacheRead": "0.006"
+            "input": "0.14",
+            "output": "0.42",
+            "cacheRead": "0.0042"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "0.16",
-                "output": "0.48",
-                "cacheRead": "0.0048"
+                "input": "0.112",
+                "output": "0.336",
+                "cacheRead": "0.00336"
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "0.3",
-                "output": "0.9",
-                "cacheRead": "0.009"
+                "input": "0.21",
+                "output": "0.63",
+                "cacheRead": "0.0063"
               }
             }
           ],
@@ -21261,17 +21321,17 @@
           "name": "DeepSeek V4.1 Flash 1017",
           "released": "2026-10-17",
           "rates": {
-            "input": "0.2",
-            "output": "0.6",
-            "cacheRead": "0.006"
+            "input": "0.098",
+            "output": "0.294",
+            "cacheRead": "0.00294"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "0.16",
-                "output": "0.48",
-                "cacheRead": "0.0048"
+                "input": "0.0784",
+                "output": "0.2352",
+                "cacheRead": "0.002352"
               }
             }
           ],
@@ -21315,34 +21375,6 @@
           },
           "limits": {
             "context": 8192
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "embedding"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
-            "toolCall": false,
-            "temperature": false
-          }
-        },
-        "google/embeddinggemma-300m": {
-          "name": "EmbeddingGemma 300M",
-          "status": "deprecated",
-          "released": "2025-09-04",
-          "endpoints": [
-            "/embeddings"
-          ],
-          "rates": {
-            "input": "0.002",
-            "output": "0"
-          },
-          "limits": {
-            "context": 2048
           },
           "modalities": {
             "input": [
@@ -22327,25 +22359,25 @@
           "name": "Kimi K3.1 Pro",
           "released": "2026-10-23",
           "rates": {
-            "input": "2",
-            "output": "10",
-            "cacheRead": "0.2"
+            "input": "1.9",
+            "output": "9.5",
+            "cacheRead": "0.19"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "1.6",
-                "output": "8",
-                "cacheRead": "0.16"
+                "input": "1.52",
+                "output": "7.6",
+                "cacheRead": "0.152"
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "3",
-                "output": "15",
-                "cacheRead": "0.3"
+                "input": "2.85",
+                "output": "14.25",
+                "cacheRead": "0.285"
               }
             }
           ],
@@ -23124,41 +23156,6 @@
             ]
           }
         },
-        "tencent/Hy4-preview": {
-          "name": "Hy4 preview",
-          "status": "deprecated",
-          "released": "2026-08-28",
-          "rates": {
-            "input": "0.834",
-            "output": "2.501",
-            "cacheRead": "0.042"
-          },
-          "limits": {
-            "context": 1048576,
-            "input": 983040,
-            "output": 65536
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "none",
-              "high"
-            ]
-          }
-        },
         "thenlper/gte-base": {
           "name": "GTE Base",
           "released": "2023-07",
@@ -23255,13 +23252,13 @@
           "name": "Inkling 2 Small",
           "released": "2026-11-05",
           "rates": {
-            "input": "0.3",
-            "output": "1",
-            "cacheRead": "0.03"
+            "input": "0.285",
+            "output": "0.95",
+            "cacheRead": "0.0285"
           },
           "limits": {
             "context": 1048576,
-            "output": 131072
+            "output": 262144
           },
           "modalities": {
             "input": [
@@ -23402,36 +23399,36 @@
           "name": "GLM-5.2",
           "released": "2026-06-13",
           "rates": {
-            "input": "0.75",
-            "output": "2.4",
-            "cacheRead": "0.14",
-            "cacheWrite": "0.9375",
+            "input": "0.5625",
+            "output": "1.8",
+            "cacheRead": "0.105",
+            "cacheWrite": "0.703125",
             "cacheWriteDetails": {
-              "1h": "1.5"
+              "1h": "1.125"
             }
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "0.6",
-                "output": "1.92",
-                "cacheRead": "0.112",
-                "cacheWrite": "0.75",
+                "input": "0.45",
+                "output": "1.44",
+                "cacheRead": "0.084",
+                "cacheWrite": "0.5625",
                 "cacheWriteDetails": {
-                  "1h": "1.2"
+                  "1h": "0.9"
                 }
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "1.125",
-                "output": "3.6",
-                "cacheRead": "0.21",
-                "cacheWrite": "1.40625",
+                "input": "0.84375",
+                "output": "2.7",
+                "cacheRead": "0.1575",
+                "cacheWrite": "1.054688",
                 "cacheWriteDetails": {
-                  "1h": "2.25"
+                  "1h": "1.6875"
                 }
               }
             }
@@ -23466,17 +23463,17 @@
           "name": "GLM-5.3",
           "released": "2026-08-14",
           "rates": {
-            "input": "0.9",
-            "output": "4",
-            "cacheRead": "0.2"
+            "input": "0.5625",
+            "output": "2.5",
+            "cacheRead": "0.125"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "0.72",
-                "output": "3.2",
-                "cacheRead": "0.16"
+                "input": "0.45",
+                "output": "2",
+                "cacheRead": "0.1"
               }
             }
           ],
@@ -23510,9 +23507,9 @@
           "name": "GLM-5.3-Flash",
           "released": "2026-08-26",
           "rates": {
-            "input": "0.15",
-            "output": "0.5",
-            "cacheRead": "0.03"
+            "input": "0.09",
+            "output": "0.3",
+            "cacheRead": "0.018"
           },
           "limits": {
             "context": 1048576,
@@ -24112,7 +24109,7 @@
           ],
           "limits": {
             "context": 1048576,
-            "output": 131072
+            "output": 262144
           },
           "modalities": {
             "input": [
@@ -25886,7 +25883,7 @@
             "input": "0.3",
             "output": "2.5",
             "cacheRead": "0.03",
-            "inputAudio": "1"
+            "inputAudio": "0.3"
           },
           "tiers": [
             {
@@ -25894,7 +25891,8 @@
               "rates": {
                 "input": "0.15",
                 "output": "1.25",
-                "inputAudio": "0.5"
+                "cacheRead": "0.02",
+                "inputAudio": "0.15"
               }
             },
             {
@@ -25902,8 +25900,8 @@
               "rates": {
                 "input": "0.54",
                 "output": "4.5",
-                "cacheRead": "0.054",
-                "inputAudio": "1.8"
+                "cacheRead": "0.05",
+                "inputAudio": "0.54"
               }
             }
           ],
@@ -25949,6 +25947,22 @@
             "input": "0.3",
             "output": "2.5"
           },
+          "tiers": [
+            {
+              "serviceTier": "flex",
+              "rates": {
+                "input": "0.15",
+                "output": "1.25"
+              }
+            },
+            {
+              "serviceTier": "priority",
+              "rates": {
+                "input": "0.54",
+                "output": "4.5"
+              }
+            }
+          ],
           "limits": {
             "context": 65536,
             "output": 32768
@@ -26095,49 +26109,25 @@
           "status": "deprecated",
           "released": "2025-06-17",
           "rates": {
-            "input": "1.25",
-            "output": "10",
-            "cacheRead": "0.125"
+            "input": "0.75",
+            "output": "3.75",
+            "cacheRead": "0.075"
           },
           "tiers": [
             {
-              "contextOver": 200000,
-              "rates": {
-                "input": "2.5",
-                "output": "15",
-                "cacheRead": "0.25"
-              }
-            },
-            {
               "serviceTier": "flex",
               "rates": {
-                "input": "0.625",
-                "output": "5"
-              }
-            },
-            {
-              "contextOver": 200000,
-              "serviceTier": "flex",
-              "rates": {
-                "input": "1.25",
-                "output": "7.5"
+                "input": "0.375",
+                "output": "1.875",
+                "cacheRead": "0.0375"
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "2.25",
-                "output": "18",
-                "cacheRead": "0.225"
-              }
-            },
-            {
-              "contextOver": 200000,
-              "serviceTier": "priority",
-              "rates": {
-                "input": "4.5",
-                "output": "27",
-                "cacheRead": "0.45"
+                "input": "1.35",
+                "output": "6.75",
+                "cacheRead": "0.135"
               }
             }
           ],
@@ -27180,28 +27170,28 @@
           "name": "Gemini 4 Argon",
           "released": "2026-10-13",
           "rates": {
-            "input": "2",
-            "output": "10",
-            "cacheRead": "0.1",
-            "inputAudio": "2"
+            "input": "4",
+            "output": "20",
+            "cacheRead": "0.2",
+            "inputAudio": "4"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "1",
-                "output": "5",
-                "cacheRead": "0.05",
-                "inputAudio": "1"
+                "input": "2",
+                "output": "10",
+                "cacheRead": "0.1",
+                "inputAudio": "2"
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "3.6",
-                "output": "18",
-                "cacheRead": "0.18",
-                "inputAudio": "3.6"
+                "input": "7.2",
+                "output": "36",
+                "cacheRead": "0.36",
+                "inputAudio": "7.2"
               }
             }
           ],
@@ -27239,28 +27229,28 @@
           "name": "Gemini 4 Carbon",
           "released": "2026-11-10",
           "rates": {
-            "input": "2",
-            "output": "10",
-            "cacheRead": "0.1",
-            "inputAudio": "2"
+            "input": "4",
+            "output": "20",
+            "cacheRead": "0.2",
+            "inputAudio": "4"
           },
           "tiers": [
             {
               "serviceTier": "flex",
               "rates": {
-                "input": "1",
-                "output": "5",
-                "cacheRead": "0.05",
-                "inputAudio": "1"
+                "input": "2",
+                "output": "10",
+                "cacheRead": "0.1",
+                "inputAudio": "2"
               }
             },
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "3.6",
-                "output": "18",
-                "cacheRead": "0.18",
-                "inputAudio": "3.6"
+                "input": "7.2",
+                "output": "36",
+                "cacheRead": "0.36",
+                "inputAudio": "7.2"
               }
             }
           ],
@@ -28824,67 +28814,6 @@
             "toggle": true
           }
         },
-        "gemini-2.5-flash": {
-          "name": "Gemini 2.5 Flash",
-          "status": "deprecated",
-          "released": "2025-06-17",
-          "rates": {
-            "input": "0.3",
-            "output": "2.5",
-            "cacheRead": "0.03",
-            "inputAudio": "1"
-          },
-          "tiers": [
-            {
-              "serviceTier": "priority",
-              "rates": {
-                "input": "0.54",
-                "output": "4.50",
-                "cacheRead": "0.054",
-                "reasoning": "4.50",
-                "inputAudio": "1.80"
-              }
-            },
-            {
-              "serviceTier": "flex",
-              "rates": {
-                "input": "0.15",
-                "output": "1.25",
-                "reasoning": "1.25",
-                "inputAudio": "0.50"
-              }
-            }
-          ],
-          "limits": {
-            "context": 1048576,
-            "output": 65536
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "audio",
-              "video",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "toggle": true,
-            "budgetTokens": {
-              "min": 0,
-              "max": 24576
-            }
-          }
-        },
         "gemini-2.5-flash-image": {
           "name": "Nano Banana",
           "status": "deprecated",
@@ -28928,67 +28857,6 @@
             "temperature": true
           }
         },
-        "gemini-2.5-flash-lite": {
-          "name": "Gemini 2.5 Flash-Lite",
-          "status": "deprecated",
-          "released": "2025-07-22",
-          "rates": {
-            "input": "0.1",
-            "output": "0.4",
-            "cacheRead": "0.01",
-            "inputAudio": "0.3"
-          },
-          "tiers": [
-            {
-              "serviceTier": "priority",
-              "rates": {
-                "input": "0.18",
-                "output": "0.72",
-                "cacheRead": "0.018",
-                "reasoning": "0.72",
-                "inputAudio": "0.54"
-              }
-            },
-            {
-              "serviceTier": "flex",
-              "rates": {
-                "input": "0.05",
-                "output": "0.20",
-                "reasoning": "0.20",
-                "inputAudio": "0.05"
-              }
-            }
-          ],
-          "limits": {
-            "context": 1048576,
-            "output": 65536
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "audio",
-              "video",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "toggle": true,
-            "budgetTokens": {
-              "min": 512,
-              "max": 24576
-            }
-          }
-        },
         "gemini-2.5-flash-tts": {
           "name": "Gemini 2.5 Flash TTS",
           "released": "2025-09-30",
@@ -29016,94 +28884,6 @@
             "reasoning": false,
             "toolCall": false,
             "temperature": false
-          }
-        },
-        "gemini-2.5-pro": {
-          "name": "Gemini 2.5 Pro",
-          "status": "deprecated",
-          "released": "2025-06-17",
-          "rates": {
-            "input": "1.25",
-            "output": "10",
-            "cacheRead": "0.125"
-          },
-          "tiers": [
-            {
-              "contextOver": 200000,
-              "rates": {
-                "input": "2.5",
-                "output": "15",
-                "cacheRead": "0.25"
-              }
-            },
-            {
-              "serviceTier": "priority",
-              "rates": {
-                "input": "2.25",
-                "output": "18.00",
-                "cacheRead": "0.225",
-                "reasoning": "18.00",
-                "inputAudio": "2.25"
-              }
-            },
-            {
-              "contextOver": 200000,
-              "serviceTier": "priority",
-              "rates": {
-                "input": "4.50",
-                "output": "27.00",
-                "cacheRead": "0.45",
-                "reasoning": "27.00",
-                "inputAudio": "4.50"
-              }
-            },
-            {
-              "serviceTier": "flex",
-              "rates": {
-                "input": "0.625",
-                "output": "5.00",
-                "reasoning": "5.00",
-                "inputAudio": "0.625"
-              }
-            },
-            {
-              "contextOver": 200000,
-              "serviceTier": "flex",
-              "rates": {
-                "input": "1.25",
-                "output": "7.50",
-                "reasoning": "7.50",
-                "inputAudio": "1.25"
-              }
-            }
-          ],
-          "limits": {
-            "context": 1048576,
-            "output": 65536
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "audio",
-              "video",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "budgetTokens": {
-              "min": 128,
-              "max": 32768
-            }
           }
         },
         "gemini-2.5-pro-tts": {
@@ -30061,19 +29841,19 @@
           "name": "Gemini 4 Argon",
           "released": "2026-10-13",
           "rates": {
-            "input": "2",
-            "output": "10",
-            "cacheRead": "0.1",
-            "inputAudio": "2"
+            "input": "4",
+            "output": "20",
+            "cacheRead": "0.2",
+            "inputAudio": "4"
           },
           "tiers": [
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "3.6",
-                "output": "18",
-                "cacheRead": "0.18",
-                "inputAudio": "3.6"
+                "input": "7.2",
+                "output": "36",
+                "cacheRead": "0.36",
+                "inputAudio": "7.2"
               }
             }
           ],
@@ -30111,19 +29891,19 @@
           "name": "Gemini 4 Carbon",
           "released": "2026-11-10",
           "rates": {
-            "input": "2",
-            "output": "10",
-            "cacheRead": "0.1",
-            "inputAudio": "2"
+            "input": "4",
+            "output": "20",
+            "cacheRead": "0.2",
+            "inputAudio": "4"
           },
           "tiers": [
             {
               "serviceTier": "priority",
               "rates": {
-                "input": "3.6",
-                "output": "18",
-                "cacheRead": "0.18",
-                "inputAudio": "3.6"
+                "input": "7.2",
+                "output": "36",
+                "cacheRead": "0.36",
+                "inputAudio": "7.2"
               }
             }
           ],
@@ -30800,64 +30580,6 @@
             "temperature": false
           }
         },
-        "xai/grok-4.1-fast-non-reasoning": {
-          "name": "Grok 4.1 Fast",
-          "status": "deprecated",
-          "released": "2025-11-19",
-          "rates": {
-            "input": "0.2",
-            "output": "0.5",
-            "cacheRead": "0.05"
-          },
-          "limits": {
-            "context": 128000,
-            "output": 30000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          }
-        },
-        "xai/grok-4.1-fast-reasoning": {
-          "name": "Grok 4.1 Fast (Reasoning)",
-          "status": "deprecated",
-          "released": "2025-11-19",
-          "rates": {
-            "input": "0.2",
-            "output": "0.5",
-            "cacheRead": "0.05"
-          },
-          "limits": {
-            "context": 128000,
-            "output": 30000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          }
-        },
         "xai/grok-4.20-non-reasoning": {
           "name": "Grok 4.20 (Non-Reasoning)",
           "released": "2026-03-09",
@@ -31222,9 +30944,9 @@
           "name": "GPT OSS 120B",
           "released": "2025-08-05",
           "rates": {
-            "input": "0.15",
-            "output": "0.6",
-            "cacheRead": "0.075"
+            "input": "0.33",
+            "output": "0.71",
+            "cacheRead": "0.17"
           },
           "limits": {
             "context": 131072,
@@ -31256,9 +30978,9 @@
           "name": "GPT OSS 20B",
           "released": "2025-08-05",
           "rates": {
-            "input": "0.075",
-            "output": "0.3",
-            "cacheRead": "0.0375"
+            "input": "0.17",
+            "output": "0.36",
+            "cacheRead": "0.09"
           },
           "limits": {
             "context": 131072,
@@ -31291,9 +31013,9 @@
           "status": "beta",
           "released": "2025-10-29",
           "rates": {
-            "input": "0.075",
-            "output": "0.3",
-            "cacheRead": "0.0375"
+            "input": "0.17",
+            "output": "0.36",
+            "cacheRead": "0.09"
           },
           "limits": {
             "context": 131072,
@@ -31318,41 +31040,6 @@
               "low",
               "medium",
               "high"
-            ]
-          }
-        },
-        "qwen/qwen3.6-27b": {
-          "name": "Qwen3.6 27B",
-          "status": "deprecated",
-          "released": "2026-04-22",
-          "rates": {
-            "input": "0.6",
-            "output": "3",
-            "cacheRead": "0.3"
-          },
-          "limits": {
-            "context": 131072,
-            "output": 16384
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "none",
-              "default"
             ]
           }
         },
@@ -31616,7 +31303,7 @@
           }
         },
         "LiquidAI/LFM2.5-24B-A2B": {
-          "name": "LFM2.5 24B A2B",
+          "name": "LFM2.5-24B-A2B",
           "released": "2026-10-13",
           "rates": {
             "input": "0.05",
@@ -31863,8 +31550,8 @@
           "name": "Qwen3 14B",
           "released": "2025-04-28",
           "rates": {
-            "input": "0.1",
-            "output": "0.22"
+            "input": "0.17",
+            "output": "0.34"
           },
           "limits": {
             "context": 40960,
@@ -32399,8 +32086,8 @@
           "name": "Qwen3.6 35B-A3B",
           "released": "2026-04-17",
           "rates": {
-            "input": "0.114",
-            "output": "0.857"
+            "input": "0.1",
+            "output": "0.89"
           },
           "limits": {
             "context": 262144,
@@ -32464,7 +32151,7 @@
           },
           "limits": {
             "context": 1000000,
-            "output": 32768
+            "output": 131072
           },
           "modalities": {
             "input": [
@@ -32489,16 +32176,16 @@
             ]
           }
         },
-        "Qwen/Qwen3.8-Flash-Next": {
-          "name": "Qwen3.8 Flash Next",
-          "released": "2026-08-27",
+        "RadixArk/DaisyRose-27B": {
+          "name": "DaisyRose-27B",
+          "released": "2026-11-18",
           "rates": {
             "input": "0.15",
-            "output": "0.5"
+            "output": "1.875"
           },
           "limits": {
             "context": 262144,
-            "output": 131072
+            "output": 262144
           },
           "modalities": {
             "input": [
@@ -32511,6 +32198,7 @@
           },
           "capabilities": {
             "reasoning": true,
+            "structuredOutput": true,
             "toolCall": true,
             "temperature": true
           },
@@ -32599,41 +32287,6 @@
             "structuredOutput": true,
             "toolCall": false,
             "temperature": true
-          }
-        },
-        "XiaomiMiMo/MiMo-V2.6-Flash-MOPD": {
-          "name": "MiMo-V2.6-Flash-MOPD",
-          "released": "2026-09-27",
-          "rates": {
-            "input": "0.5",
-            "output": "1"
-          },
-          "limits": {
-            "context": 1048576,
-            "output": 131072
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh"
-            ]
           }
         },
         "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
@@ -32864,8 +32517,8 @@
           "name": "DeepSeek V4 Flash",
           "released": "2026-04-24",
           "rates": {
-            "input": "0.07",
-            "output": "0.14"
+            "input": "0.09",
+            "output": "0.18"
           },
           "limits": {
             "context": 1048576,
@@ -32957,7 +32610,7 @@
           "released": "2026-04-24",
           "rates": {
             "input": "0.888188",
-            "output": "1.5069"
+            "output": "1.5082"
           },
           "limits": {
             "context": 1048576,
@@ -33056,8 +32709,8 @@
           "name": "DeepSeek V4.1 Flash 1017",
           "released": "2026-10-17",
           "rates": {
-            "input": "0.04",
-            "output": "0.1"
+            "input": "0.02",
+            "output": "0.2"
           },
           "limits": {
             "context": 1048576,
@@ -33222,8 +32875,8 @@
           "name": "Gemma 4 26B A4B IT",
           "released": "2026-04-02",
           "rates": {
-            "input": "0.0675",
-            "output": "0.225"
+            "input": "0.07",
+            "output": "0.24"
           },
           "limits": {
             "context": 262144,
@@ -33277,7 +32930,7 @@
           "released": "2026-08-25",
           "rates": {
             "input": "0.06",
-            "output": "0.25"
+            "output": "0.15"
           },
           "limits": {
             "context": 131072,
@@ -33533,7 +33186,7 @@
           },
           "limits": {
             "context": 131072,
-            "output": 4096
+            "output": 128000
           },
           "modalities": {
             "input": [
@@ -34036,7 +33689,7 @@
           "name": "Nemotron 3.5 Lightning 30B A3B",
           "released": "2026-08-11",
           "rates": {
-            "input": "0.06",
+            "input": "0.05",
             "output": "0.16"
           },
           "limits": {
@@ -34293,39 +33946,6 @@
             ]
           }
         },
-        "tencent/Hy4-preview": {
-          "name": "Hy4 preview",
-          "released": "2026-08-28",
-          "rates": {
-            "input": "1.0425",
-            "output": "3.12625"
-          },
-          "limits": {
-            "context": 1048576,
-            "input": 983040,
-            "output": 65536
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "none",
-              "high"
-            ]
-          }
-        },
         "thinkingmachines/Inkling": {
           "name": "Inkling",
           "released": "2026-07-15",
@@ -34406,7 +34026,7 @@
           },
           "limits": {
             "context": 1048576,
-            "output": 131072
+            "output": 262144
           },
           "modalities": {
             "input": [
@@ -34983,6 +34603,7 @@
       "models": {
         "codestral-2508": {
           "name": "Codestral 25.08",
+          "status": "deprecated",
           "released": "2025-07-30",
           "rates": {
             "input": "0.3",
@@ -35040,6 +34661,7 @@
         },
         "codestral-latest": {
           "name": "Codestral (latest)",
+          "status": "deprecated",
           "released": "2024-05-29",
           "rates": {
             "input": "0.3",
@@ -35098,41 +34720,6 @@
             "effort": [
               "none",
               "low",
-              "high",
-              "max"
-            ]
-          }
-        },
-        "glm-5-2": {
-          "name": "GLM-5.2",
-          "status": "deprecated",
-          "released": "2026-06-13",
-          "rates": {
-            "input": "1.4",
-            "output": "4.4",
-            "cacheRead": "0.14"
-          },
-          "limits": {
-            "context": 1048576,
-            "output": 131072
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "none",
               "high",
               "max"
             ]
@@ -35819,41 +35406,6 @@
             "temperature": false
           }
         },
-        "zai-glm-5-2": {
-          "name": "GLM-5.2",
-          "status": "deprecated",
-          "released": "2026-06-13",
-          "rates": {
-            "input": "1.4",
-            "output": "4.4",
-            "cacheRead": "0.14"
-          },
-          "limits": {
-            "context": 1048576,
-            "output": 131072
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "none",
-              "high",
-              "max"
-            ]
-          }
-        },
         "zai-glm-5-3": {
           "name": "GLM-5.3",
           "released": "2026-08-14",
@@ -36017,32 +35569,6 @@
           "capabilities": {
             "reasoning": true,
             "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          }
-        },
-        "Qwen/Qwen3-235B-A22B-Instruct-2507": {
-          "name": "Qwen3 235B A22B Instruct 2507",
-          "released": "2025-07-21",
-          "rates": {
-            "input": "0.2",
-            "output": "0.6",
-            "cacheRead": "0.2"
-          },
-          "limits": {
-            "context": 262144,
-            "output": 8192
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
             "toolCall": true,
             "temperature": true
           }
@@ -41207,41 +40733,6 @@
             ]
           }
         },
-        "deepseek/deepseek-v4-flash-0731": {
-          "name": "DeepSeek V4 Flash 0731",
-          "status": "deprecated",
-          "released": "2026-07-31",
-          "rates": {
-            "input": "0.13",
-            "output": "0.26",
-            "cacheRead": "0.028"
-          },
-          "limits": {
-            "context": 1000000,
-            "output": 384000
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "high",
-              "max"
-            ]
-          }
-        },
         "google/gemini-3-flash-preview": {
           "name": "Gemini 3 Flash Preview",
           "released": "2025-12-17",
@@ -41472,263 +40963,6 @@
               "low",
               "medium",
               "high"
-            ]
-          }
-        },
-        "moonshot-ai/kimi-k2.7-code": {
-          "name": "Kimi K2.7 Code",
-          "status": "deprecated",
-          "released": "2026-06-12",
-          "rates": {
-            "input": "0.95",
-            "output": "4",
-            "cacheRead": "0.19"
-          },
-          "limits": {
-            "context": 262144,
-            "output": 262144
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "video"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": false
-          }
-        },
-        "moonshot-ai/kimi-k3": {
-          "name": "Kimi K3",
-          "status": "deprecated",
-          "released": "2026-07-16",
-          "rates": {
-            "input": "3",
-            "output": "15",
-            "cacheRead": "0.3"
-          },
-          "limits": {
-            "context": 1048576,
-            "output": 1048576
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "video"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": false
-          },
-          "reasoning": {
-            "effort": [
-              "minimal",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        },
-        "nvidia/nemotron-3-super-120b-a12b": {
-          "name": "Nemotron 3 Super 120B",
-          "status": "deprecated",
-          "released": "2026-03-11",
-          "rates": {
-            "input": "0.25",
-            "output": "2.5"
-          },
-          "limits": {
-            "context": 1000000,
-            "output": 32000
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        },
-        "openai/gpt-5-mini": {
-          "name": "GPT-5 Mini",
-          "status": "deprecated",
-          "released": "2025-08-07",
-          "rates": {
-            "input": "0.25",
-            "output": "2",
-            "cacheRead": "0.025"
-          },
-          "limits": {
-            "context": 400000,
-            "input": 272000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "toolCall": true,
-            "temperature": false
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        },
-        "openai/gpt-5.1": {
-          "name": "GPT-5.1",
-          "status": "deprecated",
-          "released": "2025-11-13",
-          "rates": {
-            "input": "1.25",
-            "output": "10",
-            "cacheRead": "0.125"
-          },
-          "limits": {
-            "context": 400000,
-            "input": 272000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "toolCall": true,
-            "temperature": false
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        },
-        "openai/gpt-5.2": {
-          "name": "GPT-5.2",
-          "status": "deprecated",
-          "released": "2025-12-11",
-          "rates": {
-            "input": "1.75",
-            "output": "14",
-            "cacheRead": "0.175"
-          },
-          "limits": {
-            "context": 400000,
-            "input": 272000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "toolCall": true,
-            "temperature": false
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        },
-        "openai/gpt-5.4": {
-          "name": "GPT-5.4",
-          "status": "deprecated",
-          "released": "2026-03-05",
-          "rates": {
-            "input": "2.5",
-            "output": "15",
-            "cacheRead": "0.25"
-          },
-          "limits": {
-            "context": 1050000,
-            "input": 922000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "toolCall": true,
-            "temperature": false
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
             ]
           }
         },
@@ -42768,34 +42002,6 @@
             "temperature": false
           }
         },
-        "xai/grok-4-1-fast-non-reasoning": {
-          "name": "Grok 4.1 Fast (Non-Reasoning)",
-          "status": "deprecated",
-          "released": "2025-11-19",
-          "rates": {
-            "input": "0.2",
-            "output": "0.5",
-            "cacheRead": "0.05"
-          },
-          "limits": {
-            "context": 2000000,
-            "output": 30000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
-            "toolCall": true,
-            "temperature": true
-          }
-        },
         "xai/grok-4.5": {
           "name": "Grok 4.5",
           "released": "2026-07-08",
@@ -42976,37 +42182,6 @@
               "xhigh",
               "max"
             ]
-          }
-        },
-        "Prism-ML/Ternary-Bonsai-27B": {
-          "name": "Ternary Bonsai 27B",
-          "released": "2026-07-04",
-          "rates": {
-            "input": "0",
-            "output": "0"
-          },
-          "limits": {
-            "context": 262144,
-            "output": 65536
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "video"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "toggle": true
           }
         },
         "Qwen/Qwen3.5-9B": {
@@ -43734,7 +42909,7 @@
           },
           "limits": {
             "context": 1048576,
-            "output": 131072
+            "output": 262144
           },
           "modalities": {
             "input": [
