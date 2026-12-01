@@ -28,7 +28,7 @@ import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
 import { hasKeyValue, keyLabel, maskKey } from '@/credentialDisplay';
 import { llmGatewayOrigin } from '@/gatewayUrls';
-import { useConfigDumpMode, useLlmConfigData } from '@/hooks';
+import { useConfigDumpMode, useLlmClientData, useRuntimeInfo } from '@/hooks';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import {
 	catalogProviderName,
@@ -76,15 +76,16 @@ export function ClientSetupPage() {
 	const mode = useConfigDumpMode();
 	// XDS mode has no local LLM config: models come from the config dump instead.
 	const dumpMode = mode.data?.mode === 'dump';
+	const runtime = useRuntimeInfo();
 	const {
-		config,
 		models,
 		virtualModels,
 		providers,
 		apiKeys,
+		modelsHidden,
 		isLoading: modelsLoading,
 		error: configDataError
-	} = useLlmConfigData({ enabled: !dumpMode });
+	} = useLlmClientData({ enabled: !dumpMode });
 	const dumpModelNames = useMemo(
 		() => (dumpMode ? requestableDumpModelNames(mode.data?.dump?.models ?? []) : []),
 		[dumpMode, mode.data]
@@ -113,7 +114,7 @@ export function ClientSetupPage() {
 	);
 	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
 	// The proxy does not know its externally reachable URL in XDS mode, so there is nothing to derive.
-	const derivedBaseUrl = dumpMode ? '' : llmGatewayOrigin(config.data);
+	const derivedBaseUrl = dumpMode ? '' : llmGatewayOrigin(runtime.data?.config?.endpoints.llm);
 	const [baseUrl, setBaseUrl] = useState(derivedBaseUrl);
 	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
 	const [model, setModel] = useState('');
@@ -184,9 +185,15 @@ export function ClientSetupPage() {
 				</StatusBanner>
 			) : null}
 			{!dumpMode && modelOptions.length === 0 && !modelsLoading ? (
-				<StatusBanner state="warn" title="No models configured">
-					Create an LLM model before wiring clients to the gateway.
-				</StatusBanner>
+				modelsHidden ? (
+					<StatusBanner state="info" title="Models are hidden">
+						Your access does not include viewing models.
+					</StatusBanner>
+				) : (
+					<StatusBanner state="warn" title="No models configured">
+						Create an LLM model before wiring clients to the gateway.
+					</StatusBanner>
+				)
 			) : null}
 			{claudeSubscriptionWarning(selectedModelConfig, providers) ? (
 				<StatusBanner state="warn" title="Claude subscription key detected">

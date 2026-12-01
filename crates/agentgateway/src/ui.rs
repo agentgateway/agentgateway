@@ -27,6 +27,8 @@ use crate::config_store::{
 use crate::llm::catalog::ModelCatalog;
 use crate::{Config, ConfigSource, ConfigStoreMode, yaml};
 
+mod runtime_endpoints;
+
 const BASE_COSTS_FILE: &str = "base-costs.json";
 const CONFIG_SCHEMA_HEADER: &str =
 	"# yaml-language-server: $schema=https://agentgateway.dev/schema/config\n";
@@ -232,6 +234,7 @@ struct RuntimeConfigInfo {
 	mcp: bool,
 	traffic: bool,
 	binds: bool,
+	endpoints: runtime_endpoints::RuntimeEndpoints,
 }
 
 /// Standalone config reload outcome, mirroring the `config_synchronized` metric.
@@ -426,6 +429,7 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 			mcp: set("mcp"),
 			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
 			binds,
+			endpoints: runtime_endpoints::endpoints(&config),
 		}
 	});
 	let build = BuildInfo::new();
