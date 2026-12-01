@@ -111,58 +111,25 @@ type AgentgatewayPolicySpec struct {
 	// +optional
 	Frontend *Frontend `json:"frontend,omitempty"`
 
-	// Settings for how to process traffic.
-	//
-	// A traffic policy can target a `Gateway` (optionally, with a
-	// `sectionName` indicating the listener), `ListenerSet`, or `Route`
-	// (optionally, with a `sectionName` indicating the route rule).
-	//
-	// When multiple policies are selected for a given request, they are merged on a field-level basis, but not a deep
-	// merge. Precedence is given to more precise policies: `Gateway` <
-	// `Listener` < `Route` < `Route Rule`. For example, policy A sets
-	// `timeouts` and `retries`, and policy B sets `retries`; the effective
-	// policy would be `timeouts` from policy A, and `retries` from policy B.
+	// Traffic processing settings. Can target a Gateway, ListenerSet, HTTPRoute, GRPCRoute, or
+	// InferencePool. Use `sectionName` to select a listener or route rule. By default, route rules
+	// take precedence over routes, routes over listeners, and listeners over gateways.
 	// +optional
 	Traffic *Traffic `json:"traffic,omitempty"`
 
-	// Settings for how to connect to destination backends.
-	//
-	// A backend policy can target a `Gateway` (optionally, with a
-	// `sectionName` indicating the listener), `ListenerSet`, `Route`
-	// (optionally, with a `sectionName` indicating the route rule), or a
-	// `Service` or `Backend` (optionally, with a `sectionName` indicating the
-	// numeric port for `Service`, or sub-backend for `Backend`).
-	//
-	// Note that a backend policy applies when connecting to a specific destination backend. Targeting a higher level
-	// resource, like `Gateway`, is just a way to easily apply a policy to a
-	// group of backends.
-	//
-	// When multiple policies are selected for a given request, they are merged on a field-level basis, but not a deep
-	// merge. Precedence is given to more precise policies: `Gateway` <
-	// `Listener` < `Route` < `Route Rule` < `Backend` or `Service`. For
-	// example, if a `Gateway` policy sets `tcp` and `tls`, and a `Backend`
-	// policy sets `tls`, the effective policy would be `tcp` from the
-	// `Gateway`, and `tls` from the `Backend`.
+	// Connection policies for destination backends. For fields such as TLS, precedence from
+	// highest to lowest is route rule, route, Service port or backend section (AI provider or MCP
+	// target), Service or backend, listener, then gateway. Authorization rules accumulate and AI
+	// settings have their own merge rules. Use `sectionName` for a listener, route rule, numeric
+	// Service port, or AI provider or MCP target name.
 	// +optional
 	Backend *BackendFull `json:"backend,omitempty"`
 }
 
 type PolicyStrategy struct {
-	// Controls whether less-specific traffic policies prevent more-specific traffic policies
-	// from contributing to the effective policy.
-	//
-	// This field is only valid on traffic policies. Frontend and backend policy merging does not use
-	// inheritance.
-	//
-	// When unset or set to `Default`, traffic policy fields are merged by specificity, with more-specific
-	// attachment points such as routes and route rules able to override fields from less-specific
-	// attachment points such as gateways and listeners.
-	// In other words, this policy provides `Default`s that can be overridden. For example, you may provide a `Default`
-	// timeout policy for the entire Gateway that is overridden by specific routes.
-	//
-	// When set to `Override`, this policy blocks traffic policies at more-specific attachment points from
-	// being included in the effective policy. This is useful when a gateway-level policy must remain
-	// authoritative for all routes below it.
+	// Traffic policies only. With `Default` (or unset), more-specific attachments can override
+	// these settings. With `Override`, they cannot override the policy types set here, but can
+	// still add other types.
 	//
 	// +optional
 	Inheritance *PolicyInheritance `json:"inheritance,omitempty"`
@@ -177,8 +144,7 @@ const (
 	// PolicyInheritanceDefault allows the normal traffic policy merge order, where more-specific
 	// policies may override fields from less-specific policies.
 	PolicyInheritanceDefault PolicyInheritance = "Default"
-	// PolicyInheritanceOverride makes the policy authoritative for lower levels, excluding
-	// more-specific traffic policies from the effective policy.
+	// PolicyInheritanceOverride locks the traffic policy types configured at this attachment.
 	PolicyInheritanceOverride PolicyInheritance = "Override"
 )
 
@@ -186,10 +152,8 @@ type BackendSimple struct {
 	// Settings for managing TCP connections to the backend
 	// +optional
 	TCP *BackendTCP `json:"tcp,omitempty"`
-	// Settings for managing TLS connections to the backend
-	//
-	// When set, TLS is originated to the backend using the system trusted CA
-	// certificates, and SNI is inferred from the destination.
+	// Originates TLS to the backend. An empty object uses system trust roots and the destination
+	// as SNI.
 	// +optional
 	TLS *BackendTLS `json:"tls,omitempty"`
 	// Settings for managing HTTP requests to the backend
@@ -215,16 +179,13 @@ type SessionAffinity struct {
 
 // PolicyBackendEndpoint identifies a backend used by policy features.
 type PolicyBackendEndpoint struct {
-	// `backendRef` selects a backend for this policy.
-	// Mutually exclusive with `url`.
+	// Backend for this policy; mutually exclusive with `url`.
 	// +optional
 	BackendRef *gwv1.BackendObjectReference `json:"backendRef,omitempty"`
 
-	// `url` directly specifies the HTTP(S) endpoint for this policy.
-	// When the scheme is `https`, backend TLS is enabled automatically.
-	// Mutually exclusive with `backendRef`.
-	// URLs are opaque; referencing a Kubernetes service hostname like `hello.ns.svc.cluster.local`
-	// will not apply Service policies or load balancing.
+	// HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
+	// backend TLS. The host is used as-is, so a Service hostname gets no Service policies or load
+	// balancing.
 	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+(/[^?#]*)?$`
 	// +optional
 	URL *LongString `json:"url,omitempty"`
@@ -236,10 +197,8 @@ type BackendConnectionPolicy struct {
 	// +optional
 	TCP *BackendTCP `json:"tcp,omitempty"`
 
-	// Settings for managing TLS connections to the backend
-	//
-	// When set, TLS is originated to the backend using the system trusted CA
-	// certificates, and SNI is inferred from the destination.
+	// Originates TLS to the backend. An empty object uses system trust roots and the destination
+	// as SNI.
 	// +optional
 	TLS *BackendTLS `json:"tls,omitempty"`
 
@@ -565,8 +524,7 @@ const (
 	InsecureTLSModeHostname InsecureTLSMode = "Hostname"
 )
 
-// LocalCACertificateRef references a same-namespace CA certificate source.
-// An omitted kind defaults to ConfigMap, and an omitted key to `ca.crt`.
+// Same-namespace ConfigMap or Secret holding a PEM CA bundle.
 //
 // +structType=atomic
 type LocalCACertificateRef struct {
@@ -613,56 +571,42 @@ type BackendTLS struct {
 	// +optional
 	CertificateSource *BackendTLSCertificateSource `json:"certificateSource,omitempty"`
 
-	// Enables mutual TLS to the backend using `tls.key` and `tls.crt` from the
-	// referenced credential source (defaulting to a Kubernetes `Secret`), or from
-	// files on the agentgateway pod (kind `File`). An optional `ca.cert`, if
-	// present, verifies the server certificate, but `caCertificateRefs` takes
-	// priority. If unspecified, no client certificate is used.
+	// Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
+	// (a Secret by default), or use pod files with kind `File`. Omitting this reference in
+	// `Inline` mode sends no client certificate. `SPIFFE` supplies its own identity.
 	//
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=1
 	// +optional
 	MtlsCertificateRef []BackendTLSCertificateRef `json:"mtlsCertificateRef,omitempty"`
-	// CA certificate source to use to verify the server certificate. Omitted kind
-	// and `ConfigMap` select a ConfigMap; `Secret` selects a Secret. The bundle is
-	// read from the `ca.crt` key unless `key` names a different one. If unset, the
-	// system's trusted certificates are used.
+	// Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
+	// allowed with a `File` credential (use `file.root`). Defaults to system roots. `SPIFFE` uses
+	// its workload trust bundle.
 	//
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=1
 	// +optional
 	CACertificateRefs []LocalCACertificateRef `json:"caCertificateRefs,omitempty"`
 
-	// Originates TLS but skips verification of the backend's certificate
-	// WARNING: insecure; only use if the risks are understood
-	//
-	// Modes:
-	// * `All` disables all TLS verification
-	// * `Hostname` trusts the CA certificate but ignores hostname/SAN mismatches.
-	//   Still insecure; prefer `verifySubjectAltNames` where possible.
+	// Skips backend certificate verification (insecure). `All` disables all verification;
+	// `Hostname` checks the CA chain but ignores hostname/SAN mismatches, so prefer
+	// `verifySubjectAltNames`.
 	//
 	// +optional
 	InsecureSkipVerify *InsecureTLSMode `json:"insecureSkipVerify,omitempty"`
 
-	// Server Name Indicator (`SNI`) to use in the TLS
-	// handshake. If unset, the `SNI` is automatically set based on the
-	// destination hostname.
+	// SNI for the TLS handshake. Defaults to the destination hostname.
 	// +optional
 	Sni *SNI `json:"sni,omitempty"`
 
-	// Subject Alternative Names (`SAN`)
-	// to verify in the server certificate.
-	// If not present, the destination hostname is automatically used.
+	// SANs to verify in the server certificate. Defaults to `sni`, or the destination hostname.
 	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
 	VerifySubjectAltNames []ShortString `json:"verifySubjectAltNames,omitempty"`
 
-	// Application-Layer Protocol Negotiation (`ALPN`)
-	// value to use in the TLS handshake.
-	//
-	// If not present, defaults to `["h2", "http/1.1"]`.
+	// ALPN protocols for the TLS handshake. Defaults to `["h2", "http/1.1"]`.
 	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
@@ -675,8 +619,8 @@ type BackendTLS struct {
 	KeyExchangeGroups []KeyExchangeGroup `json:"keyExchangeGroups,omitempty"`
 }
 
-// References the backend mTLS client credential: a same-namespace `Secret` (or custom
-// credential via `group`/`kind`), or with kind `File`, files on the agentgateway pod.
+// Client credential: a same-namespace `Secret`, a custom credential (`group`/`kind`), or files
+// (kind `File`).
 //
 // +structType=atomic
 // +kubebuilder:validation:XValidation:rule="has(self.kind) && self.kind == 'File' ? (has(self.file) && !has(self.name) && !has(self.group)) : (has(self.name) && !has(self.file))",message="kind File requires file and no name/group; any other kind requires name and no file"
@@ -694,8 +638,8 @@ type BackendTLSCertificateRef struct {
 	// +optional
 	Kind string `json:"kind,omitempty"`
 
-	// Paths on the agentgateway pod's local filesystem, which must be allowed by the gateway's
-	// `fileAccess` config. Required when `kind` is `File`.
+	// Paths on the agentgateway pod, which must be allowed by `fileAccess`. Required when `kind` is
+	// `File`.
 	// +optional
 	File *BackendTLSFile `json:"file,omitempty"`
 }
@@ -709,8 +653,7 @@ type BackendTLSFile struct {
 	// Path to the client certificate's private key file.
 	// +required
 	Key LongString `json:"key"`
-	// Path to a CA bundle file used to verify the backend's certificate.
-	// If unset, the system's trusted certificates are used.
+	// CA bundle file used to verify the backend. Defaults to the system's trusted certificates.
 	// +optional
 	Root LongString `json:"root,omitempty"`
 }
@@ -939,10 +882,7 @@ type FrontendTLS struct {
 	// +optional
 	HandshakeTimeout *Duration `json:"handshakeTimeout,omitempty"`
 
-	// Application-Layer Protocol Negotiation (`ALPN`)
-	// value to use in the TLS handshake.
-	//
-	// If not present, defaults to `["h2", "http/1.1"]`.
+	// ALPN protocols for the TLS handshake. Defaults to `["h2", "http/1.1"]`.
 	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
@@ -1024,21 +964,18 @@ type FrontendTCP struct {
 
 // TCP keepalive settings.
 type Keepalive struct {
-	// Maximum number of keepalive probes to send before dropping the connection.
-	// If unset, this defaults to 9.
+	// Unanswered probes before the connection is dropped. Defaults to 9.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=64
 	// +optional
 	Retries *int32 `json:"retries,omitempty"`
 
-	// Time a connection needs to be idle before keepalive probes start being sent.
-	// If unset, this defaults to 180s.
+	// Idle time before keepalive probes start. Defaults to 180s.
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="time must be at least 1 second"
 	// +optional
 	Time *Duration `json:"time,omitempty"`
 
-	// Time between keepalive probes.
-	// If unset, this defaults to 180s.
+	// Time between keepalive probes. Defaults to 180s.
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="interval must be at least 1 second"
 	// +optional
 	Interval *Duration `json:"interval,omitempty"`
@@ -1054,21 +991,9 @@ const (
 
 // +kubebuilder:validation:IfThenOnlyFields:if="has(self.phase) && self.phase == 'PreRouting'",fields=phase;authorization;transformation;extProc;extAuth;jwtAuthentication;basicAuthentication;apiKeyAuthentication;cors,message="phase PreRouting only supports extAuth, authorization, transformation, extProc, jwtAuthentication, basicAuthentication, apiKeyAuthentication and cors"
 type Traffic struct {
-	// The phase to apply the traffic policy to. If the phase is `PreRouting`,
-	// the `targetRef` must be a `Gateway` or a `Listener`. `PreRouting` is
-	// typically used only when a policy needs to influence the routing
-	// decision.
-	//
-	// Even when using `PostRouting` mode, the policy can target the
-	// `Gateway` or `Listener`. This is a helper for applying the policy to all
-	// routes under that `Gateway` or `Listener`, and follows the merging logic
-	// described above.
-	//
-	// Note: `PreRouting` and `PostRouting` rules do not merge together. These
-	// are independent execution phases. That is, all `PreRouting` rules will
-	// merge and execute, then all `PostRouting` rules will merge and execute.
-	//
-	// If unset, this defaults to `PostRouting`.
+	// When to apply traffic policies. `PostRouting` is the default. `PreRouting` runs before route
+	// selection and requires a Gateway or ListenerSet target. Use `sectionName` for one listener.
+	// Rules merge independently within each phase.
 	// +optional
 	Phase *PolicyPhase `json:"phase,omitempty"` //nolint:kubeapilinter // false positive for the nophase sub-linter
 
@@ -1463,43 +1388,17 @@ type BasicAuthentication struct {
 	// +optional
 	Realm *string `json:"realm,omitempty"`
 
-	// Inline list of username and password pairs that will
-	// be accepted. Each entry represents one line of the `htpasswd` format:
-	// https://httpd.apache.org/docs/2.4/programs/htpasswd.html.
-	//
-	// Note: passwords should be the hash of the password, not the raw password. Use the `htpasswd` or similar commands
-	// to generate a hash. MD5, bcrypt, crypt, and SHA-1 are supported.
-	//
-	// Example:
-	//
-	//	users:
-	//	- "user1:$apr1$ivPt0D4C$DmRhnewfHRSrb3DQC.WHC."
-	//	- "user2:$2y$05$r3J4d3VepzFkedkd/q1vI.pBYIpSqjfN0qOARV3ScUHysatnS0cL2"
+	// Inline `htpasswd` lines (`user:hash`) to accept. Passwords must be hashed (MD5, bcrypt,
+	// crypt, or SHA-1), for example with `htpasswd`.
 	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +optional
 	Users []string `json:"users,omitempty"`
 
-	// Credential source, defaulting to a Kubernetes
-	// `Secret`, storing the `.htaccess` file. When using the default Secret
-	// resolver, the `Secret` must have a key named `.htaccess` by default;
-	// override via `secretRef.key`. The value should contain the complete
-	// `.htaccess` file.
-	//
-	// Note: passwords should be the hash of the password, not the raw password. Use the `htpasswd` or similar commands
-	// to generate a hash. MD5, bcrypt, crypt, and SHA-1 are supported.
-	//
-	// Example:
-	//
-	//	apiVersion: v1
-	//	kind: Secret
-	//	metadata:
-	//	  name: basic-auth
-	//	stringData:
-	//	  .htaccess: |
-	//	    alice:$apr1$3zSE0Abt$IuETi4l5yO87MuOrbSE4V.
-	//	    bob:$apr1$Ukb5LgRD$EPY2lIfY.A54jzLELNIId/
+	// Credential (a `Secret` by default) holding a complete `.htaccess` file under `.htaccess`, or
+	// `secretRef.key`. Passwords must be hashed (MD5, bcrypt, crypt, or SHA-1), for example with
+	// `htpasswd`.
 	// +optional
 	SecretRef *LocalSecretKeyRef `json:"secretRef,omitempty"`
 
@@ -1530,111 +1429,21 @@ type APIKeyAuthentication struct {
 	// +optional
 	Mode APIKeyAuthenticationMode `json:"mode,omitempty"`
 
-	// Credential source, defaulting to a Kubernetes
-	// `Secret`, storing a set of API keys. If many keys are needed,
-	// `secretSelector` or `configMapSelector` can be used instead.
-	// Note that ConfigMap-backed API keys only support `keyHash`.
-	//
-	// Each entry in the credential data represents one API key. The key is an
-	// arbitrary identifier. The value can either be:
-	// * A string representing the API key.
-	// * A JSON object with `key` or `keyHash`, plus optional `metadata`.
-	//   `key` contains the API key. `keyHash` contains a hashed API key in
-	//   `sha256:<hex>` format. `metadata` contains arbitrary JSON metadata
-	//   associated with the key, which may be used by other policies. For
-	//   example, you may write an authorization policy allowing
-	//   `apiKey.group == 'sales'`.
-	//
-	// Example:
-	//
-	//	apiVersion: v1
-	//	kind: Secret
-	//	metadata:
-	//	  name: api-key
-	//	stringData:
-	//	  client1: |
-	//	    {
-	//	      "key": "k-123",
-	//	      "metadata": {
-	//	        "group": "sales",
-	//	        "created_at": "2024-10-01T12:00:00Z"
-	//	      }
-	//	    }
-	//	  client2: "k-456"
-	//	  client3: |
-	//	    {
-	//	      "keyHash": "sha256:efa299afb8c12a36e47a790cbbf929caa06d13285950410463fb759af17d0dad",
-	//	      "metadata": {
-	//	        "group": "engineering"
-	//	      }
-	//	    }
+	// Credential (a `Secret` by default) holding API keys, one per entry with an arbitrary name.
+	// Each value is the key itself, or a JSON object with `key` or `keyHash` (`sha256:<hex>`) and
+	// optional `metadata` usable by other policies, for example `apiKey.group`. For many keys, use
+	// `secretSelector` or `configMapSelector`.
 	// +optional
 	SecretRef *LocalSecretObjectRef `json:"secretRef,omitempty"`
 
-	// Selects multiple Kubernetes `Secret` resources
-	// containing API keys. It is Secret-only; use `secretRef` for other
-	// credential kinds. If the same key is defined in multiple secrets, the
-	// behavior is undefined.
-	//
-	// Each entry in the `Secret` data represents one API key. The key is an
-	// arbitrary identifier. The value can either be:
-	// * A string representing the API key.
-	// * A JSON object with `key` or `keyHash`, plus optional `metadata`.
-	//   `key` contains the API key. `keyHash` contains a hashed API key in
-	//   `sha256:<hex>` format. `metadata` contains arbitrary JSON metadata
-	//   associated with the key, which may be used by other policies. For
-	//   example, you may write an authorization policy allowing
-	//   `apiKey.group == 'sales'`.
-	//
-	// Example:
-	//
-	//	apiVersion: v1
-	//	kind: Secret
-	//	metadata:
-	//	  name: api-key
-	//	stringData:
-	//	  client1: |
-	//	    {
-	//	      "key": "k-123",
-	//	      "metadata": {
-	//	        "group": "sales",
-	//	        "created_at": "2024-10-01T12:00:00Z"
-	//	      }
-	//	    }
-	//	  client2: "k-456"
+	// Selects Secrets holding API keys in the same format as `secretRef`. Avoid duplicate
+	// credentials with conflicting metadata across the selected Secrets.
 	// +optional
 	SecretSelector *SecretSelector `json:"secretSelector,omitempty"`
 
-	// Selects multiple Kubernetes `ConfigMap` resources
-	// containing API keys. It is ConfigMap-only; use `secretRef` or
-	// `secretSelector` for Secret-backed credentials. If the same key is
-	// defined in multiple ConfigMaps, the behavior is undefined.
-	//
-	// Because ConfigMaps are not confidential, every entry sourced from a
-	// ConfigMap must use `keyHash`; a raw `key` value is rejected.
-	//
-	// Each entry in the `ConfigMap` data represents one API key. The key is
-	// an arbitrary identifier. The value must be a JSON object with
-	// `keyHash`, plus optional `metadata`. `keyHash` contains a hashed API
-	// key in `sha256:<hex>` format. `metadata` contains arbitrary JSON
-	// metadata associated with the key, which may be used by other
-	// policies. For example, you may write an authorization policy allowing
-	// `apiKey.group == 'sales'`.
-	//
-	// Example:
-	//
-	//	apiVersion: v1
-	//	kind: ConfigMap
-	//	metadata:
-	//	  name: api-key
-	//	data:
-	//	  client1: |
-	//	    {
-	//	      "keyHash": "sha256:efa299afb8c12a36e47a790cbbf929caa06d13285950410463fb759af17d0dad",
-	//	      "metadata": {
-	//	        "group": "sales"
-	//	      }
-	//	    }
+	// Selects ConfigMaps holding API keys. Each entry requires a JSON object with `keyHash`
+	// (`sha256:<hex>`) and optional `metadata`. Raw keys are rejected. Avoid duplicate digests
+	// with conflicting metadata across the selected ConfigMaps.
 	// +optional
 	ConfigMapSelector *ConfigMapSelector `json:"configMapSelector,omitempty"`
 
@@ -2342,22 +2151,18 @@ const (
 // Google Cloud authentication settings.
 // +kubebuilder:validation:XValidation:rule="has(self.audience) ? self.type == 'IdToken' : true",message="audience is only valid with IdToken"
 type GcpAuth struct {
-	// The type of token to generate. To authenticate to GCP services,
-	// generally an `AccessToken` is used. To authenticate to Cloud Run, an
-	// `IdToken` is used.
+	// Token type: `AccessToken` (default) for most GCP services, or `IdToken`, for example for
+	// Cloud Run.
 	//
 	// +optional
 	Type *GcpAuthType `json:"type,omitempty"`
-	// Credential source for ADC-compatible Google credential JSON, defaulting to
-	// a Kubernetes `Secret`. By default, the value is read from
-	// `credentials.json`; set `secretRef.key` to override it. When omitted,
-	// ambient credentials are used.
+	// Credential (a `Secret` by default) holding ADC-compatible Google credential JSON under
+	// `credentials.json`, or `secretRef.key`. If unset, ambient credentials are used.
 	//
 	// +optional
 	SecretRef *LocalSecretKeyRef `json:"secretRef,omitempty"`
-	// Explicit `aud` value for the ID token. Only
-	// valid with `IdToken` type. If not set, the `aud` is automatically
-	// derived from the backend hostname.
+	// Audience for an `IdToken`. Defaults to `https://<backend-hostname>` for hostname targets.
+	// Required for other targets.
 	//
 	// +optional
 	Audience *ShortString `json:"audience,omitempty"`
@@ -2367,29 +2172,24 @@ type GcpAuth struct {
 //
 // +kubebuilder:validation:XValidation:rule="!(has(self.secretRef) && has(self.assumeRole))",message="secretRef and assumeRole are mutually exclusive"
 type AwsAuth struct {
-	// Credential source for AWS credentials, defaulting to a Kubernetes `Secret`.
-	// The default Secret resolver expects `accessKey`, `secretKey`, and optional
+	// AWS credentials (a `Secret` by default) with `accessKey`, `secretKey`, and optional
 	// `sessionToken` keys.
 	// +optional
 	SecretRef *LocalSecretObjectRef `json:"secretRef,omitempty"`
 
-	// AWS STS AssumeRole settings to use before signing backend requests.
-	// Ambient AWS credentials are used as the source credentials for STS.
+	// STS AssumeRole before signing requests, using ambient AWS credentials as the source.
 	//
 	// +optional
 	AssumeRole *AwsAssumeRole `json:"assumeRole,omitempty"`
 
-	// AWS SigV4 signing service name, for example
-	// `bedrock`, `bedrock-agentcore`, or `execute-api`). If unset, typed AWS
-	// backends may provide this automatically.
+	// SigV4 signing service, for example `bedrock` or `execute-api`. If unset, typed AWS backends
+	// may set it.
 	//
 	// +optional
 	ServiceName *ShortString `json:"serviceName,omitempty"`
 
-	// AWS SigV4 signing region, for example `us-east-1`. Set this when the
-	// target AWS service is in a different region than the gateway. If unset,
-	// typed AWS backends may provide this automatically; otherwise the ambient
-	// AWS region is used.
+	// SigV4 signing region, for example `us-east-1`. If unset, typed AWS backends may set it;
+	// otherwise the ambient region is used.
 	//
 	// +optional
 	Region *ShortString `json:"region,omitempty"`
@@ -2406,23 +2206,20 @@ type AwsAssumeRole struct {
 	// +required
 	RoleArn string `json:"roleArn"`
 
-	// SessionName is a custom session name (RoleSessionName) for CloudTrail and
-	// Cost & Usage Report attribution. If unset, AWS generates a random name.
+	// Role session name for CloudTrail and cost attribution. If both session-name fields are
+	// omitted, the AWS SDK generates the name.
 	//
 	// +optional
 	// +kubebuilder:validation:Pattern="^[\\w+=,.@-]{2,64}$"
 	SessionName *string `json:"sessionName,omitempty"`
 
-	// SessionNameExpression is a CEL expression evaluated against each request
-	// to produce the session name (RoleSessionName), for example `jwt.sub` or
-	// `request.headers["x-team"]`. If the expression does not produce a valid
-	// session name at request time, the request is rejected.
+	// CEL expression producing the session name per request, for example `jwt.sub`. Requests that
+	// yield an invalid name are rejected.
 	//
 	// +optional
 	SessionNameExpression *CELExpression `json:"sessionNameExpression,omitempty"`
 
-	// Session tags passed to STS AssumeRole for cost attribution in the AWS Cost
-	// & Usage Report, once activated. STS allows at most 50 per role session.
+	// STS session tags for AWS cost attribution; at most 50.
 	//
 	// +optional
 	// +listType=map
@@ -2439,8 +2236,7 @@ type AwsAssumeRole struct {
 	ExternalID *string `json:"externalId,omitempty"`
 }
 
-// AwsSessionTag is an AWS STS session tag passed to AssumeRole for cost
-// attribution. Exactly one of value and expression must be set.
+// STS session tag. Set exactly one of `value` or `expression`.
 //
 // +kubebuilder:validation:XValidation:rule="has(self.value) != has(self.expression)",message="exactly one of value or expression must be set"
 type AwsSessionTag struct {
@@ -2457,9 +2253,8 @@ type AwsSessionTag struct {
 	// +kubebuilder:validation:MaxLength=256
 	Value *string `json:"value,omitempty"`
 
-	// CEL expression evaluated against each request to produce the tag value,
-	// for example `jwt.sub` or `request.headers["x-app"]`. Requests with invalid
-	// tag values are rejected.
+	// CEL expression producing the tag value per request, for example `jwt.sub`. Invalid values
+	// reject the request.
 	//
 	// +optional
 	Expression *CELExpression `json:"expression,omitempty"`
@@ -2875,10 +2670,8 @@ type BackendTunnel struct {
 }
 
 type BackendHTTP struct {
-	// HTTP protocol version for backend connections. If unset, it is inferred:
-	// `Service` appProtocol, `HTTP2` for gRPC, the original protocol for
-	// plaintext HTTP, or `HTTP1` for HTTPS because clients often upgrade HTTPS
-	// to HTTP/2 even when the backend does not support it.
+	// HTTP version for backend connections. If unset: the Service `appProtocol`, `HTTP2` for gRPC,
+	// the client's protocol for plaintext, or `HTTP1` for HTTPS.
 	// +optional
 	Version *HTTPVersion `json:"version,omitempty"`
 
@@ -3307,18 +3100,9 @@ type ExtAuth struct {
 	// +optional
 	ForwardBody *ExtAuthBody `json:"forwardBody,omitempty"`
 
-	// Caches authorization results.
-	//
-	// WARNING: the safety of this feature depends on the cache key accurately
-	// capturing every request property that the authorization service uses to
-	// make a decision. For example, if the service returns different results
-	// based on both path and authorization header, both must be included in
-	// `key`; otherwise, one request may incorrectly reuse another request's
-	// authorization result.
-	//
-	// If any key expression fails to evaluate or produces an unsupported value,
-	// the request is still sent to the authorization service, but its result is
-	// not read from or written to the cache.
+	// Caches authorization results. Include every request property used in the authorization
+	// decision in `key` to prevent one request from reusing another's result. On key evaluation
+	// errors or unsupported values, the gateway calls the authorization service and bypasses the cache.
 	//
 	// +optional
 	Cache *ExtAuthCache `json:"cache,omitempty"`
@@ -3540,15 +3324,9 @@ type RateLimitDescriptor struct {
 	// `Requests` is used.
 	// +optional
 	Unit *RateLimitUnit `json:"unit,omitempty"`
-	// Common Expression Language (`CEL`) expression that determines
-	// the cost of the request for this descriptor. If unset, `Requests` costs
-	// default to 1, and `Tokens` costs default to the total token count.
-	//
-	// `Tokens` cost are evaluated after the request has completed. For non-streaming requests, `request`, `llm`, and
-	// `response` fields are all available; for streaming requests, `response` is not available (however, all LLM
-	// attributes are in `llm`). For `Requests`, cost is computed during the request phase.
-	//
-	// See https://agentgateway.dev/docs/standalone/latest/reference/cel/ for more info.
+	// CEL expression for the request's cost. Defaults to 1 for `Requests` and the total token count
+	// for `Tokens`. `Tokens` costs are evaluated after the request completes; `response` is
+	// unavailable for streaming requests.
 	// +optional
 	Cost *CELExpression `json:"cost,omitempty"`
 	// Common Expression Language (`CEL`) expression that returns a dynamic
@@ -3667,17 +3445,8 @@ type Timeouts struct {
 	// +optional
 	Request *Duration `json:"request,omitempty"`
 
-	// Maximum time to wait for a frame from the upstream response body.
-	//
-	// Limits how long the gateway waits for more response data from the backend.
-	// Time spent processing the response or waiting for the client to receive it does not count.
-	//
-	// This complements Request rather than overlapping it: Request stops applying once the response
-	// headers arrive, so it places no bound on how long the response body may take, and it cannot
-	// distinguish a stalled stream from a slow one.
-	//
-	// This does not apply to responses that switch protocols, so upgraded WebSocket connections and
-	// CONNECT tunnels are never terminated by it.
+	// Maximum wait for the next frame of the upstream response body. Complements `request`, which
+	// stops at response headers. Does not apply to protocol upgrades such as WebSocket or CONNECT.
 	//
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1ms')",message="responseIdle must be at least 1ms"
 	// +optional
@@ -3701,12 +3470,9 @@ type Delay struct {
 type Retry struct {
 	*gwv1.HTTPRouteRetry `json:",inline"`
 
-	// `precondition` is a CEL expression evaluated against the request before any
-	// attempt is made. When it evaluates to `false`, retries are disabled and only
-	// the initial attempt is made, for example `request.method == "GET"`.
-	// Retrying requires buffering the request body in memory for replay, so this lets
-	// us skip that cost when the request is known to be non-retriable (for example
-	// streaming uploads or long-lived connections like websockets).
+	// CEL expression evaluated before the first attempt; `false` disables retries, for example
+	// `request.method == "GET"`. Use it to skip buffering the request body for non-retriable
+	// requests.
 	// +optional
 	Precondition *CELExpression `json:"precondition,omitempty"`
 
