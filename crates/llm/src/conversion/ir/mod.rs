@@ -4,6 +4,7 @@
 //! what they leave out in one [`Drops`]. Streamed replies do not use these models yet.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::mem::DropGuard;
 
 use serde_json::Value;
@@ -17,9 +18,9 @@ pub mod responses;
 pub struct Request {
 	pub model: String,
 	pub max_output_tokens: usize,
-	/// The leading system prompt; later system turns stay in `messages`.
+	/// The leading system prompt; later system turns stay in `history`.
 	pub instructions: Option<Instructions>,
-	pub messages: Vec<Message>,
+	pub history: Vec<Item>,
 	pub temperature: Option<f32>,
 	pub top_p: Option<f32>,
 	pub top_k: Option<usize>,
@@ -44,14 +45,63 @@ pub enum Instructions {
 	Parts(Vec<TextPart>),
 }
 
-/// One turn of the conversation history.
+/// One entry of the conversation history, in the order the client sent it.
+///
+/// A writer that needs turns treats consecutive entries from the same side as one turn: assistant
+/// messages, reasoning and tool calls on one side; user messages and tool results on the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Message {
-	// TODO(mk): history is grouped by role, as Messages sends it. If a Responses reader needs
-	// synthetic messages or loses item identity, switch to ordered items for messages, calls and results.
-	pub role: Role,
-	/// Indexes match the source content array.
-	pub parts: Vec<Part>,
+pub struct Item {
+	pub location: Location,
+	pub kind: ItemKind,
+}
+
+/// What a history entry holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemKind {
+	/// Text and media from one author, each part with its own location.
+	Message {
+		role: Role,
+		parts: Vec<(Location, Part)>,
+	},
+	Reasoning {
+		text: String,
+		signature: String,
+	},
+	RedactedReasoning {
+		data: String,
+	},
+	ToolCall {
+		id: String,
+		name: String,
+		arguments: Value,
+		cache: Option<CacheMark>,
+	},
+	ToolResult {
+		call_id: String,
+		content: ToolResultContent,
+		is_error: Option<bool>,
+		cache: Option<CacheMark>,
+	},
+}
+
+/// Where a history entry or part sits in the client's request, for drop paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Location {
+	/// The request field that holds the history, such as `messages`.
+	pub field: &'static str,
+	pub index: usize,
+	/// The index in the entry's content array, when the location is one part of it.
+	pub part: Option<usize>,
+}
+
+impl fmt::Display for Location {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}[{}]", self.field, self.index)?;
+		if let Some(part) = self.part {
+			write!(f, ".content[{part}]")?;
+		}
+		Ok(())
+	}
 }
 
 /// Who wrote a message in the history.
@@ -72,27 +122,6 @@ pub enum Part {
 		cache: Option<CacheMark>,
 	},
 	Document(Document),
-	Reasoning {
-		text: String,
-		signature: String,
-	},
-	RedactedReasoning {
-		data: String,
-	},
-	ToolCall {
-		id: String,
-		name: String,
-		arguments: Value,
-		cache: Option<CacheMark>,
-	},
-	ToolResult {
-		call_id: String,
-		content: ToolResultContent,
-		is_error: Option<bool>,
-		cache: Option<CacheMark>,
-	},
-	/// Keeps the index of a part the reader skipped and already recorded as dropped.
-	Unread,
 }
 
 /// Text with optional citations and cache mark.

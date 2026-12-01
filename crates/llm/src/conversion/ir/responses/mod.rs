@@ -11,8 +11,8 @@ pub mod request {
 
 	use super::unsupported;
 	use crate::conversion::ir::{
-		CacheMark, Document, Drops, Effort, Instructions, Message, OutputFormat, Part, Reasoning,
-		ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultContent,
+		CacheMark, Document, Drops, Effort, Instructions, Item, ItemKind, Location, OutputFormat, Part,
+		Reasoning, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultContent,
 		ToolResultPart,
 	};
 	use crate::types::responses::{RawInputItem, RequestInput, RequestReasoning, typed as wire};
@@ -24,7 +24,7 @@ pub mod request {
 			model,
 			max_output_tokens,
 			instructions,
-			messages,
+			history,
 			temperature,
 			top_p,
 			top_k,
@@ -89,8 +89,8 @@ pub mod request {
 			);
 		}
 
-		for (index, message) in messages.into_iter().enumerate() {
-			writer.message(index, message, &mut input)?;
+		for item in history {
+			writer.item(item, &mut input)?;
 		}
 
 		let max_output_tokens = u32::try_from(max_output_tokens).map_err(|_| {
@@ -242,33 +242,75 @@ pub mod request {
 			out
 		}
 
-		// TODO(mk): drop paths assume a Messages client. A Responses reader should supply its own
-		// source locations (`input[...]`).
-		fn message(
-			&mut self,
-			index: usize,
-			message: Message,
-			out: &mut Vec<RawInputItem>,
-		) -> Result<(), AIError> {
-			match message.role {
-				Role::User => self.user_message(index, message.parts, out),
-				Role::Assistant => self.assistant_message(index, message.parts, out),
-				Role::System => {
-					self.system_message(index, message.parts, out);
-					Ok(())
+		fn item(&mut self, item: Item, out: &mut Vec<RawInputItem>) -> Result<(), AIError> {
+			let Item { location, kind } = item;
+			let path = || location.to_string();
+			match kind {
+				ItemKind::Message {
+					role: Role::User,
+					parts,
+				} => self.user_message(parts, out)?,
+				ItemKind::Message {
+					role: Role::Assistant,
+					parts,
+				} => self.assistant_message(parts, out),
+				ItemKind::Message {
+					role: Role::System,
+					parts,
+				} => self.system_message(parts, out),
+				ItemKind::ToolCall {
+					id,
+					name,
+					arguments,
+					cache,
+				} => {
+					if cache.is_some() {
+						self.drop(|| format!("{location}.cache_control"));
+					}
+					let arguments = serde_json::to_string(&arguments).map_err(AIError::RequestMarshal)?;
+					// Messages preserves the call ID, not the optional Responses item ID.
+					out.push(RawInputItem::from_value(json!({
+						"type": "function_call",
+						"call_id": id,
+						"name": name,
+						"arguments": arguments,
+						"status": "completed",
+					})));
 				},
+				ItemKind::ToolResult {
+					call_id,
+					content,
+					is_error,
+					cache,
+				} => {
+					let status = if is_error.unwrap_or_default() {
+						"incomplete"
+					} else {
+						"completed"
+					};
+					let output = self.tool_result_output(content, cache, path)?;
+					out.push(RawInputItem::from_value(json!({
+						"type": "function_call_output",
+						"call_id": call_id,
+						"output": output,
+						"status": status,
+					})));
+				},
+				// TODO: Round-trip summaries and OpenAI encrypted reasoning via signature/data, telling
+				// them apart from foreign signatures.
+				ItemKind::Reasoning { .. } | ItemKind::RedactedReasoning { .. } => self.drop(path),
 			}
+			Ok(())
 		}
 
 		fn user_message(
 			&mut self,
-			index: usize,
-			parts: Vec<Part>,
+			parts: Vec<(Location, Part)>,
 			out: &mut Vec<RawInputItem>,
 		) -> Result<(), AIError> {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
 					Part::Image { source, cache } => {
@@ -277,45 +319,16 @@ pub mod request {
 						content.push(value);
 					},
 					Part::Document(document) => content.push(self.document(document, path)?),
-					Part::ToolResult {
-						call_id,
-						content: result,
-						is_error,
-						cache,
-					} => {
-						push_input_message("user", std::mem::take(&mut content), out);
-						let status = if is_error.unwrap_or_default() {
-							"incomplete"
-						} else {
-							"completed"
-						};
-						let output = self.tool_result_output(result, cache, path)?;
-						out.push(RawInputItem::from_value(json!({
-							"type": "function_call_output",
-							"call_id": call_id,
-							"output": output,
-							"status": status,
-						})));
-					},
-					Part::Reasoning { .. } | Part::RedactedReasoning { .. } | Part::ToolCall { .. } => {
-						self.drop(path);
-					},
-					Part::Unread => {},
 				}
 			}
 			push_input_message("user", content, out);
 			Ok(())
 		}
 
-		fn assistant_message(
-			&mut self,
-			index: usize,
-			parts: Vec<Part>,
-			out: &mut Vec<RawInputItem>,
-		) -> Result<(), AIError> {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+		fn assistant_message(&mut self, parts: Vec<(Location, Part)>, out: &mut Vec<RawInputItem>) {
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(TextPart {
 						text,
@@ -323,7 +336,7 @@ pub mod request {
 						cache,
 					}) => {
 						if citations.is_some() {
-							self.drop(|| format!("{}.citations", path()));
+							self.drop(|| format!("{location}.citations"));
 						}
 						let mut value = json!({
 							"type": "output_text",
@@ -333,48 +346,19 @@ pub mod request {
 						self.mark(&mut value, cache, path);
 						content.push(value);
 					},
-					Part::ToolCall {
-						id,
-						name,
-						arguments,
-						cache,
-					} => {
-						if cache.is_some() {
-							self.drop(|| format!("{}.cache_control", path()));
-						}
-						push_output_message(std::mem::take(&mut content), out);
-						let arguments = serde_json::to_string(&arguments).map_err(AIError::RequestMarshal)?;
-						// Messages preserves the call ID, not the optional Responses item ID.
-						out.push(RawInputItem::from_value(json!({
-							"type": "function_call",
-							"call_id": id,
-							"name": name,
-							"arguments": arguments,
-							"status": "completed",
-						})));
-					},
-					// TODO: Round-trip summaries and OpenAI encrypted reasoning via signature/data, telling
-					// them apart from foreign signatures.
-					Part::Image { .. }
-					| Part::Document(_)
-					| Part::Reasoning { .. }
-					| Part::RedactedReasoning { .. }
-					| Part::ToolResult { .. } => self.drop(path),
-					Part::Unread => {},
+					Part::Image { .. } | Part::Document(_) => self.drop(path),
 				}
 			}
 			push_output_message(content, out);
-			Ok(())
 		}
 
-		fn system_message(&mut self, index: usize, parts: Vec<Part>, out: &mut Vec<RawInputItem>) {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+		fn system_message(&mut self, parts: Vec<(Location, Part)>, out: &mut Vec<RawInputItem>) {
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
-					Part::Unread => {},
-					_ => self.drop(path),
+					Part::Image { .. } | Part::Document(_) => self.drop(path),
 				}
 			}
 			push_input_message("system", content, out);

@@ -90,6 +90,72 @@ fn records_unmatched_gemini_signature() {
 	);
 }
 
+/// Chat Completions takes one assistant message per turn, so consecutive assistant entries join.
+#[test]
+fn joins_consecutive_assistant_messages_for_completions() {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 64,
+		"messages": [
+			{"role": "user", "content": "weather?"},
+			{"role": "assistant", "content": [{"type": "text", "text": "Checking."}]},
+			{"role": "assistant", "content": [
+				{"type": "tool_use", "id": "call_1", "name": "get_weather", "input": {}},
+			]},
+		],
+	}))
+	.expect("failed to parse request");
+	let (request, _) = translate_completions(&request).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+	assert_eq!(
+		wire["messages"][1],
+		json!({
+			"role": "assistant",
+			"content": [{"type": "text", "text": "Checking."}],
+			"tool_calls": [{
+				"type": "function",
+				"id": "call_1",
+				"function": {"name": "get_weather", "arguments": "{}"},
+			}],
+		})
+	);
+	assert_eq!(wire["messages"].as_array().map(Vec::len), Some(2));
+}
+
+/// A block on the wrong side of the conversation is left unread rather than moved to another turn.
+#[rstest]
+#[case::call_in_user_turn(
+	"user",
+	json!({"type": "tool_use", "id": "call_1", "name": "lookup", "input": {}})
+)]
+#[case::result_in_assistant_turn(
+	"assistant",
+	json!({"type": "tool_result", "tool_use_id": "call_1", "content": "ok"})
+)]
+#[case::reasoning_in_user_turn(
+	"user",
+	json!({"type": "thinking", "thinking": "hmm", "signature": "sig"})
+)]
+fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 64,
+		"messages": [{"role": role, "content": [{"type": "text", "text": "hi"}, block]}],
+	}))
+	.expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let read = ir::messages::request::parse(&request, &mut dropped).expect("reads");
+	assert_eq!(read.history.len(), 1);
+	assert_eq!(
+		dropped
+			.list
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![("messages[0].content[1]", DropReason::Unread)]
+	);
+}
+
 fn drop_request() -> types::messages::Request {
 	serde_json::from_value(json!({
 		"model": "gpt-5.6-terra",

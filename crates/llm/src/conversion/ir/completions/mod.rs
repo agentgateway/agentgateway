@@ -15,8 +15,8 @@ pub mod request {
 
 	use crate::AIError;
 	use crate::conversion::ir::{
-		CacheMark, Document, Drops, Effort, Instructions, Message, OutputFormat, Part, Reasoning,
-		ReasoningField, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice,
+		CacheMark, Document, Drops, Effort, Instructions, Item, ItemKind, Location, OutputFormat, Part,
+		Reasoning, ReasoningField, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice,
 		ToolResultContent, ToolResultPart,
 	};
 	use crate::conversion::{self, GeminiThoughtSignature};
@@ -41,7 +41,7 @@ pub mod request {
 				model,
 				max_output_tokens,
 				instructions,
-				messages,
+				history,
 				temperature,
 				top_p,
 				stop_sequences,
@@ -56,7 +56,7 @@ pub mod request {
 				cache,
 			} = req;
 
-			let request_messages = self.messages(instructions, messages)?;
+			let request_messages = self.messages(instructions, history)?;
 			let tools = self.tools(tools, tool_choice.as_ref())?;
 			let tools_require_no_reasoning =
 				!tools.is_empty() && conversion::chat_completions_tools_require_no_reasoning(&model);
@@ -126,14 +126,27 @@ pub mod request {
 		fn messages(
 			&mut self,
 			instructions: Option<Instructions>,
-			messages: Vec<Message>,
+			history: Vec<Item>,
 		) -> Result<Vec<wire::RequestMessage>, AIError> {
-			let mut out = Vec::with_capacity(usize::from(instructions.is_some()) + messages.len());
+			let mut out = Vec::with_capacity(usize::from(instructions.is_some()) + history.len());
 			out.extend(instructions.map(|instructions| self.instructions(instructions)));
-			messages
-				.into_iter()
-				.enumerate()
-				.try_for_each(|(index, message)| self.message(index, message, &mut out))?;
+			let mut history = history.into_iter().peekable();
+			while let Some(item) = history.next() {
+				let side = side(&item.kind);
+				let mut turn = vec![item];
+				while let Some(next) = history.next_if(|next| self::side(&next.kind) == side) {
+					turn.push(next);
+				}
+				match side {
+					Side::User => self.user_turn(turn, &mut out),
+					Side::Assistant => self.assistant_turn(turn, &mut out)?,
+					Side::System => {
+						for item in turn {
+							self.system_message(item, &mut out);
+						}
+					},
+				}
+			}
 			Ok(out)
 		}
 
@@ -284,37 +297,41 @@ pub mod request {
 			Ok(out)
 		}
 
-		// TODO(mk): drop paths assume a Messages client, as in the Responses writer.
-		fn message(
-			&mut self,
-			index: usize,
-			msg: Message,
-			out: &mut Vec<wire::RequestMessage>,
-		) -> Result<(), AIError> {
-			match msg.role {
-				Role::System => {
-					self.system_message(index, msg.parts, out);
-					Ok(())
-				},
-				Role::Assistant => self.assistant_message(index, msg.parts, out),
-				Role::User => {
-					self.user_message(index, msg.parts, out);
-					Ok(())
-				},
+		/// Tool results become tool messages ahead of the user's own messages, so each follows the
+		/// assistant turn that made the call.
+		fn user_turn(&mut self, turn: Vec<Item>, out: &mut Vec<wire::RequestMessage>) {
+			let mut messages = Vec::new();
+			for Item { location, kind } in turn {
+				match kind {
+					ItemKind::Message { parts, .. } => messages.push(parts),
+					ItemKind::ToolResult {
+						call_id,
+						content,
+						is_error,
+						cache,
+					} => {
+						if is_error.is_some() {
+							self.dropped.unsupported(|| format!("{location}.is_error"));
+						}
+						out.push(wire::RequestMessage::Tool(wire::RequestToolMessage {
+							content: self.tool_result(content, cache, || location.to_string()),
+							tool_call_id: call_id,
+						}));
+					},
+					ItemKind::Reasoning { .. }
+					| ItemKind::RedactedReasoning { .. }
+					| ItemKind::ToolCall { .. } => unreachable!("assistant items are not in a user turn"),
+				}
+			}
+			for parts in messages {
+				self.user_message(parts, out);
 			}
 		}
 
-		/// Tool results become tool messages ahead of the user's own parts, so each follows the
-		/// assistant turn that made the call.
-		fn user_message(
-			&mut self,
-			index: usize,
-			parts: Vec<Part>,
-			out: &mut Vec<wire::RequestMessage>,
-		) {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+		fn user_message(&mut self, parts: Vec<(Location, Part)>, out: &mut Vec<wire::RequestMessage>) {
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(text) => {
 						content.push(wire::RequestUserMessageContentPart::Text(
@@ -326,7 +343,7 @@ pub mod request {
 						if cache.is_some() {
 							self
 								.dropped
-								.unsupported(|| format!("{}.cache_control", path()));
+								.unsupported(|| format!("{location}.cache_control"));
 						}
 						match image_url(source) {
 							Some(url) => content.push(wire::RequestUserMessageContentPart::ImageUrl(
@@ -338,25 +355,7 @@ pub mod request {
 							None => self.dropped.unsupported(path),
 						}
 					},
-					Part::ToolResult {
-						call_id,
-						content: result,
-						is_error,
-						cache,
-					} => {
-						if is_error.is_some() {
-							self.dropped.unsupported(|| format!("{}.is_error", path()));
-						}
-						out.push(wire::RequestMessage::Tool(wire::RequestToolMessage {
-							content: self.tool_result(result, cache, path),
-							tool_call_id: call_id,
-						}));
-					},
-					Part::Document(_)
-					| Part::Reasoning { .. }
-					| Part::RedactedReasoning { .. }
-					| Part::ToolCall { .. } => self.dropped.unsupported(path),
-					Part::Unread => {},
+					Part::Document(_) => self.dropped.unsupported(path),
 				}
 			}
 			if !content.is_empty() {
@@ -440,23 +439,20 @@ pub mod request {
 			)
 		}
 
-		fn system_message(
-			&mut self,
-			index: usize,
-			parts: Vec<Part>,
-			out: &mut Vec<wire::RequestMessage>,
-		) {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+		fn system_message(&mut self, item: Item, out: &mut Vec<wire::RequestMessage>) {
+			let ItemKind::Message { parts, .. } = item.kind else {
+				unreachable!("only messages are on the system side");
+			};
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(text) => {
 						content.push(wire::RequestSystemMessageContentPart::Text(
 							self.text(text, path),
 						));
 					},
-					Part::Unread => {},
-					_ => self.dropped.unsupported(path),
+					Part::Image { .. } | Part::Document(_) => self.dropped.unsupported(path),
 				}
 			}
 			if !content.is_empty() {
@@ -467,11 +463,11 @@ pub mod request {
 			}
 		}
 
-		/// Chat Completions carries one reasoning text per turn, so reasoning parts are joined.
-		fn assistant_message(
+		/// One assistant message for the whole turn. Chat Completions carries one reasoning text per
+		/// turn, so reasoning parts are joined.
+		fn assistant_turn(
 			&mut self,
-			index: usize,
-			parts: Vec<Part>,
+			turn: Vec<Item>,
 			out: &mut Vec<wire::RequestMessage>,
 		) -> Result<(), AIError> {
 			// Gemini thought signatures ride in reasoning parts and go back on their tool calls. They
@@ -481,15 +477,23 @@ pub mod request {
 			let mut tool_calls = Vec::new();
 			let mut reasoning_content: Option<String> = None;
 			let mut signatures = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
-				match part {
-					Part::Text(text) => {
-						content.push(wire::RequestAssistantMessageContentPart::Text(
-							self.text(text, path),
-						));
+			for Item { location, kind } in turn {
+				let path = || location.to_string();
+				match kind {
+					ItemKind::Message { parts, .. } => {
+						for (location, part) in parts {
+							let path = || location.to_string();
+							match part {
+								Part::Text(text) => {
+									content.push(wire::RequestAssistantMessageContentPart::Text(
+										self.text(text, path),
+									));
+								},
+								Part::Image { .. } | Part::Document(_) => self.dropped.unsupported(path),
+							}
+						}
 					},
-					Part::ToolCall {
+					ItemKind::ToolCall {
 						id,
 						name,
 						arguments,
@@ -498,7 +502,7 @@ pub mod request {
 						if cache.is_some() {
 							self
 								.dropped
-								.unsupported(|| format!("{}.cache_control", path()));
+								.unsupported(|| format!("{location}.cache_control"));
 						}
 						tool_calls.push(wire::MessageToolCall {
 							id,
@@ -509,9 +513,9 @@ pub mod request {
 							extra_content: None,
 						});
 					},
-					Part::Reasoning { text, signature } => {
+					ItemKind::Reasoning { text, signature } => {
 						if let Some(carrier) = GeminiThoughtSignature::decode(&signature) {
-							gemini_signatures.insert(carrier.call_id, (part_index, carrier.signature));
+							gemini_signatures.insert(carrier.call_id, (location, carrier.signature));
 							continue;
 						}
 						match reasoning_content.as_mut() {
@@ -521,25 +525,20 @@ pub mod request {
 							},
 							None => reasoning_content = Some(text),
 						}
-						signatures.push((part_index, signature));
+						signatures.push((location, signature));
 					},
 					// A redacted block holds nothing an OpenAI-compatible engine could replay.
-					Part::RedactedReasoning { .. }
-					| Part::Image { .. }
-					| Part::Document(_)
-					| Part::ToolResult { .. } => self.dropped.unsupported(path),
-					Part::Unread => {},
+					ItemKind::RedactedReasoning { .. } => self.dropped.unsupported(path),
+					ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
 				}
 			}
 			// A signature attests to one block, so it only survives a turn with exactly one.
 			let reasoning_signature = match signatures.as_mut_slice() {
 				[(_, signature)] if !signature.is_empty() => Some(std::mem::take(signature)),
 				_ => {
-					for (part_index, signature) in &signatures {
+					for (location, signature) in &signatures {
 						if !signature.is_empty() {
-							self
-								.dropped
-								.unsupported(|| format!("messages[{index}].content[{part_index}].signature"));
+							self.dropped.unsupported(|| format!("{location}.signature"));
 						}
 					}
 					None
@@ -556,11 +555,9 @@ pub mod request {
 				.collect();
 			if !gemini_signatures.is_empty() {
 				let mut unmatched = gemini_signatures.into_values().collect::<Vec<_>>();
-				unmatched.sort_unstable_by_key(|(part_index, _)| *part_index);
-				for (part_index, _) in unmatched {
-					self
-						.dropped
-						.unsupported(|| format!("messages[{index}].content[{part_index}]"));
+				unmatched.sort_unstable_by_key(|(location, _)| (location.index, location.part));
+				for (location, _) in unmatched {
+					self.dropped.unsupported(|| location.to_string());
 				}
 			}
 			if content.is_empty() && tool_calls.is_empty() && reasoning_content.is_none() {
@@ -628,6 +625,33 @@ pub mod request {
 					.unsupported(|| format!("{}.cache_control.ttl", path()));
 			}
 			true
+		}
+	}
+
+	/// Which side of the conversation an item is on, for grouping items into turns.
+	#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+	enum Side {
+		User,
+		Assistant,
+		System,
+	}
+
+	fn side(kind: &ItemKind) -> Side {
+		match kind {
+			ItemKind::Message {
+				role: Role::User, ..
+			}
+			| ItemKind::ToolResult { .. } => Side::User,
+			ItemKind::Message {
+				role: Role::Assistant,
+				..
+			}
+			| ItemKind::Reasoning { .. }
+			| ItemKind::RedactedReasoning { .. }
+			| ItemKind::ToolCall { .. } => Side::Assistant,
+			ItemKind::Message {
+				role: Role::System, ..
+			} => Side::System,
 		}
 	}
 
