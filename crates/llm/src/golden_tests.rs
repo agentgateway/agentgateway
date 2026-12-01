@@ -270,6 +270,7 @@ mod requests {
 		("array", &[OPENAI, COPILOT, BEDROCK_COHERE, VERTEX]),
 		("full", &[VERTEX]),
 		("embed-content", &[VERTEX]),
+		("batch-embed-contents", &[VERTEX]),
 	];
 	const RERANK_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[COHERE, BEDROCK, VERTEX]),
@@ -525,7 +526,15 @@ mod requests {
 						})
 					},
 					VERTEX => test_request(VERTEX, &path, |i: &mut types::embeddings::Request| {
-						conversion::vertex::from_embeddings::translate(i, &vertex)
+						conversion::vertex::from_embeddings::translate(i, &vertex).map(|(body, state)| {
+							if name == &"batch-embed-contents" {
+								assert!(matches!(
+									state,
+									Some(ProviderState::VertexBatchEmbedContents)
+								));
+							}
+							body
+						})
 					}),
 					other => panic!("unsupported provider in EMBEDDINGS_REQUESTS: {other}"),
 				}
@@ -1130,6 +1139,10 @@ mod responses {
 		("response/openai/gemini-embeddings.json", COPILOT),
 		("response/vertex/embeddings.json", VERTEX),
 		("response/vertex/embed-content.json", VERTEX_EMBED_CONTENT),
+		(
+			"response/vertex/batch-embed-contents.json",
+			VERTEX_EMBED_CONTENT,
+		),
 		("response/openai/embeddings.json", OPENAI),
 		("response/openai/gemini-embeddings.json", OPENAI),
 	];

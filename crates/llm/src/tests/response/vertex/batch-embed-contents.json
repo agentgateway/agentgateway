@@ -1,0 +1,10 @@
+{
+  "embeddings": [
+    { "values": [0.5, -0.25] },
+    { "values": [-0.5, 0.25] }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 2,
+    "totalTokenCount": 2
+  }
+}

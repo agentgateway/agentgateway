@@ -1485,8 +1485,14 @@ impl AIProvider {
 					.is_some_and(|s| matches!(s, ProviderState::VertexGemini));
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
-						let path =
-							provider.get_path_for_model(route_type, request_model, streaming, native_gemini);
+						let path = if matches!(
+							llm_request.provider_state,
+							Some(ProviderState::VertexBatchEmbedContents)
+						) {
+							provider.embeddings_path(request_model, true)
+						} else {
+							provider.get_path_for_model(route_type, request_model, streaming, native_gemini)
+						};
 						let path = Self::with_path_prefix(&path, path_prefix);
 						Self::set_path_and_query(uri, &path)?;
 						Ok(())
@@ -1938,7 +1944,7 @@ impl AIProvider {
 				managed_body,
 				tokenize,
 				log,
-				|provider, req, _, _| provider.render_embeddings_request(req),
+				|provider, req, _, llm| provider.render_embeddings_request(req, llm),
 			)
 			.await
 	}
@@ -2409,6 +2415,7 @@ impl AIProvider {
 	fn render_embeddings_request(
 		&self,
 		req: &types::embeddings::Request,
+		llm: &mut LLMRequest,
 	) -> Result<Vec<u8>, AIError> {
 		match self {
 			AIProvider::Custom(_)
@@ -2417,7 +2424,11 @@ impl AIProvider {
 			| AIProvider::Gemini(_)
 			| AIProvider::Anthropic(_) => serde_json::to_vec(req).map_err(AIError::RequestMarshal),
 			AIProvider::Copilot(_) => conversion::copilot::from_embeddings::translate(req),
-			AIProvider::Vertex(p) => conversion::vertex::from_embeddings::translate(req, p),
+			AIProvider::Vertex(p) => {
+				let (body, state) = conversion::vertex::from_embeddings::translate(req, p)?;
+				llm.provider_state = state;
+				Ok(body)
+			},
 			AIProvider::Bedrock(_) => conversion::bedrock::from_embeddings::translate(req),
 		}
 	}
