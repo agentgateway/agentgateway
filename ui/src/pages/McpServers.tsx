@@ -193,7 +193,7 @@ export function McpServersPage() {
 				<StatusBanner state="ok" title="Configuration saved" />
 			) : null}
 
-			{isLoading || error || scopedPaths.size === 0 ? (
+			{isLoading || error || targetQuery.forbidden || scopedPaths.size === 0 ? (
 				<Panel>
 					{isLoading ? (
 						<StatusBanner state="loading" title="Loading MCP servers" />
@@ -201,6 +201,11 @@ export function McpServersPage() {
 						<StatusBanner state="bad" title="Configuration API unavailable">
 							{error.message}
 						</StatusBanner>
+					) : targetQuery.forbidden ? (
+						<EmptyState
+							title="MCP servers are hidden"
+							description="Your access does not include viewing MCP servers."
+						/>
 					) : targets.length === 0 ? (
 						<EmptyState
 							title="No MCP servers configured"

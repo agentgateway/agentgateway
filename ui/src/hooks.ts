@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
+import { ApiError } from '@/api/base';
 import { getBudgetStatus } from '@/api/budgetsApi';
 import {
 	getConfig,
@@ -29,7 +30,8 @@ import {
 	startupMcpConfig
 } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
-import type { GatewayConfig, LlmApiKeyPolicy, LlmConfig } from '@/types';
+import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
+import type { CorsPolicy, GatewayConfig, LlmApiKeyPolicy, LlmConfig } from '@/types';
 
 let hybridFileWriteOverride = false;
 
@@ -119,12 +121,79 @@ export function useConfigResourcesByKind<K extends ConfigResourceKind>(
 	kind: K,
 	options?: { enabled?: boolean }
 ) {
-	return useQuery({
+	const query = useQuery({
 		queryKey: ['configResources', kind],
 		queryFn: () => listConfigResourcesByKind(kind),
 		enabled: options?.enabled ?? true,
 		retry: false
 	});
+	// Access can be granted per kind. A refused kind is hidden rather than a failure of the page,
+	// and is reported apart from the data so that hidden is never taken for empty.
+	const forbidden = query.error instanceof ApiError && query.error.status === 403;
+	return { ...query, forbidden, error: forbidden ? null : query.error };
+}
+
+/**
+ * What a client needs to send requests to the LLM gateway. A hidden kind is left empty;
+ * `modelsHidden` tells no visible models apart from no models.
+ */
+export function useLlmClientData(options?: { enabled?: boolean }) {
+	const modelQuery = useConfigResourcesByKind('llm.model', options);
+	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', options);
+	const providerQuery = useConfigResourcesByKind('llm.provider', options);
+	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', options);
+	const models = useMemo(
+		() => modelQuery.data?.resources.map(resource => resource.value) ?? [],
+		[modelQuery.data]
+	);
+	const virtualModels = useMemo(
+		() => virtualModelQuery.data?.resources.map(resource => resource.value) ?? [],
+		[virtualModelQuery.data]
+	);
+	const providers = useMemo(
+		() => providerQuery.data?.resources.map(resource => resource.value) ?? [],
+		[providerQuery.data]
+	);
+	const apiKeys = useMemo(
+		() => apiKeyQuery.data?.resources.map(resource => resource.value) ?? [],
+		[apiKeyQuery.data]
+	);
+	const queries = [modelQuery, virtualModelQuery, providerQuery, apiKeyQuery];
+	return {
+		models,
+		virtualModels,
+		providers,
+		apiKeys,
+		modelsHidden: modelQuery.forbidden && virtualModelQuery.forbidden,
+		isLoading: queries.some(query => query.isLoading),
+		error: queries.find(query => query.error)?.error ?? null
+	};
+}
+
+/** The MCP endpoints a client can connect to, and the CORS policy that applies to each. */
+export function useMcpEndpoints() {
+	const targetQuery = useConfigResourcesByKind('mcp.target');
+	const policyQuery = useConfigResourcesByKind('mcp.policy');
+	const endpoints = useMemo(
+		() => mcpTargetEndpoints(targetQuery.data?.resources),
+		[targetQuery.data]
+	);
+	const policies = policyQuery.data?.resources;
+	/** Undefined until the policies have loaded, and when they are hidden. */
+	function corsFor(endpoint: McpServerEndpoint | undefined) {
+		if (!policies) return undefined;
+		// An endpoint's own CORS policy replaces the shared one. It is found by the path clients
+		// connect to: the /mcp endpoint can set one while its targets are the top-level ones.
+		const ownId = endpoint && mcpResourceId('cors', endpoint.path);
+		const own = policies.find(policy => policy.id === ownId);
+		const resource = own ?? policies.find(policy => policy.id === 'cors');
+		return {
+			id: own?.id ?? 'cors',
+			policy: resource?.value as CorsPolicy | undefined,
+			fileOwned: resource?.source === 'file'
+		};
+	}
+	return { endpoints, targetsHidden: targetQuery.forbidden, corsFor };
 }
 
 export function useLlmConfigData(options?: { enabled?: boolean }) {
