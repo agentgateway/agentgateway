@@ -1040,11 +1040,8 @@ fn convert_backend_ai_policy(
 						llm::policy::RequestGuardKind::Webhook(convert_webhook(wh, diagnostics)?)
 					},
 					Kind::OpenaiModeration(m) => {
-						let pols = m
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&m.inline_policies, diagnostics, false)?;
 						let md = llm::policy::Moderation {
 							model: m.model.as_deref().map(strng::new),
 							action: convert_reject_audit(m.action),
@@ -1054,11 +1051,8 @@ fn convert_backend_ai_policy(
 						llm::policy::RequestGuardKind::OpenAIModeration(md)
 					},
 					Kind::GoogleModelArmor(gma) => {
-						let pols = gma
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&gma.inline_policies, diagnostics, false)?;
 						llm::policy::RequestGuardKind::GoogleModelArmor(llm::policy::GoogleModelArmor {
 							template_id: strng::new(&gma.template_id),
 							project_id: strng::new(&gma.project_id),
@@ -1069,11 +1063,8 @@ fn convert_backend_ai_policy(
 						})
 					},
 					Kind::BedrockGuardrails(bg) => {
-						let pols = bg
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&bg.inline_policies, diagnostics, false)?;
 						llm::policy::RequestGuardKind::BedrockGuardrails(llm::policy::BedrockGuardrails {
 							guardrail_identifier: strng::new(&bg.identifier),
 							guardrail_version: strng::new(&bg.version),
@@ -1084,11 +1075,8 @@ fn convert_backend_ai_policy(
 						})
 					},
 					Kind::AzureContentSafety(acs) => {
-						let pols = acs
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&acs.inline_policies, diagnostics, false)?;
 						llm::policy::RequestGuardKind::AzureContentSafety(convert_azure_content_safety(
 							acs, pols,
 						))
@@ -1126,11 +1114,8 @@ fn convert_backend_ai_policy(
 					llm::policy::ResponseGuardKind::Webhook(convert_webhook(wh, diagnostics).ok()?)
 				},
 				response_guard::Kind::GoogleModelArmor(gma) => {
-					let pols = gma
-						.inline_policies
-						.iter()
-						.filter_map(|p| backend_policy_from_proto(p, diagnostics).ok())
-						.collect::<Vec<_>>();
+					let pols =
+						retryable_backend_policies_from_proto(&gma.inline_policies, diagnostics, true).ok()?;
 					llm::policy::ResponseGuardKind::GoogleModelArmor(llm::policy::GoogleModelArmor {
 						template_id: strng::new(&gma.template_id),
 						project_id: strng::new(&gma.project_id),
@@ -1141,11 +1126,8 @@ fn convert_backend_ai_policy(
 					})
 				},
 				response_guard::Kind::BedrockGuardrails(bg) => {
-					let pols = bg
-						.inline_policies
-						.iter()
-						.filter_map(|p| backend_policy_from_proto(p, diagnostics).ok())
-						.collect::<Vec<_>>();
+					let pols =
+						retryable_backend_policies_from_proto(&bg.inline_policies, diagnostics, true).ok()?;
 					llm::policy::ResponseGuardKind::BedrockGuardrails(llm::policy::BedrockGuardrails {
 						guardrail_identifier: strng::new(&bg.identifier),
 						guardrail_version: strng::new(&bg.version),
@@ -1156,11 +1138,8 @@ fn convert_backend_ai_policy(
 					})
 				},
 				response_guard::Kind::AzureContentSafety(acs) => {
-					let pols = acs
-						.inline_policies
-						.iter()
-						.filter_map(|p| backend_policy_from_proto(p, diagnostics).ok())
-						.collect::<Vec<_>>();
+					let pols =
+						retryable_backend_policies_from_proto(&acs.inline_policies, diagnostics, true).ok()?;
 					let mut acs = convert_azure_content_safety(acs, pols);
 					// Jailbreak detection only applies to requests.
 					acs.detect_jailbreak = None;
@@ -2708,18 +2687,75 @@ fn backend_policy_from_proto(
 			BackendTrafficPolicy::RequestMirror(mirrors)
 		},
 		Some(bps::Kind::Health(h)) => BackendTrafficPolicy::Health(convert_health(h, diagnostics)),
-		Some(bps::Kind::Retry(r)) => {
-			// Reuse the route retry conversion.
-			let spec = proto::agent::TrafficPolicySpec {
-				kind: Some(proto::agent::traffic_policy_spec::Kind::Retry(r.clone())),
-				..Default::default()
-			};
-			match traffic_policy_from_proto(&spec, diagnostics)? {
-				TrafficPolicy::Retry(p) => BackendTrafficPolicy::Retry(Arc::new(p)),
-				_ => unreachable!("retry spec converts to a retry policy"),
-			}
+		Some(bps::Kind::Retry(_)) => {
+			return Err(ProtoError::Generic(
+				"retry is not supported for this backend".to_string(),
+			));
 		},
 		None => return Err(ProtoError::MissingRequiredField),
+	})
+}
+
+/// Converts the inline policies of an HTTP callout that supports retries. With `skip_invalid`,
+/// a policy that fails to convert is dropped instead of failing the whole list.
+fn retryable_backend_policies_from_proto(
+	specs: &[proto::agent::BackendPolicySpec],
+	diagnostics: &mut Diagnostics,
+	skip_invalid: bool,
+) -> Result<RetryableBackendPolicies, ProtoError> {
+	let mut policies = Vec::new();
+	let mut retry = None;
+	for spec in specs {
+		let converted = match &spec.kind {
+			Some(proto::agent::backend_policy_spec::Kind::Retry(r)) => {
+				retry_from_proto(r, diagnostics).map(|r| retry = Some(Arc::new(r)))
+			},
+			_ => backend_policy_from_proto(spec, diagnostics).map(|p| policies.push(p)),
+		};
+		if let Err(e) = converted
+			&& !skip_invalid
+		{
+			return Err(e);
+		}
+	}
+	Ok(RetryableBackendPolicies::new(policies, retry))
+}
+
+fn retry_from_proto(
+	r: &proto::agent::Retry,
+	diagnostics: &mut Diagnostics,
+) -> Result<http::retry::Policy, ProtoError> {
+	let attempts = r.attempts.map(|a| a.clamp(0, 255) as u8).unwrap_or(1);
+	let backoff = r.backoff.as_ref().map(|d| (*d).try_into()).transpose()?;
+	let codes = r
+		.retry_status_codes
+		.iter()
+		.map(|c| StatusCode::from_u16(*c as u16).map_err(|e| ProtoError::Generic(e.to_string())))
+		.collect::<Result<Vec<_>, _>>()?;
+	let precondition = if r.precondition.is_empty() {
+		None
+	} else {
+		Some(permissive_cel_expression_arc(
+			diagnostics,
+			"retry.precondition",
+			&r.precondition,
+		))
+	};
+	let condition = if r.condition.is_empty() {
+		None
+	} else {
+		Some(permissive_cel_expression_arc(
+			diagnostics,
+			"retry.condition",
+			&r.condition,
+		))
+	};
+	Ok(http::retry::Policy {
+		attempts,
+		backoff,
+		codes: codes.into_boxed_slice(),
+		precondition,
+		condition,
 	})
 }
 
@@ -2781,40 +2817,7 @@ fn traffic_policy_from_proto(
 				.map(|d| (*d).try_into())
 				.transpose()?,
 		}),
-		Some(tps::Kind::Retry(r)) => {
-			let attempts = r.attempts.map(|a| a.clamp(0, 255) as u8).unwrap_or(1);
-			let backoff = r.backoff.as_ref().map(|d| (*d).try_into()).transpose()?;
-			let codes = r
-				.retry_status_codes
-				.iter()
-				.map(|c| StatusCode::from_u16(*c as u16).map_err(|e| ProtoError::Generic(e.to_string())))
-				.collect::<Result<Vec<_>, _>>()?;
-			let precondition = if r.precondition.is_empty() {
-				None
-			} else {
-				Some(permissive_cel_expression_arc(
-					diagnostics,
-					"retry.precondition",
-					&r.precondition,
-				))
-			};
-			let condition = if r.condition.is_empty() {
-				None
-			} else {
-				Some(permissive_cel_expression_arc(
-					diagnostics,
-					"retry.condition",
-					&r.condition,
-				))
-			};
-			TrafficPolicy::Retry(http::retry::Policy {
-				attempts,
-				backoff,
-				codes: codes.into_boxed_slice(),
-				precondition,
-				condition,
-			})
-		},
+		Some(tps::Kind::Retry(r)) => TrafficPolicy::Retry(retry_from_proto(r, diagnostics)?),
 		Some(tps::Kind::Delay(d)) => TrafficPolicy::Delay(http::delay::Policy {
 			duration: permissive_cel_expression_arc(diagnostics, "delay.duration", &d.duration),
 		}),
@@ -3480,10 +3483,10 @@ fn external_auth_from_proto(
 		.as_ref()
 		.map(|cache| crate::http::expiring_cache::ExpiringCache::new(cache.max_entries))
 		.unwrap_or_else(crate::http::ext_authz::default_cache_store);
-	let policies = backend_policies_from_proto(&ea.inline_policies, diagnostics)?;
-	Ok(http::ext_authz::ExtAuthz {
+	let policies = retryable_backend_policies_from_proto(&ea.inline_policies, diagnostics, false)?;
+	let ext_authz = http::ext_authz::ExtAuthz {
 		protocol,
-		target: SimpleBackendReferenceWithPolicies {
+		target: RetryableBackend {
 			target: Arc::new(target),
 			policies,
 		},
@@ -3506,7 +3509,11 @@ fn external_auth_from_proto(
 		include_request_body,
 		cache,
 		cache_store,
-	})
+	};
+	ext_authz
+		.validate()
+		.map_err(|e| ProtoError::Generic(e.to_string()))?;
+	Ok(ext_authz)
 }
 
 fn convert_duration(d: prost_types::Duration) -> Duration {
@@ -4387,7 +4394,7 @@ fn convert_guardrail_failure_mode(mode: i32) -> llm::policy::FailureMode {
 
 fn convert_azure_content_safety(
 	acs: &proto::agent::backend_policy_spec::ai::AzureContentSafety,
-	policies: Vec<BackendTrafficPolicy>,
+	policies: RetryableBackendPolicies,
 ) -> llm::policy::AzureContentSafety {
 	llm::policy::AzureContentSafety {
 		endpoint: strng::new(&acs.endpoint),
@@ -4423,10 +4430,11 @@ fn convert_webhook(
 ) -> Result<llm::policy::Webhook, ProtoError> {
 	// The xDS Webhook message carries no inline backend policies yet; a
 	// named Backend reference still brings its own policies with it.
-	let target = SimpleBackendReferenceWithPolicies {
+	let target: RetryableBackend = SimpleBackendReferenceWithPolicies {
 		target: Arc::new(resolve_simple_reference(w.backend.as_ref())),
 		policies: vec![],
-	};
+	}
+	.into();
 
 	let forward_header_matches = convert_header_match(
 		diagnostics,

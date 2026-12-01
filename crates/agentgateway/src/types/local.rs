@@ -758,23 +758,29 @@ impl<T> LocalExplicitOrConditional<T> {
 	}
 }
 
-fn configure_ext_authz_cache_store(policy: LocalExtAuthzPolicy) -> LocalExtAuthzPolicy {
-	match policy {
+fn configure_ext_authz_cache_store(
+	policy: LocalExtAuthzPolicy,
+) -> anyhow::Result<LocalExtAuthzPolicy> {
+	Ok(match policy {
 		LocalExplicitOrConditional::Explicit(policy) => {
+			policy.validate()?;
 			LocalExplicitOrConditional::Explicit(policy.with_configured_cache_store())
 		},
 		LocalExplicitOrConditional::Conditional(mut policies) => {
 			policies.conditional = policies
 				.conditional
 				.into_iter()
-				.map(|entry| LocalConditionalPolicy {
-					condition: entry.condition,
-					policy: entry.policy.with_configured_cache_store(),
+				.map(|entry| {
+					entry.policy.validate()?;
+					Ok(LocalConditionalPolicy {
+						condition: entry.condition,
+						policy: entry.policy.with_configured_cache_store(),
+					})
 				})
-				.collect();
+				.collect::<anyhow::Result<_>>()?;
 			LocalExplicitOrConditional::Conditional(policies)
 		},
-	}
+	})
 }
 
 fn validate_local_conditional_policies<T>(
@@ -3072,6 +3078,7 @@ impl LocalBackendPolicies {
 			))
 		}
 		if let Some(p) = ext_authz {
+			p.validate()?;
 			pols.push(BackendTrafficPolicy::ExtAuthz(Arc::new(
 				p.with_configured_cache_store(),
 			)))
@@ -6103,13 +6110,13 @@ pub(crate) async fn split_policies_for_target(
 	}
 	if let Some(p) = ext_authz {
 		if backend_target {
-			let LocalExplicitOrConditional::Explicit(cfg) = configure_ext_authz_cache_store(p) else {
+			let LocalExplicitOrConditional::Explicit(cfg) = configure_ext_authz_cache_store(p)? else {
 				bail!("conditional extAuthz is not supported on backend-targeted policies");
 			};
 			backend_policies.push(BackendTrafficPolicy::ExtAuthz(Arc::new(cfg)));
 		} else {
 			route_policies.push(TrafficPolicy::ExtAuthz(
-				configure_ext_authz_cache_store(p).into_policy()?,
+				configure_ext_authz_cache_store(p)?.into_policy()?,
 			));
 		}
 	}
@@ -6375,33 +6382,28 @@ fn translate_simple_backend_policies(
 	)
 }
 
-/// Backend policies for a policy callout (guardrails, ext_authz, webhooks, ...): the simple
-/// backend policies plus callout-only settings.
+/// Backend policies for an HTTP callout that supports retries: the simple backend policies
+/// plus `retry`.
 #[apply(schema_de!)]
 #[derive(Default)]
 pub struct CalloutLocalBackendPolicies {
 	#[serde(flatten)]
 	pub simple: SimpleLocalBackendPolicies,
-	/// Retry the callout. Only HTTP callouts with a request body of known size are retried;
-	/// gRPC and streaming callouts ignore this. The callout's request timeout (10s by default)
-	/// bounds all attempts and backoffs, so an attempt that times out is not retried. Retries
-	/// multiply with route retries, since each route attempt re-runs its callouts.
+	/// Retry the callout. Each attempt has its own request timeout, so a callout that keeps
+	/// timing out can take `(attempts + 1) × timeout` plus backoffs. Retries multiply with route
+	/// retries, since each route attempt re-runs its callouts.
 	#[serde(default)]
 	pub retry: Option<retry::Policy>,
 }
 
-/// Like `de_from_local_backend_policy`, for callouts: also accepts `retry`.
-pub fn de_from_local_callout_backend_policy<'de, D>(
-	deserializer: D,
-) -> Result<Vec<BackendTrafficPolicy>, D::Error>
-where
-	D: Deserializer<'de>,
-{
-	let CalloutLocalBackendPolicies { simple, retry } =
-		CalloutLocalBackendPolicies::deserialize(deserializer)?;
-	let mut pols = translate_simple_backend_policies(simple).map_err(serde::de::Error::custom)?;
-	if let Some(retry) = retry {
-		pols.push(BackendTrafficPolicy::Retry(Arc::new(retry)));
+impl<'de> Deserialize<'de> for crate::types::agent::RetryableBackendPolicies {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: Deserializer<'de>,
+	{
+		let CalloutLocalBackendPolicies { simple, retry } =
+			CalloutLocalBackendPolicies::deserialize(deserializer)?;
+		let policies = translate_simple_backend_policies(simple).map_err(serde::de::Error::custom)?;
+		Ok(Self::new(policies, retry.map(Arc::new)))
 	}
-	Ok(pols)
 }

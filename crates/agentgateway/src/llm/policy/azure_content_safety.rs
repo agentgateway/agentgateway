@@ -1,4 +1,5 @@
 use agent_core::strng;
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
@@ -9,7 +10,7 @@ use crate::llm::policy::{
 };
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName};
+use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName, RetryableBackendPolicies};
 
 // ---------------------------------------------------------------------------
 // Analyze Text types
@@ -141,20 +142,17 @@ fn resolve_host(root: &AzureContentSafety) -> agent_core::strng::Strng {
 /// Build the common set of backend policies from the root config.
 /// User-provided policies come first so they take precedence during resolution;
 /// system TLS and implicit Azure auth are appended as fallbacks.
-pub(crate) fn build_policies(root: &AzureContentSafety) -> Vec<BackendTrafficPolicy> {
-	let mut pols: Vec<BackendTrafficPolicy> = root
-		.policies
-		.iter()
-		.cloned()
-		.map(with_default_key_location)
-		.collect();
-	pols.push(BackendTrafficPolicy::BackendTLS(
-		crate::http::backendtls::SYSTEM_TRUST.clone(),
-	));
-	pols.push(BackendTrafficPolicy::backend_auth(BackendAuthKind::Azure(
-		root.cached_azure_auth.clone(),
-	)));
-	pols
+pub(crate) fn build_policies(root: &AzureContentSafety) -> RetryableBackendPolicies {
+	root.policies.map_policies(|user| {
+		user
+			.into_iter()
+			.map(with_default_key_location)
+			.chain([
+				BackendTrafficPolicy::BackendTLS(crate::http::backendtls::SYSTEM_TRUST.clone()),
+				BackendTrafficPolicy::backend_auth(BackendAuthKind::Azure(root.cached_azure_auth.clone())),
+			])
+			.collect()
+	})
 }
 
 /// Content Safety reads resource keys from `Ocp-Apim-Subscription-Key`, not
@@ -207,7 +205,7 @@ async fn send_content_safety_request<Req: Serialize, Resp: serde::de::Deserializ
 		rb = rb.extension(claims);
 	}
 
-	let req = rb.body(crate::http::Body::from(serde_json::to_vec(body)?))?;
+	let req = rb.body(Bytes::from(serde_json::to_vec(body)?))?;
 
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(
@@ -217,9 +215,12 @@ async fn send_content_safety_request<Req: Serialize, Resp: serde::de::Deserializ
 		None,
 	);
 
-	let resp = client
-		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
-		.call_with_explicit_policies_list(prepare_guardrail_request(client, req), mock_be, pols)
+	let resp = pols
+		.call(
+			&client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail),
+			mock_be,
+			prepare_guardrail_request(client, req),
+		)
 		.await?;
 
 	let status = resp.status();

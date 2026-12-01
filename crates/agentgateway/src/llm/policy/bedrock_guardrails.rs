@@ -1,4 +1,5 @@
 use agent_core::strng;
+use bytes::Bytes;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +10,7 @@ use crate::llm::bedrock::AwsRegion;
 use crate::llm::policy::{BedrockGuardrails, prepare_guardrail_request};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName};
+use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName, RetryableBackendPolicies};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -203,21 +204,22 @@ impl ApplyGuardrailResponse {
 impl BedrockGuardrails {
 	/// User-provided policies come first so they take precedence during resolution
 	/// then system TLS and implicit AWS auth are appended as fallbacks.
-	pub(crate) fn build_request_policies(&self) -> Vec<BackendTrafficPolicy> {
-		let mut pols: Vec<BackendTrafficPolicy> = self.policies.to_vec();
-		pols.push(BackendTrafficPolicy::BackendTLS(
-			crate::http::backendtls::SYSTEM_TRUST.clone(),
-		));
-		pols.push(BackendTrafficPolicy::backend_auth(BackendAuthKind::Aws(
-			AwsAuth::Implicit {
-				service_name: None,
-				region: None,
-				assume_role: None,
-				source_credentials_cache: Default::default(),
-				assume_role_cache: Default::default(),
-			},
-		)));
-		pols
+	pub(crate) fn build_request_policies(&self) -> RetryableBackendPolicies {
+		self.policies.map_policies(|mut pols| {
+			pols.push(BackendTrafficPolicy::BackendTLS(
+				crate::http::backendtls::SYSTEM_TRUST.clone(),
+			));
+			pols.push(BackendTrafficPolicy::backend_auth(BackendAuthKind::Aws(
+				AwsAuth::Implicit {
+					service_name: None,
+					region: None,
+					assume_role: None,
+					source_credentials_cache: Default::default(),
+					assume_role_cache: Default::default(),
+				},
+			)));
+			pols
+		})
 	}
 }
 
@@ -267,16 +269,19 @@ pub async fn send(
 		rb = rb.extension(claims);
 	}
 
-	let req = rb.body(crate::http::Body::from(serde_json::to_vec(&request_body)?))?;
+	let req = rb.body(Bytes::from(serde_json::to_vec(&request_body)?))?;
 
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(strng::literal!("_bedrock-guardrails"), strng::literal!("")),
 		None,
 	);
 
-	let resp = client
-		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
-		.call_with_explicit_policies_list(prepare_guardrail_request(client, req), mock_be, pols)
+	let resp = pols
+		.call(
+			&client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail),
+			mock_be,
+			prepare_guardrail_request(client, req),
+		)
 		.await?;
 
 	let status = resp.status();

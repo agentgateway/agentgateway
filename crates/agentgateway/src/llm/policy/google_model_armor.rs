@@ -5,6 +5,7 @@
 //! via the backend policies.
 
 use agent_core::strng;
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
@@ -14,7 +15,7 @@ use crate::json;
 use crate::llm::policy::{GoogleModelArmor, prepare_guardrail_request};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName};
+use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName, RetryableBackendPolicies};
 
 /// User prompt data for sanitization
 #[derive(Debug, Clone, Serialize)]
@@ -332,15 +333,16 @@ pub async fn send_response(
 impl GoogleModelArmor {
 	/// User-provided policies come first so they take precedence during resolution
 	/// then system TLS and implicit GCP auth are appended as fallbacks.
-	pub(crate) fn build_request_policies(&self) -> Vec<BackendTrafficPolicy> {
-		let mut pols: Vec<BackendTrafficPolicy> = self.policies.to_vec();
-		pols.push(BackendTrafficPolicy::BackendTLS(
-			crate::http::backendtls::SYSTEM_TRUST.clone(),
-		));
-		pols.push(BackendTrafficPolicy::backend_auth(BackendAuthKind::Gcp(
-			GcpAuth::default(),
-		)));
-		pols
+	pub(crate) fn build_request_policies(&self) -> RetryableBackendPolicies {
+		self.policies.map_policies(|mut pols| {
+			pols.push(BackendTrafficPolicy::BackendTLS(
+				crate::http::backendtls::SYSTEM_TRUST.clone(),
+			));
+			pols.push(BackendTrafficPolicy::backend_auth(BackendAuthKind::Gcp(
+				GcpAuth::default(),
+			)));
+			pols
+		})
 	}
 }
 
@@ -377,16 +379,19 @@ async fn send_model_armor_request<T: Serialize>(
 		rb = rb.extension(claims);
 	}
 
-	let req = rb.body(crate::http::Body::from(serde_json::to_vec(request_body)?))?;
+	let req = rb.body(Bytes::from(serde_json::to_vec(request_body)?))?;
 
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(strng::literal!("_google-model-armor"), strng::literal!("")),
 		None,
 	);
 
-	let resp = client
-		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
-		.call_with_explicit_policies_list(prepare_guardrail_request(client, req), mock_be, pols)
+	let resp = pols
+		.call(
+			&client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail),
+			mock_be,
+			prepare_guardrail_request(client, req),
+		)
 		.await?;
 
 	if !resp.status().is_success() {

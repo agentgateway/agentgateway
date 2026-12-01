@@ -15,13 +15,13 @@ use crate::llm::{AIError, ContentScope, RequestType, ResponseType};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::log::{GuardrailLog, RequestLog};
 use crate::telemetry::metrics::{GuardrailAction, GuardrailPhase};
-use crate::types::agent::{BackendTrafficPolicy, HeaderMatch, SimpleBackendReferenceWithPolicies};
+use crate::types::agent::{HeaderMatch, RetryableBackend};
 use crate::*;
 
-fn prepare_guardrail_request(
+fn prepare_guardrail_request<B>(
 	client: &PolicyClient,
-	mut req: crate::http::Request,
-) -> crate::http::Request {
+	mut req: ::http::Request<B>,
+) -> ::http::Request<B> {
 	client.copy_parent_buffer_limit(&mut req);
 	req
 		.extensions_mut()
@@ -2310,7 +2310,7 @@ pub struct Webhook {
 	/// Backend that receives guardrail webhook requests, and the backend policies
 	/// (such as `backendTLS`) used when connecting to it. A `host` with an
 	/// `https://` scheme enables TLS with system roots automatically.
-	pub target: SimpleBackendReferenceWithPolicies,
+	pub target: RetryableBackend,
 	/// Headers to set on the webhook request, computed from CEL expressions.
 	/// Keys may be header names or the `:path`, `:method`, and `:authority` pseudo-headers;
 	/// setting `:path` replaces the default `/request` / `/response` path.
@@ -2348,14 +2348,13 @@ pub struct Moderation {
 	/// Backend policies used when calling the moderation provider.
 	#[serde(
 		default,
-		deserialize_with = "crate::types::local::de_from_local_callout_backend_policy",
-		skip_serializing_if = "Vec::is_empty"
+		skip_serializing_if = "crate::types::agent::RetryableBackendPolicies::is_empty"
 	)]
 	#[cfg_attr(
 		feature = "schema",
 		schemars(with = "Option<crate::types::local::CalloutLocalBackendPolicies>")
 	)]
-	pub policies: Vec<BackendTrafficPolicy>,
+	pub policies: crate::types::agent::RetryableBackendPolicies,
 }
 
 /// Configuration for AWS Bedrock Guardrails integration.
@@ -2385,14 +2384,13 @@ pub struct BedrockGuardrails {
 	/// Backend policies for AWS authentication (optional, defaults to implicit AWS auth)
 	#[serde(
 		default,
-		deserialize_with = "crate::types::local::de_from_local_callout_backend_policy",
-		skip_serializing_if = "Vec::is_empty"
+		skip_serializing_if = "crate::types::agent::RetryableBackendPolicies::is_empty"
 	)]
 	#[cfg_attr(
 		feature = "schema",
 		schemars(with = "Option<crate::types::local::CalloutLocalBackendPolicies>")
 	)]
-	pub policies: Vec<BackendTrafficPolicy>,
+	pub policies: crate::types::agent::RetryableBackendPolicies,
 }
 
 /// Configuration for Google Cloud Model Armor integration.
@@ -2416,14 +2414,13 @@ pub struct GoogleModelArmor {
 	/// Backend policies for GCP authentication (optional, defaults to implicit GCP auth)
 	#[serde(
 		default,
-		deserialize_with = "crate::types::local::de_from_local_callout_backend_policy",
-		skip_serializing_if = "Vec::is_empty"
+		skip_serializing_if = "crate::types::agent::RetryableBackendPolicies::is_empty"
 	)]
 	#[cfg_attr(
 		feature = "schema",
 		schemars(with = "Option<crate::types::local::CalloutLocalBackendPolicies>")
 	)]
-	pub policies: Vec<BackendTrafficPolicy>,
+	pub policies: crate::types::agent::RetryableBackendPolicies,
 }
 
 /// Configuration for Azure Content Safety integration.
@@ -2447,14 +2444,13 @@ pub struct AzureContentSafety {
 	/// Key auth without a location uses the `Ocp-Apim-Subscription-Key` header.
 	#[serde(
 		default,
-		deserialize_with = "crate::types::local::de_from_local_callout_backend_policy",
-		skip_serializing_if = "Vec::is_empty"
+		skip_serializing_if = "crate::types::agent::RetryableBackendPolicies::is_empty"
 	)]
 	#[cfg_attr(
 		feature = "schema",
 		schemars(with = "Option<crate::types::local::CalloutLocalBackendPolicies>")
 	)]
-	pub policies: Vec<BackendTrafficPolicy>,
+	pub policies: crate::types::agent::RetryableBackendPolicies,
 	/// Cached implicit Azure auth credential, shared across requests.
 	#[serde(skip)]
 	#[cfg_attr(feature = "schema", schemars(skip))]

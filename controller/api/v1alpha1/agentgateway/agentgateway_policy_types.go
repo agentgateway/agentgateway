@@ -322,9 +322,9 @@ type PromptGuardPolicy struct {
 	// +optional
 	Auth *PromptGuardAuth `json:"auth,omitempty"`
 
-	// Retry calls to the prompt guard provider. All attempts and backoffs share
-	// the request timeout (`http.requestTimeout`, 10s by default), so an attempt
-	// that times out is not retried. Retries multiply with route retries.
+	// Retry calls to the prompt guard provider. Each attempt has its own request
+	// timeout (`http.requestTimeout`), so a provider that keeps timing out can take
+	// `(attempts + 1) × timeout` plus backoffs. Retries multiply with route retries.
 	// +optional
 	Retry *Retry `json:"retry,omitempty"`
 }

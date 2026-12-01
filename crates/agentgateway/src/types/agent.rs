@@ -1618,7 +1618,7 @@ pub struct SimpleBackendReferenceWithPolicies {
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	#[cfg_attr(
 		feature = "schema",
-		schemars(with = "Option<crate::types::local::CalloutLocalBackendPolicies>")
+		schemars(with = "Option<crate::types::local::SimpleLocalBackendPolicies>")
 	)]
 	/// Backend policies used when connecting to the service.
 	pub policies: Vec<BackendTrafficPolicy>,
@@ -1629,14 +1629,26 @@ impl<'de> serde::Deserialize<'de> for SimpleBackendReferenceWithPolicies {
 	where
 		D: serde::Deserializer<'de>,
 	{
-		let (target, path) = deserialize_backend_reference(deserializer)?;
+		let ParsedBackendReference {
+			target,
+			path,
+			retry,
+		} = deserialize_backend_reference(deserializer)?;
 		if path.is_some() {
 			return Err(serde::de::Error::custom(
 				"backend URL paths are not supported",
 			));
 		}
+		reject_retry(retry)?;
 		Ok(target)
 	}
+}
+
+fn reject_retry<E: serde::de::Error>(retry: Option<Arc<retry::Policy>>) -> Result<(), E> {
+	if retry.is_some() {
+		return Err(E::custom("retry is not supported for this backend"));
+	}
+	Ok(())
 }
 
 /// A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.
@@ -1660,20 +1672,25 @@ impl<'de> serde::Deserialize<'de> for SimpleBackendReferenceWithPoliciesAndPath 
 	where
 		D: serde::Deserializer<'de>,
 	{
-		let (target, path) = deserialize_backend_reference(deserializer)?;
+		let ParsedBackendReference {
+			target,
+			path,
+			retry,
+		} = deserialize_backend_reference(deserializer)?;
+		reject_retry(retry)?;
 		Ok(Self { target, path })
 	}
 }
 
+struct ParsedBackendReference {
+	target: SimpleBackendReferenceWithPolicies,
+	path: Option<::http::uri::PathAndQuery>,
+	retry: Option<Arc<retry::Policy>>,
+}
+
 fn deserialize_backend_reference<'de, D>(
 	deserializer: D,
-) -> Result<
-	(
-		SimpleBackendReferenceWithPolicies,
-		Option<::http::uri::PathAndQuery>,
-	),
-	D::Error,
->
+) -> Result<ParsedBackendReference, D::Error>
 where
 	D: serde::Deserializer<'de>,
 {
@@ -1694,10 +1711,9 @@ where
 		#[serde(default)]
 		pub backend: Option<BackendKey>,
 
-		#[serde(default, skip_serializing_if = "Vec::is_empty")]
-		#[serde(deserialize_with = "crate::types::local::de_from_local_callout_backend_policy")]
+		#[serde(default)]
 		/// Backend policies used when connecting to the service.
-		pub policies: Vec<BackendTrafficPolicy>,
+		pub policies: RetryableBackendPolicies,
 	}
 
 	let Input {
@@ -1705,7 +1721,10 @@ where
 		port,
 		host,
 		backend,
-		mut policies,
+		policies: RetryableBackendPolicies {
+			mut policies,
+			retry,
+		},
 	} = Input::deserialize(deserializer)?;
 
 	let service = match (name, port) {
@@ -1776,13 +1795,14 @@ where
 		));
 	}
 
-	Ok((
-		SimpleBackendReferenceWithPolicies {
+	Ok(ParsedBackendReference {
+		target: SimpleBackendReferenceWithPolicies {
 			target: Arc::new(target),
 			policies,
 		},
 		path,
-	))
+		retry,
+	})
 }
 
 impl SimpleBackendReferenceWithPolicies {
@@ -1791,6 +1811,152 @@ impl SimpleBackendReferenceWithPolicies {
 			target: self.target.clone(),
 			client,
 			policies: Arc::new(self.policies.clone()),
+		}
+	}
+}
+
+/// Boxed so the retry loop's state stays off the caller's future.
+pub type CalloutFuture<'a> = std::pin::Pin<
+	Box<dyn std::future::Future<Output = Result<crate::http::Response, ProxyError>> + Send + 'a>,
+>;
+
+/// Backend policies for an HTTP callout that supports `retry`. The fields are private so the
+/// policies can only be used through the methods below, which require a buffered request body.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct RetryableBackendPolicies {
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	policies: Vec<BackendTrafficPolicy>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	retry: Option<Arc<retry::Policy>>,
+}
+
+impl RetryableBackendPolicies {
+	pub fn new(policies: Vec<BackendTrafficPolicy>, retry: Option<Arc<retry::Policy>>) -> Self {
+		Self { policies, retry }
+	}
+
+	pub fn is_empty(&self) -> bool {
+		self.policies.is_empty() && self.retry.is_none()
+	}
+
+	pub fn has_retry(&self) -> bool {
+		self.retry.is_some()
+	}
+
+	/// Returns these policies rewritten by `f`, keeping the retry policy.
+	pub fn map_policies(
+		&self,
+		f: impl FnOnce(Vec<BackendTrafficPolicy>) -> Vec<BackendTrafficPolicy>,
+	) -> Self {
+		Self {
+			policies: f(self.policies.clone()),
+			retry: self.retry.clone(),
+		}
+	}
+
+	/// Calls `backend` with these policies, retrying under the retry policy.
+	pub fn call<'a>(
+		&'a self,
+		client: &'a PolicyClient,
+		backend: Backend,
+		req: ::http::Request<bytes::Bytes>,
+	) -> CalloutFuture<'a> {
+		let policies = &self.policies;
+		Box::pin(crate::http::retry::retry_callout(
+			req,
+			self.retry.as_deref(),
+			move |req| client.call_with_explicit_policies_list(req, backend.clone(), policies.clone()),
+		))
+	}
+
+	#[cfg(test)]
+	pub fn policies(&self) -> &[BackendTrafficPolicy] {
+		&self.policies
+	}
+}
+
+impl From<Vec<BackendTrafficPolicy>> for RetryableBackendPolicies {
+	fn from(policies: Vec<BackendTrafficPolicy>) -> Self {
+		Self::new(policies, None)
+	}
+}
+
+/// A backend reference for an HTTP callout that supports `retry`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct RetryableBackend {
+	#[serde(flatten)]
+	#[cfg_attr(
+		feature = "schema",
+		schemars(with = "crate::types::local::SimpleLocalBackend")
+	)]
+	pub target: Arc<SimpleBackendReference>,
+	#[serde(skip_serializing_if = "RetryableBackendPolicies::is_empty")]
+	#[cfg_attr(
+		feature = "schema",
+		schemars(with = "Option<crate::types::local::CalloutLocalBackendPolicies>")
+	)]
+	/// Backend policies used when connecting to the service.
+	pub policies: RetryableBackendPolicies,
+}
+
+impl<'de> serde::Deserialize<'de> for RetryableBackend {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: serde::Deserializer<'de>,
+	{
+		let ParsedBackendReference {
+			target: SimpleBackendReferenceWithPolicies { target, policies },
+			path,
+			retry,
+		} = deserialize_backend_reference(deserializer)?;
+		if path.is_some() {
+			return Err(serde::de::Error::custom(
+				"backend URL paths are not supported",
+			));
+		}
+		Ok(Self {
+			target,
+			policies: RetryableBackendPolicies::new(policies, retry),
+		})
+	}
+}
+
+impl RetryableBackend {
+	/// Calls the target with its policies, retrying under the retry policy.
+	pub fn call<'a>(
+		&'a self,
+		client: &'a PolicyClient,
+		req: ::http::Request<bytes::Bytes>,
+	) -> CalloutFuture<'a> {
+		let target = &*self.target;
+		let policies = &self.policies.policies;
+		Box::pin(crate::http::retry::retry_callout(
+			req,
+			self.policies.retry.as_deref(),
+			move |req| client.call_reference_with_policies(req, target, policies),
+		))
+	}
+
+	/// A gRPC channel to the target. gRPC calls are not retried, so callers must reject a
+	/// configured retry when loading the config.
+	pub fn grpc_channel(&self, client: PolicyClient) -> GrpcReferenceChannel {
+		GrpcReferenceChannel {
+			target: self.target.clone(),
+			client,
+			policies: Arc::new(self.policies.policies.clone()),
+		}
+	}
+}
+
+impl From<SimpleBackendReferenceWithPolicies> for RetryableBackend {
+	fn from(
+		SimpleBackendReferenceWithPolicies { target, policies }: SimpleBackendReferenceWithPolicies,
+	) -> Self {
+		Self {
+			target,
+			policies: policies.into(),
 		}
 	}
 }
@@ -3042,9 +3208,6 @@ pub enum BackendTrafficPolicy {
 	RequestRedirect(filters::RequestRedirect),
 	UrlRewrite(filters::UrlRewrite),
 	RequestMirror(Vec<filters::RequestMirror>),
-	/// Retries for policy callouts (guardrails, ext_authz, webhooks, ...). Ignored on the
-	/// main request path, which uses the route `retry` policy.
-	Retry(Arc<retry::Policy>),
 }
 
 impl BackendTrafficPolicy {

@@ -258,7 +258,7 @@
 |`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`binds[].listeners[].routes[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -371,7 +371,7 @@
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -386,7 +386,7 @@
 |`binds[].listeners[].routes[].policies.remoteRateLimit.host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`binds[].listeners[].routes[].policies.remoteRateLimit.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.remoteRateLimit.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -550,7 +550,7 @@
 |`binds[].listeners[].routes[].policies.extProc.conditional[].host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].policies.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`binds[].listeners[].routes[].policies.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`binds[].listeners[].routes[].policies.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].routes[].policies.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`binds[].listeners[].routes[].policies.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -568,7 +568,7 @@
 |`binds[].listeners[].routes[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].policies.extProc.host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].policies.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].policies.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].routes[].policies.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`binds[].listeners[].routes[].policies.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -587,7 +587,7 @@
 |`binds[].listeners[].routes[].policies.substrateIngress.service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].policies.substrateIngress.host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].policies.substrateIngress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].policies.substrateIngress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.substrateIngress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.substrateIngress.connectTargetPort`|integer|Port on the resumed worker pod's atunnel CONNECT listener. Defaults to 8443.|
 |`binds[].listeners[].routes[].policies.substrateIngress.cacheTtl`|string|How long successful actor assignments are reused. Defaults to 5s; 0s disables reuse.|
 |`binds[].listeners[].routes[].policies.substrateIngress.requestParking`|object|Bounded request parking while a suspended actor is waiting for worker capacity.|
@@ -601,7 +601,7 @@
 |`binds[].listeners[].routes[].policies.substrateEgress.service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].policies.substrateEgress.host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].policies.substrateEgress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].policies.substrateEgress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.substrateEgress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders`|[]object|Credential providers available to secret-backed egress effects, keyed by<br>the authority in an `ate-secret://` URI.|
 |`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].uriAuthority`|string|Exact credential URI authority handled by this provider, such as `kubernetes.io`.|
 |`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].target`|object|Backend that resolves credentials and policies used when connecting to it.<br>Exactly one of service, host, or backend may be set.|
@@ -610,7 +610,7 @@
 |`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].target.service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].target.host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].target.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].target.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].target.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].policies.substrateEgress.credentialProviders[].cacheTtl`|string|How long to reuse a fetched credential. Defaults to 5 minutes; `0s` disables caching.|
 |`binds[].listeners[].routes[].policies.transformations`|object|Modify request and response headers, bodies, or metadata.|
 |`binds[].listeners[].routes[].policies.transformations.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
@@ -887,7 +887,7 @@
 |`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`binds[].listeners[].routes[].backends[].ai.policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -1097,7 +1097,7 @@
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -1269,7 +1269,7 @@
 |`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`binds[].listeners[].routes[].backends[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -1485,7 +1485,7 @@
 |`binds[].listeners[].policies.extProc.conditional[].host`|string|Hostname or IP address|
 |`binds[].listeners[].policies.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`binds[].listeners[].policies.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`binds[].listeners[].policies.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].policies.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].policies.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].policies.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`binds[].listeners[].policies.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -1503,7 +1503,7 @@
 |`binds[].listeners[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
 |`binds[].listeners[].policies.extProc.host`|string|Hostname or IP address|
 |`binds[].listeners[].policies.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`binds[].listeners[].policies.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`binds[].listeners[].policies.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`binds[].listeners[].policies.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].policies.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`binds[].listeners[].policies.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -1663,7 +1663,7 @@
 |`frontendPolicies.substrateEgressActorResolution.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.substrateEgressActorResolution.host`|string|Hostname or IP address|
 |`frontendPolicies.substrateEgressActorResolution.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.substrateEgressActorResolution.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.substrateEgressActorResolution.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.proxy`|object|Enable downstream PROXY protocol handling on this gateway or port, including<br>version matching and whether PROXY headers are required or optional.|
 |`frontendPolicies.proxy.version`|enum|PROXY protocol versions accepted from downstream clients.<br>Possible values: `v1`, `v2`, `all`.|
 |`frontendPolicies.proxy.mode`|enum|Whether downstream connections must include a PROXY protocol header.<br>Possible values: `strict`, `optional`.|
@@ -1683,7 +1683,7 @@
 |`frontendPolicies.accessLog.otlp.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.accessLog.otlp.host`|string|Hostname or IP address|
 |`frontendPolicies.accessLog.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.accessLog.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.accessLog.otlp.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.accessLog.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
 |`frontendPolicies.accessLog.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
 |`frontendPolicies.accessLog.otlp.fields.remove`|[]string|Access log field names to remove.|
@@ -1704,7 +1704,7 @@
 |`frontendPolicies.logging.otlp.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.logging.otlp.host`|string|Hostname or IP address|
 |`frontendPolicies.logging.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.logging.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.logging.otlp.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.logging.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
 |`frontendPolicies.logging.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
 |`frontendPolicies.logging.otlp.fields.remove`|[]string|Access log field names to remove.|
@@ -1720,7 +1720,7 @@
 |`frontendPolicies.tracing.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.tracing.host`|string|Hostname or IP address|
 |`frontendPolicies.tracing.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.tracing.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.tracing.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.tracing.attributes`|object|Span attributes to add, keyed by attribute name.|
 |`frontendPolicies.tracing.resources`|object|Resource attributes to add to the tracer provider (OTel `Resource`).<br>This can be used to set things like `service.name` dynamically.|
 |`frontendPolicies.tracing.remove`|[]string|Attribute keys to remove from the emitted span attributes.<br><br>This is applied before `attributes` are evaluated/added, so it can be used to drop<br>default attributes or avoid duplication.|
@@ -1825,7 +1825,7 @@
 |`policies[].policy.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`policies[].policy.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`policies[].policy.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`policies[].policy.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`policies[].policy.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`policies[].policy.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -1938,7 +1938,7 @@
 |`policies[].policy.remoteRateLimit.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`policies[].policy.remoteRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`policies[].policy.remoteRateLimit.conditional[].domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`policies[].policy.remoteRateLimit.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.remoteRateLimit.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.remoteRateLimit.conditional[].descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`policies[].policy.remoteRateLimit.conditional[].descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`policies[].policy.remoteRateLimit.conditional[].descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -1953,7 +1953,7 @@
 |`policies[].policy.remoteRateLimit.host`|string|Hostname or IP address|
 |`policies[].policy.remoteRateLimit.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`policies[].policy.remoteRateLimit.domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`policies[].policy.remoteRateLimit.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.remoteRateLimit.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.remoteRateLimit.descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`policies[].policy.remoteRateLimit.descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`policies[].policy.remoteRateLimit.descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -2117,7 +2117,7 @@
 |`policies[].policy.extProc.conditional[].host`|string|Hostname or IP address|
 |`policies[].policy.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`policies[].policy.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`policies[].policy.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`policies[].policy.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`policies[].policy.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -2135,7 +2135,7 @@
 |`policies[].policy.extProc.service.port`|integer|Port on the target Service to route to.|
 |`policies[].policy.extProc.host`|string|Hostname or IP address|
 |`policies[].policy.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`policies[].policy.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`policies[].policy.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`policies[].policy.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -2154,7 +2154,7 @@
 |`policies[].policy.substrateIngress.service.port`|integer|Port on the target Service to route to.|
 |`policies[].policy.substrateIngress.host`|string|Hostname or IP address|
 |`policies[].policy.substrateIngress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`policies[].policy.substrateIngress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.substrateIngress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.substrateIngress.connectTargetPort`|integer|Port on the resumed worker pod's atunnel CONNECT listener. Defaults to 8443.|
 |`policies[].policy.substrateIngress.cacheTtl`|string|How long successful actor assignments are reused. Defaults to 5s; 0s disables reuse.|
 |`policies[].policy.substrateIngress.requestParking`|object|Bounded request parking while a suspended actor is waiting for worker capacity.|
@@ -2168,7 +2168,7 @@
 |`policies[].policy.substrateEgress.service.port`|integer|Port on the target Service to route to.|
 |`policies[].policy.substrateEgress.host`|string|Hostname or IP address|
 |`policies[].policy.substrateEgress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`policies[].policy.substrateEgress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.substrateEgress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.substrateEgress.credentialProviders`|[]object|Credential providers available to secret-backed egress effects, keyed by<br>the authority in an `ate-secret://` URI.|
 |`policies[].policy.substrateEgress.credentialProviders[].uriAuthority`|string|Exact credential URI authority handled by this provider, such as `kubernetes.io`.|
 |`policies[].policy.substrateEgress.credentialProviders[].target`|object|Backend that resolves credentials and policies used when connecting to it.<br>Exactly one of service, host, or backend may be set.|
@@ -2177,7 +2177,7 @@
 |`policies[].policy.substrateEgress.credentialProviders[].target.service.port`|integer|Port on the target Service to route to.|
 |`policies[].policy.substrateEgress.credentialProviders[].target.host`|string|Hostname or IP address|
 |`policies[].policy.substrateEgress.credentialProviders[].target.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`policies[].policy.substrateEgress.credentialProviders[].target.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`policies[].policy.substrateEgress.credentialProviders[].target.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`policies[].policy.substrateEgress.credentialProviders[].cacheTtl`|string|How long to reuse a fetched credential. Defaults to 5 minutes; `0s` disables caching.|
 |`policies[].policy.transformations`|object|Modify request and response headers, bodies, or metadata.|
 |`policies[].policy.transformations.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
@@ -2454,7 +2454,7 @@
 |`backends[].ai.policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`backends[].ai.policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`backends[].ai.policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`backends[].ai.policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`backends[].ai.policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`backends[].ai.policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -2664,7 +2664,7 @@
 |`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -2834,7 +2834,7 @@
 |`backends[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`backends[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`backends[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`backends[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`backends[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`backends[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`backends[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`backends[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -2968,7 +2968,7 @@
 |`routeGroups[].routes[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routeGroups[].routes[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routeGroups[].routes[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routeGroups[].routes[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -3081,7 +3081,7 @@
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional[].domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`routeGroups[].routes[].policies.remoteRateLimit.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.remoteRateLimit.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional[].descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional[].descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional[].descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -3096,7 +3096,7 @@
 |`routeGroups[].routes[].policies.remoteRateLimit.host`|string|Hostname or IP address|
 |`routeGroups[].routes[].policies.remoteRateLimit.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`routeGroups[].routes[].policies.remoteRateLimit.domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`routeGroups[].routes[].policies.remoteRateLimit.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.remoteRateLimit.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.remoteRateLimit.descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`routeGroups[].routes[].policies.remoteRateLimit.descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`routeGroups[].routes[].policies.remoteRateLimit.descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -3260,7 +3260,7 @@
 |`routeGroups[].routes[].policies.extProc.conditional[].host`|string|Hostname or IP address|
 |`routeGroups[].routes[].policies.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`routeGroups[].routes[].policies.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`routeGroups[].routes[].policies.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routeGroups[].routes[].policies.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`routeGroups[].routes[].policies.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -3278,7 +3278,7 @@
 |`routeGroups[].routes[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].policies.extProc.host`|string|Hostname or IP address|
 |`routeGroups[].routes[].policies.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].policies.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routeGroups[].routes[].policies.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`routeGroups[].routes[].policies.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -3297,7 +3297,7 @@
 |`routeGroups[].routes[].policies.substrateIngress.service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].policies.substrateIngress.host`|string|Hostname or IP address|
 |`routeGroups[].routes[].policies.substrateIngress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].policies.substrateIngress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.substrateIngress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.substrateIngress.connectTargetPort`|integer|Port on the resumed worker pod's atunnel CONNECT listener. Defaults to 8443.|
 |`routeGroups[].routes[].policies.substrateIngress.cacheTtl`|string|How long successful actor assignments are reused. Defaults to 5s; 0s disables reuse.|
 |`routeGroups[].routes[].policies.substrateIngress.requestParking`|object|Bounded request parking while a suspended actor is waiting for worker capacity.|
@@ -3311,7 +3311,7 @@
 |`routeGroups[].routes[].policies.substrateEgress.service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].policies.substrateEgress.host`|string|Hostname or IP address|
 |`routeGroups[].routes[].policies.substrateEgress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].policies.substrateEgress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.substrateEgress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.substrateEgress.credentialProviders`|[]object|Credential providers available to secret-backed egress effects, keyed by<br>the authority in an `ate-secret://` URI.|
 |`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].uriAuthority`|string|Exact credential URI authority handled by this provider, such as `kubernetes.io`.|
 |`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].target`|object|Backend that resolves credentials and policies used when connecting to it.<br>Exactly one of service, host, or backend may be set.|
@@ -3320,7 +3320,7 @@
 |`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].target.service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].target.host`|string|Hostname or IP address|
 |`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].target.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].target.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].target.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].policies.substrateEgress.credentialProviders[].cacheTtl`|string|How long to reuse a fetched credential. Defaults to 5 minutes; `0s` disables caching.|
 |`routeGroups[].routes[].policies.transformations`|object|Modify request and response headers, bodies, or metadata.|
 |`routeGroups[].routes[].policies.transformations.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
@@ -3597,7 +3597,7 @@
 |`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routeGroups[].routes[].backends[].ai.policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -3807,7 +3807,7 @@
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -3979,7 +3979,7 @@
 |`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routeGroups[].routes[].backends[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -4167,7 +4167,7 @@
 |`gateways.*.listeners[].extProc.conditional[].host`|string|Hostname or IP address|
 |`gateways.*.listeners[].extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`gateways.*.listeners[].extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`gateways.*.listeners[].extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.listeners[].extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`gateways.*.listeners[].extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`gateways.*.listeners[].extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`gateways.*.listeners[].extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -4185,7 +4185,7 @@
 |`gateways.*.listeners[].extProc.service.port`|integer|Port on the target Service to route to.|
 |`gateways.*.listeners[].extProc.host`|string|Hostname or IP address|
 |`gateways.*.listeners[].extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`gateways.*.listeners[].extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.listeners[].extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`gateways.*.listeners[].extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`gateways.*.listeners[].extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`gateways.*.listeners[].extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -4408,7 +4408,7 @@
 |`gateways.*.extProc.conditional[].host`|string|Hostname or IP address|
 |`gateways.*.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`gateways.*.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`gateways.*.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`gateways.*.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`gateways.*.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`gateways.*.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -4426,7 +4426,7 @@
 |`gateways.*.extProc.service.port`|integer|Port on the target Service to route to.|
 |`gateways.*.extProc.host`|string|Hostname or IP address|
 |`gateways.*.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`gateways.*.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`gateways.*.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`gateways.*.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`gateways.*.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -4602,7 +4602,7 @@
 |`routes[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routes[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routes[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routes[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routes[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -4715,7 +4715,7 @@
 |`routes[].policies.remoteRateLimit.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`routes[].policies.remoteRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`routes[].policies.remoteRateLimit.conditional[].domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`routes[].policies.remoteRateLimit.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.remoteRateLimit.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.remoteRateLimit.conditional[].descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`routes[].policies.remoteRateLimit.conditional[].descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`routes[].policies.remoteRateLimit.conditional[].descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -4730,7 +4730,7 @@
 |`routes[].policies.remoteRateLimit.host`|string|Hostname or IP address|
 |`routes[].policies.remoteRateLimit.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`routes[].policies.remoteRateLimit.domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`routes[].policies.remoteRateLimit.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.remoteRateLimit.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.remoteRateLimit.descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`routes[].policies.remoteRateLimit.descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`routes[].policies.remoteRateLimit.descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -4894,7 +4894,7 @@
 |`routes[].policies.extProc.conditional[].host`|string|Hostname or IP address|
 |`routes[].policies.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`routes[].policies.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`routes[].policies.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routes[].policies.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`routes[].policies.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -4912,7 +4912,7 @@
 |`routes[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
 |`routes[].policies.extProc.host`|string|Hostname or IP address|
 |`routes[].policies.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].policies.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routes[].policies.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`routes[].policies.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -4931,7 +4931,7 @@
 |`routes[].policies.substrateIngress.service.port`|integer|Port on the target Service to route to.|
 |`routes[].policies.substrateIngress.host`|string|Hostname or IP address|
 |`routes[].policies.substrateIngress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].policies.substrateIngress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.substrateIngress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.substrateIngress.connectTargetPort`|integer|Port on the resumed worker pod's atunnel CONNECT listener. Defaults to 8443.|
 |`routes[].policies.substrateIngress.cacheTtl`|string|How long successful actor assignments are reused. Defaults to 5s; 0s disables reuse.|
 |`routes[].policies.substrateIngress.requestParking`|object|Bounded request parking while a suspended actor is waiting for worker capacity.|
@@ -4945,7 +4945,7 @@
 |`routes[].policies.substrateEgress.service.port`|integer|Port on the target Service to route to.|
 |`routes[].policies.substrateEgress.host`|string|Hostname or IP address|
 |`routes[].policies.substrateEgress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].policies.substrateEgress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.substrateEgress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.substrateEgress.credentialProviders`|[]object|Credential providers available to secret-backed egress effects, keyed by<br>the authority in an `ate-secret://` URI.|
 |`routes[].policies.substrateEgress.credentialProviders[].uriAuthority`|string|Exact credential URI authority handled by this provider, such as `kubernetes.io`.|
 |`routes[].policies.substrateEgress.credentialProviders[].target`|object|Backend that resolves credentials and policies used when connecting to it.<br>Exactly one of service, host, or backend may be set.|
@@ -4954,7 +4954,7 @@
 |`routes[].policies.substrateEgress.credentialProviders[].target.service.port`|integer|Port on the target Service to route to.|
 |`routes[].policies.substrateEgress.credentialProviders[].target.host`|string|Hostname or IP address|
 |`routes[].policies.substrateEgress.credentialProviders[].target.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].policies.substrateEgress.credentialProviders[].target.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].policies.substrateEgress.credentialProviders[].target.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].policies.substrateEgress.credentialProviders[].cacheTtl`|string|How long to reuse a fetched credential. Defaults to 5 minutes; `0s` disables caching.|
 |`routes[].policies.transformations`|object|Modify request and response headers, bodies, or metadata.|
 |`routes[].policies.transformations.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
@@ -5231,7 +5231,7 @@
 |`routes[].backends[].ai.policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routes[].backends[].ai.policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routes[].backends[].ai.policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].backends[].ai.policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].backends[].ai.policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routes[].backends[].ai.policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routes[].backends[].ai.policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -5441,7 +5441,7 @@
 |`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routes[].backends[].ai.groups[].providers[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -5613,7 +5613,7 @@
 |`routes[].backends[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`routes[].backends[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`routes[].backends[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`routes[].backends[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`routes[].backends[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`routes[].backends[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`routes[].backends[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`routes[].backends[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -5947,7 +5947,7 @@
 |`llm.virtualModels[].routing.callout.service.port`|integer|Port on the target Service to route to.|
 |`llm.virtualModels[].routing.callout.host`|string|Hostname or IP address|
 |`llm.virtualModels[].routing.callout.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`llm.virtualModels[].routing.callout.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`llm.virtualModels[].routing.callout.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`llm.virtualModels[].routing.callout.headers`|object|Headers to set on the callout request, computed from CEL expressions.<br>Keys may be header names or the `:path`, `:method`, and `:authority` pseudo-headers.|
 |`llm.virtualModels[].routing.callout.body`|string|CEL expression that computes the callout request body.<br>Strings and bytes are used directly; other values are JSON-encoded.<br>If unset, the original request body is forwarded.|
 |`llm.virtualModels[].routing.callout.transformation`|object|CEL expressions that compute request payload fields from the callout response, overriding existing values.<br>`callout.headers` holds the response headers and `callout.body` the decoded JSON response body.<br>`model` is required and selects the target from `llm.models`.|
@@ -6080,7 +6080,7 @@
 |`llm.policies.extProc.conditional[].host`|string|Hostname or IP address|
 |`llm.policies.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`llm.policies.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`llm.policies.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`llm.policies.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`llm.policies.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`llm.policies.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`llm.policies.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -6098,7 +6098,7 @@
 |`llm.policies.extProc.service.port`|integer|Port on the target Service to route to.|
 |`llm.policies.extProc.host`|string|Hostname or IP address|
 |`llm.policies.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`llm.policies.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`llm.policies.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`llm.policies.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`llm.policies.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`llm.policies.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -6201,7 +6201,7 @@
 |`llm.policies.remoteRateLimit.host`|string|Hostname or IP address|
 |`llm.policies.remoteRateLimit.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`llm.policies.remoteRateLimit.domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`llm.policies.remoteRateLimit.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`llm.policies.remoteRateLimit.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`llm.policies.remoteRateLimit.descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`llm.policies.remoteRateLimit.descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`llm.policies.remoteRateLimit.descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -6331,7 +6331,7 @@
 |`mcp.policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`mcp.policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`mcp.policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`mcp.policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`mcp.policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -6444,7 +6444,7 @@
 |`mcp.policies.remoteRateLimit.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`mcp.policies.remoteRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`mcp.policies.remoteRateLimit.conditional[].domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`mcp.policies.remoteRateLimit.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.remoteRateLimit.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.remoteRateLimit.conditional[].descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`mcp.policies.remoteRateLimit.conditional[].descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`mcp.policies.remoteRateLimit.conditional[].descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -6459,7 +6459,7 @@
 |`mcp.policies.remoteRateLimit.host`|string|Hostname or IP address|
 |`mcp.policies.remoteRateLimit.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`mcp.policies.remoteRateLimit.domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`mcp.policies.remoteRateLimit.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.remoteRateLimit.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.remoteRateLimit.descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`mcp.policies.remoteRateLimit.descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`mcp.policies.remoteRateLimit.descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -6623,7 +6623,7 @@
 |`mcp.policies.extProc.conditional[].host`|string|Hostname or IP address|
 |`mcp.policies.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`mcp.policies.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`mcp.policies.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`mcp.policies.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`mcp.policies.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -6641,7 +6641,7 @@
 |`mcp.policies.extProc.service.port`|integer|Port on the target Service to route to.|
 |`mcp.policies.extProc.host`|string|Hostname or IP address|
 |`mcp.policies.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.policies.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`mcp.policies.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`mcp.policies.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -6660,7 +6660,7 @@
 |`mcp.policies.substrateIngress.service.port`|integer|Port on the target Service to route to.|
 |`mcp.policies.substrateIngress.host`|string|Hostname or IP address|
 |`mcp.policies.substrateIngress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.policies.substrateIngress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.substrateIngress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.substrateIngress.connectTargetPort`|integer|Port on the resumed worker pod's atunnel CONNECT listener. Defaults to 8443.|
 |`mcp.policies.substrateIngress.cacheTtl`|string|How long successful actor assignments are reused. Defaults to 5s; 0s disables reuse.|
 |`mcp.policies.substrateIngress.requestParking`|object|Bounded request parking while a suspended actor is waiting for worker capacity.|
@@ -6674,7 +6674,7 @@
 |`mcp.policies.substrateEgress.service.port`|integer|Port on the target Service to route to.|
 |`mcp.policies.substrateEgress.host`|string|Hostname or IP address|
 |`mcp.policies.substrateEgress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.policies.substrateEgress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.substrateEgress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.substrateEgress.credentialProviders`|[]object|Credential providers available to secret-backed egress effects, keyed by<br>the authority in an `ate-secret://` URI.|
 |`mcp.policies.substrateEgress.credentialProviders[].uriAuthority`|string|Exact credential URI authority handled by this provider, such as `kubernetes.io`.|
 |`mcp.policies.substrateEgress.credentialProviders[].target`|object|Backend that resolves credentials and policies used when connecting to it.<br>Exactly one of service, host, or backend may be set.|
@@ -6683,7 +6683,7 @@
 |`mcp.policies.substrateEgress.credentialProviders[].target.service.port`|integer|Port on the target Service to route to.|
 |`mcp.policies.substrateEgress.credentialProviders[].target.host`|string|Hostname or IP address|
 |`mcp.policies.substrateEgress.credentialProviders[].target.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.policies.substrateEgress.credentialProviders[].target.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.policies.substrateEgress.credentialProviders[].target.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.policies.substrateEgress.credentialProviders[].cacheTtl`|string|How long to reuse a fetched credential. Defaults to 5 minutes; `0s` disables caching.|
 |`mcp.policies.transformations`|object|Modify request and response headers, bodies, or metadata.|
 |`mcp.policies.transformations.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
@@ -6854,7 +6854,7 @@
 |`mcp.endpoints[].policies.mcpGuardrails.processors[].service.port`|integer|Port on the target Service to route to.|
 |`mcp.endpoints[].policies.mcpGuardrails.processors[].host`|string|Hostname or IP address|
 |`mcp.endpoints[].policies.mcpGuardrails.processors[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.endpoints[].policies.mcpGuardrails.processors[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.mcpGuardrails.processors[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.mcpGuardrails.processors[].failureMode`|enum|Behavior when the processor is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`mcp.endpoints[].policies.mcpGuardrails.processors[].metadata`|object|CEL expressions evaluated per request and sent to the processor as metadata.|
 |`mcp.endpoints[].policies.mcpGuardrails.processors[].requestHeaders`|object|Which incoming request headers are forwarded to the policy server.|
@@ -6967,7 +6967,7 @@
 |`mcp.endpoints[].policies.remoteRateLimit.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`mcp.endpoints[].policies.remoteRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`mcp.endpoints[].policies.remoteRateLimit.conditional[].domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`mcp.endpoints[].policies.remoteRateLimit.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.remoteRateLimit.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.remoteRateLimit.conditional[].descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`mcp.endpoints[].policies.remoteRateLimit.conditional[].descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`mcp.endpoints[].policies.remoteRateLimit.conditional[].descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -6982,7 +6982,7 @@
 |`mcp.endpoints[].policies.remoteRateLimit.host`|string|Hostname or IP address|
 |`mcp.endpoints[].policies.remoteRateLimit.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`mcp.endpoints[].policies.remoteRateLimit.domain`|string|Rate limit domain sent to the remote rate limit service.|
-|`mcp.endpoints[].policies.remoteRateLimit.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.remoteRateLimit.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.remoteRateLimit.descriptors`|[]object|Descriptors sent to the remote rate limit service.|
 |`mcp.endpoints[].policies.remoteRateLimit.descriptors[].entries`|[]object|Descriptor key/value entries. Values are CEL expressions evaluated from the request.|
 |`mcp.endpoints[].policies.remoteRateLimit.descriptors[].entries[].key`|string|Descriptor entry key sent to the remote rate limit service.|
@@ -7146,7 +7146,7 @@
 |`mcp.endpoints[].policies.extProc.conditional[].host`|string|Hostname or IP address|
 |`mcp.endpoints[].policies.extProc.conditional[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`mcp.endpoints[].policies.extProc.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
-|`mcp.endpoints[].policies.extProc.conditional[].policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.extProc.conditional[].policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.extProc.conditional[].failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`mcp.endpoints[].policies.extProc.conditional[].metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`mcp.endpoints[].policies.extProc.conditional[].requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -7164,7 +7164,7 @@
 |`mcp.endpoints[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
 |`mcp.endpoints[].policies.extProc.host`|string|Hostname or IP address|
 |`mcp.endpoints[].policies.extProc.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.endpoints[].policies.extProc.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.extProc.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.extProc.failureMode`|enum|Behavior when the external processing service is unavailable or returns an error.<br>Possible values: `failClosed`, `failOpen`.|
 |`mcp.endpoints[].policies.extProc.metadataContext`|object|Additional metadata to send to the external processing service.<br>Maps to the `metadata_context.filter_metadata` field in ProcessingRequest, and allows dynamic CEL expressions.|
 |`mcp.endpoints[].policies.extProc.requestAttributes`|object|Maps to the request `attributes` field in ProcessingRequest, and allows dynamic CEL expressions.|
@@ -7183,7 +7183,7 @@
 |`mcp.endpoints[].policies.substrateIngress.service.port`|integer|Port on the target Service to route to.|
 |`mcp.endpoints[].policies.substrateIngress.host`|string|Hostname or IP address|
 |`mcp.endpoints[].policies.substrateIngress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.endpoints[].policies.substrateIngress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.substrateIngress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.substrateIngress.connectTargetPort`|integer|Port on the resumed worker pod's atunnel CONNECT listener. Defaults to 8443.|
 |`mcp.endpoints[].policies.substrateIngress.cacheTtl`|string|How long successful actor assignments are reused. Defaults to 5s; 0s disables reuse.|
 |`mcp.endpoints[].policies.substrateIngress.requestParking`|object|Bounded request parking while a suspended actor is waiting for worker capacity.|
@@ -7197,7 +7197,7 @@
 |`mcp.endpoints[].policies.substrateEgress.service.port`|integer|Port on the target Service to route to.|
 |`mcp.endpoints[].policies.substrateEgress.host`|string|Hostname or IP address|
 |`mcp.endpoints[].policies.substrateEgress.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.endpoints[].policies.substrateEgress.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.substrateEgress.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.substrateEgress.credentialProviders`|[]object|Credential providers available to secret-backed egress effects, keyed by<br>the authority in an `ate-secret://` URI.|
 |`mcp.endpoints[].policies.substrateEgress.credentialProviders[].uriAuthority`|string|Exact credential URI authority handled by this provider, such as `kubernetes.io`.|
 |`mcp.endpoints[].policies.substrateEgress.credentialProviders[].target`|object|Backend that resolves credentials and policies used when connecting to it.<br>Exactly one of service, host, or backend may be set.|
@@ -7206,7 +7206,7 @@
 |`mcp.endpoints[].policies.substrateEgress.credentialProviders[].target.service.port`|integer|Port on the target Service to route to.|
 |`mcp.endpoints[].policies.substrateEgress.credentialProviders[].target.host`|string|Hostname or IP address|
 |`mcp.endpoints[].policies.substrateEgress.credentialProviders[].target.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`mcp.endpoints[].policies.substrateEgress.credentialProviders[].target.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`mcp.endpoints[].policies.substrateEgress.credentialProviders[].target.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`mcp.endpoints[].policies.substrateEgress.credentialProviders[].cacheTtl`|string|How long to reuse a fetched credential. Defaults to 5 minutes; `0s` disables caching.|
 |`mcp.endpoints[].policies.transformations`|object|Modify request and response headers, bodies, or metadata.|
 |`mcp.endpoints[].policies.transformations.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
@@ -7601,7 +7601,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.service.port`|integer|Port on the target Service to route to.|
 |`<BackendAuth>.oauthTokenExchange.host`|string|Hostname or IP address|
 |`<BackendAuth>.oauthTokenExchange.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`<BackendAuth>.oauthTokenExchange.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.oauthTokenExchange.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`<BackendAuth>.oauthTokenExchange.path`|string|Token endpoint path on the backend; defaults to "/".|
 |`<BackendAuth>.oauthTokenExchange.grantType`|enum|Selects which RFC the request follows; defaults to token exchange (RFC 8693).<br>Possible values: `tokenExchange`, `jwtBearer`.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken`|object|Where the subject token is read from, and its token type. Defaults to the<br>Authorization Bearer header with token type access_token.|
@@ -7667,7 +7667,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.identityProvider.service.port`|integer|Port on the target Service to route to.|
 |`<BackendAuth>.crossAppAccess.identityProvider.host`|string|Hostname or IP address|
 |`<BackendAuth>.crossAppAccess.identityProvider.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`<BackendAuth>.crossAppAccess.identityProvider.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.crossAppAccess.identityProvider.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`<BackendAuth>.crossAppAccess.identityProvider.path`|string|Token endpoint path on the backend; defaults to "/".|
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth`|object|Client authentication used when calling the token endpoint.|
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
@@ -7691,7 +7691,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.service.port`|integer|Port on the target Service to route to.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.host`|string|Hostname or IP address|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.path`|string|Token endpoint path on the backend; defaults to "/".|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth`|object|Client authentication used when calling the token endpoint.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
@@ -7906,7 +7906,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<CalloutBackendPolicies>.backendTunnel.proxy.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`<CalloutBackendPolicies>.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`<CalloutBackendPolicies>.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
-|`<CalloutBackendPolicies>.retry`|object|Retry the callout. Only HTTP callouts with a request body of known size are retried;<br>gRPC and streaming callouts ignore this. The callout's request timeout (10s by default)<br>bounds all attempts and backoffs, so an attempt that times out is not retried. Retries<br>multiply with route retries, since each route attempt re-runs its callouts.|
+|`<CalloutBackendPolicies>.retry`|object|Retry the callout. Each attempt has its own request timeout, so a callout that keeps<br>timing out can take `(attempts + 1) × timeout` plus backoffs. Retries multiply with route<br>retries, since each route attempt re-runs its callouts.|
 |`<CalloutBackendPolicies>.retry.attempts`|integer|Maximum number of retries after the original request. `0` disables retries.|
 |`<CalloutBackendPolicies>.retry.backoff`|string|Delay between retry attempts.|
 |`<CalloutBackendPolicies>.retry.codes`|[]integer|HTTP response status codes that should be retried. Defaults to none.|
