@@ -28,7 +28,7 @@ use crate::proxy::{ProxyError, ProxyResponseReason, dtrace};
 use crate::telemetry::log::{RequestLog, copy_span_writer};
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::transport::stream::{TCPConnectionInfo, TLSConnectionInfo};
-use crate::types::agent::SimpleBackendReferenceWithPolicies;
+use crate::types::agent::RetryableBackend;
 use crate::*;
 
 const TRACE_POLICY_KIND: &str = "ext_auth";
@@ -186,7 +186,7 @@ impl CacheConfig {
 pub struct ExtAuthz {
 	/// Backend that receives authorization checks and policies used when connecting to it.
 	#[serde(flatten)]
-	pub target: SimpleBackendReferenceWithPolicies,
+	pub target: RetryableBackend,
 	/// Protocol used to call the authorization service. Use gRPC unless the service only supports HTTP.
 	#[serde(default)]
 	pub protocol: Protocol,
@@ -212,6 +212,14 @@ pub struct ExtAuthz {
 }
 
 impl ExtAuthz {
+	/// Rejects settings the selected protocol cannot honor.
+	pub fn validate(&self) -> anyhow::Result<()> {
+		if matches!(self.protocol, Protocol::Grpc { .. }) && self.target.policies.has_retry() {
+			anyhow::bail!("extAuthz retry is only supported with protocol.http");
+		}
+		Ok(())
+	}
+
 	pub fn with_configured_cache_store(mut self) -> Self {
 		self.cache_store = self
 			.cache
@@ -776,7 +784,7 @@ impl ExtAuthz {
 		// Else, use the original URL path.
 		let rb = ::http::Request::builder().method(req.method()).uri(path);
 		let mut check_req = rb
-			.body(http::Body::from(body))
+			.body(http::Body::empty())
 			.map_err(|e| ProxyError::Processing(e.into()))?;
 		copy_span_writer(req.extensions(), check_req.extensions_mut());
 
@@ -819,14 +827,8 @@ impl ExtAuthz {
 		check_req
 			.extensions_mut()
 			.insert(BackendRequestTimeout(Duration::from_secs(2)));
-		let resp = client
-			.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::ExtAuthz)
-			.call_reference_with_policies(
-				check_req,
-				&self.target.target,
-				self.target.policies.as_slice(),
-			)
-			.await;
+		let client = client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::ExtAuthz);
+		let resp = self.target.call(&client, check_req.map(|_| body)).await;
 		let mut resp = match resp {
 			Ok(r) => r,
 			Err(e) => {

@@ -5282,7 +5282,7 @@ impl PolicyClient {
 		}
 	}
 
-	pub(crate) fn copy_parent_buffer_limit(&self, req: &mut Request) {
+	pub(crate) fn copy_parent_buffer_limit<B>(&self, req: &mut ::http::Request<B>) {
 		if let Some(limit) = self.context.as_ref().and_then(|c| c.buffer_limit.clone()) {
 			req.extensions_mut().insert(limit);
 		}

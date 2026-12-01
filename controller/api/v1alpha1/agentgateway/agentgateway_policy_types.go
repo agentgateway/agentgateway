@@ -321,6 +321,12 @@ type PromptGuardPolicy struct {
 	// Settings for authenticating to the prompt guard provider.
 	// +optional
 	Auth *PromptGuardAuth `json:"auth,omitempty"`
+
+	// Retry calls to the prompt guard provider. Each attempt has its own request
+	// timeout (`http.requestTimeout`), so a provider that keeps timing out can take
+	// `(attempts + 1) × timeout` plus backoffs. Retries multiply with route retries.
+	// +optional
+	Retry *Retry `json:"retry,omitempty"`
 }
 
 func (p *PromptGuardPolicy) BackendSimple() *BackendSimple {
