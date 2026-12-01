@@ -136,6 +136,12 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			true,
 		),
 		("countTokens", GeminiCountTokens, Op::CountTokens, true),
+		(
+			"embedContent|batchEmbedContents",
+			Detect,
+			Op::Embeddings,
+			false,
+		),
 	] {
 		endpoints.push(ServingEndpoint {
 			matcher: EndpointMatch::Regex(regex::Regex::new(&format!(
@@ -1179,15 +1185,18 @@ pub(crate) fn rewrite_uri_model(req: &mut Request, target: &str) -> RouterResult
 }
 
 pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
-	if path.ends_with(":streamRawPredict") || path.ends_with(":rawPredict") {
-		return rewrite_publishers_path_model(path, target);
+	if let Some((prefix, _, method)) = llm::types::detect::vertex_publisher_model_path(path) {
+		return Some(format!(
+			"{prefix}/models/{}:{method}",
+			encode_model_path_segment(target)
+		));
 	}
 	if path.ends_with(":generateContent")
 		|| path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":countTokens")
 	{
 		if path.contains("/publishers/") {
-			return rewrite_publishers_path_model(path, target);
+			return None;
 		}
 		// Gemini API: /v1beta/models/{model}:{suffix}
 		let (prefix, rest) = path.split_once("/models/")?;
@@ -1213,22 +1222,6 @@ pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 		}
 	}
 	None
-}
-
-fn rewrite_publishers_path_model(path: &str, target: &str) -> Option<String> {
-	// Vertex: .../publishers/{publisher}/models/{model}:{suffix}
-	// Preserve the publisher from the path; only rewrite the model id. Matching only
-	// `publishers/anthropic` incorrectly dropped virtual-model rewrites for other publishers.
-	let (prefix, rest) = path.split_once("/publishers/")?;
-	let (publisher, after_publisher) = rest.split_once("/models/")?;
-	if publisher.is_empty() {
-		return None;
-	}
-	let (_, suffix) = after_publisher.split_once(':')?;
-	Some(format!(
-		"{prefix}/publishers/{publisher}/models/{}:{suffix}",
-		encode_model_path_segment(target)
-	))
 }
 
 fn encode_model_path_segment(model: &str) -> String {
