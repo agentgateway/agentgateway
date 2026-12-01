@@ -1550,7 +1550,9 @@ pub mod typed {
 			signature: String,
 		},
 		CitationsDelta {
-			#[serde(default)]
+			#[serde(default, skip_serializing_if = "Option::is_none")]
+			citation: Option<serde_json::Value>,
+			#[serde(default, skip_serializing_if = "Vec::is_empty")]
 			citations: Vec<serde_json::Value>,
 		},
 	}

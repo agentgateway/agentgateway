@@ -926,7 +926,8 @@ pub mod from_messages {
 					// Intermediate progress event; no block state change needed.
 					responses::ResponseStreamEvent::ResponseInProgress(_) => {},
 					// Text finalization is handled by ResponseContentPartDone.
-					responses::ResponseStreamEvent::ResponseOutputTextDone(_) => {},
+					responses::ResponseStreamEvent::ResponseOutputTextDone(_)
+					| responses::ResponseStreamEvent::ResponseOutputTextAnnotationAdded(_) => {},
 					responses::ResponseStreamEvent::ResponseReasoningTextDelta(_)
 					| responses::ResponseStreamEvent::ResponseReasoningTextDone(_) => {},
 				},

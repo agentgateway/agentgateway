@@ -71,6 +71,28 @@ impl Request {
 			.as_deref()
 			.is_some_and(|model| model.starts_with("gpt-") || model.contains("openai.gpt-"))
 	}
+
+	/// Reject provider-specific `web_search_options` extension fields (`max_uses`,
+	/// `allowed_domains`, `blocked_domains`) before serializing a Chat Completions request to
+	/// an OpenAI-compatible upstream that only accepts standard `search_context_size` and
+	/// `user_location`.
+	pub fn validate_openai_web_search_options(&self) -> Result<(), AIError> {
+		let Some(obj) = self
+			.rest
+			.get("web_search_options")
+			.and_then(serde_json::Value::as_object)
+		else {
+			return Ok(());
+		};
+		for field in ["max_uses", "allowed_domains", "blocked_domains"] {
+			if obj.get(field).is_some_and(|v| !v.is_null()) {
+				return Err(AIError::UnsupportedConversion(strng::new(format!(
+					"web_search_options.{field} is not supported by OpenAI Chat Completions"
+				))));
+			}
+		}
+		Ok(())
+	}
 }
 
 /// Options for streaming response. Only set this when you set `stream: true`.
@@ -866,15 +888,79 @@ pub mod typed {
 		ChatCompletionRequestUserMessage as RequestUserMessage,
 		ChatCompletionRequestUserMessageContent as RequestUserMessageContent,
 		ChatCompletionRequestUserMessageContentPart as RequestUserMessageContentPart,
+		ChatCompletionResponseMessageAnnotation as Annotation,
 		ChatCompletionStreamOptions as StreamOptions, ChatCompletionTool as FunctionTool,
 		ChatCompletionToolChoiceOption as ToolChoiceOption, ChatCompletionToolChoiceOption,
 		ChatCompletionTools as Tool, FileObject, FinishReason, FunctionCall, FunctionCallStream,
 		FunctionName, FunctionObject, FunctionType, ImageUrl, PredictionContent,
 		PromptCacheBreakpointParam, PromptCacheBreakpointParamMode, ReasoningEffort, ResponseFormat,
 		ResponseFormatJsonSchema, ResponseModalities as ChatCompletionModalities, Role,
-		StopConfiguration as Stop, ToolChoiceOptions, WebSearchOptions,
+		StopConfiguration as Stop, ToolChoiceOptions, UrlCitation, WebSearchContextSize,
+		WebSearchUserLocationType,
 	};
 	use serde::{Deserialize, Serialize};
+
+	/// Approximate location parameters for web search.
+	#[derive(Clone, Serialize, Debug, Default, Deserialize, PartialEq)]
+	pub struct WebSearchLocation {
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub country: Option<String>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub region: Option<String>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub city: Option<String>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub timezone: Option<String>,
+	}
+
+	#[derive(Clone, Serialize, Debug, Deserialize, PartialEq)]
+	pub struct WebSearchUserLocation {
+		pub r#type: WebSearchUserLocationType,
+		pub approximate: WebSearchLocation,
+	}
+
+	/// Options for the web search tool.
+	/// Standard OpenAI Chat fields (`search_context_size`, `user_location`) serialize on the wire;
+	/// provider-specific extension fields (`max_uses`, `allowed_domains`, `blocked_domains`) are
+	/// deserialized-only on the typed struct (native passthrough requests are validated separately
+	/// via [`super::Request::validate_openai_web_search_options`]).
+	#[derive(Clone, Serialize, Debug, Default, Deserialize, PartialEq)]
+	pub struct WebSearchOptions {
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub search_context_size: Option<WebSearchContextSize>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub user_location: Option<WebSearchUserLocation>,
+		#[serde(default, skip_serializing)]
+		pub max_uses: Option<u32>,
+		#[serde(default, skip_serializing)]
+		pub allowed_domains: Option<Vec<String>>,
+		#[serde(default, skip_serializing)]
+		pub blocked_domains: Option<Vec<String>>,
+	}
+
+	/// Leniently deserialize `annotations`, skipping unknown annotation types or malformed items
+	/// so upstream additive changes never fail response or stream-chunk parsing.
+	fn deserialize_annotations_lenient<'de, D>(
+		deserializer: D,
+	) -> Result<Option<Vec<Annotation>>, D::Error>
+	where
+		D: serde::Deserializer<'de>,
+	{
+		let Some(items) = Option::<Vec<serde_json::Value>>::deserialize(deserializer)? else {
+			return Ok(None);
+		};
+		let parsed: Vec<Annotation> = items
+			.into_iter()
+			.filter_map(|item| match serde_json::from_value::<Annotation>(item) {
+				Ok(ann) => Some(ann),
+				Err(err) => {
+					tracing::debug!(error = %err, "skipping unrecognized or malformed chat annotation");
+					None
+				},
+			})
+			.collect();
+		Ok((!parsed.is_empty()).then_some(parsed))
+	}
 
 	#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
 	pub struct MessageToolCall {
@@ -1175,6 +1261,14 @@ pub mod typed {
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub refusal: Option<String>,
 
+		/// Annotations for the streamed delta, such as URL citations from web search.
+		#[serde(
+			default,
+			deserialize_with = "deserialize_annotations_lenient",
+			skip_serializing_if = "Option::is_none"
+		)]
+		pub annotations: Option<Vec<Annotation>>,
+
 		/// Agentgateway: added reasoning_content
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub reasoning_content: Option<String>,
@@ -1232,6 +1326,14 @@ pub mod typed {
 		/// The tool calls generated by the model, such as function calls.
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub tool_calls: Option<Vec<MessageToolCalls>>,
+
+		/// Annotations for the message, when applicable, as when using the web search tool.
+		#[serde(
+			default,
+			deserialize_with = "deserialize_annotations_lenient",
+			skip_serializing_if = "Option::is_none"
+		)]
+		pub annotations: Option<Vec<Annotation>>,
 
 		/// The role of the author of this message.
 		pub role: Role,
@@ -1638,6 +1740,7 @@ pub mod typed {
 				content: None,
 				refusal: None,
 				tool_calls: None,
+				annotations: None,
 				role: Role::Assistant,
 				function_call: None,
 				audio: None,

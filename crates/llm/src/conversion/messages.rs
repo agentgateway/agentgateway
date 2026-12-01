@@ -286,6 +286,362 @@ mod tests {
 				.is_none()
 		);
 	}
+
+	fn translate_completions_req(req: serde_json::Value) -> Result<serde_json::Value, AIError> {
+		let req: types::completions::Request = serde_json::from_value(req).unwrap();
+		let bytes = from_completions::translate(&req, None, None)?;
+		Ok(serde_json::from_slice(&bytes).unwrap())
+	}
+
+	#[test]
+	fn web_search_options_translates_to_anthropic_server_tool() {
+		let out = translate_completions_req(serde_json::json!({
+			"model": "claude-sonnet-4",
+			"messages": [{"role": "user", "content": "Latest Rust release?"}],
+			"tools": [{
+				"type": "function",
+				"function": {
+					"name": "get_weather",
+					"parameters": {"type": "object"}
+				}
+			}],
+			"web_search_options": {
+				"max_uses": 3,
+				"allowed_domains": ["rust-lang.org", "docs.rs"],
+				"user_location": {
+					"type": "approximate",
+					"approximate": {
+						"city": "San Francisco",
+						"region": "California",
+						"country": "US",
+						"timezone": "America/Los_Angeles"
+					}
+				}
+			}
+		}))
+		.unwrap();
+
+		let tools = out["tools"].as_array().unwrap();
+		assert_eq!(tools.len(), 2);
+		assert_eq!(tools[0]["name"], "get_weather");
+		assert_eq!(
+			tools[1],
+			serde_json::json!({
+				"type": "web_search_20250305",
+				"name": "web_search",
+				"max_uses": 3,
+				"allowed_domains": ["rust-lang.org", "docs.rs"],
+				"user_location": {
+					"type": "approximate",
+					"city": "San Francisco",
+					"region": "California",
+					"country": "US",
+					"timezone": "America/Los_Angeles"
+				}
+			})
+		);
+	}
+
+	#[test]
+	fn web_search_options_blocked_domains_and_empty_options() {
+		let empty = translate_completions_req(serde_json::json!({
+			"model": "claude-sonnet-4",
+			"messages": [{"role": "user", "content": "News?"}],
+			"web_search_options": {}
+		}))
+		.unwrap();
+		assert_eq!(
+			empty["tools"],
+			serde_json::json!([{"type": "web_search_20250305", "name": "web_search"}])
+		);
+
+		let blocked = translate_completions_req(serde_json::json!({
+			"model": "claude-sonnet-4",
+			"messages": [{"role": "user", "content": "News?"}],
+			"tool_choice": {"type": "function", "function": {"name": "web_search"}},
+			"web_search_options": {"blocked_domains": ["spam.example.com"]}
+		}))
+		.unwrap();
+		assert_eq!(
+			blocked["tools"],
+			serde_json::json!([{
+				"type": "web_search_20250305",
+				"name": "web_search",
+				"blocked_domains": ["spam.example.com"]
+			}])
+		);
+
+		let disabled = translate_completions_req(serde_json::json!({
+			"model": "claude-sonnet-4",
+			"messages": [{"role": "user", "content": "News?"}],
+			"tool_choice": "none",
+			"web_search_options": {}
+		}))
+		.unwrap();
+		assert!(disabled.get("tools").is_none());
+		assert!(disabled.get("tool_choice").is_none());
+	}
+
+	#[test]
+	fn web_search_options_ignores_search_context_size_and_rejects_conflicts() {
+		// Standard OpenAI search_context_size is ignored with a warning rather than failing.
+		let with_ctx = translate_completions_req(serde_json::json!({
+			"model": "claude-sonnet-4",
+			"messages": [{"role": "user", "content": "News?"}],
+			"web_search_options": {"search_context_size": "high"}
+		}))
+		.unwrap();
+		assert_eq!(
+			with_ctx["tools"],
+			serde_json::json!([{"type": "web_search_20250305", "name": "web_search"}])
+		);
+
+		let err = translate_completions_req(serde_json::json!({
+			"model": "claude-sonnet-4",
+			"messages": [{"role": "user", "content": "Hello"}],
+			"web_search_options": {"allowed_domains": ["a.com"], "blocked_domains": ["b.com"]}
+		}))
+		.expect_err("mutually exclusive domains must fail");
+		assert!(
+			matches!(&err, AIError::UnsupportedConversion(msg) if msg.contains("mutually exclusive")),
+			"unexpected error: {err:?}"
+		);
+
+		let collision = translate_completions_req(serde_json::json!({
+			"model": "claude-sonnet-4",
+			"messages": [{"role": "user", "content": "Hello"}],
+			"tools": [{
+				"type": "function",
+				"function": {"name": "web_search", "parameters": {"type": "object"}}
+			}],
+			"web_search_options": {}
+		}))
+		.expect_err("duplicate web_search tool name must fail");
+		assert!(
+			matches!(&collision, AIError::UnsupportedConversion(msg) if msg.contains("web_search")),
+			"unexpected error: {collision:?}"
+		);
+	}
+
+	#[test]
+	fn response_extracts_web_search_citations_rebases_offsets_and_skips_server_tool_use() {
+		let anthropic_resp = serde_json::json!({
+			"id": "msg_ws_1",
+			"type": "message",
+			"role": "assistant",
+			"model": "claude-sonnet-4",
+			"stop_reason": "end_turn",
+			"stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 20},
+			"content": [
+				{
+					"type": "text",
+					"text": "Searching 🔍..."
+				},
+				{
+					"type": "server_tool_use",
+					"id": "srvtoolu_1",
+					"name": "web_search",
+					"input": {"query": "rust 1.85"}
+				},
+				{
+					"type": "web_search_tool_result",
+					"tool_use_id": "srvtoolu_1",
+					"content": [{"type": "web_search_result", "url": "https://rust-lang.org", "title": "Rust"}]
+				},
+				{
+					"type": "text",
+					"text": "Rust is fast.",
+					"citations": [
+						{
+							"type": "web_search_result_location",
+							"url": "https://rust-lang.org",
+							"title": "Rust",
+							"cited_text": "fast",
+							"encrypted_index": "abc"
+						},
+						{
+							"type": "char_location",
+							"cited_text": "ignored",
+							"document_index": 0,
+							"start_char_index": 0,
+							"end_char_index": 4
+						}
+					]
+				},
+				{
+					"type": "text",
+					"text": " Very fast!",
+					"citations": [
+						{
+							"type": "web_search_result_location",
+							"url": "https://docs.rs",
+							"title": "Docs.rs",
+							"cited_text": "very fast",
+							"encrypted_index": "def"
+						}
+					]
+				}
+			]
+		});
+		let bytes = Bytes::from(serde_json::to_vec(&anthropic_resp).unwrap());
+		let resp = from_completions::translate_response(&bytes).unwrap();
+		let out: serde_json::Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+
+		let msg = &out["choices"][0]["message"];
+		assert_eq!(msg["content"], "Searching 🔍...Rust is fast. Very fast!");
+		assert!(msg.get("tool_calls").is_none());
+		// "Searching 🔍..." is 14 chars (emoji is 1 char, 4 bytes).
+		// "Rust is fast." is 13 chars -> [14, 27].
+		// " Very fast!" is 11 chars -> [27, 38].
+		assert_eq!(
+			msg["annotations"],
+			serde_json::json!([
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://rust-lang.org",
+						"title": "Rust",
+						"start_index": 14,
+						"end_index": 27
+					}
+				},
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://docs.rs",
+						"title": "Docs.rs",
+						"start_index": 27,
+						"end_index": 38
+					}
+				}
+			])
+		);
+	}
+
+	#[tokio::test]
+	async fn stream_emits_single_annotations_chunk_and_keeps_client_tool_indices() {
+		use http_body_util::BodyExt;
+
+		let sse = concat!(
+			"event: message_start\n",
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-4\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n",
+			"event: content_block_start\n",
+			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+			"event: content_block_delta\n",
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Intro: \"}}\n\n",
+			"event: content_block_stop\n",
+			"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+			"event: content_block_start\n",
+			"data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\",\"input\":{}}}\n\n",
+			"event: content_block_delta\n",
+			"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\":\\\"rust\\\"}\"}}\n\n",
+			"event: content_block_stop\n",
+			"data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+			"event: content_block_start\n",
+			"data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\",\"content\":[]}}\n\n",
+			"event: content_block_stop\n",
+			"data: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+			"event: content_block_start\n",
+			"data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+			"event: content_block_delta\n",
+			"data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://rust-lang.org\",\"title\":\"Rust\",\"cited_text\":\"fast\"}}}\n\n",
+			"event: content_block_delta\n",
+			"data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"Rust is fast.\"}}\n\n",
+			"event: content_block_stop\n",
+			"data: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
+			"event: content_block_start\n",
+			"data: {\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+			"event: content_block_delta\n",
+			"data: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://docs.rs\",\"title\":\"Docs.rs\",\"cited_text\":\"safe\"}}}\n\n",
+			"event: content_block_delta\n",
+			"data: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\" And safe.\"}}\n\n",
+			"event: content_block_stop\n",
+			"data: {\"type\":\"content_block_stop\",\"index\":4}\n\n",
+			"event: content_block_start\n",
+			"data: {\"type\":\"content_block_start\",\"index\":5,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_client\",\"name\":\"get_weather\",\"input\":{}}}\n\n",
+			"event: content_block_delta\n",
+			"data: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\\\"NYC\\\"}\"}}\n\n",
+			"event: content_block_stop\n",
+			"data: {\"type\":\"content_block_stop\",\"index\":5}\n\n",
+			"event: message_delta\n",
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":12}}\n\n",
+			"event: message_stop\n",
+			"data: {\"type\":\"message_stop\"}\n\n",
+		);
+
+		struct NoopReporter;
+		impl crate::StreamingUsageReporter for NoopReporter {
+			fn update(&self, _f: &mut dyn FnMut(&mut crate::LLMInfo)) {}
+			fn report_usage(&mut self) {}
+		}
+
+		let log = StreamingUsageGuard::new(Box::new(NoopReporter));
+		let body = from_completions::translate_stream(
+			Body::from(sse),
+			1024 * 1024,
+			log,
+			crate::LogContentFields::default(),
+		);
+		let raw = body.collect().await.unwrap().to_bytes();
+		let text = String::from_utf8(raw.to_vec()).unwrap();
+		let chunks: Vec<serde_json::Value> = text
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.filter(|data| *data != "[DONE]")
+			.map(|data| serde_json::from_str(data).unwrap())
+			.collect();
+
+		// Only the client tool_use should be emitted, starting at index 0.
+		let tool_call_chunks: Vec<&serde_json::Value> = chunks
+			.iter()
+			.filter(|c| c["choices"][0]["delta"].get("tool_calls").is_some())
+			.collect();
+		assert_eq!(tool_call_chunks.len(), 2);
+		assert_eq!(
+			tool_call_chunks[0]["choices"][0]["delta"]["tool_calls"][0]["index"],
+			0
+		);
+		assert_eq!(
+			tool_call_chunks[0]["choices"][0]["delta"]["tool_calls"][0]["function"]["name"],
+			"get_weather"
+		);
+
+		// All citations across both cited blocks are emitted in a single chunk on MessageDelta.
+		let annotation_chunks: Vec<&serde_json::Value> = chunks
+			.iter()
+			.filter(|c| c["choices"][0]["delta"].get("annotations").is_some())
+			.collect();
+		assert_eq!(annotation_chunks.len(), 1);
+		assert_eq!(
+			annotation_chunks[0]["choices"][0]["finish_reason"],
+			"tool_calls"
+		);
+		// "Intro: " = 7 chars; "Rust is fast." = 13 chars -> [7, 20]; " And safe." = 10 chars -> [20, 30].
+		assert_eq!(
+			annotation_chunks[0]["choices"][0]["delta"]["annotations"],
+			serde_json::json!([
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://rust-lang.org",
+						"title": "Rust",
+						"start_index": 7,
+						"end_index": 20
+					}
+				},
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://docs.rs",
+						"title": "Docs.rs",
+						"start_index": 20,
+						"end_index": 30
+					}
+				}
+			])
+		);
+	}
 }
 
 fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
@@ -346,6 +702,102 @@ pub mod from_completions {
 	use crate::types::completions::typed::UsagePromptDetails;
 	use crate::types::messages::typed as messages;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
+
+	const ANTHROPIC_WEB_SEARCH_TOOL_TYPE: &str = "web_search_20250305";
+	const ANTHROPIC_WEB_SEARCH_TOOL_NAME: &str = "web_search";
+
+	fn build_web_search_tool(
+		opts: &completions::WebSearchOptions,
+		existing_tools: &[messages::Tool],
+	) -> Result<messages::Tool, AIError> {
+		if existing_tools
+			.iter()
+			.any(|t| t.name() == ANTHROPIC_WEB_SEARCH_TOOL_NAME)
+		{
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"tools already contains a function named 'web_search', which conflicts with web_search_options"
+			)));
+		}
+		if opts.search_context_size.is_some() {
+			tracing::warn!(
+				"web_search_options.search_context_size is not supported by Anthropic web search; ignoring"
+			);
+		}
+		let allowed = opts.allowed_domains.as_deref().filter(|d| !d.is_empty());
+		let blocked = opts.blocked_domains.as_deref().filter(|d| !d.is_empty());
+		if allowed.is_some() && blocked.is_some() {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"web_search_options.allowed_domains and blocked_domains are mutually exclusive for Anthropic web search"
+			)));
+		}
+
+		let mut extra = HashMap::new();
+		if let Some(max_uses) = opts.max_uses {
+			extra.insert("max_uses".to_string(), serde_json::json!(max_uses));
+		}
+		if let Some(domains) = allowed {
+			extra.insert("allowed_domains".to_string(), serde_json::json!(domains));
+		}
+		if let Some(domains) = blocked {
+			extra.insert("blocked_domains".to_string(), serde_json::json!(domains));
+		}
+		if let Some(loc) = &opts.user_location
+			&& let Ok(serde_json::Value::Object(mut user_loc)) = serde_json::to_value(&loc.approximate)
+		{
+			user_loc.insert(
+				"type".to_string(),
+				serde_json::Value::String("approximate".to_string()),
+			);
+			extra.insert(
+				"user_location".to_string(),
+				serde_json::Value::Object(user_loc),
+			);
+		}
+
+		Ok(messages::Tool::Server(messages::ServerTool {
+			tool_type: ANTHROPIC_WEB_SEARCH_TOOL_TYPE.to_string(),
+			name: ANTHROPIC_WEB_SEARCH_TOOL_NAME.to_string(),
+			cache_control: None,
+			extra,
+		}))
+	}
+
+	fn extract_anthropic_url_citations(
+		citations: &[serde_json::Value],
+		block_start: usize,
+		block_end: usize,
+	) -> Vec<completions::Annotation> {
+		if block_start >= block_end {
+			return Vec::new();
+		}
+		let start_index = u32::try_from(block_start).unwrap_or(u32::MAX);
+		let end_index = u32::try_from(block_end).unwrap_or(u32::MAX);
+		citations
+			.iter()
+			.filter(|c| {
+				c.get("type").and_then(serde_json::Value::as_str) == Some("web_search_result_location")
+			})
+			.filter_map(|c| {
+				let url = c
+					.get("url")
+					.and_then(serde_json::Value::as_str)
+					.filter(|u| !u.is_empty())?;
+				let title = c
+					.get("title")
+					.and_then(serde_json::Value::as_str)
+					.unwrap_or_default()
+					.to_string();
+				Some(completions::Annotation::UrlCitation {
+					url_citation: completions::UrlCitation {
+						url: url.to_string(),
+						title,
+						start_index,
+						end_index,
+					},
+				})
+			})
+			.collect()
+	}
 
 	fn cache_control(
 		breakpoint: &Option<completions::PromptCacheBreakpointParam>,
@@ -752,30 +1204,38 @@ pub mod from_completions {
 			})
 			.collect::<Result<Vec<_>, _>>()?;
 
-		let tools = if let Some(tools) = req.tools {
-			let mapped_tools: Vec<_> = tools
-				.iter()
-				.filter_map(|tool| match tool {
-					completions::Tool::Function(function_tool) => {
-						Some(messages::Tool::Custom(messages::CustomTool {
-							name: function_tool.function.name.clone(),
-							strict: None,
-							description: function_tool.function.description.clone(),
-							input_schema: function_tool
-								.function
-								.parameters
-								.clone()
-								.unwrap_or_default(),
-							cache_control: None,
-						}))
-					},
-					_ => None,
-				})
-				.collect();
-			Some(mapped_tools)
-		} else {
-			None
-		};
+		let mut mapped_tools: Vec<messages::Tool> = req
+			.tools
+			.as_ref()
+			.into_iter()
+			.flatten()
+			.filter_map(|tool| match tool {
+				completions::Tool::Function(function_tool) => {
+					Some(messages::Tool::Custom(messages::CustomTool {
+						name: function_tool.function.name.clone(),
+						strict: None,
+						description: function_tool.function.description.clone(),
+						input_schema: function_tool
+							.function
+							.parameters
+							.clone()
+							.unwrap_or_default(),
+						cache_control: None,
+					}))
+				},
+				_ => None,
+			})
+			.collect();
+		let tool_choice_is_none = matches!(
+			req.tool_choice,
+			Some(completions::ToolChoiceOption::Mode(
+				completions::ToolChoiceOptions::None
+			))
+		);
+		if !tool_choice_is_none && let Some(web_search_options) = &req.web_search_options {
+			mapped_tools.push(build_web_search_tool(web_search_options, &mapped_tools)?);
+		}
+		let tools = (req.tools.is_some() || !mapped_tools.is_empty()).then_some(mapped_tools);
 		let metadata = req.user.map(|user| messages::Metadata {
 			fields: HashMap::from([("user_id".to_string(), user)]),
 		});
@@ -800,7 +1260,11 @@ pub mod from_completions {
 				})
 			},
 			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::None)) => {
-				Some(messages::ToolChoice::None {})
+				if !has_tools && req.web_search_options.is_some() {
+					None
+				} else {
+					Some(messages::ToolChoice::None {})
+				}
 			},
 			None if disable_parallel_tool_use.is_some() && has_tools => {
 				Some(messages::ToolChoice::Auto {
@@ -918,20 +1382,32 @@ pub mod from_completions {
 		let accounting = resp.usage.accounting();
 		// Convert Anthropic content blocks to OpenAI message content
 		let mut tool_calls: Vec<completions::MessageToolCalls> = Vec::new();
+		let mut annotations: Vec<completions::Annotation> = Vec::new();
 		let mut content = None;
+		let mut char_offset = 0usize;
 		let mut reasoning_content: Option<String> = None;
 		let mut reasoning_signatures = Vec::new();
 		for block in resp.content {
 			match block {
-				messages::ContentBlock::Text(messages::ContentTextBlock { text, .. }) => {
+				messages::ContentBlock::Text(messages::ContentTextBlock {
+					text, citations, ..
+				}) => {
 					// A message may contain multiple text blocks (e.g. text split around
-					// citations); concatenate them into the single OpenAI `content` field.
-					content.get_or_insert_with(String::new).push_str(&text)
+					// citations); concatenate them into the single OpenAI `content` field and
+					// rebase each block's citations onto the concatenated string.
+					let block_start = char_offset;
+					let block_end = block_start + text.chars().count();
+					char_offset = block_end;
+					content.get_or_insert_with(String::new).push_str(&text);
+					if let Some(serde_json::Value::Array(items)) = citations {
+						annotations.extend(extract_anthropic_url_citations(
+							&items,
+							block_start,
+							block_end,
+						));
+					}
 				},
 				messages::ContentBlock::ToolUse {
-					id, name, input, ..
-				}
-				| messages::ContentBlock::ServerToolUse {
 					id, name, input, ..
 				} => {
 					let Some(args) = serde_json::to_string(&input).ok() else {
@@ -948,6 +1424,9 @@ pub mod from_completions {
 						},
 					));
 				},
+				// Server-executed tools (e.g. web_search) run upstream and must not be
+				// emitted as client-side function `tool_calls`.
+				messages::ContentBlock::ServerToolUse { .. } => continue,
 				messages::ContentBlock::ToolResult { .. } => {
 					// Should be on the request path, not the response path
 					continue;
@@ -978,9 +1457,11 @@ pub mod from_completions {
 			}
 		}
 		let tool_calls = (!tool_calls.is_empty()).then_some(tool_calls);
+		let annotations = (!annotations.is_empty()).then_some(annotations);
 		let message = completions::ResponseMessage {
 			content,
 			tool_calls,
+			annotations,
 			reasoning_content,
 			reasoning_signature: match reasoning_signatures.as_slice() {
 				[signature] if !signature.is_empty() => Some(signature.clone()),
@@ -1084,6 +1565,33 @@ pub mod from_completions {
 			emitted_arguments: bool,
 		}
 
+		struct TextBlockCitations {
+			start_char_offset: usize,
+			char_len: usize,
+			raw_citations: Vec<serde_json::Value>,
+		}
+
+		impl TextBlockCitations {
+			fn new(start_char_offset: usize) -> Self {
+				Self {
+					start_char_offset,
+					char_len: 0,
+					raw_citations: Vec::new(),
+				}
+			}
+
+			fn into_annotations(self) -> Vec<completions::Annotation> {
+				if self.raw_citations.is_empty() {
+					return Vec::new();
+				}
+				extract_anthropic_url_citations(
+					&self.raw_citations,
+					self.start_char_offset,
+					self.start_char_offset + self.char_len,
+				)
+			}
+		}
+
 		let mut message_id = None;
 		let mut model = String::new();
 		// Anthropic states the role once in `message_start`, but the OpenAI chunk has no top-level
@@ -1097,6 +1605,13 @@ pub mod from_completions {
 		let mut last_token_at: Option<Instant> = None;
 		let mut next_tool_index = 0u32;
 		let mut ongoing_tool_calls: HashMap<usize, OngoingToolCall> = HashMap::new();
+		let mut total_text_chars = 0usize;
+		let mut active_text_blocks: std::collections::BTreeMap<usize, TextBlockCitations> =
+			std::collections::BTreeMap::new();
+		// Buffer citations across all text blocks and emit them once on `MessageDelta`:
+		// OpenAI Chat streaming SDKs (e.g. openai-python) cannot merge multiple unindexed
+		// `delta.annotations` arrays across chunks.
+		let mut pending_annotations: Vec<completions::Annotation> = Vec::new();
 		let mut completion = log_content.completion.then(String::new);
 		let mut tool_calls = super::StreamingToolCalls::new(log_content.tool_calls);
 
@@ -1155,10 +1670,15 @@ pub mod from_completions {
 					index,
 					content_block,
 				} => match content_block {
+					messages::ContentBlock::Text(text_block) => {
+						let mut state = TextBlockCitations::new(total_text_chars);
+						if let Some(serde_json::Value::Array(items)) = text_block.citations {
+							state.raw_citations.extend(items);
+						}
+						active_text_blocks.insert(index, state);
+						None
+					},
 					messages::ContentBlock::ToolUse {
-						id, name, input, ..
-					}
-					| messages::ContentBlock::ServerToolUse {
 						id, name, input, ..
 					} => {
 						let tool_index = next_tool_index;
@@ -1188,6 +1708,12 @@ pub mod from_completions {
 						);
 						mk(vec![choice], None)
 					},
+					messages::ContentBlock::ServerToolUse {
+						id, name, input, ..
+					} => {
+						tool_calls.start(index, id.as_str(), name.as_str(), &input);
+						None
+					},
 					_ => None,
 				},
 				messages::MessagesStreamEvent::ContentBlockDelta { delta, index } => {
@@ -1206,6 +1732,12 @@ pub mod from_completions {
 					let mut emit_chunk = true;
 					match delta {
 						messages::ContentBlockDelta::TextDelta { text } => {
+							let chars = text.chars().count();
+							let entry = active_text_blocks
+								.entry(index)
+								.or_insert_with(|| TextBlockCitations::new(total_text_chars));
+							entry.char_len += chars;
+							total_text_chars += chars;
 							if let Some(completion) = completion.as_mut() {
 								completion.push_str(&text);
 							}
@@ -1236,7 +1768,16 @@ pub mod from_completions {
 						messages::ContentBlockDelta::SignatureDelta { signature } => {
 							dr.reasoning_signature = Some(signature)
 						},
-						messages::ContentBlockDelta::CitationsDelta { .. } => {
+						messages::ContentBlockDelta::CitationsDelta {
+							citation,
+							citations,
+						} => {
+							let entry = active_text_blocks
+								.entry(index)
+								.or_insert_with(|| TextBlockCitations::new(total_text_chars));
+							entry
+								.raw_citations
+								.extend(citation.into_iter().chain(citations));
 							emit_chunk = false;
 						},
 					};
@@ -1267,11 +1808,30 @@ pub mod from_completions {
 						}
 						r.response.output_messages = tool_calls.take_output_messages(log_finish_reason.clone());
 					});
-					let choices = finish_reason.map_or_else(Vec::new, |finish_reason| {
-						vec![completions::ChatChoiceStream::with_finish_reason(
-							finish_reason,
-						)]
-					});
+					for (_, block) in std::mem::take(&mut active_text_blocks) {
+						pending_annotations.extend(block.into_annotations());
+					}
+					let annotations =
+						(!pending_annotations.is_empty()).then(|| std::mem::take(&mut pending_annotations));
+					let choices = match (finish_reason, annotations) {
+						(Some(finish_reason), annotations) => vec![completions::ChatChoiceStream {
+							delta: completions::StreamResponseDelta {
+								annotations,
+								..Default::default()
+							},
+							finish_reason: Some(finish_reason),
+							..Default::default()
+						}],
+						(None, Some(annotations)) => {
+							vec![completions::ChatChoiceStream::with_delta(
+								completions::StreamResponseDelta {
+									annotations: Some(annotations),
+									..Default::default()
+								},
+							)]
+						},
+						(None, None) => Vec::new(),
+					};
 					let cache_read_input_tokens = usage_acc.cache_read_input_tokens;
 					let cache_creation_input_tokens = usage_acc.cache_creation_input_tokens;
 					let prompt_tokens = usage_acc
@@ -1296,8 +1856,8 @@ pub mod from_completions {
 					)
 				},
 				messages::MessagesStreamEvent::ContentBlockStop { index } => {
-					match ongoing_tool_calls.remove(&index) {
-						Some(ongoing) if !ongoing.emitted_arguments => {
+					if let Some(ongoing) = ongoing_tool_calls.remove(&index) {
+						if !ongoing.emitted_arguments {
 							// If no arguments were emitted for a tool call, send a synthetic `{}`
 							// for compatibility.
 							let choice = completions::ChatChoiceStream::with_delta(
@@ -1314,8 +1874,14 @@ pub mod from_completions {
 								]),
 							);
 							mk(vec![choice], None)
-						},
-						_ => None,
+						} else {
+							None
+						}
+					} else if let Some(block) = active_text_blocks.remove(&index) {
+						pending_annotations.extend(block.into_annotations());
+						None
+					} else {
+						None
 					}
 				},
 				messages::MessagesStreamEvent::MessageStop => {
@@ -1357,7 +1923,12 @@ fn translate_stop_reason(resp: &messages::StopReason) -> completions::FinishReas
 		messages::StopReason::StopSequence => completions::FinishReason::Stop,
 		messages::StopReason::ToolUse => completions::FinishReason::ToolCalls,
 		messages::StopReason::Refusal => completions::FinishReason::ContentFilter,
-		messages::StopReason::PauseTurn => completions::FinishReason::Stop,
+		messages::StopReason::PauseTurn => {
+			tracing::warn!(
+				"Anthropic returned pause_turn; Chat Completions cannot carry server-tool continuation state, mapping to finish_reason=stop"
+			);
+			completions::FinishReason::Stop
+		},
 		messages::StopReason::ModelContextWindowExceeded => completions::FinishReason::Length,
 	}
 }

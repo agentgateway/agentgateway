@@ -1,0 +1,14 @@
+{
+  "model": "claude-sonnet-4-5",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What is the latest Rust release?"
+    }
+  ],
+  "web_search_options": {
+    "blocked_domains": [
+      "spam.example.com"
+    ]
+  }
+}
