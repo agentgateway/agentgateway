@@ -168,11 +168,15 @@ impl RequestRedirect {
 	pub fn apply(&self, req: &mut Request) -> Result<Response, Error> {
 		const DEFAULT_PATH: &PathMatch = &PathMatch::PathPrefix(strng::literal!("/"));
 		let path_match = req.extensions().get::<PathMatch>().unwrap_or(DEFAULT_PATH);
-		let uri = req
-			.extensions()
-			.get::<OriginalUrl>()
-			.map(|u| &u.0)
-			.unwrap_or_else(|| req.uri());
+		// The path and authority follow the routed request, but the query is the client's own so values
+		// injected for the upstream are not reflected.
+		let mut parts = req.uri().clone().into_parts();
+		if let Some(OriginalUrl(original)) = req.extensions().get::<OriginalUrl>() {
+			parts.path_and_query = original.path_and_query().cloned();
+			http::set_path_keep_query(&mut parts, req.uri().path().to_string())
+				.map_err(|_| Error::InvalidURI)?;
+		}
+		let uri = &Uri::from_parts(parts).map_err(|_| Error::InvalidURI)?;
 		let RequestRedirect {
 			scheme,
 			authority,

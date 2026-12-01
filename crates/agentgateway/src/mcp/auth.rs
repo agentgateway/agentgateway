@@ -175,7 +175,8 @@ pub struct McpResourceChallenge {
 
 impl McpResourceChallenge {
 	pub fn new(req: &Request, auth: &McpAuthentication) -> Self {
-		let request_path = req.uri().path();
+		let request_uri = request_uri_for_oauth_metadata(req);
+		let request_path = request_uri.path();
 		// If the `resource` is explicitly configured, use that as the base.
 		// Otherwise, derive it from the the request URL
 		let proxy_url = auth
