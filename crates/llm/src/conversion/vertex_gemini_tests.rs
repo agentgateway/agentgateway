@@ -529,6 +529,54 @@ fn parallel_tool_message_images_keep_function_responses_together() {
 	assert_eq!(images, [&json!("AAAA"), &json!("BBBB")]);
 }
 
+fn image_data(content: &Value) -> Vec<&Value> {
+	content["parts"]
+		.as_array()
+		.expect("parts")
+		.iter()
+		.filter_map(|p| p.get("inlineData").map(|d| &d["data"]))
+		.collect()
+}
+
+#[test]
+fn system_message_between_parallel_tool_messages_keeps_function_responses_together() {
+	let mut req = tool_messages_request(vec![json!([png("AAAA")]), json!([png("BBBB")])]);
+	req["messages"]
+		.as_array_mut()
+		.expect("messages")
+		.insert(3, json!({ "role": "system", "content": "Be brief." }));
+	let g = to_gemini(req);
+
+	assert_eq!(g["contents"].as_array().map(Vec::len), Some(4), "got: {g}");
+	let responses = g["contents"][2]["parts"].as_array().expect("responses");
+	assert_eq!(responses.len(), 2, "got: {g}");
+	assert!(
+		responses
+			.iter()
+			.all(|p| p.get("functionResponse").is_some())
+	);
+	assert_eq!(
+		image_data(&g["contents"][3]),
+		[&json!("AAAA"), &json!("BBBB")]
+	);
+}
+
+#[test]
+fn out_of_order_tool_message_images_follow_call_order() {
+	let mut req = tool_messages_request(vec![
+		json!([png("AAAA"), png("CCCC")]),
+		json!([png("BBBB")]),
+	]);
+	req["messages"].as_array_mut().expect("messages").swap(2, 3);
+	let g = to_gemini(req);
+
+	assert_eq!(
+		image_data(&g["contents"][3]),
+		[&json!("AAAA"), &json!("CCCC"), &json!("BBBB")],
+		"got: {g}"
+	);
+}
+
 #[test]
 fn text_tool_messages_add_no_user_entry() {
 	let g = to_gemini(tool_messages_request(vec![json!("sunny")]));
