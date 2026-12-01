@@ -83,6 +83,26 @@ pub mod request {
 				}
 			});
 
+			// OpenAI accepts `tool_choice` and `parallel_tool_calls` only beside tools. A choice that
+			// requires a tool still goes out, so the provider reports it.
+			let (tool_choice, parallel_tool_calls) = if tools.is_empty() {
+				let tool_choice = match tool_choice {
+					Some(ToolChoice::Auto | ToolChoice::None) => {
+						self.dropped.unsupported(|| "tool_choice".to_string());
+						None
+					},
+					choice => choice,
+				};
+				if parallel_tool_calls.is_some() {
+					self
+						.dropped
+						.unsupported(|| "tool_choice.disable_parallel_tool_use".to_string());
+				}
+				(tool_choice, None)
+			} else {
+				(tool_choice, parallel_tool_calls)
+			};
+
 			Ok(wire::Request {
 				model: Some(model),
 				messages: request_messages,
@@ -647,7 +667,8 @@ pub mod request {
 				Effort::Medium => Self::Medium,
 				Effort::High => Self::High,
 				Effort::Xhigh => Self::Xhigh,
-				Effort::Max => Self::Max,
+				// No OpenAI model takes `max` on Chat Completions; the newest stop at `xhigh`.
+				Effort::Max => Self::Xhigh,
 			}
 		}
 	}
@@ -667,8 +688,8 @@ pub mod reply {
 	use serde_json::Value;
 
 	use crate::AIError;
+	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{Drops, Reply, ReplyPart, StopReason, Usage};
-	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::types::completions::typed as wire;
 
 	/// Reads the first choice of a buffered reply; Messages has room for only one.
@@ -715,8 +736,14 @@ pub mod reply {
 		}
 
 		for (idx, call) in message.tool_calls.into_iter().flatten().enumerate() {
+			let path = || format!("choices[0].message.tool_calls[{idx}]");
 			let wire::MessageToolCalls::Function(call) = call else {
-				dropped.unread(|| format!("choices[0].message.tool_calls[{idx}]"));
+				dropped.unread(path);
+				continue;
+			};
+			// A call the client cannot run, such as one cut off by the token limit, is left out.
+			let Some(arguments) = tool_input(&call.function.arguments) else {
+				dropped.unread(path);
 				continue;
 			};
 			// A Gemini thought signature rides in a reasoning part placed before its tool call.
@@ -727,7 +754,7 @@ pub mod reply {
 				});
 			}
 			parts.push(ReplyPart::ToolCall {
-				arguments: conversion::tool_arguments_to_input(&call.function.arguments),
+				arguments,
 				id: call.id,
 				name: call.function.name,
 			});
@@ -752,6 +779,18 @@ pub mod reply {
 			service_tier,
 			usage: usage.as_ref().map(parse_usage),
 		})
+	}
+
+	/// Messages takes a tool input only as an object; empty or `null` arguments mean no input.
+	fn tool_input(arguments: &str) -> Option<Value> {
+		if arguments.trim().is_empty() {
+			return Some(Value::Object(serde_json::Map::new()));
+		}
+		match serde_json::from_str::<Value>(arguments).ok()? {
+			Value::Null => Some(Value::Object(serde_json::Map::new())),
+			input @ Value::Object(_) => Some(input),
+			_ => None,
+		}
 	}
 
 	// vLLM reports `stop_reason`; SGLang reports `matched_stop`.

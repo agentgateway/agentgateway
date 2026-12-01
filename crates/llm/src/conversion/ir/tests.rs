@@ -411,6 +411,45 @@ fn keeps_reasoning_with_tools_for_untagged_model() {
 	assert_eq!(dropped, []);
 }
 
+#[rstest]
+#[case::effort(json!({"output_config": {"effort": "max"}}))]
+#[case::budget(json!({"thinking": {"type": "enabled", "budget_tokens": 31999}}))]
+fn sends_max_effort_as_xhigh(#[case] fields: Value) {
+	let (request, _) = translate_completions(&request_with(fields), None).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+	assert_eq!(wire["reasoning_effort"], "xhigh");
+}
+
+/// OpenAI refuses a tool choice beside no tools; a choice that requires a tool is left for it to report.
+#[rstest]
+#[case::auto(
+	json!({"type": "auto", "disable_parallel_tool_use": true}),
+	None,
+	&["tool_choice", "tool_choice.disable_parallel_tool_use"],
+)]
+#[case::none(json!({"type": "none"}), None, &["tool_choice"])]
+#[case::any(
+	json!({"type": "any", "disable_parallel_tool_use": true}),
+	Some(json!("required")),
+	&["tool_choice.disable_parallel_tool_use"],
+)]
+fn drops_tool_choice_without_tools(
+	#[case] choice: Value,
+	#[case] expected_choice: Option<Value>,
+	#[case] expected_paths: &[&str],
+) {
+	let (request, dropped) =
+		translate_completions(&request_with(json!({"tool_choice": choice})), None).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+	assert_eq!(wire.get("tool_choice"), expected_choice.as_ref());
+	assert_eq!(wire.get("parallel_tool_calls"), None);
+	let paths = dropped
+		.iter()
+		.map(|dropped| dropped.path.as_str())
+		.collect::<Vec<_>>();
+	assert_eq!(paths, expected_paths);
+}
+
 /// The request sent upstream and what was left out of it.
 fn translate_request(
 	request: &types::messages::Request,
@@ -536,6 +575,43 @@ fn records_completions_reply_drops() {
 			("choices[0].message.tool_calls[1]", DropReason::Unread),
 		]
 	);
+}
+
+/// Messages takes a tool input only as an object, so a call with any other arguments is left out.
+#[rstest]
+#[case::object("{\"location\": \"Paris\"}", Some(json!({"location": "Paris"})))]
+#[case::empty("", Some(json!({})))]
+#[case::null("null", Some(json!({})))]
+#[case::invalid_json("{\"location\": \"Par", None)]
+#[case::not_an_object("[\"Paris\"]", None)]
+fn reads_completions_tool_arguments(#[case] arguments: &str, #[case] expected: Option<Value>) {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "tool_calls", "message": {
+			"role": "assistant",
+			"content": null,
+			"tool_calls": [
+				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": arguments}},
+			],
+		}},
+	]));
+	let mut dropped = ir::Drops::new(true);
+	let reply = ir::completions::reply::parse(reply, &mut dropped).expect("parses");
+	let wire = serde_json::to_value(ir::messages::reply::render(reply)).expect("serializes");
+	let dropped = dropped
+		.list
+		.iter()
+		.map(|dropped| dropped.path.as_str())
+		.collect::<Vec<_>>();
+	match expected {
+		Some(input) => {
+			assert_eq!(wire["content"][0]["input"], input);
+			assert_eq!(dropped, Vec::<&str>::new());
+		},
+		None => {
+			assert_eq!(wire["content"], json!([]));
+			assert_eq!(dropped, ["choices[0].message.tool_calls[0]"]);
+		},
+	}
 }
 
 #[test]

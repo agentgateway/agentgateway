@@ -28,14 +28,7 @@ info:
     "id": "[id]",
     "type": "message",
     "role": "assistant",
-    "content": [
-      {
-        "type": "tool_use",
-        "id": "call_1",
-        "name": "get_weather",
-        "input": "{\"location\": \"Par"
-      }
-    ],
+    "content": [],
     "model": "gpt-x",
     "stop_reason": "max_tokens",
     "stop_sequence": null,
@@ -52,20 +45,6 @@ info:
     "response_id": "chatcmpl-truncated-tool-call",
     "finish_reasons": [
       "length"
-    ],
-    "output_messages": [
-      {
-        "role": "assistant",
-        "content": [
-          {
-            "type": "tool_call",
-            "id": "call_1",
-            "name": "get_weather",
-            "arguments": "{\"location\": \"Par"
-          }
-        ],
-        "finish_reason": "max_tokens"
-      }
     ]
   }
 }
