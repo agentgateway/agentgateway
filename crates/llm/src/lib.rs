@@ -236,6 +236,7 @@ impl InputFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum DetectedOperation {
 	Chat,
+	TextCompletion,
 	GenerateContent,
 	Embeddings,
 	CountTokens,

@@ -1544,6 +1544,7 @@ fn gen_ai_operation_name(input_format: InputFormat) -> &'static str {
 		InputFormat::CountTokens | InputFormat::GeminiCountTokens => "count_tokens",
 		InputFormat::Detect(Some(operation)) => match operation {
 			DetectedOperation::Chat => "chat",
+			DetectedOperation::TextCompletion => "text_completion",
 			DetectedOperation::GenerateContent => "generate_content",
 			DetectedOperation::Embeddings => "embeddings",
 			DetectedOperation::CountTokens => "count_tokens",
@@ -3669,6 +3670,10 @@ mod tests {
 			(InputFormat::GeminiCountTokens, "count_tokens"),
 			(InputFormat::Detect(None), "unknown"),
 			(InputFormat::Detect(Some(DetectedOperation::Chat)), "chat"),
+			(
+				InputFormat::Detect(Some(DetectedOperation::TextCompletion)),
+				"text_completion",
+			),
 		] {
 			for streaming in [false, true] {
 				for has_response in [false, true] {
