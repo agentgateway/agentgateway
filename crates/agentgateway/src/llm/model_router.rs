@@ -1001,7 +1001,7 @@ fn model_name_matches(pattern: &str, model: &str) -> bool {
 }
 
 /// Exposes the request model as `llm.requestModel` and, if requested, the parsed JSON body as
-/// `llmRequest` to policy CEL.
+/// `llmRequest` to policy CEL. Multipart requests only expose model metadata.
 pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -> RouterResult<()> {
 	// Clear first so a failed parse below leaves no model rather than a stale one. This runs again
 	// after route policies and virtual model rewrites, so keep the model seen first.
@@ -1009,13 +1009,14 @@ pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -
 		.extensions_mut()
 		.remove::<cel::RequestModel>()
 		.map(|m| m.original_model);
+	let include_json_body = include_body && multipart_boundary(req).is_none();
 	let path_model = llm::types::detect::extract_model_from_path(req.uri().path()).is_some();
-	if include_body || !path_model {
+	if include_json_body || !path_model {
 		// Reject unreadable bodies (too large, or failing to decode) rather than evaluating policies
 		// without the model. A failed decode also leaves the body unusable.
 		body_bytes(req).await?;
 	}
-	if include_body {
+	if include_json_body {
 		let _ = json_body(req).await;
 	}
 	if let Ok(requested) = requested_model(req).await {
@@ -2361,6 +2362,56 @@ mod tests {
 			.await
 			.expect("multipart body should parse");
 		assert!(rewritten.is_none());
+	}
+
+	#[rstest::rstest]
+	#[case("/v1/audio/transcriptions", "audio-model", None)]
+	#[case(
+		"/v1beta/models/path-model:generateContent",
+		"path-model",
+		Some(BufferLimit(0))
+	)]
+	#[tokio::test]
+	async fn llm_cel_context_exposes_multipart_model_without_json_body(
+		#[case] path: &str,
+		#[case] expected_model: &str,
+		#[case] limit: Option<BufferLimit>,
+	) {
+		let body = Bytes::from_static(
+			concat!(
+				"--audio-boundary\r\n",
+				"Content-Disposition: form-data; name=\"model\"\r\n",
+				"\r\n",
+				"audio-model\r\n",
+				"--audio-boundary--\r\n",
+			)
+			.as_bytes(),
+		);
+		let mut req = ::http::Request::builder()
+			.uri(path)
+			.header(
+				::http::header::CONTENT_TYPE,
+				"multipart/form-data; boundary=audio-boundary",
+			)
+			.body(http::Body::from(body.clone()))
+			.unwrap();
+
+		if let Some(limit) = limit {
+			req.extensions_mut().insert(limit);
+		}
+
+		set_llm_cel_context(&mut req, true)
+			.await
+			.expect("multipart request should populate CEL model metadata");
+		let model = req.extensions().get::<cel::RequestModel>().unwrap();
+		assert_eq!(model.request_model.as_str(), expected_model);
+		assert!(req.body().extension::<crate::json::ParsedJson>().is_none());
+		assert_eq!(
+			http::read_body_with_limit(req.into_body(), 1024)
+				.await
+				.expect("multipart request body"),
+			body
+		);
 	}
 
 	#[tokio::test]
