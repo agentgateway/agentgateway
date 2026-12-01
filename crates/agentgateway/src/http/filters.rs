@@ -168,6 +168,11 @@ impl RequestRedirect {
 	pub fn apply(&self, req: &mut Request) -> Result<Response, Error> {
 		const DEFAULT_PATH: &PathMatch = &PathMatch::PathPrefix(strng::literal!("/"));
 		let path_match = req.extensions().get::<PathMatch>().unwrap_or(DEFAULT_PATH);
+		let uri = req
+			.extensions()
+			.get::<OriginalUrl>()
+			.map(|u| &u.0)
+			.unwrap_or_else(|| req.uri());
 		let RequestRedirect {
 			scheme,
 			authority,
@@ -176,7 +181,7 @@ impl RequestRedirect {
 		} = self;
 		let new_scheme = scheme
 			.as_ref()
-			.or_else(|| req.uri().scheme())
+			.or_else(|| uri.scheme())
 			.cloned()
 			.unwrap_or(Scheme::HTTP);
 		let authority = match authority {
@@ -184,11 +189,11 @@ impl RequestRedirect {
 			None | Some(HostRedirect::None)
 				if scheme == &Some(Scheme::HTTP) || scheme == &Some(Scheme::HTTPS) =>
 			{
-				req.uri().host().ok_or(Error::InvalidURI)?.parse()?
+				uri.host().ok_or(Error::InvalidURI)?.parse()?
 			},
-			_ => rewrite_host(authority, req.uri(), scheme.as_ref(), &new_scheme)?,
+			_ => rewrite_host(authority, uri, scheme.as_ref(), &new_scheme)?,
 		};
-		let path_and_query = rewrite_path(path, path_match, req.uri())?;
+		let path_and_query = rewrite_path(path, path_match, uri)?;
 		let new = Uri::builder()
 			.scheme(new_scheme)
 			.authority(authority)
@@ -230,7 +235,9 @@ pub struct UrlRewrite {
 	pub path: Option<PathRedirect>,
 }
 
-/// OriginalUrl is an HTTP Extension that signals the original URI when a URI was rewritten
+/// OriginalUrl is an HTTP Extension holding the normalized URI as received from the client, before
+/// any policy mutates it. Client-visible URLs are derived from it so that values injected for the
+/// upstream (such as backend credentials) are never reflected to the client.
 #[derive(Debug, Clone)]
 pub struct OriginalUrl(pub Uri);
 
@@ -268,8 +275,6 @@ impl UrlRewrite {
 			.unwrap_or(DEFAULT_PATH)
 			.clone();
 		let UrlRewrite { authority, path } = self;
-		let orig = req.uri().clone();
-		req.extensions_mut().insert(OriginalUrl(orig));
 		req.extensions_mut().insert(AppliedUrlRewrite {
 			path: path.clone(),
 			path_match: path_match.clone(),

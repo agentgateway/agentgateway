@@ -867,6 +867,8 @@ impl HTTPProxy {
 
 		crate::http::mark_sensitive_headers(req, &self.inputs.cfg.sensitive_headers);
 		normalize_uri(self.is_https(), req)?;
+		let original_url = http::filters::OriginalUrl(req.uri().clone());
+		req.extensions_mut().insert(original_url);
 		set_destination_hostname(req);
 		Ok(bind)
 	}

@@ -415,7 +415,6 @@ impl ModelRouter {
 		client: &PolicyClient,
 	) -> ResolveResult {
 		if !self.path_prefix.is_empty() {
-			let original = req.uri().clone();
 			let rewritten = http::modify_req_uri(req, |uri| {
 				let path = uri
 					.path_and_query
@@ -439,9 +438,6 @@ impl ModelRouter {
 					),
 				);
 			}
-			req
-				.extensions_mut()
-				.get_or_insert(crate::http::filters::OriginalUrl(original));
 		}
 		if is_responses_websocket(req) {
 			let mut response = llm_error_response(
@@ -1806,7 +1802,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn prefix_rewrite_preserves_original_uri_and_rejects_partial_segment() {
+	async fn prefix_rewrite_uses_original_uri_and_rejects_partial_segment() {
 		let router = ModelRouter::new(vec![], vec![]).with_path_prefix("/foo".to_string());
 		let original: ::http::Uri = "/public/foo/v1/models?trace=1".parse().unwrap();
 		let mut req = ::http::Request::builder()
@@ -1815,7 +1811,7 @@ mod tests {
 			.unwrap();
 		req
 			.extensions_mut()
-			.insert(crate::http::filters::OriginalUrl(original.clone()));
+			.insert(crate::http::filters::OriginalUrl(original));
 		assert_eq!(
 			router.trace_path(&req).as_deref(),
 			Some("/public/foo/v1/models")
@@ -1832,14 +1828,6 @@ mod tests {
 		};
 		assert_eq!(response.status(), ::http::StatusCode::OK);
 		assert_eq!(req.uri(), "/v1/models?trace=1");
-		assert_eq!(
-			req
-				.extensions()
-				.get::<crate::http::filters::OriginalUrl>()
-				.unwrap()
-				.0,
-			original
-		);
 		for uri in ["/foobar/v1/models", "/foo", "example.com:443"] {
 			let mut req = ::http::Request::builder()
 				.uri(uri)
