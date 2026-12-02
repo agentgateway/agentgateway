@@ -2461,6 +2461,17 @@
             }
           ]
         },
+        "aauth": {
+          "description": "Authenticate incoming requests using AAuth (HTTP Message Signing).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAAuthConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "extAuthz": {
           "description": "Authorize incoming requests by calling an external authorization service.",
           "anyOf": [
@@ -7896,6 +7907,70 @@
         }
       ]
     },
+    "LocalAAuthConfig": {
+      "description": "User-facing AAuth policy configuration. Parsed from YAML and turned into [`AAuth`] via\n[`LocalAAuthConfig::try_build`].",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "Controls whether requests must carry a valid AAuth signature.",
+          "$ref": "#/$defs/AAuthMode",
+          "default": "strict"
+        },
+        "requiredScheme": {
+          "description": "Minimum acceptable signature-key scheme.\n\nOrdered by strength: `hwk` < `jwks`. A request signed with a stronger scheme always\nsatisfies a weaker requirement. These are policy levels, not wire tokens: `jwks` is\nsatisfied by a `Signature-Key` scheme of `jwks_uri`.",
+          "$ref": "#/$defs/AAuthRequiredScheme",
+          "default": "hwk"
+        },
+        "timestampTolerance": {
+          "description": "Maximum permitted clock skew in seconds between the signer's `created` timestamp and\nlocal time. Defaults to 60.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 60
+        },
+        "allowInsecureHttpIssuer": {
+          "description": "Accept `http://` loopback URLs as `jwks_uri` discovery identifiers.\n\nIntended for local development against `http://localhost` only. Production deployments\nMUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth\nservers.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "AAuthMode": {
+      "description": "Controls how missing or invalid signatures are handled.",
+      "oneOf": [
+        {
+          "description": "Require a valid AAuth signature meeting `requiredScheme`. Reject otherwise.\nThis is the default.",
+          "type": "string",
+          "const": "strict"
+        },
+        {
+          "description": "Verify the signature if present, but allow unsigned requests through.\nUseful for incremental rollout — log first, enforce later.",
+          "type": "string",
+          "const": "optional"
+        },
+        {
+          "description": "Verify the signature if present, but allow requests with invalid signatures through.\nUseful for extracting AAuth claims for observability without enforcing — verification\noutcome is still recorded in logs.",
+          "type": "string",
+          "const": "permissive"
+        }
+      ]
+    },
+    "AAuthRequiredScheme": {
+      "description": "Minimum scheme strength accepted by the policy.\n\nStrength hierarchy (low → high): `hwk` < `jwks`. A request signed at level N satisfies\nany requirement at level ≤ N.\n\n**Naming note:** the policy values here are policy-level identifiers for *categories* of\nsigning schemes, NOT the on-the-wire Signature-Key scheme tokens defined by\ndraft-hardt-httpbis-signature-key. The mapping is:\n\n| Policy value | Accepted `Signature-Key` schemes on the wire        |\n|--------------|------------------------------------------------------|\n| `hwk`        | any (`hwk` or `jwks_uri`)                            |\n| `jwks`       | `jwks_uri` — the bare `jwks` token is NOT a valid    |\n|              | wire scheme and is rejected by the verifier          |",
+      "oneOf": [
+        {
+          "description": "Accepts any signed request — pseudonymous `hwk` or identified `jwks_uri`.",
+          "type": "string",
+          "const": "hwk"
+        },
+        {
+          "description": "Requires the identified scheme: `Signature-Key: ...=jwks_uri;...`. The bare\n`scheme=jwks` (used by some pre-04 drafts) is not a valid wire form and is\nrejected by the verifier.",
+          "type": "string",
+          "const": "jwks"
+        }
+      ]
+    },
     "LocalExplicitOrConditional_ExtAuthz": {
       "anyOf": [
         {
@@ -11091,6 +11166,17 @@
             }
           ]
         },
+        "aauth": {
+          "description": "Authenticate incoming requests using AAuth (HTTP Message Signing).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAAuthConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "authorization": {
           "description": "Authorization rules for incoming HTTP requests.",
           "anyOf": [
@@ -12668,6 +12754,17 @@
             }
           ]
         },
+        "aauth": {
+          "description": "Authenticate incoming requests using AAuth (HTTP Message Signing).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAAuthConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "authorization": {
           "description": "Authorization rules for incoming HTTP requests.",
           "anyOf": [
@@ -12815,6 +12912,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/LocalJwtConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aauth": {
+          "description": "Authenticate incoming requests using AAuth (HTTP Message Signing).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAAuthConfig"
             },
             {
               "type": "null"
@@ -14130,6 +14238,17 @@
             }
           ]
         },
+        "aauth": {
+          "description": "Authenticate incoming requests using AAuth (HTTP Message Signing).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAAuthConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "authorization": {
           "description": "Authorization rules for incoming HTTP requests.",
           "anyOf": [
@@ -14619,6 +14738,10 @@
           "title": "jwtAuth"
         },
         {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/aauth",
+          "title": "aauth"
+        },
+        {
           "$ref": "#/$defs/LocalLLMPolicy/properties/authorization",
           "title": "authorization"
         },
@@ -14790,6 +14913,10 @@
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/apiKey",
           "title": "apiKey"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/aauth",
+          "title": "aauth"
         },
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/extAuthz",
@@ -15006,6 +15133,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/LocalJwtConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aauth": {
+          "description": "Authenticate incoming requests using AAuth (HTTP Message Signing).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAAuthConfig"
             },
             {
               "type": "null"
