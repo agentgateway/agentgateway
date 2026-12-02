@@ -321,7 +321,7 @@ function DatabaseResourcesPanel(props: {
 						if (!dangerousActionsVisible) return;
 						const key = resourceKey(deleting);
 						deleteResource.mutate(
-							{ kind: deleting.kind, id: deleting.id },
+							{ kind: deleting.kind, id: deleting.id, row: deleting },
 							{
 								onSuccess: () => {
 									if (expanded === key) setExpanded(null);
