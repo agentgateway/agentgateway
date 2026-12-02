@@ -1809,6 +1809,7 @@ impl ModelRoute {
 						.collect::<Result<Vec<_>, _>>()?,
 				};
 				ModelRouteKind::Concrete(llm::model_router::ModelRoute {
+					route_key: Some(strng::new(&s.key)),
 					discovery: concrete.discovery_provider.as_ref().and_then(|provider| {
 						// Invalid providers are reported by the backend carrying the same config.
 						let provider_config = concrete
@@ -1860,6 +1861,7 @@ impl ModelRoute {
 									model: target.model.clone(),
 									weight: target.weight as usize,
 									invalid: target.invalid,
+									route: target.route.as_deref().map(strng::new),
 								})
 								.collect(),
 						)
@@ -1888,6 +1890,7 @@ impl ModelRoute {
 									)
 								}),
 								invalid: target.invalid,
+								route: target.route.as_deref().map(strng::new),
 							});
 						}
 						llm::model_router::VirtualModelRouting::Conditional(targets)
@@ -1967,6 +1970,7 @@ impl ModelRoute {
 								},
 								None => llm::router_callout::VirtualModelCalloutFailureMode::FailClosed,
 							},
+							fallback_route: callout.fallback_route.as_deref().map(strng::new),
 							cache,
 							cache_store: None,
 						};
@@ -6204,11 +6208,13 @@ mod tests {
 				routing: Some(Routing::Weighted(Weighted {
 					targets: vec![
 						weighted::Target {
+							route: None,
 							model: "openai/gpt-5-mini".to_string(),
 							weight: 40,
 							invalid: true,
 						},
 						weighted::Target {
+							route: None,
 							model: "anthropic/claude-haiku-4-5".to_string(),
 							weight: 60,
 							invalid: false,
@@ -6258,11 +6264,13 @@ mod tests {
 				routing: Some(Routing::Conditional(Conditional {
 					targets: vec![
 						conditional::Target {
+							route: None,
 							model: "gpt-5-large".to_string(),
 							when: Some(r#"request.headers["x-tier"] == "premium""#.to_string()),
 							invalid: true,
 						},
 						conditional::Target {
+							route: None,
 							model: "gpt-5-mini".to_string(),
 							when: None,
 							invalid: false,
@@ -6309,11 +6317,13 @@ mod tests {
 				routing: Some(Routing::Conditional(Conditional {
 					targets: vec![
 						conditional::Target {
+							route: None,
 							model: "gpt-5-mini".to_string(),
 							when: None,
 							invalid: false,
 						},
 						conditional::Target {
+							route: None,
 							model: "gpt-5-large".to_string(),
 							when: Some("true".to_string()),
 							invalid: false,

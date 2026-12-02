@@ -26,6 +26,9 @@ pub struct ModelRoute {
 	pub discovery: Option<llm::discovery::ModelDiscovery>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub id: Option<String>,
+	/// XDS ModelRoute key, used by virtual model targets that reference this route directly.
+	#[serde(skip)]
+	pub route_key: Option<strng::Strng>,
 	pub name: String,
 	pub created: u64,
 	pub visibility: ModelVisibility,
@@ -53,6 +56,14 @@ pub enum ModelVisibility {
 	Public,
 	/// Internal models can be targeted by virtual models but cannot be requested directly.
 	Internal,
+}
+
+impl ModelRoute {
+	/// Whether this route serves `model`. A `route` key additionally pins the lookup to this route.
+	fn serves(&self, model: &str, route: Option<&str>) -> bool {
+		route.is_none_or(|route| self.route_key.as_deref() == Some(route))
+			&& model_name_matches(&self.name, model)
+	}
 }
 
 impl ModelVisibility {
@@ -272,6 +283,9 @@ pub struct WeightedTarget {
 	// XDS-only resolution state. User-facing configuration does not expose this field.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub invalid: bool,
+	// XDS-only: the concrete route this target resolves to.
+	#[serde(skip)]
+	pub route: Option<strng::Strng>,
 }
 
 #[apply(schema_ser_schema!)]
@@ -281,6 +295,9 @@ pub struct ConditionalTarget {
 	// XDS-only resolution state. User-facing configuration does not expose this field.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub invalid: bool,
+	// XDS-only: the concrete route this target resolves to.
+	#[serde(skip)]
+	pub route: Option<strng::Strng>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -490,7 +507,7 @@ impl ModelRouter {
 			"unable to find declared virtual model; trying concrete model routes",
 		);
 
-		match self.resolve_concrete_model(&requested_model.model, false, req) {
+		match self.resolve_concrete_model(&requested_model.model, None, false, req) {
 			Ok(Some(route)) => ResolveResult::Backend(route),
 			Ok(None) => {
 				ResolveResult::Rejected(ProxyResponseReason::NotFound, model_not_found_response())
@@ -590,30 +607,30 @@ impl ModelRouter {
 		model: &VirtualModelRoute,
 		catalog: &llm::catalog::CatalogSnapshot,
 	) -> llm::model_list::ModelInfo {
-		let targets: Vec<(&str, bool)> = match &model.routing {
+		let targets: Vec<(&str, bool, Option<&str>)> = match &model.routing {
 			VirtualModelRouting::Weighted(targets) => targets
 				.iter()
-				.map(|t| (t.model.as_str(), t.invalid))
+				.map(|t| (t.model.as_str(), t.invalid, t.route.as_deref()))
 				.collect(),
 			VirtualModelRouting::Conditional(targets) => targets
 				.iter()
-				.map(|t| (t.model.as_str(), t.invalid))
+				.map(|t| (t.model.as_str(), t.invalid, t.route.as_deref()))
 				.collect(),
 			// Failover targets are always concrete models.
 			VirtualModelRouting::Failover { targets, .. } => {
-				targets.iter().map(|t| (t.as_str(), false)).collect()
+				targets.iter().map(|t| (t.as_str(), false, None)).collect()
 			},
 			// Callouts pick targets at request time.
 			VirtualModelRouting::Callout(_) => vec![],
 		};
 		let targets = targets
 			.into_iter()
-			.map(|(target, invalid)| {
+			.map(|(target, invalid, route_key)| {
 				// An unresolved or invalid target leaves its metadata unknown rather than being skipped.
 				match self
 					.models
 					.iter()
-					.find(|route| !invalid && model_name_matches(&route.name, target))
+					.find(|route| !invalid && route.serves(target, route_key))
 				{
 					Some(route) => model_info(route, target.to_string(), catalog),
 					None => llm::model_list::ModelInfo::default(),
@@ -633,11 +650,11 @@ impl ModelRouter {
 		let mut fields = Vec::new();
 		let mut virtual_model = virtual_model;
 		let mut depth = 0;
-		let target = loop {
-			let (target, invalid) = match &virtual_model.routing {
+		let (target, route) = loop {
+			let (target, invalid, route) = match &virtual_model.routing {
 				VirtualModelRouting::Weighted(targets) => {
 					match targets.choose_weighted(&mut rand::rng(), |target| target.weight) {
-						Ok(target) => (target.model.clone(), target.invalid),
+						Ok(target) => (target.model.clone(), target.invalid, target.route.clone()),
 						Err(err) => {
 							tracing::debug!(%err, "failed to select weighted virtual model target");
 							return ResolveResult::Rejected(
@@ -680,7 +697,7 @@ impl ModelRouter {
 							.map(|expr| exec.eval_bool(expr))
 							.unwrap_or(true)
 					}) {
-						Some(target) => (target.model.clone(), target.invalid),
+						Some(target) => (target.model.clone(), target.invalid, target.route.clone()),
 						None => {
 							return ResolveResult::Rejected(
 								ProxyResponseReason::ModelRouting,
@@ -705,11 +722,11 @@ impl ModelRouter {
 					match (selection, &callout.failure_mode) {
 						(Ok(selection), _) => {
 							fields.extend(selection.fields);
-							(selection.model, false)
+							(selection.model, false, None)
 						},
 						(Err(cause), VirtualModelCalloutFailureMode::Fallback(model)) => {
 							tracing::debug!(virtual_model = %virtual_model.name, %cause, "virtual model callout failed, using fallback");
-							(model.clone(), false)
+							(model.clone(), false, callout.fallback_route.clone())
 						},
 						(Err(cause), VirtualModelCalloutFailureMode::FailClosed) => {
 							return ResolveResult::Error(Error::CalloutFailed {
@@ -738,13 +755,17 @@ impl ModelRouter {
 					),
 				);
 			}
+			// A target bound to a concrete route resolves to it directly.
+			if route.is_some() {
+				break (target, route);
+			}
 			// A target may itself be a virtual model; keep resolving until we reach a concrete model.
 			// A target with the virtual model's own name refers to the concrete model it shadows.
 			let next = (target != virtual_model.name)
 				.then(|| self.virtual_models.iter().find(|m| m.name == target))
 				.flatten();
 			let Some(next) = next else {
-				break target;
+				break (target, None);
 			};
 			depth += 1;
 			if depth >= MAX_VIRTUAL_MODEL_DEPTH {
@@ -766,7 +787,7 @@ impl ModelRouter {
 		if let Err(resp) = Box::pin(rewrite_request_model(req, location, &target, fields)).await {
 			return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, *resp);
 		}
-		match self.resolve_concrete_model(&target, true, req) {
+		match self.resolve_concrete_model(&target, route.as_deref(), true, req) {
 			Ok(Some(route)) => ResolveResult::Backend(route),
 			Ok(None) => {
 				tracing::debug!(
@@ -804,13 +825,14 @@ impl ModelRouter {
 	fn resolve_concrete_model(
 		&self,
 		requested_model: &str,
+		route: Option<&str>,
 		allow_internal: bool,
 		req: &Request,
 	) -> Result<Option<ResolvedBackend>, ()> {
 		// `models` can store things like `provider/*`. The concrete `requested_model` will be like `provider/real-model`.
 		let matches = |model: &ModelRoute| {
 			(allow_internal || model.visibility == ModelVisibility::Public)
-				&& model_name_matches(&model.name, requested_model)
+				&& model.serves(requested_model, route)
 				&& header_matches(&model.header_matches, req)
 		};
 		let Some(model) = self
@@ -1454,6 +1476,7 @@ mod tests {
 		let model = |name: &str| ModelRoute {
 			discovery: None,
 			id: None,
+			route_key: None,
 			name: name.to_string(),
 			created: 0,
 			visibility: ModelVisibility::Internal,
@@ -1478,6 +1501,7 @@ mod tests {
 				llm_policy: Arc::default(),
 				routing: VirtualModelRouting::Conditional(vec![
 					ConditionalTarget {
+						route: None,
 						model: "economy-model".to_string(),
 						invalid: false,
 						when: Some(Arc::new(
@@ -1486,6 +1510,7 @@ mod tests {
 						)),
 					},
 					ConditionalTarget {
+						route: None,
 						model: "premium-model".to_string(),
 						invalid: false,
 						when: None,
@@ -1530,6 +1555,7 @@ mod tests {
 		let model = |name: &str, passthrough| ModelRoute {
 			discovery: None,
 			id: None,
+			route_key: None,
 			name: name.to_string(),
 			created: 0,
 			visibility: ModelVisibility::Public,
@@ -1560,7 +1586,7 @@ mod tests {
 				.body(http::Body::empty())
 				.expect("valid request");
 			router
-				.resolve_concrete_model(name, false, &req)
+				.resolve_concrete_model(name, None, false, &req)
 				.expect("authorized")
 				.expect("model exists")
 				.route_type
@@ -1612,6 +1638,7 @@ mod tests {
 		let model = |name: &str| ModelRoute {
 			discovery: None,
 			id: None,
+			route_key: None,
 			name: name.to_string(),
 			created: 0,
 			visibility: ModelVisibility::Internal,
@@ -1864,6 +1891,7 @@ mod tests {
 				created: 0,
 				llm_policy: Arc::default(),
 				routing: VirtualModelRouting::Weighted(vec![WeightedTarget {
+					route: None,
 					model: "missing-model".to_string(),
 					weight: 1,
 					invalid: true,
@@ -1903,6 +1931,7 @@ mod tests {
 				llm_policy: Arc::default(),
 				routing: VirtualModelRouting::Conditional(vec![
 					ConditionalTarget {
+						route: None,
 						model: "missing-model".to_string(),
 						when: Some(Arc::new(
 							cel::Expression::new_strict("request.headers['x-use-missing'] == 'true'")
@@ -1911,6 +1940,7 @@ mod tests {
 						invalid: true,
 					},
 					ConditionalTarget {
+						route: None,
 						model: "fallback-model".to_string(),
 						when: None,
 						invalid: false,
@@ -1958,6 +1988,7 @@ mod tests {
 		let model = ModelRoute {
 			discovery: None,
 			id: None,
+			route_key: None,
 			name: "gpt-5-mini".to_string(),
 			created: 0,
 			visibility: ModelVisibility::Public,

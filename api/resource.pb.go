@@ -18880,7 +18880,9 @@ type ModelRoute_VirtualModel_Callout struct {
 	// Model routed to when the callout fails. When unset, the request is rejected.
 	FallbackModel *string `protobuf:"bytes,7,opt,name=fallback_model,json=fallbackModel,proto3,oneof" json:"fallback_model,omitempty"`
 	// Reuse callout responses.
-	Cache         *TrafficPolicySpec_ExternalAuth_Cache `protobuf:"bytes,8,opt,name=cache,proto3" json:"cache,omitempty"`
+	Cache *TrafficPolicySpec_ExternalAuth_Cache `protobuf:"bytes,8,opt,name=cache,proto3" json:"cache,omitempty"`
+	// Same contract as Weighted.Target.route, for fallback_model.
+	FallbackRoute *string `protobuf:"bytes,9,opt,name=fallback_route,json=fallbackRoute,proto3,oneof" json:"fallback_route,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18971,6 +18973,13 @@ func (x *ModelRoute_VirtualModel_Callout) GetCache() *TrafficPolicySpec_External
 	return nil
 }
 
+func (x *ModelRoute_VirtualModel_Callout) GetFallbackRoute() string {
+	if x != nil && x.FallbackRoute != nil {
+		return *x.FallbackRoute
+	}
+	return ""
+}
+
 type ModelRoute_VirtualModel_Weighted_Target struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Concrete model name selected by this virtual model target.
@@ -18978,15 +18987,20 @@ type ModelRoute_VirtualModel_Weighted_Target struct {
 	// This is not a ModelRoute resource key. The data plane rewrites the
 	// incoming request model to this value, then resolves it against the
 	// concrete ModelRoute.match.model values/patterns in the same listener's model
-	// table. For Kubernetes AgentgatewayModel ModelTargetReference, the
-	// control plane sets this to target.model when specified; otherwise it
-	// uses the referenced model's effective match.model, defaulting to the
-	// referenced resource name when match.model is omitted.
+	// table, restricted to the route named by route when set. For Kubernetes
+	// AgentgatewayModel ModelTargetReference, the control plane sets this to
+	// target.model when specified; otherwise it uses the referenced model's
+	// effective match.model, defaulting to the referenced resource name when
+	// match.model is omitted.
 	Model  string `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
 	Weight uint32 `protobuf:"varint,2,opt,name=weight,proto3" json:"weight,omitempty"`
 	// The control plane could not resolve this target. If selected, the
 	// request fails instead of resolving model against wildcard routes.
-	Invalid       bool `protobuf:"varint,3,opt,name=invalid,proto3" json:"invalid,omitempty"`
+	Invalid bool `protobuf:"varint,3,opt,name=invalid,proto3" json:"invalid,omitempty"`
+	// Key of the concrete ModelRoute serving this target. When set, the
+	// target resolves only to that route, which must also match model, and
+	// never to a virtual model of the same name.
+	Route         *string `protobuf:"bytes,4,opt,name=route,proto3,oneof" json:"route,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19042,6 +19056,13 @@ func (x *ModelRoute_VirtualModel_Weighted_Target) GetInvalid() bool {
 	return false
 }
 
+func (x *ModelRoute_VirtualModel_Weighted_Target) GetRoute() string {
+	if x != nil && x.Route != nil {
+		return *x.Route
+	}
+	return ""
+}
+
 type ModelRoute_VirtualModel_Conditional_Target struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Concrete model name selected by this virtual model target.
@@ -19053,7 +19074,9 @@ type ModelRoute_VirtualModel_Conditional_Target struct {
 	When  *string `protobuf:"bytes,2,opt,name=when,proto3,oneof" json:"when,omitempty"`
 	// The control plane could not resolve this target. If its condition
 	// matches, the request fails instead of falling through.
-	Invalid       bool `protobuf:"varint,3,opt,name=invalid,proto3" json:"invalid,omitempty"`
+	Invalid bool `protobuf:"varint,3,opt,name=invalid,proto3" json:"invalid,omitempty"`
+	// Same contract as Weighted.Target.route.
+	Route         *string `protobuf:"bytes,4,opt,name=route,proto3,oneof" json:"route,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19107,6 +19130,13 @@ func (x *ModelRoute_VirtualModel_Conditional_Target) GetInvalid() bool {
 		return x.Invalid
 	}
 	return false
+}
+
+func (x *ModelRoute_VirtualModel_Conditional_Target) GetRoute() string {
+	if x != nil && x.Route != nil {
+		return *x.Route
+	}
+	return ""
 }
 
 var File_resource_proto protoreflect.FileDescriptor
@@ -20709,7 +20739,7 @@ const file_resource_proto_rawDesc = "" +
 	"\x06source\x18\x01 \x01(\v20.agentgateway.dev.resource.AuthorizationLocationR\x06source\x12\x1d\n" +
 	"\n" +
 	"token_type\x18\x02 \x01(\tR\ttokenTypeB\x14\n" +
-	"\x12_translation_error\"\x90\x15\n" +
+	"\x12_translation_error\"\x99\x16\n" +
 	"\n" +
 	"ModelRoute\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12!\n" +
@@ -20723,27 +20753,31 @@ const file_resource_proto_rawDesc = "" +
 	"\n" +
 	"router_key\x18\t \x01(\tR\trouterKey\x1a\x1d\n" +
 	"\x05Match\x12\x14\n" +
-	"\x05model\x18\x01 \x01(\tR\x05model\x1a\xc4\f\n" +
+	"\x05model\x18\x01 \x01(\tR\x05model\x1a\xcd\r\n" +
 	"\fVirtualModel\x12Y\n" +
 	"\bweighted\x18\x01 \x01(\v2;.agentgateway.dev.resource.ModelRoute.VirtualModel.WeightedH\x00R\bweighted\x12b\n" +
 	"\vconditional\x18\x02 \x01(\v2>.agentgateway.dev.resource.ModelRoute.VirtualModel.ConditionalH\x00R\vconditional\x12Y\n" +
 	"\bfailover\x18\x03 \x01(\v2;.agentgateway.dev.resource.ModelRoute.VirtualModel.FailoverH\x00R\bfailover\x12V\n" +
-	"\acallout\x18\x04 \x01(\v2:.agentgateway.dev.resource.ModelRoute.VirtualModel.CalloutH\x00R\acallout\x1a\xba\x01\n" +
+	"\acallout\x18\x04 \x01(\v2:.agentgateway.dev.resource.ModelRoute.VirtualModel.CalloutH\x00R\acallout\x1a\xdf\x01\n" +
 	"\bWeighted\x12\\\n" +
-	"\atargets\x18\x01 \x03(\v2B.agentgateway.dev.resource.ModelRoute.VirtualModel.Weighted.TargetR\atargets\x1aP\n" +
+	"\atargets\x18\x01 \x03(\v2B.agentgateway.dev.resource.ModelRoute.VirtualModel.Weighted.TargetR\atargets\x1au\n" +
 	"\x06Target\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x16\n" +
 	"\x06weight\x18\x02 \x01(\rR\x06weight\x12\x18\n" +
-	"\ainvalid\x18\x03 \x01(\bR\ainvalid\x1a\xca\x01\n" +
+	"\ainvalid\x18\x03 \x01(\bR\ainvalid\x12\x19\n" +
+	"\x05route\x18\x04 \x01(\tH\x00R\x05route\x88\x01\x01B\b\n" +
+	"\x06_route\x1a\xef\x01\n" +
 	"\vConditional\x12_\n" +
-	"\atargets\x18\x01 \x03(\v2E.agentgateway.dev.resource.ModelRoute.VirtualModel.Conditional.TargetR\atargets\x1aZ\n" +
+	"\atargets\x18\x01 \x03(\v2E.agentgateway.dev.resource.ModelRoute.VirtualModel.Conditional.TargetR\atargets\x1a\x7f\n" +
 	"\x06Target\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x17\n" +
 	"\x04when\x18\x02 \x01(\tH\x00R\x04when\x88\x01\x01\x12\x18\n" +
-	"\ainvalid\x18\x03 \x01(\bR\ainvalidB\a\n" +
-	"\x05_when\x1aQ\n" +
+	"\ainvalid\x18\x03 \x01(\bR\ainvalid\x12\x19\n" +
+	"\x05route\x18\x04 \x01(\tH\x01R\x05route\x88\x01\x01B\a\n" +
+	"\x05_whenB\b\n" +
+	"\x06_route\x1aQ\n" +
 	"\bFailover\x12E\n" +
-	"\abackend\x18\x01 \x01(\v2+.agentgateway.dev.resource.BackendReferenceR\abackend\x1a\xd9\x05\n" +
+	"\abackend\x18\x01 \x01(\v2+.agentgateway.dev.resource.BackendReferenceR\abackend\x1a\x98\x06\n" +
 	"\aCallout\x12C\n" +
 	"\x06target\x18\x01 \x01(\v2+.agentgateway.dev.resource.BackendReferenceR\x06target\x12U\n" +
 	"\x0finline_policies\x18\x02 \x03(\v2,.agentgateway.dev.resource.BackendPolicySpecR\x0einlinePolicies\x12\x17\n" +
@@ -20752,7 +20786,8 @@ const file_resource_proto_rawDesc = "" +
 	"\x04body\x18\x05 \x01(\tH\x01R\x04body\x88\x01\x01\x12v\n" +
 	"\x0etransformation\x18\x06 \x03(\v2N.agentgateway.dev.resource.ModelRoute.VirtualModel.Callout.TransformationEntryR\x0etransformation\x12*\n" +
 	"\x0efallback_model\x18\a \x01(\tH\x02R\rfallbackModel\x88\x01\x01\x12U\n" +
-	"\x05cache\x18\b \x01(\v2?.agentgateway.dev.resource.TrafficPolicySpec.ExternalAuth.CacheR\x05cache\x1a:\n" +
+	"\x05cache\x18\b \x01(\v2?.agentgateway.dev.resource.TrafficPolicySpec.ExternalAuth.CacheR\x05cache\x12*\n" +
+	"\x0efallback_route\x18\t \x01(\tH\x03R\rfallbackRoute\x88\x01\x01\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aA\n" +
@@ -20761,7 +20796,8 @@ const file_resource_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\a\n" +
 	"\x05_pathB\a\n" +
 	"\x05_bodyB\x11\n" +
-	"\x0f_fallback_modelB\t\n" +
+	"\x0f_fallback_modelB\x11\n" +
+	"\x0f_fallback_routeB\t\n" +
 	"\arouting\x1a\x82\x04\n" +
 	"\rConcreteModel\x12n\n" +
 	"\x10model_visibility\x18\x01 \x01(\x0e2C.agentgateway.dev.resource.ModelRoute.ConcreteModel.ModelVisibilityR\x0fmodelVisibility\x12E\n" +
@@ -21844,6 +21880,7 @@ func file_resource_proto_init() {
 	}
 	file_resource_proto_msgTypes[218].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[222].OneofWrappers = []any{}
+	file_resource_proto_msgTypes[223].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[224].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

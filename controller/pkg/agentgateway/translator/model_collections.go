@@ -537,13 +537,14 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 		targets := make([]*api.ModelRoute_VirtualModel_Weighted_Target, 0, len(vm.Weighted.Targets))
 		var errs []error
 		for _, target := range vm.Weighted.Targets {
-			modelName, err := resolveModelTargetName(ctx, model, target.ModelTargetReference)
+			modelName, route, err := resolveVirtualModelTarget(ctx, model, parent, target.ModelTargetReference)
 			if err != nil {
 				errs = append(errs, err)
 				modelName = unresolvedModelTargetName(target.ModelTargetReference)
 			}
 			targets = append(targets, &api.ModelRoute_VirtualModel_Weighted_Target{
 				Model:   modelName,
+				Route:   route,
 				Weight:  uint32(ptr.NonEmptyOrDefault(target.Weight, 1)), //nolint:gosec // CEL constrains this to positive int32.
 				Invalid: err != nil,
 			})
@@ -557,7 +558,7 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 		targets := make([]*api.ModelRoute_VirtualModel_Conditional_Target, 0, len(vm.Conditional.Targets))
 		var errs []error
 		for _, target := range vm.Conditional.Targets {
-			modelName, err := resolveModelTargetName(ctx, model, target.ModelTargetReference)
+			modelName, route, err := resolveVirtualModelTarget(ctx, model, parent, target.ModelTargetReference)
 			if err != nil {
 				errs = append(errs, err)
 				modelName = unresolvedModelTargetName(target.ModelTargetReference)
@@ -568,6 +569,7 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 			}
 			targets = append(targets, &api.ModelRoute_VirtualModel_Conditional_Target{
 				Model:   modelName,
+				Route:   route,
 				When:    when,
 				Invalid: err != nil,
 			})
@@ -580,11 +582,12 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 	case vm.Callout != nil:
 		callout, err := plugins.TranslateModelCallout(modelPolicyCtx(ctx, model), model.Namespace, vm.Callout)
 		if fallback := vm.Callout.Fallback; fallback != nil {
-			modelName, ferr := resolveModelTargetName(ctx, model, *fallback)
+			modelName, route, ferr := resolveVirtualModelTarget(ctx, model, parent, *fallback)
 			if ferr != nil {
 				err = errors.Join(err, ferr)
 			} else {
 				callout.FallbackModel = &modelName
+				callout.FallbackRoute = route
 			}
 		}
 		return &api.ModelRoute_VirtualModel{
@@ -1008,9 +1011,48 @@ func modelProviderPreset(provider agentgateway.ModelProvider) (api.AIBackend_Pro
 	}
 }
 
-func resolveModelTargetName(ctx RouteContext, model *agentgateway.AgentgatewayModel, target agentgateway.ModelTargetReference) (string, error) {
-	_, modelName, err := resolveModelTarget(ctx, model, target)
-	return modelName, err
+// resolveVirtualModelTarget resolves a virtual model target to the model name it requests and,
+// for a concrete model, the key of that model's route on parent.
+func resolveVirtualModelTarget(ctx RouteContext, model *agentgateway.AgentgatewayModel, parent RouteParentReference, target agentgateway.ModelTargetReference) (string, *string, error) {
+	ref, modelName, err := resolveModelTarget(ctx, model, target)
+	if err != nil {
+		return "", nil, err
+	}
+	if ref.Spec.Provider == nil {
+		return modelName, nil, nil
+	}
+	route, ok := concreteModelRouteKey(ctx, ref, parent)
+	if !ok {
+		return "", nil, fmt.Errorf("model target %s/%s is not attached to the same parent as %s/%s", ref.Namespace, ref.Name, model.Namespace, model.Name)
+	}
+	return modelName, &route, nil
+}
+
+// concreteModelRouteKey returns the key of a route model emits into the same model table as parent.
+func concreteModelRouteKey(ctx RouteContext, model *agentgateway.AgentgatewayModel, parent RouteParentReference) (string, bool) {
+	for _, modelParent := range extractModelParentReferenceInfo(ctx, model) {
+		if modelParent.DeniedReason != nil || modelParent.ModelRouterKey != parent.ModelRouterKey {
+			continue
+		}
+		if parent.ModelRouterKey == "" && modelParent.ListenerKey != parent.ListenerKey {
+			continue
+		}
+		return modelRouteKey(model, modelParent), true
+	}
+	return "", false
+}
+
+func modelNameMatches(pattern, model string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
+		return strings.HasPrefix(model, prefix)
+	}
+	if suffix, ok := strings.CutPrefix(pattern, "*"); ok {
+		return strings.HasSuffix(model, suffix)
+	}
+	return pattern == model
 }
 
 func unresolvedModelTargetName(target agentgateway.ModelTargetReference) string {
@@ -1036,14 +1078,17 @@ func resolveModelTarget(ctx RouteContext, model *agentgateway.AgentgatewayModel,
 	if ref == nil {
 		return nil, "", fmt.Errorf("model target %s/%s not found", namespace, target.ModelRef.Name)
 	}
+	refPattern := effectiveModelName(ref)
 	if target.Model != nil {
+		if !modelNameMatches(refPattern, *target.Model) {
+			return nil, "", fmt.Errorf("model target %s/%s model %q does not match %q", namespace, target.ModelRef.Name, *target.Model, refPattern)
+		}
 		return ref, *target.Model, nil
 	}
-	modelName := effectiveModelName(ref)
-	if strings.Contains(modelName, "*") {
+	if strings.Contains(refPattern, "*") {
 		return nil, "", fmt.Errorf("model target %s/%s requires model when the referenced model uses a wildcard match.model", namespace, target.ModelRef.Name)
 	}
-	return ref, modelName, nil
+	return ref, refPattern, nil
 }
 
 func routeConditionMessage(condition *reporter.RouteCondition) string {
