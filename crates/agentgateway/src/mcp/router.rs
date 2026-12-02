@@ -169,6 +169,11 @@ impl App {
 		{
 			return Ok(resp);
 		}
+		if auth::is_well_known_endpoint(req.uri().path())
+			|| req.extensions().get::<auth::ReservedOAuthPath>().is_some()
+		{
+			return Err(ProxyError::RouteNotFound);
+		}
 		log.request_snapshot = log
 			.cel
 			.cel_context
