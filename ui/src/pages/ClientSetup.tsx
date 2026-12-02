@@ -1,5 +1,5 @@
-import { Button, Input } from 'antd';
-import { Check, Clipboard, Code2, GitBranch, KeyRound, Terminal } from 'lucide-react';
+import { Input } from 'antd';
+import { Code2, GitBranch, KeyRound, Terminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 
@@ -14,6 +14,7 @@ import piIcon from '@/assets/pi.svg';
 import githubCopilotIcon from '@/assets/providers/copilot.svg';
 import windsurfIcon from '@/assets/windsurf.svg';
 import { claudeSubscriptionWarning } from '@/claudeSubscription';
+import { CopyButton } from '@/components/CopyButton';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
 import {
 	Dropdown,
@@ -450,22 +451,6 @@ function ClientRecipeCard(props: {
 			) : null}
 			<HighlightedCode code={props.recipe.code} language={props.recipe.language} />
 		</Panel>
-	);
-}
-
-function CopyButton(props: { value: string }) {
-	const [copied, setCopied] = useState(false);
-	return (
-		<Button
-			icon={copied ? <Check size={16} /> : <Clipboard size={16} />}
-			onClick={async () => {
-				await navigator.clipboard.writeText(props.value);
-				setCopied(true);
-				window.setTimeout(() => setCopied(false), 1200);
-			}}
-		>
-			{copied ? 'Copied' : 'Copy'}
-		</Button>
 	);
 }
 

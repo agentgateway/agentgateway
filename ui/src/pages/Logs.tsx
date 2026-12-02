@@ -4,10 +4,8 @@ import DOMPurify from 'dompurify';
 import {
 	ArrowRight,
 	Braces,
-	Check,
 	ChevronDown,
 	ChevronRight,
-	Copy,
 	Download,
 	Ellipsis,
 	List,
@@ -33,6 +31,7 @@ import {
 
 import { analyticsSummary, getLog, searchLogs, streamLogs } from '@/api/logsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
+import { CopyButton } from '@/components/CopyButton';
 import {
 	bucketCountForRange,
 	bucketSecondsForRange,
@@ -1589,7 +1588,7 @@ function LogDetailHeader(props: { entry: LogEntry; icon: ReactNode; title: React
 						<h3>{props.title}</h3>
 						<div className="log-detail-id-row">
 							<code>{props.entry.id}</code>
-							<CopyButton value={props.entry.id} />
+							<CopyButton value={props.entry.id} layout="icon" />
 						</div>
 					</div>
 				</div>
@@ -2284,7 +2283,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 				{copyValue ? (
 					<span className="log-msg-meta">{formatNumber(copyValue.length)} chars</span>
 				) : null}
-				{copyValue ? <CopyButton value={copyValue} /> : null}
+				{copyValue ? <CopyButton value={copyValue} layout="icon" /> : null}
 			</header>
 			<div className="log-msg-body">
 				{message.parts ? (
@@ -2573,7 +2572,7 @@ function LogToolBlock(props: {
 					) : null}
 					<ChevronDown className="log-tool-chevron" size={14} />
 				</Button>
-				{copyValue ? <CopyButton value={copyValue} /> : null}
+				{copyValue ? <CopyButton value={copyValue} layout="icon" /> : null}
 			</div>
 			{open ? (
 				<div className="log-tool-body">
@@ -2824,26 +2823,6 @@ function attributeNumber(value: unknown, keys: string[]) {
 		if (typeof direct === 'string' && Number.isFinite(Number(direct))) return Number(direct);
 	}
 	return undefined;
-}
-
-function CopyButton(props: { value: string }) {
-	const [copied, setCopied] = useState(false);
-	function handleCopy() {
-		void navigator.clipboard.writeText(props.value).then(() => {
-			setCopied(true);
-			setTimeout(() => setCopied(false), 1500);
-		});
-	}
-	return (
-		<Button
-			type="text"
-			size="small"
-			className={`copy-button${copied ? ' copied' : ''}`}
-			aria-label="Copy to clipboard"
-			icon={copied ? <Check size={11} /> : <Copy size={11} />}
-			onClick={handleCopy}
-		/>
-	);
 }
 
 function TokenBar(props: {

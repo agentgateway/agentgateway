@@ -3,7 +3,6 @@ import {
 	Bot,
 	Check,
 	CircleDollarSign,
-	Copy,
 	Eye,
 	EyeOff,
 	KeyRound,
@@ -19,6 +18,7 @@ import { useEffect, useState } from 'react';
 
 import type { BudgetStatus, BudgetStatusResponse } from '@/api/budgetsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
+import { CopyButton } from '@/components/CopyButton';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
 import {
@@ -1339,33 +1339,8 @@ function linkedVirtualKey(value: string | null, keys: VirtualApiKey[]) {
 	return null;
 }
 
-async function copyVirtualKey(key: string): Promise<boolean> {
-	if (navigator.clipboard) {
-		try {
-			await navigator.clipboard.writeText(key);
-			return true;
-		} catch {
-			// fall through to execCommand fallback
-		}
-	}
-	// Fallback for non-secure contexts (HTTP, non-localhost)
-	try {
-		const el = document.createElement('textarea');
-		el.value = key;
-		el.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-		document.body.appendChild(el);
-		el.select();
-		const success = document.execCommand('copy');
-		document.body.removeChild(el);
-		return success;
-	} catch {
-		return false;
-	}
-}
-
 function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
 	const [shown, setShown] = useState(props.revealed ?? false);
-	const [copied, setCopied] = useState(false);
 	if (!hasKeyValue(props.apiKey)) {
 		return (
 			<div className="virtual-key-value">
@@ -1391,23 +1366,7 @@ function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
 						{shown ? 'Hide' : 'Show'}
 					</Button>
 				</Tooltip>
-				<Tooltip content={copied ? 'Copied' : 'Copy key'}>
-					<Button
-						className={copied ? 'table-action copied' : 'table-action'}
-						aria-label="Copy key"
-						icon={copied ? <Check size={14} /> : <Copy size={14} />}
-						onClick={() => {
-							void copyVirtualKey(value).then(success => {
-								if (success) {
-									setCopied(true);
-									window.setTimeout(() => setCopied(false), 1400);
-								}
-							});
-						}}
-					>
-						Copy
-					</Button>
-				</Tooltip>
+				<CopyButton value={value} layout="key" />
 			</div>
 		</div>
 	);
