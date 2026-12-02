@@ -287,6 +287,97 @@ fn tool_choice_mapping() {
 	);
 }
 
+#[rstest::rstest]
+#[case::allowed_tools_object(json!({ "type": "allowed_tools", "allowed_tools": {
+	"mode": "auto", "tools": [{ "type": "function", "function": { "name": "lookup" } }] } }))]
+#[case::allowed_tools_array(json!({ "type": "allowed_tools", "allowed_tools": [{
+	"mode": "auto", "tools": [{ "type": "function", "function": { "name": "lookup" } }] }] }))]
+#[case::custom(json!({ "type": "custom", "custom": { "name": "lookup" } }))]
+fn tool_choice_without_function_forces_any_call(#[case] choice: Value) {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "type": "function", "function": { "name": "lookup" } }],
+		"tool_choice": choice
+	}));
+	assert_eq!(
+		g["toolConfig"],
+		json!({ "functionCallingConfig": { "mode": "ANY" } })
+	);
+}
+
+#[test]
+fn required_choice_with_only_custom_tools_forces_any_call() {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "type": "custom", "custom": { "name": "run", "format": { "type": "text" } } }],
+		"tool_choice": "required"
+	}));
+	assert_eq!(g.get("tools"), None);
+	assert_eq!(
+		g["toolConfig"],
+		json!({ "functionCallingConfig": { "mode": "ANY" } })
+	);
+}
+
+#[rstest::rstest]
+#[case::custom_without_format(json!({ "type": "custom", "custom": { "name": "shell" } }))]
+#[case::provider_extension(json!({ "type": "web_search" }))]
+fn tool_without_function_leaves_functions(#[case] tool: Value) {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "type": "function", "function": { "name": "lookup" } }, tool]
+	}));
+	assert_eq!(
+		g["tools"],
+		json!([{ "functionDeclarations": [{ "name": "lookup" }] }])
+	);
+}
+
+#[rstest::rstest]
+#[case::null(json!(null))]
+#[case::malformed(json!({ "thinkingBudget": "high" }))]
+fn unreadable_thinking_config_sends_none(#[case] config: Value) {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-pro", "messages": [{ "role": "user", "content": "x" }],
+		"reasoning_effort": "high",
+		"thinkingConfig": config
+	}));
+	assert_eq!(g.pointer("/generationConfig/thinkingConfig"), None);
+}
+
+#[test]
+fn legacy_function_result_without_content_is_sent() {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash",
+		"messages": [
+			{ "role": "user", "content": "x" },
+			{ "role": "function", "name": "legacy", "content": null }
+		]
+	}));
+	assert_eq!(
+		g["contents"][1],
+		json!({ "role": "user", "parts": [{ "functionResponse": {
+			"name": "legacy", "response": { "content": "" } } }] })
+	);
+}
+
+#[test]
+fn custom_call_input_is_not_sent_as_args() {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash",
+		"messages": [
+			{ "role": "user", "content": "x" },
+			{ "role": "assistant", "tool_calls": [{ "id": "call_c", "type": "custom",
+				"custom": { "name": "run", "input": "{\"x\":1}" } }] },
+			{ "role": "tool", "tool_call_id": "call_c", "content": "ok" }
+		]
+	}));
+	assert_eq!(
+		g["contents"][1]["parts"][0]["functionCall"],
+		json!({ "name": "run", "args": {} })
+	);
+}
+
 #[test]
 fn vertex_omits_tool_call_id_on_function_parts() {
 	// Vertex generateContent rejects `id` on functionCall/functionResponse (unlike AI Studio):
@@ -381,6 +472,38 @@ fn thought_signature_round_trips_through_tool_call_id() {
 		fc_part["functionCall"].get("id").is_none(),
 		"raw tool_call_id (with embedded signature) must not leak to the Vertex functionCall"
 	);
+}
+
+#[test]
+fn thought_signatures_stay_with_calls_that_share_a_base_id() {
+	let g = to_gemini(json!({
+		"model": "gemini-3-pro",
+		"messages": [
+			{ "role": "user", "content": "x" },
+			{ "role": "assistant", "content": null, "tool_calls": [
+				{ "id": "a__thought__first", "type": "function",
+					"function": { "name": "one", "arguments": "{}" } },
+				{ "id": "a__thought__second", "type": "function",
+					"function": { "name": "two", "arguments": "{}" } }
+			]},
+		]
+	}));
+	let parts = &g["contents"][1]["parts"];
+	assert_eq!(parts[0]["thoughtSignature"], "first");
+	assert_eq!(parts[1]["thoughtSignature"], "second");
+}
+
+#[test]
+fn thought_signatures_stay_with_calls_that_share_a_native_id() {
+	let decoded = resp(json!({
+		"candidates": [{ "content": { "role": "model", "parts": [
+			{ "functionCall": { "id": "a", "name": "one", "args": {} }, "thoughtSignature": "first" },
+			{ "functionCall": { "id": "a", "name": "two", "args": {} }, "thoughtSignature": "second" }
+		]}, "finishReason": "STOP" }]
+	}));
+	let calls = &decoded["choices"][0]["message"]["tool_calls"];
+	assert_eq!(calls[0]["id"], "a__thought__first");
+	assert_eq!(calls[1]["id"], "a__thought__second");
 }
 
 #[test]
@@ -1027,6 +1150,19 @@ fn response_reasoning_keys_off_thought_flag_only() {
 }
 
 #[test]
+fn response_joins_thoughts_split_by_text() {
+	let r = resp(json!({
+		"candidates": [{ "content": { "role": "model", "parts": [
+			{ "text": "alpha", "thought": true },
+			{ "text": "middle" },
+			{ "text": "beta", "thought": true }
+		]}, "finishReason": "STOP" }]
+	}));
+	assert_eq!(r["choices"][0]["message"]["reasoning_content"], "alphabeta");
+	assert_eq!(r["choices"][0]["message"]["content"], "middle");
+}
+
+#[test]
 fn response_synthesizes_tool_call_id_when_absent() {
 	let r = resp(json!({
 		"responseId": "resp-abc",
@@ -1108,6 +1244,17 @@ fn cel_usage_fields_match_usage_metadata() {
 	assert_eq!(r.total_tokens, Some(170));
 	assert_eq!(r.cached_input_tokens, Some(30));
 	assert_eq!(r.reasoning_tokens, Some(20));
+}
+
+#[test]
+fn reply_keeps_reported_total_tokens() {
+	let reply = json!({
+		"candidates": [{ "content": { "role": "model", "parts": [{ "text": "x" }] },
+			"finishReason": "STOP" }],
+		"usageMetadata": { "promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 22 }
+	});
+	assert_eq!(resp(reply.clone())["usage"]["total_tokens"], 22);
+	assert_eq!(llm_resp(reply).total_tokens, Some(22));
 }
 
 // ---------- Streaming ----------

@@ -119,748 +119,296 @@ fn record_provider_chunk(log: &crate::StreamingUsageGuard, chunk: &vg::GenerateC
 }
 
 pub mod from_completions {
+	use std::collections::HashMap;
+
 	use serde::Deserialize;
-	use serde_json::{Value, json};
+	use serde_json::Value;
 
 	use super::*;
-	use crate::conversion::completions::parse_data_url;
+	use crate::InputFormat;
+	use crate::conversion::GeminiThoughtSignature;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::types::completions::typed as completions;
 
-	fn canonical_mime(mime: &str) -> &str {
-		match mime {
-			"image/jpg" => "image/jpeg",
-			other => other,
-		}
+	pub fn translate(req: &types::completions::Request) -> Result<Vec<u8>, AIError> {
+		let mut dropped = ir::Drops::logged("completions request fields not sent to vertex gemini");
+		let mut value = serde_json::to_value(req)
+			.map_err(|err| AIError::RequestParsing(InputFormat::Completions, err))?;
+		// TODO(mk): Read before the Chat Completions reader, which refuses the `allowed_tools` object
+		// and names a custom tool, where the old translation forced any call.
+		let tool_choice = value
+			.as_object_mut()
+			.and_then(|request| request.remove("tool_choice"));
+		drop_non_function_tools(&mut value, &mut dropped);
+		let mut typed = serde_json::from_value::<completions::Request>(value)
+			.map_err(|err| AIError::RequestParsing(InputFormat::Completions, err))?;
+		drop_refusals(&mut typed);
+		drop_custom_inputs(&mut typed, &mut dropped);
+		keep_empty_function_results(&mut typed);
+		// These go out through the extras, so the reader must not report them as dropped.
+		typed.n = None;
+		typed.seed = None;
+		typed.frequency_penalty = None;
+		typed.presence_penalty = None;
+		let mut request = typed.into_ir(&mut dropped)?;
+		request.tool_choice = tool_choice.as_ref().and_then(read_tool_choice);
+		request.top_k = req
+			.rest
+			.get("top_k")
+			.and_then(Value::as_u64)
+			.map(|top_k| usize::try_from(top_k).unwrap_or(usize::MAX));
+		let thinking_config = read_thinking_config(req, &mut request, &mut dropped);
+		read_id_signatures(&mut request.history);
+		read_function_results(&mut request.history, req);
+		let request =
+			vg::GenerateContentRequest::from_ir(request, (extras(req, thinking_config), &mut dropped))?;
+		serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
 	}
 
-	fn mime_from_ext_token(ext: &str) -> Option<&'static str> {
-		Some(match ext.to_ascii_lowercase().as_str() {
-			"png" => "image/png",
-			"jpg" | "jpeg" => "image/jpeg",
-			"webp" => "image/webp",
-			"gif" => "image/gif",
-			"heic" => "image/heic",
-			"heif" => "image/heif",
-			"pdf" => "application/pdf",
-			"mp3" => "audio/mpeg",
-			"wav" => "audio/wav",
-			"mp4" => "video/mp4",
-			"mov" => "video/quicktime",
-			"webm" => "video/webm",
-			"txt" => "text/plain",
+	/// TODO(mk): Tools without a function are left out before the typed read, as the old
+	/// translation did. The typed read refuses a custom tool without a `format` and any other type,
+	/// and the writer refuses a forced call when no function is left.
+	fn drop_non_function_tools(request: &mut Value, dropped: &mut ir::Drops) {
+		let Some(Value::Array(tools)) = request.get_mut("tools") else {
+			return;
+		};
+		let mut index = 0;
+		tools.retain(|tool| {
+			let function = tool.get("function").is_some();
+			if !function {
+				dropped.unsupported(|| format!("tools[{index}]"));
+			}
+			index += 1;
+			function
+		});
+	}
+
+	fn read_tool_choice(choice: &Value) -> Option<ir::ToolChoice> {
+		Some(match choice {
+			Value::String(mode) => match mode.as_str() {
+				"none" => ir::ToolChoice::None,
+				"required" => ir::ToolChoice::Required,
+				_ => ir::ToolChoice::Auto,
+			},
+			Value::Object(_) => match choice.pointer("/function/name").and_then(Value::as_str) {
+				Some(name) => ir::ToolChoice::Tool(name.to_string()),
+				None => ir::ToolChoice::Required,
+			},
 			_ => return None,
 		})
 	}
 
-	fn mime_from_extension(uri: &str) -> Option<&'static str> {
-		let (_, ext) = uri.rsplit('/').next()?.rsplit_once('.')?;
-		mime_from_ext_token(ext)
-	}
-
-	fn explicit_mime_hint(image_url: Option<&Value>) -> Option<String> {
-		let obj = image_url?;
-		let hint = ["format", "mime_type", "content_type"]
-			.into_iter()
-			.find_map(|k| obj.get(k).and_then(Value::as_str).filter(|h| !h.is_empty()))?;
-		if hint.contains('/') {
-			Some(hint.to_string())
-		} else {
-			mime_from_ext_token(hint).map(str::to_string)
+	/// TODO(mk): Send assistant refusals as model text.
+	fn drop_refusals(request: &mut completions::Request) {
+		for message in &mut request.messages {
+			let completions::RequestMessage::Assistant(message) = message else {
+				continue;
+			};
+			message.refusal = None;
+			if let Some(completions::RequestAssistantMessageContent::Array(parts)) = &mut message.content
+			{
+				parts.retain(|part| {
+					!matches!(
+						part,
+						completions::RequestAssistantMessageContentPart::Refusal(_)
+					)
+				});
+			}
 		}
 	}
-	pub fn translate(req: &types::completions::Request) -> Result<Vec<u8>, AIError> {
-		let out = build_request(req)?;
-		serde_json::to_vec(&out).map_err(AIError::RequestMarshal)
-	}
 
-	pub(super) fn build_request(
-		req: &types::completions::Request,
-	) -> Result<vg::GenerateContentRequest, AIError> {
-		let model = req
-			.model
-			.as_deref()
-			.ok_or_else(|| AIError::MissingField("model not specified".into()))?;
-
-		let (system_text, contents) = messages_to_contents(&req.messages)?;
-
-		// Invariant: empty contents to Vertex returns "contents is required".
-		let contents = if contents.is_empty() {
-			vec![vg::Content {
-				role: Some("user".to_string()),
-				parts: vec![text_part(" ")],
-				rest: Value::Null,
-			}]
-		} else {
-			contents
-		};
-
-		let system_instruction = (!system_text.is_empty()).then(|| vg::Content {
-			role: None,
-			parts: vec![text_part(&system_text.join("\n"))],
-			rest: Value::Null,
-		});
-
-		let tools = build_tools(req);
-		let tool_config = build_tool_config(req);
-		let generation_config = build_generation_config(req, model);
-
-		let cached_content = req
-			.rest
-			.get("cachedContent")
-			.or_else(|| req.rest.get("cached_content"))
-			.and_then(Value::as_str)
-			.map(str::to_string);
-
-		let safety_settings = match req
-			.rest
-			.get("safetySettings")
-			.or_else(|| req.rest.get("safety_settings"))
-		{
-			Some(v) => Vec::<vg::SafetySetting>::deserialize(v).unwrap_or_else(|e| {
-				tracing::warn!(error = %e, "ignoring malformed safetySettings");
-				Vec::new()
-			}),
-			None => Vec::new(),
-		};
-
-		let labels = req.rest.get("labels").and_then(|v| v.as_object().cloned());
-
-		let (system_instruction, tools, tool_config) = if cached_content.is_some() {
-			let dropped: Vec<&str> = [
-				("systemInstruction", system_instruction.is_some()),
-				("tools", !tools.is_empty()),
-				("toolConfig", tool_config.is_some()),
-			]
-			.into_iter()
-			.filter_map(|(name, present)| present.then_some(name))
-			.collect();
-			if !dropped.is_empty() {
-				tracing::warn!(
-					dropped = ?dropped,
-					"cachedContent is set; dropped cache-incompatible fields"
-				);
+	/// TODO(mk): Send custom call input that parses as an object, as the Gemini writer would.
+	fn drop_custom_inputs(request: &mut completions::Request, dropped: &mut ir::Drops) {
+		for (index, message) in request.messages.iter_mut().enumerate() {
+			let completions::RequestMessage::Assistant(message) = message else {
+				continue;
+			};
+			for (call_index, call) in message.tool_calls.iter_mut().flatten().enumerate() {
+				if let completions::MessageToolCalls::Custom(call) = call
+					&& !call.custom.input.is_empty()
+				{
+					dropped
+						.unsupported(|| format!("messages[{index}].tool_calls[{call_index}].custom.input"));
+					call.custom.input.clear();
+				}
 			}
-			(None, Vec::new(), None)
-		} else {
-			(system_instruction, tools, tool_config)
-		};
-
-		Ok(vg::GenerateContentRequest {
-			contents,
-			system_instruction,
-			tools,
-			tool_config,
-			generation_config,
-			safety_settings,
-			cached_content,
-			labels,
-			rest: Default::default(),
-		})
+		}
 	}
 
-	fn messages_to_contents(
-		messages: &[types::completions::RequestMessage],
-	) -> Result<(Vec<String>, Vec<vg::Content>), AIError> {
-		use types::completions::Content;
+	/// TODO(mk): The reader skips a legacy `function` message without content. Keeping it sends
+	/// `{"content": ""}` where the old translation sent `{}`.
+	fn keep_empty_function_results(request: &mut completions::Request) {
+		for message in &mut request.messages {
+			if let completions::RequestMessage::Function(message) = message {
+				message.content.get_or_insert_default();
+			}
+		}
+	}
 
-		// base tool_call id -> (function name, position in the assistant's tool_calls). The index
-		// lets the post-loop pass restore call order on the functionResponse parts.
-		let mut call_meta: std::collections::HashMap<String, (String, usize)> = Default::default();
-		let mut system_text: Vec<String> = Vec::new();
-		let mut contents: Vec<vg::Content> = Vec::new();
-		for m in messages {
-			match m.role.as_str() {
-				"system" | "developer" => {
-					system_text.extend(content_text(&m.content).filter(|t| !t.is_empty()));
-				},
-				"user" => push_content(&mut contents, "user", user_parts(&m.content)?),
-				"assistant" => {
-					if let Some(calls) = &m.tool_calls {
-						for (idx, c) in calls.iter().enumerate() {
-							if let (Some(id), Some(name)) = (
-								c.get("id").and_then(Value::as_str),
-								c.get("function")
-									.or_else(|| c.get("custom"))
-									.and_then(|f| f.get("name"))
-									.and_then(Value::as_str),
-							) {
-								call_meta.insert(
-									split_tool_call_id(id).0.to_string(),
-									(name.to_string(), idx),
-								);
-							}
-						}
+	/// TODO(mk): The IR reads a legacy `function` message as user text; this sends it as a function
+	/// response, as the old translation did.
+	fn read_function_results(history: &mut [ir::Item], req: &types::completions::Request) {
+		for item in history {
+			let index = item.location.index;
+			let ir::ItemKind::Message { parts, .. } = &mut item.kind else {
+				continue;
+			};
+			if req.messages[index].role != "function" {
+				continue;
+			}
+			let text = std::mem::take(parts)
+				.into_iter()
+				.map(|(_, part)| match part {
+					ir::Part::Text(part) => part.text,
+					_ => unreachable!("a function message is read as text"),
+				})
+				.collect();
+			item.kind = ir::ItemKind::ToolResult {
+				call_id: String::new(),
+				content: ir::ToolResultContent::Text(text),
+				is_error: None,
+				cache: None,
+			};
+		}
+	}
+
+	/// A Gemini thinking config the client sent, which goes out in place of the reasoning controls.
+	/// TODO(mk): One Gemini cannot read is left out, and so are the reasoning controls, as the old
+	/// translation did.
+	fn read_thinking_config(
+		req: &types::completions::Request,
+		request: &mut ir::Request,
+		dropped: &mut ir::Drops,
+	) -> Option<vg::ThinkingConfig> {
+		let (key, config) = ["thinking_config", "thinkingConfig"]
+			.into_iter()
+			.find_map(|key| Some((key, req.rest.get(key)?)))?;
+		if let Ok(config) = vg::ThinkingConfig::deserialize(config) {
+			return Some(config);
+		}
+		dropped.unsupported(key);
+		let ir::Reasoning {
+			mode,
+			effort,
+			display,
+		} = std::mem::take(&mut request.reasoning);
+		for path in [
+			mode.map(|mode| mode.path),
+			effort.map(|effort| effort.path),
+			display.map(|display| display.path),
+		]
+		.into_iter()
+		.flatten()
+		{
+			dropped.unsupported(path);
+		}
+		None
+	}
+
+	fn extras(
+		req: &types::completions::Request,
+		thinking_config: Option<vg::ThinkingConfig>,
+	) -> ir::gemini::request::Extras {
+		let field = |first: &str, second: &str| req.rest.get(first).or_else(|| req.rest.get(second));
+		ir::gemini::request::Extras {
+			frequency_penalty: req.frequency_penalty,
+			presence_penalty: req.presence_penalty,
+			seed: req.seed,
+			candidate_count: req
+				.rest
+				.get("n")
+				.and_then(Value::as_u64)
+				.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+			thinking_config,
+			cached_content: field("cachedContent", "cached_content")
+				.and_then(Value::as_str)
+				.map(str::to_string),
+			safety_settings: match field("safetySettings", "safety_settings") {
+				Some(settings) => Vec::<vg::SafetySetting>::deserialize(settings).unwrap_or_else(|e| {
+					tracing::warn!(error = %e, "ignoring malformed safetySettings");
+					Vec::new()
+				}),
+				None => Vec::new(),
+			},
+			labels: req.rest.get("labels").and_then(Value::as_object).cloned(),
+			media_types: media_types(req),
+			result_names: req
+				.messages
+				.iter()
+				.enumerate()
+				.filter(|(_, message)| matches!(message.role.as_str(), "tool" | "function"))
+				.filter_map(|(index, message)| Some((index, message.name.clone()?)))
+				.collect(),
+		}
+	}
+
+	/// The media type a client named beside an `image_url` or `file` part, which the Chat
+	/// Completions schema has no field for.
+	fn media_types(req: &types::completions::Request) -> HashMap<(usize, usize), String> {
+		let mut out = HashMap::new();
+		for (index, message) in req.messages.iter().enumerate() {
+			let Some(types::completions::Content::Array(parts)) = &message.content else {
+				continue;
+			};
+			for (part, content) in parts.iter().enumerate() {
+				let object = match content.r#type.as_str() {
+					"image_url" => content.rest.get("image_url"),
+					"file" => content.rest.get("file"),
+					_ => None,
+				};
+				if let Some(media_type) = object.and_then(named_media_type) {
+					out.insert((index, part), media_type);
+				}
+			}
+		}
+		out
+	}
+
+	fn named_media_type(object: &Value) -> Option<String> {
+		let named = ["format", "mime_type", "content_type"]
+			.into_iter()
+			.find_map(|key| {
+				object
+					.get(key)
+					.and_then(Value::as_str)
+					.filter(|named| !named.is_empty())
+			})?;
+		if named.contains('/') {
+			return Some(named.to_string());
+		}
+		ir::gemini::request::extension_media_type(named).map(str::to_string)
+	}
+
+	/// Calls keep their full IDs, signature included, so calls that share a base ID keep their own
+	/// signatures.
+	fn read_id_signatures(history: &mut Vec<ir::Item>) {
+		let mut call_ids = HashMap::new();
+		let mut out = Vec::with_capacity(history.len());
+		for mut item in history.drain(..) {
+			match &mut item.kind {
+				ir::ItemKind::ToolCall { id, .. } => {
+					let (base, signature) = split_tool_call_id(id);
+					if let Some(signature) = signature {
+						out.push(ir::Item {
+							location: item.location,
+							kind: ir::ItemKind::Reasoning {
+								text: String::new(),
+								signature: GeminiThoughtSignature::encode(id, signature),
+							},
+						});
 					}
-					let mut parts: Vec<_> = match &m.content {
-						Some(Content::Text(t)) if !t.is_empty() => vec![text_part(t)],
-						Some(Content::Array(arr)) => arr
-							.iter()
-							.filter(|p| p.r#type == "text")
-							.filter_map(|p| p.text.as_deref().map(text_part))
-							.collect(),
-						_ => vec![],
-					};
-					parts.extend(m.tool_calls.iter().flatten().map(function_call_part));
-					push_content(&mut contents, "model", parts);
+					call_ids.insert(base.to_string(), id.clone());
 				},
-				"tool" | "function" => {
-					let base_id = m
-						.tool_call_id
-						.as_deref()
-						.map(|id| split_tool_call_id(id).0.to_string());
-					let name = base_id
-						.as_deref()
-						.and_then(|id| call_meta.get(id))
-						.map(|(name, _)| name.clone())
-						.or_else(|| m.name.clone())
-						.unwrap_or_default();
-
-					let response = content_text(&m.content)
-						.map(|t| json!({ "content": t }))
-						.unwrap_or_else(|| json!({}));
-					// Carry the base id as a transient correlation key, the post-loop pass orders the
-					// responses to match the call order, then strips it.
-					let part = vg::Part::FunctionResponse(vg::FunctionResponsePart {
-						function_response: vg::FunctionResponse {
-							name,
-							id: base_id,
-							response,
-							rest: Value::Null,
-						},
-						rest: Value::Null,
-					});
-					push_content(&mut contents, "user", vec![part]);
+				ir::ItemKind::ToolResult { call_id, .. } => {
+					if let Some(id) = call_ids.get(split_tool_call_id(call_id).0) {
+						*call_id = id.clone();
+					}
 				},
 				_ => {},
 			}
+			out.push(item);
 		}
-
-		// Vertex rejects `id` and correlates functionResponse to functionCall positionally, so each
-		// response group must follow the assistant's tool_calls order even when a client returns the
-		// `tool` messages out of order. Reorder the functionResponse parts, then drop the now-unused
-		// correlation id.
-		for content in &mut contents {
-			let mut ordered: Vec<vg::Part> = content
-				.parts
-				.iter()
-				.filter(|p| matches!(p, vg::Part::FunctionResponse(_)))
-				.cloned()
-				.collect();
-			if ordered.is_empty() {
-				continue;
-			}
-			ordered.sort_by_key(|p| match p {
-				vg::Part::FunctionResponse(fr) => fr
-					.function_response
-					.id
-					.as_deref()
-					.and_then(|id| call_meta.get(id))
-					.map(|(_, idx)| *idx)
-					.unwrap_or(usize::MAX),
-				_ => usize::MAX,
-			});
-			for p in &mut ordered {
-				if let vg::Part::FunctionResponse(fr) = p {
-					fr.function_response.id = None;
-				}
-			}
-			let mut ordered = ordered.into_iter();
-			for p in &mut content.parts {
-				if matches!(p, vg::Part::FunctionResponse(_)) {
-					*p = ordered
-						.next()
-						.expect("one reordered response per functionResponse slot");
-				}
-			}
-		}
-		Ok((system_text, contents))
-	}
-
-	fn content_text(content: &Option<types::completions::Content>) -> Option<String> {
-		use types::completions::Content;
-		match content {
-			Some(Content::Text(t)) => Some(t.clone()),
-			Some(Content::Array(parts)) => Some(
-				parts
-					.iter()
-					.filter(|p| p.r#type == "text")
-					.filter_map(|p| p.text.as_deref())
-					.collect::<String>(),
-			),
-			None => None,
-		}
-	}
-
-	fn user_parts(content: &Option<types::completions::Content>) -> Result<Vec<vg::Part>, AIError> {
-		use types::completions::Content;
-		let mut parts = Vec::new();
-		match content {
-			// Preserve an explicit empty string as {text: ""} (distinct from the synthetic
-			// " " filler, which only fires when a user turn has no text part at all).
-			Some(Content::Text(t)) => parts.push(text_part(t)),
-			Some(Content::Array(arr)) => {
-				for p in arr {
-					match p.r#type.as_str() {
-						"text" => {
-							if let Some(t) = &p.text {
-								parts.push(text_part(t));
-							}
-						},
-						"image_url" => {
-							parts.push(image_part(p.rest.get("image_url"))?);
-						},
-						"file" => {
-							parts.push(file_part(p.rest.get("file"))?);
-						},
-						_ => {},
-					}
-				}
-			},
-			_ => {},
-		}
-		Ok(parts)
-	}
-
-	fn inline_data_part(mime: &str, data: &str) -> vg::Part {
-		vg::Part::InlineData(vg::InlineDataPart {
-			inline_data: vg::Blob {
-				mime_type: canonical_mime(mime).to_string(),
-				data: data.to_string(),
-				rest: Value::Null,
-			},
-			rest: Value::Null,
-		})
-	}
-
-	fn file_data_part(mime: &str, uri: &str) -> vg::Part {
-		vg::Part::FileData(vg::FileDataPart {
-			file_data: vg::FileData {
-				mime_type: Some(canonical_mime(mime).to_string()),
-				file_uri: uri.to_string(),
-				rest: Value::Null,
-			},
-			rest: Value::Null,
-		})
-	}
-
-	fn image_part(image_url: Option<&Value>) -> Result<vg::Part, AIError> {
-		let url = image_url
-			.and_then(|u| u.get("url"))
-			.and_then(Value::as_str)
-			.unwrap_or_default();
-
-		if let Some((mime, data)) = parse_data_url(url) {
-			return Ok(inline_data_part(mime, data));
-		}
-
-		if url.starts_with("gs://") {
-			// Vertex's fileData requires a mimeType for gs:// objects and won't infer one
-			let Some(mime) =
-				explicit_mime_hint(image_url).or_else(|| mime_from_extension(url).map(str::to_string))
-			else {
-				return Err(AIError::UnsupportedConversion(strng::new(format!(
-					"gs:// image_url ({url}) has no recognised extension or MIME hint; pass image_url.format (or mime_type/content_type), or use an object with a known extension"
-				))));
-			};
-			return Ok(file_data_part(&mime, url));
-		}
-
-		// http(s) and anything else are not fetchable by Vertex.
-		Err(AIError::UnsupportedConversion(strng::new(format!(
-			"native Gemini path rejects http(s) image_url ({url}); upload to gs:// or send inline data:"
-		))))
-	}
-
-	/// Convert an OpenAI `file` content part into a Gemini part.
-	///
-	/// Inline `data:` payloads and raw base64 become `inlineData`; `gs://` and http(s) URIs in
-	/// `file_data` or `file_id` become `fileData`, which Vertex fetches itself.
-	fn file_part(file: Option<&Value>) -> Result<vg::Part, AIError> {
-		let field = |k: &str| {
-			file
-				.and_then(|f| f.get(k))
-				.and_then(Value::as_str)
-				.unwrap_or_default()
-		};
-		let file_data = field("file_data");
-		let file_id = field("file_id");
-		let hinted_mime = || {
-			explicit_mime_hint(file)
-				.or_else(|| mime_from_extension(field("filename")).map(str::to_string))
-		};
-
-		if let Some((mime, data)) = parse_data_url(file_data) {
-			if !mime.is_empty() {
-				return Ok(inline_data_part(mime, data));
-			}
-			// RFC 2397 allows an absent media type; Vertex rejects an empty mimeType.
-			let Some(mime) = hinted_mime() else {
-				return Err(AIError::UnsupportedConversion(strng::literal!(
-					"data: file_data has no media type; pass file.filename with a known extension (or mime_type/content_type)"
-				)));
-			};
-			return Ok(inline_data_part(&mime, data));
-		}
-
-		if let Some(uri) = [file_data, file_id]
-			.into_iter()
-			.find(|u| u.starts_with("gs://") || u.starts_with("https://") || u.starts_with("http://"))
-		{
-			// Drop the query and fragment from http(s) URIs: signed URLs put the extension before
-			// the query, and the query holds the signature, which must not appear in errors.
-			// gs:// object names may contain '?' and '#' literally.
-			let path = if uri.starts_with("gs://") {
-				uri
-			} else {
-				uri.split(['?', '#']).next().unwrap_or(uri)
-			};
-			let Some(mime) = hinted_mime().or_else(|| mime_from_extension(path).map(str::to_string))
-			else {
-				return Err(AIError::UnsupportedConversion(strng::new(format!(
-					"file ({path}) has no recognised extension or MIME hint; pass file.filename (or mime_type/content_type), or use a URI with a known extension"
-				))));
-			};
-			return Ok(file_data_part(&mime, uri));
-		}
-
-		// Raw base64 without a data URL wrapper, as bedrock.rs also accepts; mime from filename.
-		// A malformed `data:` value must not reach here, or its header becomes payload.
-		if !file_data.is_empty() && !file_data.contains("://") && !file_data.starts_with("data:") {
-			let Some(mime) = hinted_mime() else {
-				return Err(AIError::UnsupportedConversion(strng::literal!(
-					"raw base64 file_data has no MIME source; pass file.filename with a known extension (or mime_type/content_type), or wrap it in a data: URI"
-				)));
-			};
-			return Ok(inline_data_part(&mime, file_data));
-		}
-
-		if !file_id.is_empty() {
-			return Err(AIError::UnsupportedConversion(strng::new(format!(
-				"native Gemini path cannot resolve OpenAI file_id ({file_id}); Vertex has no OpenAI Files store. Send file.file_data as an inline data: URI, or put a gs:// or http(s) URI in file.file_data or file.file_id"
-			))));
-		}
-
-		Err(AIError::UnsupportedConversion(strng::new(
-			"file content part carries no payload; send inline bytes in file.file_data, or a gs:// or http(s) URI in file.file_data or file.file_id",
-		)))
-	}
-
-	fn text_part(text: &str) -> vg::Part {
-		vg::Part::Text(vg::TextPart {
-			text: text.to_string(),
-			thought: None,
-			thought_signature: None,
-			rest: Value::Null,
-		})
-	}
-
-	fn is_text_part(p: &vg::Part) -> bool {
-		matches!(p, vg::Part::Text(_))
-	}
-
-	fn function_call_part(call: &Value) -> vg::Part {
-		let func = call.get("function");
-		// A custom call's free-form input is not sent, as Gemini takes an object.
-		let name = func
-			.or_else(|| call.get("custom"))
-			.and_then(|f| f.get("name"))
-			.and_then(Value::as_str)
-			.unwrap_or_default()
-			.to_string();
-		let args = func
-			.and_then(|f| f.get("arguments"))
-			.and_then(Value::as_str)
-			.and_then(|s| serde_json::from_str::<Value>(s).ok())
-			.unwrap_or_else(|| json!({}));
-		// Vertex rejects `id` on functionCall parts; recover any embedded thoughtSignature and drop the id
-		let thought_signature = call
-			.get("id")
-			.and_then(Value::as_str)
-			.and_then(|raw| split_tool_call_id(raw).1)
-			.map(str::to_string);
-		vg::Part::FunctionCall(vg::FunctionCallPart {
-			function_call: vg::FunctionCall {
-				name,
-				id: None,
-				args,
-				rest: Value::Null,
-			},
-			thought: None,
-			thought_signature,
-			rest: Value::Null,
-		})
-	}
-
-	/// Append `parts` as a content entry of `role`, merging compatible parts into the
-	/// previous entry when the role matches (Gemini requires user/model alternation).
-	///
-	/// Function responses must remain in their own user entry: Gemini 3 rejects a
-	/// functionResponse with sibling parts. Other user entries retain a text filler when
-	/// necessary (for example, image-only turns).
-	fn push_content(contents: &mut Vec<vg::Content>, role: &str, mut parts: Vec<vg::Part>) {
-		if parts.is_empty() {
-			return;
-		}
-		let has_function_response = parts
-			.iter()
-			.any(|p| matches!(p, vg::Part::FunctionResponse(_)));
-		if let Some(last) = contents.last_mut()
-			&& last.role.as_deref() == Some(role)
-			&& last
-				.parts
-				.iter()
-				.any(|p| matches!(p, vg::Part::FunctionResponse(_)))
-				== has_function_response
-		{
-			if role == "user"
-				&& !has_function_response
-				&& !last.parts.iter().any(is_text_part)
-				&& !parts.iter().any(is_text_part)
-			{
-				parts.push(text_part(" "));
-			}
-			last.parts.extend(parts);
-			return;
-		}
-		if role == "user" && !has_function_response && !parts.iter().any(is_text_part) {
-			parts.push(text_part(" "));
-		}
-		contents.push(vg::Content {
-			role: Some(role.to_string()),
-			parts,
-			rest: Value::Null,
-		});
-	}
-
-	fn build_tools(req: &types::completions::Request) -> Vec<vg::Tool> {
-		let Some(tools) = &req.tools else {
-			return Vec::new();
-		};
-		let decls: Vec<vg::FunctionDeclaration> = tools
-			.iter()
-			.filter_map(|t| t.get("function"))
-			.map(|f| vg::FunctionDeclaration {
-				name: f
-					.get("name")
-					.and_then(Value::as_str)
-					.unwrap_or_default()
-					.to_string(),
-				description: f
-					.get("description")
-					.and_then(Value::as_str)
-					.map(str::to_string),
-				parameters_json_schema: f
-					.get("parameters")
-					.filter(|v| !v.is_null())
-					.map(crate::conversion::ir::gemini::schema::normalize),
-				rest: Default::default(),
-			})
-			.collect();
-		if decls.is_empty() {
-			Vec::new()
-		} else {
-			vec![vg::Tool {
-				function_declarations: decls,
-				rest: Default::default(),
-			}]
-		}
-	}
-
-	fn build_tool_config(req: &types::completions::Request) -> Option<vg::ToolConfig> {
-		let tc = req.tool_choice.as_ref()?;
-		let cfg = match tc {
-			Value::String(s) => match s.as_str() {
-				"none" => vg::FunctionCallingConfig {
-					mode: Some("NONE".into()),
-					..Default::default()
-				},
-				"required" => vg::FunctionCallingConfig {
-					mode: Some("ANY".into()),
-					..Default::default()
-				},
-				_ => vg::FunctionCallingConfig {
-					mode: Some("AUTO".into()),
-					..Default::default()
-				},
-			},
-			Value::Object(_) => {
-				let name = tc
-					.get("function")
-					.and_then(|f| f.get("name"))
-					.and_then(Value::as_str);
-				vg::FunctionCallingConfig {
-					mode: Some("ANY".into()),
-					allowed_function_names: name.map(|n| vec![n.to_string()]).unwrap_or_default(),
-					rest: Default::default(),
-				}
-			},
-			_ => return None,
-		};
-		Some(vg::ToolConfig {
-			function_calling_config: Some(cfg),
-			rest: Default::default(),
-		})
-	}
-
-	fn build_generation_config(
-		req: &types::completions::Request,
-		model: &str,
-	) -> Option<vg::GenerationConfig> {
-		let stop_sequences = match &req.stop {
-			Some(Value::String(s)) => vec![s.clone()],
-			Some(Value::Array(a)) => a
-				.iter()
-				.filter_map(Value::as_str)
-				.map(str::to_string)
-				.collect(),
-			_ => Vec::new(),
-		};
-
-		let (response_mime_type, response_json_schema) = response_format(req);
-		let thinking_config = thinking_config(req, model);
-
-		let cfg = vg::GenerationConfig {
-			temperature: req.temperature,
-			top_p: req.top_p,
-			top_k: req
-				.rest
-				.get("top_k")
-				.and_then(Value::as_u64)
-				.map(|v| v as u32),
-			frequency_penalty: req.frequency_penalty,
-			presence_penalty: req.presence_penalty,
-			max_output_tokens: req.max_completion_tokens.or(req.max_tokens),
-			stop_sequences,
-			candidate_count: req.rest.get("n").and_then(Value::as_u64).map(|v| v as u32),
-			seed: req.seed,
-			response_mime_type,
-			response_schema: None,
-			response_json_schema,
-			thinking_config,
-			rest: Default::default(),
-		};
-
-		if cfg == vg::GenerationConfig::default() {
-			None
-		} else {
-			Some(cfg)
-		}
-	}
-
-	fn response_format(req: &types::completions::Request) -> (Option<String>, Option<Value>) {
-		let Some(rf) = req.rest.get("response_format") else {
-			return (None, None);
-		};
-		match rf.get("type").and_then(Value::as_str) {
-			Some("json_object") => (Some("application/json".into()), None),
-			Some("json_schema") => {
-				// Unwrap OpenAI's {schema, strict, name, description}. `responseJsonSchema` accepts
-				// raw JSON Schema ($defs/$ref/anyOf/additionalProperties) on both the Gemini API and
-				// Vertex AI, so the schema passes through unchanged — no normalization needed.
-				let schema = rf
-					.get("json_schema")
-					.and_then(|js| js.get("schema"))
-					.cloned();
-				(Some("application/json".into()), schema)
-			},
-			_ => (None, None),
-		}
-	}
-
-	/// Model families that take a `thinkingLevel` string instead of an integer
-	/// `thinkingBudget`, matched as a substring of the target model name. Gemini 2.5
-	/// and older still take the budget. Gemini 4 rejects the budget outright ("Use
-	/// thinkingLevel instead."); Gemini 3 accepts both but levels are the documented
-	/// control.
-	const THINKING_LEVEL_FAMILIES: &[&str] = &["gemini-3", "gemini-4", "gemma-4"];
-
-	/// Subset of `THINKING_LEVEL_FAMILIES` that only supports toggling thinking on or
-	/// off via the binary `high` / `minimal` levels. Gemma 4 on the Gemini API rejects
-	/// `thinkingBudget` ("Thinking budget is not supported for this model.") and has no
-	/// `low`/`medium` levels.
-	/// See <https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api#thinking>.
-	const BINARY_THINKING_LEVEL_FAMILIES: &[&str] = &["gemma-4"];
-
-	/// Subset of `THINKING_LEVEL_FAMILIES` whose lowest supported level is `low`; they
-	/// reject `minimal`. Gemini 4 (e.g. gemini-4-argon) supports low/medium/high.
-	const NO_MINIMAL_THINKING_LEVEL_FAMILIES: &[&str] = &["gemini-4"];
-
-	fn matches_model_family(model: &str, families: &[&str]) -> bool {
-		families.iter().any(|family| model.contains(family))
-	}
-
-	fn uses_thinking_levels(model: &str) -> bool {
-		matches_model_family(model, THINKING_LEVEL_FAMILIES)
-	}
-
-	fn thinking_config(req: &types::completions::Request, model: &str) -> Option<vg::ThinkingConfig> {
-		if let Some(tc) = req
-			.rest
-			.get("thinking_config")
-			.or_else(|| req.rest.get("thinkingConfig"))
-		{
-			return vg::ThinkingConfig::deserialize(tc).ok();
-		}
-
-		let effort = req.reasoning_effort.as_ref()?;
-		if uses_thinking_levels(model) {
-			// Binary-level models clamp the shared scale to `minimal`/`high`. For them
-			// `none` sends `minimal` rather than omitting thinkingConfig, because they
-			// think by default when the config is absent and `minimal` is the only way
-			// to switch thinking off. Models without a `minimal` level clamp it up to
-			// `low`; for every other level model `none` omits thinkingConfig.
-			let binary = matches_model_family(model, BINARY_THINKING_LEVEL_FAMILIES);
-			let no_minimal = matches_model_family(model, NO_MINIMAL_THINKING_LEVEL_FAMILIES);
-			let level = match effort {
-				types::completions::typed::ReasoningEffort::None => {
-					if binary {
-						"minimal"
-					} else {
-						return None;
-					}
-				},
-				types::completions::typed::ReasoningEffort::Minimal => {
-					if no_minimal {
-						"low"
-					} else {
-						"minimal"
-					}
-				},
-				types::completions::typed::ReasoningEffort::Low => {
-					if binary {
-						"minimal"
-					} else {
-						"low"
-					}
-				},
-				types::completions::typed::ReasoningEffort::Medium => {
-					if binary {
-						"high"
-					} else {
-						"medium"
-					}
-				},
-				types::completions::typed::ReasoningEffort::High
-				| types::completions::typed::ReasoningEffort::Xhigh
-				| types::completions::typed::ReasoningEffort::Max => "high",
-			};
-			Some(vg::ThinkingConfig {
-				thinking_level: Some(level.into()),
-				thinking_budget: None,
-				include_thoughts: Some(true),
-				rest: Default::default(),
-			})
-		} else {
-			// Gemini 2.5 takes the shared conservative budget scale. Some models cap the
-			// thinking budget at 32K; check every target model's limit before raising it.
-			// `none` omits thinkingConfig instead of sending budget 0.
-			let budget = crate::types::thinking_budget_for_reasoning_effort(effort)? as i32;
-			Some(vg::ThinkingConfig {
-				thinking_level: None,
-				thinking_budget: Some(budget),
-				include_thoughts: Some(true),
-				rest: Default::default(),
-			})
-		}
+		*history = out;
 	}
 }
 
@@ -872,7 +420,8 @@ pub mod to_completions {
 	use serde_json::Value;
 
 	use super::*;
-	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::conversion::{GeminiThoughtSignature, ToolCallSource};
 	use crate::types::completions::typed as completions;
 	use crate::{StreamingUsageGuard, json, parse};
 
@@ -880,18 +429,126 @@ pub mod to_completions {
 	type LoggedToolCalls = HashMap<u32, LoggedToolCall>;
 
 	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
-		let resp: vg::GenerateContentResponse =
+		let mut resp: vg::GenerateContentResponse =
 			serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
-		let typed = build_response(&resp);
+		let id = resp.response_id.as_deref().map(strng::new);
+		let finish_reasons = resp.finish_reasons();
+		let reported_total = resp
+			.usage_metadata
+			.as_ref()
+			.map(|metadata| metadata.counts().2);
+		let mut dropped = ir::Drops::logged("vertex gemini reply fields not sent to completions");
+		// An IR reply holds one candidate, so each further candidate is read on its own and becomes
+		// its own choice. Its call IDs are seeded apart, as every candidate numbers its calls from 0.
+		let mut candidates = std::mem::take(&mut resp.candidates).into_iter();
+		resp.candidates.extend(candidates.next());
+		let Ok(reply) = resp.into_ir(&mut dropped);
+		let reply_id = reply.id.clone();
+		let mut typed = completions_reply(reply, &mut dropped);
+		for (index, candidate) in candidates
+			.enumerate()
+			.map(|(index, candidate)| (index + 1, candidate))
+		{
+			let candidate = vg::GenerateContentResponse {
+				candidates: vec![candidate],
+				response_id: Some(format!("{reply_id}_{index}")),
+				..Default::default()
+			};
+			let Ok(reply) = candidate.into_ir(&mut dropped);
+			let mut choice = completions_reply(reply, &mut dropped)
+				.choices
+				.pop()
+				.expect("a completions reply has one choice");
+			choice.index = u32::try_from(index).unwrap_or(u32::MAX);
+			typed.choices.push(choice);
+		}
+		// The IR derives the total, but Gemini's can count more, such as tool-use prompt tokens.
+		if let (Some(usage), Some(total)) = (typed.usage.as_mut(), reported_total) {
+			usage.total_tokens = u32::try_from(total).unwrap_or(u32::MAX);
+		}
 		let inner =
 			json::convert::<_, types::completions::Response>(&typed).map_err(AIError::ResponseParsing)?;
 		Ok(Box::new(super::super::ProviderResponse {
 			response: inner,
 			usage: None,
-			id: resp.response_id.as_deref().map(strng::new),
-			finish_reasons: resp.finish_reasons(),
+			id,
+			finish_reasons,
 			tool_calls: ToolCallSource::ClientResponse,
 		}))
+	}
+
+	fn completions_reply(mut reply: ir::Reply, dropped: &mut ir::Drops) -> completions::Response {
+		write_id_signatures(&mut reply.parts);
+		join_reasoning(&mut reply.parts);
+		let Ok(mut response) = completions::Response::from_ir(reply, dropped);
+		// TODO(mk): The Chat Completions writer leaves out empty content, which the old translation sent.
+		for choice in &mut response.choices {
+			let message = &mut choice.message;
+			if message.content.is_none()
+				&& message.tool_calls.is_none()
+				&& message.reasoning_content.is_none()
+			{
+				message.content = Some(String::new());
+			}
+		}
+		response
+	}
+
+	/// TODO(mk): Joins thoughts split by visible text with nothing between them, as the old
+	/// translation did.
+	fn join_reasoning(parts: &mut Vec<ir::ReplyPart>) {
+		let mut first = None;
+		let mut joined = String::new();
+		for (index, part) in parts.iter().enumerate() {
+			if let ir::ReplyPart::Reasoning { text, .. } = part {
+				first.get_or_insert(index);
+				joined.push_str(text);
+			}
+		}
+		let Some(first) = first else {
+			return;
+		};
+		let mut index = 0;
+		parts.retain(|part| {
+			let keep = index == first || !matches!(part, ir::ReplyPart::Reasoning { .. });
+			index += 1;
+			keep
+		});
+		let ir::ReplyPart::Reasoning { text, .. } = &mut parts[first] else {
+			unreachable!("the first reasoning part is kept in place");
+		};
+		*text = joined;
+	}
+
+	/// Each call's thought signature moves from its reasoning carrier into the call ID, which Chat
+	/// Completions clients echo back. Gemini can repeat a call ID, so a carrier goes to the call
+	/// that follows it.
+	fn write_id_signatures(parts: &mut Vec<ir::ReplyPart>) {
+		let mut carrier = None;
+		parts.retain_mut(|part| match part {
+			ir::ReplyPart::Reasoning { signature, .. } => {
+				let Some(decoded) = GeminiThoughtSignature::decode(signature) else {
+					return true;
+				};
+				carrier = Some(decoded);
+				false
+			},
+			ir::ReplyPart::ToolCall { id, .. } => {
+				if let Some(carrier) = carrier.take() {
+					assert_eq!(
+						carrier.call_id, *id,
+						"the Gemini reader puts each signature before its call"
+					);
+					*id = join_tool_call_id(std::mem::take(id), Some(&carrier.signature));
+				}
+				true
+			},
+			_ => true,
+		});
+		assert!(
+			carrier.is_none(),
+			"the Gemini reader puts each signature before its call"
+		);
 	}
 
 	#[derive(Default)]
@@ -939,115 +596,6 @@ pub mod to_completions {
 		native
 			.map(str::to_string)
 			.unwrap_or_else(|| format!("call_{seed}_{index}"))
-	}
-
-	fn build_response(resp: &vg::GenerateContentResponse) -> completions::Response {
-		let model = resp.model_version.clone().unwrap_or_default();
-		let id = resp
-			.response_id
-			.clone()
-			.unwrap_or_else(|| format!("vertex-gemini-{}", chrono::Utc::now().timestamp_millis()));
-		let created = chrono::Utc::now().timestamp() as u32;
-
-		let choices = if resp.candidates.is_empty() {
-			let blocked = resp
-				.prompt_feedback
-				.as_ref()
-				.and_then(|pf| pf.block_reason.as_ref())
-				.is_some();
-			let finish = if blocked {
-				completions::FinishReason::ContentFilter
-			} else {
-				completions::FinishReason::Stop
-			};
-			vec![completions::ChatChoice {
-				rest: Default::default(),
-				index: 0,
-				message: completions::ResponseMessage {
-					content: Some(String::new()),
-					..completions::ResponseMessage::assistant()
-				},
-				finish_reason: Some(finish),
-				logprobs: None,
-			}]
-		} else {
-			resp
-				.candidates
-				.iter()
-				.enumerate()
-				.map(|(i, cand)| build_choice(i as u32, cand, &id))
-				.collect()
-		};
-
-		completions::Response {
-			id,
-			object: "chat.completion".to_string(),
-			created,
-			model,
-			choices,
-			usage: resp.usage_metadata.as_ref().map(build_usage),
-			service_tier: resp.usage_metadata.as_ref().and_then(openai_service_tier),
-			system_fingerprint: None,
-		}
-	}
-
-	fn build_choice(index: u32, cand: &vg::Candidate, request_id: &str) -> completions::ChatChoice {
-		let decoded = decode_parts(cand.content.as_ref());
-
-		// as parallel candidates reuse call indices starting at 0, incorporate the candidate index into the seed
-		let seed = if index == 0 {
-			request_id.to_string()
-		} else {
-			format!("{request_id}_{index}")
-		};
-		let tool_calls: Vec<completions::MessageToolCalls> = decoded
-			.calls
-			.iter()
-			.enumerate()
-			.map(|(idx, call)| {
-				completions::MessageToolCalls::Function(completions::MessageToolCall {
-					// Embed any thoughtSignature into the id so the client echoes it back (Gemini 3
-					// requires it on the next turn) recovered before the outbound Vertex request.
-					id: join_tool_call_id(
-						tool_call_id(call.id, &seed, idx as u32),
-						call.thought_signature,
-					),
-					function: completions::FunctionCall {
-						name: call.name.to_string(),
-						arguments: encode_args(call.args),
-					},
-					extra_content: None,
-				})
-			})
-			.collect();
-
-		let has_tool_calls = !tool_calls.is_empty();
-		let finish = finish_with_tool_override(cand.finish_reason.as_deref(), has_tool_calls);
-		let content = if decoded.content.is_empty() && (has_tool_calls || !decoded.reasoning.is_empty())
-		{
-			None
-		} else {
-			Some(decoded.content)
-		};
-		let reasoning = (!decoded.reasoning.is_empty()).then_some(decoded.reasoning);
-		let tool_calls = has_tool_calls.then_some(tool_calls);
-
-		completions::ChatChoice {
-			rest: Default::default(),
-			index,
-			message: completions::ResponseMessage {
-				content,
-				tool_calls,
-				reasoning_content: reasoning,
-				// Known limitation: a Gemini-3 `thoughtSignature` on a reasoning-only turn (no tool call
-				// to carry it in a tool_call id) is dropped, since the OpenAI shape has no signature slot.
-				// Tool-call signatures still round-trip via the tool_call id.
-				reasoning_signature: None,
-				..completions::ResponseMessage::assistant()
-			},
-			finish_reason: Some(finish),
-			logprobs: None,
-		}
 	}
 
 	fn map_finish_reason(reason: Option<&str>) -> completions::FinishReason {
