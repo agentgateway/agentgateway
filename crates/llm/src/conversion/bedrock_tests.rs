@@ -127,15 +127,15 @@ fn test_extract_beta_headers_variants() {
 }
 
 // The betas Claude Code sends to a first-party gateway. Bedrock rejects the last three: the gateway
-// maps advanced-tool-use to Bedrock's betas and, with an allowlist, drops the other two.
+// maps advanced-tool-use to Bedrock's betas and drops the other two.
 const CLAUDE_CODE_BETAS: &str = "claude-code-20250219,context-1m-2025-08-07,\
 	interleaved-thinking-2025-05-14,advanced-tool-use-2025-11-20,extended-cache-ttl-2025-04-11,\
 	prompt-caching-scope-2026-01-05";
 
-fn native_beta_header(value: &str, allowlist: Option<&[String]>) -> Option<String> {
+fn native_beta_header(value: &str) -> Option<String> {
 	let mut headers = HeaderMap::new();
 	headers.insert("anthropic-beta", value.parse().unwrap());
-	helpers::filter_native_beta_header_with(&mut headers, allowlist).unwrap();
+	helpers::filter_native_beta_header(&mut headers).unwrap();
 	assert!(headers.get_all("anthropic-beta").iter().count() <= 1);
 	headers
 		.get("anthropic-beta")
@@ -144,12 +144,8 @@ fn native_beta_header(value: &str, allowlist: Option<&[String]>) -> Option<Strin
 
 #[test]
 fn test_native_beta_header_allowlist() {
-	let allowlist: Vec<String> = helpers::DEFAULT_ALLOWED_BETA_HEADERS
-		.iter()
-		.map(ToString::to_string)
-		.collect();
 	assert_eq!(
-		native_beta_header(CLAUDE_CODE_BETAS, Some(&allowlist)).as_deref(),
+		native_beta_header(CLAUDE_CODE_BETAS).as_deref(),
 		Some(
 			"claude-code-20250219,context-1m-2025-08-07,interleaved-thinking-2025-05-14,\
 			 tool-search-tool-2025-10-19,tool-examples-2025-10-29"
@@ -157,31 +153,12 @@ fn test_native_beta_header_allowlist() {
 	);
 	// The mapped betas collapse into the Bedrock ones the client also sent.
 	assert_eq!(
-		native_beta_header(
-			"tool-search-tool-2025-10-19,advanced-tool-use-2025-11-20",
-			Some(&allowlist)
-		)
-		.as_deref(),
+		native_beta_header("tool-search-tool-2025-10-19,advanced-tool-use-2025-11-20").as_deref(),
 		Some("tool-search-tool-2025-10-19,tool-examples-2025-10-29")
 	);
 	assert_eq!(
-		native_beta_header(
-			"oauth-2025-04-20,prompt-caching-scope-2026-01-05",
-			Some(&allowlist)
-		),
+		native_beta_header("oauth-2025-04-20,prompt-caching-scope-2026-01-05"),
 		None
-	);
-}
-
-#[test]
-fn test_native_beta_header_passthrough() {
-	assert_eq!(
-		native_beta_header(&format!("oauth-2025-04-20,{CLAUDE_CODE_BETAS}"), None).as_deref(),
-		Some(
-			"claude-code-20250219,context-1m-2025-08-07,interleaved-thinking-2025-05-14,\
-			 tool-search-tool-2025-10-19,tool-examples-2025-10-29,extended-cache-ttl-2025-04-11,\
-			 prompt-caching-scope-2026-01-05"
-		)
 	);
 }
 
