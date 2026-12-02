@@ -43,6 +43,7 @@ import {
 	useBudgetStatus,
 	useDeleteConfigResource,
 	useLlmConfigData,
+	useLoadedRow,
 	useUpsertConfigResource,
 	useUpsertPolicyResource
 } from '@/hooks';
@@ -116,16 +117,27 @@ export function KeysPage() {
 		return hybrid && id && isDatabaseConfigResource(resources, 'llm.apiKey', id) ? id : undefined;
 	}
 
+	function resourceId(key: VirtualApiKey | null | undefined) {
+		if (!key) return undefined;
+		const index = keys.indexOf(key);
+		return keyId(key) || (index >= 0 ? `@index:${index}` : undefined);
+	}
+	const editingRow = useLoadedRow(
+		resources,
+		'llm.apiKey',
+		resourceId(keys.find(item => keyValue(item) === activeEditing?.previousKey))
+	);
+	const deletingRow = useLoadedRow(resources, 'llm.apiKey', resourceId(deleteKey));
+
 	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
 		const previous = previousKey ? keys.find(item => keyValue(item) === previousKey) : undefined;
-		const previousIndex = previous ? keys.indexOf(previous) : -1;
-		const previousId = previous ? keyId(previous) || `@index:${previousIndex}` : undefined;
+		const previousId = resourceId(previous);
 		const value = structuredClone(key);
 		if (value.metadata && typeof value.metadata === 'object') {
 			value.metadata = withoutServerMetadata(metadataObject(value.metadata));
 		}
 		upsertResource.mutate(
-			{ kind: 'llm.apiKey', value, previousId },
+			{ kind: 'llm.apiKey', value, previousId, row: editingRow },
 			{
 				onSuccess: () => {
 					closeKeyDrawer();
@@ -136,11 +148,10 @@ export function KeysPage() {
 	}
 
 	function removeKey(key: VirtualApiKey) {
-		const index = keys.indexOf(key);
-		const id = keyId(key) || (index >= 0 ? `@index:${index}` : '');
+		const id = resourceId(key);
 		if (!id) return;
 		deleteResource.mutate(
-			{ kind: 'llm.apiKey', id },
+			{ kind: 'llm.apiKey', id, row: deletingRow },
 			{
 				onSuccess: () => setDeleteKey(null)
 			}
