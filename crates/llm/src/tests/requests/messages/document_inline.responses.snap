@@ -1,0 +1,71 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/messages/document_inline.json
+info:
+  model: claude-sonnet-5
+  max_tokens: 64
+  messages:
+    - role: user
+      content:
+        - type: document
+          source:
+            type: base64
+            media_type: application/pdf
+            data: JVBERi0xLjQK
+          title: report.pdf
+          cache_control:
+            type: ephemeral
+        - type: document
+          source:
+            type: base64
+            media_type: application/pdf
+            data: JVBERi0xLjQK
+          title: report.pdf
+        - type: text
+          text: What is this document about?
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_file",
+            "filename": "report.pdf",
+            "file_data": "data:application/pdf;base64,JVBERi0xLjQK"
+          },
+          {
+            "type": "input_file",
+            "filename": "report.pdf",
+            "file_data": "data:application/pdf;base64,JVBERi0xLjQK"
+          },
+          {
+            "type": "input_text",
+            "text": "What is this document about?"
+          }
+        ]
+      }
+    ],
+    "model": "claude-sonnet-5",
+    "max_output_tokens": 64,
+    "stream": false
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-5",
+    "provider": "responses",
+    "streaming": false,
+    "params": {
+      "max_tokens": 64
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "What is this document about?"
+      }
+    ]
+  }
+}

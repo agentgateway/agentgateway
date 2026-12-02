@@ -2077,3 +2077,24 @@ mod passthrough {
 		}
 	}
 }
+
+#[rstest::rstest]
+#[case::snake_case("thinking_config", json!({ "thinkingBudget": 0 }))]
+#[case::camel_case("thinkingConfig", json!({ "includeThoughts": true }))]
+fn explicit_thinking_config_passes_through(#[case] field: &str, #[case] config: Value) {
+	let mut body = json!({
+		"model": "gemini-2.5-pro",
+		"messages": [{ "role": "user", "content": "x" }],
+		"reasoning_effort": "high"
+	});
+	body[field] = config.clone();
+	let g = to_gemini(body);
+	assert_eq!(g["generationConfig"]["thinkingConfig"], config);
+}
+
+#[test]
+fn reply_without_candidates_or_block_stops() {
+	let r = resp(json!({ "candidates": [], "modelVersion": "gemini-2.5-pro" }));
+	assert_eq!(r["choices"][0]["finish_reason"], "stop");
+	assert_eq!(r["choices"][0]["message"]["content"], "");
+}

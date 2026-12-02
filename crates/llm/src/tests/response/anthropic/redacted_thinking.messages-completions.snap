@@ -1,0 +1,57 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/redacted_thinking.json
+info:
+  id: msg_01RedactedThinking
+  type: message
+  role: assistant
+  model: claude-opus-4-6
+  content:
+    - type: thinking
+      thinking: Checking the forecast first.
+      signature: Es8DCkYI
+    - type: redacted_thinking
+      data: EmwKAhgBEgy3va3pzix/LafPsn4aDFIT2Xlxh0L5L8rLVyIwxtE3rAFBa8cr3qpP
+    - type: text
+      text: It will be sunny.
+  stop_reason: end_turn
+  stop_sequence: ~
+  usage:
+    input_tokens: 40
+    output_tokens: 120
+---
+{
+  "response": {
+    "model": "claude-opus-4-6",
+    "usage": {
+      "prompt_tokens": 40,
+      "completion_tokens": 120,
+      "total_tokens": 160
+    },
+    "choices": [
+      {
+        "message": {
+          "content": "It will be sunny.",
+          "role": "assistant",
+          "reasoning_content": "Checking the forecast first.",
+          "reasoning_signature": "Es8DCkYI"
+        },
+        "index": 0,
+        "finish_reason": "stop"
+      }
+    ],
+    "id": "[id]",
+    "created": "[date]",
+    "object": "chat.completion"
+  },
+  "parsed": {
+    "input_tokens": 40,
+    "output_tokens": 120,
+    "total_tokens": 160,
+    "provider_model": "claude-opus-4-6",
+    "response_id": "msg_01RedactedThinking",
+    "finish_reasons": [
+      "end_turn"
+    ]
+  }
+}
