@@ -220,14 +220,21 @@ spec:
                           description: Provider-native API format.
                           enum:
                           - AnthropicTokenCount
+                          - AudioTranslation
                           - Completions
                           - Decisions
                           - Embeddings
+                          - ImageEdit
+                          - ImageGeneration
+                          - ImageVariation
                           - Messages
+                          - OCR
                           - Realtime
                           - Rerank
                           - Responses
+                          - Speech
                           - SystemOne
+                          - Transcription
                           type: string
                       required:
                       - type

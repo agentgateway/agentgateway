@@ -397,6 +397,27 @@ const (
 
 	// ProviderFormatSystemOne is the TypeSafe SystemOne API.
 	ProviderFormatSystemOne ProviderFormat = "SystemOne"
+
+	// ProviderFormatTranscription is the OpenAI-compatible audio transcriptions API.
+	ProviderFormatTranscription ProviderFormat = "Transcription"
+
+	// ProviderFormatSpeech is the Speech API.
+	ProviderFormatSpeech ProviderFormat = "Speech"
+
+	// ProviderFormatAudioTranslation is the Audio translation API.
+	ProviderFormatAudioTranslation ProviderFormat = "AudioTranslation"
+
+	// ProviderFormatImageGeneration is the Image generation API.
+	ProviderFormatImageGeneration ProviderFormat = "ImageGeneration"
+
+	// ProviderFormatImageEdit is the Image edit API.
+	ProviderFormatImageEdit ProviderFormat = "ImageEdit"
+
+	// ProviderFormatImageVariation is the Image variation API.
+	ProviderFormatImageVariation ProviderFormat = "ImageVariation"
+
+	// ProviderFormatOCR is the OCR API.
+	ProviderFormatOCR ProviderFormat = "OCR"
 )
 
 // Settings for the [OpenAI](https://developers.openai.com/api/docs/guides/streaming-responses) LLM provider.

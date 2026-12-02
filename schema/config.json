@@ -10279,7 +10279,14 @@
         "realtime",
         "rerank",
         "decisions",
-        "systemOne"
+        "systemOne",
+        "transcription",
+        "speech",
+        "audioTranslation",
+        "imageGeneration",
+        "imageEdit",
+        "imageVariation",
+        "ocr"
       ]
     },
     "LocalBackendPolicies": {
