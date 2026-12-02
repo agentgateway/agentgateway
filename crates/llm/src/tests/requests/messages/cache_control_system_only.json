@@ -1,0 +1,19 @@
+{
+  "model": "gpt-5.6-terra",
+  "max_tokens": 1024,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are a helpful assistant. Shared instructions go here.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Summarize this request-specific data."
+    }
+  ]
+}

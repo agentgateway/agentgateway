@@ -9337,11 +9337,9 @@ async fn mcp_guardrails_metadata_consumed_by_authz() {
 	assert_eq!(e.message.as_ref(), "unknown resource");
 }
 
-// mcpGuardrails request-result metadata should be visible to access-log CEL
-// (`frontendPolicies.accessLog.add`), mirroring the backend filters (authz,
-// transformation) that run after the hook and can already read it.
+// mcpGuardrails request-result metadata should be visible to CEL
 #[tokio::test]
-async fn mcp_guardrails_metadata_visible_to_access_log_cel() {
+async fn mcp_guardrails_meta_visible_to_cel() {
 	use crate::test_helpers::extmcpmock::{closure_mock, pass_request_with, pass_response};
 
 	let trace_id = format!("mcp-guardrails-access-log-{}", uuid::Uuid::new_v4());
@@ -9361,7 +9359,7 @@ async fn mcp_guardrails_metadata_visible_to_access_log_cel() {
 	let mock = mock_streamable_http_server(true).await;
 	let (mut t, io) = setup_proxy_policies(
 		&mock,
-		true,
+		false,
 		false,
 		vec![guardrails_test_support::policy(extmcp_mock.address)],
 	)
@@ -9389,18 +9387,28 @@ async fn mcp_guardrails_metadata_visible_to_access_log_cel() {
 		policy: FrontendPolicy::AccessLog(policy).into(),
 	});
 
-	let client = mcp_streamable_client(io).await;
-	let _ = client
-		.call_tool(
-			rmcp::model::CallToolRequestParams::new("echo").with_arguments(
-				serde_json::json!({"traceId": trace_id, "hi": "world"})
-					.as_object()
-					.cloned()
-					.unwrap(),
-			),
-		)
+	t.attach_route_policy(serde_json::json!({
+		"transformations": {
+			"response": {
+				"set": {"x-guardrail-decision": "string(mcpGuardrails.decision)"}
+			}
+		}
+	}))
+	.await;
+
+	let resp = reqwest::Client::new()
+		.post(format!("http://{io}/mcp"))
+		.header("accept", "application/json, text/event-stream")
+		.json(&serde_json::json!({
+			"jsonrpc": "2.0",
+			"id": 1,
+			"method": "tools/call",
+			"params": {"name": "echo", "arguments": {"traceId": trace_id, "hi": "world"}}
+		}))
+		.send()
 		.await
 		.unwrap();
+	assert_eq!(resp.headers()["x-guardrail-decision"], "allow");
 
 	let log = agent_core::telemetry::testing::eventually_find(&[
 		("scope", "request"),
@@ -9411,8 +9419,7 @@ async fn mcp_guardrails_metadata_visible_to_access_log_cel() {
 
 	assert_eq!(
 		log.get("mcp_guardrail_decision"),
-		Some(&serde_json::json!("allow")),
-		"mcpGuardrails request-result metadata should be readable from access-log CEL"
+		Some(&serde_json::json!("allow"))
 	);
 }
 

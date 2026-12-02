@@ -1,0 +1,75 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/tool_call_finish_stop.json
+info:
+  id: chatcmpl-tool-call-finish-stop
+  object: chat.completion
+  created: 1772656915
+  model: gemini-3.8-flash
+  choices:
+    - index: 0
+      message:
+        role: assistant
+        content: ~
+        tool_calls:
+          - id: call_abc123
+            type: function
+            function:
+              name: get_weather
+              arguments: "{\"location\": \"San Francisco\"}"
+      finish_reason: stop
+  usage:
+    prompt_tokens: 25
+    completion_tokens: 12
+    total_tokens: 37
+---
+{
+  "response": {
+    "id": "[id]",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "call_abc123",
+        "name": "get_weather",
+        "input": {
+          "location": "San Francisco"
+        }
+      }
+    ],
+    "model": "gemini-3.8-flash",
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {
+      "input_tokens": 25,
+      "output_tokens": 12
+    }
+  },
+  "parsed": {
+    "input_tokens": 25,
+    "output_tokens": 12,
+    "total_tokens": 37,
+    "provider_model": "gemini-3.8-flash",
+    "response_id": "chatcmpl-tool-call-finish-stop",
+    "finish_reasons": [
+      "stop"
+    ],
+    "output_messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_call",
+            "id": "call_abc123",
+            "name": "get_weather",
+            "arguments": {
+              "location": "San Francisco"
+            }
+          }
+        ],
+        "finish_reason": "end_turn"
+      }
+    ]
+  }
+}

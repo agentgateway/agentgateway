@@ -39,8 +39,8 @@ use crate::mcp::{MCPInfo, MCPOperation};
 use crate::proxy::{ProxyResponseReason, dtrace};
 use crate::telemetry::metrics::{
 	CostCatalogLookupLabels, ErrorTypeLabel, GenAIErrorType, GenAILabels, GenAILabelsTokenUsage,
-	GenAIRequestDurationLabels, HTTPLabels, MCPCall, Metrics, OutboundCallKind, OutboundCallLabels,
-	RouteIdentifier, SubstrateRouteLabels,
+	GenAIRequestDurationLabels, HTTPLabels, MCPCall, MCPOutcome, Metrics, OutboundCallKind,
+	OutboundCallLabels, RouteIdentifier, SubstrateRouteLabels, http_method_label,
 };
 use crate::telemetry::trc::TraceParent;
 use crate::telemetry::{log_store, semconv, trc};
@@ -382,10 +382,22 @@ pub type GuardrailLog = AsyncLog<Vec<cel::GuardrailInfo>>;
 /// Per-request accumulator of mcpGuardrails dynamic metadata.
 pub type McpGuardrailsLog = AsyncLog<mcp::guardrails::McpGuardrailsDynamicMetadata>;
 
-#[derive(serde::Serialize, Debug, Default, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct MetricsConfig {
 	pub metric_fields: MetricFields,
 	pub excluded_metrics: FzHashSet<String>,
+	/// Maximum distinct values recorded for each label whose values come from requests.
+	pub label_value_limit: usize,
+}
+
+impl Default for MetricsConfig {
+	fn default() -> Self {
+		Self {
+			metric_fields: Default::default(),
+			excluded_metrics: Default::default(),
+			label_value_limit: crate::telemetry::metrics::DEFAULT_LABEL_VALUE_LIMIT,
+		}
+	}
 }
 
 #[derive(serde::Serialize, Debug, Clone)]
@@ -785,9 +797,6 @@ impl CelLogging {
 			)
 		};
 		executor.upstream_calls = inputs.upstream_calls;
-		if let Some(md) = inputs.mcp_guardrails {
-			executor.mcp_guardrails = cel::ExtensionOrDirect::Direct(Some(md));
-		}
 		CelLoggingExecutor {
 			executor,
 			filter,
@@ -807,7 +816,6 @@ pub struct CelLoggingBuildInputs<'a> {
 	pub llm_response: Option<&'a LLMContext>,
 	pub mcp: Option<&'a MCPInfo>,
 	pub guardrails: Option<&'a Vec<cel::GuardrailInfo>>,
-	pub mcp_guardrails: Option<&'a mcp::guardrails::McpGuardrailsDynamicMetadata>,
 	pub end_time: &'a cel::RequestTime,
 	pub proxy: Option<&'a cel::ProxyContext>,
 	pub source_context: Option<&'a cel::SourceContext>,
@@ -921,15 +929,40 @@ impl DropOnLog {
 		let request_model = llm_response
 			.map(|response| response.request_model.clone())
 			.or_else(|| request.map(|request| request.request_model.clone()));
+		// The request model is client supplied, so only admit it once the upstream accepted it or the
+		// catalog knows it.
+		let admit_request_model = (log.error.is_none()
+			&& log.status.is_some_and(|status| status.is_success()))
+			|| llm_response.is_some_and(|response| {
+				matches!(
+					response.cost_status,
+					Some(CostLookupStatus::Exact | CostLookupStatus::Unpriced)
+				)
+			})
+			|| request_model.as_ref().is_some_and(|model| {
+				log
+					.model_catalog
+					.snapshot()
+					.model(provider.as_str(), model.as_str())
+					.is_some()
+			});
+		let limits = &log.metrics.label_limits;
 		let gen_ai_labels = Arc::new(GenAILabels {
 			gen_ai_operation_name: request
 				.map(|request| gen_ai_operation_name(request.input_format))
 				.map(RichStrng::from)
 				.into(),
 			gen_ai_system: provider.into(),
-			gen_ai_request_model: request_model.into(),
-			gen_ai_response_model: llm_response
-				.and_then(|response| response.response_model.clone())
+			gen_ai_request_model: limits
+				.gen_ai_request_model
+				.limit(request_model, admit_request_model)
+				.into(),
+			gen_ai_response_model: limits
+				.gen_ai_response_model
+				.limit(
+					llm_response.and_then(|response| response.response_model.clone()),
+					true,
+				)
 				.into(),
 			custom: custom_metric_fields.clone(),
 			route: route_identifier.clone(),
@@ -1318,7 +1351,6 @@ impl RequestLog {
 			llm_response,
 			mcp: mcp.filter(|m| !m.is_empty()),
 			guardrails: None,
-			mcp_guardrails: None,
 			end_time: &cel_end_time,
 			source_context: self.source_context.as_ref(),
 			upstream_calls: None,
@@ -1507,6 +1539,7 @@ fn gen_ai_operation_name(input_format: InputFormat) -> &'static str {
 		InputFormat::CountTokens | InputFormat::GeminiCountTokens => "count_tokens",
 		InputFormat::Detect(Some(operation)) => match operation {
 			DetectedOperation::Chat => "chat",
+			DetectedOperation::TextCompletion => "text_completion",
 			DetectedOperation::GenerateContent => "generate_content",
 			DetectedOperation::Embeddings => "embeddings",
 			DetectedOperation::CountTokens => "count_tokens",
@@ -1579,7 +1612,7 @@ impl Drop for DropOnLog {
 					.into(),
 				protocol: log.backend_protocol.into(),
 				route: route_identifier.clone(),
-				method: log.method.clone().into(),
+				method: log.method.as_ref().map(http_method_label).into(),
 				status: log.status.as_ref().map(|s| s.as_u16()).into(),
 				reason: log.reason.into(),
 				custom: CustomField::default(),
@@ -1606,7 +1639,6 @@ impl Drop for DropOnLog {
 
 			let mcp = log.mcp_status.take();
 			let guardrails = log.guardrails.take().filter(|g| !g.is_empty());
-			let mcp_guardrails = log.mcp_guardrails.take();
 			let request_handle = log.request_handle.take();
 			let delegated_provider_request_handle = log.delegated_provider_request_handle.take();
 			let cel_end_time = cel::RequestTime(end_time.as_datetime());
@@ -1633,7 +1665,6 @@ impl Drop for DropOnLog {
 				llm_response: llm_response.as_ref(),
 				mcp: mcp.as_ref().filter(|m| !m.is_empty()),
 				guardrails: guardrails.as_ref(),
-				mcp_guardrails: mcp_guardrails.as_ref(),
 				end_time: &cel_end_time,
 				proxy: Some(&proxy_timing),
 				source_context: log.source_context.as_ref(),
@@ -1737,15 +1768,36 @@ impl Drop for DropOnLog {
 				&& mcp.method_name.is_some()
 			{
 				// Check mcp.method_name is set, so we don't count things like GET and DELETE
+				let outcome = mcp_outcome(&log, mcp);
+				let method = mcp.method_name.clone().map(|method| {
+					if mcp::is_known_client_method(&method) {
+						method
+					} else {
+						strng::literal!("_OTHER")
+					}
+				});
+				// Servers commonly report a tool they do not have as a tool error.
+				let unknown_tool = outcome == MCPOutcome::tool_error
+					&& mcp
+						.tool
+						.as_ref()
+						.and_then(|tool| tool.result.as_ref())
+						.and_then(|result| result["content"][0]["text"].as_str())
+						.is_some_and(|text| text.to_ascii_lowercase().contains("unknown tool"));
+				// Resource names are client supplied, so only admit ones the server handled.
+				let resource = log.metrics.label_limits.mcp_resource.limit(
+					mcp.metric_resource_name().map(strng::new),
+					matches!(outcome, MCPOutcome::success | MCPOutcome::tool_error) && !unknown_tool,
+				);
 				log
 					.metrics
 					.mcp_requests
 					.get_or_create(&MCPCall {
-						method: mcp.method_name.clone().map(RichStrng::from).into(),
-						outcome: mcp_outcome(&log, mcp),
+						method: method.into(),
+						outcome,
 						resource_type: mcp.resource_type().into(),
 						server: mcp.target_name().map(RichStrng::from).into(),
-						resource: mcp.metric_resource_name().map(RichStrng::from).into(),
+						resource: resource.into(),
 
 						route: route_identifier.clone(),
 						custom: custom_metric_fields.clone(),
@@ -3611,6 +3663,10 @@ mod tests {
 			(InputFormat::GeminiCountTokens, "count_tokens"),
 			(InputFormat::Detect(None), "unknown"),
 			(InputFormat::Detect(Some(DetectedOperation::Chat)), "chat"),
+			(
+				InputFormat::Detect(Some(DetectedOperation::TextCompletion)),
+				"text_completion",
+			),
 		] {
 			for streaming in [false, true] {
 				for has_response in [false, true] {

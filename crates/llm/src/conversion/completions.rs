@@ -832,7 +832,7 @@ pub mod from_messages {
 		// Explicit prompt-cache breakpoints are accepted only by GPT 5.6 and newer models.
 		let supports_prompt_cache_breakpoint =
 			crate::conversion::supports_prompt_cache_breakpoint(&model);
-		// Set once any breakpoint is emitted: the request then needs explicit mode (see below).
+		// Set once any breakpoint is emitted; decides the request's cache mode (see below).
 		let breakpoint_emitted = std::cell::Cell::new(false);
 		let cache_breakpoint = |cache_control: Option<messages::CacheControlEphemeral>| {
 			let breakpoint = cache_control
@@ -919,6 +919,8 @@ pub mod from_messages {
 				},
 			));
 		}
+		// From here on, `breakpoint_emitted` tracks breakpoints in the conversation only.
+		let system_breakpoint = breakpoint_emitted.replace(false);
 
 		// Convert messages from Anthropic to universal format
 		for msg in messages {
@@ -1297,12 +1299,10 @@ pub mod from_messages {
 			service_tier: None,
 			parallel_tool_calls,
 			web_search_options: None,
-			// Messages caches only at the breakpoints the client marks. Without explicit mode OpenAI
-			// also adds its implicit breakpoint at the end of the prompt, so every request would
-			// write its whole prompt to the cache.
-			prompt_cache_options: breakpoint_emitted
-				.get()
-				.then(|| serde_json::json!({"mode": "explicit"})),
+			prompt_cache_options: crate::conversion::explicit_prompt_cache_mode(
+				system_breakpoint,
+				breakpoint_emitted.get(),
+			),
 		}
 	}
 }

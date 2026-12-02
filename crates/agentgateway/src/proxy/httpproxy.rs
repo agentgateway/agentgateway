@@ -1700,9 +1700,12 @@ impl HTTPProxy {
 				.and_then(|p| p.prompt_guard.clone())
 				.filter(|g| g.streaming.is_enabled())
 			{
+				let policy_client = self
+					.policy_client()
+					.with_parent_extensions(resp.extensions());
 				resp.extensions_mut().insert(RealtimeGuardContext {
 					prompt_guard,
-					policy_client: self.policy_client(),
+					policy_client,
 					req_headers: upgrade_req_headers,
 					request_snapshot: log.request_snapshot.clone(),
 				});
@@ -2930,6 +2933,7 @@ async fn make_backend_call(
 			))
 			.await?;
 		}
+		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await;
 	}
 	set_backend_cel_context(
 		&mut req,
@@ -5243,6 +5247,7 @@ struct PolicyClientContext {
 	outbound: Option<OutboundCallLabels>,
 	span_writer: SpanWriter,
 	dtrace_scope: Option<String>,
+	buffer_limit: Option<http::BufferLimit>,
 }
 
 impl PolicyClient {
@@ -5258,19 +5263,29 @@ impl PolicyClient {
 	}
 
 	pub(crate) fn with_parent_extensions(&self, extensions: &::http::Extensions) -> PolicyClient {
-		let Some(span_writer) = extensions.get::<SpanWriter>().cloned() else {
+		let span_writer = extensions.get::<SpanWriter>();
+		let buffer_limit = extensions.get::<http::BufferLimit>();
+		let context = self.context.as_deref();
+		if span_writer.is_none() && buffer_limit.is_none() {
 			return self.clone();
-		};
+		}
 		PolicyClient {
 			inputs: self.inputs.clone(),
 			context: Some(Arc::new(PolicyClientContext {
 				outbound: self.outbound(),
-				span_writer,
-				dtrace_scope: self
-					.context
-					.as_ref()
-					.and_then(|context| context.dtrace_scope.clone()),
+				span_writer: span_writer
+					.or_else(|| context.map(|c| &c.span_writer))
+					.cloned()
+					.unwrap_or_default(),
+				dtrace_scope: context.and_then(|c| c.dtrace_scope.clone()),
+				buffer_limit: buffer_limit.cloned(),
 			})),
+		}
+	}
+
+	pub(crate) fn copy_parent_buffer_limit<B>(&self, req: &mut ::http::Request<B>) {
+		if let Some(limit) = self.context.as_ref().and_then(|c| c.buffer_limit.clone()) {
+			req.extensions_mut().insert(limit);
 		}
 	}
 
@@ -5289,6 +5304,7 @@ impl PolicyClient {
 					.map(|context| context.span_writer.clone())
 					.unwrap_or_default(),
 				dtrace_scope: None,
+				buffer_limit: self.context.as_ref().and_then(|c| c.buffer_limit.clone()),
 			})),
 		}
 	}
@@ -5304,6 +5320,7 @@ impl PolicyClient {
 					.map(|context| context.span_writer.clone())
 					.unwrap_or_default(),
 				dtrace_scope: Some(scope.into()),
+				buffer_limit: self.context.as_ref().and_then(|c| c.buffer_limit.clone()),
 			})),
 		}
 	}

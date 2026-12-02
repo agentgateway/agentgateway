@@ -3,6 +3,16 @@ import { withBasePath } from '@/uiBase';
 
 export const apiBase = import.meta.env.VITE_AGENTGATEWAY_API ?? defaultApiBase();
 
+/** A failed API request, with the HTTP status the server answered with. */
+export class ApiError extends Error {
+	readonly status: number;
+
+	constructor(message: string, status: number) {
+		super(message);
+		this.status = status;
+	}
+}
+
 let redirecting = false;
 let hasSuccessfulRequest = false;
 
@@ -71,7 +81,7 @@ async function requestOk(path: string, init?: RequestInit): Promise<Response> {
 		} catch {
 			// Keep the status text fallback when the body cannot be read.
 		}
-		throw new Error(message || 'request failed');
+		throw new ApiError(message || 'request failed', response.status);
 	}
 	return response;
 }

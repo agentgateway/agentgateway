@@ -13,8 +13,11 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/version"
 )
 
-func loadChart(fs embed.FS) (*chartv2.Chart, error) {
-	c, err := loadFs(fs)
+//go:embed all:agentgateway-proxy
+var agentgatewayProxyChart embed.FS
+
+func LoadAgentgatewayChart() (*chartv2.Chart, error) {
+	c, err := loadFs(agentgatewayProxyChart)
 	if err != nil {
 		return nil, err
 	}

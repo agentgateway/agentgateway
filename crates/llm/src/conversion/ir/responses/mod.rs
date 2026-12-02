@@ -54,6 +54,8 @@ pub mod request {
 		}
 
 		let (instructions, mut input) = writer.instructions(instructions);
+		// Items so far come from the top-level system prompt; the conversation follows.
+		let system_items = input.len();
 		let reasoning = writer.reasoning(&model, reasoning);
 
 		let mut rest = Map::new();
@@ -95,14 +97,14 @@ pub mod request {
 			writer.message(index, message, &mut input)?;
 		}
 
-		// Messages caches only at the breakpoints the client marks. Without explicit mode OpenAI
-		// also adds its implicit breakpoint at the end of the prompt, so every request would write
-		// its whole prompt to the cache.
-		if input.iter().any(RawInputItem::has_prompt_cache_breakpoint) {
-			rest.insert(
-				"prompt_cache_options".to_string(),
-				json!({"mode": "explicit"}),
-			);
+		let (system, conversation) = input.split_at(system_items);
+		if let Some(options) = conversion::explicit_prompt_cache_mode(
+			system.iter().any(RawInputItem::has_prompt_cache_breakpoint),
+			conversation
+				.iter()
+				.any(RawInputItem::has_prompt_cache_breakpoint),
+		) {
+			rest.insert("prompt_cache_options".to_string(), options);
 		}
 
 		let max_output_tokens = u32::try_from(max_output_tokens).map_err(|_| {

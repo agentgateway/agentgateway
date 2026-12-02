@@ -1625,10 +1625,18 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	await page.route('**/api/config/resources**', async route => {
 		const request = route.request();
 		if (request.method() === 'GET') {
+			// A kind lists its file resources along with the database ones.
+			const [, kind] = new URL(request.url()).pathname.split('/api/config/resources/');
+			const listed = kind ? decodeURIComponent(kind) : undefined;
 			await route.fulfill({
 				status: 200,
 				contentType: 'application/json',
-				body: JSON.stringify({ resources })
+				body: JSON.stringify({
+					resources: [
+						...fileResources(config, listed),
+						...resources.filter(resource => !listed || resource.kind === listed)
+					]
+				})
 			});
 			return;
 		}

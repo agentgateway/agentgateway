@@ -39,8 +39,7 @@ impl ProxyError {
 			| ProxyError::ServiceNotFound => ProxyResponseReason::NotFound,
 			ProxyError::NoHealthyEndpoints
 			| ProxyError::InvalidBackendType
-			| ProxyError::DnsResolution
-			| ProxyError::DynamicBackendLoopback
+			| ProxyError::DnsResolution { .. }
 			| ProxyError::NoValidBackends
 			| ProxyError::BackendDoesNotExist => ProxyResponseReason::NoHealthyBackend,
 			ProxyError::UpgradeFailed(_, _)
@@ -74,6 +73,7 @@ impl ProxyError {
 			ProxyError::MCP(mcp::Error::Authorization(..)) => ProxyResponseReason::Authorization,
 			ProxyError::MCP(_) => ProxyResponseReason::MCP,
 			ProxyError::AuthorizationFailed
+			| ProxyError::DynamicBackendAddressDenied
 			| ProxyError::SubstrateEgressDenied(_)
 			| ProxyError::SubstrateEgressUpgradeDenied(_)
 			| ProxyError::CsrfValidationFailed => ProxyResponseReason::Authorization,
@@ -199,10 +199,10 @@ pub enum ProxyError {
 	NoValidBackends,
 	#[error("backend does not exist")]
 	BackendDoesNotExist,
-	#[error("backends required DNS resolution which failed")]
-	DnsResolution,
-	#[error("dynamic backend resolved to a loopback or link-local address")]
-	DynamicBackendLoopback,
+	#[error("DNS resolution failed for {host}: {reason}")]
+	DnsResolution { host: Strng, reason: anyhow::Error },
+	#[error("dynamic backend resolved to a prohibited address")]
+	DynamicBackendAddressDenied,
 	#[error("failed to apply filters: {0}")]
 	FilterError(#[from] http::filters::Error),
 	#[error("cors: {0}")]
@@ -421,7 +421,7 @@ impl ProxyError {
 		match self {
 			ProxyError::UpstreamCallFailed(_) => true,
 			ProxyError::UpstreamCallTimeout => true,
-			ProxyError::DnsResolution => true,
+			ProxyError::DnsResolution { .. } => true,
 			_ => false,
 		}
 	}
@@ -470,9 +470,9 @@ impl ProxyError {
 			| ProxyError::BackendDoesNotExist
 			| ProxyError::ServiceNotFound
 			| ProxyError::InvalidBackendType => "no backends available",
-			ProxyError::DnsResolution => "dns resolution failed",
+			ProxyError::DnsResolution { .. } => "dns resolution failed",
 			ProxyError::FilterError(_) => "filter failed",
-			ProxyError::DynamicBackendLoopback => "backend not allowed",
+			ProxyError::DynamicBackendAddressDenied => "backend not allowed",
 			ProxyError::BackendUnsupportedMirror
 			| ProxyError::Processing(_)
 			| ProxyError::ProcessingString(_) => "internal error",
@@ -576,15 +576,15 @@ impl ProxyError {
 				StatusCode::INTERNAL_SERVER_ERROR
 			},
 			ProxyError::McpAuthenticationFailure(_, _) => StatusCode::UNAUTHORIZED,
-			ProxyError::AuthorizationFailed => StatusCode::FORBIDDEN,
+			ProxyError::AuthorizationFailed | ProxyError::DynamicBackendAddressDenied => {
+				StatusCode::FORBIDDEN
+			},
 			ProxyError::SubstrateEgressDenied(_) | ProxyError::SubstrateEgressUpgradeDenied(_) => {
 				StatusCode::FORBIDDEN
 			},
 			ProxyError::SubstrateEgressUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::ExternalAuthorizationFailed(status) => status.unwrap_or(StatusCode::FORBIDDEN),
-
-			ProxyError::DnsResolution => StatusCode::SERVICE_UNAVAILABLE,
-			ProxyError::DynamicBackendLoopback => StatusCode::SERVICE_UNAVAILABLE,
+			ProxyError::DnsResolution { .. } => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::NoHealthyEndpoints => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::UpstreamCallFailed(_) => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::UpstreamCallTimeout => StatusCode::GATEWAY_TIMEOUT,
@@ -1076,7 +1076,13 @@ mod tests {
 	#[test]
 	fn grpc_status_follows_the_gateway_grpc_mapping() {
 		for (error, code) in [
-			(ProxyError::DnsResolution, Code::Unavailable),
+			(
+				ProxyError::DnsResolution {
+					host: "example.com".into(),
+					reason: anyhow::anyhow!("no such host"),
+				},
+				Code::Unavailable,
+			),
 			(ProxyError::NoHealthyEndpoints, Code::Unavailable),
 			(ProxyError::UpstreamCallTimeout, Code::Unavailable),
 			(ProxyError::NoValidBackends, Code::Unavailable),

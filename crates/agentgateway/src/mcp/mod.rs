@@ -23,14 +23,15 @@ use axum_core::BoxError;
 use prometheus_client::encoding::{EncodeLabelValue, LabelValueEncoder};
 pub use rbac::{McpAuthorization, McpAuthorizationSet, ResourceId, ResourceType};
 use rmcp::model::{
-	CallToolRequestMethod, CallToolResult, CancelTaskMethod, CompleteRequestMethod, ConstString,
-	ContentBlock, DiscoverRequestMethod, ErrorCode, ErrorData, GetPromptRequestMethod,
-	GetSkillRequestMethod, GetTaskMethod, InitializeResultMethod, JsonRpcError,
-	ListPromptsRequestMethod, ListResourceTemplatesRequestMethod, ListResourcesRequestMethod,
-	ListSkillsRequestMethod, ListToolsRequestMethod, PingRequestMethod, ProtocolVersion,
-	ReadResourceDirectoryRequestMethod, ReadResourceRequestMethod, RequestId, SetLevelRequestMethod,
-	SubscribeRequestMethod, SubscriptionsListenRequestMethod, UnsubscribeRequestMethod,
-	UpdateTaskMethod,
+	CallToolRequestMethod, CallToolResult, CancelTaskMethod, CancelledNotificationMethod,
+	CompleteRequestMethod, ConstString, ContentBlock, DiscoverRequestMethod, ErrorCode, ErrorData,
+	GetPromptRequestMethod, GetSkillRequestMethod, GetTaskMethod, InitializeResultMethod,
+	InitializedNotificationMethod, JsonRpcError, ListPromptsRequestMethod,
+	ListResourceTemplatesRequestMethod, ListResourcesRequestMethod, ListSkillsRequestMethod,
+	ListToolsRequestMethod, PingRequestMethod, ProgressNotificationMethod, ProtocolVersion,
+	ReadResourceDirectoryRequestMethod, ReadResourceRequestMethod, RequestId,
+	RootsListChangedNotificationMethod, SetLevelRequestMethod, SubscribeRequestMethod,
+	SubscriptionsListenRequestMethod, UnsubscribeRequestMethod, UpdateTaskMethod,
 };
 pub use router::App;
 use thiserror::Error;
@@ -92,6 +93,18 @@ pub(crate) fn is_known_client_request_method(method: &str) -> bool {
 			| UpdateTaskMethod::VALUE
 			| CancelTaskMethod::VALUE
 	)
+}
+
+/// Whether a client request or notification method is one MCP defines.
+pub(crate) fn is_known_client_method(method: &str) -> bool {
+	is_known_client_request_method(method)
+		|| matches!(
+			method,
+			CancelledNotificationMethod::VALUE
+				| InitializedNotificationMethod::VALUE
+				| ProgressNotificationMethod::VALUE
+				| RootsListChangedNotificationMethod::VALUE
+		)
 }
 
 /// JSON-RPC classifies any message without a usable id as a notification, so a `tools/call` sent
@@ -770,15 +783,14 @@ impl MCPInfo {
 			.or_else(|| self.task.as_ref().map(MCPTask::name))
 	}
 
-	/// Like [`Self::resource_name`], but omits task IDs, which are unique per request and would
-	/// grow the metric label set without bound.
+	/// The tool or prompt name. Resource URIs and task IDs are omitted, as they would grow the
+	/// metric label set without bound.
 	pub fn metric_resource_name(&self) -> Option<&str> {
 		self
 			.tool
 			.as_ref()
 			.map(|tool| tool.name.as_str())
 			.or_else(|| self.prompt.as_ref().map(ResourceId::name))
-			.or_else(|| self.resource.as_ref().map(ResourceId::name))
 	}
 
 	pub fn set_tool(&mut self, target: String, name: String) {

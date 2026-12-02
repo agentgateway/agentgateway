@@ -86,6 +86,7 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			Some(Op::CountTokens),
 		),
 		("/v1/chat/completions", Some(Completions), Some(Op::Chat)),
+		("/v1/completions", Some(Detect), Some(Op::TextCompletion)),
 		("/v1/messages", Some(Messages), Some(Op::Chat)),
 		("/v1/responses", Some(Responses), Some(Op::Chat)),
 		("/v1/responses/compact", Some(Detect), Some(Op::Compaction)),
@@ -136,6 +137,12 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			true,
 		),
 		("countTokens", GeminiCountTokens, Op::CountTokens, true),
+		(
+			"embedContent|batchEmbedContents",
+			Detect,
+			Op::Embeddings,
+			false,
+		),
 	] {
 		endpoints.push(ServingEndpoint {
 			matcher: EndpointMatch::Regex(regex::Regex::new(&format!(
@@ -1001,7 +1008,7 @@ fn model_name_matches(pattern: &str, model: &str) -> bool {
 }
 
 /// Exposes the request model as `llm.requestModel` and, if requested, the parsed JSON body as
-/// `llmRequest` to policy CEL.
+/// `llmRequest` to policy CEL. Multipart requests only expose model metadata.
 pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -> RouterResult<()> {
 	// Clear first so a failed parse below leaves no model rather than a stale one. This runs again
 	// after route policies and virtual model rewrites, so keep the model seen first.
@@ -1009,13 +1016,14 @@ pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -
 		.extensions_mut()
 		.remove::<cel::RequestModel>()
 		.map(|m| m.original_model);
+	let include_json_body = include_body && multipart_boundary(req).is_none();
 	let path_model = llm::types::detect::extract_model_from_path(req.uri().path()).is_some();
-	if include_body || !path_model {
+	if include_json_body || !path_model {
 		// Reject unreadable bodies (too large, or failing to decode) rather than evaluating policies
 		// without the model. A failed decode also leaves the body unusable.
 		body_bytes(req).await?;
 	}
-	if include_body {
+	if include_json_body {
 		let _ = json_body(req).await;
 	}
 	if let Ok(requested) = requested_model(req).await {
@@ -1178,15 +1186,18 @@ pub(crate) fn rewrite_uri_model(req: &mut Request, target: &str) -> RouterResult
 }
 
 pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
-	if path.ends_with(":streamRawPredict") || path.ends_with(":rawPredict") {
-		return rewrite_publishers_path_model(path, target);
+	if let Some((prefix, _, method)) = llm::types::detect::vertex_publisher_model_path(path) {
+		return Some(format!(
+			"{prefix}/models/{}:{method}",
+			encode_model_path_segment(target)
+		));
 	}
 	if path.ends_with(":generateContent")
 		|| path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":countTokens")
 	{
 		if path.contains("/publishers/") {
-			return rewrite_publishers_path_model(path, target);
+			return None;
 		}
 		// Gemini API: /v1beta/models/{model}:{suffix}
 		let (prefix, rest) = path.split_once("/models/")?;
@@ -1212,22 +1223,6 @@ pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 		}
 	}
 	None
-}
-
-fn rewrite_publishers_path_model(path: &str, target: &str) -> Option<String> {
-	// Vertex: .../publishers/{publisher}/models/{model}:{suffix}
-	// Preserve the publisher from the path; only rewrite the model id. Matching only
-	// `publishers/anthropic` incorrectly dropped virtual-model rewrites for other publishers.
-	let (prefix, rest) = path.split_once("/publishers/")?;
-	let (publisher, after_publisher) = rest.split_once("/models/")?;
-	if publisher.is_empty() {
-		return None;
-	}
-	let (_, suffix) = after_publisher.split_once(':')?;
-	Some(format!(
-		"{prefix}/publishers/{publisher}/models/{}:{suffix}",
-		encode_model_path_segment(target)
-	))
 }
 
 fn encode_model_path_segment(model: &str) -> String {
@@ -2363,6 +2358,56 @@ mod tests {
 		assert!(rewritten.is_none());
 	}
 
+	#[rstest::rstest]
+	#[case("/v1/audio/transcriptions", "audio-model", None)]
+	#[case(
+		"/v1beta/models/path-model:generateContent",
+		"path-model",
+		Some(BufferLimit(0))
+	)]
+	#[tokio::test]
+	async fn llm_cel_context_exposes_multipart_model_without_json_body(
+		#[case] path: &str,
+		#[case] expected_model: &str,
+		#[case] limit: Option<BufferLimit>,
+	) {
+		let body = Bytes::from_static(
+			concat!(
+				"--audio-boundary\r\n",
+				"Content-Disposition: form-data; name=\"model\"\r\n",
+				"\r\n",
+				"audio-model\r\n",
+				"--audio-boundary--\r\n",
+			)
+			.as_bytes(),
+		);
+		let mut req = ::http::Request::builder()
+			.uri(path)
+			.header(
+				::http::header::CONTENT_TYPE,
+				"multipart/form-data; boundary=audio-boundary",
+			)
+			.body(http::Body::from(body.clone()))
+			.unwrap();
+
+		if let Some(limit) = limit {
+			req.extensions_mut().insert(limit);
+		}
+
+		set_llm_cel_context(&mut req, true)
+			.await
+			.expect("multipart request should populate CEL model metadata");
+		let model = req.extensions().get::<cel::RequestModel>().unwrap();
+		assert_eq!(model.request_model.as_str(), expected_model);
+		assert!(req.body().extension::<crate::json::ParsedJson>().is_none());
+		assert_eq!(
+			http::read_body_with_limit(req.into_body(), 1024)
+				.await
+				.expect("multipart request body"),
+			body
+		);
+	}
+
 	#[tokio::test]
 	async fn body_bytes_rejects_json_body_over_buffer_limit() {
 		let request_body = br#"{"model":"real-model","messages":[{"role":"user","content":"this part is over the limit"}]}"#;
@@ -2472,6 +2517,10 @@ mod tests {
 	#[test]
 	fn native_routes_send_custom_endpoints_through_detect() {
 		assert_eq!(classify_route("/v1/ocr"), Some(llm::RouteType::Detect));
+		assert_eq!(
+			classify_route("/v1/completions"),
+			Some(llm::RouteType::Detect)
+		);
 	}
 
 	#[test]

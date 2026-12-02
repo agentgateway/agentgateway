@@ -1,6 +1,6 @@
 import { Button, Checkbox, Input, InputNumber, Tag } from 'antd';
 import { Braces, Cable, Play, RotateCcw } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useMemo, useState } from 'react';
+import { type KeyboardEvent, useEffect, useState } from 'react';
 
 import { sendMcpJsonRpc } from '@/api/playgroundApi';
 import { EnumSelector } from '@/components/EnumSelector';
@@ -16,20 +16,21 @@ import {
 	Panel,
 	StatusBanner
 } from '@/components/Primitives';
-import { mcpPolicies } from '@/config';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy } from '@/cors';
 import { mcpPlaygroundEndpoint } from '@/gatewayUrls';
-import { useMcpConfigData, useStoredStringState, useUpsertPolicyResource } from '@/hooks';
+import {
+	useMcpEndpoints,
+	useRuntimeInfo,
+	useStoredStringState,
+	useUpsertPolicyResource
+} from '@/hooks';
 import {
 	extractMcpTools,
 	type McpTool,
 	mcpEndpointLabel,
-	mcpResourceId,
-	mcpServerEndpoints,
 	nextRpcId,
 	sendInitializedNotification
 } from '@/mcp';
-import type { CorsPolicy } from '@/types';
 
 type JsonSchema = {
 	type?: string | string[];
@@ -52,21 +53,19 @@ const storageKeys = {
 };
 
 export function McpPlaygroundPage() {
-	const mcpData = useMcpConfigData();
-	const effectiveConfig = mcpData.data;
+	const { endpoints, targetsHidden, corsFor } = useMcpEndpoints();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const upsertPolicy = useUpsertPolicyResource();
-	const endpoints = useMemo(() => mcpServerEndpoints(effectiveConfig?.mcp), [effectiveConfig]);
 	const [endpointPath, setEndpointPath] = useStoredStringState(storageKeys.endpoint, '');
 	const selectedEndpoint =
 		endpoints.find(endpoint => (endpoint.endpoint ?? '') === endpointPath) ?? endpoints[0];
 	const targets = selectedEndpoint?.targets ?? [];
-	const mcpEndpoint = mcpPlaygroundEndpoint(effectiveConfig, selectedEndpoint?.path);
-	// An endpoint's own CORS policy replaces the shared one.
-	const endpointCors = selectedEndpoint?.endpoint
-		? (mcpPolicies(effectiveConfig?.mcp, selectedEndpoint.endpoint)?.cors as CorsPolicy | undefined)
-		: undefined;
-	const corsEndpoint = endpointCors ? selectedEndpoint?.endpoint : undefined;
-	const cors = endpointCors ?? effectiveConfig?.mcp?.policies?.cors;
+	const mcpEndpoint = mcpPlaygroundEndpoint(
+		runtime.data?.config?.endpoints.mcp,
+		selectedEndpoint?.path
+	);
+	const cors = corsFor(selectedEndpoint);
 	const derivedBaseUrl = mcpEndpoint.baseUrl;
 	const baseUrl = derivedBaseUrl;
 	const [initialized, setInitialized] = useState(false);
@@ -81,10 +80,7 @@ export function McpPlaygroundPage() {
 	const [loading, setLoading] = useState<'initialize' | 'call' | null>(null);
 
 	const selectedTool = tools.find(tool => tool.name === toolName);
-	const needsCors =
-		effectiveConfig && !mcpEndpoint.sameOrigin ? corsNeedsUpdate(cors, 'mcp') : false;
-	const fileCorsPolicies = mcpPolicies(mcpData.rawConfig.data?.mcp, corsEndpoint);
-	const fileCorsOwned = Boolean(fileCorsPolicies && Object.hasOwn(fileCorsPolicies, 'cors'));
+	const needsCors = cors && !mcpEndpoint.sameOrigin ? corsNeedsUpdate(cors.policy, 'mcp') : false;
 
 	useEffect(() => {
 		localStorage.removeItem('mcpPlaygroundArgs');
@@ -191,7 +187,7 @@ export function McpPlaygroundPage() {
 					state="warn"
 					title="Browser access is not allowed"
 					action={
-						mcpData.hybrid && fileCorsOwned ? (
+						hybrid && cors?.fileOwned ? (
 							<ButtonLink to="/mcp/policies" hash="cors">
 								Configure CORS
 							</ButtonLink>
@@ -199,10 +195,11 @@ export function McpPlaygroundPage() {
 							<Button
 								disabled={upsertPolicy.isPending}
 								onClick={() => {
+									if (!cors) return;
 									upsertPolicy.mutate({
 										kind: 'mcp.policy',
-										id: mcpResourceId('cors', corsEndpoint),
-										value: playgroundCorsPolicy(cors, 'mcp')
+										id: cors.id,
+										value: playgroundCorsPolicy(cors.policy, 'mcp')
 									});
 								}}
 							>
@@ -215,7 +212,11 @@ export function McpPlaygroundPage() {
 					can keep a browser session.
 				</StatusBanner>
 			) : null}
-			{targets.length === 0 ? (
+			{targetsHidden ? (
+				<StatusBanner state="info" title="MCP servers are hidden">
+					Your access does not include viewing MCP servers.
+				</StatusBanner>
+			) : targets.length === 0 ? (
 				<StatusBanner state="warn" title="No MCP servers">
 					Create an MCP server before testing MCP traffic.
 				</StatusBanner>

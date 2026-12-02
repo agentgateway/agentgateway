@@ -112,6 +112,7 @@ message CredentialHeader {
   string prefix = 2;
   string credential_uri = 3;
   ActorJwtSource actor_jwt = 4;
+  string path_prefix = 5;
 }
 
 message ActorJwtSource {
