@@ -36,7 +36,6 @@ pub(crate) const STALE_ASSIGNMENT_HEADER: &str = "x-ate-assignment-stale";
 const ERROR_INFO_DOMAIN: &str = "ate.dev";
 const REASON_API_UNAVAILABLE: &str = "API_UNAVAILABLE";
 const REASON_LOT_FULL: &str = "LOT_FULL";
-const REASON_TERMINAL_STATE: &str = "TERMINAL_STATE";
 
 #[derive(Debug, Clone, thiserror::Error)]
 enum ResumeError {
@@ -473,11 +472,7 @@ impl SubstrateIngress {
 	fn retryable_while_parked(&self, status: &Status) -> bool {
 		matches!(status.code(), Code::Aborted)
 			|| (self.request_parking.enabled()
-				&& matches!(
-					status.code(),
-					Code::FailedPrecondition | Code::ResourceExhausted | Code::Unavailable
-				)
-				&& status_reason(status).as_deref() != Some(REASON_TERMINAL_STATE))
+				&& matches!(status.code(), Code::ResourceExhausted | Code::Unavailable))
 	}
 
 	async fn resolve(&self, client: &PolicyClient, actor: ActorRef) -> ResolutionResult {
