@@ -45,7 +45,7 @@ pub mod request {
 		Ok(Request {
 			model,
 			max_output_tokens: max_tokens,
-			instructions: system.map(read_system),
+			instructions: system.map(Instructions::from),
 			messages,
 			temperature,
 			top_p,
@@ -53,36 +53,13 @@ pub mod request {
 			stop_sequences,
 			stream,
 			reasoning: read_reasoning(thinking, effort),
-			output_format: format.map(|format| match format {
-				wire::OutputFormat::JsonSchema { schema } => OutputFormat::JsonSchema { schema },
-			}),
+			output_format: format.map(OutputFormat::from),
 			metadata: metadata.map_or_default(|metadata| metadata.fields.into_iter().collect()),
 			tools: tools.into_iter().flatten().map(read_tool).collect(),
 			tool_choice,
 			parallel_tool_calls: parallel_tool_calls.flatten(),
-			cache: cache_control.map(read_cache),
+			cache: cache_control.map(CacheMark::from),
 		})
-	}
-
-	fn read_system(system: wire::SystemPrompt) -> Instructions {
-		match system {
-			wire::SystemPrompt::Text(text) => Instructions::Text(text),
-			wire::SystemPrompt::Blocks(blocks) => Instructions::Parts(
-				blocks
-					.into_iter()
-					.map(|block| match block {
-						wire::SystemContentBlock::Text {
-							text,
-							cache_control,
-						} => TextPart {
-							text,
-							citations: None,
-							cache: cache_control.map(read_cache),
-						},
-					})
-					.collect(),
-			),
-		}
 	}
 
 	fn read_reasoning(
@@ -99,27 +76,15 @@ pub mod request {
 			}) => (
 				Some(ReasoningMode::Budget {
 					tokens: ReasoningField::new(budget_tokens, "thinking.budget_tokens"),
-					fallback_effort: read_effort(crate::types::anthropic_effort_for_thinking_budget(
-						budget_tokens,
-					)),
+					fallback_effort: crate::types::anthropic_effort_for_thinking_budget(budget_tokens).into(),
 				}),
 				display,
 			),
 		};
 		Reasoning {
 			mode: mode.map(|mode| ReasoningField::new(mode, "thinking")),
-			effort: effort.map(|effort| ReasoningField::new(read_effort(effort), "output_config.effort")),
+			effort: effort.map(|effort| ReasoningField::new(effort.into(), "output_config.effort")),
 			display: display.map(|display| ReasoningField::new(display, "thinking.display")),
-		}
-	}
-
-	const fn read_effort(effort: wire::ThinkingEffort) -> Effort {
-		match effort {
-			wire::ThinkingEffort::Low => Effort::Low,
-			wire::ThinkingEffort::Medium => Effort::Medium,
-			wire::ThinkingEffort::High => Effort::High,
-			wire::ThinkingEffort::Xhigh => Effort::Xhigh,
-			wire::ThinkingEffort::Max => Effort::Max,
 		}
 	}
 
@@ -136,7 +101,7 @@ pub mod request {
 				description,
 				parameters: input_schema,
 				strict,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			wire::Tool::Server(wire::ServerTool {
 				tool_type,
@@ -146,7 +111,7 @@ pub mod request {
 			}) => Tool::Server {
 				kind: tool_type,
 				name,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 				config: extra,
 			},
 		}
@@ -168,12 +133,6 @@ pub mod request {
 			wire::ToolChoice::None {} => (ToolChoice::None, None),
 		};
 		(choice, disable_parallel_tool_use.map(|disable| !disable))
-	}
-
-	fn read_cache(cache: wire::CacheControlEphemeral) -> CacheMark {
-		match cache {
-			wire::CacheControlEphemeral::Ephemeral { ttl } => CacheMark { ttl },
-		}
 	}
 
 	fn read_message(index: usize, message: wire::Message, dropped: &mut Drops) -> Message {
@@ -203,7 +162,7 @@ pub mod request {
 				cache_control,
 			}) => Part::Image {
 				source: read_image_source(source),
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			wire::ContentBlock::Document(wire::ContentDocumentBlock {
 				source,
@@ -216,7 +175,7 @@ pub mod request {
 				title,
 				context,
 				citations,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			}),
 			wire::ContentBlock::Thinking {
 				thinking,
@@ -235,7 +194,7 @@ pub mod request {
 				id,
 				name,
 				arguments: input,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			wire::ContentBlock::ToolResult {
 				tool_use_id,
@@ -246,7 +205,7 @@ pub mod request {
 				call_id: tool_use_id,
 				content: read_tool_result_content(content, dropped, path),
 				is_error,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			// Server tool calls and results are modeled once both halves can be normalized together.
 			wire::ContentBlock::SearchResult(_)
@@ -268,7 +227,7 @@ pub mod request {
 		TextPart {
 			text,
 			citations,
-			cache: cache_control.map(read_cache),
+			cache: cache_control.map(CacheMark::from),
 		}
 	}
 
@@ -301,21 +260,21 @@ pub mod request {
 				} => ToolResultPart::Text(TextPart {
 					text,
 					citations,
-					cache: cache_control.map(read_cache),
+					cache: cache_control.map(CacheMark::from),
 				}),
 				wire::ToolResultContentPart::ToolReference {
 					tool_name,
 					cache_control,
 				} => ToolResultPart::ToolReference {
 					tool_name,
-					cache: cache_control.map(read_cache),
+					cache: cache_control.map(CacheMark::from),
 				},
 				wire::ToolResultContentPart::Image {
 					source,
 					cache_control,
 				} => ToolResultPart::Image {
 					source: read_image_source(source),
-					cache: cache_control.map(read_cache),
+					cache: cache_control.map(CacheMark::from),
 				},
 				wire::ToolResultContentPart::Document {
 					source,
@@ -328,12 +287,12 @@ pub mod request {
 					title,
 					context,
 					citations,
-					cache: cache_control.map(read_cache),
+					cache: cache_control.map(CacheMark::from),
 				}),
 				wire::ToolResultContentPart::SearchResult { cache_control, .. } => {
 					dropped.unread(|| format!("{}.content[{index}]", path()));
 					ToolResultPart::Unread {
-						cache: cache_control.map(read_cache),
+						cache: cache_control.map(CacheMark::from),
 					}
 				},
 				wire::ToolResultContentPart::Unknown => {
@@ -342,6 +301,57 @@ pub mod request {
 				},
 			})
 			.collect()
+	}
+
+	impl From<wire::SystemPrompt> for Instructions {
+		fn from(system: wire::SystemPrompt) -> Self {
+			match system {
+				wire::SystemPrompt::Text(text) => Self::Text(text),
+				wire::SystemPrompt::Blocks(blocks) => Self::Parts(
+					blocks
+						.into_iter()
+						.map(|block| match block {
+							wire::SystemContentBlock::Text {
+								text,
+								cache_control,
+							} => TextPart {
+								text,
+								citations: None,
+								cache: cache_control.map(CacheMark::from),
+							},
+						})
+						.collect(),
+				),
+			}
+		}
+	}
+
+	impl From<wire::OutputFormat> for OutputFormat {
+		fn from(format: wire::OutputFormat) -> Self {
+			match format {
+				wire::OutputFormat::JsonSchema { schema } => Self::JsonSchema { schema },
+			}
+		}
+	}
+
+	impl From<wire::ThinkingEffort> for Effort {
+		fn from(effort: wire::ThinkingEffort) -> Self {
+			match effort {
+				wire::ThinkingEffort::Low => Self::Low,
+				wire::ThinkingEffort::Medium => Self::Medium,
+				wire::ThinkingEffort::High => Self::High,
+				wire::ThinkingEffort::Xhigh => Self::Xhigh,
+				wire::ThinkingEffort::Max => Self::Max,
+			}
+		}
+	}
+
+	impl From<wire::CacheControlEphemeral> for CacheMark {
+		fn from(cache: wire::CacheControlEphemeral) -> Self {
+			match cache {
+				wire::CacheControlEphemeral::Ephemeral { ttl } => Self { ttl },
+			}
+		}
 	}
 
 	/// A source missing a field is kept as incomplete, so only a writer that sends it refuses it.

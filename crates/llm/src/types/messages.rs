@@ -1176,7 +1176,7 @@ pub mod typed {
 	}
 
 	impl ToolResultContent {
-		fn is_empty_text(&self) -> bool {
+		const fn is_empty_text(&self) -> bool {
 			matches!(self, Self::Text(text) if text.is_empty())
 		}
 	}

@@ -206,6 +206,18 @@ pub enum Effort {
 	Max,
 }
 
+impl From<Effort> for &'static str {
+	fn from(effort: Effort) -> Self {
+		match effort {
+			Effort::Low => "low",
+			Effort::Medium => "medium",
+			Effort::High => "high",
+			Effort::Xhigh => "xhigh",
+			Effort::Max => "max",
+		}
+	}
+}
+
 /// A required shape for the model's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputFormat {

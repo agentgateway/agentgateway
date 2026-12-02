@@ -15,7 +15,7 @@ pub mod request {
 		ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultContent,
 		ToolResultPart,
 	};
-	use crate::types::responses::{RawInputItem, RequestInput, RequestReasoning};
+	use crate::types::responses::{RawInputItem, RequestInput, RequestReasoning, typed as wire};
 	use crate::{AIError, conversion, types};
 
 	/// Writes a Responses request. Refuses parts the destination would misread.
@@ -58,18 +58,12 @@ pub mod request {
 		let reasoning = writer.reasoning(&model, reasoning);
 
 		let mut rest = Map::new();
-		if let Some(OutputFormat::JsonSchema { schema }) = output_format {
-			rest.insert(
-				"text".to_string(),
-				json!({
-					"format": {
-						"type": "json_schema",
-						"name": "structured_output",
-						"schema": schema,
-						"strict": false,
-					}
-				}),
-			);
+		if let Some(format) = output_format {
+			let text = wire::ResponseTextParam {
+				format: format.into(),
+				verbosity: None,
+			};
+			rest.insert("text".to_string(), json!(text));
 		}
 		if !metadata.is_empty() {
 			let metadata = metadata
@@ -83,7 +77,10 @@ pub mod request {
 			rest.insert("tools".to_string(), Value::Array(tools));
 		}
 		if let Some(choice) = tool_choice {
-			rest.insert("tool_choice".to_string(), write_tool_choice(choice));
+			rest.insert(
+				"tool_choice".to_string(),
+				json!(wire::ToolChoiceParam::from(choice)),
+			);
 		}
 		if let Some(parallel_tool_calls) = parallel_tool_calls {
 			rest.insert(
@@ -205,7 +202,7 @@ pub mod request {
 				},
 			};
 			rendered.map(|effort| RequestReasoning {
-				effort: Some(effort_name(effort).to_string()),
+				effort: Some(<&str>::from(effort).to_owned()),
 				rest: Value::Object(Map::new()),
 			})
 		}
@@ -568,25 +565,27 @@ pub mod request {
 		}
 	}
 
-	fn write_tool_choice(choice: ToolChoice) -> Value {
-		match choice {
-			ToolChoice::Auto => Value::String("auto".to_string()),
-			ToolChoice::Required => Value::String("required".to_string()),
-			ToolChoice::None => Value::String("none".to_string()),
-			ToolChoice::Tool(name) => json!({
-				"type": "function",
-				"name": name,
-			}),
+	impl From<OutputFormat> for wire::TextResponseFormatConfiguration {
+		fn from(value: OutputFormat) -> Self {
+			match value {
+				OutputFormat::JsonSchema { schema } => Self::JsonSchema(wire::ResponseFormatJsonSchema {
+					description: None,
+					name: "structured_output".to_string(),
+					schema,
+					strict: Some(false),
+				}),
+			}
 		}
 	}
 
-	const fn effort_name(effort: Effort) -> &'static str {
-		match effort {
-			Effort::Low => "low",
-			Effort::Medium => "medium",
-			Effort::High => "high",
-			Effort::Xhigh => "xhigh",
-			Effort::Max => "max",
+	impl From<ToolChoice> for wire::ToolChoiceParam {
+		fn from(choice: ToolChoice) -> Self {
+			match choice {
+				ToolChoice::Auto => Self::Option(wire::ToolChoiceOptions::Auto),
+				ToolChoice::Required => Self::Option(wire::ToolChoiceOptions::Required),
+				ToolChoice::None => Self::Option(wire::ToolChoiceOptions::None),
+				ToolChoice::Tool(name) => Self::Function(wire::ToolChoiceFunction { name }),
+			}
 		}
 	}
 

@@ -1,7 +1,12 @@
 //! Chat Completions: writes requests and reads replies.
 //!
-//! Many providers implement this format, so the translation stays provider-neutral and applies
-//! provider-specific behavior through explicit model capability checks.
+//! Many providers implement this format, so the translation stays provider-neutral
+//! and applies provider-specific behavior through explicit model capability checks.
+
+use serde_json::Value;
+
+use crate::conversion::ir::{StopReason, Usage};
+use crate::types::completions::typed as wire;
 
 pub mod request {
 	use std::collections::HashMap;
@@ -17,7 +22,6 @@ pub mod request {
 	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::types::completions::typed as wire;
 
-	/// Writes a Chat Completions request. Drops what the destination cannot express.
 	pub fn render(req: Request, dropped: &mut Drops) -> Result<wire::Request, AIError> {
 		let w = RequestWriter {
 			supports_cache: conversion::supports_prompt_cache_breakpoint(&req.model),
@@ -26,7 +30,6 @@ pub mod request {
 		w.render(req)
 	}
 
-	/// State shared while writing one request.
 	struct RequestWriter<'a> {
 		supports_cache: bool,
 		dropped: &'a mut Drops,
@@ -65,7 +68,6 @@ pub mod request {
 				))
 			})?);
 
-			// Of the metadata, only `user_id` has a Chat Completions field.
 			let user = metadata.remove("user_id");
 			self.dropped.when_recording(|dropped| {
 				if top_k.is_some() {
@@ -568,13 +570,10 @@ pub mod request {
 				wire::RequestAssistantMessage {
 					content: (!content.is_empty())
 						.then_some(wire::RequestAssistantMessageContent::Array(content)),
-					name: None,
 					tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
-					refusal: None,
-					audio: None,
-					function_call: None,
 					reasoning_content,
 					reasoning_signature,
+					..Default::default()
 				},
 			));
 			Ok(())
@@ -672,7 +671,6 @@ pub mod request {
 		}
 	}
 
-	/// Inline data becomes a `data:` URL; file and other sources have no Chat Completions form.
 	fn image_url(source: Source) -> Option<String> {
 		match source {
 			Source::Base64 { media_type, data } => Some(format!("data:{media_type};base64,{data}")),
@@ -684,10 +682,10 @@ pub mod request {
 
 pub mod reply {
 	use agent_core::strng;
-	use serde_json::Value;
 
+	use super::{parse_usage, stop_reason};
 	use crate::AIError;
-	use crate::conversion::ir::{Drops, Reply, ReplyPart, StopReason, Usage};
+	use crate::conversion::ir::{Drops, Reply, ReplyPart};
 	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::types::completions::typed as wire;
 
@@ -758,54 +756,56 @@ pub mod reply {
 			});
 		}
 
-		let stop_reason = match choice.finish_reason {
-			Some(wire::FinishReason::Length) => StopReason::Length,
-			Some(wire::FinishReason::ContentFilter) => StopReason::ContentFilter,
-			Some(wire::FinishReason::ToolCalls | wire::FinishReason::FunctionCall) | None => {
-				StopReason::Completed
-			},
-			Some(wire::FinishReason::Stop) => {
-				choice_stop_sequence(&choice.rest).map_or(StopReason::Completed, StopReason::StopSequence)
-			},
-		};
-
 		Ok(Reply {
 			id,
 			model,
 			parts,
-			stop_reason,
+			stop_reason: stop_reason(choice.finish_reason, &choice.rest),
 			service_tier,
 			usage: usage.as_ref().map(parse_usage),
 		})
 	}
+}
 
-	// vLLM reports `stop_reason`; SGLang reports `matched_stop`.
-	fn choice_stop_sequence(rest: &Value) -> Option<String> {
-		["stop_reason", "matched_stop"]
-			.into_iter()
-			.filter_map(|field| rest.get(field).and_then(Value::as_str))
-			.find(|sequence| !sequence.is_empty())
-			.map(str::to_owned)
+fn stop_reason(reason: Option<wire::FinishReason>, rest: &Value) -> StopReason {
+	match reason {
+		Some(wire::FinishReason::Length) => StopReason::Length,
+		Some(wire::FinishReason::ContentFilter) => StopReason::ContentFilter,
+		Some(wire::FinishReason::ToolCalls | wire::FinishReason::FunctionCall) | None => {
+			StopReason::Completed
+		},
+		Some(wire::FinishReason::Stop) => {
+			choice_stop_sequence(rest).map_or(StopReason::Completed, StopReason::StopSequence)
+		},
 	}
+}
 
-	/// Token usage, with cached tokens still counted in `input_tokens`.
-	/// Engines report cache counts under OpenAI's or Anthropic's field names.
-	fn parse_usage(usage: &wire::Usage) -> Usage {
-		let prompt_details = usage.prompt_tokens_details.as_ref();
-		Usage {
-			input_tokens: u64::from(usage.prompt_tokens),
-			output_tokens: u64::from(usage.output_tokens()),
-			cache_read_tokens: prompt_details
-				.and_then(|details| details.cached_tokens)
-				.or(usage.cache_read_input_tokens),
-			cache_write_tokens: prompt_details
-				.and_then(|details| details.cache_write_tokens)
-				.or(usage.cache_creation_input_tokens),
-			input_audio_tokens: prompt_details.and_then(|details| details.audio_tokens),
-			output_audio_tokens: usage
-				.completion_tokens_details
-				.as_ref()
-				.and_then(|details| details.audio_tokens),
-		}
+// vLLM reports `stop_reason`; SGLang reports `matched_stop`.
+fn choice_stop_sequence(rest: &Value) -> Option<String> {
+	["stop_reason", "matched_stop"]
+		.into_iter()
+		.filter_map(|field| rest.get(field).and_then(Value::as_str))
+		.find(|sequence| !sequence.is_empty())
+		.map(str::to_owned)
+}
+
+/// Token usage, with cached tokens still counted in `input_tokens`.
+/// Engines report cache counts under OpenAI's or Anthropic's field names.
+fn parse_usage(usage: &wire::Usage) -> Usage {
+	let prompt_details = usage.prompt_tokens_details.as_ref();
+	Usage {
+		input_tokens: u64::from(usage.prompt_tokens),
+		output_tokens: u64::from(usage.output_tokens()),
+		cache_read_tokens: prompt_details
+			.and_then(|details| details.cached_tokens)
+			.or(usage.cache_read_input_tokens),
+		cache_write_tokens: prompt_details
+			.and_then(|details| details.cache_write_tokens)
+			.or(usage.cache_creation_input_tokens),
+		input_audio_tokens: prompt_details.and_then(|details| details.audio_tokens),
+		output_audio_tokens: usage
+			.completion_tokens_details
+			.as_ref()
+			.and_then(|details| details.audio_tokens),
 	}
 }

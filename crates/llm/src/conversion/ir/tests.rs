@@ -245,7 +245,6 @@ fn keeps_completions_cache_mark_of_dropped_search_result() {
 	);
 }
 
-/// The provider reports a choice of a tool the client never declared.
 #[test]
 fn keeps_completions_choice_of_undeclared_tool() {
 	let fixture = fs::read_to_string("src/tests/requests/messages/server_tools.json")
@@ -320,6 +319,7 @@ fn parallel_tool_calls(#[case] disable: Option<bool>, #[case] expected: Option<b
 	assert_eq!(read.parallel_tool_calls, expected);
 	let wire = serde_json::to_value(from_messages::translate_request(&request).expect("translates"))
 		.expect("responses request serializes");
+	assert_eq!(wire["tool_choice"], json!("auto"));
 	assert_eq!(
 		wire.get("parallel_tool_calls").cloned(),
 		expected.map(Value::Bool)
@@ -478,7 +478,6 @@ fn translate_request(
 	Ok((request, dropped.list))
 }
 
-/// The Chat Completions request sent upstream and what was left out of it.
 fn translate_completions(
 	request: &types::messages::Request,
 ) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
