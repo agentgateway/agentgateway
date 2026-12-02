@@ -1,13 +1,18 @@
-//! Anthropic Messages: reads requests and writes replies.
+//! Anthropic Messages: reads and writes requests and replies.
 
 pub mod request {
-	use serde_json::{Map, Value};
+	use std::collections::{BTreeMap, HashMap};
+
+	use agent_core::strng;
+	use serde_json::{Map, Value, json};
 
 	use crate::conversion::ir::{
-		CacheMark, Document, Drops, Effort, Instructions, Item, ItemKind, Location, OutputFormat, Part,
-		Reasoning, ReasoningField, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice,
-		ToolResultContent, ToolResultPart,
+		CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind, Location,
+		OutputFormat, Part, Reasoning, ReasoningField, ReasoningMode, Request, Role, Side, Source,
+		TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart,
 	};
+	use crate::conversion::{self, GeminiThoughtSignature};
+	use crate::model_catalog::{self, Catalog};
 	use crate::types::messages::typed as wire;
 	use crate::{AIError, InputFormat, json as json_util, types};
 
@@ -151,6 +156,7 @@ pub mod request {
 			field: "messages",
 			index,
 			part: None,
+			member: None,
 		};
 		let mut parts = Vec::new();
 		for (part_index, block) in message.content.into_iter().enumerate() {
@@ -515,6 +521,718 @@ pub mod request {
 		match source.remove(field) {
 			Some(Value::String(value)) => Ok(value),
 			_ => Err(missing),
+		}
+	}
+
+	/// Messages requires a token limit; this is the one sent when the client gave none.
+	const DEFAULT_MAX_TOKENS: usize = 4096;
+
+	/// Writes a Messages request. System and developer turns join the system prompt, and blank
+	/// text is left out because Messages rejects it.
+	pub fn render(
+		req: Request,
+		catalog: Catalog<'_>,
+		dropped: &mut Drops,
+	) -> Result<wire::Request, AIError> {
+		let Request {
+			model,
+			max_output_tokens,
+			instructions,
+			history,
+			temperature,
+			top_p,
+			top_k,
+			stop_sequences,
+			stream,
+			reasoning,
+			output_format,
+			metadata,
+			tools,
+			tool_choice,
+			parallel_tool_calls,
+			cache,
+		} = req;
+		let model = model.unwrap_or_default();
+		let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+		let mut w = RequestWriter { dropped };
+
+		let (system_turns, history): (Vec<_>, Vec<_>) = history
+			.into_iter()
+			.partition(|item| item.kind.side() == Side::System);
+		let system = w.system(instructions, system_turns);
+		let messages = w.messages(history)?;
+		let mut tool_choice = tool_choice;
+		let tools = w.tools(tools, &mut tool_choice);
+		let tool_choice = w.tool_choice(tool_choice, parallel_tool_calls, !tools.is_empty());
+		let (thinking, effort) = w.reasoning(reasoning, &model, max_tokens, catalog);
+		let format = output_format.map(render_output_format);
+		let metadata = w.metadata(metadata);
+		let cache_control = cache.map(|CacheMark { ttl }| wire::CacheControlEphemeral::Ephemeral {
+			ttl: w.ttl(ttl, || "cache_control.ttl".to_string()),
+		});
+
+		Ok(wire::Request {
+			messages,
+			system,
+			model,
+			max_tokens,
+			stop_sequences,
+			stream,
+			temperature,
+			top_p,
+			top_k,
+			tools: (!tools.is_empty()).then_some(tools),
+			tool_choice,
+			metadata,
+			thinking,
+			output_config: (effort.is_some() || format.is_some())
+				.then_some(wire::OutputConfig { effort, format }),
+			cache_control,
+		})
+	}
+
+	/// State shared while writing one request.
+	struct RequestWriter<'a> {
+		dropped: &'a mut Drops,
+	}
+
+	impl RequestWriter<'_> {
+		/// One string unless a block keeps a cache mark, which needs the block form.
+		fn system(
+			&mut self,
+			instructions: Option<Instructions>,
+			turns: Vec<Item>,
+		) -> Option<wire::SystemPrompt> {
+			let mut blocks = Vec::new();
+			match instructions {
+				None => {},
+				Some(Instructions::Text(text)) => {
+					self.system_block(unmarked(text), || "system".to_string(), &mut blocks);
+				},
+				Some(Instructions::Parts(parts)) => {
+					for (index, part) in parts.into_iter().enumerate() {
+						self.system_block(part, || format!("system[{index}]"), &mut blocks);
+					}
+				},
+			}
+			for item in turns {
+				let ItemKind::Message { parts, .. } = item.kind else {
+					unreachable!("only messages are on the system side");
+				};
+				for (location, part) in parts {
+					match part {
+						Part::Text(text) => self.system_block(text, || location.to_string(), &mut blocks),
+						Part::Image { .. } | Part::Document(_) | Part::File(_) => {
+							self.dropped.unsupported(|| location.to_string());
+						},
+					}
+				}
+			}
+			if blocks.is_empty() {
+				return None;
+			}
+			let marked = blocks
+				.iter()
+				.any(|wire::SystemContentBlock::Text { cache_control, .. }| cache_control.is_some());
+			if marked {
+				return Some(wire::SystemPrompt::Blocks(blocks));
+			}
+			let texts: Vec<_> = blocks
+				.into_iter()
+				.map(|wire::SystemContentBlock::Text { text, .. }| text)
+				.collect();
+			Some(wire::SystemPrompt::Text(texts.join("\n")))
+		}
+
+		fn system_block(
+			&mut self,
+			part: TextPart,
+			path: impl Fn() -> String,
+			blocks: &mut Vec<wire::SystemContentBlock>,
+		) {
+			let TextPart {
+				text,
+				citations,
+				cache,
+			} = part;
+			if text.trim().is_empty() {
+				self.dropped.unsupported(path);
+				return;
+			}
+			if citations.is_some() {
+				self.dropped.unsupported(|| format!("{}.citations", path()));
+			}
+			blocks.push(wire::SystemContentBlock::Text {
+				text,
+				cache_control: self.cache(cache, path),
+			});
+		}
+
+		/// Consecutive entries from one side form one message.
+		fn messages(&mut self, history: Vec<Item>) -> Result<Vec<wire::Message>, AIError> {
+			let mut out = Vec::new();
+			let mut history = history.into_iter().peekable();
+			while let Some(item) = history.next() {
+				// Each client message stays its own Messages message, as the client sent it.
+				let side = item.kind.side();
+				let index = item.location.index;
+				let mut turn = vec![item];
+				while let Some(next) =
+					history.next_if(|next| next.kind.side() == side && next.location.index == index)
+				{
+					turn.push(next);
+				}
+				let (role, content) = match side {
+					Side::User => (wire::Role::User, self.user_turn(turn)?),
+					Side::Assistant => (wire::Role::Assistant, self.assistant_turn(turn)),
+					Side::System => unreachable!("system turns join the system prompt"),
+				};
+				if !content.is_empty() {
+					out.push(wire::Message { role, content });
+				}
+			}
+			Ok(out)
+		}
+
+		/// Messages requires the results of the previous turn's calls ahead of any other block.
+		fn user_turn(&mut self, turn: Vec<Item>) -> Result<Vec<wire::ContentBlock>, AIError> {
+			let mut results = Vec::new();
+			let mut content = Vec::new();
+			for Item { location, kind } in turn {
+				match kind {
+					ItemKind::Message { parts, .. } => {
+						for (location, part) in parts {
+							content.extend(self.user_part(location, part)?);
+						}
+					},
+					ItemKind::ToolResult {
+						call_id,
+						content,
+						is_error,
+						cache,
+					} => results.push(wire::ContentBlock::ToolResult {
+						tool_use_id: call_id,
+						content: self.tool_result(content, location)?,
+						cache_control: self.cache(cache, || location.to_string()),
+						is_error,
+					}),
+					ItemKind::Reasoning { .. }
+					| ItemKind::RedactedReasoning { .. }
+					| ItemKind::ToolCall { .. } => unreachable!("assistant items are not in a user turn"),
+				}
+			}
+			results.append(&mut content);
+			Ok(results)
+		}
+
+		fn user_part(
+			&mut self,
+			location: Location,
+			part: Part,
+		) -> Result<Option<wire::ContentBlock>, AIError> {
+			let path = || location.to_string();
+			Ok(match part {
+				Part::Text(text) => self.text(text, path),
+				Part::Image {
+					source,
+					detail,
+					cache,
+				} => {
+					if detail.is_some_and(|detail| detail != ImageDetail::Auto) {
+						self.dropped.unsupported(|| format!("{location}.detail"));
+					}
+					Some(wire::ContentBlock::Image(wire::ContentImageBlock {
+						source: write_image_source(source)?,
+						cache_control: self.cache(cache, path),
+					}))
+				},
+				Part::Document(document) => {
+					Some(wire::ContentBlock::Document(self.document(document, path)?))
+				},
+				Part::File(file) => Some(self.file(file, path)?),
+			})
+		}
+
+		/// Messages reads a file only from inline data or a URL; it cannot fetch an OpenAI file.
+		fn file(
+			&mut self,
+			file: File,
+			path: impl Fn() -> String,
+		) -> Result<wire::ContentBlock, AIError> {
+			let File {
+				data,
+				id,
+				url,
+				filename,
+				cache,
+			} = file;
+			let source = match (data.map(split_data_url), url) {
+				(Some(Ok((media_type, data))), _) => {
+					source_value("base64", [("media_type", media_type), ("data", data)])
+				},
+				(None, Some(url)) => url_source(url),
+				(Some(Err(_)) | None, _) => {
+					return Err(match id {
+						Some(id) => AIError::UnsupportedConversion(strng::format!(
+							"anthropic path cannot resolve OpenAI file_id ({id}); send file.file_data as an inline data: URI"
+						)),
+						None => AIError::UnsupportedConversion(strng::literal!(
+							"file content part requires file.file_data as an inline base64 data: URI"
+						)),
+					});
+				},
+			};
+			Ok(wire::ContentBlock::Document(wire::ContentDocumentBlock {
+				source,
+				cache_control: self.cache(cache, path),
+				citations: None,
+				context: None,
+				title: filename,
+			}))
+		}
+
+		fn document(
+			&mut self,
+			document: Document,
+			path: impl Fn() -> String,
+		) -> Result<wire::ContentDocumentBlock, AIError> {
+			let Document {
+				source,
+				title,
+				context,
+				citations,
+				cache,
+			} = document;
+			Ok(wire::ContentDocumentBlock {
+				source: write_document_source(source)?,
+				cache_control: self.cache(cache, path),
+				citations,
+				context,
+				title,
+			})
+		}
+
+		fn tool_result(
+			&mut self,
+			content: ToolResultContent,
+			location: Location,
+		) -> Result<wire::ToolResultContent, AIError> {
+			let parts = match content {
+				ToolResultContent::Text(text) => return Ok(wire::ToolResultContent::Text(text)),
+				ToolResultContent::Parts(parts) => parts,
+			};
+			let mut out = Vec::with_capacity(parts.len());
+			for (index, part) in parts.into_iter().enumerate() {
+				let path = || format!("{location}.content[{index}]");
+				out.push(match part {
+					ToolResultPart::Text(TextPart {
+						text,
+						citations,
+						cache,
+					}) => wire::ToolResultContentPart::Text {
+						text,
+						citations,
+						cache_control: self.cache(cache, path),
+					},
+					ToolResultPart::ToolReference { tool_name, cache } => {
+						wire::ToolResultContentPart::ToolReference {
+							tool_name,
+							cache_control: self.cache(cache, path),
+						}
+					},
+					ToolResultPart::Image { source, cache } => wire::ToolResultContentPart::Image {
+						source: write_image_source(source)?,
+						cache_control: self.cache(cache, path),
+					},
+					ToolResultPart::Document(document) => {
+						let wire::ContentDocumentBlock {
+							source,
+							cache_control,
+							citations,
+							context,
+							title,
+						} = self.document(document, path)?;
+						wire::ToolResultContentPart::Document {
+							source,
+							cache_control,
+							citations,
+							context,
+							title,
+						}
+					},
+					ToolResultPart::Unread { .. } => continue,
+				});
+			}
+			Ok(wire::ToolResultContent::Array(out))
+		}
+
+		/// Reasoning stays where the client put it, which for a replayed turn is ahead of the text.
+		fn assistant_turn(&mut self, turn: Vec<Item>) -> Vec<wire::ContentBlock> {
+			let mut content = Vec::new();
+			for Item { location, kind } in turn {
+				let path = || location.to_string();
+				match kind {
+					ItemKind::Message { parts, .. } => {
+						for (location, part) in parts {
+							match part {
+								Part::Text(text) => content.extend(self.text(text, || location.to_string())),
+								Part::Image { .. } | Part::Document(_) | Part::File(_) => {
+									self.dropped.unsupported(|| location.to_string());
+								},
+							}
+						}
+					},
+					// Messages refuses a thinking block without the signature it issued, and another
+					// provider's signature means nothing to it.
+					ItemKind::Reasoning { text, signature } => {
+						if signature.is_empty() || GeminiThoughtSignature::decode(&signature).is_some() {
+							self.dropped.unsupported(path);
+							continue;
+						}
+						content.push(wire::ContentBlock::Thinking {
+							thinking: text,
+							signature,
+						});
+					},
+					ItemKind::RedactedReasoning { data } => {
+						content.push(wire::ContentBlock::RedactedThinking { data });
+					},
+					ItemKind::ToolCall {
+						id,
+						name,
+						arguments,
+						cache,
+					} => content.push(wire::ContentBlock::ToolUse {
+						id,
+						name,
+						// TODO(mk): Messages refuses an input that is not an object, such as a custom
+						// tool's free text or arguments cut off by the token limit.
+						input: conversion::tool_arguments_to_input(&arguments),
+						cache_control: self.cache(cache, path),
+					}),
+					ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
+				}
+			}
+			content
+		}
+
+		/// `None` for blank text, which Messages rejects.
+		fn text(&mut self, part: TextPart, path: impl Fn() -> String) -> Option<wire::ContentBlock> {
+			let TextPart {
+				text,
+				citations,
+				cache,
+			} = part;
+			if text.trim().is_empty() {
+				self.dropped.unsupported(path);
+				return None;
+			}
+			Some(wire::ContentBlock::Text(wire::ContentTextBlock {
+				text,
+				citations,
+				cache_control: self.cache(cache, path),
+			}))
+		}
+
+		/// Only function tools reach the model. A choice that names a tool left out is dropped too.
+		fn tools(&mut self, tools: Vec<Tool>, choice: &mut Option<ToolChoice>) -> Vec<wire::Tool> {
+			let mut out = Vec::with_capacity(tools.len());
+			let mut dropped_names = Vec::new();
+			for (index, tool) in tools.into_iter().enumerate() {
+				match tool {
+					Tool::Function {
+						name,
+						description,
+						parameters,
+						strict,
+						cache,
+					} => {
+						// TODO(mk): Messages supports strict tools; decide whether to send the flag.
+						if strict == Some(true) {
+							self
+								.dropped
+								.unsupported(|| format!("tools[{index}].strict"));
+						}
+						out.push(wire::Tool::Custom(wire::CustomTool {
+							name,
+							description,
+							// Messages requires a schema even for a tool that takes no arguments.
+							input_schema: parameters
+								.unwrap_or_else(|| json!({"type": "object", "properties": {}})),
+							strict: None,
+							cache_control: self.cache(cache, || format!("tools[{index}]")),
+						}));
+					},
+					Tool::Custom { name, .. } => {
+						self.dropped.unsupported(|| format!("tools[{index}]"));
+						dropped_names.push(name);
+					},
+					// A server tool belongs to the provider the client wrote for.
+					Tool::Server { kind, name, .. } => {
+						tracing::warn!(%kind, "unsupported server tool in messages conversion");
+						self.dropped.unsupported(|| format!("tools[{index}]"));
+						dropped_names.push(name);
+					},
+				}
+			}
+			// A choice of a tool the client never declared is left for the provider to refuse.
+			if let Some(ToolChoice::Tool(name)) = choice
+				&& dropped_names.contains(name)
+			{
+				self.dropped.unsupported(|| "tool_choice".to_string());
+				*choice = None;
+			}
+			out
+		}
+
+		/// Messages asks whether to disable parallel calls, and only inside a tool choice.
+		fn tool_choice(
+			&mut self,
+			choice: Option<ToolChoice>,
+			parallel_tool_calls: Option<bool>,
+			has_tools: bool,
+		) -> Option<wire::ToolChoice> {
+			let disable_parallel_tool_use = parallel_tool_calls.map(|parallel| !parallel);
+			Some(match choice {
+				Some(ToolChoice::Auto) => wire::ToolChoice::Auto {
+					disable_parallel_tool_use,
+				},
+				Some(ToolChoice::Required) => wire::ToolChoice::Any {
+					disable_parallel_tool_use,
+				},
+				Some(ToolChoice::Tool(name)) => wire::ToolChoice::Tool {
+					name,
+					disable_parallel_tool_use,
+				},
+				None if has_tools && parallel_tool_calls.is_some() => wire::ToolChoice::Auto {
+					disable_parallel_tool_use,
+				},
+				Some(ToolChoice::None) | None => {
+					if parallel_tool_calls.is_some() {
+						self
+							.dropped
+							.unsupported(|| "parallel_tool_calls".to_string());
+					}
+					return choice.map(|_| wire::ToolChoice::None {});
+				},
+			})
+		}
+
+		/// A model the catalog marks for adaptive thinking takes an effort; other models take a
+		/// token budget below `max_tokens`.
+		fn reasoning(
+			&mut self,
+			reasoning: Reasoning,
+			model: &str,
+			max_tokens: usize,
+			catalog: Catalog<'_>,
+		) -> (Option<wire::ThinkingInput>, Option<wire::ThinkingEffort>) {
+			let Reasoning {
+				mode,
+				effort,
+				display,
+			} = reasoning;
+			let capabilities = model_catalog::anthropic_thinking_capabilities(model, catalog);
+			let effort_value = effort.and_then(|effort| render_effort(effort.value));
+			let display_path = display.as_ref().map(|display| display.path);
+			let display_value = display.map(|display| display.value);
+			match mode.map(|mode| mode.value) {
+				None => {
+					let (Some(effort), Some(value)) = (effort, effort_value) else {
+						return (None, None);
+					};
+					if capabilities.adaptive {
+						return (
+							Some(wire::ThinkingInput::Adaptive {
+								display: display_value,
+							}),
+							Some(value),
+						);
+					}
+					let budget = types::thinking_budget_for_anthropic_effort(value);
+					(
+						self.budget(budget, effort.path, max_tokens, display_value),
+						None,
+					)
+				},
+				Some(ReasoningMode::Off) => {
+					if let Some(effort) = effort {
+						self.dropped.unsupported(|| effort.path.to_string());
+					}
+					if let Some(path) = display_path {
+						self.dropped.unsupported(|| path.to_string());
+					}
+					(Some(wire::ThinkingInput::Disabled {}), None)
+				},
+				Some(ReasoningMode::Adaptive) => (
+					Some(wire::ThinkingInput::Adaptive {
+						display: display_value,
+					}),
+					effort_value,
+				),
+				Some(ReasoningMode::Budget {
+					tokens,
+					fallback_effort,
+				}) => {
+					if capabilities.adaptive && !capabilities.legacy {
+						self.dropped.unsupported(|| tokens.path.to_string());
+						return (
+							Some(wire::ThinkingInput::Adaptive {
+								display: display_value,
+							}),
+							effort_value.or_else(|| render_effort(fallback_effort)),
+						);
+					}
+					(
+						self.budget(tokens.value, tokens.path, max_tokens, display_value),
+						effort_value,
+					)
+				},
+			}
+		}
+
+		/// Messages takes a budget of at least 1024 tokens and below `max_tokens`.
+		fn budget(
+			&mut self,
+			budget_tokens: u64,
+			path: &'static str,
+			max_tokens: usize,
+			display: Option<String>,
+		) -> Option<wire::ThinkingInput> {
+			let Some(budget_tokens) =
+				conversion::messages::cap_thinking_budget_to_max_tokens(budget_tokens, max_tokens)
+			else {
+				self.dropped.unsupported(|| path.to_string());
+				return None;
+			};
+			Some(wire::ThinkingInput::Enabled {
+				budget_tokens,
+				display,
+			})
+		}
+
+		/// Messages metadata takes only a user ID.
+		fn metadata(&mut self, mut metadata: BTreeMap<String, String>) -> Option<wire::Metadata> {
+			let user_id = metadata.remove("user_id");
+			for key in metadata.keys() {
+				self.dropped.unsupported(|| format!("metadata.{key}"));
+			}
+			user_id.map(|user_id| wire::Metadata {
+				fields: HashMap::from([("user_id".to_string(), user_id)]),
+			})
+		}
+
+		fn cache(
+			&mut self,
+			cache: Option<CacheMark>,
+			path: impl FnOnce() -> String,
+		) -> Option<wire::CacheControlEphemeral> {
+			let CacheMark { ttl } = cache?;
+			Some(wire::CacheControlEphemeral::Ephemeral {
+				ttl: self.ttl(ttl, || format!("{}.cache_control.ttl", path())),
+			})
+		}
+
+		/// Messages keeps a cache lifetime only if it is one of its own.
+		fn ttl(&mut self, ttl: Option<String>, path: impl FnOnce() -> String) -> Option<String> {
+			let ttl = ttl?;
+			if matches!(ttl.as_str(), "5m" | "1h") {
+				return Some(ttl);
+			}
+			self.dropped.unsupported(path);
+			None
+		}
+	}
+
+	const fn render_effort(effort: Effort) -> Option<wire::ThinkingEffort> {
+		match effort {
+			Effort::None => None,
+			Effort::Minimal | Effort::Low => Some(wire::ThinkingEffort::Low),
+			Effort::Medium => Some(wire::ThinkingEffort::Medium),
+			Effort::High => Some(wire::ThinkingEffort::High),
+			Effort::Xhigh => Some(wire::ThinkingEffort::Xhigh),
+			Effort::Max => Some(wire::ThinkingEffort::Max),
+		}
+	}
+
+	/// Messages takes only a schema; any JSON object is a schema that allows any properties.
+	fn render_output_format(format: OutputFormat) -> wire::OutputFormat {
+		let schema = match format {
+			OutputFormat::JsonObject => json!({"type": "object", "additionalProperties": true}),
+			OutputFormat::JsonSchema { schema, .. } => schema,
+		};
+		wire::OutputFormat::JsonSchema { schema }
+	}
+
+	fn write_image_source(source: Source) -> Result<Value, AIError> {
+		Ok(match source {
+			Source::Base64 { media_type, data } => {
+				source_value("base64", [("media_type", media_type), ("data", data)])
+			},
+			Source::Url(url) => url_source(url),
+			Source::File(id) => source_value("file", [("file_id", id)]),
+			Source::Text(_) | Source::Other(_) => {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"image source cannot be represented by messages"
+				)));
+			},
+			Source::Incomplete(reason) => {
+				return Err(AIError::UnsupportedConversion(strng::new(reason)));
+			},
+		})
+	}
+
+	fn write_document_source(source: Source) -> Result<Value, AIError> {
+		Ok(match source {
+			Source::Text(data) => source_value(
+				"text",
+				[("media_type", "text/plain".to_string()), ("data", data)],
+			),
+			Source::Other(_) => {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"document source cannot be represented by messages"
+				)));
+			},
+			source => write_image_source(source)?,
+		})
+	}
+
+	/// A base64 `data:` URL becomes inline data; any other URL is left for the provider to fetch.
+	fn url_source(url: String) -> Value {
+		match split_data_url(url) {
+			Ok((media_type, data)) => {
+				source_value("base64", [("media_type", media_type), ("data", data)])
+			},
+			Err(url) => source_value("url", [("url", url)]),
+		}
+	}
+
+	/// The media type and payload of a base64 `data:` URL, moving the payload rather than copying
+	/// it. Gives the URL back when it is not one.
+	fn split_data_url(mut url: String) -> Result<(String, String), String> {
+		let Some((media_type, data)) = conversion::completions::parse_data_url(&url) else {
+			return Err(url);
+		};
+		let media_type = media_type.to_string();
+		let start = url.len() - data.len();
+		Ok((media_type, url.split_off(start)))
+	}
+
+	/// A source object that takes ownership of its fields; `json!` would copy them.
+	fn source_value<const N: usize>(kind: &str, fields: [(&str, String); N]) -> Value {
+		let mut source = Map::with_capacity(N + 1);
+		source.insert("type".to_string(), Value::String(kind.to_string()));
+		for (key, value) in fields {
+			source.insert(key.to_string(), Value::String(value));
+		}
+		Value::Object(source)
+	}
+
+	fn unmarked(text: String) -> TextPart {
+		TextPart {
+			text,
+			citations: None,
+			cache: None,
 		}
 	}
 }

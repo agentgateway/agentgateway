@@ -86,6 +86,37 @@ pub enum ItemKind {
 	},
 }
 
+impl ItemKind {
+	/// Which side of the conversation the entry is on, for grouping entries into turns.
+	pub fn side(&self) -> Side {
+		match self {
+			Self::Message {
+				role: Role::User, ..
+			}
+			| Self::ToolResult { .. } => Side::User,
+			Self::Message {
+				role: Role::Assistant,
+				..
+			}
+			| Self::Reasoning { .. }
+			| Self::RedactedReasoning { .. }
+			| Self::ToolCall { .. } => Side::Assistant,
+			Self::Message {
+				role: Role::System | Role::Developer,
+				..
+			} => Side::System,
+		}
+	}
+}
+
+/// Which side of the conversation a history entry is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+	User,
+	Assistant,
+	System,
+}
+
 /// Where a history entry or part sits in the client's request, for drop paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Location {
@@ -94,6 +125,9 @@ pub struct Location {
 	pub index: usize,
 	/// The index in the entry's content array, when the location is one part of it.
 	pub part: Option<usize>,
+	/// The entry's field the item was read from, such as `reasoning_content`, when it is not the
+	/// whole entry or a content part.
+	pub member: Option<&'static str>,
 }
 
 impl fmt::Display for Location {
@@ -101,6 +135,9 @@ impl fmt::Display for Location {
 		write!(f, "{}[{}]", self.field, self.index)?;
 		if let Some(part) = self.part {
 			write!(f, ".content[{part}]")?;
+		}
+		if let Some(member) = self.member {
+			write!(f, ".{member}")?;
 		}
 		Ok(())
 	}

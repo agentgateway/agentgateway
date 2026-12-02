@@ -83,8 +83,7 @@ info:
       }
     ],
     "model": "gpt-3.5-turbo",
-    "max_tokens": 4096,
-    "tools": []
+    "max_tokens": 4096
   },
   "parsed": {
     "input_format": "Completions",
