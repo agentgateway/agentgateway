@@ -234,6 +234,8 @@ struct RuntimeConfigInfo {
 	mcp: bool,
 	traffic: bool,
 	binds: bool,
+	/// Whether `config.database` is set.
+	database: bool,
 	endpoints: runtime_endpoints::RuntimeEndpoints,
 }
 
@@ -429,6 +431,9 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 			mcp: set("mcp"),
 			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
 			binds,
+			database: config
+				.pointer("/config/database")
+				.is_some_and(|value| !value.is_null()),
 			endpoints: runtime_endpoints::endpoints(&config),
 		}
 	});

@@ -29,6 +29,8 @@ export interface RuntimeInfo {
 		mcp: boolean;
 		traffic: boolean;
 		binds: boolean;
+		/** Whether config.database is set. */
+		database: boolean;
 		/** Where the browser reaches each surface. A surface the config does not set has none. */
 		endpoints: {
 			llm?: RuntimeEndpoint;
