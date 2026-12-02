@@ -1,0 +1,232 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/messages/history-edge-cases.json
+info:
+  model: claude-sonnet-4-5
+  max_tokens: 1024
+  thinking:
+    type: disabled
+  tools: []
+  messages:
+    - role: user
+      content:
+        - type: text
+          text: "case: duplicate document titles"
+        - type: document
+          title: notes.txt
+          source:
+            type: base64
+            media_type: text/plain
+            data: b25l
+        - type: document
+          title: notes.txt
+          source:
+            type: base64
+            media_type: text/plain
+            data: dHdv
+    - role: assistant
+      content:
+        - type: tool_use
+          id: toolu_1
+          name: lookup
+          input:
+            q: one
+    - role: system
+      content:
+        - type: text
+          text: "case: reminder while a tool result is pending"
+        - type: image
+          source:
+            type: base64
+            media_type: image/png
+            data: iVBORw0KGgo=
+    - role: assistant
+      content:
+        - type: text
+          text: "case: reminder held across an assistant turn"
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: toolu_1
+          is_error: false
+          content: found
+        - type: text
+          text: "case: tool result marked not an error"
+    - role: assistant
+      content:
+        - type: tool_use
+          id: toolu_2
+          name: lookup
+          input:
+            q: two
+    - role: system
+      content:
+        - type: text
+          text: "case: reminder left pending at the end"
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "case: duplicate document titles"
+          },
+          {
+            "document": {
+              "format": "txt",
+              "name": "notes",
+              "source": {
+                "bytes": "b25l"
+              }
+            }
+          },
+          {
+            "document": {
+              "format": "txt",
+              "name": "notes [2]",
+              "source": {
+                "bytes": "dHdv"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "toolUse": {
+              "toolUseId": "toolu_1",
+              "name": "lookup",
+              "input": {
+                "q": "one"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "<system-reminder>\ncase: reminder while a tool result is pending\n</system-reminder>"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "text": "case: reminder held across an assistant turn"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "toolResult": {
+              "toolUseId": "toolu_1",
+              "content": [
+                {
+                  "text": "found"
+                }
+              ],
+              "status": "success"
+            }
+          },
+          {
+            "text": "case: tool result marked not an error"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "toolUse": {
+              "toolUseId": "toolu_2",
+              "name": "lookup",
+              "input": {
+                "q": "two"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "<system-reminder>\ncase: reminder left pending at the end\n</system-reminder>"
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 1024
+    },
+    "toolConfig": {
+      "tools": [
+        {
+          "toolSpec": {
+            "name": "agentgateway_dummy_do_not_call",
+            "description": null,
+            "inputSchema": {
+              "json": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "additionalModelRequestFields": {
+      "thinking": {
+        "type": "disabled"
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-4-5",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "case: duplicate document titles"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "system",
+        "content": "case: reminder while a tool result is pending"
+      },
+      {
+        "role": "assistant",
+        "content": "case: reminder held across an assistant turn"
+      },
+      {
+        "role": "user",
+        "content": "case: tool result marked not an error"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "system",
+        "content": "case: reminder left pending at the end"
+      }
+    ]
+  }
+}

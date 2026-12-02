@@ -2209,3 +2209,132 @@ fn test_responses_input_file_unknown_format_is_rejected() {
 		"unexpected error: {err}"
 	);
 }
+
+#[rstest::rstest]
+#[case::auto(json!("auto"), json!({ "auto": {} }))]
+#[case::required(json!("required"), json!({ "any": {} }))]
+#[case::none(json!("none"), serde_json::Value::Null)]
+#[case::function(
+	json!({ "type": "function", "function": { "name": "lookup" } }),
+	json!({ "tool": { "name": "lookup" } })
+)]
+fn test_completions_tool_choice_maps_to_converse(
+	#[case] tool_choice: serde_json::Value,
+	#[case] expected: serde_json::Value,
+) {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::completions::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"messages": [{ "role": "user", "content": "hi" }],
+		"tools": [{ "type": "function", "function": { "name": "lookup" } }],
+		"tool_choice": tool_choice
+	}))
+	.expect("valid completions request");
+
+	let body = super::from_completions::translate(&req, &provider, None, None, None)
+		.unwrap()
+		.body;
+	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(body["toolConfig"]["toolChoice"], expected);
+}
+
+#[rstest::rstest]
+#[case::auto(json!("auto"), json!({ "auto": {} }))]
+#[case::required(json!("required"), json!({ "any": {} }))]
+#[case::none(json!("none"), serde_json::Value::Null)]
+#[case::hosted_tool(json!({ "type": "file_search" }), serde_json::Value::Null)]
+#[case::shell(json!({ "type": "shell" }), serde_json::Value::Null)]
+fn test_responses_tool_choice_maps_to_converse(
+	#[case] tool_choice: serde_json::Value,
+	#[case] expected: serde_json::Value,
+) {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::responses::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"input": "hi",
+		"tools": [{ "type": "function", "name": "lookup", "parameters": { "type": "object" } }],
+		"tool_choice": tool_choice
+	}))
+	.expect("valid responses request");
+
+	let body = super::from_responses::translate(&req, &provider, None, None, None)
+		.unwrap()
+		.body;
+	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(body["toolConfig"]["toolChoice"], expected);
+}
+
+#[test]
+fn test_completions_file_id_to_bedrock_returns_error() {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::completions::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"messages": [{
+			"role": "user",
+			"content": [{ "type": "file", "file": { "file_id": "file-123" } }]
+		}]
+	}))
+	.expect("valid completions request");
+
+	let err = super::from_completions::translate(&req, &provider, None, None, None).unwrap_err();
+	assert!(
+		err
+			.to_string()
+			.contains("cannot resolve OpenAI file_id (file-123)"),
+		"{err}"
+	);
+}
+
+#[rstest::rstest]
+#[case::file_outside_user_message(
+	json!({
+		"role": "assistant",
+		"content": [{ "type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBE" }]
+	}),
+	"bedrock document inputs are only supported on user messages"
+)]
+#[case::data_url_not_base64(
+	json!({
+		"role": "user",
+		"content": [{ "type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf,JVBE" }]
+	}),
+	"bedrock file data URLs must be base64-encoded"
+)]
+fn test_responses_file_input_to_bedrock_returns_error(
+	#[case] message: serde_json::Value,
+	#[case] expected: &str,
+) {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::responses::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"input": [message]
+	}))
+	.expect("valid responses request");
+
+	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	assert!(err.to_string().contains(expected), "{err}");
+}
