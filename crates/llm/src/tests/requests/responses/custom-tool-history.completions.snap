@@ -59,8 +59,7 @@ info:
     ],
     "model": "gpt-4o",
     "max_completion_tokens": 256,
-    "stream": false,
-    "tools": []
+    "stream": false
   },
   "parsed": {
     "input_format": "Responses",

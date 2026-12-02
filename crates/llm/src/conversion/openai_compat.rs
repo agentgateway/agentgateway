@@ -325,8 +325,10 @@ pub mod from_responses {
 				})
 				.collect()
 		});
+		let tools = tools.filter(|tools| !tools.is_empty());
 
-		let tool_choice = req.tool_choice.as_ref().and_then(|tc| {
+		let parallel_tool_calls = tools.as_ref().and(req.parallel_tool_calls);
+		let tool_choice = tools.as_ref().and(req.tool_choice.as_ref()).and_then(|tc| {
 			use responses::{ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam};
 			match tc {
 				ToolChoiceParam::Option(ToolChoiceOptions::Auto) => Some(
@@ -410,7 +412,7 @@ pub mod from_responses {
 			temperature: req.temperature,
 			top_p: req.top_p,
 			max_completion_tokens: req.max_output_tokens,
-			parallel_tool_calls: req.parallel_tool_calls,
+			parallel_tool_calls,
 			vendor_extensions: completions::RequestVendorExtensions::default(),
 			max_tokens: None,
 			stop: None,
