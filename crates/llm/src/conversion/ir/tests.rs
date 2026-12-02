@@ -534,6 +534,104 @@ fn drops_tool_choice_without_tools(
 	assert_eq!(paths, expected_paths);
 }
 
+#[test]
+fn records_completions_to_messages_request_drops() {
+	let (request, dropped) = completions_to_messages(json!({
+		"model": "claude-sonnet-4-5",
+		"max_completion_tokens": 1024,
+		"n": 2,
+		"seed": 7,
+		"reasoning_effort": "high",
+		"messages": [
+			{"role": "system", "content": "Be brief.", "name": "rules"},
+			{"role": "user", "content": [
+				{"type": "text", "text": " "},
+				{"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk=", "detail": "low"}},
+				{"type": "input_audio", "input_audio": {"data": "aGk=", "format": "wav"}},
+				{"type": "text", "text": "hi", "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "30m"}},
+			]},
+			{"role": "assistant", "reasoning_content": "unsigned", "tool_calls": [
+				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": "{}"}},
+			]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+		],
+		"tools": [
+			{"type": "function", "function": {"name": "lookup", "strict": true}},
+			{"type": "custom", "custom": {"name": "grep", "format": {"type": "text"}}},
+		],
+	}))
+	.expect("translates");
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![
+			("n", DropReason::Unread),
+			("seed", DropReason::Unread),
+			("messages[0].name", DropReason::Unread),
+			("messages[1].content[2]", DropReason::Unread),
+			("messages[1].content[0]", DropReason::Unsupported),
+			("messages[1].content[1].detail", DropReason::Unsupported),
+			(
+				"messages[1].content[3].cache_control.ttl",
+				DropReason::Unsupported
+			),
+			("messages[2].reasoning_content", DropReason::Unsupported),
+			("tools[0].strict", DropReason::Unsupported),
+			("tools[1]", DropReason::Unsupported),
+			("reasoning_effort", DropReason::Unsupported),
+		]
+	);
+	let wire = serde_json::to_value(request).expect("messages request serializes");
+	assert_eq!(
+		wire["tools"],
+		json!([{"name": "lookup", "input_schema": {"type": "object", "properties": {}}}])
+	);
+	assert_eq!(wire.get("thinking"), None);
+	// Only the unsigned reasoning is left out; the call its result answers is still sent.
+	assert_eq!(
+		wire["messages"][1]["content"],
+		json!([{"type": "tool_use", "id": "call_1", "name": "lookup", "input": {}}])
+	);
+}
+
+/// Messages cannot send an OpenAI custom tool, so a choice that names one is dropped with it.
+#[test]
+fn drops_forced_custom_tool_for_messages() {
+	let (request, dropped) = completions_to_messages(json!({
+		"model": "claude-sonnet-4-5",
+		"messages": [{"role": "user", "content": "hi"}],
+		"tools": [{"type": "custom", "custom": {"name": "grep", "format": {"type": "text"}}}],
+		"tool_choice": {"type": "custom", "custom": {"name": "grep"}},
+	}))
+	.expect("translates");
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![
+			("tools[0]", DropReason::Unsupported),
+			("tool_choice", DropReason::Unsupported),
+		]
+	);
+	let wire = serde_json::to_value(request).expect("messages request serializes");
+	assert_eq!(wire.get("tools"), None);
+	assert_eq!(wire.get("tool_choice"), None);
+}
+
+/// The Messages request sent upstream for a Chat Completions request, and what was left out.
+fn completions_to_messages(
+	request: Value,
+) -> Result<(types::messages::typed::Request, Vec<Dropped>), AIError> {
+	let request = serde_json::from_value(request).expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let request = ir::completions::request::parse(&request, &mut dropped)?;
+	let request = ir::messages::request::render(request, None, &mut dropped)?;
+	Ok((request, dropped.list))
+}
+
 /// The request sent upstream and what was left out of it.
 fn translate_request(
 	request: &types::messages::Request,
