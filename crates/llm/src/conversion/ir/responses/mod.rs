@@ -54,8 +54,6 @@ pub mod request {
 		}
 
 		let (instructions, mut input) = writer.instructions(instructions);
-		// Items so far come from the top-level system prompt; the conversation follows.
-		let system_items = input.len();
 		let reasoning = writer.reasoning(&model, reasoning);
 
 		let mut rest = Map::new();
@@ -93,16 +91,26 @@ pub mod request {
 			);
 		}
 
+		// Where the last user message's items start, to tell breakpoints from it on from earlier ones.
+		let mut last_message_start = input.len();
+		let last_message = messages
+			.iter()
+			.rposition(|message| message.role == Role::User);
 		for (index, message) in messages.into_iter().enumerate() {
+			if Some(index) == last_message {
+				last_message_start = input.len();
+			}
 			writer.message(index, message, &mut input)?;
 		}
 
-		let (system, conversation) = input.split_at(system_items);
+		let (earlier, last) = input.split_at(last_message_start);
+		let earlier_breakpoint = earlier
+			.iter()
+			.any(RawInputItem::has_prompt_cache_breakpoint);
+		let last_message_breakpoint = last.iter().any(RawInputItem::has_prompt_cache_breakpoint);
 		if let Some(options) = conversion::explicit_prompt_cache_mode(
-			system.iter().any(RawInputItem::has_prompt_cache_breakpoint),
-			conversation
-				.iter()
-				.any(RawInputItem::has_prompt_cache_breakpoint),
+			earlier_breakpoint || last_message_breakpoint,
+			last_message_breakpoint,
 		) {
 			rest.insert("prompt_cache_options".to_string(), options);
 		}

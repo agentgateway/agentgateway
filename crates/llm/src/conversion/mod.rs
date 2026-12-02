@@ -320,17 +320,21 @@ pub(crate) fn supports_prompt_cache_breakpoint(model: &str) -> bool {
 /// The `prompt_cache_options` for a Messages request converted to OpenAI, given where its
 /// forwarded breakpoints are.
 ///
-/// Explicit mode only looks up cached prefixes at the breakpoints in the current request. That
-/// suits a breakpoint on the system prompt, which sits at the same place every time. A breakpoint
-/// in the conversation usually moves forward each turn (`[m1, m2, m3*]`, then `[m1, m2, m3, m4*]`):
-/// Anthropic finds the earlier prefix by looking back from the new breakpoint, and OpenAI does the
-/// same only in implicit mode, which also checks earlier message endings. So any breakpoint in the
-/// conversation keeps OpenAI's default implicit mode.
+/// Neither OpenAI mode matches Anthropic caching exactly. Implicit mode also writes the prompt up
+/// to the latest message, beyond the client's last breakpoint. Explicit mode only looks up cached
+/// prefixes at the breakpoints in the current request, so it misses a breakpoint that moved
+/// forward since the last turn (`[m1, m2, m3*]`, then `[m1, m2, m3, m4*]`), which Anthropic and
+/// implicit mode both find by looking back.
+///
+/// A breakpoint on the last user message (or after it) is the usual multi-turn pattern. Implicit
+/// mode's own breakpoint goes at the end of that message, so it writes about what the client asked
+/// for and keeps the look-back. Otherwise the client left the end of the prompt out of the cache on
+/// purpose, and explicit mode keeps it out instead of writing it on every request.
 pub(crate) fn explicit_prompt_cache_mode(
-	system_breakpoint: bool,
-	conversation_breakpoint: bool,
+	any_breakpoint: bool,
+	last_user_message_breakpoint: bool,
 ) -> Option<serde_json::Value> {
-	(system_breakpoint && !conversation_breakpoint).then(|| serde_json::json!({"mode": "explicit"}))
+	(any_breakpoint && !last_user_message_breakpoint).then(|| serde_json::json!({"mode": "explicit"}))
 }
 
 /// Translate an OpenAI `tool_calls[].function.arguments` string into an Anthropic

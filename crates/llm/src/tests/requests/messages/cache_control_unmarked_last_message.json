@@ -1,0 +1,27 @@
+{
+  "model": "gpt-5.6-terra",
+  "max_tokens": 1024,
+  "system": "Answer questions about the document.",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "<shared document>",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "I have read the document."
+    },
+    {
+      "role": "user",
+      "content": "A question that changes on every request."
+    }
+  ]
+}

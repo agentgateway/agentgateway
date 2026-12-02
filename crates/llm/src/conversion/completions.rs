@@ -919,11 +919,18 @@ pub mod from_messages {
 				},
 			));
 		}
-		// From here on, `breakpoint_emitted` tracks breakpoints in the conversation only.
-		let system_breakpoint = breakpoint_emitted.replace(false);
+		// Breakpoints before the last user message; `breakpoint_emitted` then tracks the ones from
+		// it on.
+		let mut earlier_breakpoint = false;
+		let last_message = messages
+			.iter()
+			.rposition(|msg| msg.role == messages::Role::User);
 
 		// Convert messages from Anthropic to universal format
-		for msg in messages {
+		for (index, msg) in messages.into_iter().enumerate() {
+			if Some(index) == last_message {
+				earlier_breakpoint = breakpoint_emitted.replace(false);
+			}
 			match msg.role {
 				messages::Role::User => {
 					let mut parts: Vec<completions::RequestUserMessageContentPart> = Vec::new();
@@ -1300,7 +1307,7 @@ pub mod from_messages {
 			parallel_tool_calls,
 			web_search_options: None,
 			prompt_cache_options: crate::conversion::explicit_prompt_cache_mode(
-				system_breakpoint,
+				earlier_breakpoint || breakpoint_emitted.get(),
 				breakpoint_emitted.get(),
 			),
 		}

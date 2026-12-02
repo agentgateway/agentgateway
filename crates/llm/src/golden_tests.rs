@@ -207,6 +207,10 @@ mod requests {
 		("cache_control_responses", &[RESPONSES]),
 		("cache_control_unsupported", &[COMPLETIONS, RESPONSES]),
 		("cache_control_system_only", &[COMPLETIONS, RESPONSES]),
+		(
+			"cache_control_unmarked_last_message",
+			&[COMPLETIONS, RESPONSES],
+		),
 		("cache_control_dropped_server_tools", &[BEDROCK]),
 		("system_message_mid_conversation", &[BEDROCK]),
 		("system_message_single_block", &[COMPLETIONS]),
