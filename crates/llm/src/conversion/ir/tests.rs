@@ -833,6 +833,73 @@ fn translate_reply(reply: responses::Response) -> (MessagesResponse, Vec<Dropped
 	(ir::messages::reply::render(reply), dropped.list)
 }
 
+#[test]
+fn records_messages_to_completions_reply_drops() {
+	let (reply, dropped) = messages_to_completions(
+		json!([
+			{"type": "redacted_thinking", "data": "opaque"},
+			{"type": "text", "text": "See the docs.", "citations": [
+				{"type": "web_search_result_location", "url": "https://example.com", "title": "Example", "cited_text": "docs", "encrypted_index": ""},
+				{"type": "char_location", "cited_text": "docs", "document_index": 0, "start_char_index": 0, "end_char_index": 4},
+			]},
+			{"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "docs"}},
+		]),
+		"stop_sequence",
+		Some("</end>"),
+	);
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![
+			("content[0]", DropReason::Unread),
+			("content[1].citations[1]", DropReason::Unread),
+			("content[2]", DropReason::Unread),
+			("stop_sequence", DropReason::Unsupported),
+			("citations", DropReason::Unsupported),
+		]
+	);
+	let wire = serde_json::to_value(reply).expect("completions reply serializes");
+	assert_eq!(wire["choices"][0]["message"]["content"], "See the docs.");
+	assert_eq!(wire["choices"][0]["finish_reason"], "stop");
+}
+
+/// Chat Completions has no finish reason for a paused turn or an exceeded context window.
+#[rstest]
+#[case::pause_turn("pause_turn", "stop")]
+#[case::context_window("model_context_window_exceeded", "length")]
+#[case::refusal("refusal", "content_filter")]
+fn sends_messages_stop_reason_as_finish_reason(#[case] stop_reason: &str, #[case] expected: &str) {
+	let (reply, _) =
+		messages_to_completions(json!([{"type": "text", "text": "Hi"}]), stop_reason, None);
+	let wire = serde_json::to_value(reply).expect("completions reply serializes");
+	assert_eq!(wire["choices"][0]["finish_reason"], expected);
+}
+
+/// The Chat Completions reply for a buffered Messages reply, and what was left out of it.
+fn messages_to_completions(
+	content: Value,
+	stop_reason: &str,
+	stop_sequence: Option<&str>,
+) -> (types::completions::typed::Response, Vec<Dropped>) {
+	let reply = serde_json::from_value(json!({
+		"id": "msg_1",
+		"type": "message",
+		"role": "assistant",
+		"model": "claude-sonnet-4-5",
+		"content": content,
+		"stop_reason": stop_reason,
+		"stop_sequence": stop_sequence,
+		"usage": {"input_tokens": 1, "output_tokens": 1},
+	}))
+	.expect("failed to parse reply");
+	let mut dropped = ir::Drops::new(true);
+	let reply = ir::messages::reply::parse(reply, &mut dropped);
+	let reply = ir::completions::reply::render(reply, &mut dropped);
+	(reply, dropped.list)
+}
+
 /// A buffered Chat Completions reply with `choices` and no usage.
 fn completions_reply(choices: &Value) -> types::completions::typed::Response {
 	serde_json::from_value(json!({

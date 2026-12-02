@@ -1240,8 +1240,131 @@ pub mod request {
 pub mod reply {
 	use serde_json::{Value, json};
 
-	use crate::conversion::ir::{Citation, Reply, ReplyPart, StopReason, Usage};
+	use crate::conversion::ir::{Citation, Drops, Reply, ReplyPart, StopReason, Usage};
 	use crate::types::messages::typed as wire;
+
+	/// Reads a buffered Messages reply. Server tool blocks are not read: a client of another API
+	/// never offered those tools.
+	pub fn parse(resp: wire::MessagesResponse, dropped: &mut Drops) -> Reply {
+		let wire::MessagesResponse {
+			id,
+			r#type: _,
+			role: _,
+			content,
+			model,
+			stop_reason,
+			stop_sequence,
+			usage,
+			input_audio_tokens,
+			output_audio_tokens,
+		} = resp;
+
+		let mut parts = Vec::with_capacity(content.len());
+		for (index, block) in content.into_iter().enumerate() {
+			let path = || format!("content[{index}]");
+			parts.push(match block {
+				wire::ContentBlock::Text(wire::ContentTextBlock {
+					text, citations, ..
+				}) => ReplyPart::Text {
+					citations: parse_citations(citations, path, dropped),
+					text,
+				},
+				wire::ContentBlock::Thinking {
+					thinking,
+					signature,
+				} => ReplyPart::Reasoning {
+					text: thinking,
+					signature,
+				},
+				wire::ContentBlock::ToolUse {
+					id, name, input, ..
+				} => ReplyPart::ToolCall {
+					id,
+					name,
+					arguments: input,
+				},
+				wire::ContentBlock::RedactedThinking { .. }
+				| wire::ContentBlock::ServerToolUse { .. }
+				| wire::ContentBlock::WebSearchToolResult { .. }
+				| wire::ContentBlock::ToolResult { .. }
+				| wire::ContentBlock::Image(_)
+				| wire::ContentBlock::Document(_)
+				| wire::ContentBlock::SearchResult(_)
+				| wire::ContentBlock::Unknown => {
+					dropped.unread(path);
+					continue;
+				},
+			});
+		}
+
+		let stop_reason = match stop_reason {
+			None | Some(wire::StopReason::EndTurn | wire::StopReason::ToolUse) => StopReason::Completed,
+			// Only server tools pause a turn, and this reader leaves their blocks out.
+			Some(wire::StopReason::PauseTurn) => StopReason::Completed,
+			Some(wire::StopReason::StopSequence) => {
+				stop_sequence.map_or(StopReason::Completed, StopReason::StopSequence)
+			},
+			Some(wire::StopReason::MaxTokens) => StopReason::Length,
+			Some(wire::StopReason::Refusal) => StopReason::ContentFilter,
+			Some(wire::StopReason::ModelContextWindowExceeded) => StopReason::ContextWindow,
+		};
+
+		Reply {
+			id,
+			model,
+			parts,
+			stop_reason,
+			usage: Some(parse_usage(&usage, input_audio_tokens, output_audio_tokens)),
+			service_tier: usage.service_tier,
+		}
+	}
+
+	/// Only web search citations name a page; other kinds point into the request's documents.
+	fn parse_citations(
+		citations: Option<Value>,
+		path: impl Fn() -> String,
+		dropped: &mut Drops,
+	) -> Vec<Citation> {
+		let Some(Value::Array(citations)) = citations else {
+			return Vec::new();
+		};
+		let mut out = Vec::new();
+		for (index, citation) in citations.into_iter().enumerate() {
+			match (
+				citation.get("type").and_then(Value::as_str),
+				citation.get("url").and_then(Value::as_str),
+				citation.get("title").and_then(Value::as_str),
+			) {
+				(Some("web_search_result_location"), Some(url), Some(title)) => out.push(Citation {
+					url: url.to_string(),
+					title: title.to_string(),
+				}),
+				_ => dropped.unread(|| format!("{}.citations[{index}]", path())),
+			}
+		}
+		out
+	}
+
+	/// Messages counts cache reads and writes apart from `input_tokens`; the IR counts them in it.
+	/// A reply that ran several iterations, such as a compaction, is counted across all of them.
+	fn parse_usage(
+		usage: &wire::Usage,
+		input_audio_tokens: Option<usize>,
+		output_audio_tokens: Option<usize>,
+	) -> Usage {
+		let accounting = usage.accounting();
+		Usage {
+			input_tokens: accounting
+				.input_tokens
+				.saturating_add(accounting.cache_read_input_tokens.unwrap_or_default())
+				.saturating_add(accounting.cache_creation_input_tokens.unwrap_or_default()),
+			output_tokens: accounting.output_tokens,
+			cache_read_tokens: accounting.cache_read_input_tokens,
+			cache_write_tokens: accounting.cache_creation_input_tokens,
+			input_audio_tokens: input_audio_tokens.map(|tokens| tokens as u64),
+			output_audio_tokens: output_audio_tokens.map(|tokens| tokens as u64),
+		}
+	}
 
 	/// Every reply part has a Messages form, so nothing is dropped.
 	pub fn render(reply: Reply) -> wire::MessagesResponse {
