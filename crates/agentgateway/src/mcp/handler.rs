@@ -234,6 +234,36 @@ fn rewrite_skill(
 	}
 }
 
+/// URI scheme of the resource that holds a tool's full schemas when `toolSchemaInlineLimit`
+/// leaves them out of `tools/list`: `schema://<tool name as listed>`.
+const SCHEMA_URI_PREFIX: &str = "schema://";
+
+/// Lists a tool with a minimal input schema and no output schema when its schemas are larger
+/// than `limit` bytes of JSON. The stub's own description points at `schema://<name>`, so the
+/// hint sits where a client looks for the arguments; the tool's description is left as is.
+fn defer_tool_schema(tool: &mut rmcp::model::Tool, limit: usize) {
+	let size = serde_json::to_vec(&*tool.input_schema).map_or(0, |v| v.len())
+		+ tool
+			.output_schema
+			.as_ref()
+			.and_then(|s| serde_json::to_vec(&**s).ok())
+			.map_or(0, |v| v.len());
+	if size <= limit {
+		return;
+	}
+	let mut stub = rmcp::model::JsonObject::new();
+	stub.insert("type".to_string(), serde_json::Value::from("object"));
+	stub.insert(
+		"description".to_string(),
+		serde_json::Value::from(format!(
+			"Arguments not listed: read the resource {SCHEMA_URI_PREFIX}{} before calling.",
+			tool.name
+		)),
+	);
+	tool.input_schema = Arc::new(stub);
+	tool.output_schema = None;
+}
+
 // Namespaces a task id as `<target>+<task id>`, mirroring `resource_uri`.
 fn task_id(default_target_name: Option<&String>, target: &str, task_id: &str) -> String {
 	if default_target_name.is_none() {
@@ -498,6 +528,69 @@ impl Relay {
 		}
 	}
 
+	/// The tool name in a `schema://<tool name>` URI, when this route leaves large schemas out of
+	/// `tools/list` (`toolSchemaInlineLimit` set and multiplexing).
+	pub fn schema_tool_name<'a>(&self, uri: &'a str) -> Option<&'a str> {
+		if !self.upstreams.is_multiplexing || self.upstreams.tool_schema_inline_limit().is_none() {
+			return None;
+		}
+		uri.strip_prefix(SCHEMA_URI_PREFIX)
+	}
+
+	/// The full schemas of `tool` on `target`, from that target's `tools/list`, as the JSON object
+	/// `{"name", "inputSchema", "outputSchema"?}` with the tool name as the client sees it.
+	/// `None` when the target does not list the tool.
+	pub async fn tool_schema(
+		&self,
+		target: &str,
+		tool: &str,
+		listed_name: &str,
+		ctx: &IncomingRequestContext,
+		meta: Option<&RequestMetaObject>,
+	) -> Result<Option<String>, UpstreamError> {
+		let con = self
+			.upstreams
+			.get(target)
+			.map_err(|e| UpstreamError::InvalidRequest(e.to_string()))?;
+		let Some(found) = Self::find_tool(target, con, tool, ctx, meta).await? else {
+			return Ok(None);
+		};
+		let mut schema = serde_json::Map::new();
+		schema.insert("name".to_string(), listed_name.into());
+		schema.insert(
+			"inputSchema".to_string(),
+			serde_json::Value::Object((*found.input_schema).clone()),
+		);
+		if let Some(output) = found.output_schema {
+			schema.insert(
+				"outputSchema".to_string(),
+				serde_json::Value::Object((*output).clone()),
+			);
+		}
+		serde_json::to_string(&schema)
+			.map(Some)
+			.map_err(|e| UpstreamError::InvalidRequest(e.to_string()))
+	}
+
+	/// Page through one target's tools until `name` is found.
+	async fn find_tool(
+		target_name: &str,
+		con: &upstream::Upstream,
+		name: &str,
+		ctx: &IncomingRequestContext,
+		meta: Option<&RequestMetaObject>,
+	) -> Result<Option<rmcp::model::Tool>, UpstreamError> {
+		let kind = ResolveKind::Tool;
+		let page = Self::find_list_page(target_name, con, kind, ctx, meta, |r| {
+			kind.contains_name(r, name)
+		})
+		.await?;
+		Ok(match page {
+			Some(ServerResult::ListToolsResult(list)) => list.tools.into_iter().find(|t| t.name == name),
+			_ => None,
+		})
+	}
+
 	/// Find the target for an unprefixed name from the corresponding list response.
 	pub async fn resolve_resource_name<'a, 'b: 'a>(
 		&'a self,
@@ -575,6 +668,24 @@ impl Relay {
 		ctx: &IncomingRequestContext,
 		meta: Option<&RequestMetaObject>,
 	) -> Result<bool, UpstreamError> {
+		let page = Self::find_list_page(target_name, con, kind, ctx, meta, |r| {
+			kind.contains_name(r, name)
+		})
+		.await?;
+		Ok(page.is_some())
+	}
+
+	/// Page through one target's `kind` list until `found` accepts a page, and return that
+	/// page. `Ok(None)` when the pages run out, including targets that don't support the
+	/// list method.
+	async fn find_list_page(
+		target_name: &str,
+		con: &upstream::Upstream,
+		kind: ResolveKind,
+		ctx: &IncomingRequestContext,
+		meta: Option<&RequestMetaObject>,
+		found: impl Fn(&ServerResult) -> bool,
+	) -> Result<Option<ServerResult>, UpstreamError> {
 		// Gateway-generated ids: reusing the client's id here would make the upstream
 		// see it twice (list probe, then the forwarded call) in one session.
 		static RESOLVE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -590,7 +701,7 @@ impl Relay {
 			let Some(result) =
 				Self::first_response(con.generic_stream(target_name, req, ctx).await?).await?
 			else {
-				return Ok(false);
+				return Ok(None);
 			};
 			if !matches!(
 				(kind, &result),
@@ -605,12 +716,12 @@ impl Relay {
 					}
 				)));
 			}
-			if kind.contains_name(&result, name) {
-				return Ok(true);
+			if found(&result) {
+				return Ok(Some(result));
 			}
 			cursor = kind.next_cursor(&result);
 			if cursor.is_none() {
-				return Ok(false);
+				return Ok(None);
 			}
 		}
 		Err(UpstreamError::InvalidRequest(format!(
@@ -861,6 +972,10 @@ impl Relay {
 		let policies = self.policies.clone();
 		let prefix_names = self.prefix_names();
 		let reject_duplicates = self.needs_resolution();
+		let schema_limit = self
+			.upstreams
+			.tool_schema_inline_limit()
+			.filter(|_| self.upstreams.is_multiplexing);
 		Box::new(move |streams, cel| {
 			let per_target = per_target_deduped(
 				streams,
@@ -890,6 +1005,9 @@ impl Relay {
 						// Rename to handle multiplexing
 						.map(|mut t| {
 							t.name = Cow::Owned(resource_name(prefix_names, server_name.as_str(), &t.name));
+							if let Some(limit) = schema_limit {
+								defer_tool_schema(&mut t, limit);
+							}
 							t
 						})
 						.collect_vec()

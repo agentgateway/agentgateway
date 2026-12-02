@@ -119,6 +119,7 @@ impl App {
 				failure_mode: backend.failure_mode,
 				session_idle_ttl: backend.session_idle_ttl,
 				sse_keep_alive: backend.sse_keep_alive,
+				tool_schema_inline_limit: backend.tool_schema_inline_limit,
 				server: backend.server.clone(),
 			}
 		};
@@ -253,6 +254,7 @@ pub struct McpBackendGroup {
 	pub failure_mode: FailureMode,
 	pub session_idle_ttl: Duration,
 	pub sse_keep_alive: Option<Duration>,
+	pub tool_schema_inline_limit: Option<usize>,
 	pub server: Option<McpServerOverrides>,
 }
 
@@ -265,6 +267,7 @@ impl Default for McpBackendGroup {
 			failure_mode: crate::mcp::FailureMode::default(),
 			session_idle_ttl: mcp::DEFAULT_SESSION_IDLE_TTL,
 			sse_keep_alive: None,
+			tool_schema_inline_limit: None,
 			server: None,
 		}
 	}

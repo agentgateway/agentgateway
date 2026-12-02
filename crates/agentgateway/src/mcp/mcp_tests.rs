@@ -10425,3 +10425,413 @@ async fn upstream_calls_proxy_grpc_policy() {
 		"application/grpc"
 	);
 }
+
+fn tool_schema_proxy(
+	a: &MockServer,
+	b: &MockServer,
+	policies: Vec<BackendTrafficPolicy>,
+	limit: Option<usize>,
+) -> TestBind {
+	tool_schema_proxy_with(
+		vec![("a", a.addr, false), ("b", b.addr, false)],
+		policies,
+		Default::default(),
+		limit,
+	)
+}
+
+fn tool_schema_proxy_with(
+	servers: Vec<(&str, SocketAddr, bool)>,
+	policies: Vec<BackendTrafficPolicy>,
+	prefix_mode: crate::types::agent::McpPrefixMode,
+	limit: Option<usize>,
+) -> TestBind {
+	tool_schema_proxy_stateful(servers, true, policies, prefix_mode, limit)
+}
+
+fn tool_schema_proxy_stateful(
+	servers: Vec<(&str, SocketAddr, bool)>,
+	stateful: bool,
+	policies: Vec<BackendTrafficPolicy>,
+	prefix_mode: crate::types::agent::McpPrefixMode,
+	limit: Option<usize>,
+) -> TestBind {
+	setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_tool_schema_limit(
+			"mcp",
+			servers,
+			stateful,
+			policies,
+			prefix_mode,
+			limit,
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")))
+}
+
+fn read_schema_params(uri: &str) -> rmcp::model::ReadResourceRequestParams {
+	rmcp::model::ReadResourceRequestParams::new(uri)
+}
+
+fn read_text(result: &rmcp::model::ReadResourceResult) -> &str {
+	match &result.contents[..] {
+		[
+			rmcp::model::ResourceContents::TextResourceContents {
+				text, mime_type, ..
+			},
+		] => {
+			assert_eq!(mime_type.as_deref(), Some("application/json"));
+			text
+		},
+		other => panic!("expected one text content, got {other:?}"),
+	}
+}
+
+#[tokio::test]
+async fn tool_schemas_over_limit_are_listed_as_stubs_and_readable() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy(&mock_a, &mock_b, vec![], Some(1));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let tools = client.list_tools(None).await.unwrap();
+	let echo = tools
+		.tools
+		.iter()
+		.find(|t| t.name == "a_echo")
+		.expect("a_echo should be listed");
+	assert_eq!(
+		serde_json::Value::Object((*echo.input_schema).clone()),
+		serde_json::json!({
+			"type": "object",
+			"description": "Arguments not listed: read the resource schema://a_echo before calling.",
+		})
+	);
+	assert!(echo.output_schema.is_none());
+	// The target's own description is left as is.
+	assert!(
+		!echo
+			.description
+			.as_deref()
+			.unwrap_or_default()
+			.contains("schema://")
+	);
+
+	let read = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"schema://a_echo",
+		))
+		.await
+		.unwrap();
+	let schema: serde_json::Value = serde_json::from_str(read_text(&read)).unwrap();
+	assert_eq!(schema["name"], "a_echo");
+	// The mock's echo tool, as the target lists it.
+	assert_eq!(
+		schema["inputSchema"],
+		serde_json::json!({
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"additionalProperties": true,
+			"type": "object",
+		})
+	);
+
+	let unknown = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"schema://a_nope",
+		))
+		.await;
+	assert!(unknown.is_err(), "{unknown:?}");
+}
+
+#[tokio::test]
+async fn tool_schema_readable_for_a_tool_allowed_only_for_listing_and_calls() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	// A policy written for tools only: it never mentions resources/read.
+	let tools_only = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![Arc::new(
+			cel::Expression::new_strict(r#"mcp.methodName in ["tools/list", "tools/call"]"#).unwrap(),
+		)],
+		vec![],
+		vec![],
+	)));
+	let t = tool_schema_proxy(
+		&mock_a,
+		&mock_b,
+		vec![BackendTrafficPolicy::McpAuthorization(tools_only)],
+		Some(1),
+	);
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let names = client
+		.list_tools(None)
+		.await
+		.unwrap()
+		.tools
+		.into_iter()
+		.map(|t| t.name.to_string())
+		.collect_vec();
+	assert!(names.contains(&"a_echo".to_string()), "{names:?}");
+	// The tool is listed, so its schema is readable too.
+	let read = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"schema://a_echo",
+		))
+		.await
+		.unwrap();
+	let schema: serde_json::Value = serde_json::from_str(read_text(&read)).unwrap();
+	assert_eq!(schema["name"], "a_echo");
+}
+
+#[tokio::test]
+async fn tool_schema_read_follows_tool_authorization() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let deny_b_echo = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![],
+		vec![Arc::new(
+			cel::Expression::new_strict(r#"mcp.tool.target == "b" && mcp.tool.name == "echo""#).unwrap(),
+		)],
+		vec![],
+	)));
+	let t = tool_schema_proxy(
+		&mock_a,
+		&mock_b,
+		vec![BackendTrafficPolicy::McpAuthorization(deny_b_echo)],
+		Some(1),
+	);
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let names = client
+		.list_tools(None)
+		.await
+		.unwrap()
+		.tools
+		.into_iter()
+		.map(|t| t.name.to_string())
+		.collect_vec();
+	assert!(names.contains(&"a_echo".to_string()), "{names:?}");
+	assert!(!names.contains(&"b_echo".to_string()), "{names:?}");
+
+	assert!(
+		client
+			.read_resource(rmcp::model::ReadResourceRequestParams::new(
+				"schema://a_echo"
+			))
+			.await
+			.is_ok()
+	);
+	let denied = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"schema://b_echo",
+		))
+		.await;
+	assert!(denied.is_err(), "{denied:?}");
+}
+
+#[tokio::test]
+async fn tool_schemas_under_limit_are_listed_unchanged() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy(&mock_a, &mock_b, vec![], Some(1_000_000));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let tools = client.list_tools(None).await.unwrap();
+	let echo = tools.tools.iter().find(|t| t.name == "a_echo").unwrap();
+	assert!(
+		echo.input_schema.get("$schema").is_some(),
+		"{:?}",
+		echo.input_schema
+	);
+	assert!(
+		!echo
+			.description
+			.as_deref()
+			.unwrap_or_default()
+			.contains("schema://")
+	);
+	// The setting is on, so the full schema can still be read.
+	assert!(
+		client
+			.read_resource(rmcp::model::ReadResourceRequestParams::new(
+				"schema://a_echo"
+			))
+			.await
+			.is_ok()
+	);
+}
+
+#[tokio::test]
+async fn tool_schemas_untouched_without_limit() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy(&mock_a, &mock_b, vec![], None);
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let tools = client.list_tools(None).await.unwrap();
+	let echo = tools.tools.iter().find(|t| t.name == "a_echo").unwrap();
+	assert!(
+		echo.input_schema.get("$schema").is_some(),
+		"{:?}",
+		echo.input_schema
+	);
+	assert!(
+		!echo
+			.description
+			.as_deref()
+			.unwrap_or_default()
+			.contains("schema://")
+	);
+	// Without the setting, `schema://` is not a gateway resource.
+	assert!(
+		client
+			.read_resource(rmcp::model::ReadResourceRequestParams::new(
+				"schema://a_echo"
+			))
+			.await
+			.is_err()
+	);
+}
+
+#[tokio::test]
+async fn tool_schemas_not_stubbed_on_single_target() {
+	let mock = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy_with(
+		vec![("a", mock.addr, false)],
+		vec![],
+		Default::default(),
+		Some(1),
+	);
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	// One target passes through unchanged: names are not prefixed and schemas are not stubbed.
+	let tools = client.list_tools(None).await.unwrap();
+	let echo = tools.tools.iter().find(|t| t.name == "echo").unwrap();
+	assert!(
+		echo.input_schema.get("$schema").is_some(),
+		"{:?}",
+		echo.input_schema
+	);
+	// schema:// is not a gateway resource here; the read goes to the target, which has none.
+	assert!(
+		client
+			.read_resource(read_schema_params("schema://echo"))
+			.await
+			.is_err()
+	);
+}
+
+#[tokio::test]
+async fn tool_schema_read_follows_tools_list_pages() {
+	let paging = mock_paging_streamable_http_server().await;
+	let other = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy(&paging, &other, vec![], Some(1));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	// paged_echo is only on page 2 of target a's tools/list.
+	let read = client
+		.read_resource(read_schema_params("schema://a_paged_echo"))
+		.await
+		.unwrap();
+	let schema: serde_json::Value = serde_json::from_str(read_text(&read)).unwrap();
+	assert_eq!(schema["name"], "a_paged_echo");
+	assert_eq!(schema["inputSchema"], serde_json::json!({"type": "object"}));
+}
+
+#[tokio::test]
+async fn tool_schema_read_resolves_unprefixed_names() {
+	let paging = mock_paging_streamable_http_server().await;
+	let other = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy_with(
+		vec![("a", paging.addr, false), ("b", other.addr, false)],
+		vec![],
+		crate::types::agent::McpPrefixMode::Never,
+		Some(1),
+	);
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	// With prefixMode never the owner of paged_echo is found by listing the targets.
+	let tools = client.list_tools(None).await.unwrap();
+	let first = tools
+		.tools
+		.iter()
+		.find(|t| t.name == "first_page_tool")
+		.unwrap();
+	assert_eq!(
+		first
+			.input_schema
+			.get("description")
+			.and_then(|d| d.as_str()),
+		Some("Arguments not listed: read the resource schema://first_page_tool before calling.")
+	);
+	let read = client
+		.read_resource(read_schema_params("schema://paged_echo"))
+		.await
+		.unwrap();
+	let schema: serde_json::Value = serde_json::from_str(read_text(&read)).unwrap();
+	assert_eq!(schema["name"], "paged_echo");
+	assert_eq!(schema["inputSchema"], serde_json::json!({"type": "object"}));
+}
+
+#[tokio::test]
+async fn tool_schema_read_fails_when_target_is_down() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy(&mock_a, &mock_b, vec![], Some(1));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+	assert!(
+		client
+			.read_resource(read_schema_params("schema://b_echo"))
+			.await
+			.is_ok()
+	);
+
+	drop(mock_b);
+	let down = client
+		.read_resource(read_schema_params("schema://b_echo"))
+		.await;
+	assert!(down.is_err(), "{down:?}");
+	// The other target is not affected.
+	assert!(
+		client
+			.read_resource(read_schema_params("schema://a_echo"))
+			.await
+			.is_ok()
+	);
+}
+
+#[tokio::test]
+async fn tool_schema_read_works_in_stateless_mode() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let t = tool_schema_proxy_stateful(
+		vec![("a", mock_a.addr, false), ("b", mock_b.addr, false)],
+		false,
+		vec![],
+		Default::default(),
+		Some(1),
+	);
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let read = client
+		.read_resource(read_schema_params("schema://a_echo"))
+		.await
+		.unwrap();
+	let schema: serde_json::Value = serde_json::from_str(read_text(&read)).unwrap();
+	assert_eq!(schema["name"], "a_echo");
+	assert!(
+		schema["inputSchema"].get("$schema").is_some(),
+		"full schema expected: {schema}"
+	);
+}

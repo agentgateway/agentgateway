@@ -140,7 +140,16 @@ impl Session {
 				Some(ClientRequest::ReadResourceDirectoryRequest(r)) => Some(&r.params.uri),
 				_ => None,
 			};
-			let target = if let Some(uri) = uri {
+			let target = if let Some(tool) = uri.and_then(|uri| self.relay.schema_tool_name(uri)) {
+				// schema://<tool> is answered from the tool's own target, so initialize that one
+				// (all of them when names carry no target, as for an unprefixed tool call).
+				(!self.relay.needs_resolution()).then(|| {
+					self
+						.relay
+						.parse_resource_name(tool)
+						.map(|(target, _)| target)
+				})
+			} else if let Some(uri) = uri {
 				Some(self.relay.parse_resource_uri(uri).map(|(target, _)| target))
 			} else {
 				name.filter(|_| !self.relay.needs_resolution()).map(|name| {
@@ -737,6 +746,70 @@ impl Session {
 					},
 					ClientRequest::ReadResourceRequest(rrr) => {
 						let uri = rrr.params.uri.clone();
+						if let Some(listed_name) = self.relay.schema_tool_name(&uri) {
+							let meta = rrr
+								.extensions
+								.get::<RequestMetaObject>()
+								.and_then(non_empty_meta)
+								.cloned();
+							let (target, tool) = Box::pin(self.relay.resolve_resource_name(
+								ResolveKind::Tool,
+								listed_name,
+								&ctx,
+								meta.as_ref(),
+							))
+							.await?;
+							let (target, tool) = (target.to_string(), tool.to_string());
+							log.non_atomic_mutate(|l| l.set_resource(target.clone(), uri.clone()));
+							// Guardrails see this read; authorization is the same as for listing the tool, so
+							// every tool a caller sees in tools/list has a readable schema, and no other.
+							Box::pin(self.relay.maybe_run_guardrails_call_request(
+								&target,
+								&mcp::guardrails::methods::RESOURCES_READ,
+								&mut rrr.params,
+								&mut rrr.extensions,
+								&mut ctx,
+							))
+							.await?;
+							if !self.relay.policies.validate(
+								&rbac::ResourceType::Tool(rbac::ResourceId::new(target.clone(), tool.clone())),
+								&mcp::guardrails::methods::TOOLS_LIST,
+								&rbac::CelExecWrapper::from(ctx.clone()),
+							) {
+								return Err(UpstreamError::Authorization {
+									resource_type: "resource".to_string(),
+									resource_name: uri.clone(),
+								});
+							}
+							let Some(text) =
+								Box::pin(
+									self
+										.relay
+										.tool_schema(&target, &tool, listed_name, &ctx, meta.as_ref()),
+								)
+								.await?
+							else {
+								// Same answer as for a resource the caller may not read.
+								return Err(UpstreamError::Authorization {
+									resource_type: "resource".to_string(),
+									resource_name: uri.clone(),
+								});
+							};
+							let contents = vec![
+								rmcp::model::ResourceContents::text(text, uri).with_mime_type("application/json"),
+							];
+							let response = ServerJsonRpcMessage::response(
+								rmcp::model::ReadResourceResult::new(contents).into(),
+								r.id.clone(),
+							);
+							return mcp::handler::messages_to_response(
+								r.id.clone(),
+								futures_util::stream::once(async move { Ok(response) }),
+								None,
+								mcp::handler::ctx_downstream_modern(&ctx),
+								None,
+							);
+						}
 						let (service_name, original_uri) = self.relay.parse_resource_uri(&uri)?;
 						log.non_atomic_mutate(|l| {
 							l.set_resource(service_name.to_string(), original_uri.to_string());

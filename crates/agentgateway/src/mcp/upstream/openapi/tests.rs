@@ -2096,6 +2096,7 @@ async fn test_openapi_from_url() {
 		failure_mode: None,
 		sse_keep_alive: None,
 		dns_rebinding_protection: false,
+		tool_schema_inline_limit: None,
 		server: None,
 	});
 

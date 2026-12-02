@@ -494,7 +494,7 @@ pub(crate) struct PreparedResource {
 	pub value: Value,
 }
 
-pub(crate) const MCP_SETTINGS_FIELDS: [&str; 8] = [
+pub(crate) const MCP_SETTINGS_FIELDS: [&str; 9] = [
 	"gateways",
 	"port",
 	"statefulMode",
@@ -502,6 +502,7 @@ pub(crate) const MCP_SETTINGS_FIELDS: [&str; 8] = [
 	"failureMode",
 	"sseKeepAlive",
 	"dnsRebindingProtection",
+	"toolSchemaInlineLimit",
 	"server",
 ];
 

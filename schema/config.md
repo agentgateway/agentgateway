@@ -719,6 +719,7 @@
 |`binds[].listeners[].routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
 |`binds[].listeners[].routes[].backends[].mcp.sseKeepAlive`|string|Interval at which SSE keep-alive comments are sent on long-lived MCP streams.<br>Disabled when unset. Set this when a load balancer or API gateway sits in front<br>of agentgateway and reaps connections that carry no traffic.|
 |`binds[].listeners[].routes[].backends[].mcp.dnsRebindingProtection`|boolean|Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).<br>Off by default; see https://github.com/agentgateway/agentgateway/issues/1855.|
+|`binds[].listeners[].routes[].backends[].mcp.toolSchemaInlineLimit`|integer|When set, tools whose input and output schemas together exceed this many bytes of JSON are<br>listed with a minimal input schema and no output schema when multiplexing. The full schemas<br>can be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;<br>descriptions and annotations stay in the list. Unset by default: tools are listed as the<br>targets send them. Local configuration only for now (not in xDS or the UI).|
 |`binds[].listeners[].routes[].backends[].mcp.server`|object|Overrides for the MCP `serverInfo` and gateway instructions reported to clients on<br>`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall<br>back to the normal defaults.|
 |`binds[].listeners[].routes[].backends[].mcp.server.name`|string|Overrides `serverInfo.name`. Must be set together with `version` — setting only one<br>would otherwise mix an overridden name with agentgateway's own version, or vice versa.<br>Defaults to `agentgateway` when unset.|
 |`binds[].listeners[].routes[].backends[].mcp.server.version`|string|Overrides `serverInfo.version`. Must be set together with `name`, for the same reason.<br>Defaults to the build version when unset.|
@@ -2286,6 +2287,7 @@
 |`backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
 |`backends[].mcp.sseKeepAlive`|string|Interval at which SSE keep-alive comments are sent on long-lived MCP streams.<br>Disabled when unset. Set this when a load balancer or API gateway sits in front<br>of agentgateway and reaps connections that carry no traffic.|
 |`backends[].mcp.dnsRebindingProtection`|boolean|Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).<br>Off by default; see https://github.com/agentgateway/agentgateway/issues/1855.|
+|`backends[].mcp.toolSchemaInlineLimit`|integer|When set, tools whose input and output schemas together exceed this many bytes of JSON are<br>listed with a minimal input schema and no output schema when multiplexing. The full schemas<br>can be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;<br>descriptions and annotations stay in the list. Unset by default: tools are listed as the<br>targets send them. Local configuration only for now (not in xDS or the UI).|
 |`backends[].mcp.server`|object|Overrides for the MCP `serverInfo` and gateway instructions reported to clients on<br>`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall<br>back to the normal defaults.|
 |`backends[].mcp.server.name`|string|Overrides `serverInfo.name`. Must be set together with `version` — setting only one<br>would otherwise mix an overridden name with agentgateway's own version, or vice versa.<br>Defaults to `agentgateway` when unset.|
 |`backends[].mcp.server.version`|string|Overrides `serverInfo.version`. Must be set together with `name`, for the same reason.<br>Defaults to the build version when unset.|
@@ -3429,6 +3431,7 @@
 |`routeGroups[].routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
 |`routeGroups[].routes[].backends[].mcp.sseKeepAlive`|string|Interval at which SSE keep-alive comments are sent on long-lived MCP streams.<br>Disabled when unset. Set this when a load balancer or API gateway sits in front<br>of agentgateway and reaps connections that carry no traffic.|
 |`routeGroups[].routes[].backends[].mcp.dnsRebindingProtection`|boolean|Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).<br>Off by default; see https://github.com/agentgateway/agentgateway/issues/1855.|
+|`routeGroups[].routes[].backends[].mcp.toolSchemaInlineLimit`|integer|When set, tools whose input and output schemas together exceed this many bytes of JSON are<br>listed with a minimal input schema and no output schema when multiplexing. The full schemas<br>can be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;<br>descriptions and annotations stay in the list. Unset by default: tools are listed as the<br>targets send them. Local configuration only for now (not in xDS or the UI).|
 |`routeGroups[].routes[].backends[].mcp.server`|object|Overrides for the MCP `serverInfo` and gateway instructions reported to clients on<br>`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall<br>back to the normal defaults.|
 |`routeGroups[].routes[].backends[].mcp.server.name`|string|Overrides `serverInfo.name`. Must be set together with `version` — setting only one<br>would otherwise mix an overridden name with agentgateway's own version, or vice versa.<br>Defaults to `agentgateway` when unset.|
 |`routeGroups[].routes[].backends[].mcp.server.version`|string|Overrides `serverInfo.version`. Must be set together with `name`, for the same reason.<br>Defaults to the build version when unset.|
@@ -5063,6 +5066,7 @@
 |`routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
 |`routes[].backends[].mcp.sseKeepAlive`|string|Interval at which SSE keep-alive comments are sent on long-lived MCP streams.<br>Disabled when unset. Set this when a load balancer or API gateway sits in front<br>of agentgateway and reaps connections that carry no traffic.|
 |`routes[].backends[].mcp.dnsRebindingProtection`|boolean|Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).<br>Off by default; see https://github.com/agentgateway/agentgateway/issues/1855.|
+|`routes[].backends[].mcp.toolSchemaInlineLimit`|integer|When set, tools whose input and output schemas together exceed this many bytes of JSON are<br>listed with a minimal input schema and no output schema when multiplexing. The full schemas<br>can be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;<br>descriptions and annotations stay in the list. Unset by default: tools are listed as the<br>targets send them. Local configuration only for now (not in xDS or the UI).|
 |`routes[].backends[].mcp.server`|object|Overrides for the MCP `serverInfo` and gateway instructions reported to clients on<br>`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall<br>back to the normal defaults.|
 |`routes[].backends[].mcp.server.name`|string|Overrides `serverInfo.name`. Must be set together with `version` — setting only one<br>would otherwise mix an overridden name with agentgateway's own version, or vice versa.<br>Defaults to `agentgateway` when unset.|
 |`routes[].backends[].mcp.server.version`|string|Overrides `serverInfo.version`. Must be set together with `name`, for the same reason.<br>Defaults to the build version when unset.|
@@ -6261,6 +6265,7 @@
 |`mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
 |`mcp.sseKeepAlive`|string|Interval at which SSE keep-alive comments are sent on long-lived MCP streams.<br>Disabled when unset. Set this when a load balancer or API gateway sits in front<br>of agentgateway and reaps connections that carry no traffic.|
 |`mcp.dnsRebindingProtection`|boolean|Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).<br>Off by default; see https://github.com/agentgateway/agentgateway/issues/1855.|
+|`mcp.toolSchemaInlineLimit`|integer|When set, tools whose input and output schemas together exceed this many bytes of JSON are<br>listed with a minimal input schema and no output schema when multiplexing. The full schemas<br>can be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;<br>descriptions and annotations stay in the list. Unset by default: tools are listed as the<br>targets send them. Local configuration only for now (not in xDS or the UI).|
 |`mcp.server`|object|Overrides for the MCP `serverInfo` and gateway instructions reported to clients on<br>`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall<br>back to the normal defaults.|
 |`mcp.server.name`|string|Overrides `serverInfo.name`. Must be set together with `version` — setting only one<br>would otherwise mix an overridden name with agentgateway's own version, or vice versa.<br>Defaults to `agentgateway` when unset.|
 |`mcp.server.version`|string|Overrides `serverInfo.version`. Must be set together with `name`, for the same reason.<br>Defaults to the build version when unset.|
@@ -6784,6 +6789,7 @@
 |`mcp.endpoints[].failureMode`|enum|Possible values: `failClosed`, `failOpen`.|
 |`mcp.endpoints[].sseKeepAlive`|string||
 |`mcp.endpoints[].dnsRebindingProtection`|boolean||
+|`mcp.endpoints[].toolSchemaInlineLimit`|integer||
 |`mcp.endpoints[].server`|object||
 |`mcp.endpoints[].server.name`|string|Overrides `serverInfo.name`. Must be set together with `version` — setting only one<br>would otherwise mix an overridden name with agentgateway's own version, or vice versa.<br>Defaults to `agentgateway` when unset.|
 |`mcp.endpoints[].server.version`|string|Overrides `serverInfo.version`. Must be set together with `name`, for the same reason.<br>Defaults to the build version when unset.|
@@ -7928,7 +7934,7 @@ Values accepted by the `/api/config/resources/{kind}` API. The JSON schema for e
 |`mcp.target`|An item of `mcp.targets[]`|`name`|Yes|
 |`mcp.policy`|`mcp.policies.<id>`|Field name|Use item `PUT`|
 |`llm.settings`|`llm.gateways`, `llm.port`, `llm.tls`|`default`|Yes|
-|`mcp.settings`|`mcp.gateways`, `mcp.port`, `mcp.statefulMode`, `mcp.prefixMode`, `mcp.failureMode`, `mcp.sseKeepAlive`, `mcp.dnsRebindingProtection`, `mcp.server`|`default`|Yes|
+|`mcp.settings`|`mcp.gateways`, `mcp.port`, `mcp.statefulMode`, `mcp.prefixMode`, `mcp.failureMode`, `mcp.sseKeepAlive`, `mcp.dnsRebindingProtection`, `mcp.toolSchemaInlineLimit`, `mcp.server`|`default`|Yes|
 |`traffic.gateway`|`gateways.<id>` with a required `name` field|`name`|Yes|
 |`traffic.route`|An item of `routes[]` with a required `name` field|`name`|Yes|
 |`traffic.tcpRoute`|An item of `tcpRoutes[]` with a required `name` field|`name`|Yes|

@@ -668,6 +668,9 @@ impl UpstreamGroup {
 		self.by_name.get_key_value(name).map(|(k, _)| k.as_str())
 	}
 
+	pub(crate) fn tool_schema_inline_limit(&self) -> Option<usize> {
+		self.backend.tool_schema_inline_limit
+	}
 	pub(crate) fn stateful(&self) -> bool {
 		self.backend.stateful
 	}

@@ -655,6 +655,8 @@ pub struct LocalMcpEndpoint {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	dns_rebinding_protection: Option<bool>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	tool_schema_inline_limit: Option<usize>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	server: Option<McpServerOverrides>,
 	/// Policies applied to MCP requests for this endpoint, on top of the top-level `policies`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1965,6 +1967,7 @@ impl LocalBackend {
 					session_idle_ttl: mcp_session_ttl,
 					sse_keep_alive: tgt.sse_keep_alive,
 					dns_rebinding_protection: tgt.dns_rebinding_protection,
+					tool_schema_inline_limit: tgt.tool_schema_inline_limit,
 					server: tgt.server.clone(),
 				};
 				backends.push(Backend::MCP(name, m).into());
@@ -2047,6 +2050,13 @@ pub struct LocalMcpBackend {
 	/// Off by default; see https://github.com/agentgateway/agentgateway/issues/1855.
 	#[serde(default, skip_serializing_if = "crate::serdes::is_default")]
 	pub dns_rebinding_protection: bool,
+	/// When set, tools whose input and output schemas together exceed this many bytes of JSON are
+	/// listed with a minimal input schema and no output schema when multiplexing. The full schemas
+	/// can be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;
+	/// descriptions and annotations stay in the list. Unset by default: tools are listed as the
+	/// targets send them. Local configuration only for now (not in xDS or the UI).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tool_schema_inline_limit: Option<usize>,
 	/// Overrides for the MCP `serverInfo` and gateway instructions reported to clients on
 	/// `initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall
 	/// back to the normal defaults.
@@ -4315,6 +4325,7 @@ async fn convert_attached_mcp(
 			failure_mode,
 			sse_keep_alive,
 			dns_rebinding_protection,
+			tool_schema_inline_limit,
 			server,
 			policies,
 		} = endpoint;
@@ -4403,6 +4414,8 @@ async fn convert_attached_mcp(
 			sse_keep_alive: sse_keep_alive.or(shared_backend.sse_keep_alive),
 			dns_rebinding_protection: dns_rebinding_protection
 				.unwrap_or(shared_backend.dns_rebinding_protection),
+			tool_schema_inline_limit: tool_schema_inline_limit
+				.or(shared_backend.tool_schema_inline_limit),
 			server: server.or_else(|| shared_backend.server.clone()),
 		};
 		mcp_backends.extend(

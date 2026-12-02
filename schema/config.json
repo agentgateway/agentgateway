@@ -9384,6 +9384,15 @@
           "description": "Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).\nOff by default; see https://github.com/agentgateway/agentgateway/issues/1855.",
           "type": "boolean"
         },
+        "toolSchemaInlineLimit": {
+          "description": "When set, tools whose input and output schemas together exceed this many bytes of JSON are\nlisted with a minimal input schema and no output schema when multiplexing. The full schemas\ncan be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;\ndescriptions and annotations stay in the list. Unset by default: tools are listed as the\ntargets send them. Local configuration only for now (not in xDS or the UI).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "server": {
           "description": "Overrides for the MCP `serverInfo` and gateway instructions reported to clients on\n`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall\nback to the normal defaults.",
           "anyOf": [
@@ -14132,6 +14141,15 @@
           "description": "Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).\nOff by default; see https://github.com/agentgateway/agentgateway/issues/1855.",
           "type": "boolean"
         },
+        "toolSchemaInlineLimit": {
+          "description": "When set, tools whose input and output schemas together exceed this many bytes of JSON are\nlisted with a minimal input schema and no output schema when multiplexing. The full schemas\ncan be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;\ndescriptions and annotations stay in the list. Unset by default: tools are listed as the\ntargets send them. Local configuration only for now (not in xDS or the UI).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "server": {
           "description": "Overrides for the MCP `serverInfo` and gateway instructions reported to clients on\n`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall\nback to the normal defaults.",
           "anyOf": [
@@ -14219,6 +14237,14 @@
             "boolean",
             "null"
           ]
+        },
+        "toolSchemaInlineLimit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
         },
         "server": {
           "anyOf": [
@@ -14713,6 +14739,15 @@
           "description": "Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).\nOff by default; see https://github.com/agentgateway/agentgateway/issues/1855.",
           "type": "boolean"
         },
+        "toolSchemaInlineLimit": {
+          "description": "When set, tools whose input and output schemas together exceed this many bytes of JSON are\nlisted with a minimal input schema and no output schema when multiplexing. The full schemas\ncan be read as the `schema://<tool name>` resource. Only the schemas count and are deferred;\ndescriptions and annotations stay in the list. Unset by default: tools are listed as the\ntargets send them. Local configuration only for now (not in xDS or the UI).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "server": {
           "description": "Overrides for the MCP `serverInfo` and gateway instructions reported to clients on\n`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall\nback to the normal defaults.",
           "anyOf": [
@@ -14726,7 +14761,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "`mcp.gateways`, `mcp.port`, `mcp.statefulMode`, `mcp.prefixMode`, `mcp.failureMode`, `mcp.sseKeepAlive`, `mcp.dnsRebindingProtection`, `mcp.server`. ID: `default`."
+      "description": "`mcp.gateways`, `mcp.port`, `mcp.statefulMode`, `mcp.prefixMode`, `mcp.failureMode`, `mcp.sseKeepAlive`, `mcp.dnsRebindingProtection`, `mcp.toolSchemaInlineLimit`, `mcp.server`. ID: `default`."
     },
     "traffic.gateway": {
       "type": "object",
