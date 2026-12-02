@@ -139,9 +139,24 @@ pub enum Protocol {
 		#[serde(default, skip_serializing_if = "HashMap::is_empty")]
 		add_request_headers: HashMap<HeaderOrPseudo, Arc<cel::Expression>>,
 		/// Metadata values to expose under the `extauthz` variable after authorization.
-		#[serde(default, skip_serializing_if = "HashMap::is_empty")]
+		#[serde(
+			default,
+			skip_serializing_if = "HashMap::is_empty",
+			deserialize_with = "de_http_metadata"
+		)]
 		metadata: HashMap<String, Arc<cel::Expression>>,
 	},
+}
+
+fn de_http_metadata<'de, D: serde::Deserializer<'de>>(
+	deserializer: D,
+) -> Result<HashMap<String, Arc<cel::Expression>>, D::Error> {
+	let m = HashMap::<String, cel::Expression>::deserialize(deserializer)?;
+	Ok(
+		m.into_iter()
+			.map(|(k, v)| (k, Arc::new(v.without_response_attributes())))
+			.collect(),
+	)
 }
 
 impl Default for Protocol {
@@ -1054,8 +1069,6 @@ impl crate::store::RequestPolicyTrait for ExtAuthz {
 				path,
 				body,
 				add_request_headers,
-				// TODO: this runs on the response. We would ideally have a way to NOT consider the response
-				// attributes from this.
 				metadata: m,
 				..
 			} => Box::new(
