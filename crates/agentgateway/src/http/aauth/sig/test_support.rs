@@ -44,6 +44,11 @@ pub fn jwks_uri_header(label: &str, id: &str, kid: &str, dwk: &str) -> String {
 	format!(r#"{label}=jwks_uri;id="{id}";dwk="{dwk}";kid="{kid}""#)
 }
 
+/// `label=jwt;jwt="..."`.
+pub fn jwt_header(label: &str, jwt: &str) -> String {
+	format!(r#"{label}=jwt;jwt="{jwt}""#)
+}
+
 /// An OKP/Ed25519 JWK for `key`.
 pub fn ed25519_jwk(key: &PublicKey, kid: Option<&str>) -> Jwk {
 	let mut jwk = serde_json::json!({

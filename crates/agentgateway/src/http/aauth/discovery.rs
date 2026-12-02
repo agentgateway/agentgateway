@@ -197,7 +197,7 @@ async fn fetch_json<T: serde::de::DeserializeOwned>(
 		.map_err(|e| ProxyError::ProcessingString(format!("failed to decode JSON from {url}: {e}")))
 }
 
-/// A discovery identifier (the `jwks_uri` scheme `id`): an admissible origin with no
+/// A discovery identifier (`jwks_uri` scheme `id`, or a JWT `iss`): an admissible origin with no
 /// userinfo, path, query, or fragment.
 pub fn validate_discovery_id(id: &str, allow_insecure_http: bool) -> Result<(), String> {
 	let parsed = url::Url::parse(id).map_err(|e| format!("invalid discovery id {id:?}: {e}"))?;
@@ -210,6 +210,21 @@ pub fn validate_discovery_id(id: &str, allow_insecure_http: bool) -> Result<(), 
 	}
 	if !matches!(parsed.path(), "" | "/") {
 		return Err("discovery id must not contain a path".to_string());
+	}
+	Ok(())
+}
+
+/// An AAuth server identifier (a JWT `iss`): a discovery id that is also lowercase and, over
+/// https, carries no port.
+pub fn validate_issuer(iss: &str, allow_insecure_http: bool) -> Result<(), String> {
+	// `url` normalizes the host, so check the raw string.
+	if iss.chars().any(|c| c.is_ascii_uppercase()) {
+		return Err(format!("issuer must be lowercase: {iss}"));
+	}
+	validate_discovery_id(iss, allow_insecure_http)?;
+	let parsed = url::Url::parse(iss).map_err(|e| e.to_string())?;
+	if parsed.scheme() == "https" && parsed.port().is_some() {
+		return Err(format!("https issuer must not carry a port: {iss}"));
 	}
 	Ok(())
 }
@@ -438,5 +453,44 @@ mod tests {
 		assert!(validate_dwk("aauth-agent.json").is_ok());
 		assert!(validate_dwk("../secret").is_err());
 		assert!(validate_dwk("nested/config").is_err());
+	}
+
+	#[test]
+	fn issuer_https() {
+		assert!(validate_issuer("https://agent.example.com", false).is_ok());
+		assert!(validate_issuer("https://agent.example.com/", false).is_ok());
+		for iss in [
+			"https://agent.example.com:8443",
+			"https://agent.example.com/path",
+			"https://agent.example.com/?q",
+			"https://Agent.Example.com",
+			"http://agent.example.com",
+		] {
+			assert!(validate_issuer(iss, false).is_err(), "{iss}");
+		}
+	}
+
+	#[test]
+	fn issuer_insecure_http() {
+		for iss in [
+			"http://localhost",
+			"http://localhost:8080",
+			"http://127.0.0.1:9099",
+			"http://127.5.6.7",
+			"http://[::1]:8080",
+		] {
+			assert!(validate_issuer(iss, true).is_ok(), "{iss}");
+		}
+		for iss in [
+			"http://localhost/issuer-a",
+			"http://localhost?x=1",
+			"http://localhost#frag",
+			"http://attacker.com",
+			"http://192.168.1.1",
+			"not-a-url",
+		] {
+			assert!(validate_issuer(iss, true).is_err(), "{iss}");
+		}
+		assert!(validate_issuer("http://localhost", false).is_err());
 	}
 }

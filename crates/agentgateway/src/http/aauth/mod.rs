@@ -1,13 +1,15 @@
 //! AAuth (HTTP Message Signature) authentication policy.
 //!
 //! Verifies incoming requests per [draft-hardt-oauth-aauth-protocol] and
-//! [draft-hardt-httpbis-signature-key]. Two signature-key schemes are supported:
+//! [draft-hardt-httpbis-signature-key]. Three signature-key schemes are supported:
 //!
 //! - **`hwk`** (Header Web Key): pseudonymous; the public key is inlined in the `Signature-Key`
 //!   header. No identity claim — useful for abuse prevention without authentication.
 //! - **`jwks_uri`**: identified; the verifier fetches the signer's metadata from
 //!   `{id}/.well-known/{dwk}`, follows `jwks_uri`, and selects a key by `kid`. Establishes
 //!   agent identity without an authorization token.
+//! - **`jwt`** (priority): authorized; the `Signature-Key` carries a JWT whose `cnf.jwk` binds
+//!   the HTTP-signing key (RFC 7800). The JWT itself is verified against the issuer's JWKS.
 //!
 //! [draft-hardt-oauth-aauth-protocol]: https://datatracker.ietf.org/doc/draft-hardt-oauth-aauth-protocol/
 //! [draft-hardt-httpbis-signature-key]: https://datatracker.ietf.org/doc/draft-hardt-httpbis-signature-key/
@@ -20,7 +22,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, ThumbprintHash};
 use serde_json::{Map, Value};
 
-use self::discovery::{JwksCache, validate_discovery_id, validate_dwk};
+use self::discovery::{JwksCache, validate_discovery_id, validate_dwk, validate_issuer};
 use self::sig::SignatureKey;
 use crate::crypto::ed25519::PublicKey;
 use crate::http::{Body, BodyInspection, PolicyResponse, Request};
@@ -32,6 +34,7 @@ use crate::{apply, *}; // brings in apply, JsonSchema (under `schema` feature), 
 
 mod discovery;
 mod sig;
+mod tokens;
 
 #[cfg(test)]
 mod tests;
@@ -57,9 +60,10 @@ pub struct LocalAAuthConfig {
 
 	/// Minimum acceptable signature-key scheme.
 	///
-	/// Ordered by strength: `hwk` < `jwks`. A request signed with a stronger scheme always
-	/// satisfies a weaker requirement. These are policy levels, not wire tokens: `jwks` is
-	/// satisfied by a `Signature-Key` scheme of `jwks_uri`.
+	/// Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger
+	/// scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:
+	/// `jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`
+	/// by the `jwt` scheme.
 	#[serde(default)]
 	pub required_scheme: RequiredScheme,
 
@@ -68,7 +72,7 @@ pub struct LocalAAuthConfig {
 	#[serde(default = "default_timestamp_tolerance")]
 	pub timestamp_tolerance: u64,
 
-	/// Accept `http://` loopback URLs as `jwks_uri` discovery identifiers.
+	/// Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.
 	///
 	/// Intended for local development against `http://localhost` only. Production deployments
 	/// MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth
@@ -101,29 +105,45 @@ pub enum Mode {
 
 /// Minimum scheme strength accepted by the policy.
 ///
-/// Strength hierarchy (low → high): `hwk` < `jwks`. A request signed at level N satisfies
-/// any requirement at level ≤ N.
+/// Strength hierarchy (low → high): `hwk` < `jwks` < `agentJwt`. A request signed at
+/// level N satisfies any requirement at level ≤ N.
 ///
-/// **Naming note:** the policy values here are policy-level identifiers for *categories* of
-/// signing schemes, NOT the on-the-wire Signature-Key scheme tokens defined by
-/// draft-hardt-httpbis-signature-key. The mapping is:
+/// **Naming note:** the policy values here (`hwk`, `jwks`, `agentJwt`) are policy-level
+/// identifiers for *categories* of signing schemes, NOT the on-the-wire Signature-Key
+/// scheme tokens defined by draft-hardt-httpbis-signature-key. The mapping is:
 ///
 /// | Policy value | Accepted `Signature-Key` schemes on the wire        |
 /// |--------------|------------------------------------------------------|
-/// | `hwk`        | any (`hwk` or `jwks_uri`)                            |
-/// | `jwks`       | `jwks_uri` — the bare `jwks` token is NOT a valid    |
-/// |              | wire scheme and is rejected by the verifier          |
+/// | `hwk`        | any (`hwk`, `jwks_uri`, or `jwt`)                    |
+/// | `jwks`       | `jwks_uri` or `jwt` — the bare `jwks` token is NOT  |
+/// |              | a valid wire scheme and is rejected by the verifier  |
+/// | `agentJwt`   | `jwt` (with `typ=aa-agent+jwt` or `typ=aa-auth+jwt`) |
+///
+/// `agentJwt` is the strongest level we support today; an `aa-auth+jwt` (authorization
+/// token) is accepted at this level because it embeds the same agent identity that
+/// `aa-agent+jwt` does. The gateway does not currently issue or require auth tokens
+/// (draft-hardt-oauth-aauth-protocol §6.6 `requirement=auth-token`); agent identity is
+/// the only token-level guarantee enforced.
 #[apply(schema_enum!)]
 #[cfg_attr(feature = "schema", schemars(rename = "AAuthRequiredScheme"))]
 #[derive(Default)]
 pub enum RequiredScheme {
-	/// Accepts any signed request — pseudonymous `hwk` or identified `jwks_uri`.
+	/// Accepts any signed request — pseudonymous `hwk`, identified `jwks_uri`, or
+	/// JWT-bound `jwt`.
 	#[default]
 	Hwk,
-	/// Requires the identified scheme: `Signature-Key: ...=jwks_uri;...`. The bare
+	/// Requires identified scheme or stronger. On the wire this means
+	/// `Signature-Key: ...=jwks_uri;...` or `Signature-Key: ...=jwt;...` — the bare
 	/// `scheme=jwks` (used by some pre-04 drafts) is not a valid wire form and is
 	/// rejected by the verifier.
 	Jwks,
+	/// Requires a JWT-bound signing key (`Signature-Key: ...=jwt;jwt="..."`). The JWT's
+	/// `typ` may be `aa-agent+jwt` (agent identity) or `aa-auth+jwt` (authorization);
+	/// both satisfy this requirement because both carry verified agent identity.
+	///
+	/// On rejection, the gateway advertises `AAuth-Requirement: requirement=agent-token`
+	/// per draft-hardt-oauth-aauth-protocol §6.3.
+	AgentJwt,
 }
 
 /// The Signature-Key scheme a request was signed under, weakest first.
@@ -133,6 +153,8 @@ enum SignatureScheme {
 	Hwk,
 	/// Identified: a key discovered via the agent's `/.well-known/...` document.
 	Jwks,
+	/// A key bound to a verified agent or auth token (`cnf.jwk`).
+	Jwt,
 }
 
 impl SignatureScheme {
@@ -140,6 +162,7 @@ impl SignatureScheme {
 		match scheme {
 			"hwk" => Ok(Self::Hwk),
 			"jwks_uri" => Ok(Self::Jwks),
+			"jwt" => Ok(Self::Jwt),
 			other => Err(Error::invalid_signature(format!(
 				"unsupported signature scheme: {other}"
 			))),
@@ -150,6 +173,7 @@ impl SignatureScheme {
 		match self {
 			Self::Hwk => "hwk",
 			Self::Jwks => "jwks_uri",
+			Self::Jwt => "jwt",
 		}
 	}
 }
@@ -159,13 +183,17 @@ impl RequiredScheme {
 	fn allows(self, presented: SignatureScheme) -> bool {
 		use RequiredScheme::*;
 		use SignatureScheme as S;
-		matches!((self, presented), (Hwk, _) | (Jwks, S::Jwks))
+		matches!(
+			(self, presented),
+			(Hwk, _) | (Jwks, S::Jwks | S::Jwt) | (AgentJwt, S::Jwt)
+		)
 	}
 
 	fn challenge_token(self) -> &'static str {
 		match self {
 			RequiredScheme::Hwk => "pseudonym",
 			RequiredScheme::Jwks => "identity",
+			RequiredScheme::AgentJwt => "agent-token",
 		}
 	}
 }
@@ -222,7 +250,7 @@ impl AAuth {
 	/// insufficient-scheme rejections, per draft-hardt-oauth-aauth-protocol §6.
 	///
 	/// The value is an RFC 8941 Structured Field Dictionary keyed by `requirement=<token>`.
-	/// We only emit identity-level challenges (`pseudonym` / `identity`);
+	/// We only emit identity-level challenges (`pseudonym` / `identity` / `agent-token`);
 	/// `requirement=auth-token` (which would also carry `resource-token` / `auth-server`
 	/// parameters) is not supported because the gateway does not currently mint or
 	/// require authorization tokens.
@@ -238,9 +266,14 @@ impl AAuth {
 /// AAuth claims exposed to CEL expressions as `aauth.*`.
 ///
 /// Common fields populated by the policy:
-/// - `scheme`: `hwk` or `jwks_uri`.
-/// - `agent`: the agent identifier (the jwks_uri `id`).
+/// - `scheme`: one of `hwk`, `jwks_uri`, `jwt`.
+/// - `agent`: the agent identifier (jwks `id`, agent-token `iss`, auth-token `agent`).
+/// - `agent_delegate`: the agent token's stable `sub` (agent+jwt only).
+/// - `user`: the user the agent acts for (auth+jwt only).
+/// - `scope`: array of granted scopes (auth+jwt only).
+/// - `token_type`: `agent+jwt` or `auth+jwt`.
 /// - `thumbprint`: RFC 7638 thumbprint of the signing key.
+/// - `jwt_claims`: full JWT claims object for downstream policy decisions.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -275,6 +308,12 @@ pub enum Error {
 		description: String,
 		required_components: Option<Vec<&'static str>>,
 	},
+
+	#[error("invalid_agent_token: {0}")]
+	InvalidAgentToken(String),
+
+	#[error("invalid_auth_token: {0}")]
+	InvalidAuthToken(String),
 
 	#[error("insufficient authentication level")]
 	InsufficientLevel { challenge: String },
@@ -328,7 +367,8 @@ impl AAuth {
 		}
 
 		// `signed_authority` is what the client used as `@authority`: the request-line authority
-		// (HTTP/2 `:authority`), falling back to `Host` (RFC 9421 §2.2.3).
+		// (HTTP/2 `:authority`), falling back to `Host` (RFC 9421 §2.2.3). `audience` is the
+		// resource the request addresses; auth tokens must be issued for it.
 		let signed_authority = req
 			.uri()
 			.authority()
@@ -341,6 +381,9 @@ impl AAuth {
 					.map(str::to_owned)
 			})
 			.ok_or_else(|| Error::invalid_signature("missing request authority"))?;
+		let request_scheme = req.uri().scheme().map(|s| s.as_str()).unwrap_or("https");
+		let audience = format!("{request_scheme}://{signed_authority}");
+
 		// Everything that does not need the key runs first, so a stale or malformed signature
 		// never triggers a key fetch.
 		let headers = snapshot_headers_for_signature(req.headers());
@@ -355,8 +398,8 @@ impl AAuth {
 		)
 		.map_err(map_signing_error)?;
 
-		let (signing_jwk, agent) = match scheme {
-			SignatureScheme::Hwk => (hwk_jwk(&sig_key)?, None),
+		let (signing_jwk, agent, token) = match scheme {
+			SignatureScheme::Hwk => (hwk_jwk(&sig_key)?, None, None),
 			SignatureScheme::Jwks => {
 				let param = |name: &str| {
 					sig_key.params.get(name).ok_or_else(|| {
@@ -372,11 +415,40 @@ impl AAuth {
 					.get(client, id, dwk, kid, self.allow_insecure_http_issuer)
 					.await
 					.map_err(Error::invalid_signature)?;
-				(jwk, Some(id.clone()))
+				(jwk, Some(id.clone()), None)
+			},
+			SignatureScheme::Jwt => {
+				let jwt = sig_key.params.get("jwt").ok_or_else(|| {
+					Error::InvalidAuthToken("jwt scheme missing 'jwt' parameter".to_string())
+				})?;
+				let unverified = tokens::peek(jwt)?;
+				let kind = unverified.kind;
+				validate_issuer(&unverified.issuer, self.allow_insecure_http_issuer)
+					.map_err(|e| kind.error(e))?;
+				let issuer_key = self
+					.jwks_cache
+					.get(
+						client,
+						&unverified.issuer,
+						kind.dwk(),
+						&unverified.kid,
+						self.allow_insecure_http_issuer,
+					)
+					.await
+					.map_err(|e| kind.error(e))?;
+				let token = unverified.verify(&issuer_key, &audience)?;
+				(
+					token.cnf_jwk.clone(),
+					Some(token.agent.clone()),
+					Some(token),
+				)
 			},
 		};
 
-		let public_key = ed25519_public_key(&signing_jwk).map_err(Error::invalid_signature)?;
+		let public_key = ed25519_public_key(&signing_jwk).map_err(|e| match &token {
+			Some(token) => token.kind.error(format!("invalid cnf.jwk: {e}")),
+			None => Error::invalid_signature(e),
+		})?;
 		prepared.verify(&public_key).map_err(map_signing_error)?;
 
 		// A signature over `content-digest` only protects the body if the body matches it.
@@ -410,6 +482,19 @@ impl AAuth {
 		);
 		if let Some(agent) = agent {
 			claims.insert("agent".into(), agent.into());
+		}
+		if let Some(token) = token {
+			if let Some(delegate) = token.agent_delegate {
+				claims.insert("agent_delegate".into(), delegate.into());
+			}
+			if let Some(user) = token.user {
+				claims.insert("user".into(), user.into());
+			}
+			if let Some(scopes) = token.scopes {
+				claims.insert("scope".into(), scopes.into());
+			}
+			claims.insert("token_type".into(), token.kind.name().into());
+			claims.insert("jwt_claims".into(), Value::Object(token.claims));
 		}
 		req.extensions_mut().insert(AAuthClaims { inner: claims });
 		Ok(())
@@ -545,6 +630,22 @@ fn render_error_response(error: Error) -> ::http::Response<Body> {
 				}
 				(StatusCode::UNAUTHORIZED, body, None)
 			},
+			Error::InvalidAgentToken(description) => (
+				StatusCode::UNAUTHORIZED,
+				json!({
+					"error": "invalid_agent_token",
+					"error_description": description,
+				}),
+				None,
+			),
+			Error::InvalidAuthToken(description) => (
+				StatusCode::UNAUTHORIZED,
+				json!({
+					"error": "invalid_auth_token",
+					"error_description": description,
+				}),
+				None,
+			),
 		};
 
 	let body_bytes = body.to_string();

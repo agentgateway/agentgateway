@@ -1,9 +1,12 @@
 use std::collections::HashMap;
 
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use serde_json::json;
+
 use super::*;
 use crate::crypto::ed25519::KeyPair;
 use crate::http::aauth::sig::test_support::{
-	COMPONENTS, content_digest, ed25519_jwk, hwk_header, jwks_uri_header, now, sign,
+	COMPONENTS, content_digest, ed25519_jwk, hwk_header, jwks_uri_header, jwt_header, now, sign,
 };
 use crate::test_helpers::{make_min_req_log, policy_client, test_policy};
 
@@ -184,11 +187,11 @@ async fn stale_signature_rejected() {
 
 #[tokio::test]
 async fn scheme_below_requirement_gets_challenge() {
-	let policy = policy(Mode::Strict, RequiredScheme::Jwks);
+	let policy = policy(Mode::Strict, RequiredScheme::AgentJwt);
 	let resp = assert_rejected(&policy, &mut hwk_request()).await;
 	assert_eq!(
 		resp.headers().get("AAuth-Requirement").unwrap(),
-		"requirement=identity"
+		"requirement=agent-token"
 	);
 }
 
@@ -264,16 +267,186 @@ async fn jwks_uri_wrong_key_rejected() {
 	assert_rejected(&policy, &mut req).await;
 }
 
+// ── jwt ─────────────────────────────────────────────────────────────────────
+
+const AGENT_SERVER: &str = "https://agent.example";
+const AUTH_SERVER: &str = "https://as.example";
+const ISSUER_KID: &str = "issuer-key";
+
+/// An issuer's signing key, published in `policy`'s JWKS cache under `(issuer, dwk)`.
+fn publish_issuer_key(policy: &AAuth, issuer: &str, dwk: &str) -> KeyPair {
+	let key = KeyPair::generate();
+	policy.jwks_cache.insert(
+		issuer,
+		dwk,
+		vec![ed25519_jwk(&key.public_key(), Some(ISSUER_KID))],
+	);
+	key
+}
+
+fn issue(issuer_key: &KeyPair, typ: &str, claims: Value) -> String {
+	let mut header = Header::new(Algorithm::EdDSA);
+	header.typ = Some(typ.to_string());
+	header.kid = Some(ISSUER_KID.to_string());
+	jsonwebtoken::encode(
+		&header,
+		&claims,
+		&EncodingKey::from_ed_der(issuer_key.pkcs8_der()),
+	)
+	.unwrap()
+}
+
+fn agent_token_claims(signer: &KeyPair) -> Value {
+	json!({
+		"iss": AGENT_SERVER,
+		"sub": "agent-1",
+		"dwk": "aauth-agent.json",
+		"iat": now(),
+		"exp": now() + 300,
+		"cnf": { "jwk": ed25519_jwk(&signer.public_key(), None) },
+	})
+}
+
+fn auth_token_claims(signer: &KeyPair) -> Value {
+	json!({
+		"iss": AUTH_SERVER,
+		"aud": "https://example.com",
+		"agent": AGENT_SERVER,
+		"act": { "sub": AGENT_SERVER },
+		"sub": "user-1",
+		"scope": "read write",
+		"dwk": "aauth-issuer.json",
+		"iat": now(),
+		"exp": now() + 300,
+		"cnf": { "jwk": ed25519_jwk(&signer.public_key(), None) },
+	})
+}
+
+/// A request signed by `signer`, presenting `jwt`.
+fn jwt_request(signer: &KeyPair, jwt: &str) -> Request {
+	signed_request(URL, signer, &jwt_header("sig1", jwt), now(), None)
+}
+
+#[tokio::test]
+async fn agent_token_accepted() {
+	let policy = policy(Mode::Strict, RequiredScheme::AgentJwt);
+	let issuer = publish_issuer_key(&policy, AGENT_SERVER, "aauth-agent.json");
+	let signer = KeyPair::generate();
+	let jwt = issue(&issuer, "aa-agent+jwt", agent_token_claims(&signer));
+
+	let claims = assert_accepted(&policy, &mut jwt_request(&signer, &jwt)).await;
+	assert_eq!(claim(&claims, "scheme"), Some("jwt"));
+	assert_eq!(claim(&claims, "agent"), Some(AGENT_SERVER));
+	assert_eq!(claim(&claims, "agent_delegate"), Some("agent-1"));
+	assert_eq!(claim(&claims, "token_type"), Some("agent+jwt"));
+	assert!(claims["jwt_claims"].get("cnf").is_some());
+}
+
+#[tokio::test]
+async fn auth_token_accepted() {
+	let policy = policy(Mode::Strict, RequiredScheme::AgentJwt);
+	let issuer = publish_issuer_key(&policy, AUTH_SERVER, "aauth-issuer.json");
+	let signer = KeyPair::generate();
+	let jwt = issue(&issuer, "aa-auth+jwt", auth_token_claims(&signer));
+
+	let claims = assert_accepted(&policy, &mut jwt_request(&signer, &jwt)).await;
+	assert_eq!(claim(&claims, "agent"), Some(AGENT_SERVER));
+	assert_eq!(claim(&claims, "user"), Some("user-1"));
+	assert_eq!(claims["scope"], json!(["read", "write"]));
+	assert_eq!(claim(&claims, "token_type"), Some("auth+jwt"));
+}
+
+#[tokio::test]
+async fn request_not_signed_by_cnf_key_rejected() {
+	let policy = policy(Mode::Strict, RequiredScheme::AgentJwt);
+	let issuer = publish_issuer_key(&policy, AGENT_SERVER, "aauth-agent.json");
+	let jwt = issue(
+		&issuer,
+		"aa-agent+jwt",
+		agent_token_claims(&KeyPair::generate()),
+	);
+	// A valid token, but the request is signed by some other key.
+	let mut req = jwt_request(&KeyPair::generate(), &jwt);
+	assert_rejected(&policy, &mut req).await;
+}
+
+#[tokio::test]
+async fn token_from_unpublished_issuer_key_rejected() {
+	let policy = policy(Mode::Strict, RequiredScheme::AgentJwt);
+	publish_issuer_key(&policy, AGENT_SERVER, "aauth-agent.json");
+	let signer = KeyPair::generate();
+	let forged = issue(
+		&KeyPair::generate(),
+		"aa-agent+jwt",
+		agent_token_claims(&signer),
+	);
+	let resp = assert_rejected(&policy, &mut jwt_request(&signer, &forged)).await;
+	let body = crate::http::read_body_with_limit(resp.into_body(), usize::MAX)
+		.await
+		.unwrap();
+	assert!(String::from_utf8_lossy(&body).contains("invalid_agent_token"));
+}
+
+#[tokio::test]
+async fn auth_token_claim_rules_enforced() {
+	type Mutation = fn(&mut Value);
+	let cases: [(&str, Mutation); 5] = [
+		("wrong audience", |c| {
+			c["aud"] = json!("https://other.example")
+		}),
+		("act.sub mismatch", |c| {
+			c["act"]["sub"] = json!("https://evil.example")
+		}),
+		("neither sub nor scope", |c| {
+			c.as_object_mut().unwrap().remove("sub");
+			c["scope"] = json!("  ");
+		}),
+		("missing cnf", |c| {
+			c.as_object_mut().unwrap().remove("cnf");
+		}),
+		("expired", |c| {
+			c["iat"] = json!(now() - 600);
+			c["exp"] = json!(now() - 300);
+		}),
+	];
+	for (name, mutate) in cases {
+		let policy = policy(Mode::Strict, RequiredScheme::AgentJwt);
+		let issuer = publish_issuer_key(&policy, AUTH_SERVER, "aauth-issuer.json");
+		let signer = KeyPair::generate();
+		let mut claims = auth_token_claims(&signer);
+		mutate(&mut claims);
+		let jwt = issue(&issuer, "aa-auth+jwt", claims);
+		let mut req = jwt_request(&signer, &jwt);
+		assert!(
+			run_policy(&policy, &mut req).await.is_some(),
+			"{name}: expected rejection"
+		);
+	}
+}
+
+#[tokio::test]
+async fn agent_token_requires_agent_dwk() {
+	let policy = policy(Mode::Strict, RequiredScheme::AgentJwt);
+	let issuer = publish_issuer_key(&policy, AGENT_SERVER, "aauth-agent.json");
+	let signer = KeyPair::generate();
+	let mut claims = agent_token_claims(&signer);
+	claims["dwk"] = json!("aauth-issuer.json");
+	let jwt = issue(&issuer, "aa-agent+jwt", claims);
+	assert_rejected(&policy, &mut jwt_request(&signer, &jwt)).await;
+}
+
 // ── policy plumbing ─────────────────────────────────────────────────────────
 
 #[test]
 fn required_scheme_ordering() {
 	use SignatureScheme::*;
 	for (required, accepted) in [
-		(RequiredScheme::Hwk, [true, true]),
-		(RequiredScheme::Jwks, [false, true]),
+		(RequiredScheme::Hwk, [true, true, true]),
+		(RequiredScheme::Jwks, [false, true, true]),
+		// Both agent and auth tokens carry verified agent identity.
+		(RequiredScheme::AgentJwt, [false, false, true]),
 	] {
-		for (presented, want) in [Hwk, Jwks].into_iter().zip(accepted) {
+		for (presented, want) in [Hwk, Jwks, Jwt].into_iter().zip(accepted) {
 			assert_eq!(
 				required.allows(presented),
 				want,
@@ -289,6 +462,7 @@ fn challenge_response_strings() {
 	for (required, challenge) in [
 		(RequiredScheme::Hwk, "requirement=pseudonym"),
 		(RequiredScheme::Jwks, "requirement=identity"),
+		(RequiredScheme::AgentJwt, "requirement=agent-token"),
 	] {
 		assert_eq!(
 			policy(Mode::Strict, required).build_challenge_response(),
@@ -325,7 +499,7 @@ requiredScheme: hwk
 fn local_aauth_config_deserialize_full() {
 	let yaml = r#"
 mode: optional
-requiredScheme: jwks
+requiredScheme: agentJwt
 timestampTolerance: 30
 allowInsecureHttpIssuer: true
 "#;

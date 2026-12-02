@@ -7917,7 +7917,7 @@
           "default": "strict"
         },
         "requiredScheme": {
-          "description": "Minimum acceptable signature-key scheme.\n\nOrdered by strength: `hwk` < `jwks`. A request signed with a stronger scheme always\nsatisfies a weaker requirement. These are policy levels, not wire tokens: `jwks` is\nsatisfied by a `Signature-Key` scheme of `jwks_uri`.",
+          "description": "Minimum acceptable signature-key scheme.\n\nOrdered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger\nscheme always satisfies a weaker requirement. These are policy levels, not wire tokens:\n`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`\nby the `jwt` scheme.",
           "$ref": "#/$defs/AAuthRequiredScheme",
           "default": "hwk"
         },
@@ -7929,7 +7929,7 @@
           "default": 60
         },
         "allowInsecureHttpIssuer": {
-          "description": "Accept `http://` loopback URLs as `jwks_uri` discovery identifiers.\n\nIntended for local development against `http://localhost` only. Production deployments\nMUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth\nservers.",
+          "description": "Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.\n\nIntended for local development against `http://localhost` only. Production deployments\nMUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth\nservers.",
           "type": "boolean",
           "default": false
         }
@@ -7957,17 +7957,22 @@
       ]
     },
     "AAuthRequiredScheme": {
-      "description": "Minimum scheme strength accepted by the policy.\n\nStrength hierarchy (low → high): `hwk` < `jwks`. A request signed at level N satisfies\nany requirement at level ≤ N.\n\n**Naming note:** the policy values here are policy-level identifiers for *categories* of\nsigning schemes, NOT the on-the-wire Signature-Key scheme tokens defined by\ndraft-hardt-httpbis-signature-key. The mapping is:\n\n| Policy value | Accepted `Signature-Key` schemes on the wire        |\n|--------------|------------------------------------------------------|\n| `hwk`        | any (`hwk` or `jwks_uri`)                            |\n| `jwks`       | `jwks_uri` — the bare `jwks` token is NOT a valid    |\n|              | wire scheme and is rejected by the verifier          |",
+      "description": "Minimum scheme strength accepted by the policy.\n\nStrength hierarchy (low → high): `hwk` < `jwks` < `agentJwt`. A request signed at\nlevel N satisfies any requirement at level ≤ N.\n\n**Naming note:** the policy values here (`hwk`, `jwks`, `agentJwt`) are policy-level\nidentifiers for *categories* of signing schemes, NOT the on-the-wire Signature-Key\nscheme tokens defined by draft-hardt-httpbis-signature-key. The mapping is:\n\n| Policy value | Accepted `Signature-Key` schemes on the wire        |\n|--------------|------------------------------------------------------|\n| `hwk`        | any (`hwk`, `jwks_uri`, or `jwt`)                    |\n| `jwks`       | `jwks_uri` or `jwt` — the bare `jwks` token is NOT  |\n|              | a valid wire scheme and is rejected by the verifier  |\n| `agentJwt`   | `jwt` (with `typ=aa-agent+jwt` or `typ=aa-auth+jwt`) |\n\n`agentJwt` is the strongest level we support today; an `aa-auth+jwt` (authorization\ntoken) is accepted at this level because it embeds the same agent identity that\n`aa-agent+jwt` does. The gateway does not currently issue or require auth tokens\n(draft-hardt-oauth-aauth-protocol §6.6 `requirement=auth-token`); agent identity is\nthe only token-level guarantee enforced.",
       "oneOf": [
         {
-          "description": "Accepts any signed request — pseudonymous `hwk` or identified `jwks_uri`.",
+          "description": "Accepts any signed request — pseudonymous `hwk`, identified `jwks_uri`, or\nJWT-bound `jwt`.",
           "type": "string",
           "const": "hwk"
         },
         {
-          "description": "Requires the identified scheme: `Signature-Key: ...=jwks_uri;...`. The bare\n`scheme=jwks` (used by some pre-04 drafts) is not a valid wire form and is\nrejected by the verifier.",
+          "description": "Requires identified scheme or stronger. On the wire this means\n`Signature-Key: ...=jwks_uri;...` or `Signature-Key: ...=jwt;...` — the bare\n`scheme=jwks` (used by some pre-04 drafts) is not a valid wire form and is\nrejected by the verifier.",
           "type": "string",
           "const": "jwks"
+        },
+        {
+          "description": "Requires a JWT-bound signing key (`Signature-Key: ...=jwt;jwt=\"...\"`). The JWT's\n`typ` may be `aa-agent+jwt` (agent identity) or `aa-auth+jwt` (authorization);\nboth satisfy this requirement because both carry verified agent identity.\n\nOn rejection, the gateway advertises `AAuth-Requirement: requirement=agent-token`\nper draft-hardt-oauth-aauth-protocol §6.3.",
+          "type": "string",
+          "const": "agentJwt"
         }
       ]
     },
