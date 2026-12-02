@@ -58,9 +58,12 @@ fn endpoint(mock: &MockServer) -> Arc<SimpleBackendReference> {
 
 fn base_auth(endpoint: Arc<SimpleBackendReference>) -> OAuthTokenExchangeAuth {
 	OAuthTokenExchangeAuth {
-		target: SimpleBackendReferenceWithPolicies {
-			target: endpoint,
-			policies: vec![],
+		target: SimpleBackendReferenceWithPoliciesAndPath {
+			target: SimpleBackendReferenceWithPolicies {
+				target: endpoint,
+				policies: vec![],
+			},
+			path: None,
 		},
 		path: "/token".into(),
 		grant_type: OAuthGrantType::TokenExchange,
@@ -87,9 +90,12 @@ fn auth(endpoint: Arc<SimpleBackendReference>) -> OAuthTokenExchangeAuth {
 
 fn cross_app_access_endpoint(endpoint: Arc<SimpleBackendReference>) -> CrossAppAccessEndpoint {
 	CrossAppAccessEndpoint {
-		target: SimpleBackendReferenceWithPolicies {
-			target: endpoint,
-			policies: vec![],
+		target: SimpleBackendReferenceWithPoliciesAndPath {
+			target: SimpleBackendReferenceWithPolicies {
+				target: endpoint,
+				policies: vec![],
+			},
+			path: None,
 		},
 		path: "/token".into(),
 		client_auth: OAuthClientAuth {
@@ -244,11 +250,36 @@ fn deserializes_minimal_config() {
 	let a: OAuthTokenExchangeAuth =
 		serde_json::from_str(r#"{"host": "localhost:8089", "path": "/oauth2/token"}"#).unwrap();
 	assert!(matches!(
-		a.target.target.as_ref(),
+		a.target.target.target.as_ref(),
 		SimpleBackendReference::InlineBackend(_)
 	));
 	assert_eq!(a.path, "/oauth2/token");
 	assert!(a.cache.is_some());
+}
+
+#[test]
+fn deserializes_token_endpoint_url() {
+	let a: OAuthTokenExchangeAuth =
+		serde_json::from_str(r#"{"host": "https://auth.example.com/v1/oauth/token"}"#).unwrap();
+	a.validate_load().unwrap();
+	assert_eq!(
+		a.target.path.as_ref().map(|p| p.as_str()),
+		Some("/v1/oauth/token")
+	);
+	assert!(matches!(
+		a.target.target.target.as_ref(),
+		SimpleBackendReference::InlineBackend(Target::Hostname(host, 443)) if host.as_str() == "auth.example.com"
+	));
+	assert!(matches!(
+		a.target.target.policies.as_slice(),
+		[BackendTrafficPolicy::BackendTLS(_)]
+	));
+
+	let a: OAuthTokenExchangeAuth = serde_json::from_str(
+		r#"{"host": "https://auth.example.com/v1/oauth/token", "path": "/token"}"#,
+	)
+	.unwrap();
+	assert_load_err(a, "path must not be set");
 }
 
 #[test]
@@ -305,7 +336,7 @@ async fn fails_closed_on_slow_endpoint() {
 	)
 	.await;
 	let mut a = base_auth(endpoint(&mock));
-	a.target.policies = vec![BackendTrafficPolicy::HTTP(crate::types::backend::HTTP {
+	a.target.target.policies = vec![BackendTrafficPolicy::HTTP(crate::types::backend::HTTP {
 		request_timeout: Some(Duration::from_millis(50)),
 		..Default::default()
 	})];

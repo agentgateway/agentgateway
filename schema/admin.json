@@ -2517,6 +2517,7 @@
       ]
     },
     "OAuthTokenExchangeAuth": {
+      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
       "type": "object",
       "properties": {
         "policies": {
@@ -2969,6 +2970,7 @@
       ]
     },
     "CrossAppAccessEndpoint": {
+      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
       "type": "object",
       "properties": {
         "policies": {

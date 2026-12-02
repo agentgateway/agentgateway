@@ -16,7 +16,9 @@ use crate::mcp::auth::McpResourceChallenge;
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::serdes::schema;
-use crate::types::agent::SimpleBackendReferenceWithPolicies;
+use crate::types::agent::{
+	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
+};
 use crate::types::agent_xds::{
 	Diagnostics, authorization_location, optional_authorization_location,
 	permissive_cel_expression_arc, resolve_simple_reference,
@@ -39,8 +41,9 @@ pub(super) use transport::FetchError;
 pub struct OAuthTokenExchangeAuth {
 	// ----- Token endpoint -----
 	/// Backend serving the RFC 8693 token endpoint and policies used when connecting to it.
+	/// A `host` URL may include the token endpoint path, such as `https://auth.example.com/oauth/token`.
 	#[serde(flatten)]
-	target: SimpleBackendReferenceWithPolicies,
+	target: SimpleBackendReferenceWithPoliciesAndPath,
 	/// Token endpoint path on the backend; defaults to "/".
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	path: String,
@@ -111,7 +114,7 @@ pub struct OAuthTokenExchangeAuth {
 struct ChainedExchange {
 	/// Backend serving the chained RFC 7523 token endpoint and policies used when connecting to it.
 	#[serde(flatten)]
-	target: SimpleBackendReferenceWithPolicies,
+	target: SimpleBackendReferenceWithPoliciesAndPath,
 	/// Token endpoint path on the backend; defaults to "/".
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	path: String,
@@ -141,6 +144,7 @@ impl ChainedExchange {
 				self.path
 			));
 		}
+		validate_token_endpoint_path(&self.target, &self.path)?;
 		if let Some(client_auth) = &self.client_auth {
 			client_auth.validate_load()?;
 		}
@@ -153,6 +157,16 @@ impl ChainedExchange {
 	fn evaluate_additional_params(&self, req: &Request) -> anyhow::Result<Vec<(String, String)>> {
 		evaluate_additional_params(&self.additional_params, req)
 	}
+}
+
+fn validate_token_endpoint_path(
+	target: &SimpleBackendReferenceWithPoliciesAndPath,
+	path: &str,
+) -> Result<(), String> {
+	if target.path.is_some() && !path.is_empty() {
+		return Err("path must not be set when the host URL includes a path".into());
+	}
+	Ok(())
 }
 
 /// Spec-defined form parameters that `additional_params` must not override.
@@ -178,6 +192,7 @@ impl OAuthTokenExchangeAuth {
 		if !self.path.is_empty() && !self.path.starts_with('/') {
 			return Err(format!("path {:?} must start with /", self.path));
 		}
+		validate_token_endpoint_path(&self.target, &self.path)?;
 		if self.grant_type == OAuthGrantType::JwtBearer {
 			if self.requested_token_type.is_some() {
 				return Err("requested_token_type is only valid with the token-exchange grant".into());
@@ -301,9 +316,12 @@ impl OAuthTokenExchangeAuth {
 		let cache = token_cache_from_proto(t.cache)?;
 
 		let auth = Self {
-			target: SimpleBackendReferenceWithPolicies {
-				target: Arc::new(target),
-				policies,
+			target: SimpleBackendReferenceWithPoliciesAndPath {
+				target: SimpleBackendReferenceWithPolicies {
+					target: Arc::new(target),
+					policies,
+				},
+				path: None,
 			},
 			path,
 			grant_type,
