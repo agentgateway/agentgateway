@@ -1258,6 +1258,7 @@ pub(crate) async fn rewrite_multipart_request_model(
 pub(crate) async fn multipart_model(body: &Bytes, boundary: &str) -> RouterResult<String> {
 	let stream = stream::once(std::future::ready(Ok::<Bytes, multer::Error>(body.clone())));
 	let mut multipart = multer::Multipart::new(stream, boundary);
+	let mut model = None;
 	while let Some(field) = multipart.next_field().await.map_err(|err| {
 		tracing::debug!(%err, "failed to parse LLM multipart request body");
 		Box::new(llm_error_response(
@@ -1266,22 +1267,33 @@ pub(crate) async fn multipart_model(body: &Bytes, boundary: &str) -> RouterResul
 			"invalid_request_body",
 		))
 	})? {
-		if field.name() == Some("model") {
-			return field.text().await.map_err(|err| {
-				tracing::debug!(%err, "failed to parse LLM multipart model field");
-				Box::new(llm_error_response(
-					::http::StatusCode::BAD_REQUEST,
-					"LLM multipart request body has invalid string field 'model'",
-					"invalid_model",
-				))
-			});
+		if field.name() != Some("model") {
+			continue;
 		}
+		// Upstreams disagree on which duplicate form field wins, so the model must be unambiguous.
+		if model.is_some() {
+			return Err(Box::new(llm_error_response(
+				::http::StatusCode::BAD_REQUEST,
+				"LLM multipart request body has duplicate field 'model'",
+				"invalid_model",
+			)));
+		}
+		model = Some(field.text().await.map_err(|err| {
+			tracing::debug!(%err, "failed to parse LLM multipart model field");
+			Box::new(llm_error_response(
+				::http::StatusCode::BAD_REQUEST,
+				"LLM multipart request body has invalid string field 'model'",
+				"invalid_model",
+			))
+		})?);
 	}
-	Err(Box::new(llm_error_response(
-		::http::StatusCode::BAD_REQUEST,
-		"LLM multipart request body is missing string field 'model'",
-		"missing_model",
-	)))
+	model.ok_or_else(|| {
+		Box::new(llm_error_response(
+			::http::StatusCode::BAD_REQUEST,
+			"LLM multipart request body is missing string field 'model'",
+			"missing_model",
+		))
+	})
 }
 
 pub(crate) async fn rewrite_multipart_body_model(
