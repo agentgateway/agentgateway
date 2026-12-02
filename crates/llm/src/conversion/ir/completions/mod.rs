@@ -1233,13 +1233,15 @@ pub mod request {
 }
 
 pub mod reply {
+	use std::collections::HashMap;
+
 	use agent_core::strng;
 	use serde_json::{Map, Value};
 
 	use super::{parse_usage, stop_reason};
 	use crate::AIError;
 	use crate::conversion::GeminiThoughtSignature;
-	use crate::conversion::ir::{Drops, Reply, ReplyPart};
+	use crate::conversion::ir::{Drops, Reply, ReplyPart, StopReason, Usage};
 	use crate::types::completions::typed as wire;
 
 	/// Reads the first choice of a buffered reply; Messages has room for only one.
@@ -1333,6 +1335,177 @@ pub mod reply {
 			Ok(Value::Null) => Some(Map::new()),
 			_ => None,
 		}
+	}
+
+	/// Writes a finished reply as a Chat Completions body with one choice. Chat Completions carries
+	/// one text and one reasoning text, so several parts of each are joined.
+	pub fn render(reply: Reply, dropped: &mut Drops) -> wire::Response {
+		let Reply {
+			id,
+			model,
+			parts,
+			stop_reason,
+			usage,
+			service_tier,
+		} = reply;
+		let finish_reason = render_finish_reason(stop_reason, &parts, dropped);
+
+		let mut content: Option<String> = None;
+		let mut refusal: Option<String> = None;
+		let mut reasoning_content: Option<String> = None;
+		let mut signatures = Vec::new();
+		// Gemini thought signatures ride in reasoning parts and go back on their tool calls.
+		let mut gemini_signatures = HashMap::new();
+		let mut tool_calls = Vec::new();
+		for part in parts {
+			match part {
+				ReplyPart::Text { text, citations } => {
+					if !citations.is_empty() {
+						dropped.unsupported(|| "citations".to_string());
+					}
+					content.get_or_insert_default().push_str(&text);
+				},
+				ReplyPart::Refusal(text) => refusal.get_or_insert_default().push_str(&text),
+				ReplyPart::Reasoning { text, signature } => {
+					if let Some(carrier) = GeminiThoughtSignature::decode(&signature) {
+						gemini_signatures.insert(carrier.call_id, carrier.signature);
+						continue;
+					}
+					match reasoning_content.as_mut() {
+						Some(joined) => {
+							joined.push_str("\n\n");
+							joined.push_str(&text);
+						},
+						None => reasoning_content = Some(text),
+					}
+					signatures.push(signature);
+				},
+				ReplyPart::ToolCall {
+					id,
+					name,
+					arguments,
+				} => tool_calls.push(wire::MessageToolCall {
+					id,
+					function: wire::FunctionCall {
+						name,
+						arguments: arguments.to_string(),
+					},
+					extra_content: None,
+				}),
+			}
+		}
+		// A signature attests to one block, so it only survives a reply with exactly one.
+		let reasoning_signature = match signatures.as_mut_slice() {
+			[signature] if !signature.is_empty() => Some(std::mem::take(signature)),
+			_ => {
+				if signatures.iter().any(|signature| !signature.is_empty()) {
+					dropped.unsupported(|| "reasoning signature".to_string());
+				}
+				None
+			},
+		};
+		let tool_calls: Vec<_> = tool_calls
+			.into_iter()
+			.map(|mut call| {
+				if let Some(signature) = gemini_signatures.remove(&call.id) {
+					call.set_thought_signature(signature);
+				}
+				wire::MessageToolCalls::Function(call)
+			})
+			.collect();
+		if !gemini_signatures.is_empty() {
+			dropped.unsupported(|| "gemini thought signature".to_string());
+		}
+
+		let message = wire::ResponseMessage {
+			content,
+			refusal,
+			tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
+			reasoning_content,
+			reasoning_signature,
+			..wire::ResponseMessage::assistant()
+		};
+		wire::Response {
+			id,
+			choices: vec![wire::ChatChoice {
+				rest: Value::default(),
+				index: 0,
+				message,
+				finish_reason: Some(finish_reason),
+				logprobs: None,
+			}],
+			// The reply carries no creation time, so it is the time of translation.
+			created: u32::try_from(chrono::Utc::now().timestamp()).unwrap_or(u32::MAX),
+			model,
+			service_tier,
+			system_fingerprint: None,
+			object: "chat.completion".to_string(),
+			usage: usage.map(render_usage),
+		}
+	}
+
+	/// A completed turn with a tool call has its own finish reason. Chat Completions has no place
+	/// for the stop sequence that matched or for running out of context.
+	fn render_finish_reason(
+		reason: StopReason,
+		parts: &[ReplyPart],
+		dropped: &mut Drops,
+	) -> wire::FinishReason {
+		match reason {
+			StopReason::Completed
+				if parts
+					.iter()
+					.any(|part| matches!(part, ReplyPart::ToolCall { .. })) =>
+			{
+				wire::FinishReason::ToolCalls
+			},
+			StopReason::Completed => wire::FinishReason::Stop,
+			StopReason::StopSequence(_) => {
+				dropped.unsupported(|| "stop_sequence".to_string());
+				wire::FinishReason::Stop
+			},
+			StopReason::Length | StopReason::ContextWindow => wire::FinishReason::Length,
+			StopReason::ContentFilter => wire::FinishReason::ContentFilter,
+		}
+	}
+
+	/// Cache counts also go out under Anthropic's names, which some clients of this gateway read.
+	fn render_usage(usage: Usage) -> wire::Usage {
+		let Usage {
+			input_tokens,
+			output_tokens,
+			cache_read_tokens,
+			cache_write_tokens,
+			input_audio_tokens,
+			output_audio_tokens,
+		} = usage;
+		let prompt_tokens_details =
+			(cache_read_tokens.is_some() || cache_write_tokens.is_some() || input_audio_tokens.is_some())
+				.then(|| wire::UsagePromptDetails {
+					cached_tokens: cache_read_tokens,
+					audio_tokens: input_audio_tokens,
+					cache_write_tokens,
+					..Default::default()
+				});
+		let completion_tokens_details =
+			output_audio_tokens.map(|audio_tokens| wire::UsageCompletionDetails {
+				audio_tokens: Some(audio_tokens),
+				..Default::default()
+			});
+		wire::Usage {
+			prompt_tokens: token_count(input_tokens),
+			completion_tokens: token_count(output_tokens),
+			total_tokens: token_count(input_tokens.saturating_add(output_tokens)),
+			completion_tokens_details,
+			prompt_tokens_details,
+			cache_read_input_tokens: cache_read_tokens,
+			cache_creation_input_tokens: cache_write_tokens,
+		}
+	}
+
+	/// Chat Completions counts tokens as `u32`; a count past its range saturates.
+	fn token_count(tokens: u64) -> u32 {
+		u32::try_from(tokens).unwrap_or(u32::MAX)
 	}
 }
 

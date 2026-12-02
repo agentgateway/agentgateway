@@ -469,7 +469,9 @@ pub mod from_completions {
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons =
 			types::finish_reasons([resp.stop_reason.as_ref().and_then(types::serialize_str)]);
-		let openai = translate_response_internal(resp);
+		let mut dropped = ir::Drops::logged("messages reply fields not sent to completions");
+		let reply = ir::messages::reply::parse(resp, &mut dropped);
+		let openai = ir::completions::reply::render(reply, &mut dropped);
 		let passthrough = json::convert::<_, types::completions::Response>(&openai)
 			.map_err(AIError::ResponseParsing)?;
 		Ok(Box::new(super::super::ProviderResponse {
@@ -479,122 +481,6 @@ pub mod from_completions {
 			finish_reasons,
 			tool_calls: ToolCallSource::ClientResponse,
 		}))
-	}
-
-	fn translate_response_internal(resp: messages::MessagesResponse) -> completions::Response {
-		let accounting = resp.usage.accounting();
-		// Convert Anthropic content blocks to OpenAI message content
-		let mut tool_calls: Vec<completions::MessageToolCalls> = Vec::new();
-		let mut content = None;
-		let mut reasoning_content: Option<String> = None;
-		let mut reasoning_signatures = Vec::new();
-		for block in resp.content {
-			match block {
-				messages::ContentBlock::Text(messages::ContentTextBlock { text, .. }) => {
-					// A message may contain multiple text blocks (e.g. text split around
-					// citations); concatenate them into the single OpenAI `content` field.
-					content.get_or_insert_with(String::new).push_str(&text)
-				},
-				messages::ContentBlock::ToolUse {
-					id, name, input, ..
-				}
-				| messages::ContentBlock::ServerToolUse {
-					id, name, input, ..
-				} => {
-					let Some(args) = serde_json::to_string(&input).ok() else {
-						continue;
-					};
-					tool_calls.push(completions::MessageToolCalls::Function(
-						completions::MessageToolCall {
-							id: id.clone(),
-							function: completions::FunctionCall {
-								name: name.clone(),
-								arguments: args,
-							},
-							..Default::default()
-						},
-					));
-				},
-				messages::ContentBlock::ToolResult { .. } => {
-					// Should be on the request path, not the response path
-					continue;
-				},
-				// Chat Completions carries one reasoning text, so several blocks are joined. The signature
-				// attests to one block and only survives a response with exactly one.
-				messages::ContentBlock::Thinking {
-					thinking,
-					signature,
-				} => {
-					match reasoning_content.as_mut() {
-						Some(text) => {
-							text.push_str("\n\n");
-							text.push_str(&thinking);
-						},
-						None => reasoning_content = Some(thinking),
-					}
-					reasoning_signatures.push(signature);
-				},
-				messages::ContentBlock::RedactedThinking { .. } => {},
-
-				// not currently supported
-				messages::ContentBlock::Image { .. } => continue,
-				messages::ContentBlock::Document(_) => continue,
-				messages::ContentBlock::SearchResult(_) => continue,
-				messages::ContentBlock::WebSearchToolResult { .. } => continue,
-				messages::ContentBlock::Unknown => continue,
-			}
-		}
-		let tool_calls = (!tool_calls.is_empty()).then_some(tool_calls);
-		let message = completions::ResponseMessage {
-			content,
-			tool_calls,
-			reasoning_content,
-			reasoning_signature: match reasoning_signatures.as_slice() {
-				[signature] if !signature.is_empty() => Some(signature.clone()),
-				_ => None,
-			},
-			..completions::ResponseMessage::assistant()
-		};
-		let finish_reason = resp.stop_reason.as_ref().map(super::translate_stop_reason);
-		// Only one choice for anthropic
-		let choice = completions::ChatChoice {
-			rest: Default::default(),
-			index: 0,
-			message,
-			finish_reason,
-			logprobs: None,
-		};
-
-		let choices = vec![choice];
-		// Convert usage from Anthropic format to OpenAI format
-		let input_tokens = accounting
-			.input_tokens
-			.saturating_add(accounting.cache_read_input_tokens.unwrap_or_default())
-			.saturating_add(accounting.cache_creation_input_tokens.unwrap_or_default());
-		let usage = completions::Usage {
-			prompt_tokens: input_tokens as u32,
-			completion_tokens: accounting.output_tokens as u32,
-			total_tokens: input_tokens.saturating_add(accounting.output_tokens) as u32,
-			cache_read_input_tokens: accounting.cache_read_input_tokens,
-			prompt_tokens_details: UsagePromptDetails::from_cache_tokens(
-				accounting.cache_read_input_tokens,
-				accounting.cache_creation_input_tokens,
-			),
-			cache_creation_input_tokens: accounting.cache_creation_input_tokens,
-			..Default::default()
-		};
-
-		completions::Response {
-			id: resp.id,
-			object: "chat.completion".to_string(),
-			// No date in anthropic response so just call it "now"
-			created: chrono::Utc::now().timestamp() as u32,
-			model: resp.model,
-			choices,
-			usage: Some(usage),
-			service_tier: resp.usage.service_tier,
-			system_fingerprint: None,
-		}
 	}
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
