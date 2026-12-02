@@ -3779,17 +3779,8 @@ spec:
                                   properties:
                                     attempts:
                                       default: 1
-                                      description: |-
-                                        Attempts specifies the maximum number of times an individual request
-                                        from the Gateway to a backend should be retried in addition to the
-                                        initial request.
-
-                                        If the maximum number of retries has been attempted without a successful
-                                        response from the backend, the Gateway MUST return an error.
-
-                                        An explicit zero value MUST disable retries.
-
-                                        Support: Extended
+                                      description: Maximum retries per request, in
+                                        addition to the initial attempt
                                       minimum: 0
                                       type: integer
                                     backoff:
@@ -3807,22 +3798,8 @@ spec:
 
                                         Support: Extended
                                       items:
-                                        description: |-
-                                          HTTPRouteRetryStatusCode defines an HTTP response status code for
-                                          which a backend request should be retried.
-
-                                          Implementations MUST support the following status codes as retriable:
-
-                                          * 500
-                                          * 502
-                                          * 503
-                                          * 504
-
-                                          Implementations MAY support specifying additional discrete values in the
-                                          500-599 range.
-
-                                          Implementations MAY support specifying discrete values in the 400-499 range,
-                                          which are often inadvisable to retry.
+                                        description: HTTP status code to retry (400-599).
+                                          Retry 4xx codes with care
                                         maximum: 599
                                         minimum: 400
                                         type: integer
@@ -3838,12 +3815,9 @@ spec:
                                       type: string
                                     precondition:
                                       description: |-
-                                        `precondition` is a CEL expression evaluated against the request before any
-                                        attempt is made. When it evaluates to `false`, retries are disabled and only
-                                        the initial attempt is made, for example `request.method == "GET"`.
-                                        Retrying requires buffering the request body in memory for replay, so this lets
-                                        us skip that cost when the request is known to be non-retriable (for example
-                                        streaming uploads or long-lived connections like websockets).
+                                        CEL expression evaluated before the first attempt; `false` disables retries, for example
+                                        `request.method == "GET"`. Use it to skip buffering the request body for non-retriable
+                                        requests.
                                       maxLength: 16384
                                       minLength: 1
                                       type: string
@@ -4371,8 +4345,9 @@ spec:
                                         type: string
                                       type:
                                         default: Exact
-                                        description: 'Match type: `Exact` (default)
-                                          or `RegularExpression`'
+                                        description: 'How to match against the header
+                                          value: `Exact` (default) or `RegularExpression`.
+                                          The regex dialect is implementation-specific'
                                         enum:
                                         - Exact
                                         - RegularExpression
@@ -6071,17 +6046,8 @@ spec:
                                   properties:
                                     attempts:
                                       default: 1
-                                      description: |-
-                                        Attempts specifies the maximum number of times an individual request
-                                        from the Gateway to a backend should be retried in addition to the
-                                        initial request.
-
-                                        If the maximum number of retries has been attempted without a successful
-                                        response from the backend, the Gateway MUST return an error.
-
-                                        An explicit zero value MUST disable retries.
-
-                                        Support: Extended
+                                      description: Maximum retries per request, in
+                                        addition to the initial attempt
                                       minimum: 0
                                       type: integer
                                     backoff:
@@ -6099,22 +6065,8 @@ spec:
 
                                         Support: Extended
                                       items:
-                                        description: |-
-                                          HTTPRouteRetryStatusCode defines an HTTP response status code for
-                                          which a backend request should be retried.
-
-                                          Implementations MUST support the following status codes as retriable:
-
-                                          * 500
-                                          * 502
-                                          * 503
-                                          * 504
-
-                                          Implementations MAY support specifying additional discrete values in the
-                                          500-599 range.
-
-                                          Implementations MAY support specifying discrete values in the 400-499 range,
-                                          which are often inadvisable to retry.
+                                        description: HTTP status code to retry (400-599).
+                                          Retry 4xx codes with care
                                         maximum: 599
                                         minimum: 400
                                         type: integer
@@ -6130,12 +6082,9 @@ spec:
                                       type: string
                                     precondition:
                                       description: |-
-                                        `precondition` is a CEL expression evaluated against the request before any
-                                        attempt is made. When it evaluates to `false`, retries are disabled and only
-                                        the initial attempt is made, for example `request.method == "GET"`.
-                                        Retrying requires buffering the request body in memory for replay, so this lets
-                                        us skip that cost when the request is known to be non-retriable (for example
-                                        streaming uploads or long-lived connections like websockets).
+                                        CEL expression evaluated before the first attempt; `false` disables retries, for example
+                                        `request.method == "GET"`. Use it to skip buffering the request body for non-retriable
+                                        requests.
                                       maxLength: 16384
                                       minLength: 1
                                       type: string
@@ -6663,8 +6612,9 @@ spec:
                                         type: string
                                       type:
                                         default: Exact
-                                        description: 'Match type: `Exact` (default)
-                                          or `RegularExpression`'
+                                        description: 'How to match against the header
+                                          value: `Exact` (default) or `RegularExpression`.
+                                          The regex dialect is implementation-specific'
                                         enum:
                                         - Exact
                                         - RegularExpression
