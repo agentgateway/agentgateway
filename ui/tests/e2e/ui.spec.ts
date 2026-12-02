@@ -371,6 +371,23 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	await expect(page.locator('.nav-list').getByRole('link', { name: 'Gateways' })).toBeVisible();
 });
 
+// #4608: neither surface sets gateways or port, so both land on the default gateway rather than
+// the legacy 4000/3000 ports.
+test('home labels surfaces on the implicit default gateway', async ({ page }) => {
+	await mockGateway(page, {
+		config: {},
+		gateways: { default: { port: 8080 } },
+		ui: { gateways: 'default' },
+		llm: { models: [{ name: 'gpt-4', provider: 'openAI' }] },
+		mcp: { targets: [{ name: 'time', mcp: { host: 'http://localhost:3001/mcp' } }] }
+	});
+	await page.goto('/');
+
+	const surfaces = page.getByRole('region', { name: 'Gateway surfaces' });
+	await expect(surfaces.getByText('Port 8080')).toHaveCount(2);
+	await expect(surfaces.getByText(/Port (3000|4000)/)).toHaveCount(0);
+});
+
 test('attaches traffic routes to gateways', async ({ page }) => {
 	const gateway = await mockGateway(page, {
 		gateways: {
