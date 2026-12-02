@@ -1,0 +1,147 @@
+---
+source: crates/llm/src/golden_tests.rs
+---
+response/anthropic/stream_error.json
+  completion[0]: - (messages-messages) | "Hi there" (messages-completions)
+
+response/anthropic/stream_iterations.json
+  cached_input_tokens: 50 (messages-messages, messages-completions) | 0 (messages-detect)
+  input_tokens: 163 (messages-messages, messages-completions) | 23 (messages-detect)
+  output_tokens: 230 (messages-messages, messages-completions) | 10 (messages-detect)
+  total_tokens: 393 (messages-messages, messages-completions) | 33 (messages-detect)
+
+response/bedrock/tool.bin
+  output_messages[0].finish_reason: "tool_calls" (bedrock-completions) | "tool_use" (bedrock-messages) | "completed" (bedrock-responses)
+
+response/bedrock/tool_no_args.bin
+  output_messages[0].finish_reason: "tool_calls" (bedrock-completions) | "tool_use" (bedrock-messages) | "completed" (bedrock-responses)
+
+response/completions/stream-azure_prompt_filter.json
+  completion[0]: "ok" (completions-completions, completions-responses) | - (completions-messages)
+  provider_model: "gpt-5-2025-08-07" (completions-completions, completions-detect) | "" (completions-messages, completions-responses)
+  response_id: "chatcmpl-1" (completions-completions) | "" (completions-messages, completions-responses)
+  service_tier: "flex" (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+
+response/completions/stream-content_filter.json
+  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
+
+response/completions/stream-gemini_thinking.json
+  completion[0]: "Neptune was found by mathematics." (completions-completions, completions-responses) | - (completions-messages)
+  output_tokens: 50 (completions-completions, completions-messages, completions-responses) | 30 (completions-detect)
+
+response/completions/stream-gemini_tool_signature.json
+  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
+  output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
+  output_tokens: 36 (completions-completions, completions-messages, completions-responses) | 24 (completions-detect)
+
+response/completions/stream-length.json
+  completion[0]: "Paris, a city whose history stretches fr"… (completions-completions, completions-responses) | - (completions-messages)
+  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
+
+response/completions/stream-parallel_tool_calls.json
+  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
+  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
+  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
+
+response/completions/stream-truncated_tool_call.json
+  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
+  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  output_messages[0].finish_reason: "length" (completions-completions) | "max_tokens" (completions-messages) | "incomplete" (completions-responses)
+  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
+
+response/completions/stream-vllm_reasoning.json
+  completion[0]: "2 + 2 = 4." (completions-completions, completions-responses) | - (completions-messages)
+
+response/completions/stream.json
+  completion[0]: "Hi there! How can I help today? If you’r"… (completions-completions, completions-responses) | - (completions-messages)
+  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
+
+response/completions/stream_mistral_reasoning.json
+  completion[0]: "Hi there! How can I help you?" (completions-completions, completions-responses) | - (completions-messages)
+
+response/completions/stream_tool_empty_content.json
+  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
+  output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
+  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
+
+response/responses/stream-content_filter.json
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+
+response/responses/stream-context_window.json
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+
+response/responses/stream-custom-tool.json
+  output_messages[0].content[0].arguments: "const r = await tools.exec_command({cmd:"… (responses-responses) | - (responses-messages)
+  output_messages[0].content[0].id: "call_123" (responses-responses) | - (responses-messages)
+  output_messages[0].content[0].name: "exec" (responses-responses) | - (responses-messages)
+  output_messages[0].content[0].type: "tool_call" (responses-responses) | - (responses-messages)
+  output_messages[0].finish_reason: "completed" (responses-responses) | - (responses-messages)
+  output_messages[0].role: "assistant" (responses-responses) | - (responses-messages)
+
+response/responses/stream-error.json
+  completion[0]: "This must not appear." (responses-responses) | "" (responses-messages)
+
+response/responses/stream-failed.json
+  completion[0]: "Let me check.This must not appear." (responses-responses) | "Let me check." (responses-messages)
+  finish_reasons[0]: "stop" (responses-responses) | "error" (responses-messages)
+
+response/responses/stream-incomplete_no_details.json
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+
+response/responses/stream-max_tokens.json
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+
+response/responses/stream-reasoning-tools.json
+  output_messages[0].finish_reason: "completed" (responses-responses) | "tool_use" (responses-messages)
+
+response/responses/stream-refusal-final-only.json
+  completion[0]: "" (responses-responses) | "I cannot help with that." (responses-messages)
+
+response/responses/stream-refusal.json
+  completion[0]: "" (responses-responses) | "I cannot help with that." (responses-messages)
+
+response/responses/stream-truncated_tool_call.json
+  cache_creation_12h_input_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
+  cache_creation_input_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
+  cached_input_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
+  completion[0]: - (responses-responses) | "" (responses-messages)
+  input_tokens: - (responses-responses) | 97 (responses-messages, responses-detect)
+  output_messages[0].content[0].id: - (responses-responses) | "call_A4ilocH9Mv7I6qhsn1NCyeQ9" (responses-messages)
+  output_messages[0].content[0].name: - (responses-responses) | "get_weather" (responses-messages)
+  output_messages[0].content[0].type: - (responses-responses) | "tool_call" (responses-messages)
+  output_messages[0].finish_reason: - (responses-responses) | "max_tokens" (responses-messages)
+  output_messages[0].role: - (responses-responses) | "assistant" (responses-messages)
+  output_tokens: - (responses-responses) | 16 (responses-messages, responses-detect)
+  reasoning_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
+  service_tier: "auto" (responses-responses) | "default" (responses-messages, responses-detect)
+  total_tokens: - (responses-responses) | 113 (responses-messages, responses-detect)
+
+response/responses/stream.json
+  output_messages[0].finish_reason: "completed" (responses-responses) | "tool_use" (responses-messages)
