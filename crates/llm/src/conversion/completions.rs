@@ -1362,7 +1362,9 @@ pub fn passthrough_stream(
 		log_content.tool_calls.then(std::collections::HashMap::new);
 	let buffer_limit = agent_http::response_buffer_limit(&resp);
 	resp.map(|b| {
-		let mut seen_provider = false;
+		let mut seen_model = false;
+		let mut seen_id = false;
+		let mut seen_tier = false;
 		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
 		parse::sse::json_passthrough::<types::completions::typed::StreamResponse>(
@@ -1424,12 +1426,27 @@ pub fn passthrough_stream(
 							let gap = now.duration_since(prev);
 							log.update(|r| r.response.inter_chunk_latencies.record(gap));
 						}
-						if !seen_provider {
-							seen_provider = true;
+						let model = (!seen_model && !f.model.is_empty()).then_some(&f.model);
+						let id = (!seen_id && !f.id.is_empty()).then_some(&f.id);
+						let tier = if seen_tier {
+							None
+						} else {
+							f.service_tier.as_deref()
+						};
+						if model.is_some() || id.is_some() || tier.is_some() {
+							seen_model |= model.is_some();
+							seen_id |= id.is_some();
+							seen_tier |= tier.is_some();
 							log.update(|r| {
-								r.response.provider_model = Some(strng::new(&f.model));
-								r.response.response_id = Some(strng::new(&f.id));
-								r.response.service_tier = f.service_tier.as_deref().map(Into::into);
+								if let Some(model) = model {
+									r.response.provider_model = Some(strng::new(model));
+								}
+								if let Some(id) = id {
+									r.response.response_id = Some(strng::new(id));
+								}
+								if let Some(tier) = tier {
+									r.response.service_tier = Some(tier.into());
+								}
 							});
 						}
 						if let Some(u) = f.usage {
