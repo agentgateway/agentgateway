@@ -27,6 +27,7 @@ const uiPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 ];
 
 export function UiSettingsPage() {
+	const config = useEffectiveGatewayConfig();
 	return (
 		<PolicyCatalogPage
 			title="UI"
@@ -34,23 +35,14 @@ export function UiSettingsPage() {
 			schemaRoot="LocalUIPolicy"
 			resourceKind="ui.policy"
 			sections={uiPolicySections}
-			yamlDescription="Read-only view of effective UI policies, including database-backed resources in hybrid mode."
-			policies={config => config.data?.ui?.policies as Record<string, unknown> | null | undefined}
-			policiesDisabled={config => !uiGateway(config.data)}
+			yamlDescription="Read-only view of UI policies, including database-backed resources in hybrid mode."
+			policiesDisabled={!uiGateway(config.data)}
 			policiesDisabledReason="UI policies require the UI to be exposed on a gateway."
 			beforePolicies={<UiGatewayPanel />}
 			onSavePolicy={(next, key, value) => {
 				next.ui ??= {};
 				next.ui.policies ??= {};
 				(next.ui.policies as Record<string, unknown>)[key] = value;
-			}}
-			onDisablePolicy={(next, key) => {
-				if (next.ui?.policies) {
-					delete (next.ui.policies as Record<string, unknown>)[key];
-					if (Object.keys(next.ui.policies).length === 0) {
-						delete next.ui.policies;
-					}
-				}
 			}}
 		/>
 	);
