@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -1907,6 +1908,8 @@ func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api
 			errs = append(errs, err)
 		} else if value, exists := kubeutils.GetSecretDataValue(data, key); !exists {
 			errs = append(errs, fmt.Errorf("secret %s/%s missing %s value", namespace, auth.SecretRef.Name, key))
+		} else if err := validateGcpSecretCredential(value); err != nil {
+			errs = append(errs, fmt.Errorf("secret %s/%s: %w", namespace, auth.SecretRef.Name, err))
 		} else {
 			credential = &value
 		}
@@ -1927,6 +1930,28 @@ func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api
 		}
 	}
 	return gcp, errors.Join(errs...)
+}
+
+// validateGcpSecretCredential rejects credential sources that read local files or run commands on
+// the gateway. Secret credentials are controlled by the policy's namespace, not the gateway owner;
+// owner-provided credentials use ambient credentials such as GOOGLE_APPLICATION_CREDENTIALS.
+func validateGcpSecretCredential(raw string) error {
+	var cred map[string]any
+	if err := json.Unmarshal([]byte(raw), &cred); err != nil {
+		// Malformed credentials are reported by the proxy.
+		return nil
+	}
+	for cred != nil {
+		if source, ok := cred["credential_source"].(map[string]any); ok {
+			for _, field := range []string{"file", "executable"} {
+				if _, ok := source[field]; ok {
+					return fmt.Errorf("GCP credential_source.%s is not supported in Secret credentials", field)
+				}
+			}
+		}
+		cred, _ = cred["source_credentials"].(map[string]any)
+	}
+	return nil
 }
 
 func buildJwtSignAuthPolicy(ctx PolicyCtx, auth *agentgateway.JwtSignAuth, namespace string) (*api.BackendAuthPolicy, error) {
