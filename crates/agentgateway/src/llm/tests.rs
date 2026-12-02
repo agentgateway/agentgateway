@@ -1877,7 +1877,6 @@ async fn messages_to_completions_final_transformation() {
 
 	async fn create_llm_request(vec_body: Vec<u8>, policy: Option<&Policy>) -> (Request, RouteType) {
 		let provider = custom_provider(custom::ProviderFormat::Completions);
-		let catalog = catalog::ModelCatalog::new(Vec::new()).await.unwrap();
 		let backend_info = openai_test_backend_info();
 		let req = ::http::Request::builder()
 			.uri("/v1/messages")
@@ -1889,14 +1888,7 @@ async fn messages_to_completions_final_transformation() {
 			upstream_route_type,
 			..
 		} = provider
-			.process_messages_request(
-				&backend_info,
-				policy,
-				req,
-				false,
-				&mut None,
-				Some(catalog.as_ref()),
-			)
+			.process_messages_request(&backend_info, policy, req, false, &mut None, None)
 			.await
 			.expect("Anthropic messages request should translate to OpenAI completions")
 		else {
@@ -2402,7 +2394,7 @@ fn test_adaptive_thinking_without_effort_maps_to_high_reasoning_effort() {
 	}))
 	.expect("valid messages request");
 
-	let translated = conversion::completions::from_messages::translate(&request, None)
+	let translated = conversion::completions::from_messages::translate(&request)
 		.expect("messages->completions translation");
 	let translated: Value =
 		serde_json::from_slice(&translated).expect("translated request should be valid json");
@@ -2502,7 +2494,7 @@ fn test_messages_output_config_format_maps_to_openai_response_format() {
 	}))
 	.expect("valid messages request");
 
-	let translated = conversion::completions::from_messages::translate(&request, None)
+	let translated = conversion::completions::from_messages::translate(&request)
 		.expect("messages->completions translation");
 	let translated: Value =
 		serde_json::from_slice(&translated).expect("translated request should be valid json");

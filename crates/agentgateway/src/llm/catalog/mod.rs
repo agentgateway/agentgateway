@@ -367,19 +367,14 @@ impl CatalogSnapshot {
 	}
 
 	fn model_has_tag(&self, model_id: &str, tag: &str) -> bool {
-		self.tags(model_id).is_some_and(|t| t.contains(tag))
-	}
-
-	fn get_model_tags(&self, model_id: &str) -> Option<Arc<std::collections::BTreeSet<String>>> {
-		self.tags(model_id).cloned()
-	}
-
-	/// A dated model ID falls back to the tags of its undated ID.
-	fn tags(&self, model_id: &str) -> Option<&Arc<std::collections::BTreeSet<String>>> {
 		self
 			.model_tags
 			.get(model_id)
-			.or_else(|| self.model_tags.get(model::strip_version_date(model_id)?))
+			.is_some_and(|t| t.contains(tag))
+	}
+
+	fn get_model_tags(&self, model_id: &str) -> Option<Arc<std::collections::BTreeSet<String>>> {
+		self.model_tags.get(model_id).cloned()
 	}
 
 	fn from_catalogs(catalogs: impl IntoIterator<Item = CatalogData>) -> Self {
@@ -1291,10 +1286,6 @@ mod tests {
 		// A model with rates but no tags has no entry.
 		assert!(snapshot.get_model_tags("gpt-4o").is_none());
 		assert!(snapshot.get_model_tags("unknown.model").is_none());
-		let dated = snapshot
-			.get_model_tags("gpt-oss-120b-2026-03-05")
-			.expect("dated ID falls back to the undated tags");
-		assert!(dated.contains("preview"));
 	}
 
 	#[test]
@@ -2218,16 +2209,6 @@ mod tests {
 		.await
 		.unwrap_err();
 		assert!(err.to_string().contains("invalid inline model catalog"));
-	}
-
-	#[test]
-	fn builtin_catalog_requires_no_reasoning_with_chat_completions_tools() {
-		let catalog = CatalogSnapshot::parse(BUILTIN_CATALOG_JSON).unwrap();
-		let tag = agent_llm::model_catalog::tags::CHAT_COMPLETIONS_TOOLS_REQUIRE_NO_REASONING;
-		assert!(catalog.model_has_tag("gpt-5.4", tag));
-		assert!(catalog.model_has_tag("gpt-5.4-2026-03-05", tag));
-		assert!(!catalog.model_has_tag("gpt-5.3-codex", tag));
-		assert!(!catalog.model_has_tag("gpt-5.4-pro", tag));
 	}
 
 	#[test]

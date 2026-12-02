@@ -330,9 +330,15 @@ pub mod request {
 					citations,
 					cache: cache_control.map(read_cache),
 				}),
-				wire::ToolResultContentPart::SearchResult { .. } | wire::ToolResultContentPart::Unknown => {
+				wire::ToolResultContentPart::SearchResult { cache_control, .. } => {
 					dropped.unread(|| format!("{}.content[{index}]", path()));
-					ToolResultPart::Unread
+					ToolResultPart::Unread {
+						cache: cache_control.map(read_cache),
+					}
+				},
+				wire::ToolResultContentPart::Unknown => {
+					dropped.unread(|| format!("{}.content[{index}]", path()));
+					ToolResultPart::Unread { cache: None }
 				},
 			})
 			.collect()

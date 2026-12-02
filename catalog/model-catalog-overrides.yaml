@@ -10,23 +10,3 @@ providers:
         tags: [adaptive_thinking]
       "*sonnet-4.6*":
         tags: [adaptive_thinking]
-  openai:
-    models:
-      gpt-5.4:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.4-mini:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.4-nano:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.5:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.6:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.6-cyber:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.6-luna:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.6-sol:
-        tags: [chat_completions_tools_require_no_reasoning]
-      gpt-5.6-terra:
-        tags: [chat_completions_tools_require_no_reasoning]

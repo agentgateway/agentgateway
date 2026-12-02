@@ -477,7 +477,7 @@ pub mod request {
 					ToolResultPart::Text(TextPart { cache, .. })
 					| ToolResultPart::ToolReference { cache, .. } => self.supports_cache && cache.is_some(),
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => true,
-					ToolResultPart::Unread => false,
+					ToolResultPart::Unread { .. } => false,
 				});
 			if !requires_array {
 				return Ok(Value::String(self.tool_result_text(content, &path)));
@@ -498,7 +498,7 @@ pub mod request {
 						values.push(value);
 					},
 					ToolResultPart::Document(document) => values.push(self.document(document, part_path)?),
-					ToolResultPart::Unread => {},
+					ToolResultPart::Unread { .. } => {},
 				}
 			}
 			if mark_last {
@@ -531,7 +531,7 @@ pub mod request {
 						(text, cache)
 					},
 					ToolResultPart::ToolReference { tool_name, cache } => (tool_name, cache),
-					ToolResultPart::Unread => continue,
+					ToolResultPart::Unread { .. } => continue,
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => {
 						unreachable!("media needs the array form")
 					},

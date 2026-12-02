@@ -1,4 +1,7 @@
-//! OpenAI Chat Completions: writes requests and reads replies.
+//! Chat Completions: writes requests and reads replies.
+//!
+//! Many providers implement this format, so the translation stays provider-neutral and applies
+//! provider-specific behavior through explicit model capability checks.
 
 pub mod request {
 	use std::collections::HashMap;
@@ -12,20 +15,15 @@ pub mod request {
 		ToolResultContent, ToolResultPart,
 	};
 	use crate::conversion::{self, GeminiThoughtSignature};
-	use crate::model_catalog::{Catalog, tags};
 	use crate::types::completions::typed as wire;
 
 	/// Writes a Chat Completions request. Drops what the destination cannot express.
-	pub fn render(
-		req: Request,
-		catalog: Catalog<'_>,
-		dropped: &mut Drops,
-	) -> Result<wire::Request, AIError> {
+	pub fn render(req: Request, dropped: &mut Drops) -> Result<wire::Request, AIError> {
 		let w = RequestWriter {
 			supports_cache: conversion::supports_prompt_cache_breakpoint(&req.model),
 			dropped,
 		};
-		w.render(req, catalog)
+		w.render(req)
 	}
 
 	/// State shared while writing one request.
@@ -35,7 +33,7 @@ pub mod request {
 	}
 
 	impl RequestWriter<'_> {
-		fn render(mut self, req: Request, catalog: Catalog<'_>) -> Result<wire::Request, AIError> {
+		fn render(mut self, req: Request) -> Result<wire::Request, AIError> {
 			let Request {
 				model,
 				max_output_tokens,
@@ -57,10 +55,8 @@ pub mod request {
 
 			let request_messages = self.messages(instructions, messages)?;
 			let tools = self.tools(tools, tool_choice.as_ref())?;
-			let tools_require_no_reasoning = !tools.is_empty()
-				&& catalog.is_some_and(|catalog| {
-					catalog.model_has_tag(&model, tags::CHAT_COMPLETIONS_TOOLS_REQUIRE_NO_REASONING)
-				});
+			let tools_require_no_reasoning =
+				!tools.is_empty() && conversion::chat_completions_tools_require_no_reasoning(&model);
 			let reasoning_effort = self.reasoning(&model, reasoning, tools_require_no_reasoning);
 
 			let max_completion_tokens = Some(u32::try_from(max_output_tokens).map_err(|_| {
@@ -69,7 +65,7 @@ pub mod request {
 				))
 			})?);
 
-			// This translation leaves completion storage off and forwards only the user ID.
+			// Of the metadata, only `user_id` has a Chat Completions field.
 			let user = metadata.remove("user_id");
 			self.dropped.when_recording(|dropped| {
 				if top_k.is_some() {
@@ -83,8 +79,8 @@ pub mod request {
 				}
 			});
 
-			// OpenAI accepts `tool_choice` and `parallel_tool_calls` only beside tools. A choice that
-			// requires a tool still goes out, so the provider reports it.
+			// OpenAI rejects `tool_choice` and `parallel_tool_calls` without tools. A choice that
+			// requires a tool is still sent, so the provider reports the error.
 			let (tool_choice, parallel_tool_calls) = if tools.is_empty() {
 				let tool_choice = match tool_choice {
 					Some(ToolChoice::Auto | ToolChoice::None) => {
@@ -219,7 +215,7 @@ pub mod request {
 				},
 			};
 			if !conversion::supports_reasoning_effort(model) {
-				// Dropping the mode covers its display.
+				// The display belongs to the mode, so it needs no drop of its own.
 				if let Some(mode) = mode {
 					self.dropped.unsupported(|| mode.path.to_string());
 				}
@@ -369,8 +365,8 @@ pub mod request {
 			}
 		}
 
-		/// A string result stays a string unless it keeps a cache mark. Media cannot be sent, but
-		/// the first media cache mark moves to the last text part when the result has none.
+		/// A string result stays a string unless it keeps a cache mark. Media and unread parts are
+		/// not sent, but a cache mark on one of them moves to the last text part.
 		fn tool_result(
 			&mut self,
 			content: ToolResultContent,
@@ -413,7 +409,11 @@ pub mod request {
 							trailing = true;
 						}
 					},
-					ToolResultPart::Unread => {},
+					ToolResultPart::Unread { cache } => {
+						if !trailing && self.supports_cache && cache.is_some() {
+							trailing = true;
+						}
+					},
 				}
 			}
 
@@ -667,8 +667,7 @@ pub mod request {
 				Effort::Medium => Self::Medium,
 				Effort::High => Self::High,
 				Effort::Xhigh => Self::Xhigh,
-				// No OpenAI model takes `max` on Chat Completions; the newest stop at `xhigh`.
-				Effort::Max => Self::Xhigh,
+				Effort::Max => Self::Max,
 			}
 		}
 	}
@@ -688,8 +687,8 @@ pub mod reply {
 	use serde_json::Value;
 
 	use crate::AIError;
-	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{Drops, Reply, ReplyPart, StopReason, Usage};
+	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::types::completions::typed as wire;
 
 	/// Reads the first choice of a buffered reply; Messages has room for only one.
@@ -714,11 +713,16 @@ pub mod reply {
 		if message.audio.is_some() {
 			dropped.unread(|| "choices[0].message.audio".to_string());
 		}
+		// Deprecated in favor of `tool_calls`, but older engines still send it.
+		#[allow(deprecated)]
+		if message.function_call.is_some() {
+			dropped.unread(|| "choices[0].message.function_call".to_string());
+		}
 
 		let mut parts = Vec::new();
 
-		// Engines report reasoning beside the text; Messages puts it first. A turn whose reasoning
-		// text is withheld carries the signature alone, which is what the next turn has to replay.
+		// Engines report reasoning beside the text; Messages puts it first. Reasoning whose text is
+		// withheld keeps its signature, which the next turn must replay.
 		let text = message.reasoning().unwrap_or_default().to_string();
 		let signature = message.reasoning_signature.unwrap_or_default();
 		if !text.is_empty() || !signature.is_empty() {
@@ -736,14 +740,8 @@ pub mod reply {
 		}
 
 		for (idx, call) in message.tool_calls.into_iter().flatten().enumerate() {
-			let path = || format!("choices[0].message.tool_calls[{idx}]");
 			let wire::MessageToolCalls::Function(call) = call else {
-				dropped.unread(path);
-				continue;
-			};
-			// A call the client cannot run, such as one cut off by the token limit, is left out.
-			let Some(arguments) = tool_input(&call.function.arguments) else {
-				dropped.unread(path);
+				dropped.unread(|| format!("choices[0].message.tool_calls[{idx}]"));
 				continue;
 			};
 			// A Gemini thought signature rides in a reasoning part placed before its tool call.
@@ -754,7 +752,7 @@ pub mod reply {
 				});
 			}
 			parts.push(ReplyPart::ToolCall {
-				arguments,
+				arguments: conversion::tool_arguments_to_input(&call.function.arguments),
 				id: call.id,
 				name: call.function.name,
 			});
@@ -779,18 +777,6 @@ pub mod reply {
 			service_tier,
 			usage: usage.as_ref().map(parse_usage),
 		})
-	}
-
-	/// Messages takes a tool input only as an object; empty or `null` arguments mean no input.
-	fn tool_input(arguments: &str) -> Option<Value> {
-		if arguments.trim().is_empty() {
-			return Some(Value::Object(serde_json::Map::new()));
-		}
-		match serde_json::from_str::<Value>(arguments).ok()? {
-			Value::Null => Some(Value::Object(serde_json::Map::new())),
-			input @ Value::Object(_) => Some(input),
-			_ => None,
-		}
 	}
 
 	// vLLM reports `stop_reason`; SGLang reports `matched_stop`.

@@ -401,9 +401,6 @@ mod requests {
 			region: Some(strng::new("us-central1")),
 			project_id: strng::new("test-project-123"),
 		};
-		let no_reasoning_with_tools =
-			&[model_catalog::tags::CHAT_COMPLETIONS_TOOLS_REQUIRE_NO_REASONING][..];
-		let catalog = model_catalog::TestCatalog::new([("gpt-5.6-terra", no_reasoning_with_tools)]);
 		for (name, providers) in MESSAGES_REQUESTS {
 			let path = format!("requests/messages/{name}.json");
 			for provider in *providers {
@@ -412,7 +409,7 @@ mod requests {
 						serde_json::to_vec(i).map_err(AIError::RequestMarshal)
 					}),
 					COMPLETIONS => test_request(COMPLETIONS, &path, |i| {
-						conversion::completions::from_messages::translate(i, Some(&catalog))
+						conversion::completions::from_messages::translate(i)
 					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
 						conversion::bedrock::from_messages::translate(i, &bedrock, None, None, None)

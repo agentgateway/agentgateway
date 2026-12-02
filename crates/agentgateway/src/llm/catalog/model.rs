@@ -219,7 +219,7 @@ fn vertex_family_entry<'a>(
 }
 
 /// Strips a trailing `-YYYY-MM-DD` or `-YYYYMMDD` model version.
-pub(super) fn strip_version_date(model: &str) -> Option<&str> {
+fn strip_version_date(model: &str) -> Option<&str> {
 	["-dddd-dd-dd", "-dddddddd"]
 		.into_iter()
 		.find_map(|pattern| {

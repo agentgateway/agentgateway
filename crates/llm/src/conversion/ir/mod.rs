@@ -135,7 +135,11 @@ pub enum ToolResultPart {
 		cache: Option<CacheMark>,
 	},
 	Document(Document),
-	Unread,
+	/// A part the reader does not model, with its cache mark so a writer can still place the
+	/// breakpoint.
+	Unread {
+		cache: Option<CacheMark>,
+	},
 }
 
 /// Where the bytes of an image or document come from.

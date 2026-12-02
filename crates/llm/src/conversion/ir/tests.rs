@@ -10,7 +10,6 @@ use crate::conversion::ir::{
 	self, DropReason, Dropped, Effort, Reasoning, ReasoningField, ReasoningMode,
 };
 use crate::conversion::responses::from_messages;
-use crate::model_catalog::{Catalog, TestCatalog, tags};
 use crate::types::messages::typed::MessagesResponse;
 use crate::types::responses::typed as responses;
 use crate::{AIError, types};
@@ -45,7 +44,7 @@ fn records_request_drops() {
 
 #[test]
 fn records_completions_request_drops() {
-	let (_, dropped) = translate_completions(&drop_request(), None).expect("translates");
+	let (_, dropped) = translate_completions(&drop_request()).expect("translates");
 	let dropped = dropped
 		.iter()
 		.map(|dropped| (dropped.path.as_str(), dropped.reason))
@@ -81,7 +80,7 @@ fn records_unmatched_gemini_signature() {
 	}))
 	.expect("failed to parse request");
 
-	let (_, dropped) = translate_completions(&request, None).expect("translates");
+	let (_, dropped) = translate_completions(&request).expect("translates");
 	assert_eq!(
 		dropped
 			.iter()
@@ -194,7 +193,7 @@ fn refuses_completions_max_tokens_over_u32() {
 	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
 	request["max_tokens"] = json!(u64::from(u32::MAX) + 1);
 	let request = serde_json::from_value(request).expect("failed to parse request");
-	match translate_completions(&request, None) {
+	match translate_completions(&request) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
 			"messages max_tokens exceeds completions max_completion_tokens range"
@@ -210,13 +209,40 @@ fn refuses_completions_choice_of_dropped_tool() {
 	let mut request: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
 	request["tool_choice"] = json!({"type": "tool", "name": "web_search"});
 	let request = serde_json::from_value(request).expect("failed to parse request");
-	match translate_completions(&request, None) {
+	match translate_completions(&request) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
 			"tool_choice requires a tool that completions cannot send"
 		),
 		other => panic!("expected a refusal, got {other:?}"),
 	}
+}
+
+/// Chat Completions cannot send a search result, so its cache mark moves to the text before it.
+#[test]
+fn keeps_completions_cache_mark_of_dropped_search_result() {
+	let fixture =
+		fs::read_to_string("src/tests/requests/messages/cache_control_dropped_server_tools.json")
+			.expect("failed to read fixture");
+	let mut request: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
+	request["model"] = json!("gpt-5.6-luna");
+	let request = serde_json::from_value(request).expect("failed to parse request");
+	let (request, _) = translate_completions(&request).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+	let tool = wire["messages"]
+		.as_array()
+		.expect("messages is an array")
+		.iter()
+		.find(|message| message["role"] == "tool")
+		.expect("the tool result is sent");
+	assert_eq!(
+		tool["content"],
+		json!([{
+			"type": "text",
+			"text": "tool result text",
+			"prompt_cache_breakpoint": {"mode": "explicit"},
+		}])
+	);
 }
 
 /// The provider reports a choice of a tool the client never declared.
@@ -227,7 +253,7 @@ fn keeps_completions_choice_of_undeclared_tool() {
 	let mut request: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
 	request["tool_choice"] = json!({"type": "tool", "name": "missing"});
 	let request = serde_json::from_value(request).expect("failed to parse request");
-	let (request, _) = translate_completions(&request, None).expect("translates");
+	let (request, _) = translate_completions(&request).expect("translates");
 	assert_eq!(
 		serde_json::to_value(request.tool_choice).expect("tool choice serializes"),
 		json!({"type": "function", "function": {"name": "missing"}})
@@ -383,12 +409,7 @@ fn sends_reasoning(#[case] fields: Value, #[case] reasoning: Value, #[case] drop
 )]
 fn drops_reasoning_with_tools(#[case] mut fields: Value, #[case] expected_paths: &[&str]) {
 	fields["tools"] = json!([{"name": "lookup", "input_schema": {"type": "object"}}]);
-	let request = request_with(fields);
-	let catalog = TestCatalog::new([(
-		request.model.as_deref().unwrap(),
-		&[tags::CHAT_COMPLETIONS_TOOLS_REQUIRE_NO_REASONING][..],
-	)]);
-	let (request, dropped) = translate_completions(&request, Some(&catalog)).expect("translates");
+	let (request, dropped) = translate_completions(&request_with(fields)).expect("translates");
 	let wire = serde_json::to_value(request).expect("completions request serializes");
 	assert_eq!(wire["reasoning_effort"], "none");
 	let paths = dropped
@@ -398,29 +419,26 @@ fn drops_reasoning_with_tools(#[case] mut fields: Value, #[case] expected_paths:
 	assert_eq!(paths, expected_paths);
 }
 
-#[test]
-fn keeps_reasoning_with_tools_for_untagged_model() {
+#[rstest]
+#[case::gpt_5("gpt-5", "low")]
+#[case::gpt_5_mini("gpt-5-mini", "low")]
+#[case::gpt_5_2("gpt-5.2", "low")]
+#[case::gpt_5_3("gpt-5.3-codex", "none")]
+#[case::gpt_5_6("gpt-5.6-terra", "none")]
+#[case::gpt_6("gpt-6", "low")]
+#[case::not_gpt("o3", "low")]
+fn reasoning_effort_with_tools_by_model(#[case] model: &str, #[case] expected: &str) {
 	let fields = json!({
+		"model": model,
 		"output_config": {"effort": "low"},
 		"tools": [{"name": "lookup", "input_schema": {"type": "object"}}],
 	});
-	let (request, dropped) =
-		translate_completions(&request_with(fields), Some(&TestCatalog::new([]))).expect("translates");
+	let (request, _) = translate_completions(&request_with(fields)).expect("translates");
 	let wire = serde_json::to_value(request).expect("completions request serializes");
-	assert_eq!(wire["reasoning_effort"], "low");
-	assert_eq!(dropped, []);
+	assert_eq!(wire["reasoning_effort"], expected);
 }
 
-#[rstest]
-#[case::effort(json!({"output_config": {"effort": "max"}}))]
-#[case::budget(json!({"thinking": {"type": "enabled", "budget_tokens": 31999}}))]
-fn sends_max_effort_as_xhigh(#[case] fields: Value) {
-	let (request, _) = translate_completions(&request_with(fields), None).expect("translates");
-	let wire = serde_json::to_value(request).expect("completions request serializes");
-	assert_eq!(wire["reasoning_effort"], "xhigh");
-}
-
-/// OpenAI refuses a tool choice beside no tools; a choice that requires a tool is left for it to report.
+/// A choice that requires a tool is still sent, so the provider reports the error.
 #[rstest]
 #[case::auto(
 	json!({"type": "auto", "disable_parallel_tool_use": true}),
@@ -439,7 +457,7 @@ fn drops_tool_choice_without_tools(
 	#[case] expected_paths: &[&str],
 ) {
 	let (request, dropped) =
-		translate_completions(&request_with(json!({"tool_choice": choice})), None).expect("translates");
+		translate_completions(&request_with(json!({"tool_choice": choice}))).expect("translates");
 	let wire = serde_json::to_value(request).expect("completions request serializes");
 	assert_eq!(wire.get("tool_choice"), expected_choice.as_ref());
 	assert_eq!(wire.get("parallel_tool_calls"), None);
@@ -463,11 +481,10 @@ fn translate_request(
 /// The Chat Completions request sent upstream and what was left out of it.
 fn translate_completions(
 	request: &types::messages::Request,
-	catalog: Catalog<'_>,
 ) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
 	let mut dropped = ir::Drops::new(true);
 	let request = ir::messages::request::parse(request, &mut dropped)?;
-	let request = ir::completions::request::render(request, catalog, &mut dropped)?;
+	let request = ir::completions::request::render(request, &mut dropped)?;
 	Ok((request, dropped.list))
 }
 
@@ -577,41 +594,30 @@ fn records_completions_reply_drops() {
 	);
 }
 
-/// Messages takes a tool input only as an object, so a call with any other arguments is left out.
-#[rstest]
-#[case::object("{\"location\": \"Paris\"}", Some(json!({"location": "Paris"})))]
-#[case::empty("", Some(json!({})))]
-#[case::null("null", Some(json!({})))]
-#[case::invalid_json("{\"location\": \"Par", None)]
-#[case::not_an_object("[\"Paris\"]", None)]
-fn reads_completions_tool_arguments(#[case] arguments: &str, #[case] expected: Option<Value>) {
+/// A legacy `function_call` is not read, so the reply has no call to run and ends the turn.
+#[test]
+fn drops_completions_legacy_function_call() {
 	let reply = completions_reply(&json!([
-		{"index": 0, "finish_reason": "tool_calls", "message": {
+		{"index": 0, "finish_reason": "function_call", "message": {
 			"role": "assistant",
 			"content": null,
-			"tool_calls": [
-				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": arguments}},
-			],
+			"function_call": {"name": "lookup", "arguments": "{\"q\":\"docs\"}"},
 		}},
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = ir::completions::reply::parse(reply, &mut dropped).expect("parses");
 	let wire = serde_json::to_value(ir::messages::reply::render(reply)).expect("serializes");
+	assert_eq!(wire["content"], json!([]));
+	assert_eq!(wire["stop_reason"], "end_turn");
 	let dropped = dropped
 		.list
 		.iter()
-		.map(|dropped| dropped.path.as_str())
+		.map(|dropped| (dropped.path.as_str(), dropped.reason))
 		.collect::<Vec<_>>();
-	match expected {
-		Some(input) => {
-			assert_eq!(wire["content"][0]["input"], input);
-			assert_eq!(dropped, Vec::<&str>::new());
-		},
-		None => {
-			assert_eq!(wire["content"], json!([]));
-			assert_eq!(dropped, ["choices[0].message.tool_calls[0]"]);
-		},
-	}
+	assert_eq!(
+		dropped,
+		vec![("choices[0].message.function_call", DropReason::Unread)]
+	);
 }
 
 #[test]

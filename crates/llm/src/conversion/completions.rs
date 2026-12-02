@@ -64,27 +64,21 @@ pub mod from_messages {
 	use types::messages::typed as messages;
 
 	use crate::conversion::ir;
-	use crate::model_catalog::Catalog;
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, logged_response_parsing, types};
 
-	/// translate an Anthropic messages to an OpenAI completions request
-	pub fn translate(
-		req: &types::messages::Request,
-		catalog: Catalog<'_>,
-	) -> Result<Vec<u8>, AIError> {
-		let xlated = translate_request(req, catalog)?;
+	pub fn translate(req: &types::messages::Request) -> Result<Vec<u8>, AIError> {
+		let xlated = translate_request(req)?;
 		serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)
 	}
 
 	pub fn translate_request(
 		req: &types::messages::Request,
-		catalog: Catalog<'_>,
 	) -> Result<types::completions::typed::Request, AIError> {
 		let mut dropped = ir::Drops::logged("messages request fields not sent to completions");
 		let request = ir::messages::request::parse(req, &mut dropped)?;
-		ir::completions::request::render(request, catalog, &mut dropped)
+		ir::completions::request::render(request, &mut dropped)
 	}
 
 	pub fn translate_response(bytes: &Bytes, model: &str) -> Result<Box<dyn ResponseType>, AIError> {

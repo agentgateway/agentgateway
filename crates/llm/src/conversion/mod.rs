@@ -317,6 +317,17 @@ pub(crate) fn supports_prompt_cache_breakpoint(model: &str) -> bool {
 		.is_some_and(|version| version >= (5, 6))
 }
 
+// OpenAI's Chat Completions refuses function tools beside reasoning for GPT-5 models after
+// GPT-5.2, so those models get a `reasoning_effort` of `none`. Other models are left unchanged.
+fn chat_completions_tools_require_no_reasoning(model: &str) -> bool {
+	let supports_reasoning_with_tools = !model.starts_with("gpt-5")
+		|| model == "gpt-5"
+		|| model.starts_with("gpt-5-")
+		|| model.starts_with("gpt-5.1")
+		|| model.starts_with("gpt-5.2");
+	!supports_reasoning_with_tools
+}
+
 /// Translate an OpenAI `tool_calls[].function.arguments` string into an Anthropic
 /// `tool_use.input` value.
 ///

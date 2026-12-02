@@ -398,8 +398,7 @@ fn render_openai_completions(
 			serde_json::to_vec(&req).map_err(AIError::RequestMarshal)
 		},
 		types::ChatRequest::Messages(req) => {
-			let mut translated =
-				conversion::completions::from_messages::translate_request(&req, ctx.catalog)?;
+			let mut translated = conversion::completions::from_messages::translate_request(&req)?;
 			if !preserves_gemini_signatures(ctx.provider, req.model.as_deref()) {
 				translated.strip_tool_call_extra_content();
 			}
