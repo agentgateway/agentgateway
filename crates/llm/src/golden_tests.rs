@@ -264,6 +264,7 @@ mod requests {
 		("system-roles", &[BEDROCK]),
 		("tool-choice-dropped-tool", &[BEDROCK]),
 		("history-edge-cases", &[BEDROCK]),
+		("empty-tools", &[COMPLETIONS]),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, BEDROCK, VERTEX]),
