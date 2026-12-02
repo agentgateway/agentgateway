@@ -3275,7 +3275,7 @@ impl AIProvider {
 		translation.render_response(
 			bytes,
 			&ChatResponseContext {
-				model: &req.request_model,
+				model: client_model(req),
 				tool_name_map: bedrock_tool_name_map(req),
 				namespaces: namespace_tool_map(req).map(Arc::as_ref),
 			},
@@ -3299,6 +3299,7 @@ impl AIProvider {
 			content: log_content,
 		} = logging;
 		let model = req.request_model.clone();
+		let response_model = client_model(&req).to_string();
 		let input_format = req.input_format;
 		let gemini_json_stream = req.gemini_json_stream;
 		let bedrock_tool_name_map = bedrock_tool_name_map(&req).cloned();
@@ -3412,7 +3413,7 @@ impl AIProvider {
 				ChatStreamContext {
 					buffer_limit: buffer,
 					logger,
-					model: model.to_string(),
+					model: response_model,
 					log_content,
 					tool_name_map: bedrock_tool_name_map,
 					namespaces,
@@ -3753,6 +3754,13 @@ fn bedrock_native_chat(
 ) -> bool {
 	provider.native_chat(endpoint)
 		&& !llm_request.is_some_and(|l| matches!(l.provider_state, Some(ProviderState::Bedrock { .. })))
+}
+
+fn client_model(req: &LLMRequest) -> &str {
+	req
+		.original_model
+		.as_deref()
+		.unwrap_or(req.request_model.as_str())
 }
 
 fn bedrock_tool_name_map(req: &LLMRequest) -> Option<&conversion::bedrock::BedrockToolNameMap> {
