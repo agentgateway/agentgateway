@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use agentgateway::telemetry::trace_attributes::{RequestKind, span_attributes};
+use agentgateway::telemetry::trace_attributes::{RequestKind, SpanAttribute, span_attributes};
 use anyhow::Result;
 
 pub fn generate_tracing() -> Result<()> {
@@ -40,5 +40,22 @@ pub fn generate_tracing() -> Result<()> {
 
 	let xtask_path = std::env::var("CARGO_MANIFEST_DIR")?;
 	fs_err::write(format!("{xtask_path}/../../schema/tracing.md"), markdown)?;
+	fs_err::write(
+		format!("{xtask_path}/../../schema/tracing.json"),
+		live_check_samples(&attributes)?,
+	)?;
 	Ok(())
+}
+
+/// Weaver `live-check` samples: one server span carrying every attribute a synthetic request
+/// exported.
+fn live_check_samples(attributes: &[SpanAttribute]) -> Result<String> {
+	let attributes: Vec<_> = attributes
+		.iter()
+		.filter_map(|a| Some(serde_json::json!({"name": a.name, "type": a.value_type?})))
+		.collect();
+	let samples = serde_json::json!([{
+		"span": {"name": "request", "kind": "server", "attributes": attributes}
+	}]);
+	Ok(serde_json::to_string_pretty(&samples)? + "\n")
 }

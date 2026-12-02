@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agent_core::{Timestamp, strng};
+use opentelemetry::{Array, Value};
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::trace::{SimpleSpanProcessor, SpanData, SpanExporter};
 use prometheus_client::registry::Registry;
@@ -55,6 +56,8 @@ pub struct SpanAttribute {
 	/// Set when the attribute is only emitted under a condition the synthetic requests do not
 	/// exercise.
 	pub condition: Option<&'static str>,
+	/// The Weaver type of the exported value. Unset when no synthetic request reaches it.
+	pub value_type: Option<&'static str>,
 }
 
 /// Attributes that the synthetic requests cannot reach, with the condition that enables them.
@@ -192,6 +195,7 @@ fn llm_request() -> llm::LLMRequest {
 		original_model: None,
 		provider: strng::literal!("openai"),
 		streaming: true,
+		gemini_json_stream: false,
 		params: llm::LLMRequestParams {
 			temperature: Some(0.5),
 			top_p: Some(0.5),
@@ -301,7 +305,21 @@ async fn priced_catalog() -> anyhow::Result<Arc<ModelCatalog>> {
 
 type Scenario = (RequestKind, Box<dyn Fn(&mut RequestLog)>);
 
-fn export(log: RequestLog) -> Vec<String> {
+fn weaver_type(value: &Value) -> Option<&'static str> {
+	Some(match value {
+		Value::Bool(_) => "boolean",
+		Value::I64(_) => "int",
+		Value::F64(_) => "double",
+		Value::String(_) => "string",
+		Value::Array(Array::Bool(_)) => "boolean[]",
+		Value::Array(Array::I64(_)) => "int[]",
+		Value::Array(Array::F64(_)) => "double[]",
+		Value::Array(Array::String(_)) => "string[]",
+		_ => return None,
+	})
+}
+
+fn export(log: RequestLog) -> Vec<(String, Option<&'static str>)> {
 	let (tracer, exporter) = tracer();
 	let mut log = log;
 	log.tracer = Some(tracer.clone());
@@ -313,17 +331,22 @@ fn export(log: RequestLog) -> Vec<String> {
 	let spans = exporter.spans.lock().unwrap();
 	spans
 		.iter()
-		.flat_map(|span| span.attributes.iter().map(|kv| kv.key.as_str().to_string()))
+		.flat_map(|span| {
+			span
+				.attributes
+				.iter()
+				.map(|kv| (kv.key.as_str().to_string(), weaver_type(&kv.value)))
+		})
 		.collect()
 }
 
 /// Returns every attribute the request span can carry, sorted by kind and then name.
 pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 	let catalog = priced_catalog().await?;
-	let mut found: BTreeMap<String, RequestKind> = BTreeMap::new();
-	let mut record = |kind: RequestKind, names: Vec<String>| {
-		for name in names {
-			found.entry(name).or_insert(kind);
+	let mut found: BTreeMap<String, (RequestKind, Option<&'static str>)> = BTreeMap::new();
+	let mut record = |kind: RequestKind, attributes: Vec<(String, Option<&'static str>)>| {
+		for (name, value_type) in attributes {
+			found.entry(name).or_insert((kind, value_type));
 		}
 	};
 
@@ -356,15 +379,18 @@ pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 	// depends on how the caller authenticated. List them from the default configuration.
 	let standard = crate::config::standard_attributes(None)?;
 	for (name, _) in standard.add.iter() {
-		found.entry(name.to_string()).or_insert(RequestKind::Common);
+		found
+			.entry(name.to_string())
+			.or_insert((RequestKind::Common, None));
 	}
 
 	let mut out: Vec<SpanAttribute> = found
 		.into_iter()
-		.map(|(name, kind)| SpanAttribute {
+		.map(|(name, (kind, value_type))| SpanAttribute {
 			name,
 			kind,
 			condition: None,
+			value_type,
 		})
 		.collect();
 	for (name, kind, condition) in CONDITIONAL {
@@ -373,6 +399,7 @@ pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 				name: name.to_string(),
 				kind: *kind,
 				condition: Some(condition),
+				value_type: None,
 			});
 		}
 	}
