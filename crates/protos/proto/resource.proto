@@ -310,6 +310,7 @@ message TLSConfig {
     P256 = 2;
     P384 = 3;
     X25519_MLKEM768 = 4;
+    MLKEM1024 = 5;
   }
 
   bytes cert = 1;

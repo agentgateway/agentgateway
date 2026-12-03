@@ -338,7 +338,7 @@
 |`binds[].listeners[].routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`binds[].listeners[].routes[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`binds[].listeners[].routes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`binds[].listeners[].routes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`binds[].listeners[].routes[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`binds[].listeners[].routes[].policies.backendTunnel`|object|Tunnel settings used when connecting to the backend.|
 |`binds[].listeners[].routes[].policies.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -798,7 +798,7 @@
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`binds[].listeners[].routes[].backends[].ai.policies.http`|object|HTTP protocol settings for this backend.|
@@ -1008,7 +1008,7 @@
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -1180,7 +1180,7 @@
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`binds[].listeners[].routes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`binds[].listeners[].routes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`binds[].listeners[].routes[].backends[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`binds[].listeners[].routes[].backends[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -1331,7 +1331,7 @@
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`binds[].listeners[].tcpRoutes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`binds[].listeners[].tcpRoutes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`binds[].listeners[].tcpRoutes[].backends`|[]object|Weighted backends this TCP route forwards traffic to.|
 |`binds[].listeners[].tcpRoutes[].backends[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -1352,7 +1352,7 @@
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel`|object|Tunnel settings used when connecting to this backend.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -1905,7 +1905,7 @@
 |`policies[].policy.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`policies[].policy.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`policies[].policy.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`policies[].policy.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`policies[].policy.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`policies[].policy.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`policies[].policy.backendTunnel`|object|Tunnel settings used when connecting to the backend.|
 |`policies[].policy.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -2365,7 +2365,7 @@
 |`backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`backends[].ai.policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`backends[].ai.policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`backends[].ai.policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`backends[].ai.policies.http`|object|HTTP protocol settings for this backend.|
@@ -2575,7 +2575,7 @@
 |`backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`backends[].ai.groups[].providers[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`backends[].ai.groups[].providers[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -2745,7 +2745,7 @@
 |`backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`backends[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`backends[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`backends[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`backends[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -3048,7 +3048,7 @@
 |`routeGroups[].routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routeGroups[].routes[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routeGroups[].routes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routeGroups[].routes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routeGroups[].routes[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routeGroups[].routes[].policies.backendTunnel`|object|Tunnel settings used when connecting to the backend.|
 |`routeGroups[].routes[].policies.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -3508,7 +3508,7 @@
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routeGroups[].routes[].backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routeGroups[].routes[].backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routeGroups[].routes[].backends[].ai.policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`routeGroups[].routes[].backends[].ai.policies.http`|object|HTTP protocol settings for this backend.|
@@ -3718,7 +3718,7 @@
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -3890,7 +3890,7 @@
 |`routeGroups[].routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routeGroups[].routes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routeGroups[].routes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routeGroups[].routes[].backends[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`routeGroups[].routes[].backends[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -4684,7 +4684,7 @@
 |`routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routes[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routes[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routes[].policies.backendTunnel`|object|Tunnel settings used when connecting to the backend.|
 |`routes[].policies.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -5144,7 +5144,7 @@
 |`routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routes[].backends[].ai.policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routes[].backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routes[].backends[].ai.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routes[].backends[].ai.policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routes[].backends[].ai.policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`routes[].backends[].ai.policies.http`|object|HTTP protocol settings for this backend.|
@@ -5354,7 +5354,7 @@
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`routes[].backends[].ai.groups[].providers[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -5526,7 +5526,7 @@
 |`routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`routes[].backends[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`routes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`routes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`routes[].backends[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`routes[].backends[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`routes[].backends[].policies.http`|object|HTTP protocol settings for this backend.|
@@ -5678,7 +5678,7 @@
 |`tcpRoutes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`tcpRoutes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`tcpRoutes[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`tcpRoutes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`tcpRoutes[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`tcpRoutes[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`tcpRoutes[].backends`|[]object|Weighted backends this TCP route forwards traffic to.|
 |`tcpRoutes[].backends[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -5699,7 +5699,7 @@
 |`tcpRoutes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`tcpRoutes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`tcpRoutes[].backends[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`tcpRoutes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`tcpRoutes[].backends[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`tcpRoutes[].backends[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`tcpRoutes[].backends[].policies.backendTunnel`|object|Tunnel settings used when connecting to this backend.|
 |`tcpRoutes[].backends[].policies.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -5785,7 +5785,7 @@
 |`llm.providers[].defaults.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.providers[].defaults.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`llm.providers[].defaults.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`llm.providers[].defaults.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`llm.providers[].defaults.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`llm.providers[].defaults.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`llm.providers[].defaults.tls`|object|TLS configuration for connecting to the LLM provider.|
 |`llm.providers[].defaults.tls.cert`|string|Client certificate file to present to the backend.|
@@ -5796,7 +5796,7 @@
 |`llm.providers[].defaults.tls.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.providers[].defaults.tls.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`llm.providers[].defaults.tls.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`llm.providers[].defaults.tls.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`llm.providers[].defaults.tls.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`llm.providers[].defaults.tls.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`llm.providers[].defaults.auth`|[`<BackendAuth>`](#backendauth)|Authentication configuration for connecting to the LLM provider.|
 |`llm.providers[].defaults.health`|object|Outlier detection and health checking for this provider backend.|
@@ -5887,7 +5887,7 @@
 |`llm.models[].backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.models[].backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`llm.models[].backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`llm.models[].backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`llm.models[].backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`llm.models[].backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`llm.models[].tls`|object|tls configures TLS when connecting to the LLM provider.|
 |`llm.models[].tls.cert`|string|Client certificate file to present to the backend.|
@@ -5898,7 +5898,7 @@
 |`llm.models[].tls.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.models[].tls.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`llm.models[].tls.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`llm.models[].tls.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`llm.models[].tls.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`llm.models[].tls.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`llm.models[].auth`|[`<BackendAuth>`](#backendauth)|auth configures authentication when connecting to the LLM provider.|
 |`llm.models[].health`|object|health configures outlier detection for this model backend.|
@@ -6414,7 +6414,7 @@
 |`mcp.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`mcp.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`mcp.policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`mcp.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`mcp.policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`mcp.policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`mcp.policies.backendTunnel`|object|Tunnel settings used when connecting to the backend.|
 |`mcp.policies.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -6937,7 +6937,7 @@
 |`mcp.endpoints[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`mcp.endpoints[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`mcp.endpoints[].policies.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`mcp.endpoints[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`mcp.endpoints[].policies.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`mcp.endpoints[].policies.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`mcp.endpoints[].policies.backendTunnel`|object|Tunnel settings used when connecting to the backend.|
 |`mcp.endpoints[].policies.backendTunnel.proxy`|object|Proxy backend used to tunnel the connection.<br>Exactly one of service, host, or backend may be set.|
@@ -7473,7 +7473,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendPolicies>.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`<BackendPolicies>.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`<BackendPolicies>.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`<BackendPolicies>.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`<BackendPolicies>.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`<BackendPolicies>.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`<BackendPolicies>.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`<BackendPolicies>.http`|object|HTTP protocol settings for this backend.|
@@ -7887,7 +7887,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<CalloutBackendPolicies>.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`<CalloutBackendPolicies>.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
 |`<CalloutBackendPolicies>.backendTLS.subjectAltNames`|[]string|Additional subject alternative names accepted for the backend certificate.|
-|`<CalloutBackendPolicies>.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`.|
+|`<CalloutBackendPolicies>.backendTLS.keyExchangeGroups`|[]enum|Key exchange groups allowed for negotiating TLS.<br>Possible values: `X25519`, `P-256`, `P-384`, `X25519_MLKEM768`, `MLKEM1024`.|
 |`<CalloutBackendPolicies>.backendTLS.spiffe`|object|Get the gateway's client identity and trust roots from the SPIFFE Workload API.<br>Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.<br>Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).<br>Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.<br>The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID<br>from the gateway's local trust domain is accepted.|
 |`<CalloutBackendPolicies>.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to this backend.|
 |`<CalloutBackendPolicies>.http`|object|HTTP protocol settings for this backend.|

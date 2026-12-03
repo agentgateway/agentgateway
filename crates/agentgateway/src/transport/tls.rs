@@ -233,6 +233,7 @@ pub enum KeyExchangeGroup {
 	#[serde(rename = "P-384")]
 	P384,
 	X25519_MLKEM768,
+	MLKEM1024,
 }
 
 impl KeyExchangeGroup {
@@ -242,6 +243,7 @@ impl KeyExchangeGroup {
 			KeyExchangeGroup::P256 => "P-256",
 			KeyExchangeGroup::P384 => "P-384",
 			KeyExchangeGroup::X25519_MLKEM768 => "X25519_MLKEM768",
+			KeyExchangeGroup::MLKEM1024 => "MLKEM1024",
 		}
 	}
 
@@ -252,6 +254,7 @@ impl KeyExchangeGroup {
 			KeyExchangeGroup::P256 => rustls::crypto::aws_lc_rs::kx_group::SECP256R1,
 			KeyExchangeGroup::P384 => rustls::crypto::aws_lc_rs::kx_group::SECP384R1,
 			KeyExchangeGroup::X25519_MLKEM768 => rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768,
+			KeyExchangeGroup::MLKEM1024 => rustls::crypto::aws_lc_rs::kx_group::MLKEM1024,
 		}
 	}
 
@@ -261,8 +264,9 @@ impl KeyExchangeGroup {
 			KeyExchangeGroup::X25519 => rustls_symcrypt::X25519,
 			KeyExchangeGroup::P256 => rustls_symcrypt::SECP256R1,
 			KeyExchangeGroup::P384 => rustls_symcrypt::SECP384R1,
-			// SymCrypt has no MLKEM; fall back to X25519.
+			// SymCrypt has no MLKEM; fall back to the closest classical group.
 			KeyExchangeGroup::X25519_MLKEM768 => rustls_symcrypt::X25519,
+			KeyExchangeGroup::MLKEM1024 => rustls_symcrypt::SECP384R1,
 		}
 	}
 }
