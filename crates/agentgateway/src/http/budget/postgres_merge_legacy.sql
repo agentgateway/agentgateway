@@ -26,4 +26,5 @@ ON CONFLICT(budget_id) DO UPDATE SET
     END,
     updated_at = GREATEST(budget_usage.updated_at, excluded.updated_at)
 WHERE excluded.window_end >= budget_usage.window_end
-   OR excluded.window_end - excluded.window_start <> budget_usage.window_end - budget_usage.window_start;
+   OR (excluded.window_end > budget_usage.window_start
+       AND excluded.window_end - excluded.window_start <> budget_usage.window_end - budget_usage.window_start);

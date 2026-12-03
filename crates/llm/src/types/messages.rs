@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{
 	ContentScope, NormalizedMessage, NormalizedMessagePart, OutputMessage, OutputMessagePart,
-	RequestType, ResponseType, SimpleChatCompletionMessage, visit_json_at,
+	RequestText, RequestType, ResponseType, SimpleChatCompletionMessage, visit_json_at,
 };
 use crate::webhook::{Message, ResponseChoice};
 use crate::{AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse};
@@ -269,10 +269,21 @@ pub struct Usage {
 	pub cache_read_input_tokens: Option<u64>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub service_tier: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub speed: Option<String>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub iterations: Vec<UsageIteration>,
 	#[serde(flatten, default)]
 	pub rest: serde_json::Value,
+}
+
+/// Anthropic reports fast mode in `usage.speed` rather than `service_tier`; treat it as the "fast"
+/// service tier so it is priced at fast rates.
+pub(crate) fn served_tier(service_tier: Option<&str>, speed: Option<&str>) -> Option<Strng> {
+	match speed {
+		Some("fast") => Some(strng::literal!("fast")),
+		_ => service_tier.map(Into::into),
+	}
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize, PartialEq, Eq)]
@@ -522,7 +533,6 @@ impl RequestType for Request {
 			input_format: InputFormat::Messages,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: model,
-			original_model: None,
 			provider,
 			streaming: self.stream.unwrap_or_default(),
 			params: LLMRequestParams {
@@ -540,8 +550,7 @@ impl RequestType for Request {
 					.and_then(|c| c.effort.as_deref())
 					.and_then(crate::ReasoningEffort::parse),
 			},
-			prompt: Default::default(),
-			provider_state: None,
+			..Default::default()
 		};
 		Ok(llm)
 	}
@@ -576,9 +585,22 @@ impl RequestType for Request {
 		self.messages = message_prompts.into_iter().map(Into::into).collect();
 	}
 
-	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ContentScope, &mut String)) {
+	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String)) {
+		// get_messages() omits an empty system prompt, so it takes no index
+		let has_system = match &self.system {
+			Some(TextBlock::Text(text)) => !text.is_empty(),
+			Some(TextBlock::Array(parts)) => parts
+				.iter()
+				.any(|part| part.text().is_some_and(|text| !text.is_empty())),
+			None => false,
+		};
+		let system = if has_system {
+			RequestText::in_message(ContentScope::SystemPrompt, 0)
+		} else {
+			ContentScope::SystemPrompt.into()
+		};
 		match &mut self.system {
-			Some(TextBlock::Text(text)) => f(ContentScope::SystemPrompt, text),
+			Some(TextBlock::Text(text)) => f(system, text),
 			Some(TextBlock::Array(parts)) => {
 				crate::types::scan_text_runs(
 					parts,
@@ -586,18 +608,20 @@ impl RequestType for Request {
 					TextPart::text_mut,
 					TextPart::rest_mut,
 					PRESERVED_REST_KEYS,
-					&mut |text| f(ContentScope::SystemPrompt, text),
+					&mut |text| f(system, text),
 				);
 			},
 			None => {},
 		}
-		for msg in &mut self.messages {
+		for (index, msg) in self.messages.iter_mut().enumerate() {
+			let content =
+				RequestText::in_message(ContentScope::Messages, index + usize::from(has_system));
 			match &mut msg.content {
-				Some(ContentBlock::Text(text)) => f(ContentScope::Messages, text),
+				Some(ContentBlock::Text(text)) => f(content, text),
 				Some(ContentBlock::Array(parts)) => {
 					for part in parts.iter_mut() {
 						if let ContentPart::Unknown(value) = part {
-							visit_tool_part_text(value, f);
+							visit_tool_part_text(value, &mut |scope, text| f(scope.into(), text));
 						}
 					}
 					crate::types::scan_text_runs(
@@ -606,7 +630,7 @@ impl RequestType for Request {
 						ContentPart::text_mut,
 						ContentPart::rest_mut,
 						PRESERVED_REST_KEYS,
-						&mut |text| f(ContentScope::Messages, text),
+						&mut |text| f(content, text),
 					);
 				},
 				None => {},
@@ -937,13 +961,19 @@ impl ResponseType for Response {
 			pages: None,
 			audio_seconds: None,
 			provider_model: Some(strng::new(&self.model)),
+			served_model: None,
+			response_id: Some(strng::new(&self.id)),
+			finish_reasons: super::finish_reasons([self.stop_reason.as_deref()]),
 			count_tokens: None,
 			reasoning_tokens: None,
 			cache_creation_input_tokens: usage.cache_creation_input_tokens,
 			cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
 			cache_creation_12h_input_tokens: None,
 			cached_input_tokens: usage.cache_read_input_tokens,
-			service_tier: self.usage.service_tier.as_deref().map(Into::into),
+			service_tier: served_tier(
+				self.usage.service_tier.as_deref(),
+				self.usage.speed.as_deref(),
+			),
 			usage_lines: usage_lines(&self.usage.iterations),
 			completion: if log_content.completion {
 				Some(
@@ -1247,6 +1277,7 @@ pub mod typed {
 		fn from(_: CacheControlEphemeral) -> Self {
 			PromptCacheBreakpointParam {
 				mode: super::super::completions::typed::PromptCacheBreakpointParamMode::Explicit,
+				ttl: None,
 			}
 		}
 	}
@@ -1329,20 +1360,13 @@ pub mod typed {
 		Enabled {
 			budget_tokens: u64,
 			#[serde(default, skip_serializing_if = "Option::is_none")]
-			display: Option<ThinkingDisplay>,
+			display: Option<String>,
 		},
 		Disabled {},
 		Adaptive {
 			#[serde(default, skip_serializing_if = "Option::is_none")]
-			display: Option<ThinkingDisplay>,
+			display: Option<String>,
 		},
-	}
-
-	#[derive(Clone, Copy, Serialize, Deserialize, Debug, Eq, PartialEq)]
-	#[serde(rename_all = "snake_case")]
-	pub enum ThinkingDisplay {
-		Summarized,
-		Omitted,
 	}
 
 	#[derive(Clone, Copy, Serialize, Deserialize, Debug, Eq, PartialEq)]
@@ -1458,6 +1482,8 @@ pub mod typed {
 		},
 		MessageDelta {
 			delta: MessageDelta,
+			// Absent on Bedrock's guardrail responses.
+			#[serde(default)]
 			usage: MessageDeltaUsage,
 		},
 		MessageStop,
@@ -1647,6 +1673,10 @@ pub mod typed {
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub service_tier: Option<String>,
 
+		/// The speed used to serve the request (`"fast"` or `"standard"`).
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub speed: Option<String>,
+
 		#[serde(default, skip_serializing_if = "Vec::is_empty")]
 		pub iterations: Vec<super::UsageIteration>,
 	}
@@ -1834,9 +1864,18 @@ pub mod typed {
 				cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
 				cache_creation_12h_input_tokens: None,
 				cached_input_tokens: usage.cache_read_input_tokens,
-				service_tier: self.usage.service_tier.as_deref().map(Into::into),
+				service_tier: super::served_tier(
+					self.usage.service_tier.as_deref(),
+					self.usage.speed.as_deref(),
+				),
 				usage_lines: super::usage_lines(&self.usage.iterations),
 				provider_model: Some(agent_core::strng::new(&self.model)),
+				served_model: None,
+				response_id: Some(agent_core::strng::new(&self.id)),
+				finish_reasons: crate::types::finish_reasons([self
+					.stop_reason
+					.as_ref()
+					.and_then(crate::types::serialize_str)]),
 				count_tokens: None,
 				completion: if log_content.completion {
 					Some(
@@ -2104,6 +2143,7 @@ mod tests {
 				cache_creation_input_tokens: None,
 				cache_read_input_tokens: None,
 				service_tier: None,
+				speed: None,
 				iterations: vec![],
 				rest: Default::default(),
 			},

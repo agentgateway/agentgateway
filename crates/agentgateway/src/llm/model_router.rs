@@ -86,6 +86,7 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			Some(Op::CountTokens),
 		),
 		("/v1/chat/completions", Some(Completions), Some(Op::Chat)),
+		("/v1/completions", Some(Detect), Some(Op::TextCompletion)),
 		("/v1/messages", Some(Messages), Some(Op::Chat)),
 		("/v1/responses", Some(Responses), Some(Op::Chat)),
 		("/v1/responses/compact", Some(Detect), Some(Op::Compaction)),
@@ -118,6 +119,15 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 		template: path,
 	})
 	.collect::<Vec<_>>();
+	// Before the generic `:rawPredict` route, which would treat `count-tokens` as a model.
+	endpoints.push(ServingEndpoint {
+		matcher: EndpointMatch::Regex(regex::Regex::new(
+			r"^/(?P<version>v(?:[0-9]+|[0-9]+beta[0-9]+))/projects/[^/]+/locations/[^/]+/publishers/anthropic/models/count-tokens:rawPredict$"
+		).expect("valid Vertex count-tokens route regex")),
+		route_type: Some(AnthropicTokenCount),
+		operation: Some(Op::CountTokens),
+		template: "/${version}/projects/{project}/locations/{location}/publishers/anthropic/models/count-tokens:rawPredict",
+	});
 	for (suffix, route_type, operation, gemini) in [
 		("rawPredict|streamRawPredict", Messages, Op::Chat, false),
 		(
@@ -127,6 +137,12 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			true,
 		),
 		("countTokens", GeminiCountTokens, Op::CountTokens, true),
+		(
+			"embedContent|batchEmbedContents",
+			Detect,
+			Op::Embeddings,
+			false,
+		),
 	] {
 		endpoints.push(ServingEndpoint {
 			matcher: EndpointMatch::Regex(regex::Regex::new(&format!(
@@ -224,7 +240,12 @@ pub struct VirtualModelRoute {
 #[apply(schema_ser_schema!)]
 pub enum VirtualModelRouting {
 	Weighted(Vec<WeightedTarget>),
-	Failover { backend: RouteBackendReference },
+	Failover {
+		backend: RouteBackendReference,
+		/// Target model names in priority order, used only to describe the virtual model.
+		#[serde(skip_serializing_if = "Vec::is_empty")]
+		targets: Vec<strng::Strng>,
+	},
 	Conditional(Vec<ConditionalTarget>),
 	Callout(Arc<llm::router_callout::VirtualModelCallout>),
 }
@@ -280,8 +301,7 @@ pub struct ResolvedBackend {
 }
 
 pub enum ResolveResult {
-	/// A response the router serves itself, such as the model list.
-	DirectResponse(Response),
+	ModelDiscovery(Response),
 	Rejected(ProxyResponseReason, Response),
 	Error(Error),
 	Backend(ResolvedBackend),
@@ -443,7 +463,7 @@ impl ModelRouter {
 			return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, response);
 		}
 		if is_model_list_request(req) {
-			return ResolveResult::DirectResponse(self.model_list_response(req, catalog));
+			return ResolveResult::ModelDiscovery(self.model_list_response(req, catalog));
 		}
 		let requested_model = match requested_model(req).await {
 			Ok(requested_model) => requested_model,
@@ -505,8 +525,9 @@ impl ModelRouter {
 							// Now check it still matches the model match (e.g 'foo/*') and we are authorized for this model
 							model_name_matches(&model.name, name) && api_key_model_authorized(req, name)
 						})
-						.map(|(id, name)| {
-							llm::model_list::ModelInfo::new(
+						.map(|(id, name)| llm::model_list::ModelInfo {
+							preferred_endpoints: discovery.preferred_endpoints(id, &catalog),
+							..llm::model_list::ModelInfo::new(
 								name.into_owned(),
 								model.created,
 								Some(discovery.provider.clone()),
@@ -569,22 +590,30 @@ impl ModelRouter {
 		model: &VirtualModelRoute,
 		catalog: &llm::catalog::CatalogSnapshot,
 	) -> llm::model_list::ModelInfo {
-		let targets: Vec<&str> = match &model.routing {
-			VirtualModelRouting::Weighted(targets) => targets.iter().map(|t| t.model.as_str()).collect(),
-			VirtualModelRouting::Conditional(targets) => {
-				targets.iter().map(|t| t.model.as_str()).collect()
+		let targets: Vec<(&str, bool)> = match &model.routing {
+			VirtualModelRouting::Weighted(targets) => targets
+				.iter()
+				.map(|t| (t.model.as_str(), t.invalid))
+				.collect(),
+			VirtualModelRouting::Conditional(targets) => targets
+				.iter()
+				.map(|t| (t.model.as_str(), t.invalid))
+				.collect(),
+			// Failover targets are always concrete models.
+			VirtualModelRouting::Failover { targets, .. } => {
+				targets.iter().map(|t| (t.as_str(), false)).collect()
 			},
-			// Failover targets are compiled into a backend and callouts pick targets at request time.
-			VirtualModelRouting::Failover { .. } | VirtualModelRouting::Callout(_) => vec![],
+			// Callouts pick targets at request time.
+			VirtualModelRouting::Callout(_) => vec![],
 		};
 		let targets = targets
 			.into_iter()
-			.map(|target| {
-				// An unresolved target leaves its metadata unknown rather than being skipped.
+			.map(|(target, invalid)| {
+				// An unresolved or invalid target leaves its metadata unknown rather than being skipped.
 				match self
 					.models
 					.iter()
-					.find(|route| model_name_matches(&route.name, target))
+					.find(|route| !invalid && model_name_matches(&route.name, target))
 				{
 					Some(route) => model_info(route, target.to_string(), catalog),
 					None => llm::model_list::ModelInfo::default(),
@@ -622,7 +651,7 @@ impl ModelRouter {
 						},
 					}
 				},
-				VirtualModelRouting::Failover { backend } => {
+				VirtualModelRouting::Failover { backend, .. } => {
 					// A callout earlier in the chain may have set fields; apply them since we will not reach the
 					// rewrite below. The failover providers override the model themselves.
 					if !fields.is_empty()
@@ -899,11 +928,15 @@ fn model_info(
 	let Some(discovery) = &route.discovery else {
 		return llm::model_list::ModelInfo::new(name, route.created, None, None);
 	};
-	let entry = catalog
+	let id = catalog
 		.model_ids(&discovery.provider)
 		.map(|ids| discovery.catalog_model(&name, ids))
-		.and_then(|id| catalog.model(&discovery.provider, &id));
-	llm::model_list::ModelInfo::new(name, route.created, Some(discovery.provider.clone()), entry)
+		.unwrap_or_else(|| discovery.model.as_deref().unwrap_or(&name).to_string());
+	let entry = catalog.model(&discovery.provider, &id);
+	llm::model_list::ModelInfo {
+		preferred_endpoints: discovery.preferred_endpoints(&id, catalog),
+		..llm::model_list::ModelInfo::new(name, route.created, Some(discovery.provider.clone()), entry)
+	}
 }
 
 fn is_responses_websocket(req: &Request) -> bool {
@@ -975,7 +1008,7 @@ fn model_name_matches(pattern: &str, model: &str) -> bool {
 }
 
 /// Exposes the request model as `llm.requestModel` and, if requested, the parsed JSON body as
-/// `llmRequest` to policy CEL.
+/// `llmRequest` to policy CEL. Multipart requests only expose model metadata.
 pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -> RouterResult<()> {
 	// Clear first so a failed parse below leaves no model rather than a stale one. This runs again
 	// after route policies and virtual model rewrites, so keep the model seen first.
@@ -983,13 +1016,14 @@ pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -
 		.extensions_mut()
 		.remove::<cel::RequestModel>()
 		.map(|m| m.original_model);
+	let include_json_body = include_body && multipart_boundary(req).is_none();
 	let path_model = llm::types::detect::extract_model_from_path(req.uri().path()).is_some();
-	if include_body || !path_model {
+	if include_json_body || !path_model {
 		// Reject unreadable bodies (too large, or failing to decode) rather than evaluating policies
 		// without the model. A failed decode also leaves the body unusable.
 		body_bytes(req).await?;
 	}
-	if include_body {
+	if include_json_body {
 		let _ = json_body(req).await;
 	}
 	if let Ok(requested) = requested_model(req).await {
@@ -1152,15 +1186,18 @@ pub(crate) fn rewrite_uri_model(req: &mut Request, target: &str) -> RouterResult
 }
 
 pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
-	if path.ends_with(":streamRawPredict") || path.ends_with(":rawPredict") {
-		return rewrite_publishers_path_model(path, target);
+	if let Some((prefix, _, method)) = llm::types::detect::vertex_publisher_model_path(path) {
+		return Some(format!(
+			"{prefix}/models/{}:{method}",
+			encode_model_path_segment(target)
+		));
 	}
 	if path.ends_with(":generateContent")
 		|| path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":countTokens")
 	{
 		if path.contains("/publishers/") {
-			return rewrite_publishers_path_model(path, target);
+			return None;
 		}
 		// Gemini API: /v1beta/models/{model}:{suffix}
 		let (prefix, rest) = path.split_once("/models/")?;
@@ -1186,22 +1223,6 @@ pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 		}
 	}
 	None
-}
-
-fn rewrite_publishers_path_model(path: &str, target: &str) -> Option<String> {
-	// Vertex: .../publishers/{publisher}/models/{model}:{suffix}
-	// Preserve the publisher from the path; only rewrite the model id. Matching only
-	// `publishers/anthropic` incorrectly dropped virtual-model rewrites for other publishers.
-	let (prefix, rest) = path.split_once("/publishers/")?;
-	let (publisher, after_publisher) = rest.split_once("/models/")?;
-	if publisher.is_empty() {
-		return None;
-	}
-	let (_, suffix) = after_publisher.split_once(':')?;
-	Some(format!(
-		"{prefix}/publishers/{publisher}/models/{}:{suffix}",
-		encode_model_path_segment(target)
-	))
 }
 
 fn encode_model_path_segment(model: &str) -> String {
@@ -1237,6 +1258,7 @@ pub(crate) async fn rewrite_multipart_request_model(
 pub(crate) async fn multipart_model(body: &Bytes, boundary: &str) -> RouterResult<String> {
 	let stream = stream::once(std::future::ready(Ok::<Bytes, multer::Error>(body.clone())));
 	let mut multipart = multer::Multipart::new(stream, boundary);
+	let mut model = None;
 	while let Some(field) = multipart.next_field().await.map_err(|err| {
 		tracing::debug!(%err, "failed to parse LLM multipart request body");
 		Box::new(llm_error_response(
@@ -1245,22 +1267,33 @@ pub(crate) async fn multipart_model(body: &Bytes, boundary: &str) -> RouterResul
 			"invalid_request_body",
 		))
 	})? {
-		if field.name() == Some("model") {
-			return field.text().await.map_err(|err| {
-				tracing::debug!(%err, "failed to parse LLM multipart model field");
-				Box::new(llm_error_response(
-					::http::StatusCode::BAD_REQUEST,
-					"LLM multipart request body has invalid string field 'model'",
-					"invalid_model",
-				))
-			});
+		if field.name() != Some("model") {
+			continue;
 		}
+		// Upstreams disagree on which duplicate form field wins, so the model must be unambiguous.
+		if model.is_some() {
+			return Err(Box::new(llm_error_response(
+				::http::StatusCode::BAD_REQUEST,
+				"LLM multipart request body has duplicate field 'model'",
+				"invalid_model",
+			)));
+		}
+		model = Some(field.text().await.map_err(|err| {
+			tracing::debug!(%err, "failed to parse LLM multipart model field");
+			Box::new(llm_error_response(
+				::http::StatusCode::BAD_REQUEST,
+				"LLM multipart request body has invalid string field 'model'",
+				"invalid_model",
+			))
+		})?);
 	}
-	Err(Box::new(llm_error_response(
-		::http::StatusCode::BAD_REQUEST,
-		"LLM multipart request body is missing string field 'model'",
-		"missing_model",
-	)))
+	model.ok_or_else(|| {
+		Box::new(llm_error_response(
+			::http::StatusCode::BAD_REQUEST,
+			"LLM multipart request body is missing string field 'model'",
+			"missing_model",
+		))
+	})
 }
 
 pub(crate) async fn rewrite_multipart_body_model(
@@ -1669,6 +1702,7 @@ mod tests {
 							target: RouteBackendTarget::Invalid,
 							inline_policies: vec![],
 						},
+						targets: vec![],
 					},
 				},
 			],
@@ -1793,7 +1827,7 @@ mod tests {
 			router.trace_path(&req).as_deref(),
 			Some("/public/foo/v1/models")
 		);
-		let ResolveResult::DirectResponse(response) = router
+		let ResolveResult::ModelDiscovery(response) = router
 			.resolve(
 				&mut req,
 				&llm::catalog::ModelCatalog::default(),
@@ -2336,6 +2370,56 @@ mod tests {
 		assert!(rewritten.is_none());
 	}
 
+	#[rstest::rstest]
+	#[case("/v1/audio/transcriptions", "audio-model", None)]
+	#[case(
+		"/v1beta/models/path-model:generateContent",
+		"path-model",
+		Some(BufferLimit(0))
+	)]
+	#[tokio::test]
+	async fn llm_cel_context_exposes_multipart_model_without_json_body(
+		#[case] path: &str,
+		#[case] expected_model: &str,
+		#[case] limit: Option<BufferLimit>,
+	) {
+		let body = Bytes::from_static(
+			concat!(
+				"--audio-boundary\r\n",
+				"Content-Disposition: form-data; name=\"model\"\r\n",
+				"\r\n",
+				"audio-model\r\n",
+				"--audio-boundary--\r\n",
+			)
+			.as_bytes(),
+		);
+		let mut req = ::http::Request::builder()
+			.uri(path)
+			.header(
+				::http::header::CONTENT_TYPE,
+				"multipart/form-data; boundary=audio-boundary",
+			)
+			.body(http::Body::from(body.clone()))
+			.unwrap();
+
+		if let Some(limit) = limit {
+			req.extensions_mut().insert(limit);
+		}
+
+		set_llm_cel_context(&mut req, true)
+			.await
+			.expect("multipart request should populate CEL model metadata");
+		let model = req.extensions().get::<cel::RequestModel>().unwrap();
+		assert_eq!(model.request_model.as_str(), expected_model);
+		assert!(req.body().extension::<crate::json::ParsedJson>().is_none());
+		assert_eq!(
+			http::read_body_with_limit(req.into_body(), 1024)
+				.await
+				.expect("multipart request body"),
+			body
+		);
+	}
+
 	#[tokio::test]
 	async fn body_bytes_rejects_json_body_over_buffer_limit() {
 		let request_body = br#"{"model":"real-model","messages":[{"role":"user","content":"this part is over the limit"}]}"#;
@@ -2445,6 +2529,10 @@ mod tests {
 	#[test]
 	fn native_routes_send_custom_endpoints_through_detect() {
 		assert_eq!(classify_route("/v1/ocr"), Some(llm::RouteType::Detect));
+		assert_eq!(
+			classify_route("/v1/completions"),
+			Some(llm::RouteType::Detect)
+		);
 	}
 
 	#[test]
@@ -2497,6 +2585,10 @@ mod tests {
 		assert_eq!(
 			classify("/v1/projects/p/locations/us/publishers/anthropic/models/m:streamRawPredict"),
 			llm::RouteType::Messages
+		);
+		assert_eq!(
+			classify("/v1/projects/p/locations/us/publishers/anthropic/models/count-tokens:rawPredict"),
+			llm::RouteType::AnthropicTokenCount
 		);
 		assert_eq!(classify("/v1/messages"), llm::RouteType::Messages);
 		assert_eq!(

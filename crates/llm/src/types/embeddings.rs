@@ -2,7 +2,7 @@ use agent_core::prelude::Strng;
 use agent_core::strng;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{ContentScope, RequestType};
+use crate::types::RequestType;
 use crate::{
 	AIError, InputFormat, LLMRequest, LLMRequestParams, SimpleChatCompletionMessage, json,
 };
@@ -81,14 +81,10 @@ impl RequestType for Request {
 	fn to_llm_request(&self, provider: Strng, _tokenize: bool) -> Result<LLMRequest, AIError> {
 		let model = strng::new(self.model.as_deref().unwrap_or_default());
 		Ok(LLMRequest {
-			// We never tokenize these, so always empty
-			input_tokens: None,
 			input_format: InputFormat::Embeddings,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: model,
-			original_model: None,
 			provider,
-			streaming: false,
 			params: LLMRequestParams {
 				temperature: None,
 				top_p: None,
@@ -103,8 +99,7 @@ impl RequestType for Request {
 				dimensions: self.dimensions.map(|d| d as u64),
 				reasoning_effort: None,
 			},
-			prompt: Default::default(),
-			provider_state: None,
+			..Default::default()
 		})
 	}
 
@@ -116,7 +111,7 @@ impl RequestType for Request {
 		unimplemented!("set_messages is used for prompt guard; prompt guard is disable for embeddings.")
 	}
 
-	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(ContentScope, &mut String)) {
+	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::RequestText, &mut String)) {
 		unimplemented!(
 			"visit_text_mut is used for prompt guard; prompt guard is disable for embeddings."
 		)

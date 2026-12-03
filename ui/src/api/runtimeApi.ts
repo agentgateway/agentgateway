@@ -23,6 +23,18 @@ export interface RuntimeInfo {
 		gatewayMode: 'standalone' | 'xds';
 		configStoreMode: 'file' | 'hybrid' | 'readOnly';
 	};
+	/** Which sections the effective config sets. Absent when the config cannot be read. */
+	config?: {
+		llm: boolean;
+		mcp: boolean;
+		traffic: boolean;
+		binds: boolean;
+		/** Where the browser reaches each surface. A surface the config does not set has none. */
+		endpoints: {
+			llm?: RuntimeEndpoint;
+			mcp?: RuntimeEndpoint;
+		};
+	};
 	/** Standalone config reload state; mirrors the config_synchronized metric. */
 	configReload: {
 		/** False when the most recent reload failed and the runtime kept the previous config. */
@@ -31,6 +43,12 @@ export interface RuntimeInfo {
 		lastError: string | null;
 	};
 }
+
+export type RuntimeEndpoint =
+	// Served by the listener that serves the UI, below ui.basePath.
+	| { kind: 'sameOrigin'; basePath: string }
+	// Served on another port of the host the UI was loaded from.
+	| { kind: 'listener'; port: number; scheme: 'http' | 'https' };
 
 export function getRuntimeInfo() {
 	return requestJson<RuntimeInfo>('/api/runtime');

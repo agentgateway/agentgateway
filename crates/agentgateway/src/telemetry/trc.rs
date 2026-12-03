@@ -459,6 +459,13 @@ pub(crate) fn to_otel(v: &ValueBag) -> opentelemetry::Value {
 		opentelemetry::Value::I64(b)
 	} else if let Some(b) = v.to_f64() {
 		opentelemetry::Value::F64(b)
+	} else if let Some(seq) = v.to_str_seq::<Vec<Option<std::borrow::Cow<str>>>>()
+		&& let Some(seq) = seq
+			.into_iter()
+			.map(|s| s.map(|s| s.into_owned().into()))
+			.collect::<Option<Vec<_>>>()
+	{
+		opentelemetry::Value::Array(opentelemetry::Array::String(seq))
 	} else {
 		opentelemetry::Value::String(v.to_string().into())
 	}
@@ -810,6 +817,18 @@ mod tests {
 	use crate::transport::stream::TCPConnectionInfo;
 
 	#[test]
+	fn to_otel_exports_string_sequences_as_arrays() {
+		let reasons = vec![strng::new("stop"), strng::new("length")];
+		assert_eq!(
+			to_otel(&ValueBag::capture_serde1(&reasons)),
+			opentelemetry::Value::Array(opentelemetry::Array::String(vec![
+				"stop".into(),
+				"length".into()
+			]))
+		);
+	}
+
+	#[test]
 	fn traceparent_parses_valid_and_rejects_malformed() {
 		let valid = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 		assert_eq!(
@@ -886,6 +905,7 @@ mod tests {
 			otlp_filter: None,
 			otlp_fields: LoggingFields::default(),
 			metric_fields: MetricFields::default(),
+			standard_attributes: LoggingFields::default(),
 			database_fields: LoggingFields::default(),
 		};
 		let mut registry = Registry::default();
@@ -928,6 +948,7 @@ mod tests {
 		let otlp_fields = LoggingFields::default();
 		let metric_fields = Arc::new(MetricFields::default());
 		let database_fields = LoggingFields::default();
+		let standard_attributes = LoggingFields::default();
 		let cel_exec = CelLoggingExecutor {
 			executor: crate::cel::Executor::new_empty(),
 			filter: &filter,
@@ -935,6 +956,7 @@ mod tests {
 			otlp_filter: &otlp_filter,
 			otlp_fields: &otlp_fields,
 			metric_fields: &metric_fields,
+			standard_attributes: &standard_attributes,
 			database_fields: &database_fields,
 		};
 
@@ -974,6 +996,7 @@ mod tests {
 		let otlp_fields = LoggingFields::default();
 		let metric_fields = Arc::new(MetricFields::default());
 		let database_fields = LoggingFields::default();
+		let standard_attributes = LoggingFields::default();
 		let cel_exec = CelLoggingExecutor {
 			executor: crate::cel::Executor::new_empty(),
 			filter: &filter,
@@ -981,6 +1004,7 @@ mod tests {
 			otlp_filter: &otlp_filter,
 			otlp_fields: &otlp_fields,
 			metric_fields: &metric_fields,
+			standard_attributes: &standard_attributes,
 			database_fields: &database_fields,
 		};
 
@@ -1011,6 +1035,7 @@ mod tests {
 		let otlp_fields = LoggingFields::default();
 		let metric_fields = Arc::new(MetricFields::default());
 		let database_fields = LoggingFields::default();
+		let standard_attributes = LoggingFields::default();
 		let cel_exec = CelLoggingExecutor {
 			executor: crate::cel::Executor::new_empty(),
 			filter: &filter,
@@ -1018,6 +1043,7 @@ mod tests {
 			otlp_filter: &otlp_filter,
 			otlp_fields: &otlp_fields,
 			metric_fields: &metric_fields,
+			standard_attributes: &standard_attributes,
 			database_fields: &database_fields,
 		};
 
@@ -1029,16 +1055,10 @@ mod tests {
 
 	fn test_llm_request() -> crate::llm::LLMRequest {
 		crate::llm::LLMRequest {
-			input_tokens: None,
 			input_format: crate::llm::InputFormat::Responses,
-			cache_convention: Default::default(),
 			request_model: "test-model".into(),
-			original_model: None,
 			provider: "test-provider".into(),
-			streaming: false,
-			params: Default::default(),
-			prompt: None,
-			provider_state: None,
+			..Default::default()
 		}
 	}
 
@@ -1058,6 +1078,7 @@ mod tests {
 		let otlp_fields = LoggingFields::default();
 		let metric_fields = Arc::new(MetricFields::default());
 		let database_fields = LoggingFields::default();
+		let standard_attributes = LoggingFields::default();
 		let cel_exec = CelLoggingExecutor {
 			executor: crate::cel::Executor::new_empty(),
 			filter: &filter,
@@ -1065,6 +1086,7 @@ mod tests {
 			otlp_filter: &otlp_filter,
 			otlp_fields: &otlp_fields,
 			metric_fields: &metric_fields,
+			standard_attributes: &standard_attributes,
 			database_fields: &database_fields,
 		};
 

@@ -1,12 +1,12 @@
 [patch.crates-io]
+# Pending a release with https://github.com/hyperium/hyper-util/pull/356
+hyper-util = { git = "https://github.com/hyperium/hyper-util", rev = "f6ecbd4c2db0603f2f251206fd4a54316f1a9dbc" }
 schemars = { git = "https://github.com/howardjohn/schemars", rev = "f3e45a59786debf49e67d6bd6d8dcffc004d39ff" }
 http-serde = { git = "https://gitlab.com/howardjohn/http-serde", rev = "c2e482be0ddf029895ba72ef8749b9f94b388fc7" }
 wiremock = { git = "https://github.com/howardjohn/wiremock-rs", rev = "79e5f488d8bc3bce2f7b397b5791b5caef5129e6" }
-async-openai = { git = "https://github.com/howardjohn/async-openai", rev = "fa0cf6c879b0ce30658df604d76d0b42f27b134c" }
+async-openai = { git = "https://github.com/howardjohn/async-openai", rev = "fd85cd345c062fe082d27defc9fcc030019a3d03" }
 # Pending https://github.com/bldr-project/yaml-serde-edit/pull/1
 yaml-serde-edit = { git = "https://github.com/howardjohn/yaml-serde-edit", rev = "683e137f6760f47bb0db3d124c211433a4819f54" }
-# TODO: remove once https://github.com/goliajp/rust-tiktoken/pull/15 is released
-tiktoken = { git = "https://github.com/howardjohn/rust-tiktoken", rev = "14ea59ef50aed1d2935bbce06d8811427b7b972f" }
 
 [workspace]
 resolver = "2"
@@ -70,17 +70,17 @@ anyhow = "1.0"
 arc-swap = "1.9"
 arcstr = { version = "1.2", features = ["serde"] }
 assert_matches = "1.5.0"
-async-openai = { version = "0.42", default-features = false, features = ["chat-completion-types", "decision-types", "moderation-types", "response-types", "realtime-types"] }
+async-openai = { version = "0.43", default-features = false, features = ["chat-completion-types", "decision-types", "moderation-types", "response-types", "realtime-types"] }
 async-stream = "0.3"
 async-trait = "0.1"
-aws-config = { version = "1.8", default-features = false, features = ["default-https-client", "rt-tokio", "sso"] }
-aws-credential-types = "1.2"
-aws-sigv4 = "1.4"
-aws-types = "1.3"
+aws-config = { version = "1.13.2", default-features = false, features = ["default-https-client", "rt-tokio", "sso"] }
+aws-credential-types = "1.3"
+aws-sigv4 = "1.6.5"
+aws-types = "1.7"
 aws-smithy-eventstream = "0.61"
-aws-smithy-runtime-api = { version = "1.19", features = ["client", "http-1x"] }
-aws-smithy-types = "1.3"
-aws-lc-rs = "1.18"
+aws-smithy-runtime-api = { version = "1.22", features = ["client", "http-1x"] }
+aws-smithy-types = "1.9"
+aws-lc-rs = "1.19"
 # SymCrypt backend: symcrypt 0.5.1 dynamic-links the system libsymcrypt by default (requires libsymcrypt installed).
 symcrypt = "0.5.1"
 rustls-symcrypt = { version = "0.2.3", features = ["chacha", "x25519"] }
@@ -139,9 +139,10 @@ itertools = "0.15"
 jsonwebtoken = { version = "11" }
 lazy_static = "1.5"
 libc = "0.2"
-notify = "8.2"
-notify-debouncer-full = "0.7"
+notify = "9.0"
+notify-debouncer-full = "0.8"
 md-5 = "0.11"
+memchr = "2"
 num_cpus = "1.17"
 once_cell = "1.21"
 openapiv3 = "2.2"
@@ -157,7 +158,7 @@ phonenumber = "0.3"
 pin-project-lite = "0.2"
 pingora-pool = "0.9"
 ppp = "2.3"
-pprof-alloc = "0.6"
+pprof-alloc = "0.7"
 # NOTE: the "frame-pointer" feature is NOT enabled here. pprof 0.15's
 # frame-pointer unwinder only supports x86_64/aarch64/riscv64/loongarch64, and
 # its call site is not arch-gated, so enabling it breaks the build on other
@@ -167,7 +168,7 @@ pprof = { version = "0.15", features = [
     "protobuf-codec",
     "criterion",
 ] }
-prometheus-client =  { version = "0.25", features = [
+prometheus-client =  { version = "0.26", features = [
     "prometheus_protobuf",
     "protobuf-protox"
 ] }
@@ -175,7 +176,6 @@ prost = "0.14"
 prost-build = "0.14"
 prost-types = "0.14"
 prost-wkt-types = { version = "0.7", features = ["vendored-protox"] }
-prost-wkt-build = "0.7"
 pwhash = "1"
 rand = "0.10"
 quick_cache = "0.7.0"
@@ -186,7 +186,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "charset",
     "rustls",
 ] }
-rstest = "0.28"
+rstest = "0.29"
 rust_decimal = { version = "1", default-features = false }
 mime_guess = "2.0"
 rustc_version = "0.4"
@@ -210,7 +210,7 @@ sha1 = "0.11"
 sha2 = "0.11"
 shellexpand = "3.1"
 socket2 = "0.6"
-spiffe = { version = "0.18", default-features = false, features = ["workload-api", "x509-source", "x509", "transport-grpc", "tracing"] }
+spiffe = { version = "0.19", default-features = false, features = ["workload-api", "x509-source", "x509", "transport-grpc", "tracing"] }
 split-iter = "0.1"
 sse-stream = "0.3"
 sqlx = { version = "0.9", default-features = false, features = [
@@ -231,12 +231,11 @@ subtle = "2"
 sync_wrapper = "1"
 tempfile = "3.27"
 thiserror = "2.0"
-tiktoken = { version = "4.1", default-features = false, features = ["vocab-o200k_base"] }
+tiktoken = { version = "5.0.1", default-features = false, features = ["vocab-o200k_base"] }
 tokio = { version = "1.53", features = ["full", "macros", "sync"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12", "logging"] }
 tokio-stream = { version = "0.1", features = ["net", "sync"] }
 tokio-util = { version = "0.7", features = ["codec", "io"] }
-tokio_sse_codec = "0.0.2"
 tonic = { version = "0.14", features = ["codegen", "transport"] }
 tonic-types = "0.14"
 tonic-prost = { version = "0.14" }
@@ -272,13 +271,12 @@ serde_with = { version = "3.20", features = [
     "macros",
     "alloc",
 ], default-features = false }
-value-bag = { version = "1.12", features = ["serde", "value-bag-serde1"] }
+value-bag = { version = "1.12", features = ["serde", "value-bag-serde1", "seq"] }
 time = "0.3"
 tikv-jemallocator = { version = "0.7", features = [
     "profiling",
     "unprefixed_malloc_on_supported_platforms",
 ] }
-jemalloc_pprof = { version = "0.9", features = ["symbolize"] }
 protox = "0.10"
 async-compression = { version = "0.4", features = [
     "brotli",
@@ -292,12 +290,20 @@ frozen-collections = { version = "0.9", default-features = false, features = ["s
 heck = "0.5"
 macro_rules_attribute = "0.2"
 
+[profile.dev]
+# Keep file/line backtraces with less debug-info generation.
+debug = "line-tables-only"
+
 [profile.dev.package.cel]
 opt-level = 1
 
 # Unoptimized SQLite makes request-log analytics queries several times slower in dev builds.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 1
+
+[profile.dev.package.agentgateway]
+# Smaller units reduce the amount of LLVM work after a local edit.
+codegen-units = 2048
 
 # Keep file/line backtraces while reducing test code generation.
 [profile.test.package.agentgateway]

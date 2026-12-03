@@ -1,0 +1,32 @@
+{
+  "model": "gpt-4o",
+  "max_output_tokens": 256,
+  "tools": [
+    {
+      "type": "custom",
+      "name": "apply_patch",
+      "description": "Apply a patch to the workspace.",
+      "format": { "type": "text" }
+    }
+  ],
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [{ "type": "input_text", "text": "Rename foo to bar in main.py." }]
+    },
+    {
+      "type": "custom_tool_call",
+      "id": "ctc_item_1",
+      "call_id": "call_patch_1",
+      "name": "apply_patch",
+      "input": "*** Begin Patch\n*** Update File: main.py\n-foo\n+bar\n*** End Patch"
+    },
+    {
+      "type": "custom_tool_call_output",
+      "id": "ctco_item_1",
+      "call_id": "call_patch_1",
+      "output": "Done."
+    }
+  ]
+}

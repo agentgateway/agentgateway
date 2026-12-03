@@ -1,7 +1,8 @@
-import { ChevronDown, Funnel, Layers3, Search } from 'lucide-react';
-import { useState } from 'react';
+import { Checkbox, Select } from 'antd';
+import { ChevronDown, Funnel, Layers3 } from 'lucide-react';
+import { useRef, useState } from 'react';
 
-import { useDismissiblePopover } from '@/components/Primitives';
+import { selectComponents } from '@/components/Primitives';
 
 /**
  * Ranks a label against the typed text so the closest matches are read first: an exact value,
@@ -24,109 +25,88 @@ export function MultiCheckboxDropdown(props: {
 	placeholder?: string;
 	allLabel?: string;
 	/**
-	 * Adds a free-text box to the popover. The box only narrows the list of values to pick from; it
-	 * never becomes part of the query, so the filter changes only when a value is checked.
+	 * Lets the user type to narrow the list of values to pick from. The text never becomes part of
+	 * the query, so the filter changes only when a value is picked.
 	 */
 	searchLabel?: string;
 	onChange: (values: string[]) => void;
 }) {
-	const [open, setOpen] = useState(false);
-	const [query, setQuery] = useState('');
-	const ref = useDismissiblePopover<HTMLDivElement>(open, () => setOpen(false));
-	const filter = query.trim().toLowerCase();
-	const shownOptions = filter
-		? props.options
-				.map(option => ({ option, rank: matchRank(option.label, filter) }))
-				.filter(entry => entry.rank >= 0)
-				.sort(
-					(left, right) =>
-						left.rank - right.rank || left.option.label.localeCompare(right.option.label)
-				)
-				.map(entry => entry.option)
-		: props.options;
-	const selected = props.options.filter(option => props.values.includes(option.value));
-	const summary = selected.length ? selected[0].label : (props.placeholder ?? 'Select');
-	const hasExplicitSelection = selected.length > 0 && summary !== props.placeholder;
-	const extraCount = selected.length > 1 ? selected.length - 1 : 0;
 	const Icon = props.kind === 'group' ? Layers3 : Funnel;
-
-	function toggleOpen(nextOpen: boolean) {
-		// Reopening always starts from the full list.
-		if (nextOpen) setQuery('');
-		setOpen(nextOpen);
-	}
-
-	function toggle(value: string) {
-		props.onChange(
-			props.values.includes(value)
-				? props.values.filter(item => item !== value)
-				: [...props.values, value]
-		);
-	}
-
+	const [open, setOpen] = useState(false);
+	// The popup renders at the end of the page, so Tab from the open select jumps to "All".
+	const allRef = useRef<HTMLButtonElement>(null);
 	return (
-		<div className="multi-check" ref={ref}>
+		<div className="multi-check">
 			<span>{props.label}</span>
-			<button
-				className={
-					hasExplicitSelection
-						? 'button multi-check-trigger has-selection'
-						: 'button multi-check-trigger'
+			<Select
+				components={selectComponents}
+				mode="multiple"
+				aria-label={props.label}
+				prefix={<Icon size={14} />}
+				suffixIcon={<ChevronDown size={15} />}
+				value={props.values}
+				options={props.options}
+				placeholder={props.allLabel ?? props.placeholder ?? 'Select'}
+				maxTagCount="responsive"
+				maxTagPlaceholder={omitted => (
+					<span title={omitted.map(option => option.label).join(', ')}>+{omitted.length}</span>
+				)}
+				allowClear
+				popupMatchSelectWidth={false}
+				classNames={{ popup: { root: 'multi-check-menu' } }}
+				styles={{ popup: { root: { minWidth: 240 } } }}
+				listHeight={262}
+				transitionName=""
+				menuItemSelectedIcon={null}
+				optionRender={option => (
+					<span className="multi-check-option">
+						<Checkbox checked={props.values.includes(String(option.value))} tabIndex={-1} />
+						<span title={String(option.label)}>{option.label}</span>
+					</span>
+				)}
+				popupRender={menu => (
+					<>
+						{/* Stays visible when nothing matches, so a selection can always be cleared. */}
+						{props.allLabel ? (
+							<button
+								ref={allRef}
+								type="button"
+								className="multi-check-option all"
+								onMouseDown={event => event.preventDefault()}
+								onClick={() => props.onChange([])}
+							>
+								<Checkbox checked={props.values.length === 0} tabIndex={-1} />
+								<span>{props.allLabel}</span>
+							</button>
+						) : null}
+						{menu}
+					</>
+				)}
+				showSearch={
+					props.searchLabel
+						? {
+								filterOption: (input, option) =>
+									matchRank(String(option?.label ?? ''), input.trim().toLowerCase()) >= 0,
+								filterSort: (left, right, info) => {
+									const term = info.searchValue.trim().toLowerCase();
+									return (
+										matchRank(String(left.label), term) - matchRank(String(right.label), term) ||
+										String(left.label).localeCompare(String(right.label))
+									);
+								}
+							}
+						: false
 				}
-				type="button"
-				aria-expanded={open}
-				onClick={() => toggleOpen(!open)}
-			>
-				<span className="multi-check-trigger-main">
-					<Icon size={14} />
-					<span>{summary}</span>
-				</span>
-				{extraCount ? <span className="multi-check-count">+{extraCount}</span> : null}
-				<ChevronDown size={15} />
-			</button>
-			{open ? (
-				<div className="multi-check-popover">
-					{props.searchLabel ? (
-						<label className="multi-check-search">
-							<Search size={14} />
-							<input
-								type="text"
-								value={query}
-								placeholder={props.searchLabel}
-								aria-label={props.searchLabel}
-								onChange={event => setQuery(event.target.value)}
-							/>
-						</label>
-					) : null}
-					{/* Kept visible even when nothing matches, so a selection can always be cleared. */}
-					{props.allLabel ? (
-						<label className="multi-check-option all">
-							<input
-								type="checkbox"
-								checked={props.values.length === 0}
-								onChange={() => props.onChange([])}
-							/>
-							<span>{props.allLabel}</span>
-						</label>
-					) : null}
-					{shownOptions.length ? (
-						shownOptions.map(option => (
-							<label className="multi-check-option" key={option.value}>
-								<input
-									type="checkbox"
-									checked={props.values.includes(option.value)}
-									onChange={() => toggle(option.value)}
-								/>
-								<span>{option.label}</span>
-							</label>
-						))
-					) : (
-						<p className="muted-copy">
-							{filter && props.options.length ? 'No matching values.' : 'No values found.'}
-						</p>
-					)}
-				</div>
-			) : null}
+				notFoundContent={props.options.length ? 'No matching values.' : 'No values found.'}
+				onChange={props.onChange}
+				onOpenChange={setOpen}
+				onKeyDown={event => {
+					if (open && event.key === 'Tab' && !event.shiftKey && allRef.current) {
+						event.preventDefault();
+						allRef.current.focus();
+					}
+				}}
+			/>
 		</div>
 	);
 }

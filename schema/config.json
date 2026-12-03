@@ -161,10 +161,10 @@
           }
         },
         "database": {
-          "description": "Primary database used by local runtime features.",
+          "description": "Primary database used by local runtime features. Request logs are also stored here unless\n`config.logging.database` sets its own `url` or `enabled: false`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Config"
+              "$ref": "#/$defs/DatabaseConfig"
             },
             {
               "type": "null"
@@ -176,6 +176,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/RawStorageConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fileAccess": {
+          "description": "Restricts which resource files configuration API validation and xDS backend TLS may use.\nThe longest matching prefix wins. A tie goes to `deny`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileAccess"
             },
             {
               "type": "null"
@@ -466,6 +477,14 @@
             "boolean",
             "null"
           ]
+        },
+        "maxTtl": {
+          "description": "Maximum interval between DNS refreshes, regardless of the TTL returned by the server.\nUseful when upstream IPs change faster than their advertised TTL. Zero disables caching.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false
@@ -625,6 +644,16 @@
             "string",
             "null"
           ]
+        },
+        "endpoints": {
+          "description": "Client endpoints the model serves; absent means a chat model.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         },
         "rates": {
           "description": "Base pricing rates for this model.",
@@ -810,13 +839,18 @@
       ]
     },
     "PricingTier": {
-      "type": "string",
-      "enum": [
-        "standard",
-        "flex",
-        "priority",
-        "reserved",
-        "ultrafast"
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "standard",
+            "flex",
+            "priority",
+            "reserved",
+            "ultrafast",
+            "fast"
+          ]
+        }
       ]
     },
     "Limits": {
@@ -961,12 +995,14 @@
       },
       "additionalProperties": false
     },
-    "Config": {
+    "DatabaseConfig": {
+      "description": "Connection settings for a database.",
       "type": "object",
       "properties": {
         "url": {
-          "description": "Connection URL for the request log database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.",
-          "type": "string"
+          "description": "Connection URL for the database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.",
+          "type": "string",
+          "pattern": "\\S"
         },
         "maxConnections": {
           "description": "Maximum number of connections to open in this database's connection pool. Defaults to 5.\nWhen the request log and config stores have matching database settings, they share one pool\nwith this limit.",
@@ -1012,6 +1048,29 @@
           "const": "readOnly"
         }
       ]
+    },
+    "FileAccess": {
+      "description": "Restricts which resource files configuration API validation and xDS backend TLS may use.\n\nThe longest matching prefix wins. A tie goes to `deny`.",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Absolute path prefixes to allow. An empty list allows any path that passes the deny rules.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "deny": {
+          "description": "Absolute path prefixes to deny alongside the default prefixes `/dev`, `/proc`, and `/sys`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
     },
     "RawSpiffeConfig": {
       "type": "object",
@@ -1251,10 +1310,10 @@
           ]
         },
         "database": {
-          "description": "Log-store database configuration; enables request logging to a database backend.",
+          "description": "Request log database. When omitted (or null), request logs are stored in `config.database`\nif it is set. Set `enabled: false` to turn off request log storage.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Config"
+              "$ref": "#/$defs/RawLoggingDatabase"
             },
             {
               "type": "null"
@@ -1284,6 +1343,76 @@
         "json"
       ]
     },
+    "RawLoggingDatabase": {
+      "description": "Request log database. Without a `url`, request logs are stored in `config.database`.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Store request logs in a database. When omitted, request logs are stored if either `url` or\n`config.database.url` is set, and otherwise not. When true, one of them is required. When\nfalse, no request log store is started, even if `config.database` is set.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Connection URL for the request log database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.\nDefaults to `config.database`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxConnections": {
+          "description": "Maximum number of connections to open in this database's connection pool. Defaults to 5.\nCan only be set together with `url`. Without a `url`, the `config.database` pool and its limit\nare used. With a `url`, the pool is shared only when both `url` and `maxConnections` match\n`config.database`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": false
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "else": {
+        "properties": {
+          "url": {
+            "pattern": "\\S"
+          },
+          "maxConnections": {
+            "minimum": 1
+          }
+        },
+        "if": {
+          "properties": {
+            "maxConnections": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxConnections"
+          ]
+        },
+        "then": {
+          "properties": {
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ]
+        }
+      }
+    },
     "RawMetrics": {
       "type": "object",
       "properties": {
@@ -1296,7 +1425,7 @@
           "default": []
         },
         "fields": {
-          "description": "Custom fields to add to all metrics.",
+          "description": "Custom fields to add to all metrics. Values are not bounded; each distinct value creates a\nnew time series.",
           "anyOf": [
             {
               "$ref": "#/$defs/RawMetricFields"
@@ -2227,7 +2356,7 @@
           ]
         },
         "localRateLimit": {
-          "description": "Local rate limits for incoming requests.",
+          "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
           "anyOf": [
             {
               "$ref": "#/$defs/LocalRateLimitPolicy"
@@ -2366,6 +2495,18 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Buffer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "compression": {
+          "description": "Compress responses and decompress request bodies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Compression"
             },
             {
               "type": "null"
@@ -3405,8 +3546,15 @@
           "properties": {
             "key": {
               "$ref": "#/$defs/FileOrInline"
+            },
+            "credentials": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BackendAuthCredential"
+              }
             }
           },
+          "additionalProperties": false,
           "required": [
             "key"
           ]
@@ -3421,6 +3569,7 @@
               }
             }
           },
+          "unevaluatedProperties": false,
           "oneOf": [
             {
               "description": "Forward the validated incoming JWT to the backend.",
@@ -3589,6 +3738,7 @@
               }
             }
           },
+          "additionalProperties": false,
           "required": [
             "credentials"
           ]
@@ -3615,6 +3765,55 @@
         {
           "type": "string"
         }
+      ]
+    },
+    "BackendAuthCredential": {
+      "description": "An additional credential to inject on the backend request.",
+      "type": "object",
+      "properties": {
+        "location": {
+          "description": "Where the credential is inserted on the backend request.",
+          "$ref": "#/$defs/AuthorizationLocation"
+        },
+        "key": {
+          "description": "Credential value. Exactly one of `key`, `expression`, or `gcp` must be set.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expression": {
+          "description": "CEL expression evaluated against the request to produce the credential value.\nIf it fails or does not return a string, the credential location is cleared instead.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "gcp": {
+          "description": "Fetch a Google Cloud access or ID token.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GcpAuth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "location"
       ]
     },
     "AuthorizationLocation": {
@@ -4757,43 +4956,6 @@
       },
       "additionalProperties": false
     },
-    "BackendAuthCredential": {
-      "description": "An additional credential to inject on the backend request.",
-      "type": "object",
-      "properties": {
-        "location": {
-          "description": "Where the credential is inserted on the backend request.",
-          "$ref": "#/$defs/AuthorizationLocation"
-        },
-        "key": {
-          "description": "Credential value. Exactly one of `key` or `expression` must be set.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FileOrInline"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "expression": {
-          "description": "CEL expression evaluated against the request to produce the credential value.\nIf it fails or does not return a string, the credential location is cleared instead.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expression"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "location"
-      ]
-    },
     "BackendAuth": {
       "oneOf": [
         {
@@ -5723,7 +5885,7 @@
       "properties": {
         "target": {
           "description": "Backend that receives guardrail webhook requests, and the backend policies\n(such as `backendTLS`) used when connecting to it. A `host` with an\n`https://` scheme enables TLS with system roots automatically.",
-          "$ref": "#/$defs/SimpleBackendReferenceWithPolicies"
+          "$ref": "#/$defs/RetryableBackend"
         },
         "headers": {
           "description": "Headers to set on the webhook request, computed from CEL expressions.\nKeys may be header names or the `:path`, `:method`, and `:authority` pseudo-headers;\nsetting `:path` replaces the default `/request` / `/response` path.\nExpressions are evaluated against the original incoming request (like the\n`transformation` policy), so `request.*` and `jwt.*` refer to the client's request.",
@@ -5753,14 +5915,15 @@
         "target"
       ]
     },
-    "SimpleBackendReferenceWithPolicies": {
+    "RetryableBackend": {
+      "description": "A backend reference for an HTTP callout that supports `retry`.",
       "type": "object",
       "properties": {
         "policies": {
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -5826,6 +5989,161 @@
         }
       ]
     },
+    "CalloutLocalBackendPolicies": {
+      "description": "Backend policies for an HTTP callout that supports retries: the simple backend policies\nplus `retry`.",
+      "type": "object",
+      "properties": {
+        "requestHeaderModifier": {
+          "description": "Modify request headers before forwarding to this backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeaderModifier"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "transformations": {
+          "description": "Modify request and response data for this backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalTransformationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "backendTLS": {
+          "description": "TLS settings used when connecting to this backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalBackendTLS"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backendAuth": {
+          "description": "Authentication credentials sent to this backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackendAuthCompat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "http": {
+          "description": "HTTP protocol settings for this backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HTTP"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tcp": {
+          "description": "TCP protocol settings for this backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TCP"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "backendTunnel": {
+          "description": "Tunnel settings used when connecting to this backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tunnel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "retry": {
+          "description": "Retry the callout. Each attempt has its own request timeout, so a callout that keeps\ntiming out can take `(attempts + 1) × timeout` plus backoffs. Retries multiply with route\nretries, since each route attempt re-runs its callouts.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetryPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "RetryPolicy": {
+      "type": "object",
+      "properties": {
+        "attempts": {
+          "description": "Maximum number of retries after the original request. `0` disables retries.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 1
+        },
+        "backoff": {
+          "description": "Delay between retry attempts.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codes": {
+          "description": "HTTP response status codes that should be retried. Defaults to none.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "default": []
+        },
+        "precondition": {
+          "description": "CEL expression evaluated against the request before any attempt; when `false`,\nretries are disabled (only the initial attempt is made), e.g. `request.method == \"GET\"`.\nRetrying requires buffering the request body in memory for replay, so this lets us skip\nthat cost when the request is known to be non-retriable (e.g. streaming or websockets).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "condition": {
+          "description": "CEL expression evaluated against each response to decide whether to retry. A response\nis retried when its status code is in `codes` *or* this expression evaluates to `true`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "WebhookFailureMode": {
       "description": "Defines how the proxy behaves when a guardrail provider is unreachable or\nreturns an error.\n\nDefaults to `failClosed`. When failing closed, the error is propagated and\nthe LLM request is rejected. When failing open, the request is allowed\nthrough despite the provider failure.",
       "oneOf": [
@@ -5878,7 +6196,7 @@
           "description": "Backend policies used when calling the moderation provider.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -5916,7 +6234,7 @@
           "description": "Backend policies for AWS authentication (optional, defaults to implicit AWS auth)",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -5962,7 +6280,7 @@
           "description": "Backend policies for GCP authentication (optional, defaults to implicit GCP auth)",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -5993,10 +6311,10 @@
           "$ref": "#/$defs/RejectAuditAction"
         },
         "policies": {
-          "description": "Backend policies for Azure authentication (optional, defaults to implicit Azure auth)",
+          "description": "Backend policies for Azure authentication (optional, defaults to implicit Azure auth).\nKey auth without a location uses the `Ocp-Apim-Subscription-Key` header.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -7116,7 +7434,7 @@
           "const": "session"
         },
         {
-          "description": "Browser sessions, or an ID token for this client sent as `Authorization: Bearer <token>`.\nThis lets non-browser clients authenticate with a token obtained from the provider directly.",
+          "description": "Browser sessions, or a JWT sent as `Authorization: Bearer <token>`.\nThis lets non-browser clients authenticate with a token obtained from the provider directly.\nAny token signed by the issuer whose `aud` includes this client is accepted, including access\ntokens. To accept fewer tokens, check claims in `authorization` rules, for example\n`!has(jwt.azp) || jwt.azp == \"<client-id>\"`.",
           "type": "string",
           "const": "sessionOrBearer"
         },
@@ -7416,6 +7734,7 @@
       ]
     },
     "LocalConditionalPolicy_ExtAuthz": {
+      "description": "A backend reference for an HTTP callout that supports `retry`.",
       "type": "object",
       "properties": {
         "condition": {
@@ -7434,7 +7753,7 @@
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -7733,13 +8052,14 @@
       ]
     },
     "ExtAuthz": {
+      "description": "A backend reference for an HTTP callout that supports `retry`.",
       "type": "object",
       "properties": {
         "policies": {
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -8477,6 +8797,79 @@
         "target"
       ]
     },
+    "SimpleBackendReferenceWithPolicies": {
+      "type": "object",
+      "properties": {
+        "policies": {
+          "description": "Backend policies used when connecting to the service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "description": "Hostname or IP address",
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ]
+    },
     "LocalExplicitOrConditional_LocalTransformationConfig": {
       "anyOf": [
         {
@@ -8614,6 +9007,112 @@
         "failOpen"
       ]
     },
+    "Compression": {
+      "type": "object",
+      "properties": {
+        "response": {
+          "description": "Compression applied to responses sent to the client.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompressionResponse"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request": {
+          "description": "Compression applied to requests received from the client.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompressionRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CompressionResponse": {
+      "type": "object",
+      "properties": {
+        "compress": {
+          "description": "Compress response bodies sent to the client. Only textual content types with a known\nlength of at least 32 bytes are compressed, so streamed responses are sent as-is.\nResponses that are already encoded, partial (`Content-Range`), or marked `no-transform`\nare never compressed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResponseCompression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ResponseCompression": {
+      "type": "object",
+      "properties": {
+        "algorithms": {
+          "description": "Algorithms that may be negotiated with the client's Accept-Encoding header. When the client\naccepts several equally, the first listed wins. Defaults to gzip.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CompressionAlgorithm"
+          },
+          "minItems": 1,
+          "default": [
+            "gzip"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CompressionAlgorithm": {
+      "description": "An HTTP content coding supported by the compression policy.",
+      "type": "string",
+      "enum": [
+        "gzip",
+        "brotli",
+        "deflate",
+        "zstd"
+      ]
+    },
+    "CompressionRequest": {
+      "type": "object",
+      "properties": {
+        "decompress": {
+          "description": "Decompress request bodies after authorization, before route-level body-aware policies run\nand before forwarding. Gateway-phase policies observe the encoded body.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestDecompression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RequestDecompression": {
+      "type": "object",
+      "properties": {
+        "algorithms": {
+          "description": "Algorithms decoded from request bodies. Bodies using any other (or more than one)\nencoding are forwarded untouched. Defaults to gzip.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CompressionAlgorithm"
+          },
+          "minItems": 1,
+          "default": [
+            "gzip"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "TimeoutPolicy": {
       "type": "object",
       "properties": {
@@ -8640,62 +9139,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "RetryPolicy": {
-      "type": "object",
-      "properties": {
-        "attempts": {
-          "description": "Maximum number of retries after the original request. `0` disables retries.",
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 255,
-          "default": 1
-        },
-        "backoff": {
-          "description": "Delay between retry attempts.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "codes": {
-          "description": "HTTP response status codes that should be retried.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "uint16",
-            "minimum": 1,
-            "maximum": 65535
-          }
-        },
-        "precondition": {
-          "description": "CEL expression evaluated against the request before any attempt; when `false`,\nretries are disabled (only the initial attempt is made), e.g. `request.method == \"GET\"`.\nRetrying requires buffering the request body in memory for replay, so this lets us skip\nthat cost when the request is known to be non-retriable (e.g. streaming or websockets).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expression"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "condition": {
-          "description": "CEL expression evaluated against each response to decide whether to retry. A response\nis retried when its status code is in `codes` *or* this expression evaluates to `true`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expression"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "codes"
-      ]
     },
     "DelayPolicy": {
       "type": "object",
@@ -9972,7 +10415,7 @@
           "default": null
         },
         "authorization": {
-          "description": "Authorize incoming requests after this backend is selected.",
+          "description": "Authorize incoming requests after this backend is selected.\nRuns before backend authentication and before backend request modifications,\nsuch as URL rewrites, header modifiers, and transformations.",
           "anyOf": [
             {
               "$ref": "#/$defs/Authorization"
@@ -12727,7 +13170,8 @@
         "meta",
         "perplexity",
         "typesafe",
-        "nebius"
+        "nebius",
+        "coreweave"
       ]
     },
     "LocalLLMProviderDefaults": {
@@ -13581,7 +14025,7 @@
           ]
         },
         "localRateLimit": {
-          "description": "Local rate limits for incoming requests.",
+          "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/RateLimitSpec"
@@ -13605,6 +14049,18 @@
           "anyOf": [
             {
               "$ref": "#/$defs/TimeoutPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "retry": {
+          "description": "Retry matching failed upstream requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetryPolicy"
             },
             {
               "type": "null"
@@ -13697,9 +14153,99 @@
               "type": "null"
             }
           ]
+        },
+        "endpoints": {
+          "description": "endpoints serves MCP servers under their own paths. Endpoints inherit the top-level settings and\n`policies`; a policy set on an endpoint replaces the top-level policy of the same type, except\n`authorization` and `mcpAuthorization`, whose rules from both apply. The top-level\n`targets` are the targets of the `/mcp` endpoint, which also serves `/sse`; list an endpoint with\npath `/mcp` to give it its own settings or policies. Requires `gateways`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalMcpEndpoint"
+          }
         }
       },
       "additionalProperties": false
+    },
+    "LocalMcpEndpoint": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "path the endpoint is served under, for example `/eng/mcp`. Clients connect with Streamable HTTP.",
+          "type": "string"
+        },
+        "targets": {
+          "description": "MCP server targets to multiplex together.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalMcpTarget"
+          }
+        },
+        "statefulMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpStatefulMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prefixMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpPrefixMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failureMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpBackendFailureMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sseKeepAlive": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dnsRebindingProtection": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "server": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpServerOverrides"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policies": {
+          "description": "Policies applied to MCP requests for this endpoint, on top of the top-level `policies`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterOrPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
     },
     "LocalUIConfig": {
       "type": "object",
@@ -13718,6 +14264,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "basePath": {
+          "description": "basePath is the prefix a reverse proxy in front of the gateway strips before forwarding (e.g. `/agentgateway`).\nIt is added to UI links, assets and login redirects.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -13819,6 +14372,748 @@
         }
       },
       "additionalProperties": false
+    },
+    "modelCatalog": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "Base model catalog.",
+          "$ref": "#/$defs/Catalog"
+        },
+        "custom": {
+          "description": "Custom model catalog, taking precedence over the base catalog.",
+          "$ref": "#/$defs/Catalog"
+        }
+      },
+      "additionalProperties": false,
+      "description": "`base` and `custom` catalogs, merged ahead of `config.modelCatalog[]`. ID: `default`."
+    },
+    "llm.provider": {
+      "$ref": "#/$defs/LocalLLMProvider",
+      "description": "An item of `llm.providers[]`. ID: `name`."
+    },
+    "llm.model": {
+      "$ref": "#/$defs/LocalLLMModels",
+      "description": "An item of `llm.models[]`. ID: `id`, or `name` if unset."
+    },
+    "llm.virtualModel": {
+      "$ref": "#/$defs/LocalLLMVirtualModel",
+      "description": "An item of `llm.virtualModels[]`. ID: `name`."
+    },
+    "llm.apiKey": {
+      "$ref": "#/$defs/LocalAPIKey",
+      "description": "An item of `llm.policies.apiKey.keys[]`. Metadata prefixed with `agentgateway.dev/` is managed by agentgateway. ID: Generated, and stored in `metadata` under `agentgateway.dev/id`."
+    },
+    "llm.policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/oidc",
+          "title": "oidc"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/jwtAuth",
+          "title": "jwtAuth"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/authorization",
+          "title": "authorization"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/extAuthz",
+          "title": "extAuthz"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/extProc",
+          "title": "extProc"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/cors",
+          "title": "cors"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/transformations",
+          "title": "transformations"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/basicAuth",
+          "title": "basicAuth"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "location": {
+              "description": "Where to read the API key from in incoming requests.",
+              "$ref": "#/$defs/AuthorizationLocation",
+              "default": {
+                "header": {
+                  "name": "authorization",
+                  "prefix": "Bearer "
+                }
+              }
+            },
+            "mode": {
+              "description": "Controls whether requests must include a valid API key.",
+              "$ref": "#/$defs/APIKeyMode",
+              "default": "optional"
+            }
+          },
+          "additionalProperties": false,
+          "required": [],
+          "description": "Manage keys through llm.apiKey resources.",
+          "title": "apiKey"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/guardrails",
+          "title": "guardrails"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/localRateLimit",
+          "title": "localRateLimit"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/remoteRateLimit",
+          "title": "remoteRateLimit"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/timeout",
+          "title": "timeout"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/retry",
+          "title": "retry"
+        }
+      ],
+      "description": "`llm.policies.<id>`. Manage `apiKey.keys` through `llm.apiKey`. ID: Field name, such as `apiKey`."
+    },
+    "mcp.target": {
+      "$ref": "#/$defs/LocalMcpTarget",
+      "description": "An item of `mcp.targets[]`. ID: `name`."
+    },
+    "mcp.policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/requestHeaderModifier",
+          "title": "requestHeaderModifier"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/responseHeaderModifier",
+          "title": "responseHeaderModifier"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/requestRedirect",
+          "title": "requestRedirect"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/urlRewrite",
+          "title": "urlRewrite"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/requestMirror",
+          "title": "requestMirror"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/directResponse",
+          "title": "directResponse"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/cors",
+          "title": "cors"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/mcpAuthorization",
+          "title": "mcpAuthorization"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/mcpGuardrails",
+          "title": "mcpGuardrails"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/authorization",
+          "title": "authorization"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/mcpAuthentication",
+          "title": "mcpAuthentication"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/a2a",
+          "title": "a2a"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/ai",
+          "title": "ai"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/backendTLS",
+          "title": "backendTLS"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/backendTunnel",
+          "title": "backendTunnel"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/backendAuth",
+          "title": "backendAuth"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/localRateLimit",
+          "title": "localRateLimit"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/remoteRateLimit",
+          "title": "remoteRateLimit"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/jwtAuth",
+          "title": "jwtAuth"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/oidc",
+          "title": "oidc"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/basicAuth",
+          "title": "basicAuth"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/apiKey",
+          "title": "apiKey"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/extAuthz",
+          "title": "extAuthz"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/extProc",
+          "title": "extProc"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/substrateIngress",
+          "title": "substrateIngress"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/substrateEgress",
+          "title": "substrateEgress"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/transformations",
+          "title": "transformations"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/csrf",
+          "title": "csrf"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/buffer",
+          "title": "buffer"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/compression",
+          "title": "compression"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/timeout",
+          "title": "timeout"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/retry",
+          "title": "retry"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/delay",
+          "title": "delay"
+        }
+      ],
+      "description": "`mcp.policies.<id>`. ID: Field name."
+    },
+    "llm.settings": {
+      "type": "object",
+      "properties": {
+        "gateways": {
+          "description": "gateways attaches the LLM routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nWhen omitted and a gateway named `default` exists, the LLM API routes attach to it unless `port` is set.",
+          "$ref": "#/$defs/LocalGatewayRefs",
+          "default": []
+        },
+        "port": {
+          "description": "port defines the port to serve the LLM routes under. Deprecated; use `gateways` instead.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "tls": {
+          "description": "tls defines the TLS settings to serve the LLM routes under when using `port`. Deprecated; use `gateways` instead.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalTLSServerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "`llm.gateways`, `llm.port`, `llm.tls`. ID: `default`."
+    },
+    "mcp.settings": {
+      "type": "object",
+      "properties": {
+        "gateways": {
+          "description": "gateways attaches the MCP routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nWhen omitted and a gateway named `default` exists, the MCP routes attach to it unless port is set.",
+          "$ref": "#/$defs/LocalGatewayRefs",
+          "default": []
+        },
+        "port": {
+          "description": "port defines the port to serve the LLM routes under. Deprecated; use `gateways` instead.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "statefulMode": {
+          "$ref": "#/$defs/McpStatefulMode"
+        },
+        "prefixMode": {
+          "description": "How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpPrefixMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failureMode": {
+          "description": "Behavior when one or more MCP targets fail to initialize or fail during fanout.\nDefaults to `failClosed`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpBackendFailureMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sseKeepAlive": {
+          "description": "Interval at which SSE keep-alive comments are sent on long-lived MCP streams.\nDisabled when unset. Set this when a load balancer or API gateway sits in front\nof agentgateway and reaps connections that carry no traffic.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dnsRebindingProtection": {
+          "description": "Opt-in MCP DNS rebinding protection (Host/Origin must be localhost).\nOff by default; see https://github.com/agentgateway/agentgateway/issues/1855.",
+          "type": "boolean"
+        },
+        "server": {
+          "description": "Overrides for the MCP `serverInfo` and gateway instructions reported to clients on\n`initialize`/`server/discover` when multiplexing multiple targets. Unset fields fall\nback to the normal defaults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpServerOverrides"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "`mcp.gateways`, `mcp.port`, `mcp.statefulMode`, `mcp.prefixMode`, `mcp.failureMode`, `mcp.sseKeepAlive`, `mcp.dnsRebindingProtection`, `mcp.server`. ID: `default`."
+    },
+    "traffic.gateway": {
+      "type": "object",
+      "properties": {
+        "port": {
+          "description": "port is the port to listen on for this gateway.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "bindAddress": {
+          "description": "bindAddress is the IPv4 or IPv6 address to listen on. Use `127.0.0.1` or `::1` for loopback.\nWhen omitted, listens on all interfaces (`::` on Unix with IPv6 enabled, otherwise `0.0.0.0`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "ip"
+        },
+        "protocol": {
+          "description": "protocol controls whether this gateway accepts HTTP/HTTPS routes or TCP/TLS routes. When omitted, gateways\ndefault to HTTP, or HTTPS when tls is set.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalGatewayProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "listeners": {
+          "description": "listeners defines multiple named listeners under this gateway. When set, only `port` and `bindAddress` may be configured on the top level gateway.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalGatewayListener"
+          }
+        },
+        "tls": {
+          "description": "tls enables HTTPS for this gateway. Maybe not be set with `listeners`",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalTLSServerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oidc": {
+          "description": "Authenticate browser requests with OIDC authorization code flow.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalOidcConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jwtAuth": {
+          "description": "Authenticate incoming requests with JWT bearer tokens.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalJwtConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "authorization": {
+          "description": "Authorization rules for incoming HTTP requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Authorization"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "extAuthz": {
+          "description": "Authorize incoming requests by calling an external authorization service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_ExtAuthz"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extProc": {
+          "description": "Send request and response data to an external processing service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_ExtProc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cors": {
+          "description": "Handle CORS preflight requests and append configured CORS headers to applicable requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CorsSerde"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "transformations": {
+          "description": "Modify request and response headers, bodies, or metadata.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_LocalTransformationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basicAuth": {
+          "description": "Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalBasicAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "apiKey": {
+          "description": "Authenticate incoming requests with API keys.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAPIKeys"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Name identifying this gateway.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "description": "`gateways.<id>` with a required `name` field. ID: `name`."
+    },
+    "traffic.route": {
+      "type": "object",
+      "properties": {
+        "gateways": {
+          "description": "gateways attaches this route to named gateways or gateway listeners.\nThis can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nIf unset, the 'default' gateway will be used.",
+          "$ref": "#/$defs/LocalGatewayRefs",
+          "default": []
+        },
+        "name": {
+          "description": "Name identifying this route.",
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "description": "Namespace scoping this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ruleName": {
+          "description": "Specific rule within this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "hostnames": {
+          "description": "Can be a wildcard",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "matches": {
+          "description": "Conditions (path, method, headers, query) that select this route.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RouteMatch"
+          },
+          "default": [
+            {
+              "path": {
+                "pathPrefix": "/"
+              }
+            }
+          ]
+        },
+        "policies": {
+          "description": "Route-level policies applied before backend selection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterOrPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backends": {
+          "description": "Weighted backends this route forwards traffic to.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalRouteBackend"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "An item of `routes[]` with a required `name` field. ID: `name`."
+    },
+    "traffic.tcpRoute": {
+      "type": "object",
+      "properties": {
+        "gateways": {
+          "description": "gateways attaches this route to named TCP/TLS gateways or gateway listeners.\nThis can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nIf unset, the 'default' gateway will be used.",
+          "$ref": "#/$defs/LocalGatewayRefs",
+          "default": []
+        },
+        "name": {
+          "description": "Name identifying this route.",
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "description": "Namespace scoping this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ruleName": {
+          "description": "Specific rule within this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "hostnames": {
+          "description": "Can be a wildcard",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "policies": {
+          "description": "TCP-level policies applied to traffic on this route.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TCPFilterOrPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backends": {
+          "description": "Weighted backends this TCP route forwards traffic to.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalTCPRouteBackend"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "An item of `tcpRoutes[]` with a required `name` field. ID: `name`."
+    },
+    "ui.policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/cors",
+          "title": "cors"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/oidc",
+          "title": "oidc"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/jwtAuth",
+          "title": "jwtAuth"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/authorization",
+          "title": "authorization"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/extAuthz",
+          "title": "extAuthz"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/basicAuth",
+          "title": "basicAuth"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/apiKey",
+          "title": "apiKey"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/csrf",
+          "title": "csrf"
+        }
+      ],
+      "description": "`ui.policies.<id>`. ID: Field name."
+    },
+    "frontend.policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/http",
+          "title": "http"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/tls",
+          "title": "tls"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/tcp",
+          "title": "tcp"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/networkAuthorization",
+          "title": "networkAuthorization"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/networkExtAuthz",
+          "title": "networkExtAuthz"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/substrateEgressActorResolution",
+          "title": "substrateEgressActorResolution"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/proxy",
+          "title": "proxy"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/proxyProtocol",
+          "title": "proxyProtocol"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/connect",
+          "title": "connect"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/accessLog",
+          "title": "accessLog"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/logging",
+          "title": "logging"
+        },
+        {
+          "$ref": "#/$defs/LocalFrontendPolicies/properties/tracing",
+          "title": "tracing"
+        }
+      ],
+      "description": "`frontendPolicies.<id>`. ID: Field name."
     }
   }
 }

@@ -2,8 +2,8 @@ use agent_core::prelude::Strng;
 use agent_core::strng;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{ContentScope, RequestType};
-use crate::{AIError, InputFormat, LLMRequest, LLMRequestParams, SimpleChatCompletionMessage};
+use crate::types::RequestType;
+use crate::{AIError, InputFormat, LLMRequest, SimpleChatCompletionMessage};
 
 /// TypeSafe /v1/systemone request. See https://docs.typesafe.ai/api.
 #[derive(Debug, Deserialize, Clone, Serialize)]
@@ -45,16 +45,11 @@ impl RequestType for Request {
 
 	fn to_llm_request(&self, provider: Strng, _tokenize: bool) -> Result<LLMRequest, AIError> {
 		Ok(LLMRequest {
-			input_tokens: None,
 			input_format: InputFormat::SystemOne,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: strng::new(self.model.as_deref().unwrap_or_default()),
-			original_model: None,
 			provider,
-			streaming: false,
-			params: LLMRequestParams::default(),
-			prompt: Default::default(),
-			provider_state: None,
+			..Default::default()
 		})
 	}
 
@@ -66,7 +61,7 @@ impl RequestType for Request {
 		unimplemented!("set_messages is used for prompt guard; prompt guard is disabled for systemone.")
 	}
 
-	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(ContentScope, &mut String)) {
+	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::RequestText, &mut String)) {
 		unimplemented!(
 			"visit_text_mut is used for prompt guard; prompt guard is disabled for systemone."
 		)

@@ -102,6 +102,9 @@ pub trait OptionExt<T>: Sized {
 	fn quoted(&self) -> Option<ValueBag>
 	where
 		T: Serialize;
+	fn untrusted(&self) -> Option<ValueBag>
+	where
+		T: UntrustedText;
 }
 
 impl<T: 'static> OptionExt<T> for Option<T> {
@@ -123,6 +126,12 @@ impl<T: 'static> OptionExt<T> for Option<T> {
 	{
 		self.as_ref().map(quoted)
 	}
+	fn untrusted(&self) -> Option<ValueBag>
+	where
+		T: UntrustedText,
+	{
+		self.as_ref().map(untrusted)
+	}
 }
 
 pub fn display<T: Display + 'static>(value: &T) -> ValueBag {
@@ -135,6 +144,29 @@ pub fn debug<T: Debug + 'static>(value: &T) -> ValueBag {
 
 pub fn quoted<T: Serialize + 'static>(value: &T) -> ValueBag {
 	ValueBag::from_serde1(value)
+}
+
+/// Text that originates outside the proxy, such as a client request body, an upstream response, or
+/// a header. The text log format quotes and escapes it when it contains a space, quote, backslash, or
+/// control character, so it cannot add fields or records. Other formats see the raw text.
+#[repr(transparent)]
+pub struct Untrusted<T>(T);
+
+impl<T: Display> Display for Untrusted<T> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.0.fmt(f)
+	}
+}
+
+/// Types that can be logged with [`untrusted`]; the text log writer recognizes each of them.
+pub trait UntrustedText: Display + 'static {}
+impl UntrustedText for crate::strng::Strng {}
+impl UntrustedText for String {}
+
+pub fn untrusted<T: UntrustedText>(value: &T) -> ValueBag {
+	// SAFETY: Untrusted is repr(transparent) over T.
+	let value = unsafe { &*(value as *const T as *const Untrusted<T>) };
+	ValueBag::capture_display(value)
 }
 
 /// A safe function to determine if a target is enabled.
@@ -180,14 +212,24 @@ pub fn log(level: &str, target: &str, kv: &[(&str, Option<ValueBag>)]) {
 		} else {
 			date::write(buf);
 			write!(buf, "\t{level}\t{target}")?;
+			let start = buf.len();
 			for (k, v) in kv {
-				match v {
-					None => {},
-					Some(i) => {
-						write!(buf, " {k}={i}")?;
-					},
+				let Some(v) = v else {
+					continue;
+				};
+				buf.push(' ');
+				buf.push_str(k);
+				buf.push('=');
+				if let Some(v) = v.downcast_ref::<Untrusted<crate::strng::Strng>>() {
+					push_untrusted(buf, &v.0);
+				} else if let Some(v) = v.downcast_ref::<Untrusted<String>>() {
+					push_untrusted(buf, &v.0);
+				} else {
+					write!(buf, "{v}")?;
 				}
 			}
+			// Untrusted values are already escaped; this covers any other value.
+			escape_control_chars(buf, start);
 		}
 		buf.push('\n');
 		// Send a copy to the logging thread
@@ -195,6 +237,57 @@ pub fn log(level: &str, target: &str, kv: &[(&str, Option<ValueBag>)]) {
 		buf.clear();
 		Ok::<(), anyhow::Error>(())
 	});
+}
+
+/// Writes `s` as-is, or quoted and escaped if it contains a space, quote, backslash, or control
+/// character.
+fn push_untrusted(buf: &mut String, s: &str) {
+	// 0xC2 is the UTF-8 lead byte of the C1 controls (U+0080..=U+009F).
+	let maybe_special = s.bytes().fold(false, |a, b| {
+		a | (b <= b' ') | (b == b'"') | (b == b'\\') | (b == 0x7f) | (b == 0xc2)
+	});
+	if !maybe_special
+		|| !s
+			.chars()
+			.any(|c| c == ' ' || c == '"' || c == '\\' || c.is_control())
+	{
+		buf.push_str(s);
+		return;
+	}
+	buf.push('"');
+	for c in s.chars() {
+		match c {
+			'"' | '\\' => {
+				buf.push('\\');
+				buf.push(c);
+			},
+			c if c.is_control() => buf.extend(c.escape_debug()),
+			c => buf.push(c),
+		}
+	}
+	buf.push('"');
+}
+
+/// Escapes control characters written after `start`, so a value cannot break a record across lines
+/// or emit raw terminal control sequences.
+fn escape_control_chars(buf: &mut String, start: usize) {
+	// 0xC2 is the UTF-8 lead byte of the C1 controls (U+0080..=U+009F); it also matches other
+	// characters, which the slow path writes unchanged.
+	// A non-short-circuiting fold lets the scan vectorize.
+	let has_control = buf.as_bytes()[start..]
+		.iter()
+		.fold(false, |a, &b| a | (b < 0x20) | (b == 0x7f) | (b == 0xc2));
+	if !has_control {
+		return;
+	}
+	let tail = buf.split_off(start);
+	for c in tail.chars() {
+		if c.is_control() {
+			buf.extend(c.escape_debug());
+		} else {
+			buf.push(c);
+		}
+	}
 }
 
 fn write_json_log(
@@ -858,6 +951,36 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn text_log_escapes_control_chars() {
+		let mut buf = "time\tinfo\trequest".to_string();
+		let start = buf.len();
+		buf.push_str(" model=gpt\n2026\tinfo\x1b[2K\u{85} é");
+		escape_control_chars(&mut buf, start);
+		assert_eq!(
+			buf,
+			"time\tinfo\trequest model=gpt\\n2026\\tinfo\\u{1b}[2K\\u{85} é"
+		);
+	}
+
+	#[test]
+	fn untrusted_text_is_quoted_only_when_needed() {
+		let cases = [
+			("gpt-4o-mini", "gpt-4o-mini"),
+			("café", "café"),
+			("foo bar=baz", "\"foo bar=baz\""),
+			("\"", "\"\\\"\""),
+			("a\\b", "\"a\\\\b\""),
+			("x\n2026\tinfo", "\"x\\n2026\\tinfo\""),
+			("\x1b[2J\u{9b}31m", "\"\\u{1b}[2J\\u{9b}31m\""),
+		];
+		for (input, want) in cases {
+			let mut buf = String::new();
+			push_untrusted(&mut buf, input);
+			assert_eq!(buf, want, "input {input:?}");
+		}
+	}
 
 	#[test]
 	fn json_log_writes_floats_without_exponents() {

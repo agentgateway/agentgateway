@@ -5633,6 +5633,42 @@ mod body_streaming_and_trailers {
 	}
 
 	#[tokio::test]
+	async fn trailers_only_response_preserves_end_stream() {
+		// A gRPC error is a trailers-only response: headers carry END_STREAM. ext_proc must not
+		// replace the ended body with a stream, or the client never sees grpc-status.
+		let tracker = MetadataTracker::new();
+		let ext_proc = ExtProcMock::new(move || tracker.clone()).spawn().await;
+		let processing_options = ext_proc::ProcessingOptions {
+			request_body_mode: ext_proc::BodySendMode::None,
+			response_body_mode: ext_proc::BodySendMode::FullDuplexStreamed,
+			request_header_mode: ext_proc::HeaderSendMode::Send,
+			response_header_mode: ext_proc::HeaderSendMode::Send,
+			request_trailer_mode: ext_proc::TrailerSendMode::Skip,
+			response_trailer_mode: ext_proc::TrailerSendMode::Send,
+			..Default::default()
+		};
+		let mut ext_proc_request =
+			build_ext_proc_request_for_test(ext_proc.address, processing_options);
+
+		let mut resp = http::Response::new(Body::empty());
+		resp
+			.headers_mut()
+			.insert("grpc-status", "7".parse().unwrap());
+		resp
+			.headers_mut()
+			.insert("grpc-message", "denied".parse().unwrap());
+		ext_proc_request
+			.mutate_response(&mut resp, None)
+			.await
+			.unwrap();
+		assert!(
+			http_body::Body::is_end_stream(resp.body()),
+			"trailers-only response must keep END_STREAM on its headers"
+		);
+		assert_eq!(resp.headers().get("grpc-status").unwrap(), "7");
+	}
+
+	#[tokio::test]
 	async fn response_trailers_are_sent_end_to_end_when_enabled() {
 		let tracker = MetadataTracker::new();
 		let requests = tracker.requests.clone();
@@ -5851,6 +5887,48 @@ mod body_streaming_and_trailers {
 		tokio::time::timeout(Duration::from_secs(5), upstream_tx.closed())
 			.await
 			.expect("upstream body should be dropped once the downstream body is dropped");
+	}
+
+	#[tokio::test]
+	async fn request_phase_resets_stream_when_downstream_is_dropped() {
+		// Never answers request headers, like an EPP holding the request in its queue.
+		#[derive(Clone)]
+		struct Queued(mpsc::UnboundedSender<Sender<Result<ProcessingResponse, Status>>>);
+
+		#[async_trait::async_trait]
+		impl Handler for Queued {
+			async fn handle_request_headers(
+				&mut self,
+				_headers: &HttpHeaders,
+				sender: &Sender<Result<ProcessingResponse, Status>>,
+			) -> Result<(), Status> {
+				let _ = self.0.send(sender.clone());
+				Ok(())
+			}
+		}
+
+		let (queued_tx, mut queued_rx) = mpsc::unbounded_channel();
+		let ext_proc = ExtProcMock::new(move || Queued(queued_tx.clone()))
+			.spawn()
+			.await;
+		let processing_options = ext_proc::ProcessingOptions {
+			request_header_mode: ext_proc::HeaderSendMode::Send,
+			request_body_mode: ext_proc::BodySendMode::None,
+			..Default::default()
+		};
+		let mut ext_proc_request =
+			build_ext_proc_request_for_test(ext_proc.address, processing_options);
+		let mut req = http::Request::new(Body::empty());
+
+		let processor_tx = tokio::select! {
+			_ = ext_proc_request.mutate_request(&mut req) => panic!("request should stay queued"),
+			tx = queued_rx.recv() => tx.unwrap(),
+		};
+		drop(ext_proc_request);
+		// A half-close keeps the processor's response stream open; only a reset closes it.
+		tokio::time::timeout(Duration::from_secs(5), processor_tx.closed())
+			.await
+			.expect("ext_proc stream should be reset once the downstream request is dropped");
 	}
 }
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use agent_core::version::BuildInfo;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Redirect, Response, Sse};
 use axum::routing::{get, post, put};
@@ -26,6 +26,8 @@ use crate::config_store::{
 };
 use crate::llm::catalog::ModelCatalog;
 use crate::{Config, ConfigSource, ConfigStoreMode, yaml};
+
+mod runtime_endpoints;
 
 const BASE_COSTS_FILE: &str = "base-costs.json";
 const CONFIG_SCHEMA_HEADER: &str =
@@ -90,7 +92,12 @@ pub fn router(
 	};
 	let router = Router::new()
 		// OIDC intercepts this path to start login; without OIDC, return to the UI.
-		.route("/api/auth/login", get(|| async { Redirect::to("/ui") }))
+		.route(
+			"/api/auth/login",
+			get(|base_path: Option<Extension<UiBasePath>>| async move {
+				Redirect::to(&format!("{}/ui", ui_base_path(base_path.as_deref())))
+			}),
+		)
 		.route("/api/runtime", get(get_runtime))
 		.route("/api/config", get(get_config).post(write_config))
 		.route(
@@ -120,10 +127,21 @@ pub fn router(
 	let router = if assets_dir.entries().is_empty() {
 		router.route("/", get(crate::management::admin::handle_dashboard))
 	} else {
-		let ui_service = tower::service_fn(move |req| serve_ui_asset(req, assets_dir));
-		router
-			.nest_service("/ui", ui_service)
-			.route("/", get(|| async { Redirect::permanent("/ui") }))
+		// Split once so each index request only inserts its <base>.
+		let index = assets_dir.get_file("index.html").map(|index| {
+			let html = String::from_utf8_lossy(index.contents());
+			let (head, rest) = html
+				.split_once("<head>")
+				.expect("UI index.html must contain <head>");
+			Arc::new((format!("{head}<head>"), rest.to_string()))
+		});
+		let ui_service = tower::service_fn(move |req| serve_ui_asset(req, assets_dir, index.clone()));
+		router.nest_service("/ui", ui_service).route(
+			"/",
+			get(|base_path: Option<Extension<UiBasePath>>| async move {
+				Redirect::permanent(&format!("{}/ui/", ui_base_path(base_path.as_deref())))
+			}),
+		)
 	};
 	router
 		.layer(axum::middleware::from_fn_with_state(
@@ -173,7 +191,7 @@ async fn authorize_route(
 	next: axum::middleware::Next,
 ) -> Result<Response, ErrorResponse> {
 	let request = request.map(crate::http::Body::new);
-	let attributes = app.state.logging.database_fields.load();
+	let attributes = app.state.logging.standard_attributes.load();
 	let executor = cel::Executor::new_request(&request);
 	let user = attributes
 		.add
@@ -202,7 +220,21 @@ struct RuntimeInfo {
 	user: Option<RuntimeUser>,
 	build: RuntimeBuildInfo,
 	ui: RuntimeUiInfo,
+	/// Absent when there is no local config or it cannot be read.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	config: Option<RuntimeConfigInfo>,
 	config_reload: RuntimeConfigReloadInfo,
+}
+
+/// Which sections the effective config sets.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeConfigInfo {
+	llm: bool,
+	mcp: bool,
+	traffic: bool,
+	binds: bool,
+	endpoints: runtime_endpoints::RuntimeEndpoints,
 }
 
 /// Standalone config reload outcome, mirroring the `config_synchronized` metric.
@@ -249,23 +281,48 @@ enum GatewayRuntimeMode {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+enum ConfigResourceSource {
+	File,
+	Database,
+}
+
+/// A configuration resource.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct UiConfigResource {
+	/// The resource kind.
 	kind: ConfigResourceKind,
+	/// The resource id, unique within its kind.
 	id: String,
+	/// The stable UUID for a stored resource. Preserved across updates and renames.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	uid: Option<String>,
+	/// The resource, in the configuration file format of its kind. The value is an object for
+	/// non-policy kinds. For policy kinds, it has the policy's configuration shape, which can be an
+	/// array or null for some IDs.
 	value: Value,
+	source: ConfigResourceSource,
+	/// The stored revision, incremented on each change. Present only for stored resources.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	revision: Option<i64>,
+	/// When the resource was first stored. Present only for stored resources.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	created_at: Option<chrono::DateTime<Utc>>,
+	/// When the resource was last changed. Present only for stored resources.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	updated_at: Option<chrono::DateTime<Utc>>,
+	/// What the write did. Present only on resources returned by a `PUT` in `hybrid` mode;
+	/// `file`-mode `PUT` responses and lists omit it. Rewriting a stored resource with an
+	/// unchanged value reports `unchanged` and does not increment its `revision`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	result: Option<crate::config_store::WriteResult>,
 }
 
+/// A list of configuration resources.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiConfigResourcesResponse {
+	/// The resources.
 	resources: Vec<UiConfigResource>,
 }
 
@@ -274,7 +331,9 @@ impl From<ConfigResource> for UiConfigResource {
 		Self {
 			kind: resource.kind,
 			id: resource.id,
+			uid: resource.uid,
 			value: resource.value,
+			source: ConfigResourceSource::Database,
 			revision: Some(resource.revision),
 			created_at: Some(resource.created_at),
 			updated_at: Some(resource.updated_at),
@@ -288,7 +347,9 @@ impl From<PreparedResource> for UiConfigResource {
 		Self {
 			kind: resource.kind,
 			id: resource.id,
+			uid: None,
 			value: resource.value,
+			source: ConfigResourceSource::File,
 			revision: None,
 			created_at: None,
 			updated_at: None,
@@ -313,7 +374,7 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 	let req = req.map(crate::http::Body::new);
 	// Use the same compiled, reloadable mapping as request logs, even when log
 	// storage is disabled. This is display metadata, not an authentication check.
-	let attributes = app.state.logging.database_fields.load();
+	let attributes = app.state.logging.standard_attributes.load();
 	let executor = cel::Executor::new_request(&req);
 	let session = req
 		.extensions()
@@ -357,6 +418,20 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 			can_logout: session.is_some_and(|session| session.can_logout),
 		}
 	});
+	let config = effective_config(&app).await.ok().map(|config| {
+		let set = |key: &str| config.get(key).is_some_and(|value| !value.is_null());
+		let binds = config
+			.get("binds")
+			.and_then(Value::as_array)
+			.is_some_and(|binds| !binds.is_empty());
+		RuntimeConfigInfo {
+			llm: set("llm"),
+			mcp: set("mcp"),
+			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
+			binds,
+			endpoints: runtime_endpoints::endpoints(&config),
+		}
+	});
 	let build = BuildInfo::new();
 	(
 		[("cache-control", "no-store")],
@@ -377,6 +452,7 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 				},
 				config_store_mode: app.state.storage.mode,
 			},
+			config,
 			config_reload: {
 				let last_error = app.state.config_reload_status.last_error();
 				RuntimeConfigReloadInfo {
@@ -391,31 +467,60 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 async fn serve_ui_asset(
 	req: http::Request<axum::body::Body>,
 	assets: &'static Dir<'static>,
+	index: Option<Arc<(String, String)>>,
 ) -> Result<Response, std::convert::Infallible> {
-	let req = if should_serve_ui_index(req.uri().path()) {
-		request_with_path(req, "/index.html")
-	} else {
-		req
-	};
+	if should_serve_ui_index(req.uri().path()) {
+		let Some(index) = index else {
+			return Ok(StatusCode::NOT_FOUND.into_response());
+		};
+		let (head, rest) = &*index;
+		// Assets are relative; <base> anchors them and tells the UI where it lives.
+		let html = format!(
+			"{head}<base href=\"{}/ui/\">{rest}",
+			ui_base_path(req.extensions().get())
+		);
+		return Ok(
+			(
+				[(http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+				html,
+			)
+				.into_response(),
+		);
+	}
 	ServeDir::new(assets)
 		.oneshot(req)
 		.await
 		.map(|response| response.map(axum::body::Body::new))
 }
 
+/// Set by the gateway route the UI is attached to, from `ui.basePath`.
+#[derive(Clone)]
+pub(crate) struct UiBasePath(pub agent_core::strng::Strng);
+
+fn ui_base_path(base_path: Option<&UiBasePath>) -> &str {
+	base_path.map_or("", |v| v.0.as_str())
+}
+
+pub(crate) fn validate_ui_base_path(path: &str) -> anyhow::Result<()> {
+	// Goes into HTML and Location headers, so only plain path characters.
+	if !path.is_empty()
+		&& (!path.starts_with('/')
+			|| path.ends_with('/')
+			|| path.contains("//")
+			|| !path
+				.chars()
+				.all(|c| c.is_ascii_alphanumeric() || "/-._~%".contains(c)))
+	{
+		anyhow::bail!(
+			"must be a path such as /agentgateway, without a trailing '/', using only letters, digits, '/', '-', '.', '_', '~' and '%'; got {path:?}"
+		);
+	}
+	Ok(())
+}
+
 fn should_serve_ui_index(path: &str) -> bool {
 	let path = path.trim_start_matches('/');
 	path.is_empty() || (!path.starts_with("assets/") && !path.contains('.'))
-}
-
-fn request_with_path<B>(mut req: http::Request<B>, path: &str) -> http::Request<B> {
-	let mut parts = req.uri().clone().into_parts();
-	parts.path_and_query = Some(match req.uri().query() {
-		Some(query) => format!("{path}?{query}").parse().expect("valid UI path"),
-		None => path.parse().expect("valid UI path"),
-	});
-	*req.uri_mut() = Uri::from_parts(parts).expect("valid UI uri");
-	req
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -465,6 +570,10 @@ async fn get_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse
 }
 
 async fn get_effective_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse> {
+	effective_config(&app).await.map(Json)
+}
+
+async fn effective_config(app: &App) -> Result<Value, ErrorResponse> {
 	let base = app.cfg()?.read_to_string().await?;
 	let config = if app.state.storage.mode == ConfigStoreMode::Hybrid {
 		let resources = app
@@ -476,8 +585,7 @@ async fn get_effective_config(State(app): State<App>) -> Result<Json<Value>, Err
 	} else {
 		base
 	};
-	let value = yaml::from_str(&config).map_err(ErrorResponse::Anyhow)?;
-	Ok(Json(value))
+	yaml::from_str(&config).map_err(ErrorResponse::Anyhow)
 }
 
 async fn write_config(
@@ -585,7 +693,7 @@ async fn write_validated_config(
 async fn list_config_resources(
 	State(app): State<App>,
 ) -> Result<Json<UiConfigResourcesResponse>, ErrorResponse> {
-	list_stored_config_resources(&app, None).await.map(Json)
+	list_resources(&app, None).await.map(Json)
 }
 
 async fn list_config_resources_by_kind(
@@ -593,34 +701,34 @@ async fn list_config_resources_by_kind(
 	Path(kind): Path<String>,
 ) -> Result<Json<UiConfigResourcesResponse>, ErrorResponse> {
 	let kind = parse_api_kind(&kind)?;
-	list_stored_config_resources(&app, Some(kind))
-		.await
-		.map(Json)
+	list_resources(&app, Some(kind)).await.map(Json)
 }
 
-async fn list_stored_config_resources(
+async fn list_resources(
 	app: &App,
 	kind: Option<ConfigResourceKind>,
 ) -> Result<UiConfigResourcesResponse, ErrorResponse> {
-	if app.state.storage.mode != ConfigStoreMode::Hybrid {
-		let resources = if app.state.xds.local_config.is_some() {
-			let config = read_file_config(app).await?;
+	let mut resources = Vec::new();
+	if app.state.xds.local_config.is_some() {
+		let config = read_file_config(app).await?;
+		resources.extend(
 			crate::config_store::file_config_resources(&config, kind)
-		} else {
-			Vec::new()
-		};
-		return Ok(UiConfigResourcesResponse {
-			resources: resources.into_iter().map(UiConfigResource::from).collect(),
-		});
+				.into_iter()
+				.map(UiConfigResource::from),
+		);
 	}
-	let resources = app
-		.config_resource_store()?
-		.list(kind)
-		.await
-		.map_err(resource_api_error)?;
-	Ok(UiConfigResourcesResponse {
-		resources: resources.into_iter().map(UiConfigResource::from).collect(),
-	})
+	if app.state.storage.mode == ConfigStoreMode::Hybrid {
+		resources.extend(
+			app
+				.config_resource_store()?
+				.list(kind)
+				.await
+				.map_err(resource_api_error)?
+				.into_iter()
+				.map(UiConfigResource::from),
+		);
+	}
+	Ok(UiConfigResourcesResponse { resources })
 }
 
 async fn read_file_config(app: &App) -> Result<Value, ErrorResponse> {
@@ -742,9 +850,18 @@ async fn update_config_resource(
 		auth.authorize_write(&mut prepared, &id, old.map(|old| &old.value))?;
 
 		if old.is_none() && !is_policy {
-			return Err(resource_api_error(ConfigResourceError::Conflict(format!(
-				"file-owned config resource cannot be updated in hybrid mode: {kind}/{id}"
-			))));
+			let file_config = read_file_config(&app).await?;
+			return Err(resource_api_error(
+				if crate::config_store::file_config_resource(&file_config, kind, &id).is_some() {
+					ConfigResourceError::Conflict(format!(
+						"file-owned config resource cannot be updated in hybrid mode: {kind}/{id}"
+					))
+				} else {
+					ConfigResourceError::NotFound(format!(
+						"config resource not found: {kind}/{id}; create it with PUT /api/config/resources/{kind}"
+					))
+				},
+			));
 		}
 		let renamed = prepared.id != id;
 		let candidate = if renamed {
@@ -850,20 +967,24 @@ fn remove_file_owned_settings(
 	file_config: &Value,
 	value: &mut Value,
 ) -> Result<(), ErrorResponse> {
-	let (section, fields) = kind.settings_fields().expect("settings resource");
 	let value = value.as_object_mut().ok_or_else(|| {
 		resource_api_error(ConfigResourceError::InvalidRequest(format!(
-			"{kind}/default must be an object"
+			"{kind} resources must be objects"
 		)))
 	})?;
-	let file_settings = file_config.get(section).and_then(Value::as_object);
+	let id = match value.get("endpoint").and_then(Value::as_str) {
+		Some(endpoint) if kind == ConfigResourceKind::McpSettings => endpoint.to_string(),
+		_ => "default".to_string(),
+	};
+	let (_, fields) = crate::config_store::settings_scope(kind, &id);
+	let file_settings = crate::config_store::file_settings(file_config, kind, &id);
 	for &field in fields {
 		let Some(file_value) = file_settings.and_then(|settings| settings.get(field)) else {
 			continue;
 		};
 		if value.get(field).is_some_and(|value| value != file_value) {
 			return Err(resource_api_error(ConfigResourceError::Conflict(format!(
-				"file-owned {kind}/default field cannot be updated in hybrid mode: {field}"
+				"file-owned {kind}/{id} field cannot be updated in hybrid mode: {field}"
 			))));
 		}
 		value.remove(field);
@@ -934,8 +1055,10 @@ async fn validate_materialized_config(
 
 async fn validate_config_in_task(app: &App, config: String) -> anyhow::Result<()> {
 	let state = app.state.clone();
-	let resources =
-		crate::resource_manager::ResourceFetcher::cached_or_direct(app.resource_manager.clone());
+	let resources = crate::resource_manager::ResourceFetcher::cached_or_direct(
+		app.resource_manager.clone(),
+		state.file_access.clone(),
+	);
 	let gateway = state.gateway();
 
 	// Boxing these futures keeps their state on the heap, but each nested `poll` still adds its
@@ -1200,7 +1323,7 @@ async fn tail_logs(
 ) -> Result<Sse<ReceiverStream<Result<Event, std::convert::Infallible>>>, ErrorResponse> {
 	if !crate::telemetry::log_store::enabled() {
 		return Err(ErrorResponse::String(
-			"request log database is not configured".to_string(),
+			crate::telemetry::log_store::STORE_DISABLED.to_string(),
 		));
 	}
 	let mut cursor = request
@@ -1345,6 +1468,7 @@ mod tests {
 			&client::Config {
 				resolver_cfg: hickory_resolver::config::ResolverConfig::default(),
 				resolver_opts: hickory_resolver::config::ResolverOpts::default(),
+				max_ttl: None,
 			},
 			None,
 			crate::BackendConfig::default(),
@@ -1369,7 +1493,7 @@ mod tests {
 		state.storage.mode = ConfigStoreMode::Hybrid;
 		state.xds.local_config = Some(ConfigSource::File(path));
 		app.config_resource_store = Some(
-			crate::config_store::setup(&crate::telemetry::log_store::Config {
+			crate::config_store::setup(&crate::database::DatabaseConfig {
 				url: format!("sqlite://{}", dir.path().join("config.db").display()),
 				max_connections: None,
 			})
@@ -1383,8 +1507,8 @@ mod tests {
 			app.resource_manager.clone(),
 			&EMPTY_ASSETS_DIR,
 		);
+		let mut uid = None;
 		for (method, uri, body) in [
-			("GET", "/api/config/resources", ""),
 			(
 				"PUT",
 				"/api/config/resources/modelCatalog",
@@ -1395,6 +1519,8 @@ mod tests {
 				"/api/config/resources/modelCatalog/default",
 				r#"{"value":{"custom":{}}}"#,
 			),
+			("GET", "/api/config/resources", ""),
+			("GET", "/api/config/resources/modelCatalog", ""),
 			("DELETE", "/api/config/resources/modelCatalog/default", ""),
 		] {
 			let response = router
@@ -1417,6 +1543,11 @@ mod tests {
 			assert_eq!(status, StatusCode::OK, "{method} {uri}: {body:?}");
 			let value: Value = serde_json::from_slice(&body).unwrap();
 			assert!(value.get("generation").is_none(), "{method} {uri}: {value}");
+			if method != "DELETE" {
+				let returned_uid =
+					uuid::Uuid::parse_str(value["resources"][0]["uid"].as_str().unwrap()).unwrap();
+				assert_eq!(returned_uid, *uid.get_or_insert(returned_uid));
+			}
 		}
 	}
 
@@ -1447,7 +1578,7 @@ mod tests {
 		let state = Arc::get_mut(&mut app.state).unwrap();
 		state.storage.mode = ConfigStoreMode::Hybrid;
 		state.xds.local_config = Some(ConfigSource::File(path.clone()));
-		let store = crate::config_store::setup(&crate::telemetry::log_store::Config {
+		let store = crate::config_store::setup(&crate::database::DatabaseConfig {
 			url: format!("sqlite://{}", dir.path().join("config.db").display()),
 			max_connections: None,
 		})
@@ -1690,8 +1821,8 @@ mod tests {
 		let app = test_app(false);
 		assert!(app.state.logging.database.is_none());
 		for (expression, jwt, expected_subject, can_logout) in [
-			(None, true, Some("jwt-user"), false),
-			(None, true, Some("jwt-user"), true),
+			(None, true, Some("user@example.com"), false),
+			(None, true, Some("user@example.com"), true),
 			(None, false, Some("basic-user"), false),
 			(
 				Some("request.headers['x-display-user']"),
@@ -1711,7 +1842,7 @@ mod tests {
 			(Some("request.headers['missing']"), true, None, false),
 		] {
 			// Reuse the app to verify updates replace the mapping used by the handler.
-			app.state.logging.database_fields.store(Arc::new(
+			app.state.logging.standard_attributes.store(Arc::new(
 				crate::config::standard_attributes(Some(&crate::RawStandardAttributes {
 					user: expression.map(str::to_owned),
 					group: None,
@@ -1773,5 +1904,90 @@ mod tests {
 	async fn ensure_writable_allows_when_not_read_only() {
 		let app = test_app(false);
 		assert!(app.ensure_writable().is_ok());
+	}
+
+	static TEST_UI_ASSETS: Dir<'static> = Dir::new(
+		"",
+		&[
+			include_dir::DirEntry::File(include_dir::File::new(
+				"index.html",
+				b"<!doctype html><html><head><script src=\"./assets/index.js\"></script></head></html>",
+			)),
+			include_dir::DirEntry::Dir(Dir::new(
+				"assets",
+				&[include_dir::DirEntry::File(include_dir::File::new(
+					"assets/index.js",
+					b"console.log(1)",
+				))],
+			)),
+		],
+	);
+
+	#[tokio::test]
+	async fn ui_is_served_under_the_configured_base_path() {
+		for base_path in ["", "/team/agentgateway"] {
+			let app = test_app(true);
+			let router = router(
+				app.state.clone(),
+				app.model_catalog.clone(),
+				None,
+				app.resource_manager.clone(),
+				&TEST_UI_ASSETS,
+			);
+			let get = |uri: &'static str| {
+				let router = router.clone();
+				async move {
+					let response = router
+						.oneshot(
+							axum::extract::Request::builder()
+								.uri(uri)
+								.extension(UiBasePath(agent_core::strng::new(base_path)))
+								.body(axum::body::Body::empty())
+								.unwrap(),
+						)
+						.await
+						.unwrap();
+					let status = response.status();
+					let location = response
+						.headers()
+						.get(http::header::LOCATION)
+						.map(|v| v.to_str().unwrap().to_string());
+					let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+						.await
+						.unwrap();
+					(status, location, String::from_utf8(body.to_vec()).unwrap())
+				}
+			};
+
+			let (status, location, _) = get("/").await;
+			assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+			assert_eq!(location, Some(format!("{base_path}/ui/")));
+			let (status, location, _) = get("/api/auth/login").await;
+			assert_eq!(status, StatusCode::SEE_OTHER);
+			assert_eq!(location, Some(format!("{base_path}/ui")));
+			for uri in ["/ui", "/ui/", "/ui/llm/models", "/ui/settings/ui?tab=1"] {
+				let (status, _, body) = get(uri).await;
+				assert_eq!(status, StatusCode::OK, "{uri}");
+				assert!(
+					body.starts_with(&format!(
+						"<!doctype html><html><head><base href=\"{base_path}/ui/\"><script"
+					)),
+					"{uri}: {body}"
+				);
+			}
+			let (status, _, body) = get("/ui/assets/index.js").await;
+			assert_eq!(status, StatusCode::OK);
+			assert_eq!(body, "console.log(1)");
+		}
+	}
+
+	#[test]
+	fn ui_base_path_is_validated() {
+		for input in ["", "/agw", "/team/agw"] {
+			assert!(validate_ui_base_path(input).is_ok(), "{input}");
+		}
+		for input in ["/", "/agw/", "agw", "//agw", "/a\"b", "/a?x=1", "/a b"] {
+			assert!(validate_ui_base_path(input).is_err(), "{input}");
+		}
 	}
 }

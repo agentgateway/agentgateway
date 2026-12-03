@@ -391,6 +391,7 @@ func setDelegatedRouteParentStatus(
 	routeReporter reporter.RouteReporter,
 	bindings krt.Collection[routeGroupBindingKey],
 	bindingsBySource krt.Index[string, routeGroupBindingKey],
+	conversionErr *reporter.RouteCondition,
 ) {
 	for _, ref := range obj.Spec.ParentRefs {
 		// Only handle HTTPRoute parentRefs
@@ -437,11 +438,22 @@ func setDelegatedRouteParentStatus(
 				Message: "Parent HTTPRoute does not delegate to this route",
 			})
 		}
-		pr.SetCondition(reporter.RouteCondition{
-			Type:   gwv1.RouteConditionResolvedRefs,
-			Status: metav1.ConditionTrue,
-			Reason: gwv1.RouteReasonResolvedRefs,
-		})
+		// Mirror ProcessParentReferences: surface the child route's own conversion
+		// errors (e.g. missing backends) instead of unconditionally reporting success.
+		if conversionErr != nil {
+			pr.SetCondition(reporter.RouteCondition{
+				Type:    gwv1.RouteConditionResolvedRefs,
+				Status:  metav1.ConditionFalse,
+				Reason:  reasonResolvedRefs(conversionErr, false),
+				Message: conversionErr.Message,
+			})
+		} else {
+			pr.SetCondition(reporter.RouteCondition{
+				Type:   gwv1.RouteConditionResolvedRefs,
+				Status: metav1.ConditionTrue,
+				Reason: gwv1.RouteReasonResolvedRefs,
+			})
+		}
 	}
 }
 
@@ -467,7 +479,7 @@ func AgwRouteCollection(
 			route := obj.Spec
 			return ctx, func(yield func(AgwRoute, *reporter.RouteCondition) bool) {
 				for n, r := range route.Rules {
-					routerKey, modelServing, modelServingErr := modelServingRuleRouterKey(obj.Namespace, obj.Name, n, r)
+					routerKey, modelServing, modelServingErr := modelServingRuleRouterKey(obj.Namespace, obj.Name, n, r, ctx.isModelKind)
 					if modelServing && modelServingErr == nil && modelServingRuleMatchesRoot(r) {
 						if conflicts := rootModelRouteDirectListenerConflicts(ctx, obj); len(conflicts) > 0 {
 							yield(AgwRoute{}, &reporter.RouteCondition{
@@ -512,8 +524,8 @@ func AgwRouteCollection(
 		}, func(status gwv1.RouteStatus) gwv1.HTTPRouteStatus {
 			return gwv1.HTTPRouteStatus{RouteStatus: status}
 		},
-		func(krtctx krt.HandlerContext, obj *gwv1.HTTPRoute, routeReporter reporter.RouteReporter) {
-			setDelegatedRouteParentStatus(krtctx, obj, routeReporter, httpRouteGroupBindings, bindingsBySource)
+		func(krtctx krt.HandlerContext, obj *gwv1.HTTPRoute, routeReporter reporter.RouteReporter, conversionErr *reporter.RouteCondition) {
+			setDelegatedRouteParentStatus(krtctx, obj, routeReporter, httpRouteGroupBindings, bindingsBySource, conversionErr)
 		},
 	)
 	status.RegisterStatus(queue, httpRouteStatus, GetStatus)
@@ -902,7 +914,7 @@ func createRouteCollectionGeneric[T controllers.Object, R comparable, ST any](
 	collectionName string,
 	translator func(ctx RouteContext, obj T) (RouteContext, iter.Seq2[R, *reporter.RouteCondition]),
 	buildStatus func(status gwv1.RouteStatus) ST,
-	postProcess ...func(krtctx krt.HandlerContext, obj T, routeReporter reporter.RouteReporter),
+	postProcess ...func(krtctx krt.HandlerContext, obj T, routeReporter reporter.RouteReporter, conversionErr *reporter.RouteCondition),
 ) (
 	krt.StatusCollection[T, ST],
 	krt.Collection[agwir.AgwResource],
@@ -938,7 +950,7 @@ func createRouteCollectionGeneric[T controllers.Object, R comparable, ST any](
 
 		// Apply post-processing to enrich status (e.g., delegation parent status).
 		for _, pp := range postProcess {
-			pp(krtctx, obj, routeReporter)
+			pp(krtctx, obj, routeReporter, gwResult.Error)
 		}
 
 		status := rm.BuildRouteStatusWithParentRefDefaulting(context.Background(), obj, inputs.ControllerName, true)
@@ -1040,7 +1052,6 @@ type RouteContextInputs struct {
 	ServiceEntries      krt.Collection[*networkingclient.ServiceEntry]
 	Backends            krt.Collection[*agentgateway.AgentgatewayBackend]
 	Models              krt.Collection[*agentgateway.AgentgatewayModel]
-	ModelsByNamespace   krt.Index[string, *agentgateway.AgentgatewayModel]
 	References          plugins.ReferenceTypes
 	ControllerName      string
 	BackendRefGrantMode apisettings.BackendRefGrantMode
@@ -1060,13 +1071,19 @@ func RouteParentRefsCollection(
 	models krt.Collection[*agentgateway.AgentgatewayModel],
 	krtopts krtutil.KrtOptions,
 ) krt.Collection[RouteParentRefs] {
-	return krt.JoinCollection([]krt.Collection[RouteParentRefs]{
+	collections := []krt.Collection[RouteParentRefs]{
 		routeParentRefsCollection(inputs, httpRouteCol, wellknown.HTTPRouteGVK, krtopts),
 		routeParentRefsCollection(inputs, grpcRouteCol, wellknown.GRPCRouteGVK, krtopts),
 		routeParentRefsCollection(inputs, tcpRouteCol, wellknown.TCPRouteGVK, krtopts),
 		routeParentRefsCollection(inputs, tlsRouteCol, wellknown.TLSRouteGVK, krtopts),
 		routeParentRefsCollection(inputs, models, wellknown.AgentgatewayModelGVK, krtopts),
-	}, krtopts.ToOptions("translator/RouteParentRefs")...)
+	}
+	if inputs.Collections != nil {
+		for _, source := range inputs.Collections.ModelSources {
+			collections = append(collections, routeParentRefsCollection(inputs, source.Models, source.GVK, krtopts))
+		}
+	}
+	return krt.JoinCollection(collections, krtopts.ToOptions("translator/RouteParentRefs")...)
 }
 
 // RouteParentRefs holds the resolved parent references of a route, so the many collections that
@@ -1199,7 +1216,7 @@ func extractAncestorBackends[T controllers.Object, RT, BT any](ctx RouteContext,
 	for _, r := range rules {
 		for _, b := range extract(r) {
 			ref, refNs, refName := GetBackendRef(b)
-			if ref == wellknown.HTTPRouteGVK.GroupKind() || ref == wellknown.AgentgatewayModelGVK.GroupKind() {
+			if ref == wellknown.HTTPRouteGVK.GroupKind() || ctx.isModelKind(ref) {
 				continue
 			}
 			if !ancestorBackendAllowed(ctx, sourceGVK, obj.GetNamespace(), ref, refNs, refName) {

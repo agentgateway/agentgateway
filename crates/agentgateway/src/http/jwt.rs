@@ -43,7 +43,7 @@ pub enum TokenError {
 
 #[derive(thiserror::Error, Debug)]
 pub enum JwkError {
-	#[error("failed to load JWKS: {0}")]
+	#[error("failed to load JWKS: {0:#}")]
 	JwkLoadError(anyhow::Error),
 	#[error("failed to parse JWKS: {0}")]
 	JwksParseError(#[from] serde_json::Error),

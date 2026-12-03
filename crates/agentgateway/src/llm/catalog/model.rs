@@ -7,7 +7,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use super::PricingTier;
-use crate::llm::{Provider as _, vertex};
+use crate::llm::{Provider as _, azure, vertex};
 
 // Unknown fields are captured rather than denied by serde, so catalogs from newer versions can be
 // loaded leniently. `validate` rejects them for catalogs written for this version.
@@ -42,7 +42,9 @@ impl Catalog {
 			.values_mut()
 			.flat_map(|p| p.models.values_mut())
 		{
-			m.tiers.retain(|t| t.unknown.is_empty());
+			m.tiers.retain(|t| {
+				t.unknown.is_empty() && !matches!(t.service_tier.as_ref(), Some(PricingTier::Unknown(_)))
+			});
 		}
 		self.check(false)
 	}
@@ -79,6 +81,11 @@ impl Catalog {
 				}
 				let mut previous = BTreeMap::new();
 				for (index, tier) in pricing.tiers.iter().enumerate() {
+					if strict && let Some(PricingTier::Unknown(value)) = &tier.service_tier {
+						anyhow::bail!(
+							"{provider}/{model} tier {index}: unrecognized serviceTier value {value:?}"
+						);
+					}
 					reject_unknown(
 						&format_args!("{provider}/{model} tier {index}"),
 						&tier.unknown,
@@ -87,7 +94,7 @@ impl Catalog {
 						&format_args!("{provider}/{model} tier {index} rates"),
 						&tier.rates.unknown,
 					)?;
-					if let Some(prior) = previous.insert(tier.service_tier, tier.context_over)
+					if let Some(prior) = previous.insert(tier.service_tier.as_ref(), tier.context_over)
 						&& tier.context_over <= prior
 					{
 						anyhow::bail!(
@@ -118,6 +125,7 @@ impl Catalog {
 						bm.name = om.name.or(bm.name);
 						bm.status = om.status.or(bm.status);
 						bm.released = om.released.or(bm.released);
+						bm.endpoints = om.endpoints.or(bm.endpoints);
 						bm.limits = Limits {
 							context: om.limits.context.or(bm.limits.context),
 							input: om.limits.input.or(bm.limits.input),
@@ -171,12 +179,63 @@ impl Catalog {
 	pub fn resolve_entry(&self, provider: &str, model: &str) -> Option<(&String, &Model)> {
 		let models = &self.providers.get(provider)?.models;
 		models.get_key_value(model).or_else(|| {
-			if provider != vertex::Provider::NAME.as_str() {
-				return None;
-			}
-			models.get_key_value(vertex::Provider::canonical_model(model).as_str())
+			let is_vertex = provider == vertex::Provider::NAME.as_str();
+			let model = match provider {
+				_ if is_vertex => vertex::Provider::canonical_model(model).to_string(),
+				// Azure deployment names are case-insensitive, and responses report dated model
+				// versions while the catalog is keyed by the undated lowercase model.
+				p if p == azure::Provider::NAME.as_str() => model.to_ascii_lowercase(),
+				_ => model.to_string(),
+			};
+			models
+				.get_key_value(model.as_str())
+				.or_else(|| models.get_key_value(strip_version_date(&model)?))
+				.or_else(|| {
+					is_vertex
+						.then(|| vertex_family_entry(models, &model))
+						.flatten()
+				})
 		})
 	}
+}
+
+fn vertex_family_entry<'a>(
+	models: &'a BTreeMap<String, Model>,
+	model: &str,
+) -> Option<(&'a String, &'a Model)> {
+	let base = model.split_once('@').map_or(model, |(base, _)| base);
+	let prefix = format!("{}@", strip_version_date(base).unwrap_or(base));
+	models
+		.get_key_value(format!("{prefix}default").as_str())
+		.or_else(|| {
+			let mut versions = models
+				.range(prefix.clone()..)
+				.take_while(|(k, _)| k.starts_with(&prefix));
+			match (versions.next(), versions.next()) {
+				(Some(entry), None) => Some(entry),
+				_ => None,
+			}
+		})
+}
+
+/// Strips a trailing `-YYYY-MM-DD` or `-YYYYMMDD` model version.
+fn strip_version_date(model: &str) -> Option<&str> {
+	["-dddd-dd-dd", "-dddddddd"]
+		.into_iter()
+		.find_map(|pattern| {
+			let split = model.len().checked_sub(pattern.len())?;
+			model.as_bytes()[split..]
+				.iter()
+				.zip(pattern.bytes())
+				.all(|(c, p)| {
+					if p == b'd' {
+						c.is_ascii_digit()
+					} else {
+						*c == p
+					}
+				})
+				.then(|| &model[..split])
+		})
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,6 +287,9 @@ pub struct Model {
 	/// Release date, as YYYY-MM-DD or YYYY-MM.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub released: Option<String>,
+	/// Client endpoints the model serves; absent means a chat model.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub endpoints: Option<Vec<String>>,
 	/// Base pricing rates for this model.
 	#[serde(default, skip_serializing_if = "Rates::is_empty")]
 	pub rates: Rates,
@@ -612,17 +674,15 @@ impl Model {
 	#[cfg(test)]
 	pub fn breakdown(&self, usage: &Usage) -> Breakdown {
 		self
-			.effective_rates(usage.context_tokens(), PricingTier::Standard)
+			.effective_rates(usage.context_tokens(), &PricingTier::Standard)
 			.breakdown(usage)
 	}
 
-	pub(super) fn effective_rates(&self, context_tokens: u64, service_tier: PricingTier) -> Rates {
-		let select = |service_tier: Option<PricingTier>| {
-			self
-				.tiers
-				.iter()
-				.rev()
-				.find(|tier| tier.service_tier == service_tier && context_tokens > tier.context_over)
+	pub(super) fn effective_rates(&self, context_tokens: u64, service_tier: &PricingTier) -> Rates {
+		let select = |service_tier: Option<&PricingTier>| {
+			self.tiers.iter().rev().find(|tier| {
+				tier.service_tier.as_ref() == service_tier && context_tokens > tier.context_over
+			})
 		};
 		// Service-tier rates overlay the context tier, so components a service tier omits use the
 		// context-appropriate standard rate.
@@ -711,7 +771,7 @@ mod tests {
 		assert!(
 			!mini
 				.unwrap()
-				.effective_rates(0, PricingTier::Standard)
+				.effective_rates(0, &PricingTier::Standard)
 				.is_empty(),
 			"and is priced"
 		);
@@ -801,6 +861,62 @@ mod tests {
 	}
 
 	#[test]
+	fn resolve_dated_and_default_fallbacks() {
+		let catalog = from_json(
+			r#"{"providers":{
+				"gcp.vertex_ai":{"models":{
+					"claude-y@default":{"rates":{"input":"5"}},
+					"claude-y@20250929":{"rates":{"input":"6"}},
+					"claude-z@20250101":{"rates":{"input":"7"}},
+					"claude-w@20250101":{"rates":{"input":"8"}},
+					"claude-w@20250601":{"rates":{"input":"9"}}
+				}},
+				"openai":{"models":{
+					"gpt-x":{"rates":{"input":"1"}},
+					"gpt-x-2024-05-13":{"rates":{"input":"2"}}
+				}},
+				"anthropic":{"models":{"claude-a":{"rates":{"input":"3"}}}}
+			}}"#,
+		)
+		.unwrap();
+		let input = |p, m| catalog.resolve(p, m).and_then(|m| m.rates.input.clone());
+		assert_eq!(input("gcp.vertex_ai", "claude-y"), Some(m("5")));
+		assert_eq!(input("gcp.vertex_ai", "anthropic/claude-y"), Some(m("5")));
+		assert_eq!(input("gcp.vertex_ai", "claude-y-20250929"), Some(m("6")));
+		assert_eq!(input("gcp.vertex_ai", "claude-y-20990101"), Some(m("5")));
+		assert_eq!(input("gcp.vertex_ai", "claude-z"), Some(m("7")));
+		assert_eq!(input("gcp.vertex_ai", "claude-z-20990101"), Some(m("7")));
+		assert_eq!(input("gcp.vertex_ai", "claude-w"), None);
+		assert_eq!(input("openai", "gpt-x-2024-07-18"), Some(m("1")));
+		assert_eq!(input("openai", "gpt-x-20240718"), Some(m("1")));
+		assert_eq!(input("openai", "gpt-x-2024-05-13"), Some(m("2")));
+		assert_eq!(input("anthropic", "claude-a-20251001"), Some(m("3")));
+		assert_eq!(input("anthropic", "claude-y"), None);
+	}
+
+	#[test]
+	fn resolve_azure_versions() {
+		let catalog = from_json(
+			r#"{"providers":{
+				"azure":{"models":{
+					"gpt-x":{"rates":{"input":"1"}},
+					"gpt-x-2026-01-02":{"rates":{"input":"2"}},
+					"claude-x":{"rates":{"input":"3"}},
+					"mistral-large":{"rates":{"input":"4"}}
+				}},
+				"openai":{"models":{"gpt-x":{"rates":{"input":"1"}}}}
+			}}"#,
+		)
+		.unwrap();
+		let input = |p, m| catalog.resolve(p, m).and_then(|m| m.rates.input.clone());
+		assert_eq!(input("azure", "GPT-X"), Some(m("1")));
+		assert_eq!(input("azure", "gpt-x-2026-03-17"), Some(m("1")));
+		assert_eq!(input("azure", "gpt-x-2026-01-02"), Some(m("2")));
+		assert_eq!(input("azure", "claude-x-20251001"), Some(m("3")));
+		assert_eq!(input("azure", "mistral-large-2411"), None);
+	}
+
+	#[test]
 	fn money_is_a_string_not_a_number() {
 		assert_eq!(serde_json::to_string(&m("0.175")).unwrap(), "\"0.175\"");
 		let ok: Rates = serde_json::from_str(r#"{"input": "0.175"}"#).unwrap();
@@ -830,6 +946,42 @@ mod tests {
 		catalog.validate_newer().unwrap();
 		let expected = from_json(
 			r#"{"providers":{"openai":{"models":{"m":{"rates":{"input":"1"},"tiers":[{"contextOver":100,"rates":{"input":"3"}}]}}}}}"#,
+		)
+		.unwrap();
+		assert_eq!(
+			serde_json::to_value(&catalog).unwrap(),
+			serde_json::to_value(&expected).unwrap()
+		);
+	}
+
+	#[test]
+	fn newer_catalog_drops_tiers_with_unknown_service_tier() {
+		let json = r#"{"providers":{"openai":{"models":{"m":{
+			"rates":{"input":"1"},
+			"tiers":[
+				{"serviceTier":"flex","rates":{"input":"0.5"}},
+				{"serviceTier":"future","rates":{"input":"9"}}
+			]}}}}}"#;
+		assert_eq!(
+			from_json(json).unwrap_err().to_string(),
+			r#"openai/m tier 1: unrecognized serviceTier value "future""#
+		);
+		let mut catalog: Catalog = serde_json::from_str(json).unwrap();
+		let tier = &catalog.providers["openai"].models["m"].tiers[1];
+		assert_eq!(
+			tier.service_tier,
+			Some(PricingTier::Unknown("future".to_string()))
+		);
+		assert_eq!(serde_json::to_value(tier).unwrap()["serviceTier"], "future");
+		for value in ["42", "true", "{}", "[]"] {
+			assert!(
+				serde_json::from_str::<Tier>(&format!(r#"{{"serviceTier":{value},"rates":{{}}}}"#))
+					.is_err()
+			);
+		}
+		catalog.validate_newer().unwrap();
+		let expected = from_json(
+			r#"{"providers":{"openai":{"models":{"m":{"rates":{"input":"1"},"tiers":[{"serviceTier":"flex","rates":{"input":"0.5"}}]}}}}}"#,
 		)
 		.unwrap();
 		assert_eq!(
@@ -1110,30 +1262,30 @@ mod tests {
 		};
 		assert!(
 			entry(Rates::default(), vec![])
-				.effective_rates(0, PricingTier::Standard)
+				.effective_rates(0, &PricingTier::Standard)
 				.is_empty()
 		);
 		assert!(
 			!entry(input_rate.clone(), vec![])
-				.effective_rates(0, PricingTier::Standard)
+				.effective_rates(0, &PricingTier::Standard)
 				.is_empty()
 		);
 
 		let tier_only = entry(Rates::default(), vec![tier(100_000, input_rate)]);
 		assert!(
 			tier_only
-				.effective_rates(100_000, PricingTier::Standard)
+				.effective_rates(100_000, &PricingTier::Standard)
 				.is_empty()
 		);
 		assert!(
 			!tier_only
-				.effective_rates(100_001, PricingTier::Standard)
+				.effective_rates(100_001, &PricingTier::Standard)
 				.is_empty()
 		);
 
 		assert!(
 			entry(Rates::default(), vec![tier(100_000, Rates::default())])
-				.effective_rates(100_001, PricingTier::Standard)
+				.effective_rates(100_001, &PricingTier::Standard)
 				.is_empty()
 		);
 	}

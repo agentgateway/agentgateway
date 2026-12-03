@@ -521,21 +521,30 @@ func translateBackendTLS(ctx PolicyCtx, policy *agentgateway.AgentgatewayPolicy)
 		if len(tls.MtlsCertificateRef) > 0 {
 			// Currently we only support one, and enforce this in the API
 			mtls := tls.MtlsCertificateRef[0]
-			nn := types.NamespacedName{
-				Namespace: policy.Namespace,
-				Name:      string(mtls.Name),
-			}
-			data, err := ctx.ResolveCredentialRef(mtls, policy.Namespace)
-			if err != nil {
-				errs = append(errs, err)
-			} else {
-				if _, err := ValidateTlsSecretData(nn.Name, nn.Namespace, data); err != nil {
-					errs = append(errs, fmt.Errorf("secret %v contains invalid certificate: %v", nn, err))
+			if mtls.Kind == "File" {
+				// The controller doesn't read these files; the gateway does.
+				p.CertPath = new(mtls.File.Cert)
+				p.KeyPath = new(mtls.File.Key)
+				if mtls.File.Root != "" {
+					p.RootPath = new(mtls.File.Root)
 				}
-				p.Cert = data[corev1.TLSCertKey]
-				p.Key = data[corev1.TLSPrivateKeyKey]
-				if ca, f := data[corev1.ServiceAccountRootCAKey]; f {
-					p.Root = ca
+			} else {
+				nn := types.NamespacedName{
+					Namespace: policy.Namespace,
+					Name:      string(mtls.Name),
+				}
+				data, err := ctx.ResolveCredentialRef(agentgateway.LocalSecretObjectRef{Name: mtls.Name, Group: mtls.Group, Kind: mtls.Kind}, policy.Namespace)
+				if err != nil {
+					errs = append(errs, err)
+				} else {
+					if _, err := ValidateTlsSecretData(nn.Name, nn.Namespace, data); err != nil {
+						errs = append(errs, fmt.Errorf("secret %v contains invalid certificate: %v", nn, err))
+					}
+					p.Cert = data[corev1.TLSCertKey]
+					p.Key = data[corev1.TLSPrivateKeyKey]
+					if ca, f := data[corev1.ServiceAccountRootCAKey]; f {
+						p.Root = ca
+					}
 				}
 			}
 		}
@@ -1595,8 +1604,20 @@ func translateBackendAuthCredentials(ctx PolicyCtx, creds []agentgateway.Backend
 	translated := make([]*api.BackendAuthCredential, 0, len(creds))
 	for _, c := range creds {
 		locName := credentialLocationName(c.Location)
+		credential := &api.BackendAuthCredential{
+			Location: translateAuthorizationLocation(&c.Location),
+		}
+		translated = append(translated, credential)
+		if c.GCP != nil {
+			gcp, err := buildGcp(ctx, c.GCP, namespace)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("backendAuth credential %q: %w", locName, err))
+			}
+			credential.Source = &api.BackendAuthCredential_Gcp{Gcp: gcp}
+			continue
+		}
 		var value string
-		data, secretKey, err := ctx.ResolveCredentialKeyRef(c.SecretRef, namespace, wellknown.Authorization)
+		data, secretKey, err := ctx.ResolveCredentialKeyRef(*c.SecretRef, namespace, wellknown.Authorization)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("backendAuth credential %q: %w", locName, err))
 		} else if resolvedValue, ok := kubeutils.GetSecretDataValue(data, secretKey); !ok {
@@ -1605,10 +1626,7 @@ func translateBackendAuthCredentials(ctx PolicyCtx, creds []agentgateway.Backend
 		} else {
 			value = resolvedValue
 		}
-		translated = append(translated, &api.BackendAuthCredential{
-			Location: translateAuthorizationLocation(&c.Location),
-			Value:    value,
-		})
+		credential.Source = &api.BackendAuthCredential_Value{Value: value}
 	}
 	return translated, errs
 }
@@ -1868,6 +1886,15 @@ func buildAzureClientSecret(ctx PolicyCtx, auth *agentgateway.AzureAuth, namespa
 }
 
 func buildGcpAuthPolicy(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api.BackendAuthPolicy, error) {
+	gcp, err := buildGcp(ctx, auth, namespace)
+	return &api.BackendAuthPolicy{
+		Kind: &api.BackendAuthPolicy_Gcp{
+			Gcp: gcp,
+		},
+	}, err
+}
+
+func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api.Gcp, error) {
 	var errs []error
 	var credential *string
 	if auth.SecretRef != nil {
@@ -1899,11 +1926,7 @@ func buildGcpAuthPolicy(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace str
 			},
 		}
 	}
-	return &api.BackendAuthPolicy{
-		Kind: &api.BackendAuthPolicy_Gcp{
-			Gcp: gcp,
-		},
-	}, errors.Join(errs...)
+	return gcp, errors.Join(errs...)
 }
 
 func buildJwtSignAuthPolicy(ctx PolicyCtx, auth *agentgateway.JwtSignAuth, namespace string) (*api.BackendAuthPolicy, error) {

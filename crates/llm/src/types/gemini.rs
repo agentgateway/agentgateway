@@ -1,11 +1,11 @@
-//! Inbound native Gemini `generateContent`/`streamGenerateContent`/`countTokens` requests.
+//! Gemini wire types.
 //!
 //! References:
 //! - <https://ai.google.dev/api/generate-content>
 //! - <https://ai.google.dev/api/tokens>
 //! - <https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference>
 //!
-//! Inbound requests are passthrough, so the request types here are deliberately minimal:
+//! Native generation requests are passthrough, so those request types are deliberately minimal:
 //! only the fields the gateway reads are typed (prompt guard walks `contents` and
 //! `systemInstruction`; telemetry reads the `generationConfig` sampling params), and
 //! everything else rides a `rest` flatten untouched. A field shape we got slightly wrong
@@ -24,7 +24,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::types::{
 	ContentScope, NormalizedMessage, NormalizedMessagePart, OutputMessage, OutputMessagePart,
-	ResponseType, vertex_gemini as vg,
+	RequestText, ResponseType, vertex_gemini as vg,
 };
 use crate::{
 	AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse, RequestType,
@@ -93,6 +93,9 @@ pub struct Request {
 	pub model: Option<String>,
 	/// Filled from the URI by the caller (`:streamGenerateContent`); there is no body flag.
 	pub streaming: bool,
+	/// Filled from the URI by the caller: a streaming request without `?alt=sse`, answered with a
+	/// JSON array of responses rather than SSE.
+	pub json_stream: bool,
 	pub inner: GenerateContentRequest,
 }
 
@@ -112,6 +115,7 @@ impl<'de> Deserialize<'de> for Request {
 		Ok(Request {
 			model,
 			streaming: false,
+			json_stream: false,
 			inner,
 		})
 	}
@@ -278,7 +282,6 @@ impl RequestType for Request {
 			input_format: InputFormat::Gemini,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: model,
-			original_model: None,
 			provider,
 			streaming: self.streaming,
 			params: LLMRequestParams {
@@ -300,8 +303,8 @@ impl RequestType for Request {
 					.and_then(serde_json::Value::as_str)
 					.and_then(crate::ReasoningEffort::parse),
 			},
-			prompt: Default::default(),
-			provider_state: None,
+			gemini_json_stream: self.json_stream,
+			..Default::default()
 		})
 	}
 
@@ -325,15 +328,24 @@ impl RequestType for Request {
 		serde_json::to_value(&self.inner)
 	}
 
-	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ContentScope, &mut String)) {
+	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String)) {
+		// get_messages() omits an empty system instruction, so it takes no index
+		let mut next_message = 0;
 		if let Some(system) = &mut self.inner.system_instruction {
-			visit_content_text(system, &mut |text| f(ContentScope::SystemPrompt, text));
+			let text_ref = if joined_text(system, '\n').is_empty() {
+				ContentScope::SystemPrompt.into()
+			} else {
+				next_message += 1;
+				RequestText::in_message(ContentScope::SystemPrompt, 0)
+			};
+			visit_content_text(system, &mut |text| f(text_ref, text));
 		}
-		for content in &mut self.inner.contents {
+		for (index, content) in self.inner.contents.iter_mut().enumerate() {
 			for part in &mut content.parts {
-				visit_tool_part_text(part, f);
+				visit_tool_part_text(part, &mut |scope, text| f(scope.into(), text));
 			}
-			visit_content_text(content, &mut |text| f(ContentScope::Messages, text));
+			let text_ref = RequestText::in_message(ContentScope::Messages, next_message + index);
+			visit_content_text(content, &mut |text| f(text_ref, text));
 		}
 	}
 }
@@ -452,17 +464,11 @@ impl RequestType for CountTokensRequest {
 
 	fn to_llm_request(&self, provider: Strng, _tokenize: bool) -> Result<LLMRequest, AIError> {
 		Ok(LLMRequest {
-			// We never tokenize these, so always empty
-			input_tokens: None,
 			input_format: InputFormat::GeminiCountTokens,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: strng::new(self.model.as_deref().unwrap_or_default()),
-			original_model: None,
 			provider,
-			streaming: false,
-			params: Default::default(),
-			prompt: Default::default(),
-			provider_state: None,
+			..Default::default()
 		})
 	}
 
@@ -482,7 +488,7 @@ impl RequestType for CountTokensRequest {
 		serde_json::to_value(self)
 	}
 
-	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(ContentScope, &mut String)) {
+	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::RequestText, &mut String)) {
 		unimplemented!(
 			"visit_text_mut is used for prompt guard; prompt guard is disabled for gemini countTokens."
 		)
@@ -615,6 +621,8 @@ impl ResponseType for Response {
 				.and_then(|u| u.service_tier.as_deref().or(u.traffic_type.as_deref()))
 				.map(strng::new),
 			provider_model: self.0.model_version.as_deref().map(strng::new),
+			response_id: self.0.response_id.as_deref().map(strng::new),
+			finish_reasons: self.0.finish_reasons(),
 			completion: log_content.completion.then(|| {
 				self
 					.0
@@ -820,6 +828,147 @@ fn text_part(text: &str) -> vg::Part {
 		thought_signature: None,
 		rest: Default::default(),
 	})
+}
+
+/// Google's OpenAI-compatible shim (Gemini API and Vertex AI) return errors
+/// following the standard Google Cloud error model, but consistently wrap
+/// them in a JSON array when returned from the Vertex AI shim.
+///
+/// For the official Google Cloud error model, see:
+/// https://cloud.google.com/apis/design/errors#http_mapping
+///
+/// For the observed non-standard array-wrapping behavior in the OpenAI shim, see:
+/// https://github.com/openai/openai-node/issues/1734
+#[derive(Debug, Deserialize, Serialize)]
+pub struct GoogleErrorResponse {
+	pub error: GoogleError,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct GoogleError {
+	/// The numeric HTTP status or a provider-specific string such as `safety`.
+	pub code: serde_json::Value,
+	/// The human-readable error message.
+	pub message: String,
+	/// The programmatic error status (e.g. "INVALID_ARGUMENT", "RESOURCE_EXHAUSTED").
+	#[serde(default)]
+	pub status: Option<String>,
+}
+
+/// Provider-only Google `/v1beta/decisions` wire types.
+pub mod decisions {
+	use indexmap::IndexMap;
+	use serde::{Deserialize, Serialize};
+
+	#[derive(Debug, Serialize)]
+	pub struct Request {
+		pub model: String,
+		pub input: Input,
+		pub questions: IndexMap<String, Question>,
+	}
+
+	#[derive(Debug, Serialize)]
+	#[serde(untagged)]
+	pub enum Input {
+		Text(String),
+		Content(Vec<Content>),
+	}
+
+	#[derive(Debug, Serialize)]
+	#[serde(tag = "type", rename_all = "snake_case")]
+	pub enum Content {
+		Text {
+			text: String,
+		},
+		Image {
+			#[serde(flatten)]
+			source: MediaSource,
+			#[serde(skip_serializing_if = "Option::is_none")]
+			resolution: Option<MediaResolution>,
+		},
+		Document {
+			#[serde(flatten)]
+			source: MediaSource,
+			#[serde(skip_serializing_if = "Option::is_none")]
+			resolution: Option<MediaResolution>,
+		},
+	}
+
+	#[derive(Debug, Serialize)]
+	#[serde(untagged)]
+	pub enum MediaSource {
+		Data { data: String, mime_type: String },
+		Uri { uri: String },
+	}
+
+	#[derive(Debug, Serialize)]
+	#[serde(rename_all = "snake_case")]
+	pub enum MediaResolution {
+		Low,
+		High,
+	}
+
+	#[derive(Debug, Serialize)]
+	#[serde(tag = "type", rename_all = "lowercase")]
+	pub enum Question {
+		Noul {
+			instructions: String,
+			#[serde(skip_serializing_if = "Option::is_none")]
+			criteria: Option<NoulCriteria>,
+		},
+		Choice {
+			instructions: String,
+			criteria: IndexMap<String, String>,
+		},
+		Score {
+			instructions: String,
+			criteria: Vec<String>,
+		},
+	}
+
+	#[derive(Debug, Serialize)]
+	pub struct NoulCriteria {
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub true_description: Option<String>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub false_description: Option<String>,
+	}
+
+	#[derive(Debug, Deserialize)]
+	pub struct Response {
+		pub answers: IndexMap<String, Answer>,
+		pub usage: Usage,
+	}
+
+	#[derive(Debug, Deserialize)]
+	pub struct Usage {
+		pub total_input_tokens: u32,
+		pub total_output_tokens: u32,
+	}
+
+	#[derive(Debug, Deserialize)]
+	#[serde(tag = "type", rename_all = "lowercase")]
+	pub enum Answer {
+		// Google's extra noul confidence is intentionally omitted from client responses.
+		Noul {
+			noul: f64,
+		},
+		Choice {
+			choice: String,
+			probabilities: IndexMap<String, f64>,
+			// Gemini reports the top probability, unlike the TypeSafe/OpenAI confidence that is
+			// calculated for clients. Kept for possible future use; not sent to clients.
+			#[allow(dead_code)]
+			confidence: Option<f64>,
+		},
+		Score {
+			score: serde_json::Number,
+			probabilities: IndexMap<String, f64>,
+			// See Choice::confidence.
+			#[allow(dead_code)]
+			confidence: Option<f64>,
+		},
+	}
 }
 
 #[cfg(test)]

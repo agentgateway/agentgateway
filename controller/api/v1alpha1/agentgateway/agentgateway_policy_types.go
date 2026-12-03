@@ -313,6 +313,29 @@ func (p *GoogleModelArmorPolicy) BackendSimple() *BackendSimple {
 	return p.BackendConnectionPolicy.backendSimple(p.Auth.BackendAuth())
 }
 
+// PromptGuardPolicy configures calls to a prompt guard provider.
+// +kubebuilder:validation:AtLeastOneFieldSet
+type PromptGuardPolicy struct {
+	BackendConnectionPolicy `json:",inline"`
+
+	// Settings for authenticating to the prompt guard provider.
+	// +optional
+	Auth *PromptGuardAuth `json:"auth,omitempty"`
+
+	// Retry calls to the prompt guard provider. Each attempt has its own request
+	// timeout (`http.requestTimeout`), so a provider that keeps timing out can take
+	// `(attempts + 1) × timeout` plus backoffs. Retries multiply with route retries.
+	// +optional
+	Retry *Retry `json:"retry,omitempty"`
+}
+
+func (p *PromptGuardPolicy) BackendSimple() *BackendSimple {
+	if p == nil {
+		return nil
+	}
+	return p.BackendConnectionPolicy.backendSimple(p.Auth.BackendAuth())
+}
+
 type Health struct {
 	// CEL expression that determines whether a response indicates an unhealthy backend.
 	// When the expression evaluates to true, the backend is considered unhealthy and may be evicted.
@@ -400,7 +423,9 @@ type BackendFull struct {
 
 	// Authorization rules that clients must satisfy after this backend is selected.
 	// Unlike traffic authorization, this policy is evaluated against the request
-	// associated with the selected destination backend.
+	// associated with the selected destination backend. It runs before backend
+	// authentication and before request modifications from `backendRef` filters and
+	// backend policies, such as URL rewrites, header modifiers, and transformations.
 	// +optional
 	Authorization *Authorization `json:"authorization,omitempty"`
 
@@ -582,6 +607,7 @@ const (
 // +kubebuilder:validation:AtMostOneOf=verifySubjectAltNames;insecureSkipVerify
 // +kubebuilder:validation:XValidation:rule="has(self.insecureSkipVerify) && self.insecureSkipVerify == 'All' ? !has(self.caCertificateRefs) : true",message="insecureSkipVerify All and caCertificateRefs may not be set together"
 // +kubebuilder:validation:XValidation:rule="has(self.insecureSkipVerify) ? !has(self.verifySubjectAltNames) : true",message="insecureSkipVerify and verifySubjectAltNames may not be set together"
+// +kubebuilder:validation:XValidation:rule="!has(self.caCertificateRefs) || !has(self.mtlsCertificateRef) || !self.mtlsCertificateRef.exists(r, has(r.kind) && r.kind == 'File')",message="caCertificateRefs may not be combined with a File mtlsCertificateRef; use file.root instead"
 // +kubebuilder:validation:XValidation:rule="!has(self.certificateSource) || self.certificateSource != 'SPIFFE' || (!has(self.mtlsCertificateRef) && !has(self.caCertificateRefs) && !has(self.insecureSkipVerify))",message="certificateSource SPIFFE may not be combined with mtlsCertificateRef, caCertificateRefs, or insecureSkipVerify"
 type BackendTLS struct {
 	// Source for the gateway's client identity and trust roots (`Inline` default, or `SPIFFE`).
@@ -590,15 +616,15 @@ type BackendTLS struct {
 	CertificateSource *BackendTLSCertificateSource `json:"certificateSource,omitempty"`
 
 	// Enables mutual TLS to the backend using `tls.key` and `tls.crt` from the
-	// referenced credential source (defaulting to a Kubernetes `Secret`). An
-	// optional `ca.cert`, if present, verifies the server certificate, but
-	// `caCertificateRefs` takes priority. If unspecified, no client certificate
-	// is used.
+	// referenced credential source (defaulting to a Kubernetes `Secret`), or from
+	// files on the agentgateway pod (kind `File`). An optional `ca.cert`, if
+	// present, verifies the server certificate, but `caCertificateRefs` takes
+	// priority. If unspecified, no client certificate is used.
 	//
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=1
 	// +optional
-	MtlsCertificateRef []LocalSecretObjectRef `json:"mtlsCertificateRef,omitempty"`
+	MtlsCertificateRef []BackendTLSCertificateRef `json:"mtlsCertificateRef,omitempty"`
 	// CA certificate source to use to verify the server certificate. Omitted kind
 	// and `ConfigMap` select a ConfigMap; `Secret` selects a Secret. The bundle is
 	// read from the `ca.crt` key unless `key` names a different one. If unset, the
@@ -649,6 +675,46 @@ type BackendTLS struct {
 	// For example: `X25519_MLKEM768,X25519`.
 	// +optional
 	KeyExchangeGroups []KeyExchangeGroup `json:"keyExchangeGroups,omitempty"`
+}
+
+// References the backend mTLS client credential: a same-namespace `Secret` (or custom
+// credential via `group`/`kind`), or with kind `File`, files on the agentgateway pod.
+//
+// +structType=atomic
+// +kubebuilder:validation:XValidation:rule="has(self.kind) && self.kind == 'File' ? (has(self.file) && !has(self.name) && !has(self.group)) : (has(self.name) && !has(self.file))",message="kind File requires file and no name/group; any other kind requires name and no file"
+// +kubebuilder:validation:XValidation:rule="(!has(self.group) || size(self.group) == 0) ? (!has(self.kind) || size(self.kind) == 0 || self.kind == 'Secret' || self.kind == 'File') : (has(self.kind) && size(self.kind) > 0)",message="custom credential refs must set both group and kind"
+type BackendTLSCertificateRef struct {
+	// Name of the referenced credential. Required unless `kind` is `File`.
+	// +optional
+	Name gwv1.ObjectName `json:"name,omitempty"`
+
+	// API group of the referenced credential; empty selects the core API group.
+	// +optional
+	Group string `json:"group,omitempty"`
+
+	// Kind of the referenced credential; empty defaults to `Secret`. `File` reads from `file`.
+	// +optional
+	Kind string `json:"kind,omitempty"`
+
+	// Paths on the agentgateway pod's local filesystem, which must be allowed by the gateway's
+	// `fileAccess` config. Required when `kind` is `File`.
+	// +optional
+	File *BackendTLSFile `json:"file,omitempty"`
+}
+
+// BackendTLSFile references client certificate, key and CA bundle files on the agentgateway
+// pod's local filesystem. The controller does not read them; it forwards the paths to the gateway.
+type BackendTLSFile struct {
+	// Path to the client certificate file.
+	// +required
+	Cert LongString `json:"cert"`
+	// Path to the client certificate's private key file.
+	// +required
+	Key LongString `json:"key"`
+	// Path to a CA bundle file used to verify the backend's certificate.
+	// If unset, the system's trusted certificates are used.
+	// +optional
+	Root LongString `json:"root,omitempty"`
 }
 
 // +kubebuilder:validation:AtLeastOneFieldSet
@@ -1099,6 +1165,10 @@ type Traffic struct {
 	//
 	// +optional
 	Buffer *Buffer `json:"buffer,omitempty"`
+
+	// Compresses responses sent to the client and decompresses request bodies before forwarding.
+	// +optional
+	Compression *Compression `json:"compression,omitempty"`
 
 	// Injects artificial latency before forwarding requests, for
 	// fault-injection testing.
@@ -1597,6 +1667,68 @@ type Buffer struct {
 	Response *BufferBody `json:"response,omitempty"`
 }
 
+// +kubebuilder:validation:AtLeastOneFieldSet
+type Compression struct {
+	// Compression applied to responses sent to the client.
+	// +optional
+	Response *CompressionResponse `json:"response,omitempty"`
+	// Compression applied to requests received from the client.
+	// +optional
+	Request *CompressionRequest `json:"request,omitempty"`
+}
+
+// +kubebuilder:validation:AtLeastOneFieldSet
+type CompressionResponse struct {
+	// Compresses response bodies when the client advertises support in Accept-Encoding.
+	// Only textual content types (JSON, HTML, CSS, JavaScript, XML, plain text, SVG) with a known
+	// length of at least 32 bytes are compressed, so streamed responses are sent as-is.
+	// Responses that are already encoded, partial (`Content-Range`), or marked `no-transform`
+	// are never compressed.
+	// +optional
+	Compress *ResponseCompression `json:"compress,omitempty"`
+}
+
+// +kubebuilder:validation:AtLeastOneFieldSet
+type CompressionRequest struct {
+	// Decompresses request bodies before route-level body-aware policies (rate limiting,
+	// ext_proc, transformations) run and before forwarding to the backend. Authentication,
+	// authorization and gateway-phase policies run first and observe the encoded body.
+	// +optional
+	Decompress *RequestDecompression `json:"decompress,omitempty"`
+}
+
+// +k8s:enum
+type CompressionAlgorithm string
+
+const (
+	CompressionAlgorithmGzip    CompressionAlgorithm = "Gzip"
+	CompressionAlgorithmBrotli  CompressionAlgorithm = "Brotli"
+	CompressionAlgorithmDeflate CompressionAlgorithm = "Deflate"
+	CompressionAlgorithmZstd    CompressionAlgorithm = "Zstd"
+)
+
+type ResponseCompression struct {
+	// Algorithms that may be negotiated with the client's Accept-Encoding header.
+	// When the client accepts several equally, the first listed wins.
+	// If unset, defaults to Gzip.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=4
+	Algorithms []CompressionAlgorithm `json:"algorithms,omitempty"`
+}
+
+type RequestDecompression struct {
+	// Algorithms decoded from request bodies. Bodies using any other (or more than one) encoding
+	// are forwarded untouched.
+	// If unset, defaults to Gzip.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=4
+	Algorithms []CompressionAlgorithm `json:"algorithms,omitempty"`
+}
+
 type SecretSelector struct {
 	// Labels that must be present on each selected Secret.
 	// +required
@@ -1680,11 +1812,10 @@ type BackendAuth struct {
 	// +optional
 	Location *AuthorizationLocation `json:"location,omitempty"`
 
-	// Credentials is a list of additional credentials to inject on the
-	// backend request. Each entry resolves a Secret key and writes its value
-	// to the entry's location. `credentials` is independent of the primary
-	// `key`/`secretRef`/`passthrough` mechanism and may be set on its own or
-	// alongside it.
+	// Credentials is a list of additional credentials to inject on the backend
+	// request. Each entry writes its value to the entry's location.
+	// `credentials` is independent of the primary `key`/`secretRef`/`passthrough`
+	// mechanism and may be set on its own or alongside it.
 	//
 	// +optional
 	// +kubebuilder:validation:MinItems=1
@@ -1695,6 +1826,7 @@ type BackendAuth struct {
 
 // BackendAuthCredential specifies one additional credential to inject on the
 // backend request.
+// +kubebuilder:validation:ExactlyOneOf=secretRef;gcp
 type BackendAuthCredential struct {
 	// Where the credential is inserted on the backend request.
 	// +required
@@ -1703,8 +1835,12 @@ type BackendAuthCredential struct {
 	// SecretRef references a Kubernetes Secret holding the credential value, and
 	// optionally overrides the key read from it. Defaults to `Authorization`,
 	// matching the key convention used by the top-level `secretRef`.
-	// +required
-	SecretRef LocalSecretKeyRef `json:"secretRef"`
+	// +optional
+	SecretRef *LocalSecretKeyRef `json:"secretRef,omitempty"`
+
+	// Fetches a Google Cloud access or ID token and writes it to `location`.
+	// +optional
+	GCP *GcpAuth `json:"gcp,omitempty"`
 }
 
 // OpenAIModerationAuth configures credentials for OpenAI Moderation requests.
@@ -1797,6 +1933,66 @@ func (a *GoogleModelArmorAuth) BackendAuth() *BackendAuth {
 	}
 	return &BackendAuth{
 		GCP: a.GCP,
+	}
+}
+
+// PromptGuardAuth configures credentials for prompt guard provider requests.
+// Which methods are supported depends on the guard:
+//   - `openAIModeration`: `key` or `secretRef`.
+//   - `bedrockGuardrails`: `key`, `secretRef`, or `aws`.
+//   - `googleModelArmor`: `gcp`.
+//   - `azureContentSafety`: `key`, `secretRef`, or `azure`. When unset, implicit
+//     Azure authentication is used.
+//
+// +kubebuilder:validation:ExactlyOneOf=key;secretRef;aws;gcp;azure
+// +kubebuilder:validation:XValidation:rule="has(self.location) ? has(self.key) || has(self.secretRef) : true",message="location may only be set for key or secretRef auth"
+type PromptGuardAuth struct {
+	// Inline key. This option is the least secure; usage of a `Secret` is
+	// preferred.
+	// +kubebuilder:validation:MaxLength=2048
+	// +optional
+	InlineKey *string `json:"key,omitempty"`
+
+	// Credential source for the key, defaulting to a Kubernetes `Secret`. By
+	// default, the value is read from the `Authorization` key; set
+	// `secretRef.key` to override it. A `Bearer ` prefix is stripped only from
+	// the default `Authorization` key.
+	// +optional
+	SecretRef *LocalSecretKeyRef `json:"secretRef,omitempty"`
+
+	// Where keys are inserted. Defaults to the `Authorization` header with the
+	// `Bearer ` prefix, or the `Ocp-Apim-Subscription-Key` header for
+	// `azureContentSafety`. Applies to `key` and `secretRef`.
+	// +optional
+	Location *AuthorizationLocation `json:"location,omitempty"`
+
+	// AWS authentication method. Use `aws: {}` for default AWS SDK credential
+	// discovery.
+	// +optional
+	AWS *AwsAuth `json:"aws,omitempty"`
+
+	// Google authentication method. Use `gcp: {}` for default Google
+	// credential discovery.
+	// +optional
+	GCP *GcpAuth `json:"gcp,omitempty"`
+
+	// Azure authentication method. Use `azure: {}` for implicit Azure
+	// credential discovery.
+	// +optional
+	Azure *AzureAuth `json:"azure,omitempty"`
+}
+
+func (a *PromptGuardAuth) BackendAuth() *BackendAuth {
+	if a == nil {
+		return nil
+	}
+	return &BackendAuth{
+		InlineKey: a.InlineKey,
+		SecretRef: a.SecretRef,
+		Location:  a.Location,
+		AWS:       a.AWS,
+		GCP:       a.GCP,
+		Azure:     a.Azure,
 	}
 }
 
@@ -1925,7 +2121,9 @@ type OAuthTokenExchange struct {
 	RequestedTokenType *OAuthTokenType `json:"requestedTokenType,omitempty"`
 
 	// Extra form params; values are CEL expressions over the incoming request.
+	// Parameters set by the gateway itself (for example `scope`, `audience`, or `client_id`) may not be overridden.
 	// +kubebuilder:validation:MaxProperties=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k.lowerAscii() in ['grant_type', 'subject_token', 'subject_token_type', 'actor_token', 'actor_token_type', 'assertion', 'audience', 'resource', 'scope', 'requested_token_type', 'client_id', 'client_secret', 'client_assertion', 'client_assertion_type']))",message="additionalParams may not override a reserved OAuth parameter"
 	// +optional
 	AdditionalParams map[string]CELExpression `json:"additionalParams,omitempty"`
 

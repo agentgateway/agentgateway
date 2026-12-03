@@ -58,13 +58,7 @@ podLabels: {}
 podSecurityContext: {}
 
 # -- The container-level security context for the agentgateway proxy container.
-securityContext:
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  runAsNonRoot: true
-  capabilities:
-    drop:
-    - ALL
+securityContext: {}
 
 # -- The compute resource requests and limits for the agentgateway proxy container.
 resources:

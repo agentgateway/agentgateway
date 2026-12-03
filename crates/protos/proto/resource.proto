@@ -380,8 +380,12 @@ message BackendAuthPolicy {
 message BackendAuthCredential {
   // Where the credential is inserted. Required; `expression` locations are not valid here.
   AuthorizationLocation location = 1;
-  // Credential value.
-  string value = 2;
+  oneof source {
+    // Credential value.
+    string value = 2;
+    // GCP token.
+    Gcp gcp = 3;
+  }
 }
 
 message AuthorizationLocation {
@@ -990,6 +994,7 @@ message JWTValidationOptions {
 }
 
 message TrafficPolicySpec {
+  reserved 25;
   message RemoteRateLimit {
     string domain = 1;
     repeated Descriptor descriptors = 2;
@@ -1283,6 +1288,34 @@ message TrafficPolicySpec {
     optional BufferBody response = 2;
   }
 
+  message Compression {
+    enum Algorithm {
+      GZIP = 0;
+      BROTLI = 1;
+      DEFLATE = 2;
+      ZSTD = 3;
+    }
+
+    message ResponseCompression {
+      repeated Algorithm algorithms = 1;
+    }
+
+    message RequestDecompression {
+      repeated Algorithm algorithms = 1;
+    }
+
+    message Response {
+      optional ResponseCompression compress = 1;
+    }
+
+    message Request {
+      optional RequestDecompression decompress = 1;
+    }
+
+    optional Response response = 1;
+    optional Request request = 2;
+  }
+
   oneof kind {
     Timeout timeout = 2;
     Retry retry = 3;
@@ -1306,6 +1339,7 @@ message TrafficPolicySpec {
     HostRewrite host_rewrite = 21;
     Buffer buffer = 22;
     Delay delay = 23;
+    Compression compression = 24;
   }
 }
 
@@ -1433,20 +1467,32 @@ message BackendPolicySpec {
     }
 
     message AzureContentSafety {
+      // Analyze Text API settings (harm categories and blocklists).
+      message AnalyzeText {
+        // Severity threshold (0-6). Content at or above this level is blocked. Default: 2.
+        optional int32 severity_threshold = 1;
+
+        // API version to use (default: "2024-09-01")
+        optional string api_version = 2;
+
+        // Blocklist names to check against
+        repeated string blocklist_names = 3;
+
+        // When true, further analysis stops if a blocklist is hit
+        optional bool halt_on_blocklist_hit = 4;
+      }
+
+      // Detect Text Jailbreak API settings. Only applied to request guards.
+      message DetectJailbreak {
+        // API version to use (default: "2024-02-15-preview")
+        optional string api_version = 1;
+      }
+
       // The Azure Content Safety endpoint URL (e.g., "https://<resource-name>.cognitiveservices.azure.com")
       string endpoint = 1;
 
-      // Severity threshold (0-6). Content at or above this level is blocked. Default: 2.
-      optional int32 severity_threshold = 2;
-
-      // API version to use (default: "2024-09-01")
-      optional string api_version = 3;
-
-      // Blocklist names to check against
-      repeated string blocklist_names = 4;
-
-      // When true, further analysis stops if a blocklist is hit
-      optional bool halt_on_blocklist_hit = 5;
+      reserved 2, 3, 4, 5;
+      reserved "severity_threshold", "api_version", "blocklist_names", "halt_on_blocklist_hit";
 
       repeated BackendPolicySpec inline_policies = 6;
 
@@ -1456,6 +1502,15 @@ message BackendPolicySpec {
       // REJECT (default) rejects flagged content; AUDIT records the would-be
       // rejection without blocking.
       RejectAuditAction action = 8;
+
+      // When set, content is checked with the Analyze Text API.
+      AnalyzeText analyze_text = 9;
+
+      // When set, request content is checked with the Detect Text Jailbreak API.
+      DetectJailbreak detect_jailbreak = 10;
+
+      // Behavior on provider errors. Defaults to FAIL_CLOSED.
+      Webhook.FailureMode failure_mode = 11;
     }
 
     // Response sent when rejecting a request
@@ -1690,6 +1745,10 @@ message BackendPolicySpec {
     // If empty, defaults are used.
     repeated TLSConfig.KeyExchangeGroup key_exchange_groups = 8;
     CertificateSource certificate_source = 9;
+    // Local file paths to read the client cert, key and root from, watched and reloaded on change.
+    optional string cert_path = 10;
+    optional string key_path = 11;
+    optional string root_path = 12;
   }
   message BackendHTTP {
     enum HttpVersion {
@@ -1866,6 +1925,8 @@ message BackendPolicySpec {
     TrafficPolicySpec.RBAC authorization = 19;
     SessionAffinity session_affinity = 20;
     UrlRewrite url_rewrite = 21;
+    // Retries for policy callouts. Ignored on the main request path.
+    Retry retry = 22;
   }
 }
 
@@ -2010,6 +2071,7 @@ message AIBackend {
     PROVIDER_PRESET_PERPLEXITY = 15;
     PROVIDER_PRESET_TYPESAFE = 16;
     PROVIDER_PRESET_NEBIUS = 17;
+    PROVIDER_PRESET_COREWEAVE = 18;
   }
 
   message Provider {
@@ -2413,6 +2475,8 @@ message ModelRoute {
     repeated BackendPolicySpec backend_policies = 3;
     // Catalog provider identity, used to expand wildcards and look up model metadata.
     optional string discovery_provider = 4;
+    // The backend's provider, used to advertise the client endpoints the model serves.
+    AIBackend.Provider discovery_provider_config = 5;
   }
   // Unique resource key for this model route. This is used for xDS resource
   // identity/update/delete, not for virtual model target selection.

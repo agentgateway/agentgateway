@@ -19,7 +19,8 @@ impl Default for ExtAuthz {
 			target: SimpleBackendReferenceWithPolicies {
 				target: Arc::new(SimpleBackendReference::Invalid),
 				policies: Default::default(),
-			},
+			}
+			.into(),
 			failure_mode: FailureMode::default(),
 			include_request_headers: Vec::new(),
 			include_request_body: None,
@@ -45,7 +46,7 @@ fn ext_authz_https_host_defaults_port_and_tls_policy() {
 		SimpleBackendReference::InlineBackend(Target::Hostname(host, 443)) if host.as_str() == "foo.com"
 	));
 	assert!(matches!(
-		authz.target.policies.as_slice(),
+		authz.target.policies.policies(),
 		[BackendTrafficPolicy::BackendTLS(_)]
 	));
 }

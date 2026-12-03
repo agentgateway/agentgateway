@@ -92,6 +92,7 @@ fn test_client() -> client::Client {
 		&client::Config {
 			resolver_cfg: hickory_resolver::config::ResolverConfig::default(),
 			resolver_opts: hickory_resolver::config::ResolverOpts::default(),
+			max_ttl: None,
 		},
 		None,
 		BackendConfig::default(),
@@ -245,7 +246,7 @@ fn selected_ai_provider(normalized: &NormalizedLocalConfig) -> Arc<NamedAIProvid
 		panic!("expected generated AI backend");
 	};
 	let (provider, _handle) = ai
-		.select_provider(None)
+		.select_provider(None, |_| Some(1.0))
 		.expect("expected selected provider");
 	provider
 }
@@ -1211,6 +1212,11 @@ async fn test_mcp_simple_config() {
 }
 
 #[tokio::test]
+async fn test_mcp_endpoints_config() {
+	test_config_parsing("mcp_endpoints").await;
+}
+
+#[tokio::test]
 async fn test_llm_mcp_same_port_is_rejected() {
 	let err = normalize_test_yaml(
 		r#"
@@ -1381,6 +1387,62 @@ ui:
 }
 
 #[tokio::test]
+async fn test_ui_oidc_under_base_path() {
+	let normalized = normalize_test_yaml(&format!(
+		r#"
+gateways:
+  default:
+    port: 3000
+ui:
+  basePath: /team/agw
+  policies:
+    oidc:
+      issuer: https://issuer.example.com
+      authorizationEndpoint: https://issuer.example.com/authorize
+      tokenEndpoint: https://issuer.example.com/token
+      jwks: '{TEST_OIDC_JWKS}'
+      clientId: client-id
+      clientSecret: client-secret
+      redirectURI: https://tools.example.com/team/agw/oauth/callback
+"#
+	))
+	.await
+	.expect("UI under a base path should normalize");
+
+	let ui_route = normalized
+		.listener_routes
+		.iter()
+		.flat_map(|(_, routes)| routes)
+		.find(|route| route.key.as_str() == "gateway/default/ui")
+		.expect("UI route");
+	assert!(ui_route.matches.iter().any(
+		|route_match| matches!(&route_match.path, PathMatch::Exact(path) if path.as_str() == "/oauth/callback")
+	));
+	assert!(normalized.backends.iter().any(|backend| matches!(
+		&backend.backend,
+		Backend::Internal(_, crate::types::local::InternalBackend::Ui { base_path }) if base_path == "/team/agw"
+	)));
+	let oidc = ui_route
+		.inline_policies
+		.iter()
+		.find_map(|policy| match policy {
+			TrafficPolicy::Oidc(oidc) => Some(oidc.clone().into_policy_inners()),
+			_ => None,
+		})
+		.expect("UI OIDC policy");
+	let oidc = &oidc[0].pol;
+	assert_eq!(oidc.redirect_uri.callback_path.path(), "/oauth/callback");
+	assert_eq!(
+		oidc.login.as_ref().and_then(|v| v.redirect.as_deref()),
+		Some("/team/agw/ui/login")
+	);
+	assert_eq!(
+		oidc.logout.as_ref().and_then(|v| v.redirect.as_deref()),
+		Some("/team/agw/ui/login")
+	);
+}
+
+#[tokio::test]
 async fn test_default_gateway_is_implicit_for_attached_surfaces_and_routes() {
 	let normalized = normalize_test_yaml(&format!(
 		r#"
@@ -1530,6 +1592,51 @@ llm:
 			.iter()
 			.any(|policy| matches!(policy, TrafficPolicy::Authorization(_)))
 	);
+}
+
+#[tokio::test]
+async fn test_llm_policies_retry() {
+	let normalized = normalize_test_yaml(
+		r#"
+gateways:
+  public:
+    port: 3000
+llm:
+  gateways: [public]
+  policies:
+    retry:
+      attempts: 2
+      codes: [429]
+      backoff: 5s
+  models:
+  - name: gpt-4
+    provider: openAI
+"#,
+	)
+	.await
+	.expect("llm.policies should accept retry");
+
+	let llm_route = normalized
+		.listener_routes
+		.iter()
+		.find(|(listener, _)| listener.as_str() == "gateway/public")
+		.and_then(|(_, routes)| {
+			routes
+				.iter()
+				.find(|route| route.key.as_str() == "gateway/public/llm:request")
+		})
+		.expect("gateway-attached LLM route");
+	let retry = llm_route
+		.inline_policies
+		.iter()
+		.find_map(|policy| match policy {
+			TrafficPolicy::Retry(p) => Some(p),
+			_ => None,
+		})
+		.expect("retry policy on LLM route");
+	assert_eq!(retry.attempts, 2);
+	assert_eq!(retry.backoff, Some(std::time::Duration::from_secs(5)));
+	assert_eq!(&*retry.codes, &[::http::StatusCode::TOO_MANY_REQUESTS]);
 }
 
 #[tokio::test]
@@ -2781,11 +2888,42 @@ fn test_de_backend_auth_accepts_each_shape() {
 	));
 	assert_eq!(full_with_credentials.credentials.len(), 1);
 
+	let plain_key_with_credentials = parse(serde_json::json!({
+		"key": "plain-secret",
+		"credentials": [{"location": {"header": {"name": "x-token"}}, "key": "tok"}],
+	}));
+	assert!(matches!(
+		plain_key_with_credentials.kind,
+		Some(super::LocalBackendAuthKind::Key { location: None, .. })
+	));
+	assert_eq!(plain_key_with_credentials.credentials.len(), 1);
+
 	let credentials_only = parse(serde_json::json!({
 		"credentials": [{"location": {"header": {"name": "x-token"}}, "key": "tok"}],
 	}));
 	assert!(credentials_only.kind.is_none());
 	assert_eq!(credentials_only.credentials.len(), 1);
+}
+
+#[test]
+fn test_de_backend_auth_rejects_unknown_fields() {
+	use serde::de::IntoDeserializer;
+
+	let cred = serde_json::json!([{"location": {"header": {"name": "x-token"}}, "key": "tok"}]);
+	let location = serde_json::json!({"header": {"name": "x-api-key"}});
+	for v in [
+		serde_json::json!({"key": "main-key", "credentials": [], "credentails": []}),
+		serde_json::json!({"key": "main-key", "credentials": cred, "credentails": cred}),
+		serde_json::json!({"key": "main-key", "credentials": cred, "location": location}),
+		serde_json::json!({"key": {"file": "/tmp/key"}, "credentials": cred, "location": location}),
+		serde_json::json!({"credentials": cred, "credentails": cred}),
+		serde_json::json!({"key": {"value": "main-key"}, "credentials": cred, "credentails": cred}),
+		serde_json::json!({"key": "plain-secret", "credentails": cred}),
+		serde_json::json!({"key": "plain-secret", "location": location}),
+	] {
+		let res = super::de_backend_auth::<serde_json::Value>(v.clone().into_deserializer());
+		assert!(res.is_err(), "expected {v} to be rejected");
+	}
 }
 
 /// A file-backed `backendAuth` key has to participate in config reloads, the

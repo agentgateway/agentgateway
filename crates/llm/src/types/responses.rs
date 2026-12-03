@@ -48,17 +48,22 @@ impl RawInputItem {
 		Self::from_typed(InputItem::from(msg))
 	}
 
-	fn as_simple_message(&self) -> Option<SimpleChatCompletionMessage> {
-		let role = self.0.get("role")?.as_str()?;
-		let role = match role {
+	/// The role and raw content of an item `get_messages()` includes.
+	fn simple_role_and_content(&self) -> Option<(Strng, &Value)> {
+		let role = match self.0.get("role")?.as_str()? {
 			"user" => strng::literal!("user"),
 			"assistant" => strng::literal!("assistant"),
 			"system" => strng::literal!("system"),
 			"developer" => strng::literal!("developer"),
 			_ => return None,
 		};
+		let content = self.0.get("content")?;
+		matches!(content, Value::String(_) | Value::Array(_)).then_some((role, content))
+	}
 
-		let content = match self.0.get("content")? {
+	fn as_simple_message(&self) -> Option<SimpleChatCompletionMessage> {
+		let (role, content) = self.simple_role_and_content()?;
+		let content = match content {
 			Value::String(text) => strng::new(text),
 			Value::Array(parts) => {
 				let text = parts
@@ -80,26 +85,37 @@ impl RawInputItem {
 		Some(SimpleChatCompletionMessage { role, content })
 	}
 
-	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ContentScope, &mut String)) {
+	/// `message` is this item's `get_messages()` index, if it has one.
+	fn visit_text_mut(
+		&mut self,
+		message: Option<usize>,
+		f: &mut dyn FnMut(RequestText, &mut String),
+	) {
 		if let Some(role) = self.0.get("role").and_then(|r| r.as_str()) {
 			let scope = match role {
 				"system" | "developer" => ContentScope::SystemPrompt,
 				_ => ContentScope::Messages,
 			};
+			let content = RequestText {
+				scope,
+				get_messages_idx: message,
+			};
 			match self.0.get_mut("content") {
-				Some(Value::String(text)) => f(scope, text),
+				Some(Value::String(text)) => f(content, text),
 				Some(Value::Array(parts)) => {
 					// assistant refusal parts carry prose under `refusal`, not `text`
 					for part in parts.iter_mut() {
-						visit_json_at(part, &["refusal"], scope, f);
+						visit_json_at(part, &["refusal"], scope, &mut |scope, text| {
+							f(scope.into(), text)
+						});
 					}
-					scan_value_text_runs(scope, parts, f);
+					scan_value_text_runs(parts, &mut |text| f(content, text));
 				},
 				_ => {},
 			}
 			return;
 		}
-		visit_tool_item_text(&mut self.0, f);
+		visit_tool_item_text(&mut self.0, &mut |scope, text| f(scope.into(), text));
 	}
 }
 
@@ -353,7 +369,9 @@ fn visit_output_tool_item(item: &mut OutputItem, f: &mut dyn FnMut(ContentScope,
 				sdk::WebSearchToolCallAction::Find(action)
 				| sdk::WebSearchToolCallAction::FindInPage(action),
 			) => {
-				f(ToolInput, &mut action.url);
+				if let Some(url) = &mut action.url {
+					f(ToolInput, url);
+				}
 				f(ToolInput, &mut action.pattern);
 			},
 			None => {},
@@ -583,11 +601,7 @@ const PRESERVED_REST_KEYS: &[&str] = &[
 	"prompt_cache_breakpoint",
 ];
 
-fn scan_value_text_runs(
-	scope: ContentScope,
-	parts: &mut Vec<Value>,
-	f: &mut dyn FnMut(ContentScope, &mut String),
-) {
+fn scan_value_text_runs(parts: &mut Vec<Value>, f: &mut dyn FnMut(&mut String)) {
 	crate::types::scan_text_runs(
 		parts,
 		"\n",
@@ -606,7 +620,7 @@ fn scan_value_text_runs(
 		// parts are pass-through JSON, so `rest` is the whole part
 		|part| Some(part),
 		PRESERVED_REST_KEYS,
-		&mut |text| f(scope, text),
+		f,
 	);
 }
 
@@ -744,6 +758,7 @@ impl ResponseBuilder {
 		incomplete_details: Option<typed::IncompleteDetails>,
 	) -> typed::Response {
 		typed::Response {
+			access_programs: None,
 			background: None,
 			billing: None,
 			conversation: None,
@@ -772,6 +787,7 @@ impl ResponseBuilder {
 			temperature: None,
 			text: None,
 			tool_choice: None,
+			tool_usage: None,
 			tools: None,
 			top_logprobs: None,
 			top_p: None,
@@ -927,7 +943,6 @@ impl RequestType for Request {
 			input_format: InputFormat::Responses,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: model,
-			original_model: None,
 			provider,
 			streaming: self.stream.unwrap_or_default(),
 			params: LLMRequestParams {
@@ -945,8 +960,7 @@ impl RequestType for Request {
 					.and_then(|r| r.effort.as_deref())
 					.and_then(crate::ReasoningEffort::parse),
 			},
-			prompt: Default::default(),
-			provider_state: None,
+			..Default::default()
 		})
 	}
 
@@ -1020,15 +1034,29 @@ impl RequestType for Request {
 		);
 	}
 
-	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ContentScope, &mut String)) {
+	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String)) {
+		let mut next_message = 0;
 		if let Some(instructions) = &mut self.instructions {
-			f(ContentScope::SystemPrompt, instructions);
+			f(
+				RequestText::in_message(ContentScope::SystemPrompt, next_message),
+				instructions,
+			);
+			next_message += 1;
 		}
 		match &mut self.input {
-			RequestInput::Text(text) => f(ContentScope::Messages, text),
+			RequestInput::Text(text) => f(
+				RequestText::in_message(ContentScope::Messages, next_message),
+				text,
+			),
 			RequestInput::Items(items) => {
 				for item in items {
-					item.visit_text_mut(f);
+					// only items get_messages() includes take an index
+					let message = item
+						.simple_role_and_content()
+						.is_some()
+						.then_some(next_message);
+					next_message += usize::from(message.is_some());
+					item.visit_text_mut(message, f);
 				}
 			},
 		}
@@ -1214,6 +1242,40 @@ pub(crate) fn output_item_tool_call_part(item: &OutputItem) -> Option<OutputMess
 	})
 }
 
+pub fn finish_reason(status: &str, incomplete_reason: Option<&str>) -> Option<Strng> {
+	match status {
+		"queued" | "in_progress" => None,
+		"completed" => Some(strng::literal!("stop")),
+		"incomplete" => Some(
+			incomplete_reason
+				.map(strng::new)
+				.unwrap_or_else(|| strng::literal!("incomplete")),
+		),
+		"failed" => Some(strng::literal!("error")),
+		status => Some(strng::new(status)),
+	}
+}
+
+pub fn typed_finish_reason(resp: &typed::Response) -> Option<Strng> {
+	finish_reason(
+		&serialize_str(&resp.status)?,
+		resp.incomplete_details.as_ref().map(|d| d.reason.as_str()),
+	)
+}
+
+impl Response {
+	pub fn finish_reason(&self) -> Option<Strng> {
+		finish_reason(
+			&self.status,
+			self
+				.rest
+				.get("incomplete_details")
+				.and_then(|d| d.get("reason"))
+				.and_then(|r| r.as_str()),
+		)
+	}
+}
+
 impl ResponseType for Response {
 	fn to_llm_response(&self, log_content: crate::LogContentFields) -> LLMResponse {
 		let output_messages = if log_content.tool_calls {
@@ -1266,6 +1328,9 @@ impl ResponseType for Response {
 			}),
 			service_tier: self.service_tier.as_deref().map(Into::into),
 			provider_model: Some(strng::new(&self.model)),
+			served_model: None,
+			response_id: Some(strng::new(&self.id)),
+			finish_reasons: self.finish_reason().map(|r| vec![r]),
 			completion: if log_content.completion {
 				Some(
 					self

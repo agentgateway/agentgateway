@@ -110,12 +110,12 @@ spec:
             kind: Service
             name: guardrail-webhook
             port: 8443
-      - openAIModeration:
-          policies:
-            tunnel:
-              backendRef:
-                name: moderation-proxy
-                port: 8082
+      - openAIModeration: {}
+        policies:
+          tunnel:
+            backendRef:
+              name: moderation-proxy
+              port: 8082
 
 ---
 # Output
@@ -196,6 +196,8 @@ output:
         backend:
           backend: default/guarded-model/backend.llm
         discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
       key: default/guarded-model.llm
       listenerKey: default/llm-gateway.llm
       match:

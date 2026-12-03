@@ -622,6 +622,43 @@ pub struct LocalSimpleMcpConfig {
 	/// Policies applied to MCP requests.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	policies: Option<FilterOrPolicy>,
+	/// endpoints serves MCP servers under their own paths. Endpoints inherit the top-level settings and
+	/// `policies`; a policy set on an endpoint replaces the top-level policy of the same type, except
+	/// `authorization` and `mcpAuthorization`, whose rules from both apply. The top-level
+	/// `targets` are the targets of the `/mcp` endpoint, which also serves `/sse`; list an endpoint with
+	/// path `/mcp` to give it its own settings or policies. Requires `gateways`.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	endpoints: Vec<LocalMcpEndpoint>,
+}
+
+#[apply(schema_de!)]
+#[derive(Default)]
+pub struct LocalMcpEndpoint {
+	/// path the endpoint is served under, for example `/eng/mcp`. Clients connect with Streamable HTTP.
+	path: Strng,
+	/// MCP server targets to multiplex together.
+	#[serde(default)]
+	targets: Vec<Arc<LocalMcpTarget>>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	stateful_mode: Option<McpStatefulMode>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	prefix_mode: Option<McpPrefixMode>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	failure_mode: Option<FailureMode>,
+	#[serde(
+		default,
+		with = "crate::serdes::serde_dur_option",
+		skip_serializing_if = "Option::is_none"
+	)]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	sse_keep_alive: Option<Duration>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	dns_rebinding_protection: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	server: Option<McpServerOverrides>,
+	/// Policies applied to MCP requests for this endpoint, on top of the top-level `policies`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	policies: Option<FilterOrPolicy>,
 }
 
 #[apply(schema_de!)]
@@ -634,6 +671,10 @@ pub struct LocalUIConfig {
 	/// policies defines route-level policies for the UI and required UI API routes.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	policies: Option<LocalUIPolicy>,
+	/// basePath is the prefix a reverse proxy in front of the gateway strips before forwarding (e.g. `/agentgateway`).
+	/// It is added to UI links, assets and login redirects.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	base_path: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -717,23 +758,29 @@ impl<T> LocalExplicitOrConditional<T> {
 	}
 }
 
-fn configure_ext_authz_cache_store(policy: LocalExtAuthzPolicy) -> LocalExtAuthzPolicy {
-	match policy {
+fn configure_ext_authz_cache_store(
+	policy: LocalExtAuthzPolicy,
+) -> anyhow::Result<LocalExtAuthzPolicy> {
+	Ok(match policy {
 		LocalExplicitOrConditional::Explicit(policy) => {
+			policy.validate()?;
 			LocalExplicitOrConditional::Explicit(policy.with_configured_cache_store())
 		},
 		LocalExplicitOrConditional::Conditional(mut policies) => {
 			policies.conditional = policies
 				.conditional
 				.into_iter()
-				.map(|entry| LocalConditionalPolicy {
-					condition: entry.condition,
-					policy: entry.policy.with_configured_cache_store(),
+				.map(|entry| {
+					entry.policy.validate()?;
+					Ok(LocalConditionalPolicy {
+						condition: entry.condition,
+						policy: entry.policy.with_configured_cache_store(),
+					})
 				})
-				.collect();
+				.collect::<anyhow::Result<_>>()?;
 			LocalExplicitOrConditional::Conditional(policies)
 		},
-	}
+	})
 }
 
 fn validate_local_conditional_policies<T>(
@@ -1271,6 +1318,35 @@ struct LocalBind {
 	mode: BindMode,
 }
 
+impl LocalBind {
+	fn key_and_port(&self) -> anyhow::Result<(Strng, u16)> {
+		// A standard bind requires a numeric port; an internal bind may omit the port to act as
+		// the wildcard fallback that serves any destination port via in-process routing.
+		if self.port.is_none() && self.mode != BindMode::Internal {
+			bail!("a bind without a port must set mode: internal");
+		}
+		// The runtime treats an internal bind with port 0 as the wildcard, whether the port was
+		// omitted or explicitly set to 0. Keep both representations on the single `bind/wildcard`
+		// key (and address port 0) so they are indistinguishable downstream.
+		let bind_port = self.port.unwrap_or(0);
+		let is_wildcard = self.mode == BindMode::Internal && bind_port == 0;
+		let bind_name = if is_wildcard {
+			strng::literal!("bind/wildcard")
+		} else {
+			strng::format!("bind/{bind_port}")
+		};
+		Ok((bind_name, bind_port))
+	}
+}
+
+fn default_bind_ip(config: &crate::Config) -> IpAddr {
+	if cfg!(target_family = "unix") && config.ipv6_enabled {
+		IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+	} else {
+		IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+	}
+}
+
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "UPPERCASE", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1525,6 +1601,10 @@ pub enum InternalBackend {
 	/// Forward the request to the admin API using the request's current path and query.
 	#[serde(rename = "forward")]
 	Forward,
+	/// Forward to the built-in UI, which is served under `base_path`. Set from `ui.basePath`.
+	#[serde(skip_deserializing, rename_all = "camelCase")]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	Ui { base_path: Strng },
 	/// Rewrite all requests to this admin API path, preserving the original query string.
 	#[serde(untagged)]
 	Path(Strng),
@@ -1854,9 +1934,11 @@ impl LocalBackend {
 								None => crate::mcp::openapi_server_prefix(&openapi_schema)
 									.map_err(|e| anyhow!("openapi MCP target '{}': {e}", t.name))?,
 							};
+							let tools = crate::mcp::parse_openapi_schema(&openapi_schema)
+								.map_err(|e| anyhow!("openapi MCP target '{}': {e}", t.name))?;
 							McpTargetSpec::OpenAPI(OpenAPITarget {
 								backend: bref,
-								schema: openapi_schema.into(),
+								tools: tools.into(),
 								prefix,
 							})
 						},
@@ -2431,13 +2513,13 @@ where
 
 	Option::<BackendAuthCompat>::deserialize(deserializer)?
 		.map(|auth| match auth {
-			BackendAuthCompat::PlainKey { key } => Ok(LocalBackendAuth {
+			BackendAuthCompat::PlainKey { key, credentials } => Ok(LocalBackendAuth {
 				kind: Some(LocalBackendAuthKind::Key {
 					value: Some(key),
 					expression: None,
 					location: None,
 				}),
-				credentials: Vec::new(),
+				credentials,
 			}),
 			BackendAuthCompat::FullWithCredentials { auth, credentials } => Ok(LocalBackendAuth {
 				kind: Some(validate_auth::<D::Error>(auth)?),
@@ -2456,12 +2538,14 @@ where
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 enum BackendAuthCompat {
 	PlainKey {
 		#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
 		key: FileOrInline,
+		#[serde(default)]
+		credentials: Vec<LocalBackendAuthCredential>,
 	},
 	FullWithCredentials {
 		#[serde(flatten)]
@@ -2489,7 +2573,7 @@ pub struct LocalBackendAuth {
 pub struct LocalBackendAuthCredential {
 	/// Where the credential is inserted on the backend request.
 	pub location: crate::http::auth::AuthorizationLocation,
-	/// Credential value. Exactly one of `key` or `expression` must be set.
+	/// Credential value. Exactly one of `key`, `expression`, or `gcp` must be set.
 	#[serde(default)]
 	#[cfg_attr(feature = "schema", schemars(with = "Option<FileOrInline>"))]
 	pub key: Option<FileOrInline>,
@@ -2497,6 +2581,9 @@ pub struct LocalBackendAuthCredential {
 	/// If it fails or does not return a string, the credential location is cleared instead.
 	#[serde(default)]
 	pub expression: Option<Arc<crate::cel::Expression>>,
+	/// Fetch a Google Cloud access or ID token.
+	#[serde(default)]
+	pub gcp: Option<crate::http::auth::GcpAuth>,
 }
 
 impl LocalBackendAuth {
@@ -2533,10 +2620,23 @@ impl LocalBackendAuth {
 		};
 		let mut credentials = Vec::with_capacity(self.credentials.len());
 		for credential in self.credentials {
+			let sources = [
+				credential.key.is_some(),
+				credential.expression.is_some(),
+				credential.gcp.is_some(),
+			];
+			if sources.into_iter().filter(|set| *set).count() != 1 {
+				anyhow::bail!("backendAuth: exactly one of 'key', 'expression', or 'gcp' must be set");
+			}
+			let source = match credential.gcp {
+				Some(gcp) => crate::http::auth::BackendAuthCredentialSource::Gcp(gcp),
+				None => crate::http::auth::BackendAuthCredentialSource::Key(
+					load_backend_auth_value(credential.key, credential.expression, "key", resources).await?,
+				),
+			};
 			credentials.push(crate::http::auth::BackendAuthCredential {
 				location: credential.location,
-				key: load_backend_auth_value(credential.key, credential.expression, "key", resources)
-					.await?,
+				source,
 			});
 		}
 		Ok(BackendAuth { kind, credentials })
@@ -2625,7 +2725,7 @@ struct LocalLLMPolicy {
 	/// Guardrails to apply to every configured model.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	guardrails: Option<PromptGuard>,
-	/// Local rate limits for incoming requests.
+	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Vec<crate::http::localratelimit::RateLimit>,
 	/// Remote rate limit checks for incoming requests.
@@ -2634,6 +2734,9 @@ struct LocalLLMPolicy {
 	/// Set request timeout limits.
 	#[serde(default)]
 	timeout: Option<timeout::Policy>,
+	/// Retry matching failed upstream requests.
+	#[serde(default)]
+	retry: Option<retry::Policy>,
 }
 
 #[apply(schema_de!)]
@@ -2823,6 +2926,8 @@ pub struct LocalBackendPolicies {
 	#[serde(default)]
 	pub ext_authz: Option<crate::http::ext_authz::ExtAuthz>,
 	/// Authorize incoming requests after this backend is selected.
+	/// Runs before backend authentication and before backend request modifications,
+	/// such as URL rewrites, header modifiers, and transformations.
 	#[serde(default)]
 	pub authorization: Option<Authorization>,
 
@@ -2975,6 +3080,7 @@ impl LocalBackendPolicies {
 			))
 		}
 		if let Some(p) = ext_authz {
+			p.validate()?;
 			pols.push(BackendTrafficPolicy::ExtAuthz(Arc::new(
 				p.with_configured_cache_store(),
 			)))
@@ -3128,7 +3234,7 @@ pub struct FilterOrPolicy {
 	#[serde(default, deserialize_with = "de_backend_auth")]
 	#[cfg_attr(feature = "schema", schemars(with = "Option<BackendAuthCompat>"))]
 	backend_auth: Option<LocalBackendAuth>,
-	/// Local rate limits for incoming requests.
+	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Option<LocalRateLimitPolicy>,
 	/// Remote rate limit checks for incoming requests.
@@ -3174,6 +3280,9 @@ pub struct FilterOrPolicy {
 	/// Buffer request and response bodies.
 	#[serde(default)]
 	buffer: Option<http::buffer::Buffer>,
+	/// Compress responses and decompress request bodies.
+	#[serde(default)]
+	compression: Option<http::compression::Compression>,
 	/// Set request timeout limits.
 	#[serde(default)]
 	timeout: Option<timeout::Policy>,
@@ -3256,21 +3365,7 @@ async fn convert(
 	))
 	.await?;
 	for b in binds {
-		// A standard bind requires a numeric port; an internal bind may omit the port to act as
-		// the wildcard fallback that serves any destination port via in-process routing.
-		if b.port.is_none() && b.mode != BindMode::Internal {
-			bail!("a bind without a port must set mode: internal");
-		}
-		// The runtime treats an internal bind with port 0 as the wildcard, whether the port was
-		// omitted or explicitly set to 0. Keep both representations on the single `bind/wildcard`
-		// key (and address port 0) so they are indistinguishable downstream.
-		let bind_port = b.port.unwrap_or(0);
-		let is_wildcard = b.mode == BindMode::Internal && bind_port == 0;
-		let bind_name = if is_wildcard {
-			strng::literal!("bind/wildcard")
-		} else {
-			strng::format!("bind/{bind_port}")
-		};
+		let (bind_name, bind_port) = b.key_and_port()?;
 		let mut ls = ListenerSet::default();
 		for (idx, l) in b.listeners.into_iter().enumerate() {
 			let (l, routes, tcp_routes, pol, backends) = Box::pin(convert_listener(
@@ -3288,16 +3383,10 @@ async fn convert(
 			all_backends.extend_from_slice(&backends);
 			ls.insert(l)
 		}
-		let sockaddr = if cfg!(target_family = "unix") && config.ipv6_enabled {
-			SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), bind_port)
-		} else {
-			// Windows and IPv6 don't mix well apparently?
-			SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), bind_port)
-		};
 		let b = BindSnapshot {
 			bind: Arc::new(Bind {
 				key: bind_name,
-				address: sockaddr,
+				address: SocketAddr::new(default_bind_ip(config), bind_port),
 				protocol: b
 					.protocol
 					.map(BindProtocol::from)
@@ -3426,6 +3515,41 @@ async fn convert(
 		}
 	}
 
+	// Built-in paths on the same listeners as the MCP endpoints, which an endpoint must not overlap.
+	let mut mcp_reserved_paths = vec![
+		(strng::literal!("/.well-known"), "built-in"),
+		(strng::literal!("/sse"), "built-in"),
+	];
+	if let Some(mcp) = &mcp
+		&& !mcp.endpoints.is_empty()
+	{
+		let mcp_listeners =
+			resolve_gateway_references(&gateway_refs, &mcp.gateways, GatewayRouteKind::Http)?;
+		let shares_listener = |gateways: &[Strng]| -> anyhow::Result<bool> {
+			Ok(
+				resolve_gateway_references(&gateway_refs, gateways, GatewayRouteKind::Http)?
+					.iter()
+					.any(|listener| mcp_listeners.contains(listener)),
+			)
+		};
+		if let Some(llm) = &llm
+			&& !llm.gateways.is_empty()
+			&& !llm.path_prefix.trim_end_matches('/').is_empty()
+			&& shares_listener(&llm.gateways)?
+		{
+			mcp_reserved_paths.push((strng::new(llm.path_prefix.trim_end_matches('/')), "LLM"));
+		}
+		if let Some(ui) = &ui
+			&& shares_listener(&ui.gateways)?
+		{
+			for m in ui_matches(None) {
+				if let PathMatch::PathPrefix(path) = m.path {
+					mcp_reserved_paths.push((path, "UI"));
+				}
+			}
+		}
+	}
+
 	if let Some(llm_config) = llm {
 		if llm_config.gateways.is_empty() {
 			let (llm_bind, llm_routes, llm_policies, llm_backends) = Box::pin(convert_llm_config(
@@ -3471,16 +3595,17 @@ async fn convert(
 			all_policies.extend_from_slice(&mcp_policies);
 			all_backends.extend_from_slice(&mcp_backends);
 		} else {
-			Box::pin(convert_attached_mcp(
+			let mcp_backends = Box::pin(convert_attached_mcp(
 				resources,
 				config,
 				gateway.clone(),
 				mcp_config,
 				&gateway_refs,
+				&mcp_reserved_paths,
 				&mut all_listener_routes,
-				&mut all_backends,
 			))
 			.await?;
+			all_backends.extend(mcp_backends);
 		}
 	}
 	if let Some(ui_config) = ui {
@@ -3680,6 +3805,12 @@ fn validate_local_listener_ports(config: &LocalConfig) -> anyhow::Result<()> {
 	{
 		bail!("mcp.gateways cannot be used with mcp.port");
 	}
+	if let Some(mcp) = &config.mcp
+		&& mcp.gateways.is_empty()
+		&& !mcp.endpoints.is_empty()
+	{
+		bail!("mcp.endpoints requires mcp.gateways");
+	}
 	if let Some(ui) = &config.ui
 		&& ui.gateways.is_empty()
 	{
@@ -3825,12 +3956,9 @@ async fn convert_gateways(
 			}
 			refs.insert(gateway_name, listener_keys);
 		}
-		let default_address = if cfg!(target_family = "unix") && config.ipv6_enabled {
-			IpAddr::V6(Ipv6Addr::UNSPECIFIED)
-		} else {
-			IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-		};
-		let address = gateway_config.bind_address.unwrap_or(default_address);
+		let address = gateway_config
+			.bind_address
+			.unwrap_or_else(|| default_bind_ip(config));
 		all_binds.push(BindSnapshot {
 			bind: Arc::new(Bind {
 				key: strng::format!("bind/{port}"),
@@ -4040,6 +4168,13 @@ fn scoped_routes(listener_key: &ListenerKey, routes: Vec<Route>) -> Vec<Route> {
 		.collect()
 }
 
+fn strip_ui_base_path<'a>(path: &'a str, base_path: &str) -> &'a str {
+	match path.strip_prefix(base_path) {
+		Some(rest) if !base_path.is_empty() && rest.starts_with('/') => rest,
+		_ => path,
+	}
+}
+
 fn ui_oidc_redirect_path(policies: Option<&LocalUIPolicy>) -> anyhow::Result<Option<Strng>> {
 	let Some(oidc) = policies.and_then(|pol| pol.oidc.as_ref()) else {
 		return Ok(None);
@@ -4122,20 +4257,163 @@ async fn convert_attached_mcp(
 	resources: &crate::resource_manager::ResourceFetcher,
 	config: &crate::Config,
 	gateway: ListenerTarget,
-	mcp_config: LocalSimpleMcpConfig,
+	mut mcp_config: LocalSimpleMcpConfig,
 	gateway_refs: &LocalGatewayReferences,
+	reserved_paths: &[(Strng, &str)],
 	all_listener_routes: &mut Vec<(ListenerKey, Vec<Route>)>,
-	all_backends: &mut Vec<BackendWithPolicies>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<BackendWithPolicies>> {
 	let listeners =
 		resolve_gateway_references(gateway_refs, &mcp_config.gateways, GatewayRouteKind::Http)?;
-	let (_bind, routes, policies, backends) = Box::pin(convert_mcp_config(
-		resources, config, gateway, mcp_config, true,
-	))
-	.await?;
-	if !policies.is_empty() {
-		bail!("internal error: attached mcp generated targeted policies");
+	let mut endpoints = std::mem::take(&mut mcp_config.endpoints);
+	let mut routes = Vec::new();
+	let mut mcp_backends = Vec::new();
+	// The top-level targets are the targets of the /mcp endpoint.
+	if !endpoints.is_empty() && !mcp_config.backend.targets.is_empty() {
+		let targets = std::mem::take(&mut mcp_config.backend.targets);
+		match endpoints
+			.iter_mut()
+			.find(|e| e.path.trim_end_matches('/') == "/mcp")
+		{
+			Some(endpoint) => {
+				endpoint.targets.splice(0..0, targets);
+			},
+			None => endpoints.insert(
+				0,
+				LocalMcpEndpoint {
+					path: strng::literal!("/mcp"),
+					targets,
+					..Default::default()
+				},
+			),
+		}
 	}
+	let shared_backend = mcp_config.backend.clone();
+	let shared_policies = mcp_config.policies.clone();
+	if endpoints.is_empty() {
+		let (_bind, default_routes, policies, backends) = Box::pin(convert_mcp_config(
+			resources, config, gateway, mcp_config, true,
+		))
+		.await?;
+		if !policies.is_empty() {
+			bail!("internal error: attached mcp generated targeted policies");
+		}
+		routes.extend(default_routes);
+		mcp_backends.extend(backends);
+	}
+
+	// Endpoint paths must not overlap each other or built-in paths; the longer prefix would win.
+	let overlaps = |a: &str, b: &str| {
+		a == b
+			|| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'))
+			|| b.strip_prefix(a).is_some_and(|rest| rest.starts_with('/'))
+	};
+	let mut seen_paths: Vec<Strng> = Vec::new();
+	for endpoint in endpoints {
+		let LocalMcpEndpoint {
+			path,
+			targets,
+			stateful_mode,
+			prefix_mode,
+			failure_mode,
+			sse_keep_alive,
+			dns_rebinding_protection,
+			server,
+			policies,
+		} = endpoint;
+		let path = path.trim_end_matches('/');
+		if !path.starts_with('/')
+			|| path.contains(['?', '#'])
+			|| path.parse::<::http::uri::PathAndQuery>().is_err()
+		{
+			bail!("mcp endpoint path {path:?} must be a URL path starting with '/' and must not be '/'");
+		}
+		let path = strng::new(path);
+		if seen_paths.contains(&path) {
+			bail!("duplicate mcp endpoint path {path:?}");
+		}
+		if let Some(other) = seen_paths.iter().find(|other| overlaps(&path, other)) {
+			bail!("mcp endpoint path {path:?} overlaps the mcp endpoint path {other:?}");
+		}
+		if let Some((reserved, owner)) = reserved_paths.iter().find(|(p, _)| overlaps(&path, p)) {
+			bail!("mcp endpoint path {path:?} overlaps the {owner} path {reserved:?}");
+		}
+		seen_paths.push(path.clone());
+		let route_key = strng::format!("mcp:{path}");
+		let backend_name = strng::format!("mcp:{path}");
+		// The runtime merges the shared and endpoint policies like policies attached at different levels:
+		// the endpoint policy of a type wins, and authorization rules from both apply. Route policies are
+		// last-writer-wins, and backend policies first-writer-wins, so the two lists are ordered oppositely.
+		let mut resolved_policies = ResolvedPolicies::default();
+		for (pol, endpoint_policy) in [(shared_policies.clone(), false), (policies, true)] {
+			let Some(pol) = pol else { continue };
+			let split = split_policies(resources, pol, config.as_policy_context(&route_key)).await?;
+			resolved_policies
+				.route_policies
+				.extend(split.route_policies);
+			if endpoint_policy {
+				resolved_policies
+					.backend_policies
+					.splice(0..0, split.backend_policies);
+			} else {
+				resolved_policies
+					.backend_policies
+					.extend(split.backend_policies);
+			}
+		}
+		let prefix = |p: String| RouteMatch {
+			headers: vec![],
+			path: PathMatch::PathPrefix(p.into()),
+			method: None,
+			query: vec![],
+		};
+		routes.push(Route {
+			key: route_key,
+			service_key: None,
+			service_port: 0,
+			name: RouteName {
+				name: path.clone(),
+				namespace: strng::new("internal"),
+				rule_name: None,
+				kind: None,
+			},
+			hostnames: vec![],
+			// Legacy SSE clients reach the /mcp endpoint at /sse.
+			matches: [Some(path.as_str()), (path == "/mcp").then_some("/sse")]
+				.into_iter()
+				.flatten()
+				.flat_map(|p| {
+					[
+						prefix(p.to_string()),
+						prefix(format!("/.well-known/oauth-protected-resource{p}")),
+						prefix(format!("/.well-known/oauth-authorization-server{p}")),
+					]
+				})
+				.collect(),
+			backends: vec![RouteBackendReference {
+				weight: 1,
+				target: BackendReference::Backend(strng::format!("/{backend_name}")).into(),
+				inline_policies: resolved_policies.backend_policies,
+			}],
+			llm_router: None,
+			inline_policies: resolved_policies.route_policies,
+		});
+		let backend = LocalMcpBackend {
+			targets,
+			stateful_mode: stateful_mode.unwrap_or_else(|| shared_backend.stateful_mode.clone()),
+			prefix_mode: prefix_mode.or(shared_backend.prefix_mode),
+			failure_mode: failure_mode.or(shared_backend.failure_mode),
+			sse_keep_alive: sse_keep_alive.or(shared_backend.sse_keep_alive),
+			dns_rebinding_protection: dns_rebinding_protection
+				.unwrap_or(shared_backend.dns_rebinding_protection),
+			server: server.or_else(|| shared_backend.server.clone()),
+		};
+		mcp_backends.extend(
+			LocalBackend::MCP(backend)
+				.as_backends(local_name(backend_name), resources, config.mcp.session_ttl)
+				.await?,
+		);
+	}
+
 	for listener_key in listeners {
 		push_listener_routes(
 			all_listener_routes,
@@ -4143,8 +4421,7 @@ async fn convert_attached_mcp(
 			scoped_routes(&listener_key, routes.clone()),
 		);
 	}
-	all_backends.extend_from_slice(&backends);
-	Ok(())
+	Ok(mcp_backends)
 }
 
 async fn convert_attached_ui(
@@ -4165,8 +4442,13 @@ async fn convert_attached_ui(
 	{
 		bail!("ui.policies.oidc.login and logout are managed by the built-in UI and must be omitted");
 	}
+	let base_path = strng::new(ui_config.base_path.unwrap_or_default());
+	crate::ui::validate_ui_base_path(&base_path).context("invalid ui.basePath")?;
 	let route_key = strng::new("ui");
-	let route_matches = ui_matches(ui_oidc_redirect_path(ui_config.policies.as_ref())?);
+	let route_matches = ui_matches(
+		ui_oidc_redirect_path(ui_config.policies.as_ref())?
+			.map(|path| strng::new(strip_ui_base_path(&path, &base_path))),
+	);
 	let mut resolved_policies = if let Some(mut pol) = ui_config.policies {
 		// The UI's API is also used by CLI clients, which authenticate with bearer tokens.
 		if let Some(oidc) = pol.oidc.as_mut() {
@@ -4179,6 +4461,8 @@ async fn convert_attached_ui(
 		ResolvedPolicies::default()
 	};
 	// The built-in UI has a public login page; regular OIDC routes retain automatic login.
+	// Login and logout send the browser here, so add the stripped prefix.
+	let login_page = format!("{base_path}/ui/login");
 	for policy in &mut resolved_policies.route_policies {
 		if let TrafficPolicy::Oidc(oidc) = policy {
 			*oidc = RequestPolicy::from_policy_inners(
@@ -4187,13 +4471,18 @@ async fn convert_attached_ui(
 					.into_iter()
 					.map(|mut entry| {
 						let policy = Arc::make_mut(&mut entry.pol);
+						// The IdP calls the public URL, but the proxy forwards it without the prefix.
+						let callback = strip_ui_base_path(policy.redirect_uri.callback_path.path(), &base_path);
+						if let Ok(callback) = callback.parse() {
+							policy.redirect_uri.callback_path = callback;
+						}
 						policy.login = Some(crate::http::oidc::OidcLogin {
 							path: "/api/auth/login".into(),
-							redirect: Some("/ui/login".into()),
+							redirect: Some(login_page.clone()),
 						});
 						policy.logout = Some(crate::http::oidc::OidcLogout {
 							path: "/api/auth/logout".into(),
-							redirect: Some("/ui/login".into()),
+							redirect: Some(login_page.clone()),
 						});
 						entry
 					}),
@@ -4204,7 +4493,14 @@ async fn convert_attached_ui(
 		bail!("ui.policies cannot contain backend policies");
 	}
 	let backend_key = strng::new("ui");
-	let backends = LocalBackend::Internal(InternalBackend::Forward)
+	let internal = if base_path.is_empty() {
+		InternalBackend::Forward
+	} else {
+		InternalBackend::Ui {
+			base_path: base_path.clone(),
+		}
+	};
+	let backends = LocalBackend::Internal(internal)
 		.as_backends(
 			local_name(backend_key.clone()),
 			resources,
@@ -4605,6 +4901,7 @@ async fn convert_llm_config(
 			local_rate_limit,
 			remote_rate_limit,
 			timeout,
+			retry,
 		} = pol;
 		// Guardrail is per-model config, but we let users configure it top level. Pull it out here.
 		if let Some(guard) = &guardrails {
@@ -4618,6 +4915,7 @@ async fn convert_llm_config(
 					.then_some(LocalRateLimitPolicy::Explicit(local_rate_limit)),
 				remote_rate_limit: remote_rate_limit.map(LocalExplicitOrConditional::Explicit),
 				timeout,
+				retry,
 				..Default::default()
 			},
 			None,
@@ -4787,7 +5085,11 @@ async fn convert_llm_config(
 				.as_ref()
 				.and_then(|p| p.get("model"))
 				.map(AsRef::as_ref),
-		);
+		)
+		.map(|d| llm::discovery::ModelDiscovery {
+			provider_config: Some(provider.clone()),
+			..d
+		});
 
 		// Create AI backend
 		let named_provider = NamedAIProvider {
@@ -4971,6 +5273,12 @@ async fn convert_llm_config(
 						target: BackendReference::Backend(strng::format!("/{backend_key}")).into(),
 						inline_policies: vec![],
 					},
+					targets: failover
+						.targets
+						.iter()
+						.sorted_by_key(|target| target.priority)
+						.map(|target| strng::new(&target.model))
+						.collect(),
 				}
 			},
 		};
@@ -5072,16 +5380,10 @@ async fn convert_llm_config(
 	listener_set.insert(listener);
 
 	// Create bind
-	let sockaddr = if cfg!(target_family = "unix") && config.ipv6_enabled {
-		SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port)
-	} else {
-		SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
-	};
-
 	let bind = BindSnapshot {
 		bind: Arc::new(Bind {
 			key: strng::format!("bind/{}", port),
-			address: sockaddr,
+			address: SocketAddr::new(default_bind_ip(config), port),
 			protocol: if tls_enabled {
 				BindProtocol::tls
 			} else {
@@ -5113,6 +5415,7 @@ async fn convert_mcp_config(
 		port,
 		backend,
 		policies,
+		endpoints: _,
 	} = mcp_config;
 	let port = port.unwrap_or(DEFAULT_MCP_PORT);
 	let route_key = strng::new("mcp:default");
@@ -5168,16 +5471,10 @@ async fn convert_mcp_config(
 	let mut listener_set = ListenerSet::default();
 	listener_set.insert(listener);
 
-	let sockaddr = if cfg!(target_family = "unix") && config.ipv6_enabled {
-		SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port)
-	} else {
-		SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
-	};
-
 	let bind = BindSnapshot {
 		bind: Arc::new(Bind {
 			key: strng::format!("bind/{}", port),
-			address: sockaddr,
+			address: SocketAddr::new(default_bind_ip(config), port),
 			protocol: BindProtocol::http,
 			tunnel_protocol: TunnelProtocol::Direct,
 			mode: BindMode::Standard,
@@ -5643,6 +5940,7 @@ pub(crate) async fn split_policies_for_target(
 		substrate_ingress,
 		substrate_egress,
 		buffer,
+		compression,
 		timeout,
 		retry,
 		delay,
@@ -5814,13 +6112,13 @@ pub(crate) async fn split_policies_for_target(
 	}
 	if let Some(p) = ext_authz {
 		if backend_target {
-			let LocalExplicitOrConditional::Explicit(cfg) = configure_ext_authz_cache_store(p) else {
+			let LocalExplicitOrConditional::Explicit(cfg) = configure_ext_authz_cache_store(p)? else {
 				bail!("conditional extAuthz is not supported on backend-targeted policies");
 			};
 			backend_policies.push(BackendTrafficPolicy::ExtAuthz(Arc::new(cfg)));
 		} else {
 			route_policies.push(TrafficPolicy::ExtAuthz(
-				configure_ext_authz_cache_store(p).into_policy()?,
+				configure_ext_authz_cache_store(p)?.into_policy()?,
 			));
 		}
 	}
@@ -5845,6 +6143,9 @@ pub(crate) async fn split_policies_for_target(
 	// Traffic policies
 	if let Some(p) = buffer {
 		route_policies.push(TrafficPolicy::Buffer(RequestPolicy::single(p)));
+	}
+	if let Some(p) = compression {
+		route_policies.push(TrafficPolicy::Compression(RequestPolicy::single(p)));
 	}
 	if let Some(p) = timeout {
 		route_policies.push(TrafficPolicy::Timeout(p));
@@ -6065,15 +6366,46 @@ where
 	D: Deserializer<'de>,
 {
 	let s = SimpleLocalBackendPolicies::deserialize(deserializer)?;
+	translate_simple_backend_policies(s).map_err(serde::de::Error::custom)
+}
+
+fn translate_simple_backend_policies(
+	simple: SimpleLocalBackendPolicies,
+) -> anyhow::Result<Vec<BackendTrafficPolicy>> {
 	// Serde hooks cannot take arguments; the fetcher comes from the enclosing parse.
 	// Not ideal but greatly simplifies the code
 	let resources = crate::resource_manager::parse_fetcher();
 	futures::executor::block_on(
 		LocalBackendPolicies {
-			simple: s,
+			simple,
 			..Default::default()
 		}
 		.translate(&resources),
 	)
-	.map_err(serde::de::Error::custom)
+}
+
+/// Backend policies for an HTTP callout that supports retries: the simple backend policies
+/// plus `retry`.
+#[apply(schema_de!)]
+#[derive(Default)]
+pub struct CalloutLocalBackendPolicies {
+	#[serde(flatten)]
+	pub simple: SimpleLocalBackendPolicies,
+	/// Retry the callout. Each attempt has its own request timeout, so a callout that keeps
+	/// timing out can take `(attempts + 1) × timeout` plus backoffs. Retries multiply with route
+	/// retries, since each route attempt re-runs its callouts.
+	#[serde(default)]
+	pub retry: Option<retry::Policy>,
+}
+
+impl<'de> Deserialize<'de> for crate::types::agent::RetryableBackendPolicies {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: Deserializer<'de>,
+	{
+		let CalloutLocalBackendPolicies { simple, retry } =
+			CalloutLocalBackendPolicies::deserialize(deserializer)?;
+		let policies = translate_simple_backend_policies(simple).map_err(serde::de::Error::custom)?;
+		Ok(Self::new(policies, retry.map(Arc::new)))
+	}
 }

@@ -23,17 +23,19 @@ use axum_core::BoxError;
 use prometheus_client::encoding::{EncodeLabelValue, LabelValueEncoder};
 pub use rbac::{McpAuthorization, McpAuthorizationSet, ResourceId, ResourceType};
 use rmcp::model::{
-	CallToolRequestMethod, CallToolResult, CancelTaskMethod, CompleteRequestMethod, ConstString,
-	ContentBlock, DiscoverRequestMethod, ErrorCode, ErrorData, GetPromptRequestMethod, GetTaskMethod,
-	InitializeResultMethod, JsonRpcError, ListPromptsRequestMethod,
-	ListResourceTemplatesRequestMethod, ListResourcesRequestMethod, ListToolsRequestMethod,
-	PingRequestMethod, ProtocolVersion, ReadResourceRequestMethod, RequestId, SetLevelRequestMethod,
-	SubscribeRequestMethod, SubscriptionsListenRequestMethod, UnsubscribeRequestMethod,
-	UpdateTaskMethod,
+	CallToolRequestMethod, CallToolResult, CancelTaskMethod, CancelledNotificationMethod,
+	CompleteRequestMethod, ConstString, ContentBlock, DiscoverRequestMethod, ErrorCode, ErrorData,
+	GetPromptRequestMethod, GetSkillRequestMethod, GetTaskMethod, InitializeResultMethod,
+	InitializedNotificationMethod, JsonRpcError, ListPromptsRequestMethod,
+	ListResourceTemplatesRequestMethod, ListResourcesRequestMethod, ListSkillsRequestMethod,
+	ListToolsRequestMethod, PingRequestMethod, ProgressNotificationMethod, ProtocolVersion,
+	ReadResourceDirectoryRequestMethod, ReadResourceRequestMethod, RequestId,
+	RootsListChangedNotificationMethod, SetLevelRequestMethod, SubscribeRequestMethod,
+	SubscriptionsListenRequestMethod, UnsubscribeRequestMethod, UpdateTaskMethod,
 };
 pub use router::App;
 use thiserror::Error;
-pub(crate) use upstream::openapi_server_prefix;
+pub(crate) use upstream::{OpenAPITools, openapi_server_prefix, parse_openapi_schema};
 
 use crate::http::SyncResponse;
 use crate::proxy::ProxyError;
@@ -69,7 +71,10 @@ pub(crate) const RESOURCE_EXHAUSTED: ErrorCode = ErrorCode(-32003);
 pub(crate) fn is_known_client_request_method(method: &str) -> bool {
 	matches!(
 		method,
-		DiscoverRequestMethod::VALUE
+		ListSkillsRequestMethod::VALUE
+			| GetSkillRequestMethod::VALUE
+			| ReadResourceDirectoryRequestMethod::VALUE
+			| DiscoverRequestMethod::VALUE
 			| PingRequestMethod::VALUE
 			| InitializeResultMethod::VALUE
 			| CompleteRequestMethod::VALUE
@@ -88,6 +93,18 @@ pub(crate) fn is_known_client_request_method(method: &str) -> bool {
 			| UpdateTaskMethod::VALUE
 			| CancelTaskMethod::VALUE
 	)
+}
+
+/// Whether a client request or notification method is one MCP defines.
+pub(crate) fn is_known_client_method(method: &str) -> bool {
+	is_known_client_request_method(method)
+		|| matches!(
+			method,
+			CancelledNotificationMethod::VALUE
+				| InitializedNotificationMethod::VALUE
+				| ProgressNotificationMethod::VALUE
+				| RootsListChangedNotificationMethod::VALUE
+		)
 }
 
 /// JSON-RPC classifies any message without a usable id as a notification, so a `tools/call` sent
@@ -405,7 +422,9 @@ pub(crate) async fn maybe_convert_mcp_error<T>(
 	) {
 		return Err(err);
 	}
-	if request_protocol != crate::proxy::httpproxy::RequestProtocol::Mcp {
+	// Legacy SSE delivers JSON-RPC replies on the GET stream and reports POST failures via HTTP.
+	if request_protocol != crate::proxy::httpproxy::RequestProtocol::Mcp || req.uri().path() == "/sse"
+	{
 		return Err(err);
 	}
 	let limit = crate::http::buffer_limit(req);
@@ -764,15 +783,14 @@ impl MCPInfo {
 			.or_else(|| self.task.as_ref().map(MCPTask::name))
 	}
 
-	/// Like [`Self::resource_name`], but omits task IDs, which are unique per request and would
-	/// grow the metric label set without bound.
+	/// The tool or prompt name. Resource URIs and task IDs are omitted, as they would grow the
+	/// metric label set without bound.
 	pub fn metric_resource_name(&self) -> Option<&str> {
 		self
 			.tool
 			.as_ref()
 			.map(|tool| tool.name.as_str())
 			.or_else(|| self.prompt.as_ref().map(ResourceId::name))
-			.or_else(|| self.resource.as_ref().map(ResourceId::name))
 	}
 
 	pub fn set_tool(&mut self, target: String, name: String) {

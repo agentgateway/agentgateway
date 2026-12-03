@@ -1,5 +1,6 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
 import { keyValue } from '@/credentialDisplay';
+import { mcpResourceId, mcpServerEndpoints, trimTrailingSlash } from '@/mcp';
 import type {
 	GatewayConfig,
 	LlmApiKeyPolicy,
@@ -35,6 +36,8 @@ function hasLegacyUiPromptCompletionMappings(add: Record<string, string> | undef
 		add?.[completionLogKey] === completionLogExpression
 	);
 }
+
+export const llmSettingsFields = ['gateways', 'port', 'tls'] as const;
 
 export const mcpSettingsFields = [
 	'gateways',
@@ -72,6 +75,7 @@ export const providerNames: ProviderName[] = [
 	'meta',
 	'perplexity',
 	'nebius',
+	'coreweave',
 	'custom'
 ];
 
@@ -127,6 +131,7 @@ export function providerDisplayName(provider: ProviderName | string): string {
 		meta: 'Meta',
 		perplexity: 'Perplexity',
 		nebius: 'Nebius Token Factory',
+		coreweave: 'CoreWeave Serverless Inference',
 		custom: 'Custom'
 	};
 	return names[provider] ?? provider;
@@ -203,53 +208,8 @@ export function startupMcpConfig(
 	return { gateways };
 }
 
-export function upsertModel(config: GatewayConfig, model: LlmModel, previousId?: string) {
-	const llm = ensureLlm(config);
-	llm.models ??= [];
-	const index = llm.models.findIndex(
-		item => modelIdentity(item) === (previousId ?? modelIdentity(model))
-	);
-	if (index >= 0) {
-		llm.models[index] = model;
-	} else {
-		llm.models.push(model);
-	}
-}
-
 export function modelIdentity(model: LlmModel): string {
 	return model.id || model.name;
-}
-
-export function upsertVirtualModel(
-	config: GatewayConfig,
-	model: LlmVirtualModel,
-	previousName?: string
-) {
-	const llm = ensureLlm(config);
-	llm.virtualModels ??= [];
-	const index =
-		llm.virtualModels?.findIndex(item => item.name === (previousName ?? model.name)) ?? -1;
-	if (index >= 0 && llm.virtualModels) {
-		llm.virtualModels[index] = model;
-	} else {
-		llm.virtualModels?.push(model);
-	}
-}
-
-export function upsertLlmProvider(
-	config: GatewayConfig,
-	provider: LlmProvider,
-	previousName?: string
-) {
-	const llm = ensureLlm(config);
-	llm.providers ??= [];
-	const index =
-		llm.providers?.findIndex(item => item.name === (previousName ?? provider.name)) ?? -1;
-	if (index >= 0 && llm.providers) {
-		llm.providers[index] = provider;
-	} else {
-		llm.providers?.push(provider);
-	}
 }
 
 export function isDatabaseConfigResource(
@@ -257,16 +217,30 @@ export function isDatabaseConfigResource(
 	kind: ConfigResourceKind,
 	id: string
 ) {
-	return (resources ?? []).some(resource => resource.kind === kind && resource.id === id);
+	return (resources ?? []).some(
+		resource => resource.kind === kind && resource.id === id && resource.source === 'database'
+	);
 }
 
 export function fileOwnedMcpSettingFields(
 	config: GatewayConfig | null | undefined,
+	hybrid: boolean,
+	endpoint?: string
+): ReadonlySet<string> {
+	if (!hybrid) return new Set();
+	const mcp = endpoint
+		? config?.mcp?.endpoints?.find(item => trimTrailingSlash(item.path) === endpoint)
+		: config?.mcp;
+	return new Set(mcpSettingsFields.filter(field => Object.hasOwn(mcp ?? {}, field)));
+}
+
+export function fileOwnedLlmSettingFields(
+	config: GatewayConfig | null | undefined,
 	hybrid: boolean
 ): ReadonlySet<string> {
 	if (!hybrid) return new Set();
-	const mcp = config?.mcp;
-	return new Set(mcpSettingsFields.filter(field => Object.hasOwn(mcp ?? {}, field)));
+	const llm = config?.llm;
+	return new Set(llmSettingsFields.filter(field => Object.hasOwn(llm ?? {}, field)));
 }
 
 type LlmPolicyWithGuardrails = NonNullable<LlmConfig['policies']> & {
@@ -285,15 +259,28 @@ export function setLlmGuardrails(config: GatewayConfig, guardrails: LlmGuardrail
 	else delete policies.guardrails;
 }
 
-export function upsertMcpTarget(config: GatewayConfig, target: McpTarget, previousName?: string) {
+/** Returns the policies of the top-level MCP config, or of the endpoint at `endpoint`. */
+export function mcpPolicies(mcp: McpConfig | null | undefined, endpoint?: string) {
+	const scope = endpoint
+		? mcp?.endpoints?.find(item => trimTrailingSlash(item.path) === endpoint)
+		: mcp;
+	return scope?.policies as Record<string, unknown> | null | undefined;
+}
+
+export function ensureMcpPolicies(config: GatewayConfig, endpoint?: string) {
 	const mcp = ensureMcp(config);
-	mcp.targets ??= [];
-	const index = mcp.targets.findIndex(item => item.name === (previousName ?? target.name));
-	if (index >= 0) {
-		mcp.targets[index] = target;
-	} else {
-		mcp.targets.push(target);
+	let scope: { policies?: unknown } = mcp;
+	if (endpoint) {
+		mcp.endpoints ??= [];
+		let entry = mcp.endpoints.find(item => trimTrailingSlash(item.path) === endpoint);
+		if (!entry) {
+			entry = { path: endpoint };
+			mcp.endpoints.push(entry);
+		}
+		scope = entry;
 	}
+	scope.policies ??= {};
+	return scope.policies as Record<string, unknown>;
 }
 
 export function getApiKeyPolicy(config: GatewayConfig): LlmApiKeyPolicy {
@@ -402,7 +389,6 @@ export function configWarnings(
 ): string[] {
 	const warnings: string[] = [];
 	const models = effectiveLlm?.models ?? config.llm?.models ?? [];
-	const mcpTargets = config.mcp?.targets ?? [];
 	const duplicateNames = models
 		.filter(model => !model.id)
 		.map(model => model.name)
@@ -432,9 +418,12 @@ export function configWarnings(
 			warnings.push(`${model.name || 'Unnamed model'}: ${warning}`);
 		}
 	}
-	const duplicateMcpTargets = mcpTargets
-		.map(target => target.name)
-		.filter((name, index, names) => names.indexOf(name) !== index);
+	const duplicateMcpTargets = mcpServerEndpoints(config.mcp).flatMap(endpoint =>
+		endpoint.targets
+			.map(target => target.name)
+			.filter((name, index, names) => names.indexOf(name) !== index)
+			.map(name => mcpResourceId(name, endpoint.path))
+	);
 	if (duplicateMcpTargets.length > 0)
 		warnings.push(
 			`Duplicate MCP server names: ${Array.from(new Set(duplicateMcpTargets)).join(', ')}.`

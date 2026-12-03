@@ -8,8 +8,8 @@ use tracing::debug;
 
 use crate::webhook::ResponseChoice;
 use crate::{
-	AIError, ContentScope, InputFormat, LLMRequest, LLMRequestParams, LLMResponse, RequestType,
-	ResponseType, SimpleChatCompletionMessage, StreamingUsageGuard, json, parse,
+	AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse, RequestType, ResponseType,
+	SimpleChatCompletionMessage, StreamingUsageGuard, json, parse,
 };
 
 fn lookup<'a, T, const C: usize>(
@@ -94,8 +94,6 @@ impl RequestType for Request {
 
 	fn to_llm_request(&self, provider: Strng, _tokenize: bool) -> Result<LLMRequest, AIError> {
 		Ok(LLMRequest {
-			// We never tokenize these, so always empty
-			input_tokens: None,
 			input_format: InputFormat::Detect(None),
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: match self {
@@ -103,7 +101,6 @@ impl RequestType for Request {
 				_ => self.lookup(lookups::MODEL, |v| v.as_str()).map(Into::into),
 			}
 			.unwrap_or_default(),
-			original_model: None,
 			provider,
 			streaming: self
 				.lookup(lookups::STREAM, |v| v.as_bool())
@@ -123,8 +120,7 @@ impl RequestType for Request {
 					.lookup(lookups::REASONING_EFFORT, |v| v.as_str())
 					.and_then(crate::ReasoningEffort::parse),
 			},
-			prompt: Default::default(),
-			provider_state: None,
+			..Default::default()
 		})
 	}
 
@@ -136,7 +132,7 @@ impl RequestType for Request {
 		unimplemented!("set_messages is used for prompt guard; prompt guard is disabled for detect.")
 	}
 
-	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(ContentScope, &mut String)) {
+	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::RequestText, &mut String)) {
 		unimplemented!("visit_text_mut is used for prompt guard; prompt guard is disabled for detect.")
 	}
 }
@@ -154,22 +150,36 @@ pub fn amend_request_info(llm_info: &mut LLMRequest, path: &str) {
 	}
 }
 
+/// Returns the path prefix before `/models/`, the model segment, and the method.
+pub fn vertex_publisher_model_path(path: &str) -> Option<(&str, &str, &str)> {
+	let (prefix, model_and_method) = path.rsplit_once("/models/")?;
+	let (_, publisher) = prefix.rsplit_once("/publishers/")?;
+	let (model, method) = model_and_method.rsplit_once(':')?;
+	if [publisher, model, method]
+		.into_iter()
+		.any(|segment| segment.is_empty() || segment.contains('/'))
+	{
+		return None;
+	}
+	// Vertex's Anthropic count-tokens endpoint carries the model in the body.
+	if model == "count-tokens" && matches!(method, "rawPredict" | "streamRawPredict") {
+		return None;
+	}
+	Some((prefix, model, method))
+}
+
 pub fn extract_model_from_path(path: &str) -> Option<Strng> {
-	let model = if path.ends_with(":streamRawPredict") || path.ends_with(":rawPredict") {
-		path
-			.split_once("/publishers/")
-			.and_then(|(_, rest)| rest.split_once("/models/"))
-			.and_then(|(_, rest)| rest.split_once(':').map(|(model, _)| model))
+	let model = if let Some((_, model, _)) = vertex_publisher_model_path(path) {
+		Some(model)
 	} else if path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":generateContent")
 		|| path.ends_with(":countTokens")
 	{
-		// Vertex nests models under publishers/{publisher}/models/; the Gemini API uses a
-		// bare /v1beta/models/{model}:suffix with no publisher segment.
-		let scoped = path
-			.split_once("/publishers/")
-			.map_or(path, |(_, rest)| rest);
-		scoped
+		// Gemini API: /v1beta/models/{model}:suffix.
+		if path.contains("/publishers/") {
+			return None;
+		}
+		path
 			.split_once("/models/")
 			.and_then(|(_, rest)| rest.split_once(':').map(|(model, _)| model))
 	} else if path.ends_with("/invoke-with-response-stream")
@@ -210,16 +220,11 @@ mod tests {
 
 	fn llm_request() -> LLMRequest {
 		LLMRequest {
-			input_tokens: None,
 			input_format: crate::InputFormat::Detect(None),
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: strng::new("unknown"),
-			original_model: None,
 			provider: strng::new("aws.bedrock"),
-			streaming: false,
-			params: Default::default(),
-			prompt: None,
-			provider_state: None,
+			..Default::default()
 		}
 	}
 
@@ -347,6 +352,12 @@ mod tests {
 			)
 			.as_deref(),
 			Some("gemini-2.5-flash")
+		);
+		assert_eq!(
+			extract_model_from_path(
+				"/v1/projects/p/locations/us-east5/publishers/anthropic/models/count-tokens:rawPredict"
+			),
+			None
 		);
 	}
 
@@ -500,7 +511,7 @@ mod tests {
 		}));
 
 		for event in [
-			serde_json::json!({"type": "message_start", "message": {"model": "claude-haiku-4-5", "usage": {"input_tokens": 15, "output_tokens": 1}}}),
+			serde_json::json!({"type": "message_start", "message": {"model": "claude-haiku-4-5", "usage": {"input_tokens": 15, "output_tokens": 1, "service_tier": "standard", "speed": "fast"}}}),
 			serde_json::json!({"type": "message_delta", "usage": {"output_tokens": 21}}),
 		] {
 			amend_from_stream_response(&mut log, &StreamResponse { rest: event });
@@ -510,6 +521,7 @@ mod tests {
 		assert_eq!(reported.input_tokens, Some(15));
 		assert_eq!(reported.output_tokens, Some(21));
 		assert_eq!(reported.total_tokens, Some(36));
+		assert_eq!(reported.service_tier.as_deref(), Some("fast"));
 	}
 }
 
@@ -555,7 +567,7 @@ mod lookups {
 		// Gemini
 		&["generationConfig", "thinkingConfig", "thinkingLevel"],
 	];
-	pub const USAGE_INPUT_TOKENS: [&[&str]; 8] = [
+	pub const USAGE_INPUT_TOKENS: [&[&str]; 9] = [
 		&["usage", "input_tokens"],
 		&["message", "usage", "input_tokens"],
 		// Responses streaming
@@ -565,13 +577,15 @@ mod lookups {
 		&["usage", "inputTokens"],
 		// Bedrock invoke
 		&["metadata", "usage", "inputTokens"],
+		// Bedrock invoke stream, any model format
+		&["amazon-bedrock-invocationMetrics", "inputTokenCount"],
 		// Gemini generateContent
 		&["usageMetadata", "promptTokenCount"],
 		// Gemini generateContent via Cloud Code, which wraps the payload in a
 		// `response` envelope
 		&["response", "usageMetadata", "promptTokenCount"],
 	];
-	pub const USAGE_OUTPUT_TOKENS: [&[&str]; 7] = [
+	pub const USAGE_OUTPUT_TOKENS: [&[&str]; 8] = [
 		&["usage", "output_tokens"],
 		// Responses streaming
 		&["response", "usage", "output_tokens"],
@@ -580,6 +594,8 @@ mod lookups {
 		&["usage", "outputTokens"],
 		// Bedrock invoke
 		&["metadata", "usage", "outputTokens"],
+		// Bedrock invoke stream, any model format
+		&["amazon-bedrock-invocationMetrics", "outputTokenCount"],
 		// Gemini generateContent
 		&["usageMetadata", "candidatesTokenCount"],
 		// Gemini generateContent via Cloud Code
@@ -632,7 +648,7 @@ mod lookups {
 		// Completions
 		&["usage", "completion_tokens_details", "reasoning_tokens"],
 	];
-	pub const CACHE_CREATION_INPUT_TOKENS: [&[&str]; 7] = [
+	pub const CACHE_CREATION_INPUT_TOKENS: [&[&str]; 8] = [
 		// Responses
 		&["usage", "input_tokens_details", "cache_write_tokens"],
 		// Responses streaming
@@ -650,6 +666,10 @@ mod lookups {
 		&["usage", "cacheWriteInputTokens"],
 		// Bedrock invoke
 		&["metadata", "usage", "cacheWriteInputTokensCount"],
+		&[
+			"amazon-bedrock-invocationMetrics",
+			"cacheWriteInputTokenCount",
+		],
 	];
 	pub const CACHE_CREATION_12H_INPUT_TOKENS: [&[&str]; 2] = [
 		// Responses
@@ -668,7 +688,7 @@ mod lookups {
 			"ttl_12h_tokens",
 		],
 	];
-	pub const CACHED_INPUT_TOKENS: [&[&str]; 7] = [
+	pub const CACHED_INPUT_TOKENS: [&[&str]; 8] = [
 		// Message
 		&["usage", "cache_read_input_tokens"],
 		&["message", "usage", "cache_read_input_tokens"],
@@ -681,14 +701,21 @@ mod lookups {
 		&["usage", "cacheReadInputTokens"],
 		// Bedrock invoke
 		&["metadata", "usage", "cacheReadInputTokenCount"],
+		&[
+			"amazon-bedrock-invocationMetrics",
+			"cacheReadInputTokenCount",
+		],
 	];
-	pub const SERVICE_TIER: [&[&str]; 3] = [
+	pub const SERVICE_TIER: [&[&str]; 4] = [
 		// Completions
 		&["service_tier"],
 		&["response", "service_tier"],
 		// Messages
 		&["usage", "service_tier"],
+		&["message", "usage", "service_tier"],
 	];
+	// Messages fast mode; takes precedence over SERVICE_TIER when "fast".
+	pub const SPEED: [&[&str]; 2] = [&["usage", "speed"], &["message", "usage", "speed"]];
 }
 
 impl<'de> Deserialize<'de> for Response {
@@ -724,9 +751,13 @@ impl ResponseType for Response {
 				.lookup(lookups::CACHE_CREATION_INPUT_TOKENS, |v| v.as_u64()),
 			cached_input_tokens: self.lookup(lookups::CACHED_INPUT_TOKENS, |v| v.as_u64()),
 			service_tier: self
-				.lookup(lookups::SERVICE_TIER, |v| v.as_str())
+				.lookup(lookups::SPEED, |v| v.as_str().filter(|s| *s == "fast"))
+				.or_else(|| self.lookup(lookups::SERVICE_TIER, |v| v.as_str()))
 				.map(Into::into),
 			provider_model: self.lookup(lookups::MODEL, |v| v.as_str()).map(Into::into),
+			served_model: None,
+			response_id: None,
+			finish_reasons: None,
 			completion: None,
 			output_messages: None,
 			usage_lines: Vec::new(),
@@ -879,6 +910,12 @@ pub fn amend_from_stream_response(log: &mut StreamingUsageGuard, f: &StreamRespo
 		log,
 		lookups::SERVICE_TIER,
 		|v| v.as_str(),
+		|l, v| l.response.service_tier = Some(v.into()),
+	);
+	f.set_if(
+		log,
+		lookups::SPEED,
+		|v| v.as_str().filter(|s| *s == "fast"),
 		|l, v| l.response.service_tier = Some(v.into()),
 	);
 	// Input and output may arrive in different events (Anthropic sends input in message_start and

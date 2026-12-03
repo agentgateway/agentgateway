@@ -1,11 +1,16 @@
+import { Button } from 'antd';
 import { useEffect } from 'react';
 
 import { apiBase } from '@/api/base';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
+import { withBasePath } from '@/uiBase';
 
 export function LoginPage() {
-	const returnTo = new URLSearchParams(window.location.search).get('returnTo') || '/ui';
+	const returnTo = withBasePath(
+		new URLSearchParams(window.location.search).get('returnTo') || '/ui',
+		apiBase
+	);
 	const query = new URLSearchParams({ returnTo });
 
 	useEffect(() => {
@@ -24,9 +29,9 @@ export function LoginPage() {
 				</div>
 				<h1 id="login-heading">Sign in</h1>
 				<p>Sign in with your organization’s identity provider to continue.</p>
-				<a className="button primary" href={`${apiBase}/api/auth/login?${query}`}>
+				<Button type="primary" size="large" block href={`${apiBase}/api/auth/login?${query}`}>
 					Sign in with SSO
-				</a>
+				</Button>
 			</section>
 		</main>
 	);

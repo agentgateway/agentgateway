@@ -1,15 +1,16 @@
 use agent_core::strng;
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
-use crate::http::auth::BackendAuthKind;
+use crate::http::auth::{AuthorizationLocation, BackendAuth, BackendAuthKind};
 use crate::http::jwt::Claims;
 use crate::llm::policy::{
-	AnalyzeTextConfig, AzureContentSafety, DetectJailbreakConfig, with_default_timeout,
+	AnalyzeTextConfig, AzureContentSafety, DetectJailbreakConfig, prepare_guardrail_request,
 };
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName};
+use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName, RetryableBackendPolicies};
 
 // ---------------------------------------------------------------------------
 // Analyze Text types
@@ -139,13 +140,36 @@ fn resolve_host(root: &AzureContentSafety) -> agent_core::strng::Strng {
 }
 
 /// Build the common set of backend policies from the root config.
-fn build_policies(root: &AzureContentSafety) -> Vec<BackendTrafficPolicy> {
-	let mut pols = vec![
-		BackendTrafficPolicy::BackendTLS(crate::http::backendtls::SYSTEM_TRUST.clone()),
-		BackendTrafficPolicy::backend_auth(BackendAuthKind::Azure(root.cached_azure_auth.clone())),
-	];
-	pols.extend(root.policies.iter().cloned());
-	pols
+/// User-provided policies come first so they take precedence during resolution;
+/// system TLS and implicit Azure auth are appended as fallbacks.
+pub(crate) fn build_policies(root: &AzureContentSafety) -> RetryableBackendPolicies {
+	root.policies.map_policies(|user| {
+		user
+			.into_iter()
+			.map(with_default_key_location)
+			.chain([
+				BackendTrafficPolicy::BackendTLS(crate::http::backendtls::SYSTEM_TRUST.clone()),
+				BackendTrafficPolicy::backend_auth(BackendAuthKind::Azure(root.cached_azure_auth.clone())),
+			])
+			.collect()
+	})
+}
+
+/// Content Safety reads resource keys from `Ocp-Apim-Subscription-Key`, not
+/// `Authorization: Bearer`, so key auth without an explicit location defaults there.
+fn with_default_key_location(mut policy: BackendTrafficPolicy) -> BackendTrafficPolicy {
+	if let BackendTrafficPolicy::BackendAuth(BackendAuth {
+		kind: Some(BackendAuthKind::Key { location, .. }),
+		..
+	}) = &mut policy
+		&& location.is_none()
+	{
+		*location = Some(AuthorizationLocation::Header {
+			name: ::http::HeaderName::from_static("ocp-apim-subscription-key"),
+			prefix: None,
+		});
+	}
+	policy
 }
 
 /// Send an arbitrary JSON POST to an Azure Content Safety sub-path and
@@ -181,7 +205,7 @@ async fn send_content_safety_request<Req: Serialize, Resp: serde::de::Deserializ
 		rb = rb.extension(claims);
 	}
 
-	let req = rb.body(crate::http::Body::from(serde_json::to_vec(body)?))?;
+	let req = rb.body(Bytes::from(serde_json::to_vec(body)?))?;
 
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(
@@ -191,9 +215,12 @@ async fn send_content_safety_request<Req: Serialize, Resp: serde::de::Deserializ
 		None,
 	);
 
-	let resp = client
-		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail)
-		.call_with_explicit_policies_list(with_default_timeout(req), mock_be, pols)
+	let resp = pols
+		.call(
+			&client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail),
+			mock_be,
+			prepare_guardrail_request(client, req),
+		)
 		.await?;
 
 	let status = resp.status();

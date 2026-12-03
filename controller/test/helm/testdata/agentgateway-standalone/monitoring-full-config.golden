@@ -99,17 +99,24 @@ spec:
         app.kubernetes.io/component: standalone
     spec:
       serviceAccountName: test-release
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: agentgateway
         image: "cr.agentgateway.dev/agentgateway:v0.0.0-dev"
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
           capabilities:
             drop:
             - ALL
-          readOnlyRootFilesystem: true
-          runAsNonRoot: true
         readinessProbe:
           httpGet:
             path: /healthz/ready
@@ -172,7 +179,6 @@ spec:
       app.kubernetes.io/name: agentgateway-standalone
       app.kubernetes.io/instance: test-release
       app.kubernetes.io/component: standalone
-  scrapeNativeHistograms: false
   scrapeClassicHistograms: true
   scrapeProtocols:
     - OpenMetricsText1.0.0

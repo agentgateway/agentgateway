@@ -1,4 +1,17 @@
-export const apiBase = import.meta.env.VITE_AGENTGATEWAY_API ?? '';
+import { defaultApiBase } from '@/basePath';
+import { withBasePath } from '@/uiBase';
+
+export const apiBase = import.meta.env.VITE_AGENTGATEWAY_API ?? defaultApiBase();
+
+/** A failed API request, with the HTTP status the server answered with. */
+export class ApiError extends Error {
+	readonly status: number;
+
+	constructor(message: string, status: number) {
+		super(message);
+		this.status = status;
+	}
+}
 
 let redirecting = false;
 let hasSuccessfulRequest = false;
@@ -24,7 +37,11 @@ export async function requestApi(path: string, init?: RequestInit): Promise<Resp
 				return new Promise<Response>(() => {});
 			}
 			const returnTo = window.location.pathname + window.location.search + window.location.hash;
-			const destination = new URL(`${apiBase}${location}`, window.location.href);
+			// The server's login redirect already has the base path; only add it if missing.
+			const target = apiBase.startsWith('/')
+				? withBasePath(location ?? '', apiBase)
+				: `${apiBase}${location}`;
+			const destination = new URL(target, window.location.href);
 			destination.searchParams.set('returnTo', returnTo);
 			window.location.replace(destination.href);
 		}
@@ -64,15 +81,7 @@ async function requestOk(path: string, init?: RequestInit): Promise<Response> {
 		} catch {
 			// Keep the status text fallback when the body cannot be read.
 		}
-		throw new Error(message || 'request failed');
+		throw new ApiError(message || 'request failed', response.status);
 	}
 	return response;
-}
-
-export function parseJsonOrText(text: string) {
-	try {
-		return JSON.parse(text) as unknown;
-	} catch {
-		return text;
-	}
 }

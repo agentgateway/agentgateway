@@ -1,4 +1,5 @@
-import { Check, Clipboard, Code2, GitBranch, KeyRound, Terminal } from 'lucide-react';
+import { Input } from 'antd';
+import { Code2, GitBranch, KeyRound, Terminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 
@@ -13,6 +14,7 @@ import piIcon from '@/assets/pi.svg';
 import githubCopilotIcon from '@/assets/providers/copilot.svg';
 import windsurfIcon from '@/assets/windsurf.svg';
 import { claudeSubscriptionWarning } from '@/claudeSubscription';
+import { CopyButton } from '@/components/CopyButton';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
 import {
 	Dropdown,
@@ -27,9 +29,10 @@ import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
 import { hasKeyValue, keyLabel, maskKey } from '@/credentialDisplay';
 import { llmGatewayOrigin } from '@/gatewayUrls';
-import { useConfigDumpMode, useLlmConfigData } from '@/hooks';
+import { useConfigDumpMode, useLlmClientData, useRuntimeInfo } from '@/hooks';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import {
+	catalogProviderName,
 	isWildcardModelName,
 	modelProviderLabel,
 	resolveModelName,
@@ -74,15 +77,16 @@ export function ClientSetupPage() {
 	const mode = useConfigDumpMode();
 	// XDS mode has no local LLM config: models come from the config dump instead.
 	const dumpMode = mode.data?.mode === 'dump';
+	const runtime = useRuntimeInfo();
 	const {
-		config,
 		models,
 		virtualModels,
 		providers,
 		apiKeys,
+		modelsHidden,
 		isLoading: modelsLoading,
 		error: configDataError
-	} = useLlmConfigData({ enabled: !dumpMode });
+	} = useLlmClientData({ enabled: !dumpMode });
 	const dumpModelNames = useMemo(
 		() => (dumpMode ? requestableDumpModelNames(mode.data?.dump?.models ?? []) : []),
 		[dumpMode, mode.data]
@@ -111,7 +115,7 @@ export function ClientSetupPage() {
 	);
 	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
 	// The proxy does not know its externally reachable URL in XDS mode, so there is nothing to derive.
-	const derivedBaseUrl = dumpMode ? '' : llmGatewayOrigin(config.data);
+	const derivedBaseUrl = dumpMode ? '' : llmGatewayOrigin(runtime.data?.config?.endpoints.llm);
 	const [baseUrl, setBaseUrl] = useState(derivedBaseUrl);
 	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
 	const [model, setModel] = useState('');
@@ -134,7 +138,7 @@ export function ClientSetupPage() {
 	const selectedModelConfig =
 		selectedModelOption?.kind === 'model' ? selectedModelOption.config : undefined;
 	const selectedCatalogProvider = selectedModelConfig
-		? modelProviderLabel(selectedModelConfig, providers)
+		? catalogProviderName(selectedModelConfig.provider, providers)
 		: null;
 	const selectedVirtualKey =
 		apiKeyMode === 'saved'
@@ -182,9 +186,15 @@ export function ClientSetupPage() {
 				</StatusBanner>
 			) : null}
 			{!dumpMode && modelOptions.length === 0 && !modelsLoading ? (
-				<StatusBanner state="warn" title="No models configured">
-					Create an LLM model before wiring clients to the gateway.
-				</StatusBanner>
+				modelsHidden ? (
+					<StatusBanner state="info" title="Models are hidden">
+						Your access does not include viewing models.
+					</StatusBanner>
+				) : (
+					<StatusBanner state="warn" title="No models configured">
+						Create an LLM model before wiring clients to the gateway.
+					</StatusBanner>
+				)
 			) : null}
 			{claudeSubscriptionWarning(selectedModelConfig, providers) ? (
 				<StatusBanner state="warn" title="Claude subscription key detected">
@@ -205,7 +215,7 @@ export function ClientSetupPage() {
 								: 'SDK snippets use this URL with /v1 appended.'
 						}
 					>
-						<input
+						<Input
 							value={effectiveBaseUrl}
 							onChange={event => {
 								setBaseUrlTouched(true);
@@ -264,7 +274,7 @@ export function ClientSetupPage() {
 									{wildcardModelPrefix(selectedModel) ? (
 										<span className="target-prefix">{wildcardModelPrefix(selectedModel)}</span>
 									) : null}
-									<input
+									<Input
 										id={id}
 										aria-label="Specific model"
 										aria-describedby={hintId}
@@ -322,7 +332,7 @@ export function ClientSetupPage() {
 					</FieldGroup>
 					{apiKeyMode === 'raw' || rawVirtualKeys.length === 0 ? (
 						<Field label="Raw API key">
-							<input
+							<Input
 								value={rawKey}
 								onChange={event => setRawKey(event.target.value)}
 								placeholder="agw_sk_..."
@@ -441,24 +451,6 @@ function ClientRecipeCard(props: {
 			) : null}
 			<HighlightedCode code={props.recipe.code} language={props.recipe.language} />
 		</Panel>
-	);
-}
-
-function CopyButton(props: { value: string }) {
-	const [copied, setCopied] = useState(false);
-	return (
-		<button
-			className="button"
-			type="button"
-			onClick={async () => {
-				await navigator.clipboard.writeText(props.value);
-				setCopied(true);
-				window.setTimeout(() => setCopied(false), 1200);
-			}}
-		>
-			{copied ? <Check size={16} /> : <Clipboard size={16} />}
-			{copied ? 'Copied' : 'Copy'}
-		</button>
 	);
 }
 

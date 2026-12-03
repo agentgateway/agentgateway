@@ -4,7 +4,8 @@ use std::path::{Component, Path, PathBuf, absolute};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
-use notify::{EventKind, RecursiveMode};
+use notify::{EventKind, EventKindMask, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::RecommendedCache;
 use tokio::sync::mpsc;
 use tracing::warn;
 
@@ -76,13 +77,21 @@ pub fn watch_files_with_options(
 ) -> anyhow::Result<WatchedFiles> {
 	let (raw_tx, mut raw_rx) = mpsc::channel(1);
 
-	let mut watcher =
-		notify_debouncer_full::new_debouncer(Duration::from_millis(250), None, move |res| {
+	let notify_config =
+		notify::Config::default().with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
+	let debounce_config = notify_debouncer_full::Config::default()
+		.with_timeout(Duration::from_millis(250))
+		.with_notify_config(notify_config);
+	let mut watcher = notify_debouncer_full::new_debouncer_opt::<_, RecommendedWatcher, _>(
+		debounce_config,
+		move |res| {
 			futures::executor::block_on(async {
 				let _ = raw_tx.send(res).await;
 			})
-		})
-		.map_err(|e| anyhow!("failed to create file watcher: {e}"))?;
+		},
+		RecommendedCache::new(),
+	)
+	.map_err(|e| anyhow!("failed to create file watcher: {e}"))?;
 
 	let paths = paths
 		.iter()
@@ -130,7 +139,11 @@ pub fn watch_files_with_options(
 	let watched_paths = paths.clone();
 	let mut targets = resolve_targets(&paths);
 	tokio::task::spawn(async move {
-		while let Some(events) = raw_rx.recv().await {
+		// Also stop when the `WatchedFiles` is dropped, rather than waiting for the next event.
+		while let Some(events) = tokio::select! {
+			events = raw_rx.recv() => events,
+			_ = change_tx.closed() => None,
+		} {
 			match events {
 				Ok(events) => {
 					let current = resolve_targets(&paths);
@@ -254,6 +267,8 @@ fn notify_error_reason(e: &notify::Error) -> String {
 		notify::ErrorKind::WatchNotFound => "No watch was found.".to_string(),
 		notify::ErrorKind::InvalidConfig(config) => format!("Invalid configuration: {config:?}"),
 		notify::ErrorKind::MaxFilesWatch => "OS file watch limit reached.".to_string(),
+		notify::ErrorKind::WatchStartFailed => "Failed to start watching.".to_string(),
+		kind => format!("{kind:?}"),
 	}
 }
 
@@ -353,6 +368,28 @@ mod tests {
 	use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, ModifyKind, RenameMode};
 
 	use super::*;
+
+	#[tokio::test]
+	async fn dropping_watched_files_stops_the_watch_task() {
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("watched");
+		std::fs::write(&file, b"x").unwrap();
+		let metrics = tokio::runtime::Handle::current().metrics();
+		let before = metrics.num_alive_tasks();
+
+		let watched = watch_files(vec![file]).unwrap();
+		assert!(metrics.num_alive_tasks() > before);
+		drop(watched);
+
+		// No file event arrives, so the task must notice the drop on its own.
+		for _ in 0..50 {
+			if metrics.num_alive_tasks() == before {
+				return;
+			}
+			tokio::time::sleep(Duration::from_millis(100)).await;
+		}
+		panic!("watch task was not stopped after WatchedFiles was dropped");
+	}
 
 	fn modify(path: &str) -> notify::Event {
 		notify::Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
