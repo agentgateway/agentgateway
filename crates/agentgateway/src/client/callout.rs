@@ -145,6 +145,8 @@ fn is_link_local(ip: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::client::DynamicBackendAddressValidation;
+	use crate::proxy::ProxyError;
 
 	#[tokio::test]
 	async fn callout_transport() {
@@ -182,5 +184,51 @@ mod tests {
 		for t in direct {
 			assert!(matches!(t, Transport::Plain(_)), "{t:?}");
 		}
+	}
+
+	#[tokio::test]
+	async fn dynamic_callout_uses_proxy() {
+		use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let proxy_address = listener.local_addr().unwrap();
+		let (request_tx, request_rx) = tokio::sync::oneshot::channel();
+		let proxy = tokio::spawn(async move {
+			let (stream, _) = listener.accept().await.unwrap();
+			let mut stream = BufReader::new(stream);
+			let mut request = String::new();
+			stream.read_line(&mut request).await.unwrap();
+			request_tx.send(request).unwrap();
+			stream
+				.get_mut()
+				.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+				.await
+				.unwrap();
+		});
+		let client = crate::test_helpers::test_client()
+			.with_callouts(&crate::CalloutConfig {
+				tunnel: Some(crate::CalloutTunnel {
+					url: format!("http://{proxy_address}").parse().unwrap(),
+					no_proxy: vec![],
+				}),
+			})
+			.unwrap();
+		let mut request = ::http::Request::builder()
+			.uri("https://1.1.1.1/token")
+			.body(crate::http::Body::empty())
+			.unwrap();
+		request
+			.extensions_mut()
+			.insert(DynamicBackendAddressValidation);
+
+		let error = client.simple_call(request).await.unwrap_err();
+		assert!(!matches!(error, ProxyError::DynamicBackendAddressDenied));
+
+		let request = tokio::time::timeout(Duration::from_secs(1), request_rx)
+			.await
+			.expect("callout proxy should receive the request")
+			.unwrap();
+		assert!(request.starts_with("CONNECT 1.1.1.1:443 HTTP/1.1\r\n"));
+		proxy.await.unwrap();
 	}
 }

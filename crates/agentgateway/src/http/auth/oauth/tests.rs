@@ -367,6 +367,33 @@ async fn token_exchange_client_rejects_unsafe_endpoint_addresses() {
 	assert!(endpoint.received_requests().await.unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn token_exchange_client_rejects_mismatched_issued_type_without_token_type() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "upstream-token",
+		"issued_token_type": TOKEN_TYPE_JWT,
+	})))
+	.await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("expected"), "got: {error}");
+}
+
 fn assert_proto_err_contains(proto: proto::OAuthTokenExchange, expected: &str) {
 	let err = OAuthTokenExchangeAuth::from_proto(proto, &mut Diagnostics::default()).unwrap_err();
 	assert!(
