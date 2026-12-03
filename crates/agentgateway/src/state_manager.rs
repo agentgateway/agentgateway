@@ -142,12 +142,10 @@ impl LocalClient {
 		self,
 		watch_options: crate::util::WatchFilesOptions,
 	) -> anyhow::Result<()> {
-		let next_state = self.reload_config(PreviousState::default()).await?;
 		if let ConfigSource::File(path) = &self.cfg {
-			self
-				.watch_config_file(path, next_state, watch_options)
-				.await?;
+			self.watch_config_file(path, watch_options).await?;
 		} else {
+			let next_state = self.reload_config(PreviousState::default()).await?;
 			self.watch_resource_changes(next_state);
 		}
 
@@ -157,12 +155,15 @@ impl LocalClient {
 	async fn watch_config_file(
 		&self,
 		path: &Path,
-		mut next_state: PreviousState,
 		watch_options: crate::util::WatchFilesOptions,
 	) -> anyhow::Result<()> {
 		let watch_options = watch_options.close_on_removal(true);
 		let mut watched =
 			crate::util::watch_files_with_options(vec![path.to_path_buf()], watch_options)?;
+		// Load after the watch is armed, so a write that lands meanwhile still triggers a reload.
+		let mut next_state = self.reload_config(PreviousState::default()).await?;
+		#[cfg(test)]
+		tests::after_first_load();
 		info!("Watching config file: {}", path.display());
 
 		let lc: LocalClient = self.to_owned();
@@ -485,6 +486,18 @@ mod tests {
 
 	const TASK_NAME: &str = "self workload";
 
+	thread_local! {
+		static AFTER_FIRST_LOAD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+			std::cell::RefCell::new(None);
+	}
+
+	/// Test hook run by `LocalClient` right after its first config load.
+	pub(super) fn after_first_load() {
+		if let Some(hook) = AFTER_FIRST_LOAD.take() {
+			hook();
+		}
+	}
+
 	fn test_config() -> crate::Config {
 		crate::config::parse_config("{}".to_string(), None).expect("parse default config")
 	}
@@ -792,5 +805,51 @@ frontendPolicies:
 			.reload_config_after_change(prev, &mut None)
 			.await;
 		assert!(config.config_reload_status.last_error().is_none());
+	}
+
+	#[tokio::test]
+	async fn file_config_loads_replacement_written_after_first_load() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		fs_err::tokio::write(&path, local_config("first"))
+			.await
+			.unwrap();
+
+		let mut config = test_config();
+		config.xds.local_config = Some(ConfigSource::File(path.clone()));
+		let config = Arc::new(config);
+		let stores = test_stores();
+		let mut registry = prometheus_client::registry::Registry::default();
+		let metrics = Arc::new(agent_xds::Metrics::new(&mut registry));
+		let client = test_client();
+		let resource_manager = crate::resource_manager::ResourceManager::new(client.clone()).unwrap();
+		let local_client = LocalClient {
+			config: config.clone(),
+			cfg: ConfigSource::File(path.clone()),
+			config_resource_store: None,
+			model_catalog: crate::llm::catalog::ModelCatalog::empty(),
+			stores: stores.clone(),
+			client,
+			resource_manager,
+			gateway: config.gateway(),
+			metrics,
+		};
+
+		// Replace the file after the first load has read it.
+		let hook_path = path.clone();
+		AFTER_FIRST_LOAD.set(Some(Box::new(move || {
+			let replacement = hook_path.with_extension("second.tmp");
+			fs_err::write(&replacement, local_config("second")).unwrap();
+			fs_err::rename(&replacement, &hook_path).unwrap();
+		})));
+
+		local_client
+			.run_with_watch_options(
+				crate::util::WatchFilesOptions::default().debounce(Duration::from_millis(10)),
+			)
+			.await
+			.unwrap();
+		assert!(AFTER_FIRST_LOAD.take().is_none(), "hook did not run");
+		wait_for_access_log_remove(&config, &stores, "second").await;
 	}
 }
