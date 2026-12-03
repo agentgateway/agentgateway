@@ -122,7 +122,7 @@ impl Parser {
 			},
 			helper: ParserHelper::default(),
 			errors: Vec::default(),
-			max_recursion_depth: 48,
+			max_recursion_depth: 96,
 			operand_depth: 0,
 			operand_depth_exceeded: false,
 			error_recovery_limit: 30,
