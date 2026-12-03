@@ -596,29 +596,22 @@ fn records_completions_to_messages_request_drops() {
 	);
 }
 
-/// Messages cannot send an OpenAI custom tool, so a choice that names one is dropped with it.
-#[test]
-fn drops_forced_custom_tool_for_messages() {
-	let (request, dropped) = completions_to_messages(json!({
+/// Messages cannot send an OpenAI custom tool, so a choice that forces one is refused.
+#[rstest]
+#[case::named(json!({"type": "custom", "custom": {"name": "grep"}}))]
+#[case::required(json!("required"))]
+fn refuses_forced_custom_tool_for_messages(#[case] tool_choice: Value) {
+	let error = completions_to_messages(json!({
 		"model": "claude-sonnet-4-5",
 		"messages": [{"role": "user", "content": "hi"}],
 		"tools": [{"type": "custom", "custom": {"name": "grep", "format": {"type": "text"}}}],
-		"tool_choice": {"type": "custom", "custom": {"name": "grep"}},
+		"tool_choice": tool_choice,
 	}))
-	.expect("translates");
-	assert_eq!(
-		dropped
-			.iter()
-			.map(|dropped| (dropped.path.as_str(), dropped.reason))
-			.collect::<Vec<_>>(),
-		vec![
-			("tools[0]", DropReason::Unsupported),
-			("tool_choice", DropReason::Unsupported),
-		]
+	.expect_err("refuses");
+	assert!(
+		matches!(&error, AIError::UnsupportedConversion(reason) if reason.contains("tool_choice")),
+		"{error:?}"
 	);
-	let wire = serde_json::to_value(request).expect("messages request serializes");
-	assert_eq!(wire.get("tools"), None);
-	assert_eq!(wire.get("tool_choice"), None);
 }
 
 /// The Messages request sent upstream for a Chat Completions request, and what was left out.

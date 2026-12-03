@@ -563,8 +563,7 @@ pub mod request {
 			.partition(|item| item.kind.side() == Side::System);
 		let system = w.system(instructions, system_turns);
 		let messages = w.messages(history)?;
-		let mut tool_choice = tool_choice;
-		let tools = w.tools(tools, &mut tool_choice);
+		let tools = w.tools(tools, tool_choice.as_ref())?;
 		let tool_choice = w.tool_choice(tool_choice, parallel_tool_calls, !tools.is_empty());
 		let (thinking, effort) = w.reasoning(reasoning, &model, max_tokens, catalog);
 		let format = output_format.map(render_output_format);
@@ -932,8 +931,13 @@ pub mod request {
 			}))
 		}
 
-		/// Only function tools reach the model. A choice that names a tool left out is dropped too.
-		fn tools(&mut self, tools: Vec<Tool>, choice: &mut Option<ToolChoice>) -> Vec<wire::Tool> {
+		/// Only function tools reach the model. Fails when the tool choice forces a tool that
+		/// was left out.
+		fn tools(
+			&mut self,
+			tools: Vec<Tool>,
+			choice: Option<&ToolChoice>,
+		) -> Result<Vec<wire::Tool>, AIError> {
 			let mut out = Vec::with_capacity(tools.len());
 			let mut dropped_names = Vec::new();
 			for (index, tool) in tools.into_iter().enumerate() {
@@ -974,13 +978,17 @@ pub mod request {
 				}
 			}
 			// A choice of a tool the client never declared is left for the provider to refuse.
-			if let Some(ToolChoice::Tool(name)) = choice
-				&& dropped_names.contains(name)
-			{
-				self.dropped.unsupported(|| "tool_choice".to_string());
-				*choice = None;
+			let forced_tool_dropped = match choice {
+				Some(ToolChoice::Tool(name)) => dropped_names.contains(name),
+				Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
+				Some(ToolChoice::Auto | ToolChoice::None) | None => false,
+			};
+			if forced_tool_dropped {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"tool_choice requires a tool that messages cannot send"
+				)));
 			}
-			out
+			Ok(out)
 		}
 
 		/// Messages asks whether to disable parallel calls, and only inside a tool choice.
