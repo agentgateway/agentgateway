@@ -1412,6 +1412,7 @@ message BackendPolicySpec {
       // REJECT (default) enforces the webhook's verdict; AUDIT records it
       // without blocking or masking.
       RejectAuditAction action = 5;
+      repeated BackendPolicySpec inline_policies = 6;
     }
 
     message Moderation {

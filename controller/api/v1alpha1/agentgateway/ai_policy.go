@@ -356,7 +356,7 @@ type AzureContentSafetyDetectJailbreak struct {
 
 // Prompt guards to apply to requests sent by the client.
 // +kubebuilder:validation:ExactlyOneOf=regex;webhook;openAIModeration;bedrockGuardrails;googleModelArmor;azureContentSafety
-// +kubebuilder:validation:XValidation:rule="!has(self.policies) || (!has(self.regex) && !has(self.webhook))",message="policies is not supported for regex or webhook guards"
+// +kubebuilder:validation:XValidation:rule="!has(self.policies) || !has(self.regex)",message="policies is not supported for regex guards"
 // +kubebuilder:validation:XValidation:rule="!has(self.policies) || ((!has(self.openAIModeration) || !has(self.openAIModeration.policies)) && (!has(self.bedrockGuardrails) || !has(self.bedrockGuardrails.policies)) && (!has(self.googleModelArmor) || !has(self.googleModelArmor.policies)))",message="policies may not be set together with the deprecated provider-level policies"
 // +kubebuilder:validation:XValidation:rule="!has(self.openAIModeration) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.aws) && !has(self.policies.auth.gcp) && !has(self.policies.auth.azure))",message="openAIModeration policies.auth supports only key or secretRef"
 // +kubebuilder:validation:XValidation:rule="!has(self.bedrockGuardrails) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.gcp) && !has(self.policies.auth.azure))",message="bedrockGuardrails policies.auth supports only key, secretRef, or aws"
@@ -410,14 +410,14 @@ type PromptguardRequest struct {
 	AzureContentSafety *AzureContentSafety `json:"azureContentSafety,omitempty"`
 
 	// Policies for communicating with the prompt guard provider. Not supported
-	// for `regex` or `webhook` guards.
+	// for `regex` guards.
 	// +optional
 	Policies *PromptGuardPolicy `json:"policies,omitempty"`
 }
 
 // Prompt guards to apply to responses returned by the LLM provider.
 // +kubebuilder:validation:ExactlyOneOf=regex;webhook;bedrockGuardrails;googleModelArmor;azureContentSafety
-// +kubebuilder:validation:XValidation:rule="!has(self.policies) || (!has(self.regex) && !has(self.webhook))",message="policies is not supported for regex or webhook guards"
+// +kubebuilder:validation:XValidation:rule="!has(self.policies) || !has(self.regex)",message="policies is not supported for regex guards"
 // +kubebuilder:validation:XValidation:rule="!has(self.policies) || ((!has(self.bedrockGuardrails) || !has(self.bedrockGuardrails.policies)) && (!has(self.googleModelArmor) || !has(self.googleModelArmor.policies)))",message="policies may not be set together with the deprecated provider-level policies"
 // +kubebuilder:validation:XValidation:rule="!has(self.bedrockGuardrails) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.gcp) && !has(self.policies.auth.azure))",message="bedrockGuardrails policies.auth supports only key, secretRef, or aws"
 // +kubebuilder:validation:XValidation:rule="!has(self.googleModelArmor) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.key) && !has(self.policies.auth.secretRef) && !has(self.policies.auth.aws) && !has(self.policies.auth.azure))",message="googleModelArmor policies.auth supports only gcp"
@@ -466,7 +466,7 @@ type PromptguardResponse struct {
 	AzureContentSafety *AzureContentSafety `json:"azureContentSafety,omitempty"`
 
 	// Policies for communicating with the prompt guard provider. Not supported
-	// for `regex` or `webhook` guards.
+	// for `regex` guards.
 	// +optional
 	Policies *PromptGuardPolicy `json:"policies,omitempty"`
 }
