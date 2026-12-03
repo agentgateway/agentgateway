@@ -51,7 +51,7 @@ pub fn provider_with_options_validated(
 	} else {
 		key_exchange_groups
 			.iter()
-			.map(KeyExchangeGroup::to_supported_kx_group)
+			.map(KeyExchangeGroup::supported_kx_group)
 			.collect::<anyhow::Result<Vec<_>>>()?
 	};
 

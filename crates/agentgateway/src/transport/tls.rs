@@ -250,7 +250,7 @@ impl KeyExchangeGroup {
 	}
 
 	#[cfg(feature = "crypto-aws-lc")]
-	pub(crate) fn to_supported_kx_group(&self) -> anyhow::Result<&'static dyn SupportedKxGroup> {
+	pub(crate) fn supported_kx_group(&self) -> anyhow::Result<&'static dyn SupportedKxGroup> {
 		Ok(match self {
 			KeyExchangeGroup::X25519 => kx_group::X25519,
 			KeyExchangeGroup::P256 => kx_group::SECP256R1,
@@ -261,7 +261,7 @@ impl KeyExchangeGroup {
 	}
 
 	#[cfg(feature = "crypto-symcrypt")]
-	pub(crate) fn to_supported_kx_group(&self) -> anyhow::Result<&'static dyn SupportedKxGroup> {
+	pub(crate) fn supported_kx_group(&self) -> anyhow::Result<&'static dyn SupportedKxGroup> {
 		Ok(match self {
 			KeyExchangeGroup::X25519 => rustls_symcrypt::X25519,
 			KeyExchangeGroup::P256 => rustls_symcrypt::SECP256R1,
