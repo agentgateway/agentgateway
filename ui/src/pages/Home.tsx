@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 
 import type { LlmSettingsResource } from '@/api/configResourcesApi';
+import type { RuntimeEndpoint } from '@/api/runtimeApi';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
 import { fileOwnedLlmSettingFields, fileOwnedMcpSettingFields } from '@/config';
 import {
@@ -72,6 +73,8 @@ export function HomePage() {
 	const uiGatewayNeedsAuthWarning =
 		!runtime.isLoading && !runtime.isError && uiExposedWithoutAuth(config.data);
 	const callableModels = models.length + virtualModels.length;
+	const endpoints = runtime.data?.config?.endpoints;
+	const defaultGatewayPort = config.data?.gateways?.default?.port;
 	const traffic = trafficStats(trafficData.data);
 	const [startupEvaluated, setStartupEvaluated] = useState(false);
 	const [startupFlow, setStartupFlow] = useState(false);
@@ -234,7 +237,7 @@ export function HomePage() {
 						`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
 						`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
 						`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
-						surfaceEndpointLabel(config.data?.llm?.gateways, config.data?.llm?.port ?? 4000)
+						surfaceEndpointLabel(config.data?.llm?.gateways, endpoints?.llm, defaultGatewayPort)
 					]}
 					actions={
 						<Button
@@ -258,7 +261,7 @@ export function HomePage() {
 					setupLabel="Set up servers"
 					overview={[
 						`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
-						surfaceEndpointLabel(mcpData.data?.mcp?.gateways, mcpData.data?.mcp?.port ?? 3000)
+						surfaceEndpointLabel(mcpData.data?.mcp?.gateways, endpoints?.mcp, defaultGatewayPort)
 					]}
 					actions={
 						<Button
@@ -347,9 +350,16 @@ export function HomePage() {
 	);
 }
 
-function surfaceEndpointLabel(gateways: string | string[] | undefined, port: number) {
-	if (gateways == null || gateways.length === 0) return `Port ${port}`;
-	return `Gateway ${Array.isArray(gateways) ? gateways.join(', ') : gateways}`;
+// Without explicit gateways, the runtime knows where the surface landed. It can only share the
+// UI's listener through the implicit default gateway.
+function surfaceEndpointLabel(
+	gateways: string | string[] | undefined,
+	endpoint: RuntimeEndpoint | undefined,
+	defaultGatewayPort: number | null | undefined
+) {
+	if (gateways?.length) return `Gateway ${[gateways].flat().join(', ')}`;
+	const port = endpoint?.kind === 'listener' ? endpoint.port : defaultGatewayPort;
+	return endpoint && port != null ? `Port ${port}` : undefined;
 }
 
 function uiExposedWithoutAuth(config: GatewayConfig | null | undefined) {
@@ -403,7 +413,7 @@ function SurfaceRow(props: {
 	icon: ReactNode;
 	actions?: ReactNode;
 	onEnable: () => void;
-	overview: string[];
+	overview: Array<string | undefined>;
 	setupLabel: string;
 	setupNeeded: boolean;
 	setupText: string;
@@ -436,7 +446,7 @@ function SurfaceRow(props: {
 					<p>{props.setupText}</p>
 				) : (
 					<div className="surface-metrics">
-						{props.overview.map(item => (
+						{props.overview.filter(Boolean).map(item => (
 							<span key={item}>{item}</span>
 						))}
 					</div>
