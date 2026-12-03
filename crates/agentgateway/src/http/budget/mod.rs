@@ -1065,6 +1065,50 @@ CREATE TABLE budget_usage (
 		assert!(policy.legacy_rows.is_empty());
 	}
 
+	/// The same key value is configured twice: once with an id and once without. The key without
+	/// an id keeps its budget under the key hash, which is also the legacy id of the other key.
+	#[tokio::test]
+	async fn legacy_id_of_one_key_can_be_the_budget_of_another() {
+		let fixture = LegacyFixture::new().await;
+		let keys: crate::http::apikey::LocalAPIKeys = serde_json::from_value(serde_json::json!({
+			"keys": [{
+				"key": "sk-upgraded",
+				"metadata": {"name": "by-hash"},
+				"budgets": [{
+					"name": "lifetime",
+					"limit": {"unit": "Tokens", "amount": 100},
+					"onBudgetExceeded": "Block"
+				}]
+			}]
+		}))
+		.unwrap();
+		let by_hash = keys.compile().unwrap();
+		let used_by_hash =
+			|policy: &BudgetPolicy| policy.counters.get(&fixture.legacy_id).unwrap().amount;
+
+		// The row is preloaded and claimed as legacy before the key without an id is registered.
+		fixture.write(&fixture.legacy_id, 7).await;
+		let policy = fixture.start().await;
+		policy.register(&fixture.authentication, true).unwrap();
+		policy.register(&by_hash, true).unwrap();
+		policy.flush().await.unwrap();
+		assert_eq!(used_by_hash(&policy), Decimal::from(7));
+		assert_eq!(fixture.used(&policy), Decimal::ZERO);
+
+		for _ in 0..2 {
+			{
+				let mut counter = policy.counters.get_mut(&fixture.legacy_id).unwrap();
+				counter.amount += Decimal::from(10);
+				counter.pending += Decimal::from(10);
+			}
+			policy.flush().await.unwrap();
+		}
+		assert_eq!(used_by_hash(&policy), Decimal::from(27));
+		assert_eq!(fixture.used(&policy), Decimal::ZERO);
+		assert_eq!(fixture.rows().await, vec![(fixture.legacy_id.clone(), 27)]);
+		assert!(policy.legacy_rows.is_empty());
+	}
+
 	#[tokio::test]
 	async fn budgets_without_a_window_never_reset() {
 		let pool = sqlx::sqlite::SqlitePoolOptions::new()

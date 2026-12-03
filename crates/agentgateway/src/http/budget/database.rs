@@ -145,6 +145,11 @@ impl BudgetPolicy {
 			.collect::<Vec<_>>();
 		let mut legacy = Vec::new();
 		for (legacy_id, budget_id) in aliases {
+			// A key without an id still stores its budget under the key hash, so the row belongs to
+			// that budget and is not legacy.
+			if self.is_configured(&legacy_id) {
+				continue;
+			}
 			self
 				.counters
 				.remove_if(&legacy_id, |_, counter| counter.definition.is_none());
@@ -184,6 +189,14 @@ impl BudgetPolicy {
 			}
 			self.legacy_rows.insert(legacy_id, budget_id);
 		}
+	}
+
+	/// Whether a configured budget is stored under `budget_id`.
+	fn is_configured(&self, budget_id: &str) -> bool {
+		self
+			.counters
+			.get(budget_id)
+			.is_some_and(|counter| counter.definition.is_some())
 	}
 
 	/// Snapshots nonzero per-counter deltas, atomically increments them in the database, subtracts
@@ -250,6 +263,10 @@ impl BudgetPolicy {
 		// deletes the row first and inserts what was deleted, so concurrent merges and writes from
 		// older replicas cannot lose or double count usage; SQLite holds the write lock from the
 		// merge until commit. Sorted for a deterministic order within each flush.
+		// A budget configured under a legacy id after the row was recorded owns that row.
+		self
+			.legacy_rows
+			.retain(|legacy_id, _| !self.is_configured(legacy_id));
 		let mut merges = Vec::new();
 		for entry in self.legacy_rows.iter() {
 			let window = self
