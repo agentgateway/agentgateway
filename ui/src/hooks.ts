@@ -81,7 +81,7 @@ export function useRawConfigText(options?: { enabled?: boolean }) {
 export function runtimeConfigError(runtime: RuntimeInfo | undefined) {
 	if (!runtime || runtime.config) return null;
 	return new Error(
-		runtime.configReload.lastError ?? 'The gateway configuration could not be read.'
+		runtime.configReload?.lastError ?? 'The gateway configuration could not be read.'
 	);
 }
 

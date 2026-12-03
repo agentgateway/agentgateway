@@ -239,16 +239,7 @@ test('hybrid settings shows file diff without applying it', async ({ page }) => 
 	const gateway = await mockGateway(page, {
 		gateways: { public: { port: 8080 } }
 	});
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.goto('/settings/ui');
 
 	await page.getByRole('combobox', { name: 'Public UI gateway' }).click();
@@ -277,17 +268,8 @@ test('hybrid settings shows file diff without applying it', async ({ page }) => 
 });
 
 test('raw configuration lists hybrid database resources with masked keys', async ({ page }) => {
-	await mockGateway(page, {});
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	const gateway = await mockGateway(page, {});
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources', route =>
 		route.fulfill({
 			status: 200,
@@ -995,7 +977,7 @@ test('hybrid model edits use the unified resource API', async ({ page }) => {
 	];
 	delete (llm as Record<string, unknown>).providers;
 	delete (llm as Record<string, unknown>).virtualModels;
-	await mockGateway(page, config);
+	const gateway = await mockGateway(page, config);
 	const resourceWrites: Array<Record<string, unknown>> = [];
 	const dbResource = {
 		kind: 'llm.model',
@@ -1012,32 +994,7 @@ test('hybrid model edits use the unified resource API', async ({ page }) => {
 		updatedAt: '2026-07-10T00:00:00Z'
 	};
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {
-					version: 'test',
-					gitRevision: 'test',
-					rustVersion: 'test',
-					buildProfile: 'test',
-					buildTarget: 'test'
-				},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
-	await page.route('**/api/config/effective', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				...config,
-				llm: { ...llm, models: [...llm.models, dbResource.value] }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		if (route.request().method() === 'GET') {
 			const kind = new URL(route.request().url()).pathname.split('/').at(-1);
@@ -1154,31 +1111,7 @@ test('database-backed MCP servers are available across hybrid UI pages', async (
 	];
 	const writes: Array<Record<string, unknown>> = [];
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
-	await page.route('**/api/config/effective', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				...config,
-				mcp: {
-					port: 3000,
-					targets: [resources[0].value],
-					policies: {},
-					endpoints
-				}
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		const pathname = new URL(route.request().url()).pathname;
 		if (route.request().method() === 'GET') {
@@ -1325,16 +1258,7 @@ test('hybrid MCP settings only lock file-owned fields', async ({ page }) => {
 	const gateway = await mockGateway(page, config);
 	const writes: Array<Record<string, unknown>> = [];
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	const legacyRequests: string[] = [];
 	await page.route(/\/api\/config(?:\/(?:raw|effective))?$/, route => {
 		legacyRequests.push(new URL(route.request().url()).pathname);
@@ -1404,44 +1328,32 @@ for (const filePort of [false, true]) {
 		const config = populatedConfig();
 		const fileLlm = config.llm as Record<string, unknown>;
 		if (!filePort) delete fileLlm.port;
-		const effective = structuredClone(config);
-		Object.assign(effective.llm as Record<string, unknown>, {
-			port: 4000,
-			tls: { cert: 'cert.pem', key: 'key.pem' }
-		});
+		const settings = [
+			{
+				kind: 'llm.settings',
+				id: 'default',
+				value: { port: 4000, tls: { cert: 'cert.pem', key: 'key.pem' } },
+				source: 'database'
+			},
+			...(filePort
+				? [{ kind: 'llm.settings', id: 'default', value: { port: fileLlm.port }, source: 'file' }]
+				: [])
+		];
 		const gateway = await mockGateway(page, config);
 		const writes: Array<Record<string, unknown>> = [];
 
-		await page.route('**/api/runtime', route =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({
-					build: {},
-					ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-				})
-			})
-		);
-		await page.route('**/api/config/effective', route =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify(effective)
-			})
-		);
+		gateway.useHybridStore();
 		await page.route('**/api/config/resources**', async route => {
-			if (route.request().method() === 'GET') {
+			const { pathname } = new URL(route.request().url());
+			if (route.request().method() === 'GET' && pathname.endsWith('/llm.settings')) {
 				await route.fulfill({
 					status: 200,
 					contentType: 'application/json',
-					body: JSON.stringify({ resources: [] })
+					body: JSON.stringify({ resources: settings })
 				});
 				return;
 			}
-			if (
-				route.request().method() === 'PUT' &&
-				new URL(route.request().url()).pathname.endsWith('/llm.settings')
-			) {
+			if (route.request().method() === 'PUT' && pathname.endsWith('/llm.settings')) {
 				const request = route.request().postDataJSON() as {
 					resources: Array<{ value: Record<string, unknown> }>;
 				};
@@ -1478,16 +1390,7 @@ test('hybrid file-owned API key policy is read-only', async ({ page }) => {
 	const policies = (config.llm as Record<string, unknown>).policies as Record<string, unknown>;
 	policies.apiKey = { mode: 'strict', keys: [] };
 	const gateway = await mockGateway(page, config);
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 
 	await page.goto('/llm/keys');
 	const disablePolicy = page.getByRole('button', {
@@ -1519,26 +1422,7 @@ test('new hybrid traffic gateways save as database resources', async ({ page }) 
 	];
 	const writes: Array<Record<string, unknown>> = [];
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
-	await page.route('**/api/config/effective', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				...emptyConfig(),
-				gateways: { 'db-public': { port: 8080 } }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		if (route.request().method() === 'GET') {
 			await route.fulfill({
@@ -1611,34 +1495,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	];
 	const writes: Array<{ kind: string; id: string; value: unknown }> = [];
 
-	await page.route('**/api/config/effective', route => {
-		const effective = structuredClone(config);
-		for (const resource of resources) {
-			const kind = String(resource.kind);
-			if (!kind.endsWith('.policy')) continue;
-			const sectionName = kind.split('.')[0];
-			effective[sectionName] ??= {};
-			const section = effective[sectionName] as Record<string, unknown>;
-			section.policies ??= {};
-			const policies = section.policies as Record<string, unknown>;
-			policies[String(resource.id)] = resource.value;
-		}
-		return route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify(effective)
-		});
-	});
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		const request = route.request();
 		if (request.method() === 'GET') {
@@ -1710,17 +1567,8 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 });
 
 test('hybrid pages surface configuration database errors', async ({ page }) => {
-	await mockGateway(page);
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	const gateway = await mockGateway(page);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', route =>
 		route.fulfill({
 			status: 503,
