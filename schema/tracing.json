@@ -137,6 +137,14 @@
           "type": "string"
         },
         {
+          "name": "agw.ai.usage.cost.cache_write_details.12h",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.cache_write_details.1h",
+          "type": "string"
+        },
+        {
           "name": "agw.ai.usage.cost.input",
           "type": "string"
         },

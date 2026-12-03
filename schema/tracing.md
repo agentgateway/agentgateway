@@ -49,6 +49,8 @@ Attributes on the request span. An attribute is set only when the request has a 
 | `agw.ai.usage.cost.audio_duration` | — |
 | `agw.ai.usage.cost.cache_read` | — |
 | `agw.ai.usage.cost.cache_write` | — |
+| `agw.ai.usage.cost.cache_write_details.12h` | — |
+| `agw.ai.usage.cost.cache_write_details.1h` | — |
 | `agw.ai.usage.cost.input` | — |
 | `agw.ai.usage.cost.input_audio` | — |
 | `agw.ai.usage.cost.output` | — |
