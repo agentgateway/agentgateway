@@ -1932,19 +1932,17 @@ async fn open_named_actor_egress_tunnel(
 
 #[cfg(feature = "crypto-aws-lc")]
 #[rstest::rstest]
-#[case(false, false, false, false, None)]
-#[case(false, true, false, false, None)]
-#[case(false, true, false, false, Some("0s"))]
-#[case(true, false, false, false, None)]
-#[case(true, true, false, false, None)]
-#[case(false, true, true, false, None)]
-#[case(true, true, false, true, None)]
+#[case(false, false, false, None)]
+#[case(false, true, false, None)]
+#[case(false, true, false, Some("0s"))]
+#[case(true, false, false, None)]
+#[case(true, true, false, None)]
+#[case(false, true, true, None)]
 #[tokio::test]
 async fn substrate_egress_replaces_only_requested_credentials(
 	#[case] https: bool,
 	#[case] placeholder: bool,
 	#[case] actor_jwt: bool,
-	#[case] token_exchange: bool,
 	#[case] cache_ttl: Option<&str>,
 	#[values(ActorState::Running, ActorState::Resuming)] state: ActorState,
 	#[values(false, true)] outer_http2: bool,
@@ -1966,23 +1964,11 @@ async fn substrate_egress_replaces_only_requested_credentials(
 		(simple_mock().await, vec![])
 	};
 	let port = upstream.address().port();
-	if token_exchange {
-		Mock::given(wiremock::matchers::method("POST"))
-			.and(wiremock::matchers::path("/token"))
-			.respond_with(ResponseTemplate::new(200).set_body_json(json!({
-				"access_token": "exchanged-token",
-				"token_type": "Bearer",
-				"expires_in": 300
-			})))
-			.with_priority(1)
-			.mount(&upstream)
-			.await;
-	}
 	let effects = Some(protos::ateapi::HttpRuleEffects {
 		replace_headers: vec![protos::ateapi::CredentialHeader {
 			header: "authorization".to_owned(),
 			prefix: "Bearer ".to_owned(),
-			credential_uri: if actor_jwt || token_exchange {
+			credential_uri: if actor_jwt {
 				String::new()
 			} else {
 				"ate-secret://kubernetes.io/default/upstream-token".to_owned()
@@ -1991,14 +1977,7 @@ async fn substrate_egress_replaces_only_requested_credentials(
 				audiences: vec!["https://api.example.com".to_owned()],
 				expiration_seconds: jwt_expiration_seconds,
 			}),
-			token_exchange: token_exchange.then_some(protos::ateapi::TokenExchangeSource {
-				token_url: format!("https://localhost:{port}/token"),
-				subject_actor_jwt: Some(protos::ateapi::ActorJwtSource {
-					audiences: vec!["https://api.example.com".to_owned()],
-					expiration_seconds: jwt_expiration_seconds,
-				}),
-				..Default::default()
-			}),
+			token_exchange: None,
 		}],
 	});
 	let ports = Some(protos::ateapi::Ports {
@@ -2056,7 +2035,7 @@ async fn substrate_egress_replaces_only_requested_credentials(
 		move || CredentialEgressHandler {
 			policy: Ok(policy.clone()),
 			state,
-			mint_calls: (actor_jwt || token_exchange).then(|| mint_calls.clone()),
+			mint_calls: actor_jwt.then(|| mint_calls.clone()),
 			mint_delay: if delayed_actor_jwt {
 				Duration::from_millis(1500)
 			} else {
@@ -2197,11 +2176,11 @@ async fn substrate_egress_replaces_only_requested_credentials(
 
 	assert_eq!(
 		credential_calls.load(Ordering::Relaxed),
-		usize::from(placeholder && !actor_jwt && !token_exchange)
+		usize::from(placeholder && !actor_jwt)
 	);
 	assert_eq!(
 		mint_calls.load(Ordering::Relaxed),
-		usize::from(placeholder && (actor_jwt || token_exchange))
+		usize::from(placeholder && actor_jwt)
 	);
 	if delayed_actor_jwt {
 		tokio::time::sleep(Duration::from_millis(700)).await;
@@ -2210,7 +2189,7 @@ async fn substrate_egress_replaces_only_requested_credentials(
 		assert_eq!(mint_calls.load(Ordering::Relaxed), 2);
 	}
 	// A second request reuses the cached credential unless the provider's TTL is zero.
-	let repeated = placeholder && !actor_jwt && !token_exchange && !https;
+	let repeated = placeholder && !actor_jwt && !https;
 	if repeated {
 		let io = open_actor_egress_tunnel_protocol(&gateway, port, outer_http2).await;
 		exchange(io, &request).await;
@@ -2219,13 +2198,7 @@ async fn substrate_egress_replaces_only_requested_credentials(
 			1 + usize::from(cache_ttl == Some("0s"))
 		);
 	}
-	let upstream_requests = upstream
-		.received_requests()
-		.await
-		.unwrap()
-		.into_iter()
-		.filter(|request| request.method == Method::GET)
-		.collect::<Vec<_>>();
+	let upstream_requests = upstream.received_requests().await.unwrap();
 	assert_eq!(
 		upstream_requests.len(),
 		if delayed_actor_jwt || repeated { 2 } else { 1 }
@@ -2237,13 +2210,11 @@ async fn substrate_egress_replaces_only_requested_credentials(
 			.map(|v| v.to_str().unwrap()),
 		placeholder.then_some(if actor_jwt {
 			"Bearer minted-actor-jwt"
-		} else if token_exchange {
-			"Bearer exchanged-token"
 		} else {
 			"Bearer injected-token"
 		})
 	);
-	if actor_jwt || token_exchange {
+	if actor_jwt {
 		return;
 	}
 	let log = find_request_log(&path).await;

@@ -773,7 +773,6 @@ pub(crate) struct TokenExchangeClient {
 
 pub(crate) struct TokenExchangeRequest<'a> {
 	pub endpoint: &'a str,
-	pub backend_tls: Option<&'a crate::http::backendtls::BackendTLS>,
 	pub subject_token: SecretString,
 	pub audiences: &'a [String],
 	pub scopes: &'a [String],
@@ -839,14 +838,7 @@ impl TokenExchangeClient {
 		self
 			.cache
 			.get_or_insert_with(&exchange, || {
-				transport::request_token_at_uri(
-					client,
-					&spec,
-					&exchange,
-					request.backend_tls,
-					self.timeout,
-					self.response_limit,
-				)
+				transport::request_token_at_uri(client, &spec, &exchange, self.timeout, self.response_limit)
 			})
 			.await
 	}

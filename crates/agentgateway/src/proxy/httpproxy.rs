@@ -1108,17 +1108,6 @@ impl HTTPProxy {
 			set_protocol_cel_context(&mut req, request_protocol, backend, log.cel.ctx())
 				.await
 				.snapshot_on_err(log, &mut req)?;
-			if req.extensions().get::<ActorIdentity>().is_some()
-				&& let Some(backend_tls) = get_backend_policies(
-					self.inputs.as_ref(),
-					&selected_backend.backend,
-					&selected_backend.inline_policies,
-					Some(route_path.clone()),
-				)
-				.backend_tls
-			{
-				req.extensions_mut().insert(backend_tls);
-			}
 		}
 
 		let policy_client = self.policy_client().with_parent(&req);

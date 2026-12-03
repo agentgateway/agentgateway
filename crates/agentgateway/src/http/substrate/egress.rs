@@ -263,10 +263,6 @@ impl SubstrateEgress {
 		let Some(effects) = effects else {
 			return Ok(());
 		};
-		let backend_tls = req
-			.extensions()
-			.get::<crate::http::backendtls::BackendTLS>()
-			.cloned();
 		for injection in &effects.replace_headers {
 			if !req.headers().contains_key(&injection.header) {
 				continue;
@@ -283,7 +279,7 @@ impl SubstrateEgress {
 				("", Some(source), None) => self.actor_jwt(client, identity, source, binding).await?,
 				("", None, Some(source)) => {
 					self
-						.token_exchange(client, identity, source, binding, backend_tls.as_ref())
+						.token_exchange(client, identity, source, binding)
 						.await?
 				},
 				_ => {
@@ -384,7 +380,6 @@ impl SubstrateEgress {
 		identity: &ActorIdentity,
 		source: &protos::ateapi::TokenExchangeSource,
 		binding: Option<[u8; 32]>,
-		backend_tls: Option<&crate::http::backendtls::BackendTLS>,
 	) -> Result<Vec<u8>, ProxyError> {
 		let endpoint = token_exchange_url(source)?;
 		let subject_source = source.subject_actor_jwt.as_ref().ok_or_else(|| {
@@ -411,7 +406,6 @@ impl SubstrateEgress {
 				&policy_client,
 				TokenExchangeRequest {
 					endpoint: endpoint.as_str(),
-					backend_tls,
 					subject_token: SecretString::from(subject),
 					audiences: &source.audiences,
 					scopes: &source.scopes,
