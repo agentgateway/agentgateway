@@ -9614,6 +9614,17 @@
               "type": "null"
             }
           ]
+        },
+        "listCache": {
+          "description": "Caching for list responses that the server does not mark as cacheable for everyone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpListCache"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -9870,6 +9881,31 @@
             "openapi"
           ]
         }
+      ]
+    },
+    "McpListCache": {
+      "description": "Caching for list pages (`tools/list`, `prompts/list`, ...) that the server does not mark as\ncacheable for everyone: responses with `private` cache scope, `ttlMs: 0`, or no `ttlMs`.\n`ttlMs: 0` is what most SDKs send by default, so it is treated like a missing hint.\nPages the server marks `public` with a positive `ttlMs` are always cached for that TTL.",
+      "type": "object",
+      "properties": {
+        "ttl": {
+          "description": "How long to cache a response. Capped by the server's `ttlMs` when it is positive.",
+          "type": "string"
+        },
+        "key": {
+          "description": "CEL expression identifying who may share a cached response. Requests that evaluate to the\nsame string share entries; responses are not cached for requests where it does not\nevaluate to a string. When unset, entries are shared across all requests.\nUse verified identity such as `jwt.sub`: a client-controlled value such as a request header\nlets any client read another user's cached list.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ttl"
       ]
     },
     "McpStatefulMode": {

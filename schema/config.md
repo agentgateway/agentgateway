@@ -723,6 +723,9 @@
 |`binds[].listeners[].routes[].backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`binds[].listeners[].routes[].backends[].mcp.targets[].condition`|string||
 |`binds[].listeners[].routes[].backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`binds[].listeners[].routes[].backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`binds[].listeners[].routes[].backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`binds[].listeners[].routes[].backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. When unset, entries are shared across all requests.<br>Use verified identity such as `jwt.sub`: a client-controlled value such as a request header<br>lets any client read another user's cached list.|
 |`binds[].listeners[].routes[].backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`binds[].listeners[].routes[].backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`binds[].listeners[].routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -2297,6 +2300,9 @@
 |`backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`backends[].mcp.targets[].condition`|string||
 |`backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. When unset, entries are shared across all requests.<br>Use verified identity such as `jwt.sub`: a client-controlled value such as a request header<br>lets any client read another user's cached list.|
 |`backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -3447,6 +3453,9 @@
 |`routeGroups[].routes[].backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`routeGroups[].routes[].backends[].mcp.targets[].condition`|string||
 |`routeGroups[].routes[].backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`routeGroups[].routes[].backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`routeGroups[].routes[].backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`routeGroups[].routes[].backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. When unset, entries are shared across all requests.<br>Use verified identity such as `jwt.sub`: a client-controlled value such as a request header<br>lets any client read another user's cached list.|
 |`routeGroups[].routes[].backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`routeGroups[].routes[].backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`routeGroups[].routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -5090,6 +5099,9 @@
 |`routes[].backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`routes[].backends[].mcp.targets[].condition`|string||
 |`routes[].backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`routes[].backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`routes[].backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`routes[].backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. When unset, entries are shared across all requests.<br>Use verified identity such as `jwt.sub`: a client-controlled value such as a request header<br>lets any client read another user's cached list.|
 |`routes[].backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`routes[].backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -6292,6 +6304,9 @@
 |`mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`mcp.targets[].condition`|string||
 |`mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. When unset, entries are shared across all requests.<br>Use verified identity such as `jwt.sub`: a client-controlled value such as a request header<br>lets any client read another user's cached list.|
 |`mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -6822,6 +6837,9 @@
 |`mcp.endpoints[].targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`mcp.endpoints[].targets[].condition`|string||
 |`mcp.endpoints[].targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`mcp.endpoints[].targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`mcp.endpoints[].targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`mcp.endpoints[].targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. When unset, entries are shared across all requests.<br>Use verified identity such as `jwt.sub`: a client-controlled value such as a request header<br>lets any client read another user's cached list.|
 |`mcp.endpoints[].statefulMode`|enum|Possible values: `stateless`, `stateful`.|
 |`mcp.endpoints[].prefixMode`|enum|Possible values: `conditional`, `always`, `never`.|
 |`mcp.endpoints[].failureMode`|enum|Possible values: `failClosed`, `failOpen`.|

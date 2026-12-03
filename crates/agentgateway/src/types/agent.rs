@@ -2225,6 +2225,29 @@ pub struct McpTarget {
 	pub condition: Option<Arc<crate::cel::Expression>>,
 	#[serde(flatten)]
 	pub spec: McpTargetSpec,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub list_cache: Option<McpListCache>,
+	#[serde(skip)]
+	pub list_responses: crate::mcp::ListResponses,
+}
+
+/// Caching for list pages (`tools/list`, `prompts/list`, ...) that the server does not mark as
+/// cacheable for everyone: responses with `private` cache scope, `ttlMs: 0`, or no `ttlMs`.
+/// `ttlMs: 0` is what most SDKs send by default, so it is treated like a missing hint.
+/// Pages the server marks `public` with a positive `ttlMs` are always cached for that TTL.
+#[apply(schema!)]
+pub struct McpListCache {
+	/// How long to cache a response. Capped by the server's `ttlMs` when it is positive.
+	#[serde(with = "serde_dur")]
+	#[cfg_attr(feature = "schema", schemars(with = "String"))]
+	pub ttl: Duration,
+	/// CEL expression identifying who may share a cached response. Requests that evaluate to the
+	/// same string share entries; responses are not cached for requests where it does not
+	/// evaluate to a string. When unset, entries are shared across all requests.
+	/// Use verified identity such as `jwt.sub`: a client-controlled value such as a request header
+	/// lets any client read another user's cached list.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub key: Option<Arc<crate::cel::Expression>>,
 }
 
 pub type McpTargetName = Strng;
