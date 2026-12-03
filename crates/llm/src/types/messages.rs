@@ -1122,6 +1122,8 @@ pub mod typed {
 		/// Tool result content
 		ToolResult {
 			tool_use_id: String,
+			/// Optional on the wire; a result without content reads as empty text.
+			#[serde(default, skip_serializing_if = "ToolResultContent::is_empty_text")]
 			content: ToolResultContent,
 			#[serde(skip_serializing_if = "Option::is_none")]
 			cache_control: Option<CacheControlEphemeral>,
@@ -1165,6 +1167,18 @@ pub mod typed {
 		Text(String),
 		/// An array of content parts with a defined type. For tool messages, only type `text` is supported.
 		Array(Vec<ToolResultContentPart>),
+	}
+
+	impl Default for ToolResultContent {
+		fn default() -> Self {
+			Self::Text(String::new())
+		}
+	}
+
+	impl ToolResultContent {
+		const fn is_empty_text(&self) -> bool {
+			matches!(self, Self::Text(text) if text.is_empty())
+		}
 	}
 
 	#[derive(Debug, Serialize, Deserialize, Clone)]
