@@ -2,23 +2,13 @@ package agentgateway
 
 // Configures CEL-based authorization.
 type Authorization struct {
-	// The authorization rule to evaluate.
-	//
-	// * `Allow`: any matching allow rule allows the request.
-	// * `Require`: every require rule must match for the request to be allowed.
-	// * `Deny`: any matching deny rule denies the request.
-	//
-	// `Deny` is not recommended because expression failures fail to deny; prefer
-	// `Allow` or `Require`. If used, design expressions defensively against evaluation errors.
-	//
-	// If at least one `Allow` rule is configured, requests are denied unless at
-	// least one allow rule matches.
+	// CEL expressions evaluated for this authorization rule.
 	// +required
 	Policy AuthorizationPolicy `json:"policy"`
 
-	// The effect of this rule when it matches.
-	// If unspecified, defaults to `Allow`.
-	// `Require` rules are cumulative: all require rules must match.
+	// Action for the rule's expressions. Any matching `Deny` rejects, and every `Require` must
+	// match. If any `Allow` expressions exist, at least one must match. Defaults to `Allow`.
+	// Prefer `Allow` or `Require` because evaluation errors in `Deny` expressions fail to deny.
 	// +optional
 	Action AuthorizationPolicyAction `json:"action,omitempty"`
 }
