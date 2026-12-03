@@ -60,6 +60,7 @@ import {
 } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import {
+	type AccessLogConfig,
 	promptCompletionLoggingEnabled,
 	providerDisplayName,
 	setPromptCompletionLogging,
@@ -67,7 +68,7 @@ import {
 	uiLogAttributeExpressions
 } from '@/config';
 import { queryParam, useStickyQueryParam } from '@/drawerRouteState';
-import { useLlmConfigData, useUpdateConfig } from '@/hooks';
+import { useConfigResourcesByKind, useRawGatewayConfig, useUpdateConfig } from '@/hooks';
 import { llmModelOptions } from '@/llmModelOptions';
 import {
 	ANALYTICS_DIMENSIONS,
@@ -97,26 +98,32 @@ import type {
 
 export function LogsPage() {
 	const navigate = useNavigate({ from: '/llm/logs' });
-	const {
-		config,
-		models: configuredModels,
-		virtualModels,
-		providers,
-		isLoading: configDataLoading,
-		error: configDataError
-	} = useLlmConfigData();
+	const modelQuery = useConfigResourcesByKind('llm.model');
+	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel');
+	const providerQuery = useConfigResourcesByKind('llm.provider');
+	const frontendPolicyQuery = useConfigResourcesByKind('frontend.policy');
+	const configQueries = [modelQuery, virtualModelQuery, providerQuery, frontendPolicyQuery];
+	const configDataLoading = configQueries.some(query => query.isLoading);
+
 	const updateConfig = useUpdateConfig();
 	const models = useMemo(
 		() =>
 			llmModelOptions({
-				models: configuredModels,
-				virtualModels,
-				providers
+				models: modelQuery.data?.resources.map(resource => resource.value),
+				virtualModels: virtualModelQuery.data?.resources.map(resource => resource.value),
+				providers: providerQuery.data?.resources.map(resource => resource.value)
 			}),
-		[configuredModels, providers, virtualModels]
+		[modelQuery.data, virtualModelQuery.data, providerQuery.data]
 	);
-	const promptLoggingEnabled = promptCompletionLoggingEnabled(config.data);
+	const promptLoggingEnabled = promptCompletionLoggingEnabled(
+		frontendPolicyQuery.data?.resources.find(resource => resource.id === 'accessLog')?.value as
+			| AccessLogConfig
+			| undefined
+	);
 	const [settings, setSettings] = useStickyQueryParam('settings');
+	const rawConfig = useRawGatewayConfig({ enabled: settings === 'logs' });
+	const configDataError =
+		configQueries.find(query => query.error)?.error ?? rawConfig.error ?? null;
 	const [linkedLogId, setLinkedLogId] = useState(() => queryParam('log'));
 	const [logFilters, setLogFilters] = useState<Record<AnalyticsDimension, string[]>>(
 		emptyAnalyticsFilterOptions
@@ -473,11 +480,13 @@ export function LogsPage() {
 				)}
 			</Panel>
 
-			{settings === 'logs' ? (
+			{settings === 'logs' && rawConfig.data ? (
 				<LogsSettingsDrawer
-					config={config.data}
-					enabled={promptLoggingEnabled}
-					attributes={uiLogAttributeExpressions(config.data)}
+					config={rawConfig.data}
+					enabled={promptCompletionLoggingEnabled(
+						rawConfig.data?.frontendPolicies?.accessLog as AccessLogConfig | undefined
+					)}
+					attributes={uiLogAttributeExpressions(rawConfig.data)}
 					saving={updateConfig.isPending}
 					saveError={updateConfig.isError ? updateConfig.error.message : null}
 					onClose={() => setSettings(null, 'replace')}
