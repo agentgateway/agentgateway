@@ -3,6 +3,7 @@ pub(crate) mod auth;
 pub(crate) mod dns_rebinding;
 pub(crate) mod guardrails;
 mod handler;
+mod listcache;
 mod mergestream;
 mod rbac;
 mod router;
@@ -20,6 +21,7 @@ use std::time::Duration;
 
 use agent_core::strng::Strng;
 use axum_core::BoxError;
+pub use listcache::{ListCache, ListResponses};
 use prometheus_client::encoding::{EncodeLabelValue, LabelValueEncoder};
 pub use rbac::{McpAuthorization, McpAuthorizationSet, ResourceId, ResourceType};
 use rmcp::model::{

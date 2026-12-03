@@ -108,22 +108,58 @@ As such, it will probably return a session and we should retain our existing ses
 
 ### Caching server responses
 
-A server can tell us a resource can be cached, and we can optionally cache it.
-There are two scopes: `public` and `private`.
+Agentgateway caches upstream list pages (`tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`,
+`skills/list`) per target.
+Pages are stored as the upstream returned them, before any gateway policy (authorization filtering, prefixing,
+guardrails) runs, so policies still apply to every request.
+Each page is cached on its own, keyed by method and cursor, as the specification describes for paginated results.
 
-I believe that, unless further evidence of ecosystem trends, `private` is essentially identical to "do no cache":
-we have no way to know what the _private scope_ of the request is, so we ought to assume the worst.
+A page is cached when:
 
-However, with `public` we are free to cache for the provided TTL.
+* The server sends a positive `ttlMs` with `public` scope (or no scope). It is cached for that TTL and served to every request.
+* Otherwise (`private` scope, `ttlMs: 0`, or no `ttlMs`), only when the target sets `listCache`. It is cached for
+  `listCache.ttl`, capped by the server's `ttlMs` when that is positive, and shared only between requests whose
+  `listCache.key` evaluates to the same string.
+
+`ttlMs: 0` is treated like a missing hint rather than "never cache": the SDKs send `ttlMs: 0` by default, so
+`listCache` is how an operator sets a caching policy for servers that do not send a useful hint.
+
+```yaml
+targets:
+- name: github
+  mcp:
+    host: https://example.com/mcp
+  listCache:
+    ttl: 5m
+    key: jwt.sub
+```
+
+#### Choosing a key
+
+The key decides who may be served another request's cached list, so it must capture everything the upstream uses
+to decide what to list.
+
+* Key on verified identity, such as `jwt.sub`. A client-controlled value, such as `request.headers["x-user"]`, lets
+  any client read the list cached for another user by sending their value.
+* Omit `key` only when the upstream returns the same list to everyone; every request then shares one entry.
+* Requests where the key does not evaluate to a string are not cached.
+
+#### Invalidation
+
+* A `notifications/tools/list_changed`, `prompts/list_changed`, or `resources/list_changed` notification that passes
+  through the gateway clears the target's cached pages for that method, for every key.
+  The gateway only sees these notifications while a client has a stream open to the upstream; otherwise entries
+  expire by TTL.
+* Results with `resultType: "input_required"` are never cached.
+* Targets with backend `authorization` or `extAuthz` policies are never served from the cache, since those policies
+  decide per request whether the upstream may be called.
+* Configuration changes to a target discard its cache.
 
 A primary concern around skipping requests (by reading from a cache) is that we may be caching the payload
 but not the HTTP headers. In particular, around authorization failures which may include `www-authenticate` and other
 important headers.
 However, if we are caching it implies we got a 200, so that aspect is out. Additionally, if the 200 headers
 were relevant to the response (which seems atypical), it is assumed the server will disable caching.
-
-As such, I believe it is safe to cache server responses.
-However, this is a performance optimization not required for correctness.
 
 ### Configuring caching in agentgateway responses
 
