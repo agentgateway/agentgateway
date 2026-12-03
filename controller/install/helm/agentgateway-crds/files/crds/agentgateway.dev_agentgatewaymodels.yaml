@@ -2170,6 +2170,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -2649,6 +2650,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -3155,6 +3157,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -3947,6 +3950,7 @@ spec:
                                         For example: `X25519_MLKEM768,X25519`.
                                       items:
                                         enum:
+                                        - MLKEM1024
                                         - P-256
                                         - P-384
                                         - X25519
@@ -4934,6 +4938,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -5413,6 +5418,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -6218,6 +6224,7 @@ spec:
                                         For example: `X25519_MLKEM768,X25519`.
                                       items:
                                         enum:
+                                        - MLKEM1024
                                         - P-256
                                         - P-384
                                         - X25519
@@ -6781,6 +6788,7 @@ spec:
                           For example: `X25519_MLKEM768,X25519`.
                         items:
                           enum:
+                          - MLKEM1024
                           - P-256
                           - P-384
                           - X25519
