@@ -1,0 +1,119 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc
+  namespace: default
+  labels:
+    app: mcp-app
+spec:
+  selector:
+    test: test
+  ports:
+    - protocol: TCP
+      appProtocol: agentgateway.dev/mcp
+      port: 80
+      targetPort: test
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: mcp-backend
+  namespace: default
+spec:
+  mcp:
+    targets:
+      - name: mcp-app
+        selector:
+          services:
+            matchLabels:
+              app: mcp-app
+        listCache:
+          ttl: 5m
+          key: 'jwt.sub'
+      - name: shared
+        static:
+          host: shared.example.com
+          port: 8080
+        listCache:
+          ttl: 30s
+      - name: uncached
+        static:
+          host: uncached.example.com
+          port: 8080
+
+---
+# Output
+output:
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      key: default/mcp-backend
+      mcp:
+        targets:
+        - backend:
+            port: 80
+            service:
+              hostname: example-svc.default.svc.cluster.local
+              namespace: default
+          listCache:
+            key: jwt.sub
+            ttl: 300s
+          name: example-svc-80
+          protocol: STREAMABLE_HTTP
+        - backend:
+            backend: default/mcp-backend/shared
+          listCache:
+            ttl: 30s
+          name: shared
+        - backend:
+            backend: default/mcp-backend/uncached
+          name: uncached
+      name:
+        name: mcp-backend
+        namespace: default
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      key: default/mcp-backend/shared
+      name:
+        name: mcp-backend
+        namespace: default
+      static:
+        host: shared.example.com
+        port: 8080
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      key: default/mcp-backend/uncached
+      name:
+        name: mcp-backend
+        namespace: default
+      static:
+        host: uncached.example.com
+        port: 8080
+- canonical: true
+  hostname: example-svc.default.svc.cluster.local
+  name: example-svc
+  namespace: default
+  ports:
+  - servicePort: 80
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayBackend
+  metadata:
+    name: mcp-backend
+    namespace: default
+  spec: null
+  status:
+    conditions:
+    - lastTransitionTime: fake
+      message: Backend successfully accepted
+      reason: Accepted
+      status: "True"
+      type: Accepted

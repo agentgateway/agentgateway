@@ -687,6 +687,32 @@ type McpTargetSelector struct {
 	// With `selector`, the condition applies to each selected target.
 	// +optional
 	Condition *CELExpression `json:"condition,omitempty"`
+
+	// Caching for list responses (`tools/list`, `prompts/list`, ...) that the
+	// server does not mark as cacheable for everyone: responses with `private`
+	// cache scope, `ttlMs: 0`, or no `ttlMs`. `ttlMs: 0` is what most SDKs send
+	// by default, so it is treated like a missing hint. Responses the server
+	// marks `public` with a positive `ttlMs` are always cached for that TTL.
+	// With `selector`, the cache applies to each selected target.
+	// +optional
+	ListCache *McpListCache `json:"listCache,omitempty"`
+}
+
+type McpListCache struct {
+	// How long to cache a response. Capped by the server's `ttlMs` when it
+	// is positive.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="ttl must be positive"
+	// +required
+	TTL Duration `json:"ttl"`
+
+	// CEL expression identifying who may share a cached response. Requests
+	// that evaluate to the same string share entries; responses are not
+	// cached for requests where it does not evaluate to a string. When unset,
+	// entries are shared across all requests. Use verified identity such as
+	// `jwt.sub`: a client-controlled value such as a request header lets any
+	// client read another user's cached list.
+	// +optional
+	Key *CELExpression `json:"key,omitempty"`
 }
 
 const (

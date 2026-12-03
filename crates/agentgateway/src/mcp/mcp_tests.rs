@@ -793,6 +793,55 @@ async fn list_tools_follows_gateway_cursor() {
 }
 
 #[tokio::test]
+async fn list_cache_follows_server_hints_and_fallback() {
+	use std::sync::atomic::Ordering;
+	let (public, public_lists) =
+		mock_caching_streamable_http_server(Some((60_000, rmcp::model::CacheScope::Public))).await;
+	let (fallback, fallback_lists) =
+		mock_caching_streamable_http_server(Some((0, rmcp::model::CacheScope::Private))).await;
+	let (plain, plain_lists) = mock_caching_streamable_http_server(None).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_list_caches(
+			"mcp",
+			vec![
+				("public", public.addr, false),
+				("fallback", fallback.addr, false),
+				("plain", plain.addr, false),
+			],
+			vec![
+				None,
+				Some(crate::types::agent::McpListCache {
+					ttl: std::time::Duration::from_secs(60),
+					key: None,
+				}),
+			],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = mcp_streamable_client(io).await;
+
+	for _ in 0..2 {
+		let first = client.list_tools(None).await.unwrap();
+		let cursor = first.next_cursor.expect("gateway must preserve pagination");
+		let second = client
+			.list_tools(Some(
+				rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)),
+			))
+			.await
+			.unwrap();
+		assert!(second.next_cursor.is_none());
+		assert_eq!(first.tools.len() + second.tools.len(), 6);
+	}
+	// One fetch per page for the cached targets; the uncached target is listed on every walk.
+	assert_eq!(public_lists.load(Ordering::SeqCst), 2);
+	assert_eq!(fallback_lists.load(Ordering::SeqCst), 2);
+	assert_eq!(plain_lists.load(Ordering::SeqCst), 4);
+	client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn multiplex_never_prefix_resolves_names_on_later_pages() {
 	let paging = mock_paging_streamable_http_server().await;
 	let other = mock_streamable_http_server(true).await;
@@ -6177,13 +6226,30 @@ async fn mock_streamable_http_server_inner(
 }
 
 async fn mock_paging_streamable_http_server() -> MockServer {
-	use mockserver::PagingServer;
+	serve_mock_handler(mockserver::PagingServer).await
+}
+
+async fn mock_caching_streamable_http_server(
+	hint: Option<(u64, rmcp::model::CacheScope)>,
+) -> (MockServer, Arc<std::sync::atomic::AtomicUsize>) {
+	let lists = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+	let server = serve_mock_handler(mockserver::CachingServer {
+		hint,
+		lists: lists.clone(),
+	})
+	.await;
+	(server, lists)
+}
+
+async fn serve_mock_handler<S: rmcp::ServerHandler + Clone + Send + Sync + 'static>(
+	handler: S,
+) -> MockServer {
 	use rmcp::transport::streamable_http_server::StreamableHttpService;
 	use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 	agent_core::telemetry::testing::setup_test_logging();
 
 	let service = StreamableHttpService::new(
-		|| Ok(PagingServer),
+		move || Ok(handler.clone()),
 		LocalSessionManager::default().into(),
 		StreamableHttpServerConfig::default()
 			.with_sse_retry(None)
@@ -6810,6 +6876,44 @@ mod mockserver {
 			}
 		}
 	}
+
+	/// Serves two pages of tools with an optional cache hint, counting `tools/list` calls.
+	#[derive(Clone)]
+	pub struct CachingServer {
+		pub hint: Option<(u64, CacheScope)>,
+		pub lists: Arc<std::sync::atomic::AtomicUsize>,
+	}
+
+	impl ServerHandler for CachingServer {
+		fn get_info(&self) -> ServerConfig {
+			ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+		}
+
+		async fn list_tools(
+			&self,
+			request: Option<PaginatedRequestParams>,
+			_: RequestContext<RoleServer>,
+		) -> Result<ListToolsResult, McpError> {
+			self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+			let schema = Arc::new(json!({"type": "object"}).as_object().cloned().unwrap());
+			let result = match request.and_then(|p| p.cursor).as_deref() {
+				None => ListToolsResult {
+					tools: vec![Tool::new("one", "page 1", schema)],
+					next_cursor: Some("page2".to_string()),
+					..Default::default()
+				},
+				Some("page2") => ListToolsResult {
+					tools: vec![Tool::new("two", "page 2", schema)],
+					..Default::default()
+				},
+				Some(_) => return Err(McpError::invalid_params("bad cursor", None)),
+			};
+			Ok(match self.hint {
+				Some((ttl, scope)) => result.with_ttl_ms(ttl).with_cache_scope(scope),
+				None => result,
+			})
+		}
+	}
 }
 
 mod legacymockserver {
@@ -7104,6 +7208,7 @@ async fn test_setup_partial_success_fail_open() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 			Arc::new(McpTarget {
@@ -7116,6 +7221,7 @@ async fn test_setup_partial_success_fail_open() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 		],
@@ -7144,6 +7250,7 @@ async fn test_all_targets_fail_open_still_errors() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 			Arc::new(McpTarget {
@@ -7156,6 +7263,7 @@ async fn test_all_targets_fail_open_still_errors() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 		],
@@ -7181,6 +7289,7 @@ fn fake_streamable_target(name: &str, addr: SocketAddr) -> Arc<McpTarget> {
 			path: "/mcp".to_string(),
 		}),
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: Some(crate::types::agent::SimpleBackend::Opaque(
 			crate::types::agent::ResourceName::new(strng::format!("backend-{name}"), "".into()),
 			crate::types::agent::Target::Address(addr),
@@ -7199,6 +7308,7 @@ fn fake_sse_target(name: &str, addr: SocketAddr) -> Arc<McpTarget> {
 			path: "/sse".to_string(),
 		}),
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: Some(crate::types::agent::SimpleBackend::Opaque(
 			crate::types::agent::ResourceName::new(strng::format!("backend-{name}"), "".into()),
 			crate::types::agent::Target::Address(addr),
@@ -7218,6 +7328,7 @@ fn fake_openapi_target(name: &str, addr: SocketAddr) -> Arc<McpTarget> {
 			prefix: String::new(),
 		}),
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: Some(crate::types::agent::SimpleBackend::Opaque(
 			crate::types::agent::ResourceName::new(strng::format!("backend-{name}"), "".into()),
 			crate::types::agent::Target::Address(addr),
@@ -7236,6 +7347,7 @@ fn fake_stdio_target(name: &str) -> Arc<McpTarget> {
 			clear_env: false,
 		},
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: None,
 	})
 }
