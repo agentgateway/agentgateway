@@ -1031,7 +1031,9 @@ func resolveVirtualModelTarget(ctx RouteContext, model *agentgateway.Agentgatewa
 // concreteModelRouteKey returns the key of a route model emits into the same model table as parent.
 func concreteModelRouteKey(ctx RouteContext, model *agentgateway.AgentgatewayModel, parent RouteParentReference) (string, bool) {
 	for _, modelParent := range extractModelParentReferenceInfo(ctx, model) {
-		if modelParent.DeniedReason != nil || modelParent.ModelRouterKey != parent.ModelRouterKey {
+		if modelParent.DeniedReason != nil ||
+			modelParent.ModelRouterKey != parent.ModelRouterKey ||
+			modelParent.ParentGateway != parent.ParentGateway {
 			continue
 		}
 		if parent.ModelRouterKey == "" && modelParent.ListenerKey != parent.ListenerKey {

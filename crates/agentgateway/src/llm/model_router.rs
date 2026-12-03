@@ -1922,6 +1922,77 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn pinned_virtual_model_target_resolves_to_its_route() {
+		let model = |name: &str, key: &str| ModelRoute {
+			discovery: None,
+			id: None,
+			route_key: Some(strng::new(key)),
+			name: name.to_string(),
+			created: 0,
+			visibility: ModelVisibility::Public,
+			header_matches: vec![],
+			backend: RouteBackendReference {
+				weight: 1,
+				target: RouteBackendTarget::Backend(strng::new(key)),
+				inline_policies: vec![],
+			},
+			policies: ModelRoutePolicies {
+				passthrough: None,
+				llm: Arc::default(),
+				authorization: None,
+			},
+			backend_policies: vec![],
+		};
+		let virtual_model = |name: &str, target: &str, route: &str| VirtualModelRoute {
+			name: name.to_string(),
+			created: 0,
+			llm_policy: Arc::default(),
+			routing: VirtualModelRouting::Weighted(vec![WeightedTarget {
+				route: Some(strng::new(route)),
+				model: target.to_string(),
+				weight: 1,
+				invalid: false,
+			}]),
+		};
+		let router = ModelRouter::new(
+			// Most specific first, as the store orders them.
+			vec![model("gpt-5", "exact"), model("gpt-*", "wildcard")],
+			vec![
+				virtual_model("pinned", "gpt-5", "wildcard"),
+				virtual_model("mismatched", "gpt-5o", "exact"),
+				// Shares the pinned target's name; a pinned target does not resolve through it.
+				virtual_model("gpt-5", "gpt-5", "exact"),
+			],
+		);
+		let resolve = async |model: &str| {
+			let mut req = ::http::Request::builder()
+				.uri("http://example.com/v1/chat/completions")
+				.body(http::Body::from(format!(r#"{{"model":"{model}"}}"#)))
+				.expect("valid request");
+			router
+				.resolve(
+					&mut req,
+					&llm::catalog::ModelCatalog::default(),
+					&crate::test_helpers::policy_client(),
+				)
+				.await
+		};
+
+		let ResolveResult::Backend(backend) = resolve("pinned").await else {
+			panic!("pinned target should resolve");
+		};
+		assert!(
+			matches!(&backend.backend.target, RouteBackendTarget::Backend(key) if key.as_str() == "wildcard")
+		);
+
+		// The pinned route does not serve the target model, and no other route is tried.
+		let ResolveResult::Rejected(_, resp) = resolve("mismatched").await else {
+			panic!("mismatched pinned target should fail");
+		};
+		assert_eq!(resp.status(), ::http::StatusCode::NOT_FOUND);
+	}
+
+	#[tokio::test]
 	async fn conditional_virtual_model_invalid_match_does_not_fall_through() {
 		let router = ModelRouter::new(
 			vec![],

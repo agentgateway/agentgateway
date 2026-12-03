@@ -1,0 +1,466 @@
+# A model-serving HTTPRoute attached to two Gateways with different listener names.
+# Each Gateway's virtual model target must reference the concrete route emitted to that Gateway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gateway-a
+  namespace: default
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+  - name: listener-a
+    port: 8080
+    protocol: HTTP
+    allowedRoutes:
+      kinds:
+      - group: gateway.networking.k8s.io
+        kind: HTTPRoute
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gateway-b
+  namespace: default
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+  - name: listener-b
+    port: 8081
+    protocol: HTTP
+    allowedRoutes:
+      kinds:
+      - group: gateway.networking.k8s.io
+        kind: HTTPRoute
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: tenant1
+  namespace: default
+spec:
+  parentRefs:
+  - name: gateway-a
+  - name: gateway-b
+  rules:
+  - name: models
+    matches:
+    - path:
+        type: PathPrefix
+        value: /tenant1
+    backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayModel
+      name: "*"
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: gpt-5-mini
+  namespace: default
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: tenant1
+  provider: OpenAI
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: fast
+  namespace: default
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: tenant1
+  virtualModel:
+    weighted:
+      targets:
+      - modelRef:
+          name: gpt-5-mini
+
+---
+# Output
+output:
+- gateway:
+    Name: gateway-a
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - name: backend
+            openai: {}
+      key: default/gpt-5-mini/backend.default.tenant1
+      name:
+        name: gpt-5-mini
+        namespace: default
+- gateway:
+    Name: gateway-a
+    Namespace: default
+  resource:
+    backend:
+      key: default/tenant1.00.listener-a
+      modelRouter:
+        routerKey: /llm:router:httproute:default:tenant1:models
+      name:
+        name: tenant1
+        namespace: default
+- gateway:
+    Name: gateway-a
+    Namespace: default
+  resource:
+    bind:
+      key: 8080/default/gateway-a
+      port: 8080
+- gateway:
+    Name: gateway-a
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 8080/default/gateway-a
+      key: default/gateway-a.listener-a
+      name:
+        gatewayName: gateway-a
+        gatewayNamespace: default
+        listenerName: listener-a
+      protocol: HTTP
+- gateway:
+    Name: gateway-a
+    Namespace: default
+  resource:
+    modelRoute:
+      key: default/fast.default.tenant1.listener-a
+      listenerKey: default/gateway-a.listener-a
+      match:
+        model: fast
+      routerKey: /llm:router:httproute:default:tenant1:models
+      virtualModel:
+        weighted:
+          targets:
+          - model: gpt-5-mini
+            route: default/gpt-5-mini.default.tenant1.listener-a
+            weight: 1
+- gateway:
+    Name: gateway-a
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/gpt-5-mini/backend.default.tenant1
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: default/gpt-5-mini.default.tenant1.listener-a
+      listenerKey: default/gateway-a.listener-a
+      match:
+        model: gpt-5-mini
+      routerKey: /llm:router:httproute:default:tenant1:models
+- gateway:
+    Name: gateway-a
+    Namespace: default
+  resource:
+    route:
+      backends:
+      - backend:
+          backend: /llm:router:httproute:default:tenant1:models
+        weight: 1
+      key: default/tenant1.00.listener-a
+      listenerKey: default/gateway-a.listener-a
+      matches:
+      - path:
+          pathPrefix: /tenant1
+      name:
+        kind: HTTPRoute
+        name: tenant1
+        namespace: default
+        ruleName: models
+      trafficPolicies:
+      - urlRewrite:
+          prefix: ""
+- gateway:
+    Name: gateway-b
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - name: backend
+            openai: {}
+      key: default/gpt-5-mini/backend.default.tenant1
+      name:
+        name: gpt-5-mini
+        namespace: default
+- gateway:
+    Name: gateway-b
+    Namespace: default
+  resource:
+    backend:
+      key: default/tenant1.00.listener-b
+      modelRouter:
+        routerKey: /llm:router:httproute:default:tenant1:models
+      name:
+        name: tenant1
+        namespace: default
+- gateway:
+    Name: gateway-b
+    Namespace: default
+  resource:
+    bind:
+      key: 8081/default/gateway-b
+      port: 8081
+- gateway:
+    Name: gateway-b
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 8081/default/gateway-b
+      key: default/gateway-b.listener-b
+      name:
+        gatewayName: gateway-b
+        gatewayNamespace: default
+        listenerName: listener-b
+      protocol: HTTP
+- gateway:
+    Name: gateway-b
+    Namespace: default
+  resource:
+    modelRoute:
+      key: default/fast.default.tenant1.listener-b
+      listenerKey: default/gateway-b.listener-b
+      match:
+        model: fast
+      routerKey: /llm:router:httproute:default:tenant1:models
+      virtualModel:
+        weighted:
+          targets:
+          - model: gpt-5-mini
+            route: default/gpt-5-mini.default.tenant1.listener-b
+            weight: 1
+- gateway:
+    Name: gateway-b
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/gpt-5-mini/backend.default.tenant1
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: default/gpt-5-mini.default.tenant1.listener-b
+      listenerKey: default/gateway-b.listener-b
+      match:
+        model: gpt-5-mini
+      routerKey: /llm:router:httproute:default:tenant1:models
+- gateway:
+    Name: gateway-b
+    Namespace: default
+  resource:
+    route:
+      backends:
+      - backend:
+          backend: /llm:router:httproute:default:tenant1:models
+        weight: 1
+      key: default/tenant1.00.listener-b
+      listenerKey: default/gateway-b.listener-b
+      matches:
+      - path:
+          pathPrefix: /tenant1
+      name:
+        kind: HTTPRoute
+        name: tenant1
+        namespace: default
+        ruleName: models
+      trafficPolicies:
+      - urlRewrite:
+          prefix: ""
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: fast
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: tenant1
+        namespace: default
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: gpt-5-mini
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: tenant1
+        namespace: default
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: Gateway
+  metadata:
+    name: gateway-a
+    namespace: default
+  spec: null
+  status:
+    attachedListenerSets: 0
+    conditions:
+    - lastTransitionTime: fake
+      message: ""
+      reason: Accepted
+      status: "True"
+      type: Accepted
+    - lastTransitionTime: fake
+      message: Successfully programmed Gateway
+      reason: Programmed
+      status: "True"
+      type: Programmed
+    listeners:
+    - attachedRoutes: 1
+      conditions:
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: NoConflicts
+        status: "False"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: listener-a
+      supportedKinds:
+      - group: gateway.networking.k8s.io
+        kind: HTTPRoute
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: Gateway
+  metadata:
+    name: gateway-b
+    namespace: default
+  spec: null
+  status:
+    attachedListenerSets: 0
+    conditions:
+    - lastTransitionTime: fake
+      message: ""
+      reason: Accepted
+      status: "True"
+      type: Accepted
+    - lastTransitionTime: fake
+      message: Successfully programmed Gateway
+      reason: Programmed
+      status: "True"
+      type: Programmed
+    listeners:
+    - attachedRoutes: 1
+      conditions:
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: NoConflicts
+        status: "False"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: listener-b
+      supportedKinds:
+      - group: gateway.networking.k8s.io
+        kind: HTTPRoute
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: tenant1
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: gateway-a
+        namespace: default
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: gateway-b
+        namespace: default
