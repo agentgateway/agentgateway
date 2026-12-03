@@ -14,6 +14,7 @@ import {
 } from '@/components/Primitives';
 import { startupGatewayRefs } from '@/config';
 import {
+	runtimeConfigError,
 	useConfigResourcesByKind,
 	useEnableSurface,
 	useRawGatewayConfig,
@@ -78,7 +79,8 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 	const navigate = useNavigate();
 	const surface = surfaceConfig[props.surface];
 	const loading = runtime.isLoading || rawConfig.isLoading || gatewayQuery.isLoading;
-	const configError = runtime.error ?? rawConfig.error ?? gatewayQuery.error;
+	const configError =
+		runtime.error ?? rawConfig.error ?? gatewayQuery.error ?? runtimeConfigError(runtime.data);
 	const enabled = surface.enabled(runtime.data?.config);
 	const [gateway, setGateway] = useState('');
 	const gateways = { gateways: trafficGatewayMap(gatewayQuery.data?.resources) };
@@ -163,7 +165,7 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 					) : (
 						<Button
 							type="primary"
-							disabled={loading || enableSurface.isPending}
+							disabled={loading || Boolean(configError) || enableSurface.isPending}
 							onClick={() => void enable()}
 						>
 							Enable

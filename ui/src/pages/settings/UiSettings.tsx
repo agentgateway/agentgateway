@@ -4,6 +4,7 @@ import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { ConfirmDialog, Dropdown, Panel, StatusBanner } from '@/components/Primitives';
 import type { LocalUIConfig } from '@/gateway-config';
 import {
+	runtimeConfigError,
 	useConfigResourcesByKind,
 	useRawGatewayConfig,
 	useRuntimeInfo,
@@ -61,6 +62,7 @@ export function UiSettingsPage() {
 					gateways={gateways}
 					gatewaysForbidden={gatewayQuery.forbidden}
 					selectedGateway={selectedGateway}
+					configError={runtimeConfigError(runtime.data)}
 				/>
 			}
 			onSavePolicy={(next, key, value) => {
@@ -77,6 +79,7 @@ function UiGatewayPanel(props: {
 	gateways: Record<string, TrafficGateway>;
 	gatewaysForbidden: boolean;
 	selectedGateway: string | undefined;
+	configError: Error | null;
 }) {
 	const { selectedGateway } = props;
 	const update = useUpdateConfig();
@@ -129,7 +132,7 @@ function UiGatewayPanel(props: {
 						ariaLabel="Public UI gateway"
 						value={draftGateway}
 						options={[{ value: noneGateway, label: 'None' }, ...gatewayOptions]}
-						disabled={update.isPending || !gatewayOptions.length}
+						disabled={update.isPending || !gatewayOptions.length || Boolean(props.configError)}
 						onChange={setDraftGateway}
 					/>
 					{dirty ? (
@@ -147,6 +150,11 @@ function UiGatewayPanel(props: {
 					) : null}
 				</div>
 			</Panel>
+			{props.configError ? (
+				<StatusBanner state="bad" title="Configuration unavailable">
+					{props.configError.message}
+				</StatusBanner>
+			) : null}
 			{update.isError ? (
 				<StatusBanner state="bad" title="Save failed">
 					{update.error.message}

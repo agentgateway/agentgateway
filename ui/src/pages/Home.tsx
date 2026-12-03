@@ -8,6 +8,7 @@ import type { RuntimeEndpoint } from '@/api/runtimeApi';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
 import { configWarnings, llmSettingsFields, mcpSettingsFields } from '@/config';
 import {
+	runtimeConfigError,
 	useConfigDumpMode,
 	useConfigResourcesByKind,
 	useEnableSurface,
@@ -60,7 +61,8 @@ export function HomePage() {
 		uiPolicyQuery
 	];
 	const pageDataLoading = queries.some(query => query.isLoading);
-	const pageDataError = queries.find(query => query.error)?.error ?? null;
+	const pageDataError =
+		queries.find(query => query.error)?.error ?? runtimeConfigError(runtime.data);
 	const models = modelQuery.data?.resources.map(resource => resource.value) ?? [];
 	const virtualModels = virtualModelQuery.data?.resources ?? [];
 	const providers = providerQuery.data?.resources ?? [];
@@ -273,86 +275,88 @@ export function HomePage() {
 				</StatusBanner>
 			) : null}
 
-			<section className="surface-overview-list" aria-label="Gateway surfaces">
-				<SurfaceRow
-					title="LLM"
-					icon={<Bot size={18} />}
-					enabled={hasLlm}
-					disabled={enable.isPending || update.isPending}
-					onEnable={() => void enableSurface('llm')}
-					setupNeeded={callableModels === 0}
-					setupText="Add a model before LLM traffic can be served."
-					setupTo="/llm/models"
-					setupHash="add=model"
-					setupLabel="Set up models"
-					overview={[
-						`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
-						`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
-						`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
-						surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm, defaultGatewayPort)
-					]}
-					actions={
-						<Button
-							icon={<Settings size={16} />}
-							disabled={enable.isPending || update.isPending}
-							onClick={() => setLlmSettingsOpen(true)}
-						>
-							Settings
-						</Button>
-					}
-				/>
-				<SurfaceRow
-					title="MCP"
-					icon={<Server size={18} />}
-					enabled={hasMcp}
-					disabled={enable.isPending || update.isPending}
-					onEnable={() => void enableSurface('mcp')}
-					setupNeeded={mcpServers.length === 0}
-					setupText="Add an MCP target before tools are available."
-					setupTo="/mcp/servers"
-					setupLabel="Set up servers"
-					overview={[
-						`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
-						surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
-					]}
-					actions={
-						<Button
-							icon={<Settings size={16} />}
-							disabled={enable.isPending || update.isPending}
-							onClick={() => setMcpSettingsOpen(true)}
-						>
-							Settings
-						</Button>
-					}
-				/>
-				<SurfaceRow
-					title="Traffic"
-					icon={<Network size={18} />}
-					enabled={hasTraffic}
-					disabled={enable.isPending || update.isPending}
-					onEnable={() => void enableSurface('apis')}
-					setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}
-					setupText={
-						hasBinds
-							? 'Add a listener before HTTP or TCP traffic can be served.'
-							: 'Add a gateway before HTTP traffic can be served.'
-					}
-					setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
-					setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
-					overview={
-						hasBinds
-							? [
-									`${traffic.binds} ${traffic.binds === 1 ? 'bind' : 'binds'}`,
-									`${traffic.listeners} ${traffic.listeners === 1 ? 'listener' : 'listeners'}`,
-									`${traffic.httpRoutes + traffic.tcpRoutes} ${traffic.httpRoutes + traffic.tcpRoutes === 1 ? 'route' : 'routes'}`
-								]
-							: [
-									`${traffic.gateways} ${traffic.gateways === 1 ? 'gateway' : 'gateways'}`,
-									`${traffic.httpRoutes} ${traffic.httpRoutes === 1 ? 'route' : 'routes'}`
-								]
-					}
-				/>
-			</section>
+			{pageDataError ? null : (
+				<section className="surface-overview-list" aria-label="Gateway surfaces">
+					<SurfaceRow
+						title="LLM"
+						icon={<Bot size={18} />}
+						enabled={hasLlm}
+						disabled={enable.isPending || update.isPending}
+						onEnable={() => void enableSurface('llm')}
+						setupNeeded={callableModels === 0}
+						setupText="Add a model before LLM traffic can be served."
+						setupTo="/llm/models"
+						setupHash="add=model"
+						setupLabel="Set up models"
+						overview={[
+							`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
+							`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
+							`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
+							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm, defaultGatewayPort)
+						]}
+						actions={
+							<Button
+								icon={<Settings size={16} />}
+								disabled={enable.isPending || update.isPending}
+								onClick={() => setLlmSettingsOpen(true)}
+							>
+								Settings
+							</Button>
+						}
+					/>
+					<SurfaceRow
+						title="MCP"
+						icon={<Server size={18} />}
+						enabled={hasMcp}
+						disabled={enable.isPending || update.isPending}
+						onEnable={() => void enableSurface('mcp')}
+						setupNeeded={mcpServers.length === 0}
+						setupText="Add an MCP target before tools are available."
+						setupTo="/mcp/servers"
+						setupLabel="Set up servers"
+						overview={[
+							`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
+							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
+						]}
+						actions={
+							<Button
+								icon={<Settings size={16} />}
+								disabled={enable.isPending || update.isPending}
+								onClick={() => setMcpSettingsOpen(true)}
+							>
+								Settings
+							</Button>
+						}
+					/>
+					<SurfaceRow
+						title="Traffic"
+						icon={<Network size={18} />}
+						enabled={hasTraffic}
+						disabled={enable.isPending || update.isPending}
+						onEnable={() => void enableSurface('apis')}
+						setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}
+						setupText={
+							hasBinds
+								? 'Add a listener before HTTP or TCP traffic can be served.'
+								: 'Add a gateway before HTTP traffic can be served.'
+						}
+						setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
+						setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
+						overview={
+							hasBinds
+								? [
+										`${traffic.binds} ${traffic.binds === 1 ? 'bind' : 'binds'}`,
+										`${traffic.listeners} ${traffic.listeners === 1 ? 'listener' : 'listeners'}`,
+										`${traffic.httpRoutes + traffic.tcpRoutes} ${traffic.httpRoutes + traffic.tcpRoutes === 1 ? 'route' : 'routes'}`
+									]
+								: [
+										`${traffic.gateways} ${traffic.gateways === 1 ? 'gateway' : 'gateways'}`,
+										`${traffic.httpRoutes} ${traffic.httpRoutes === 1 ? 'route' : 'routes'}`
+									]
+						}
+					/>
+				</section>
+			)}
 			{llmSettingsOpen ? (
 				<LlmSettingsDrawer
 					config={hybrid ? { gateways } : rawConfig.data}

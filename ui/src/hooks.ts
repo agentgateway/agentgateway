@@ -15,7 +15,7 @@ import {
 	putConfigResources,
 	updateConfigResource
 } from '@/api/configResourcesApi';
-import { getRuntimeInfo } from '@/api/runtimeApi';
+import { getRuntimeInfo, type RuntimeInfo } from '@/api/runtimeApi';
 import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
@@ -75,6 +75,14 @@ export function useRawConfigText(options?: { enabled?: boolean }) {
 		enabled: options?.enabled ?? true,
 		retry: false
 	});
+}
+
+/** Set when the runtime info loaded without `config`: the config could not be read or merged. */
+export function runtimeConfigError(runtime: RuntimeInfo | undefined) {
+	if (!runtime || runtime.config) return null;
+	return new Error(
+		runtime.configReload.lastError ?? 'The gateway configuration could not be read.'
+	);
 }
 
 export function useRuntimeInfo() {
