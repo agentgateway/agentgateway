@@ -112,6 +112,22 @@ message CredentialHeader {
   string prefix = 2;
   string credential_uri = 3;
   ActorJwtSource actor_jwt = 4;
+  TokenExchangeSource token_exchange = 5;
+}
+
+message TokenExchangeSource {
+  string token_url = 1;
+  ActorJwtSource subject_actor_jwt = 2;
+  repeated string resources = 3;
+  repeated string audiences = 4;
+  repeated string scopes = 5;
+  string requested_token_type = 6;
+  repeated FormEntry additional_parameters = 7;
+}
+
+message FormEntry {
+  string key = 1;
+  string value = 2;
 }
 
 message ActorJwtSource {
