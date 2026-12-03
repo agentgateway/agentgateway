@@ -469,7 +469,7 @@ fn deep_arithmetic_chain() {
 	// Resolver must walk the spine iteratively or this overflows the stack.
 	let ctx = Context::default();
 	let resolver = context::DefaultVariableResolver;
-	let n = 250;
+	let n = 45;
 
 	let add = std::iter::repeat_n("1", n).collect::<Vec<_>>().join(" + ");
 	let p = Program::compile(&add).unwrap();

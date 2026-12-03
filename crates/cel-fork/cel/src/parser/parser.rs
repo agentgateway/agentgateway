@@ -106,6 +106,9 @@ pub struct Parser {
 	helper: ParserHelper,
 	errors: Vec<ParseError>,
 	max_recursion_depth: u16,
+	/// How many operators the node being visited is an operand of; see [`Parser::visit_operand`].
+	operand_depth: u16,
+	operand_depth_exceeded: bool,
 	error_recovery_limit: u32,
 	enable_optional_syntax: bool,
 }
@@ -119,11 +122,15 @@ impl Parser {
 			helper: ParserHelper::default(),
 			errors: Vec::default(),
 			max_recursion_depth: 48,
+			operand_depth: 0,
+			operand_depth_exceeded: false,
 			error_recovery_limit: 30,
 			enable_optional_syntax: false,
 		}
 	}
 
+	/// Sets how deeply an expression may nest. Nested sub-expressions (`((a))`, `f(f(a))`) and
+	/// chained operators (`a + b + c`, `a.b.c`, `a[0][1]`) are each held to the limit.
 	pub fn max_recursion_depth(mut self, max: u16) -> Self {
 		self.max_recursion_depth = if max == u16::MAX { max } else { max + 1 };
 		self
@@ -151,6 +158,10 @@ impl Parser {
 	}
 
 	fn global_call_or_macro(&mut self, id: u64, func_name: String, args: Vec<IdedExpr>) -> IdedExpr {
+		// Past the recursion limit the parse fails and arguments may be placeholders.
+		if self.operand_depth_exceeded {
+			return IdedExpr::default();
+		}
 		match macros::find_expander(&func_name, None, &args) {
 			None => IdedExpr {
 				id,
@@ -180,6 +191,10 @@ impl Parser {
 		target: IdedExpr,
 		args: Vec<IdedExpr>,
 	) -> IdedExpr {
+		// Past the recursion limit the parse fails and arguments may be placeholders.
+		if self.operand_depth_exceeded {
+			return IdedExpr::default();
+		}
 		match macros::find_expander(&func_name, Some(&target), &args) {
 			None => IdedExpr {
 				id,
@@ -354,6 +369,29 @@ impl Parser {
 			}
 		}
 		(list, optionals)
+	}
+
+	/// Visits `node`, an operand of an operator, one level deeper than the operator.
+	///
+	/// A chain such as `a + b + c` parses into a tree one level deeper per operator without nesting
+	/// any `expr` that [`RecursionListener`] counts, yet visiting and evaluating it recurse that
+	/// deep. As in cel-go's `checkAndIncrementRecursionDepth`, these levels are counted against
+	/// `max_recursion_depth`; past it, the operand is not visited and one error is reported.
+	fn visit_operand(
+		&mut self,
+		node: &<CELParserContextType as ParserNodeType<'_>>::Type,
+	) -> IdedExpr {
+		if self.operand_depth >= self.max_recursion_depth {
+			if mem::replace(&mut self.operand_depth_exceeded, true) {
+				return IdedExpr::default();
+			}
+			let msg = format!("Recursion limit of {} exceeded", self.max_recursion_depth);
+			return self.report_error::<ParseError, _>(&node.start(), None, msg);
+		}
+		self.operand_depth += 1;
+		let expr = self.visit(node);
+		self.operand_depth -= 1;
+		expr
 	}
 
 	fn report_error<E: Error + Send + Sync + 'static, S: Into<String>>(
@@ -583,10 +621,10 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 			},
 			Some(op) => {
 				if let (Some(e), Some(e1), Some(e2)) = (&ctx.e, &ctx.e1, &ctx.e2) {
-					let result = self.visit(e.as_ref());
+					let result = self.visit_operand(e.as_ref());
 					let op_id = self.helper.next_id(op);
-					let if_true = self.visit(e1.as_ref());
-					let if_false = self.visit(e2.as_ref());
+					let if_true = self.visit_operand(e1.as_ref());
+					let if_false = self.visit_operand(e2.as_ref());
 					self.global_call_or_macro(
 						op_id,
 						operators::CONDITIONAL.to_string(),
@@ -676,9 +714,9 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 				None => <Self as ParseTreeVisitorCompat>::visit_children(self, ctx),
 				Some(op) => {
 					if let (Some(lhs), Some(rhs)) = (ctx.relation(0), ctx.relation(1)) {
-						let lhs = self.visit(lhs.as_ref());
+						let lhs = self.visit_operand(lhs.as_ref());
 						let op_id = self.helper.next_id(op.as_ref());
-						let rhs = self.visit(rhs.as_ref());
+						let rhs = self.visit_operand(rhs.as_ref());
 						match operators::find_operator(op.get_text()) {
 							None => {
 								self.report_error::<ParseError, _>(
@@ -712,9 +750,9 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 			},
 			Some(op) => {
 				if let (Some(lhs), Some(rhs)) = (ctx.calc(0), ctx.calc(1)) {
-					let lhs = self.visit(lhs.as_ref());
+					let lhs = self.visit_operand(lhs.as_ref());
 					let op_id = self.helper.next_id(op);
-					let rhs = self.visit(rhs.as_ref());
+					let rhs = self.visit_operand(rhs.as_ref());
 					match operators::find_operator(op.get_text()) {
 						None => self.report_error::<ParseError, _>(
 							op,
@@ -770,14 +808,14 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 
 	fn visit_MemberCall(&mut self, ctx: &MemberCallContext<'_>) -> Self::Return {
 		if let (Some(operand), Some(id), Some(open)) = (&ctx.member(), &ctx.id, &ctx.open) {
-			let operand = self.visit(operand.as_ref());
+			let operand = self.visit_operand(operand.as_ref());
 			let id = id.get_text();
 			let op_id = self.helper.next_id(open.as_ref());
 			let args = ctx
 				.args
 				.iter()
 				.flat_map(|arg| &arg.e)
-				.map(|arg| self.visit(arg.deref()))
+				.map(|arg| self.visit_operand(arg.deref()))
 				.collect::<Vec<IdedExpr>>();
 			self.receiver_call_or_macro(op_id, id.to_string(), operand, args)
 		} else {
@@ -787,7 +825,7 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 
 	fn visit_Select(&mut self, ctx: &SelectContext<'_>) -> Self::Return {
 		if let (Some(member), Some(id), Some(op)) = (&ctx.member(), &ctx.id, &ctx.op) {
-			let operand = self.visit(member.as_ref());
+			let operand = self.visit_operand(member.as_ref());
 			let field = unescape_ident(id.get_text());
 			if let Some(_opt) = &ctx.opt {
 				return if self.enable_optional_syntax {
@@ -826,12 +864,12 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 
 	fn visit_Index(&mut self, ctx: &IndexContext<'_>) -> Self::Return {
 		if let (Some(member), Some(index)) = (&ctx.member(), &ctx.index) {
-			let target = self.visit(member.as_ref());
+			let target = self.visit_operand(member.as_ref());
 			match &ctx.op {
 				None => self.report_error::<ParseError, _>(&ctx.start(), None, "No `Index`!"),
 				Some(op) => {
 					let op_id = self.helper.next_id(op);
-					let index = self.visit(index.as_ref());
+					let index = self.visit_operand(index.as_ref());
 					if let Some(_opt) = &ctx.opt {
 						return if self.enable_optional_syntax {
 							self.global_call_or_macro(
@@ -1286,6 +1324,32 @@ mod tests {
 				.parse("(1 + 1)")
 				.is_err()
 		);
+	}
+
+	#[test]
+	fn operator_chains_count_towards_recursion_limit() {
+		let chains: [fn(usize) -> String; 6] = [
+			|n| format!("1{}", " + 1".repeat(n)),
+			|n| format!("1{}", " < 1".repeat(n)),
+			|n| format!("a{}", ".b".repeat(n)),
+			|n| format!("a{}", ".f()".repeat(n)),
+			|n| format!("a{}", "[0]".repeat(n)),
+			|n| format!("[1]{}", ".map(x, x)".repeat(n)),
+		];
+		for chain in chains {
+			let parser = || Parser::new().max_recursion_depth(10);
+			assert!(
+				parser().parse(&chain(11)).is_ok(),
+				"`{}` should parse",
+				chain(11)
+			);
+			let errors = parser().parse(&chain(12)).unwrap_err().errors;
+			assert!(
+				matches!(&errors[..], [e] if e.msg.starts_with("Recursion limit of")),
+				"`{}` should fail on the recursion limit alone: {errors:?}",
+				chain(12)
+			);
+		}
 	}
 
 	#[test]
