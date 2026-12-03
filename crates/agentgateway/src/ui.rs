@@ -232,6 +232,8 @@ struct RuntimeInfo {
 struct RuntimeConfigInfo {
 	llm: bool,
 	mcp: bool,
+	/// Whether the config has a `ui` section.
+	ui: bool,
 	traffic: bool,
 	binds: bool,
 	/// Whether `config.database` is set.
@@ -429,6 +431,7 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 		RuntimeConfigInfo {
 			llm: set("llm"),
 			mcp: set("mcp"),
+			ui: config.get("ui").is_some(),
 			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
 			binds,
 			database: config

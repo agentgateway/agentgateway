@@ -27,6 +27,8 @@ export interface RuntimeInfo {
 	config?: {
 		llm: boolean;
 		mcp: boolean;
+		/** Whether the config has a ui section. */
+		ui: boolean;
 		traffic: boolean;
 		binds: boolean;
 		/** Whether config.database is set. */
