@@ -483,9 +483,7 @@ export function LogsPage() {
 			{settings === 'logs' && rawConfig.data ? (
 				<LogsSettingsDrawer
 					config={rawConfig.data}
-					enabled={promptCompletionLoggingEnabled(
-						rawConfig.data?.frontendPolicies?.accessLog as AccessLogConfig | undefined
-					)}
+					enabled={promptLoggingEnabled}
 					attributes={uiLogAttributeExpressions(rawConfig.data)}
 					saving={updateConfig.isPending}
 					saveError={updateConfig.isError ? updateConfig.error.message : null}

@@ -306,16 +306,28 @@ export function useEnableSurface() {
 				return { hybrid };
 			}
 			if (surface !== 'traffic' && runtime.config?.[surface]) return { hybrid };
-			const [file, gatewayList] = await Promise.all([
-				queryClient.fetchQuery({ queryKey: ['config'], queryFn: getConfig }),
+			const list = <K extends ConfigResourceKind>(kind: K) =>
 				queryClient.fetchQuery({
-					queryKey: ['configResources', 'traffic.gateway'],
-					queryFn: () => listConfigResourcesByKind('traffic.gateway')
-				})
+					queryKey: ['configResources', kind],
+					queryFn: () => listConfigResourcesByKind(kind)
+				});
+			const [file, gatewayList, llmSettings, mcpSettings] = await Promise.all([
+				queryClient.fetchQuery({ queryKey: ['config'], queryFn: getConfig }),
+				list('traffic.gateway'),
+				list('llm.settings'),
+				list('mcp.settings')
 			]);
-			// The file config with the gateways from both the file and the database.
+			// The file config with the gateways and the shared LLM and MCP settings from both the file
+			// and the database: a new gateway must not take a port they use.
 			const current = cloneConfig(file);
 			if (gatewayList.resources.length) current.gateways = trafficGatewayMap(gatewayList.resources);
+			const shared = (resources: { id: string; value: object }[]) =>
+				Object.assign(
+					{},
+					...resources.filter(resource => resource.id === 'default').map(r => r.value)
+				);
+			if (runtime.config?.llm) current.llm = { ...shared(llmSettings.resources), ...current.llm };
+			if (runtime.config?.mcp) current.mcp = { ...shared(mcpSettings.resources), ...current.mcp };
 			const next = cloneConfig(current);
 			apply(next);
 			const gateways = Object.entries(next.gateways ?? {})

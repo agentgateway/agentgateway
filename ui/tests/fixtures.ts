@@ -472,7 +472,20 @@ export function fileResources(config: TestConfig, filter?: string) {
 		source: 'file',
 		value
 	}));
-	const resources = [...lists, ...llmPolicies, ...apiKeys, ...mcpResources, ...gateways];
+	const frontendPolicies = Object.entries(record(config.frontendPolicies)).map(([id, value]) => ({
+		kind: 'frontend.policy',
+		id,
+		source: 'file',
+		value
+	}));
+	const resources = [
+		...lists,
+		...llmPolicies,
+		...apiKeys,
+		...mcpResources,
+		...gateways,
+		...frontendPolicies
+	];
 	return resources.filter(resource => !filter || resource.kind === filter);
 }
 
