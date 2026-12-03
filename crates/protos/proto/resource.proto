@@ -2045,6 +2045,13 @@ message AIBackend {
     RERANK = 7;
     DECISIONS = 8;
     SYSTEM_ONE = 9;
+    TRANSCRIPTION = 10;
+    SPEECH = 11;
+    AUDIO_TRANSLATION = 12;
+    IMAGE_GENERATION = 13;
+    IMAGE_EDIT = 14;
+    IMAGE_VARIATION = 15;
+    OCR = 16;
   }
   message ProviderFormatConfig {
     ProviderFormat format = 1;

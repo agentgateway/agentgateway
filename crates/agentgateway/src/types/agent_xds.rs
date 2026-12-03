@@ -891,6 +891,13 @@ fn convert_provider_format(
 		Ok(ProtoFormat::Rerank) => Ok(llm::custom::ProviderFormat::Rerank),
 		Ok(ProtoFormat::Decisions) => Ok(llm::custom::ProviderFormat::Decisions),
 		Ok(ProtoFormat::SystemOne) => Ok(llm::custom::ProviderFormat::SystemOne),
+		Ok(ProtoFormat::Transcription) => Ok(llm::custom::ProviderFormat::Transcription),
+		Ok(ProtoFormat::Speech) => Ok(llm::custom::ProviderFormat::Speech),
+		Ok(ProtoFormat::AudioTranslation) => Ok(llm::custom::ProviderFormat::AudioTranslation),
+		Ok(ProtoFormat::ImageGeneration) => Ok(llm::custom::ProviderFormat::ImageGeneration),
+		Ok(ProtoFormat::ImageEdit) => Ok(llm::custom::ProviderFormat::ImageEdit),
+		Ok(ProtoFormat::ImageVariation) => Ok(llm::custom::ProviderFormat::ImageVariation),
+		Ok(ProtoFormat::Ocr) => Ok(llm::custom::ProviderFormat::Ocr),
 		Err(_) => Err(ProtoError::Generic(format!(
 			"AI backend custom provider at index {provider_idx} has unknown supported format value {proto_format}"
 		))),

@@ -10278,7 +10278,7 @@
       ]
     },
     "ProviderFormat": {
-      "description": "A custom provider's advertised upstream wire format.\n\nUnlike `InputFormat`, this describes what the backend accepts, not what the\nclient sent. Unlike `RouteType`, it is only for LLM payload endpoints that\ncan be converted or passed through; generic routes such as models,\npassthrough, and detect do not have a `ProviderFormat`.",
+      "description": "A custom provider's advertised upstream wire format.\n\nUnlike `InputFormat`, this describes what the backend accepts, not what the\nclient sent. Unlike `RouteType`, it is only for LLM payload endpoints that\ncan be converted or passed through; generic routes such as models and\npassthrough do not have a `ProviderFormat`.",
       "type": "string",
       "enum": [
         "completions",
@@ -10291,7 +10291,14 @@
         "realtime",
         "rerank",
         "decisions",
-        "systemOne"
+        "systemOne",
+        "transcription",
+        "speech",
+        "audioTranslation",
+        "imageGeneration",
+        "imageEdit",
+        "imageVariation",
+        "ocr"
       ]
     },
     "LocalBackendPolicies": {

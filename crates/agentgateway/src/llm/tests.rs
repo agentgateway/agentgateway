@@ -2976,6 +2976,44 @@ fn setup_request_custom_detect_replaces_v1_with_path_prefix(
 	assert_eq!(req.uri().path(), expected_path);
 }
 
+#[rstest::rstest]
+#[case::v1("/v1/audio/speech", "/custom/tts")]
+#[case::nested("/tenant/v1/audio/speech", "/custom/tts")]
+#[case::unversioned("/audio/speech", "/custom/tts")]
+#[case::other_format("/v1/ocr", "/v1/ocr")]
+fn setup_request_custom_detect_uses_format_path(
+	#[case] request_path: &str,
+	#[case] expected_path: &str,
+) {
+	let mut req = crate::http::tests_common::request(
+		&format!("https://example.com{request_path}"),
+		http::Method::POST,
+		&[],
+	);
+
+	AIProvider::Custom(custom::Provider {
+		model_override: None,
+		provider_override: None,
+		formats: vec![custom::ProviderFormatConfig {
+			format: custom::ProviderFormat::Speech,
+			path: Some(strng::literal!("/custom/tts")),
+		}],
+	})
+	.setup_request(
+		&mut req,
+		RouteType::Detect,
+		None,
+		None,
+		None,
+		true,
+		None,
+		None,
+	)
+	.expect("setup_request should succeed");
+
+	assert_eq!(req.uri().path(), expected_path);
+}
+
 #[test]
 fn setup_request_openai_normalizes_trailing_slash_in_path_prefix() {
 	let provider = AIProvider::OpenAI(openai::Provider {

@@ -122,7 +122,7 @@ impl ModelDiscovery {
 						ProviderFormat::SystemOne if custom => Some("/systemone"),
 						ProviderFormat::AnthropicTokenCount if custom => Some("/messages/count_tokens"),
 						ProviderFormat::GeminiCountTokens if custom => Some("/models/{model}:countTokens"),
-						_ => None,
+						format => format.detect_path(),
 					}),
 			);
 		}

@@ -1345,6 +1345,18 @@ impl AIProvider {
 		bedrock_endpoint: Option<bedrock::BedrockEndpoint>,
 	) -> anyhow::Result<()> {
 		if matches!(route_type, RouteType::Passthrough | RouteType::Detect) {
+			if route_type == RouteType::Detect
+				&& let AIProvider::Custom(provider) = self
+				&& let Some(path) = provider.formats.iter().find_map(|f| {
+					let path = f.path.as_deref()?;
+					req
+						.uri()
+						.path()
+						.ends_with(f.format.detect_path()?)
+						.then_some(path)
+				}) {
+				return http::modify_req_uri(req, |uri| Self::set_path_and_query(uri, path));
+			}
 			if let Some(prefix) = path_prefix {
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
