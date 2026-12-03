@@ -1,0 +1,152 @@
+{
+  "id": "resp_0ad23b6d7cc7c2c4006b11dd4916d087d2bc11246daf591336",
+  "object": "response",
+  "created_at": 1796332873,
+  "status": "completed",
+  "access_programs": null,
+  "background": false,
+  "billing": {
+    "payer": "developer"
+  },
+  "completed_at": 1796332875,
+  "error": null,
+  "frequency_penalty": 0.0,
+  "image": {
+    "context_compression": "disabled"
+  },
+  "incomplete_details": null,
+  "input_transformations": [],
+  "instructions": null,
+  "max_output_tokens": null,
+  "max_tool_calls": null,
+  "model": "gpt-5.6-sol",
+  "moderation": null,
+  "output": [
+    {
+      "id": "rs_0ad23b6d7cc7c2c4006b11dd4a98a887d2ad000a4f4cbb723d",
+      "type": "reasoning",
+      "content": [],
+      "encrypted_content": "gAAAA_redacted",
+      "summary": []
+    },
+    {
+      "id": "cm_0ad23b6d7cc7c2c4006b11dd4b54a087d2a08aa0ed72ffc9fb",
+      "type": "program",
+      "call_id": "call_rstsiwL9FkpKRABStAOHhEqt",
+      "code": "const locations = [\"Paris\", \"Tokyo\"];\nconst results = await Promise.all(\n  locations.map(location => tools.get_weather({ location }))\n);\nresults.forEach((result, i) => {\n  text(`${locations[i]}: ${typeof result === \"string\" ? result : JSON.stringify(result)}`);\n});\n",
+      "fingerprint": "gAAAAABrEd1LD0OyjwkKUQtMrtPuAosQduNQjUPsG9YOMBd_M7QHyWE5BkKwxghqsXRATCiRakXFkSRFoG39FcDtbv-aOjh4FRwJ42INuwE3HksCBVU1mZr2eoH4AvLGS0XaVKFk-Wm3xVwftDCZA7S0d-Psi9LYZxcguQrbTC-Tl4D8evEV4mQc4Mets6Etl64zzIlkURvFgmJ1-wuKeiPc7daMusyJCLMknq_qhWICoM5cRv8HKg-7uTeXJwutxRqn7pBzM-4Kmpf4dwdYlNxy7s3lCJWA_aelh_0dOzYNODpzATZ52Mc-G6S4dwwKowN5yeKo_dtj6JWwACK5g4vDwGNrLlxH-P2kAyoyAxqmlJQNvHkyc0Vr0SS78kaIIIWdbB9Jgn_3bBda_VAvqy2bQjyj5vdJp1q35LAqfRvpGEKcNOLsZy7s8wlEOQwFvPne1jtclO_Nzz5a6HnX6F0c_rQjA4zIbLhUZCs918UO9jdKxbLo81T6Agx-1iPCJjXADcCuZkOEZg2uUwurdWHSobRww5qAwIl4bhiQ_h8J7yYecIE3rRJhsql49j9NcdYjc7eI12KuPNgRAvQljLQfduMnmQMMtXylNmh8Qm7Q6uvg-6nUzKg="
+    },
+    {
+      "id": "fc_0ad23b6d7cc7c2c4006b11dd4b586487d2afed79a474ca173e",
+      "type": "function_call",
+      "status": "completed",
+      "arguments": "{\"location\":\"Tokyo\"}",
+      "call_id": "call_zoX4sO1CZD9N1VISR3KWd1Cs",
+      "caller": {
+        "type": "program",
+        "caller_id": "call_rstsiwL9FkpKRABStAOHhEqt"
+      },
+      "name": "get_weather"
+    },
+    {
+      "id": "fc_0ad23b6d7cc7c2c4006b11dd4b5b5087d2bf1b92f306ee2d70",
+      "type": "function_call",
+      "status": "in_progress",
+      "arguments": "{\"location\":\"Paris\"}",
+      "call_id": "call_eQsvLUZOu6YihlnCot4KRTZX",
+      "caller": {
+        "type": "program",
+        "caller_id": "call_rstsiwL9FkpKRABStAOHhEqt"
+      },
+      "name": "get_weather"
+    }
+  ],
+  "parallel_tool_calls": true,
+  "presence_penalty": 0.0,
+  "previous_response_id": null,
+  "prompt_cache_key": null,
+  "prompt_cache_retention": "24h",
+  "reasoning": {
+    "context": "all_turns",
+    "effort": "medium",
+    "mode": "standard",
+    "summary": null
+  },
+  "safety_identifier": null,
+  "service_tier": "default",
+  "store": true,
+  "temperature": 1.0,
+  "text": {
+    "format": {
+      "type": "text"
+    },
+    "verbosity": "medium"
+  },
+  "tool_choice": "auto",
+  "tool_usage": {
+    "image_gen": {
+      "input_tokens": 0,
+      "input_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 0
+      },
+      "output_tokens": 0,
+      "output_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 0
+      },
+      "total_tokens": 0
+    },
+    "web_search": {
+      "num_requests": 0
+    }
+  },
+  "tools": [
+    {
+      "type": "programmatic_tool_calling"
+    },
+    {
+      "type": "function",
+      "allowed_callers": [
+        "direct",
+        "programmatic"
+      ],
+      "description": null,
+      "name": "get_weather",
+      "output_schema": null,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "location"
+        ]
+      },
+      "strict": false
+    }
+  ],
+  "top_logprobs": 0,
+  "top_p": 0.98,
+  "truncation": "disabled",
+  "usage": {
+    "input_tokens": 542,
+    "input_tokens_details": {
+      "cache_write_tokens": 0,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 0
+      },
+      "cached_tokens": 0
+    },
+    "output_tokens": 91,
+    "output_tokens_details": {
+      "reasoning_tokens": 18
+    },
+    "total_tokens": 633
+  },
+  "user": null,
+  "metadata": {}
+}

@@ -1,0 +1,80 @@
+{
+  "id": "resp_unrepresentable",
+  "object": "response",
+  "created_at": 123,
+  "status": "completed",
+  "model": "gpt-5",
+  "service_tier": "default",
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_text",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "Here is the cat, and I will check the weather.",
+          "annotations": []
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "id": "fc_namespaced",
+      "call_id": "call_lookup",
+      "namespace": "crm",
+      "name": "lookup_customer",
+      "arguments": "{\"id\":\"42\"}",
+      "status": "completed"
+    },
+    {
+      "type": "function_call",
+      "id": "fc_program",
+      "call_id": "call_program",
+      "name": "get_time",
+      "arguments": "{}",
+      "status": "completed",
+      "caller": {
+        "type": "program",
+        "caller_id": "call_code"
+      }
+    },
+    {
+      "type": "image_generation_call",
+      "id": "ig_1",
+      "status": "completed",
+      "result": "aW1hZ2U="
+    },
+    {
+      "type": "function_call",
+      "id": "fc_1",
+      "call_id": "call_weather",
+      "name": "get_weather",
+      "arguments": "{\"location\":\"San Francisco\"}",
+      "status": "completed"
+    },
+    {
+      "type": "function_call",
+      "id": "fc_direct",
+      "call_id": "call_direct",
+      "name": "get_time",
+      "arguments": "{\"timezone\":\"UTC\"}",
+      "status": "completed",
+      "caller": {
+        "type": "direct"
+      }
+    }
+  ],
+  "usage": {
+    "input_tokens": 30,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens": 12,
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "total_tokens": 42
+  }
+}

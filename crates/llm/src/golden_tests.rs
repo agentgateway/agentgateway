@@ -1187,6 +1187,9 @@ mod responses {
 		("context_window", &[RESPONSES_TO_MESSAGES]),
 		("failed", &[RESPONSES_TO_MESSAGES]),
 		("empty_tool_call", &[RESPONSES_TO_MESSAGES]),
+		("unrepresentable_output", &[RESPONSES_TO_MESSAGES]),
+		("programmatic_tool_calls", &[RESPONSES_TO_MESSAGES]),
+		("mcp_approval_request", &[RESPONSES_TO_MESSAGES]),
 	];
 	const EMBEDDING_RESPONSES: &[(&str, &str)] = &[
 		("response/bedrock-titan/embeddings.json", BEDROCK_TITAN),

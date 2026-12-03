@@ -1494,7 +1494,8 @@ pub mod typed {
 		ResponseOutputItemDoneEvent, ResponseReasoningTextDeltaEvent, ResponseReasoningTextDoneEvent,
 		ResponseRefusalDeltaEvent, ResponseRefusalDoneEvent, ResponseTextDeltaEvent,
 		ResponseTextDoneEvent, ResponseTextParam, ResponseUsage, Role, ServiceTierResponses, Status,
-		TextResponseFormatConfiguration, Tool, ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam,
+		TextResponseFormatConfiguration, Tool, ToolCallCaller, ToolChoiceFunction, ToolChoiceOptions,
+		ToolChoiceParam,
 	};
 	use serde::{Deserialize, Serialize};
 
