@@ -1,10 +1,11 @@
 import { useNavigate } from '@tanstack/react-router';
 import { Button, Table, Tabs } from 'antd';
-import { Clipboard, Download, FileText, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { Download, FileText, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffDrawer, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
+import { CopyButton } from '@/components/CopyButton';
 import {
 	ConfirmDialog,
 	JsonBlock,
@@ -112,13 +113,7 @@ function RawConfigEditorPage() {
 				actions={
 					view === 'file' ? (
 						<div className="button-row">
-							<Button
-								icon={<Clipboard size={16} />}
-								disabled={!text}
-								onClick={() => void copyConfig(text)}
-							>
-								Copy
-							</Button>
+							<CopyButton value={text} disabled={!text} />
 							<Button
 								icon={<Download size={16} />}
 								disabled={!text}
@@ -356,10 +351,6 @@ function redactedResourceValue(resource: ConfigResource) {
 	if (typeof value.key === 'string') value.key = maskKey(value.key);
 	if (typeof value.keyHash === 'string') value.keyHash = maskKey(value.keyHash);
 	return value;
-}
-
-async function copyConfig(value: string) {
-	await navigator.clipboard.writeText(value);
 }
 
 function downloadConfig(value: string) {

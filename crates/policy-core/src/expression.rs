@@ -116,6 +116,13 @@ impl Expression {
 		self.attributes
 	}
 
+	/// Drops the response attributes, for expressions whose `response` is not the proxied response
+	/// (such as one from an auxiliary call), so registering them does not buffer the proxied response.
+	pub fn without_response_attributes(mut self) -> Self {
+		self.attributes -= Attributes::Response | Attributes::ResponseBody;
+		self
+	}
+
 	pub fn ast(&self) -> &cel::IdedExpr {
 		self.expression.expression()
 	}

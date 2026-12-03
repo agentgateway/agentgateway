@@ -3473,7 +3473,8 @@ fn external_auth_from_proto(
 							diagnostics,
 							format!("traffic.extAuthz.http.metadata.{k}"),
 							v,
-						);
+						)
+						.without_response_attributes();
 						Ok::<_, ProtoError>((k.to_owned(), Arc::new(ve)))
 					})
 					.collect::<Result<_, _>>()?,

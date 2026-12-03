@@ -575,7 +575,7 @@ async fn actor_ingress_sheds_when_request_parking_is_full() {
 			pod_ip: pod_ip.clone(),
 			calls: calls.clone(),
 			failures_before_success: 2,
-			failure_code: tonic::Code::FailedPrecondition,
+			failure_code: tonic::Code::ResourceExhausted,
 			entered: Some(entered.clone()),
 			resumed: true,
 		}
@@ -797,42 +797,44 @@ async fn actor_ingress_rejections_match_substrate_contract() {
 	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 	assert_eq!(response.headers()["ate-error-reason"], "API_UNAVAILABLE");
 
-	for (code, reason) in [
-		(tonic::Code::ResourceExhausted, "NO_CAPACITY"),
-		(tonic::Code::FailedPrecondition, "TERMINAL_STATE"),
-	] {
-		let calls = Arc::new(AtomicUsize::new(0));
-		let status = tonic::Status::with_error_details(
-			code,
-			"resume refused",
-			ErrorDetails::with_error_info(reason, "ate.dev", std::collections::HashMap::new()),
-		);
-		let api = ateapimock::AteApiMock::new({
-			let calls = calls.clone();
-			move || RejectedResumeHandler {
-				status: status.clone(),
-				calls: calls.clone(),
-			}
-		})
-		.spawn()
-		.await;
-		let request_parking = if reason == "NO_CAPACITY" {
-			json!({ "max": 0 })
-		} else {
-			json!({
-				"budget": "100ms",
-				"max": 1,
-				"retryInterval": "10ms",
-				"retryFactor": 1.0,
-			})
-		};
-		let response = actor_service_ingress_response(api.address, request_parking).await;
-		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-		assert_eq!(response.headers()["ate-error-reason"], reason);
-		if reason == "TERMINAL_STATE" {
-			assert_eq!(calls.load(Ordering::Relaxed), 1);
+	let status = tonic::Status::with_error_details(
+		tonic::Code::ResourceExhausted,
+		"resume refused",
+		ErrorDetails::with_error_info("NO_CAPACITY", "ate.dev", std::collections::HashMap::new()),
+	);
+	let api = ateapimock::AteApiMock::new(move || RejectedResumeHandler {
+		status: status.clone(),
+		calls: Default::default(),
+	})
+	.spawn()
+	.await;
+	let response = actor_service_ingress_response(api.address, json!({ "max": 0 })).await;
+	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(response.headers()["ate-error-reason"], "NO_CAPACITY");
+
+	let calls = Arc::new(AtomicUsize::new(0));
+	let api = ateapimock::AteApiMock::new({
+		let calls = calls.clone();
+		move || RejectedResumeHandler {
+			status: tonic::Status::failed_precondition("resume refused"),
+			calls: calls.clone(),
 		}
-	}
+	})
+	.spawn()
+	.await;
+	let response = actor_service_ingress_response(
+		api.address,
+		json!({
+			"budget": "100ms",
+			"max": 1,
+			"retryInterval": "10ms",
+			"retryFactor": 1.0,
+		}),
+	)
+	.await;
+	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+	assert!(!response.headers().contains_key("ate-error-reason"));
+	assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
@@ -1940,7 +1942,6 @@ async fn substrate_egress_replaces_only_requested_credentials(
 				audiences: vec!["https://api.example.com".to_owned()],
 				expiration_seconds: jwt_expiration_seconds,
 			}),
-			..Default::default()
 		}],
 	});
 	let ports = Some(protos::ateapi::Ports {
@@ -3108,7 +3109,6 @@ async fn substrate_egress_propagates_trace_context_to_policy_and_credential_call
 						prefix: "Bearer ".to_owned(),
 						credential_uri: "ate-secret://kubernetes.io/default/upstream-token".to_owned(),
 						actor_jwt: None,
-						..Default::default()
 					}],
 				}),
 			}),

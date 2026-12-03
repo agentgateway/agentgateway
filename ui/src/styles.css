@@ -4761,6 +4761,7 @@ textarea {
 }
 
 .freeform-combobox-menu.ant-select-dropdown {
+	max-width: min(480px, calc(100vw - 16px));
 	padding: 5px;
 	border-radius: 8px;
 }
@@ -4772,6 +4773,11 @@ textarea {
 	font-size: 12px;
 	font-weight: 500;
 	line-height: normal;
+}
+
+.freeform-combobox-menu .ant-select-item-option-content {
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 .freeform-combobox-menu .ant-select-item-option-selected {

@@ -1,0 +1,98 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/system-roles.json
+info:
+  model: gpt-4o
+  max_output_tokens: 128
+  previous_response_id: resp_previous
+  instructions: Top-level instructions.
+  input:
+    - role: system
+      content: Easy system message.
+    - role: developer
+      content: Easy developer message.
+    - type: message
+      role: system
+      content:
+        - type: input_text
+          text: Typed system message.
+    - type: message
+      role: developer
+      content:
+        - type: input_text
+          text: Typed developer message.
+    - type: item_reference
+      id: msg_earlier
+    - role: user
+      content: Hello.
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Hello."
+          }
+        ]
+      }
+    ],
+    "system": [
+      {
+        "text": "Top-level instructions."
+      },
+      {
+        "text": "Easy system message."
+      },
+      {
+        "text": "Easy developer message."
+      },
+      {
+        "text": "Typed system message."
+      },
+      {
+        "text": "Typed developer message."
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 128
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {
+      "max_tokens": 128
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "Top-level instructions."
+      },
+      {
+        "role": "system",
+        "content": "Easy system message."
+      },
+      {
+        "role": "developer",
+        "content": "Easy developer message."
+      },
+      {
+        "role": "system",
+        "content": "Typed system message."
+      },
+      {
+        "role": "developer",
+        "content": "Typed developer message."
+      },
+      {
+        "role": "user",
+        "content": "Hello."
+      }
+    ]
+  }
+}
