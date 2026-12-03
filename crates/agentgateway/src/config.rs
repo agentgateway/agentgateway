@@ -207,6 +207,7 @@ pub fn parse_config(
 	} else {
 		None
 	};
+	let ecc_curve = parse("ECC_CURVE")?.or(raw.ecc_curve).unwrap_or_default();
 	let ca_address = validate_uri(empty_to_none(parse("CA_ADDRESS")?).or(raw.ca_address))
 		.ctx("invalid CA_ADDRESS/config.caAddress")?;
 	let ca = if let Some(addr) = ca_address {
@@ -281,6 +282,7 @@ pub fn parse_config(
 			ca_headers: ca_headers.ctx("invalid CA_HEADER_*")?,
 			allowed_trust_domains: allowed_trust_domains.into(),
 			skip_validate_trust_domain,
+			ecc_curve,
 		})
 	} else {
 		None
@@ -448,7 +450,7 @@ pub fn parse_config(
 		})
 		.transpose()?;
 	let dynamic_ca_cert_cache =
-		parse_dynamic_ca_cert_cache_config().ctx("invalid dynamic CA cert cache config")?;
+		parse_dynamic_ca_cert_cache_config(ecc_curve).ctx("invalid dynamic CA cert cache config")?;
 
 	let model_catalog_sources = raw.model_catalog.unwrap_or_default();
 	let database = raw
@@ -844,14 +846,20 @@ fn parse_duration(env: &str) -> anyhow::Result<Option<Duration>> {
 		.transpose()
 }
 
-fn parse_dynamic_ca_cert_cache_config() -> anyhow::Result<crate::DynamicCaCertCacheConfig> {
+fn parse_dynamic_ca_cert_cache_config(
+	ecc_curve: crate::control::caclient::EccCurve,
+) -> anyhow::Result<crate::DynamicCaCertCacheConfig> {
 	let defaults = crate::DynamicCaCertCacheConfig::default();
 	let ttl = parse_duration("DYNAMIC_CA_CERT_CACHE_TTL")?.unwrap_or(defaults.ttl);
 	let capacity = parse::<usize>("DYNAMIC_CA_CERT_CACHE_CAPACITY")?.unwrap_or(defaults.capacity);
 	if capacity == 0 {
 		anyhow::bail!("invalid env var DYNAMIC_CA_CERT_CACHE_CAPACITY=0 (must be greater than 0)");
 	}
-	Ok(crate::DynamicCaCertCacheConfig { ttl, capacity })
+	Ok(crate::DynamicCaCertCacheConfig {
+		ttl,
+		capacity,
+		ecc_curve,
+	})
 }
 
 fn parse_dynamic_backend_blocked_cidrs() -> anyhow::Result<Vec<IpNet>> {
