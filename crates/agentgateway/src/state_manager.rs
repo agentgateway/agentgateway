@@ -196,7 +196,7 @@ impl LocalClient {
 						}
 						let resource = resource_changes.borrow().resource.clone();
 						info!(resource, "resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+						next_state = lc.reload_config_after_change(next_state.forget_content(), &mut retry_at).await;
 					}
 					changed = async {
 						match &mut config_store_changes {
@@ -208,7 +208,7 @@ impl LocalClient {
 							break;
 						}
 						info!("config resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+						next_state = lc.reload_config_after_change(next_state.forget_content(), &mut retry_at).await;
 					}
 					_ = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
 						warn!("retrying config reload after a config store error");
@@ -238,7 +238,7 @@ impl LocalClient {
 						}
 						let resource = resource_changes.borrow().resource.clone();
 						info!(resource, "resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+						next_state = lc.reload_config_after_change(next_state.forget_content(), &mut retry_at).await;
 					}
 					changed = async {
 						match &mut config_store_changes {
@@ -250,7 +250,7 @@ impl LocalClient {
 							break;
 						}
 						info!("config resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+						next_state = lc.reload_config_after_change(next_state.forget_content(), &mut retry_at).await;
 					}
 					_ = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
 						warn!("retrying config reload after a config store error");
@@ -263,6 +263,11 @@ impl LocalClient {
 
 	async fn reload_config(&self, prev: PreviousState) -> anyhow::Result<PreviousState> {
 		let config_content = self.config_content().await?;
+		if prev.content.as_deref() == Some(config_content.as_str()) {
+			debug!("config unchanged, skipping reload");
+			return Ok(prev);
+		}
+		let applied_content = config_content.clone();
 		let resources =
 			crate::resource_manager::ResourceFetcher::managed(self.resource_manager.clone());
 		let config = crate::types::local::NormalizedLocalConfig::from_expanded(
@@ -311,6 +316,7 @@ impl LocalClient {
 		Ok(PreviousState {
 			binds: next_binds,
 			discovery: next_discovery,
+			content: Some(applied_content),
 		})
 	}
 
@@ -351,7 +357,7 @@ impl LocalClient {
 					.config_reload_status
 					.record_failure(e.to_string());
 				error!("Failed to reload config: {}", e);
-				prev
+				prev.forget_content()
 			},
 		}
 	}
@@ -363,6 +369,18 @@ const CONFIG_STORE_RETRY_DELAY: Duration = Duration::from_secs(5);
 pub struct PreviousState {
 	pub binds: store::BindPreviousState,
 	pub discovery: store::DiscoveryPreviousState,
+	/// Config content last applied successfully. A reload with the same content is skipped.
+	pub content: Option<String>,
+}
+
+impl PreviousState {
+	/// Makes the next reload apply even if the content is unchanged.
+	fn forget_content(self) -> Self {
+		Self {
+			content: None,
+			..self
+		}
+	}
 }
 
 const SELF_WORKLOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -791,5 +809,205 @@ frontendPolicies:
 			.reload_config_after_change(prev, &mut None)
 			.await;
 		assert!(config.config_reload_status.last_error().is_none());
+	}
+
+	const RATE_LIMIT_CONFIG: &str = r#"
+policies:
+- name:
+    name: limit
+    namespace: default
+  target:
+    gateway:
+      gatewayName: default
+      gatewayNamespace: default
+  policy:
+    localRateLimit:
+    - maxTokens: 10
+      tokensPerFill: 1
+      fillInterval: 3600s
+"#;
+
+	fn rate_limit_client(
+		source: ConfigSource,
+		config_resource_store: Option<config_store::ConfigResourceStore>,
+	) -> (Arc<crate::Config>, LocalClient) {
+		let mut config = test_config();
+		config.xds.local_config = Some(source.clone());
+		let config = Arc::new(config);
+		let mut registry = prometheus_client::registry::Registry::default();
+		let client = test_client();
+		let local_client = LocalClient {
+			config: config.clone(),
+			cfg: source,
+			config_resource_store,
+			model_catalog: crate::llm::catalog::ModelCatalog::empty(),
+			stores: test_stores(),
+			client: client.clone(),
+			resource_manager: crate::resource_manager::ResourceManager::new(client).unwrap(),
+			gateway: config.gateway(),
+			metrics: Arc::new(agent_xds::Metrics::new(&mut registry)),
+		};
+		(config, local_client)
+	}
+
+	fn rate_limit_bucket(stores: &Stores) -> crate::http::localratelimit::ChargedBucket {
+		stores
+			.binds
+			.read()
+			.all_policies()
+			.iter()
+			.find_map(|p| match p.policy.as_traffic_route_phase() {
+				Some(crate::types::agent::TrafficPolicy::LocalRateLimit(rl)) => {
+					Some(rl.iter().next().unwrap().pol[0].shared_bucket())
+				},
+				_ => None,
+			})
+			.expect("local rate limit policy")
+	}
+
+	#[tokio::test]
+	async fn identical_config_rewrite_keeps_rate_limit_state() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		fs_err::tokio::write(&path, RATE_LIMIT_CONFIG)
+			.await
+			.unwrap();
+		let (_, local_client) = rate_limit_client(ConfigSource::File(path.clone()), None);
+
+		let prev = local_client
+			.reload_config(PreviousState::default())
+			.await
+			.unwrap();
+		rate_limit_bucket(&local_client.stores).amend_tokens(3);
+		assert_eq!(rate_limit_bucket(&local_client.stores).available(), 7);
+
+		fs_err::tokio::write(&path, RATE_LIMIT_CONFIG)
+			.await
+			.unwrap();
+		let prev = local_client
+			.reload_config_after_change(prev, &mut None)
+			.await;
+		assert_eq!(rate_limit_bucket(&local_client.stores).available(), 7);
+
+		// Resource changes reload the same content, so they must not be skipped.
+		let _ = local_client
+			.reload_config_after_change(prev.forget_content(), &mut None)
+			.await;
+		assert_eq!(rate_limit_bucket(&local_client.stores).available(), 10);
+	}
+
+	#[tokio::test]
+	async fn identical_config_after_failed_reload_is_applied() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		fs_err::tokio::write(&path, RATE_LIMIT_CONFIG)
+			.await
+			.unwrap();
+		let (config, local_client) = rate_limit_client(ConfigSource::File(path.clone()), None);
+
+		let prev = local_client
+			.reload_config(PreviousState::default())
+			.await
+			.unwrap();
+		rate_limit_bucket(&local_client.stores).amend_tokens(3);
+
+		fs_err::tokio::write(&path, "policies: [").await.unwrap();
+		let prev = local_client
+			.reload_config_after_change(prev, &mut None)
+			.await;
+		assert!(config.config_reload_status.last_error().is_some());
+
+		// The failed reload was not recorded as applied, so the same valid content applies again.
+		fs_err::tokio::write(&path, RATE_LIMIT_CONFIG)
+			.await
+			.unwrap();
+		let _ = local_client
+			.reload_config_after_change(prev, &mut None)
+			.await;
+		assert!(config.config_reload_status.last_error().is_none());
+		assert_eq!(rate_limit_bucket(&local_client.stores).available(), 10);
+	}
+
+	const JWT_POLICY: &str = r#"
+- name:
+    name: jwt
+    namespace: default
+  target:
+    gateway:
+      gatewayName: default
+      gatewayNamespace: default
+  policy:
+    jwtAuth:
+      issuer: agentgateway.dev
+      audiences: [test.agentgateway.dev]
+      jwks:
+        file: JWKS_PATH
+"#;
+
+	async fn wait_for_rate_limit_refill(stores: &Stores) {
+		tokio::time::timeout(Duration::from_secs(5), async {
+			while rate_limit_bucket(stores).available() != 10 {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await
+		.expect("dependency change should reload the unchanged config");
+	}
+
+	#[tokio::test]
+	async fn dependency_change_reloads_unchanged_config() {
+		let jwks = include_str!("../../../manifests/jwt/pub-key");
+		for (file_source, via_store) in [(true, false), (true, true), (false, false), (false, true)] {
+			let dir = tempfile::tempdir().unwrap();
+			let jwks_path = dir.path().join("jwks.json");
+			fs_err::tokio::write(&jwks_path, jwks).await.unwrap();
+			let content = format!(
+				"{RATE_LIMIT_CONFIG}{}",
+				JWT_POLICY.replace("JWKS_PATH", &jwks_path.display().to_string())
+			);
+			let source = if file_source {
+				let path = dir.path().join("config.yaml");
+				fs_err::tokio::write(&path, &content).await.unwrap();
+				ConfigSource::File(path)
+			} else {
+				ConfigSource::Static(content.into())
+			};
+			let store = if via_store {
+				let url = format!("sqlite://{}", dir.path().join("config.db").display());
+				let db = crate::database::DatabaseConfig {
+					url,
+					max_connections: None,
+				};
+				Some(config_store::setup(&db).await.unwrap())
+			} else {
+				None
+			};
+			let (_, local_client) = rate_limit_client(source, store.clone());
+			local_client
+				.clone()
+				.run_with_watch_options(
+					crate::util::WatchFilesOptions::default().debounce(Duration::from_millis(10)),
+				)
+				.await
+				.unwrap();
+			rate_limit_bucket(&local_client.stores).amend_tokens(3);
+			assert_eq!(rate_limit_bucket(&local_client.stores).available(), 7);
+
+			// The config text is unchanged, but a dependency change must still re-apply it.
+			match store {
+				Some(store) => {
+					let provider = config_store::PreparedResource {
+						kind: config_store::ConfigResourceKind::LlmProvider,
+						id: "a".to_string(),
+						value: serde_json::json!({"name": "a", "provider": "openAI"}),
+					};
+					store.upsert_prepared(vec![provider], None).await.unwrap();
+				},
+				None => fs_err::tokio::write(&jwks_path, format!("{jwks}\n"))
+					.await
+					.unwrap(),
+			}
+			wait_for_rate_limit_refill(&local_client.stores).await;
+		}
 	}
 }
