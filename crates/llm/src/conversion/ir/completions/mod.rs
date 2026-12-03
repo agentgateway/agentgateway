@@ -24,7 +24,9 @@ pub mod request {
 
 	pub fn render(req: Request, dropped: &mut Drops) -> Result<wire::Request, AIError> {
 		let w = RequestWriter {
-			supports_cache: conversion::supports_prompt_cache_breakpoint(&req.model),
+			supports_cache: conversion::supports_prompt_cache_breakpoint(
+				req.model.as_deref().unwrap_or_default(),
+			),
 			dropped,
 		};
 		w.render(req)
@@ -58,15 +60,20 @@ pub mod request {
 
 			let request_messages = self.messages(instructions, history)?;
 			let tools = self.tools(tools, tool_choice.as_ref())?;
+			let model_name = model.as_deref().unwrap_or_default();
 			let tools_require_no_reasoning =
-				!tools.is_empty() && conversion::chat_completions_tools_require_no_reasoning(&model);
-			let reasoning_effort = self.reasoning(&model, reasoning, tools_require_no_reasoning);
+				!tools.is_empty() && conversion::chat_completions_tools_require_no_reasoning(model_name);
+			let reasoning_effort = self.reasoning(model_name, reasoning, tools_require_no_reasoning);
 
-			let max_completion_tokens = Some(u32::try_from(max_output_tokens).map_err(|_| {
-				AIError::UnsupportedConversion(strng::literal!(
-					"messages max_tokens exceeds completions max_completion_tokens range"
-				))
-			})?);
+			let max_completion_tokens = max_output_tokens
+				.map(|tokens| {
+					u32::try_from(tokens).map_err(|_| {
+						AIError::UnsupportedConversion(strng::literal!(
+							"max output tokens exceed completions max_completion_tokens range"
+						))
+					})
+				})
+				.transpose()?;
 
 			let user = metadata.remove("user_id");
 			self.dropped.when_recording(|dropped| {
@@ -102,7 +109,7 @@ pub mod request {
 			};
 
 			Ok(wire::Request {
-				model: Some(model),
+				model,
 				messages: request_messages,
 				temperature,
 				top_p,
@@ -270,10 +277,14 @@ pub mod request {
 							function: wire::FunctionObject {
 								name,
 								description,
-								parameters: Some(parameters),
+								parameters,
 								strict,
 							},
 						}));
+					},
+					Tool::Custom { name, .. } => {
+						self.dropped.unsupported(|| format!("tools[{index}]"));
+						dropped_names.push(name);
 					},
 					// Chat Completions cannot run an Anthropic server tool; drop it rather than fail.
 					Tool::Server { kind, name, .. } => {
@@ -338,7 +349,7 @@ pub mod request {
 							self.text(text, path),
 						));
 					},
-					Part::Image { source, cache } => {
+					Part::Image { source, cache, .. } => {
 						// OpenAI rejects cache breakpoints on image parts, though the schema has one.
 						if cache.is_some() {
 							self
@@ -355,7 +366,7 @@ pub mod request {
 							None => self.dropped.unsupported(path),
 						}
 					},
-					Part::Document(_) => self.dropped.unsupported(path),
+					Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
 				}
 			}
 			if !content.is_empty() {
@@ -452,7 +463,7 @@ pub mod request {
 							self.text(text, path),
 						));
 					},
-					Part::Image { .. } | Part::Document(_) => self.dropped.unsupported(path),
+					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
 				}
 			}
 			if !content.is_empty() {
@@ -489,7 +500,9 @@ pub mod request {
 										self.text(text, path),
 									));
 								},
-								Part::Image { .. } | Part::Document(_) => self.dropped.unsupported(path),
+								Part::Image { .. } | Part::Document(_) | Part::File(_) => {
+									self.dropped.unsupported(path)
+								},
 							}
 						}
 					},
@@ -506,10 +519,7 @@ pub mod request {
 						}
 						tool_calls.push(wire::MessageToolCall {
 							id,
-							function: wire::FunctionCall {
-								name,
-								arguments: serde_json::to_string(&arguments).map_err(AIError::RequestMarshal)?,
-							},
+							function: wire::FunctionCall { name, arguments },
 							extra_content: None,
 						});
 					},
@@ -650,7 +660,8 @@ pub mod request {
 			| ItemKind::RedactedReasoning { .. }
 			| ItemKind::ToolCall { .. } => Side::Assistant,
 			ItemKind::Message {
-				role: Role::System, ..
+				role: Role::System | Role::Developer,
+				..
 			} => Side::System,
 		}
 	}
@@ -658,12 +669,18 @@ pub mod request {
 	impl From<OutputFormat> for wire::ResponseFormat {
 		fn from(value: OutputFormat) -> Self {
 			match value {
-				OutputFormat::JsonSchema { schema } => Self::JsonSchema {
+				OutputFormat::JsonObject => Self::JsonObject,
+				OutputFormat::JsonSchema {
+					name,
+					description,
+					schema,
+					strict,
+				} => Self::JsonSchema {
 					json_schema: wire::ResponseFormatJsonSchema {
-						description: None,
-						name: "structured_output".to_string(),
+						description,
+						name: name.unwrap_or_else(|| "structured_output".to_string()),
 						schema,
-						strict: None,
+						strict,
 					},
 				},
 			}
@@ -686,6 +703,8 @@ pub mod request {
 	impl From<Effort> for wire::ReasoningEffort {
 		fn from(effort: Effort) -> Self {
 			match effort {
+				Effort::None => Self::None,
+				Effort::Minimal => Self::Minimal,
 				Effort::Low => Self::Low,
 				Effort::Medium => Self::Medium,
 				Effort::High => Self::High,

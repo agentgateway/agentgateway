@@ -250,7 +250,7 @@ fn refuses_max_tokens_over_u32() {
 	request["max_tokens"] = json!(u64::from(u32::MAX) + 1);
 	assert_eq!(
 		refusal(request),
-		"messages max_tokens exceeds responses max_output_tokens range"
+		"max output tokens exceed responses max_output_tokens range"
 	);
 }
 
@@ -262,7 +262,7 @@ fn refuses_completions_max_tokens_over_u32() {
 	match translate_completions(&request) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
-			"messages max_tokens exceeds completions max_completion_tokens range"
+			"max output tokens exceed completions max_completion_tokens range"
 		),
 		other => panic!("expected a refusal, got {other:?}"),
 	}

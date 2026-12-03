@@ -36,14 +36,14 @@ pub mod request {
 
 		let mut history = Vec::with_capacity(messages.len());
 		for (index, message) in messages.into_iter().enumerate() {
-			read_message(index, message, dropped, &mut history);
+			read_message(index, message, dropped, &mut history)?;
 		}
 
 		let (tool_choice, parallel_tool_calls) = tool_choice.map(read_tool_choice).unzip();
 
 		Ok(Request {
-			model,
-			max_output_tokens: max_tokens,
+			model: Some(model),
+			max_output_tokens: Some(max_tokens),
 			instructions: system.map(Instructions::from),
 			history,
 			temperature,
@@ -98,7 +98,7 @@ pub mod request {
 			}) => Tool::Function {
 				name,
 				description,
-				parameters: input_schema,
+				parameters: Some(input_schema),
 				strict,
 				cache: cache_control.map(CacheMark::from),
 			},
@@ -141,7 +141,7 @@ pub mod request {
 		message: wire::Message,
 		dropped: &mut Drops,
 		history: &mut Vec<Item>,
-	) {
+	) -> Result<(), AIError> {
 		let role = match message.role {
 			wire::Role::User => Role::User,
 			wire::Role::Assistant => Role::Assistant,
@@ -173,6 +173,7 @@ pub mod request {
 				) => {
 					let image = Part::Image {
 						source: read_image_source(source),
+						detail: None,
 						cache: cache_control.map(CacheMark::from),
 					};
 					parts.push((location, image));
@@ -222,7 +223,7 @@ pub mod request {
 				) => ItemKind::ToolCall {
 					id,
 					name,
-					arguments: input,
+					arguments: serde_json::to_string(&input).map_err(AIError::RequestMarshal)?,
 					cache: cache_control.map(CacheMark::from),
 				},
 				(
@@ -259,6 +260,7 @@ pub mod request {
 			history.push(Item { location, kind });
 		}
 		push_message(role, message_location, &mut parts, history);
+		Ok(())
 	}
 
 	fn push_message(
@@ -390,7 +392,12 @@ pub mod request {
 	impl From<wire::OutputFormat> for OutputFormat {
 		fn from(format: wire::OutputFormat) -> Self {
 			match format {
-				wire::OutputFormat::JsonSchema { schema } => Self::JsonSchema { schema },
+				wire::OutputFormat::JsonSchema { schema } => Self::JsonSchema {
+					name: None,
+					description: None,
+					schema,
+					strict: None,
+				},
 			}
 		}
 	}
