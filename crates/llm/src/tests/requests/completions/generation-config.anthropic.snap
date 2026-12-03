@@ -35,8 +35,21 @@ info:
           properties:
             location:
               type: string
+            days:
+              type: integer
+              enum:
+                - 1
+                - 3
+                - 7
+            hours:
+              type: integer
+              exclusiveMinimum: 0
+              exclusiveMaximum: 15
+            unit:
+              const: celsius
           required:
             - location
+          additionalProperties: false
 ---
 {
   "request": {
@@ -69,11 +82,28 @@ info:
           "properties": {
             "location": {
               "type": "string"
+            },
+            "days": {
+              "type": "integer",
+              "enum": [
+                1,
+                3,
+                7
+              ]
+            },
+            "hours": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 15
+            },
+            "unit": {
+              "const": "celsius"
             }
           },
           "required": [
             "location"
-          ]
+          ],
+          "additionalProperties": false
         }
       }
     ],

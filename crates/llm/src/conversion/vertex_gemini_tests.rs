@@ -681,6 +681,68 @@ fn tool_parameters_flatten_allof_and_rewrite_const() {
 	);
 }
 
+/// Each `$defs` entry is normalized independently of the root, so a composition reused there is
+/// inlined again; a lone `allOf` `$ref` beside the parent's own `$ref` is inlined; nested `allOf`s
+/// from several members all merge; a target reached twice through one node is merged once.
+#[test]
+fn tool_parameters_allof_refs_are_not_dropped() {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash",
+		"messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "type": "function", "function": { "name": "T", "parameters": {
+			"$defs": {
+				"A": { "properties": { "a": { "type": "string" } }, "required": ["a"] },
+				"B": { "properties": { "b": { "type": "string" } }, "required": ["b"] },
+				"C": { "allOf": [{ "$ref": "#/$defs/A" }, { "$ref": "#/$defs/B" }] },
+				"D": { "$ref": "#/$defs/A", "allOf": [{ "$ref": "#/$defs/B" }] },
+				"E": { "allOf": [{ "allOf": [{ "$ref": "#/$defs/A" }] }, { "allOf": [{ "$ref": "#/$defs/B" }] }] },
+				"L": { "allOf": [{ "$ref": "#/$defs/A" }, { "properties": { "l": { "type": "string" } } }] },
+				"R": { "allOf": [{ "$ref": "#/$defs/A" }, { "properties": { "r": { "type": "string" } } }] },
+				"F": { "allOf": [{ "$ref": "#/$defs/L" }, { "$ref": "#/$defs/R" }] }
+			},
+			"type": "object",
+			"allOf": [{ "$ref": "#/$defs/A" }, { "$ref": "#/$defs/B" }]
+		} } }]
+	}));
+	assert_eq!(
+		g["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"],
+		json!({
+			"$defs": {
+				"A": { "properties": { "a": { "type": "string" } }, "required": ["a"] },
+				"B": { "properties": { "b": { "type": "string" } }, "required": ["b"] },
+				"C": {
+					"properties": { "a": { "type": "string" }, "b": { "type": "string" } },
+					"required": ["a", "b"]
+				},
+				"D": { "$ref": "#/$defs/A", "properties": { "b": { "type": "string" } }, "required": ["b"] },
+				"E": {
+					"properties": { "a": { "type": "string" }, "b": { "type": "string" } },
+					"required": ["a", "b"]
+				},
+				"L": {
+					"properties": { "a": { "type": "string" }, "l": { "type": "string" } },
+					"required": ["a"]
+				},
+				"R": {
+					"properties": { "a": { "type": "string" }, "r": { "type": "string" } },
+					"required": ["a"]
+				},
+				"F": {
+					"properties": {
+						"a": { "type": "string" },
+						"l": { "type": "string" },
+						"r": { "type": "string" }
+					},
+					"required": ["a"]
+				}
+			},
+			"type": "object",
+			"properties": { "a": { "type": "string" }, "b": { "type": "string" } },
+			"required": ["a", "b"]
+		})
+	);
+}
+
 // Case 1: additionalProperties: false must be preserved at every level (responseJsonSchema
 // supports it natively).
 #[test]
