@@ -38,8 +38,9 @@ pub mod request {
 			parallel_tool_calls,
 			cache,
 		} = req;
+		let model_name = model.as_deref().unwrap_or_default();
 		let mut writer = RequestWriter {
-			supports_cache: conversion::supports_prompt_cache_breakpoint(&model),
+			supports_cache: conversion::supports_prompt_cache_breakpoint(model_name),
 			dropped,
 		};
 
@@ -55,7 +56,7 @@ pub mod request {
 		}
 
 		let (instructions, mut input) = writer.instructions(instructions);
-		let reasoning = writer.reasoning(&model, reasoning);
+		let reasoning = writer.reasoning(model_name, reasoning);
 
 		let mut rest = Map::new();
 		if let Some(format) = output_format {
@@ -93,17 +94,21 @@ pub mod request {
 			writer.item(item, &mut input)?;
 		}
 
-		let max_output_tokens = u32::try_from(max_output_tokens).map_err(|_| {
-			AIError::UnsupportedConversion(strng::literal!(
-				"messages max_tokens exceeds responses max_output_tokens range"
-			))
-		})?;
+		let max_output_tokens = max_output_tokens
+			.map(|tokens| {
+				u32::try_from(tokens).map_err(|_| {
+					AIError::UnsupportedConversion(strng::literal!(
+						"max output tokens exceed responses max_output_tokens range"
+					))
+				})
+			})
+			.transpose()?;
 
 		Ok(types::responses::Request {
 			input: RequestInput::Items(input),
-			model: Some(model),
+			model,
 			moderation: None,
-			max_output_tokens: Some(max_output_tokens),
+			max_output_tokens,
 			temperature,
 			top_p,
 			stream: Some(stream),
@@ -227,11 +232,14 @@ pub mod request {
 						if let Some(description) = description {
 							value.insert("description".to_string(), Value::String(description));
 						}
-						value.insert("parameters".to_string(), parameters);
+						if let Some(parameters) = parameters {
+							value.insert("parameters".to_string(), parameters);
+						}
 						// Responses defaults to strict schemas, making optional properties required.
 						value.insert("strict".to_string(), Value::Bool(strict.unwrap_or(false)));
 						out.push(Value::Object(value));
 					},
+					Tool::Custom { .. } => self.drop(|| format!("tools[{index}]")),
 					// Responses cannot run an Anthropic server tool; drop it rather than fail the request.
 					Tool::Server { kind, .. } => {
 						tracing::warn!(%kind, "unsupported server tool in responses conversion");
@@ -255,7 +263,7 @@ pub mod request {
 					parts,
 				} => self.assistant_message(parts, out),
 				ItemKind::Message {
-					role: Role::System,
+					role: Role::System | Role::Developer,
 					parts,
 				} => self.system_message(parts, out),
 				ItemKind::ToolCall {
@@ -267,7 +275,6 @@ pub mod request {
 					if cache.is_some() {
 						self.drop(|| format!("{location}.cache_control"));
 					}
-					let arguments = serde_json::to_string(&arguments).map_err(AIError::RequestMarshal)?;
 					// Messages preserves the call ID, not the optional Responses item ID.
 					out.push(RawInputItem::from_value(json!({
 						"type": "function_call",
@@ -313,12 +320,13 @@ pub mod request {
 				let path = || location.to_string();
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
-					Part::Image { source, cache } => {
+					Part::Image { source, cache, .. } => {
 						let mut value = image(source)?;
 						self.mark(&mut value, cache, path);
 						content.push(value);
 					},
 					Part::Document(document) => content.push(self.document(document, path)?),
+					Part::File(_) => self.drop(path),
 				}
 			}
 			push_input_message("user", content, out);
@@ -346,7 +354,7 @@ pub mod request {
 						self.mark(&mut value, cache, path);
 						content.push(value);
 					},
-					Part::Image { .. } | Part::Document(_) => self.drop(path),
+					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.drop(path),
 				}
 			}
 			push_output_message(content, out);
@@ -358,7 +366,7 @@ pub mod request {
 				let path = || location.to_string();
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
-					Part::Image { .. } | Part::Document(_) => self.drop(path),
+					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.drop(path),
 				}
 			}
 			push_input_message("system", content, out);
@@ -552,11 +560,18 @@ pub mod request {
 	impl From<OutputFormat> for wire::TextResponseFormatConfiguration {
 		fn from(value: OutputFormat) -> Self {
 			match value {
-				OutputFormat::JsonSchema { schema } => Self::JsonSchema(wire::ResponseFormatJsonSchema {
-					description: None,
-					name: "structured_output".to_string(),
+				OutputFormat::JsonObject => Self::JsonObject,
+				OutputFormat::JsonSchema {
+					name,
+					description,
 					schema,
-					strict: Some(false),
+					strict,
+				} => Self::JsonSchema(wire::ResponseFormatJsonSchema {
+					description,
+					name: name.unwrap_or_else(|| "structured_output".to_string()),
+					schema,
+					// Responses defaults to strict schemas, which reject optional properties.
+					strict: Some(strict.unwrap_or(false)),
 				}),
 			}
 		}
