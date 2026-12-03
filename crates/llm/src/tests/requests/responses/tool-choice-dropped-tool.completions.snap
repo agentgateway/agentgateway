@@ -1,0 +1,50 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/tool-choice-dropped-tool.json
+info:
+  model: gpt-4o
+  max_output_tokens: 128
+  tools:
+    - type: custom
+      name: apply_patch
+      format:
+        type: text
+  tool_choice:
+    type: custom
+    name: apply_patch
+  input: Apply the fix.
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Apply the fix."
+          }
+        ]
+      }
+    ],
+    "model": "gpt-4o",
+    "max_completion_tokens": 128,
+    "stream": false
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "openai",
+    "streaming": false,
+    "params": {
+      "max_tokens": 128
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Apply the fix."
+      }
+    ]
+  }
+}

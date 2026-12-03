@@ -1,0 +1,75 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/multiple_choices.json
+info:
+  id: chatcmpl-multiple-choices
+  object: chat.completion
+  created: 1755008546
+  model: gpt-4o-mini
+  choices:
+    - index: 0
+      message:
+        role: assistant
+        content: "First choice: the provider is OpenAI."
+      logprobs: ~
+      finish_reason: stop
+    - index: 1
+      message:
+        role: assistant
+        content: "Second choice: the provider is"
+      logprobs: ~
+      finish_reason: length
+  usage:
+    prompt_tokens: 12
+    completion_tokens: 14
+    total_tokens: 26
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "completed",
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": "First choice: the provider is OpenAI."
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "completed"
+      }
+    ],
+    "model": "input-model",
+    "usage": {
+      "input_tokens": 12,
+      "output_tokens": 14,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 26
+    },
+    "created_at": "[date]",
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 12,
+    "output_tokens": 14,
+    "total_tokens": 26,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 0,
+    "provider_model": "input-model",
+    "response_id": "chatcmpl-multiple-choices",
+    "finish_reasons": [
+      "stop",
+      "length"
+    ]
+  }
+}
