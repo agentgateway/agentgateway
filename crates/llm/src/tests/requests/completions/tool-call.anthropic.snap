@@ -68,12 +68,7 @@ info:
             "type": "tool_result",
             "tool_use_id": "call_iMGPsr4Xx1u0G5sOzFsTCbQU",
             "content": "{ \"temperature\": 15, \"condition\": \"Cloudy\" }"
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
+          },
           {
             "type": "tool_result",
             "tool_use_id": "call_5rQmXtLpZ9wKvNbJhGyDsFcE",

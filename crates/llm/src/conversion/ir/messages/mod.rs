@@ -675,13 +675,9 @@ pub mod request {
 			let mut out = Vec::new();
 			let mut history = history.into_iter().peekable();
 			while let Some(item) = history.next() {
-				// Each client message stays its own Messages message, as the client sent it.
 				let side = item.kind.side();
-				let index = item.location.index;
 				let mut turn = vec![item];
-				while let Some(next) =
-					history.next_if(|next| next.kind.side() == side && next.location.index == index)
-				{
+				while let Some(next) = history.next_if(|next| next.kind.side() == side) {
 					turn.push(next);
 				}
 				let (role, content) = match side {
