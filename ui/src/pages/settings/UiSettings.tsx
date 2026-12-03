@@ -11,6 +11,7 @@ import {
 } from '@/hooks';
 import { PolicyCatalogPage } from '@/pages/Policies';
 import type { PolicyKey } from '@/policies/types';
+import { trafficGatewayMap } from '@/traffic';
 import type { GatewayConfig, TrafficGateway } from '@/types';
 
 const noneGateway = '__none__';
@@ -36,13 +37,7 @@ export function UiSettingsPage() {
 	const rawConfig = useRawGatewayConfig();
 	const gatewayQuery = useConfigResourcesByKind('traffic.gateway');
 	const gateways = useMemo(
-		() =>
-			Object.fromEntries(
-				(gatewayQuery.data?.resources ?? []).map(({ id, value: { name: _, ...gateway } }) => [
-					id,
-					gateway as TrafficGateway
-				])
-			),
+		() => trafficGatewayMap(gatewayQuery.data?.resources),
 		[gatewayQuery.data]
 	);
 	// Only the file sets `ui.gateways`; a `ui` section and a `default` gateway may also come from the

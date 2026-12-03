@@ -3,13 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { ApiError } from '@/api/base';
 import { getBudgetStatus } from '@/api/budgetsApi';
-import {
-	getConfig,
-	getEffectiveConfig,
-	getRawConfig,
-	writeConfig,
-	writeRawConfig
-} from '@/api/configApi';
+import { getConfig, getRawConfig, writeConfig, writeRawConfig } from '@/api/configApi';
 import { getConfigDump } from '@/api/configDumpApi';
 import {
 	type ConfigResourceKind,
@@ -22,16 +16,11 @@ import {
 	updateConfigResource
 } from '@/api/configResourcesApi';
 import { getRuntimeInfo } from '@/api/runtimeApi';
-import {
-	cloneConfig,
-	configWarnings,
-	enableTrafficConfig,
-	startupLlmConfig,
-	startupMcpConfig
-} from '@/config';
+import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
-import type { CorsPolicy, GatewayConfig, LlmApiKeyPolicy, LlmConfig } from '@/types';
+import { trafficGatewayMap } from '@/traffic';
+import type { CorsPolicy, GatewayConfig } from '@/types';
 
 let hybridFileWriteOverride = false;
 
@@ -83,15 +72,6 @@ export function useRawConfigText(options?: { enabled?: boolean }) {
 	return useQuery({
 		queryKey: ['rawConfigText'],
 		queryFn: getRawConfig,
-		enabled: options?.enabled ?? true,
-		retry: false
-	});
-}
-
-export function useEffectiveGatewayConfig(options?: { enabled?: boolean }) {
-	return useQuery({
-		queryKey: ['effectiveConfig'],
-		queryFn: getEffectiveConfig,
 		enabled: options?.enabled ?? true,
 		retry: false
 	});
@@ -196,93 +176,6 @@ export function useMcpEndpoints() {
 	return { endpoints, targetsHidden: targetQuery.forbidden, corsFor };
 }
 
-export function useLlmConfigData(options?: { enabled?: boolean }) {
-	const enabled = options?.enabled ?? true;
-	const rawConfig = useRawGatewayConfig({ enabled });
-	const config = useEffectiveGatewayConfig({ enabled });
-	const runtime = useRuntimeInfo();
-	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
-	const configResources = useConfigResources({ enabled: enabled && hybrid });
-	const resources = configResources.data?.resources;
-	const filePolicies = useMemo(
-		() => rawConfig.data?.llm?.policies ?? {},
-		[rawConfig.data?.llm?.policies]
-	);
-	const policies = (config.data?.llm?.policies ?? {}) as NonNullable<LlmConfig['policies']>;
-	const models = useMemo(() => config.data?.llm?.models ?? [], [config.data?.llm?.models]);
-	const virtualModels = useMemo(
-		() => config.data?.llm?.virtualModels ?? [],
-		[config.data?.llm?.virtualModels]
-	);
-	const providers = useMemo(() => config.data?.llm?.providers ?? [], [config.data?.llm?.providers]);
-	const apiKeys = (policies.apiKey as LlmApiKeyPolicy | null | undefined)?.keys ?? [];
-	const warnings = useMemo(
-		() =>
-			config.data
-				? configWarnings(config.data, {
-						models,
-						policies
-					})
-				: [],
-		[config.data, models, policies]
-	);
-
-	return {
-		config,
-		rawConfig,
-		runtime,
-		hybrid,
-		configResources,
-		resources,
-		filePolicies,
-		models,
-		virtualModels,
-		providers,
-		policies,
-		apiKeys,
-		warnings,
-		isLoading:
-			config.isLoading || rawConfig.isLoading || runtime.isLoading || configResources.isLoading,
-		error: config.error ?? rawConfig.error ?? runtime.error ?? configResources.error
-	};
-}
-
-export function useMcpConfigData(options?: { enabled?: boolean }) {
-	const enabled = options?.enabled ?? true;
-	const rawConfig = useRawGatewayConfig({ enabled });
-	const config = useEffectiveGatewayConfig({ enabled });
-	const runtime = useRuntimeInfo();
-	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
-	const configResources = useConfigResources({ enabled: enabled && hybrid });
-	const resources = configResources.data?.resources;
-	return {
-		rawConfig,
-		resources,
-		hybrid,
-		data: config.data,
-		isLoading:
-			config.isLoading || rawConfig.isLoading || runtime.isLoading || configResources.isLoading,
-		error: config.error ?? rawConfig.error ?? runtime.error ?? configResources.error
-	};
-}
-
-export function useTrafficConfigData(options?: { enabled?: boolean }) {
-	const enabled = options?.enabled ?? true;
-	const config = useEffectiveGatewayConfig({ enabled });
-	const runtime = useRuntimeInfo();
-	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
-	const configResources = useConfigResources({ enabled: enabled && hybrid });
-	const resources = configResources.data?.resources;
-	return {
-		config,
-		resources,
-		hybrid,
-		data: config.data,
-		isLoading: config.isLoading || runtime.isLoading || configResources.isLoading,
-		error: config.error ?? runtime.error ?? configResources.error
-	};
-}
-
 export function useBudgetStatus(options?: { enabled?: boolean }) {
 	return useQuery({
 		queryKey: ['budgetStatus'],
@@ -325,7 +218,6 @@ function invalidateConfigViews(queryClient: ReturnType<typeof useQueryClient>) {
 	void queryClient.invalidateQueries({ queryKey: ['configResources'] });
 	void queryClient.invalidateQueries({ queryKey: ['config'] });
 	void queryClient.invalidateQueries({ queryKey: ['rawConfigText'] });
-	void queryClient.invalidateQueries({ queryKey: ['effectiveConfig'] });
 	void queryClient.invalidateQueries({ queryKey: ['runtime'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump_mode'] });
@@ -405,8 +297,17 @@ export function useEnableSurface() {
 				});
 				return { hybrid };
 			}
-			const current = await getEffectiveConfig();
-			if (surface !== 'traffic' && current[surface]) return { hybrid };
+			if (surface !== 'traffic' && runtime.config?.[surface]) return { hybrid };
+			const [file, gatewayList] = await Promise.all([
+				queryClient.fetchQuery({ queryKey: ['config'], queryFn: getConfig }),
+				queryClient.fetchQuery({
+					queryKey: ['configResources', 'traffic.gateway'],
+					queryFn: () => listConfigResourcesByKind('traffic.gateway')
+				})
+			]);
+			// The file config with the gateways from both the file and the database.
+			const current = cloneConfig(file);
+			if (gatewayList.resources.length) current.gateways = trafficGatewayMap(gatewayList.resources);
 			const next = cloneConfig(current);
 			apply(next);
 			const gateways = Object.entries(next.gateways ?? {})

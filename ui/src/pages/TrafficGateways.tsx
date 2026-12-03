@@ -35,6 +35,7 @@ import {
 } from '@/hooks';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
+import { trafficGatewayMap } from '@/traffic';
 import type {
 	GatewayConfig,
 	TrafficBind,
@@ -82,13 +83,7 @@ export function TrafficGatewaysPage() {
 	const [drawer, setDrawer] = useStickyQueryParam('gateway');
 	const [migrationOpen, setMigrationOpen] = useState(false);
 	const gatewayMap = useMemo(
-		() =>
-			Object.fromEntries(
-				(gatewayQuery.data?.resources ?? []).map(({ id, value: { name: _, ...gateway } }) => [
-					id,
-					gateway as TrafficGateway
-				])
-			),
+		() => trafficGatewayMap(gatewayQuery.data?.resources),
 		[gatewayQuery.data]
 	);
 	const gateways = useMemo<GatewayRow[]>(

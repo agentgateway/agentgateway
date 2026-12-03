@@ -1,6 +1,6 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
 import { keyValue } from '@/credentialDisplay';
-import { mcpResourceId, mcpServerEndpoints, trimTrailingSlash } from '@/mcp';
+import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
 import type {
 	GatewayConfig,
 	LlmApiKeyPolicy,
@@ -222,27 +222,6 @@ export function isDatabaseConfigResource(
 	);
 }
 
-export function fileOwnedMcpSettingFields(
-	config: GatewayConfig | null | undefined,
-	hybrid: boolean,
-	endpoint?: string
-): ReadonlySet<string> {
-	if (!hybrid) return new Set();
-	const mcp = endpoint
-		? config?.mcp?.endpoints?.find(item => trimTrailingSlash(item.path) === endpoint)
-		: config?.mcp;
-	return new Set(mcpSettingsFields.filter(field => Object.hasOwn(mcp ?? {}, field)));
-}
-
-export function fileOwnedLlmSettingFields(
-	config: GatewayConfig | null | undefined,
-	hybrid: boolean
-): ReadonlySet<string> {
-	if (!hybrid) return new Set();
-	const llm = config?.llm;
-	return new Set(llmSettingsFields.filter(field => Object.hasOwn(llm ?? {}, field)));
-}
-
 type LlmPolicyWithGuardrails = NonNullable<LlmConfig['policies']> & {
 	guardrails?: LlmGuardrail | null;
 };
@@ -380,14 +359,11 @@ export function modelWarnings(model: LlmModel): string[] {
 }
 
 export function configWarnings(
-	config: GatewayConfig,
-	effectiveLlm?: {
-		models: LlmModel[];
-		policies: NonNullable<LlmConfig['policies']>;
-	}
+	models: LlmModel[],
+	apiPolicy: LlmApiKeyPolicy | null | undefined,
+	mcpEndpoints: McpServerEndpoint[]
 ): string[] {
 	const warnings: string[] = [];
-	const models = effectiveLlm?.models ?? config.llm?.models ?? [];
 	const duplicateNames = models
 		.filter(model => !model.id)
 		.map(model => model.name)
@@ -403,10 +379,6 @@ export function configWarnings(
 	if (duplicateIds.length > 0) {
 		warnings.push(`Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`);
 	}
-	const apiPolicy = (effectiveLlm?.policies.apiKey ?? config.llm?.policies?.apiKey) as
-		| LlmApiKeyPolicy
-		| null
-		| undefined;
 	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
 		warnings.push(
 			`Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
@@ -417,7 +389,7 @@ export function configWarnings(
 			warnings.push(`${model.name || 'Unnamed model'}: ${warning}`);
 		}
 	}
-	const duplicateMcpTargets = mcpServerEndpoints(config.mcp).flatMap(endpoint =>
+	const duplicateMcpTargets = mcpEndpoints.flatMap(endpoint =>
 		endpoint.targets
 			.map(target => target.name)
 			.filter((name, index, names) => names.indexOf(name) !== index)

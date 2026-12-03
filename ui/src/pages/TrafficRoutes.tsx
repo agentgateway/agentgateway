@@ -47,6 +47,7 @@ import {
 	routeArray,
 	routeContexts,
 	routeDisplayName,
+	trafficGatewayMap,
 	trafficStats
 } from '@/traffic';
 import type {
@@ -423,13 +424,7 @@ function GatewayRoutesEditorPage() {
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
 	const gateways = useMemo(
-		() =>
-			Object.fromEntries(
-				(gatewayQuery.data?.resources ?? []).map(({ id, value: { name: _, ...gateway } }) => [
-					id,
-					gateway as TrafficGateway
-				])
-			),
+		() => trafficGatewayMap(gatewayQuery.data?.resources),
 		[gatewayQuery.data]
 	);
 	const routes = useMemo<GatewayRouteRow[]>(() => {
