@@ -79,6 +79,7 @@ fn select_backend(route: &Route, _req: &Request) -> Option<RouteBackendReference
 
 #[derive(Debug)]
 struct SelectedRouteChain {
+	mcp_route: Option<mcp::McpRoute>,
 	routes: Vec<Arc<Route>>,
 	path_match: PathMatch,
 	backend: Option<RouteBackendReference>,
@@ -161,8 +162,8 @@ fn select_route_chain(
 	listener: &Listener,
 	req: &Request,
 ) -> Result<SelectedRouteChain, ProxyError> {
-	let (mut selected_route, mut path_match) =
-		http::route::select_best_route(inputs.stores.clone(), target_address, listener, req)
+	let (mut selected_route, mut path_match, mcp_route) =
+		http::route::select_best_route_with_mcp(inputs.stores.clone(), target_address, listener, req)
 			.ok_or(ProxyError::RouteNotFound)?;
 
 	let mut routes = vec![selected_route.clone()];
@@ -170,6 +171,7 @@ fn select_route_chain(
 	loop {
 		let Some(selected_backend) = select_backend(selected_route.as_ref(), req) else {
 			return Ok(SelectedRouteChain {
+				mcp_route,
 				routes,
 				path_match,
 				backend: None,
@@ -177,6 +179,7 @@ fn select_route_chain(
 		};
 		let RouteBackendTarget::RouteGroup(route_name) = &selected_backend.target else {
 			return Ok(SelectedRouteChain {
+				mcp_route,
 				routes,
 				path_match,
 				backend: Some(selected_backend),
@@ -1081,6 +1084,11 @@ impl HTTPProxy {
 			.and_then(Option::as_ref)
 			.map(|backend| classify_request_protocol(&mut req, &backend.backend.backend))
 			.unwrap_or(RequestProtocol::Http);
+		if request_protocol == RequestProtocol::Mcp
+			&& let Some(route) = selected_route_chain.mcp_route
+		{
+			req.extensions_mut().insert(route);
+		}
 		if request_protocol == RequestProtocol::AI {
 			req
 				.extensions_mut()

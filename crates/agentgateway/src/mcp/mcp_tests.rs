@@ -4367,6 +4367,106 @@ async fn authorization_deny_specific_tool_filters_only_that_tool() {
 }
 
 #[tokio::test]
+async fn listen_matched_before_route_removal_refreshes_after_restore() {
+	use axum::response::Sse;
+	use axum::response::sse::Event;
+	use futures_util::{StreamExt, stream};
+	use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
+
+	async fn next_frame(lines: &mut Lines<BufReader<DuplexStream>>) -> serde_json::Value {
+		tokio::time::timeout(std::time::Duration::from_secs(5), async {
+			while let Some(line) = lines.next_line().await.unwrap() {
+				if let Some(data) = line.strip_prefix("data:") {
+					return serde_json::from_str(data.trim()).unwrap();
+				}
+			}
+			panic!("listen stream ended before the expected frame");
+		})
+		.await
+		.expect("original listen stream did not receive the expected frame")
+	}
+
+	let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = upstream.local_addr().unwrap();
+	let router = axum::Router::new().route(
+		"/mcp",
+		axum::routing::post(|| async {
+			let ack = Event::default()
+				.json_data(serde_json::json!({
+					"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+					"params": {"notifications": {"toolsListChanged": true}}
+				}))
+				.unwrap();
+			Sse::new(stream::iter([Ok::<_, std::convert::Infallible>(ack)]).chain(stream::pending()))
+		}),
+	);
+	tokio::spawn(async move { axum::serve(upstream, router).await.unwrap() });
+	let route = basic_named_route("/mcp".into());
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend("mcp", vec![("tools", addr, false)], true)
+		.with_bind(simple_bind());
+	let inputs = t.inputs();
+	let apply = |rule: Option<&str>| {
+		let mut binds = inputs.stores.binds.write();
+		binds
+			.mcp_tool_lists
+			.route_applied(&route.key, rule.map(|r| (true, Some(r.into()))));
+		if rule.is_some() {
+			binds.insert_route(route.clone(), crate::test_helpers::proxymock::LISTENER_KEY);
+		} else {
+			binds.remove_route(route.key.clone());
+		}
+		binds.mcp_tool_lists.reload_succeeded();
+	};
+	apply(Some("lookup"));
+
+	let body = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 83,
+		"method": "subscriptions/listen",
+		"params": {"_meta": modern_meta(), "notifications": {"toolsListChanged": true}}
+	})
+	.to_string();
+	let mut io = BufReader::new(t.serve(BIND_KEY));
+	let headers = format!(
+		"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+		 Accept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2026-07-28\r\n\
+		 Mcp-Method: subscriptions/listen\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n",
+		body.len()
+	);
+	io.get_mut().write_all(headers.as_bytes()).await.unwrap();
+	let mut interim = String::new();
+	tokio::time::timeout(
+		std::time::Duration::from_secs(5),
+		io.read_line(&mut interim),
+	)
+	.await
+	.expect("gateway did not request the listen body")
+	.unwrap();
+	assert_eq!(interim, "HTTP/1.1 100 Continue\r\n");
+	// Receiving `100 Continue` proves the gateway has matched the route before the
+	// `subscriptions/listen` request body is sent, letting us deterministically delete the
+	// route in the window between routing and subscription registration.
+	apply(None);
+	io.get_mut().write_all(body.as_bytes()).await.unwrap();
+	let mut lines = io.lines();
+	let ack = next_frame(&mut lines).await;
+	assert_eq!(ack["method"], "notifications/subscriptions/acknowledged");
+	assert_eq!(ack["params"]["notifications"]["toolsListChanged"], true);
+
+	for rule in ["lookup", "export"] {
+		apply(Some(rule));
+		let event = next_frame(&mut lines).await;
+		assert_eq!(event["method"], "notifications/tools/list_changed");
+		assert_eq!(
+			event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+			83
+		);
+	}
+}
+
+#[tokio::test]
 async fn resource_scoped_listen_preserves_global_filters_for_other_backends() {
 	use wiremock::{Mock, ResponseTemplate};
 

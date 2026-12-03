@@ -34,6 +34,7 @@ use rmcp::model::{
 	SubscriptionsListenRequestMethod, UnsubscribeRequestMethod, UpdateTaskMethod,
 };
 pub use router::App;
+pub(crate) use subscriptions::{McpRoute, RouteAuthorizationPolicies, RouteToolLists};
 use thiserror::Error;
 pub(crate) use upstream::{OpenAPITools, openapi_server_prefix, parse_openapi_schema};
 
