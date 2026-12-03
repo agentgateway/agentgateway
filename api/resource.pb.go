@@ -4863,8 +4863,11 @@ type TLSConfig struct {
 	// If empty, defaults are used.
 	KeyExchangeGroups []TLSConfig_KeyExchangeGroup `protobuf:"varint,8,rep,packed,name=key_exchange_groups,json=keyExchangeGroups,proto3,enum=agentgateway.dev.resource.TLSConfig_KeyExchangeGroup" json:"key_exchange_groups,omitempty"`
 	CertificateSource TLSConfig_CertificateSource  `protobuf:"varint,9,opt,name=certificate_source,json=certificateSource,proto3,enum=agentgateway.dev.resource.TLSConfig_CertificateSource" json:"certificate_source,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Federated trust domains (beyond the gateway's own) whose inbound client SVIDs are accepted.
+	// The local trust domain is always implicit. Only applicable when certificate_source is SPIFFE.
+	SpiffeAdditionalTrustDomains []string `protobuf:"bytes,10,rep,name=spiffe_additional_trust_domains,json=spiffeAdditionalTrustDomains,proto3" json:"spiffe_additional_trust_domains,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *TLSConfig) Reset() {
@@ -4958,6 +4961,13 @@ func (x *TLSConfig) GetCertificateSource() TLSConfig_CertificateSource {
 		return x.CertificateSource
 	}
 	return TLSConfig_INLINE
+}
+
+func (x *TLSConfig) GetSpiffeAdditionalTrustDomains() []string {
+	if x != nil {
+		return x.SpiffeAdditionalTrustDomains
+	}
+	return nil
 }
 
 type Timeout struct {
@@ -14568,8 +14578,10 @@ type BackendPolicySpec_BackendTLS struct {
 	Verification BackendPolicySpec_BackendTLS_VerificationMode `protobuf:"varint,4,opt,name=verification,proto3,enum=agentgateway.dev.resource.BackendPolicySpec_BackendTLS_VerificationMode" json:"verification,omitempty"`
 	// If set, override the SNI explicitly. Otherwise, it is auto-derived.
 	Hostname *string `protobuf:"bytes,5,opt,name=hostname,proto3,oneof" json:"hostname,omitempty"`
-	// If set, the request must come from one of these hostnames. Otherwise, the destination
-	// is used.
+	// If set, the backend certificate must match one of these names. Otherwise, the destination
+	// is used. With SPIFFE, DNS names and SPIFFE IDs are accepted, but only SPIFFE IDs select
+	// additional trust domains' Workload API bundles. An empty list accepts only the gateway's
+	// local trust domain.
 	VerifySubjectAltNames []string `protobuf:"bytes,6,rep,name=verify_subject_alt_names,json=verifySubjectAltNames,proto3" json:"verify_subject_alt_names,omitempty"`
 	// Unset: use defaults (h2,http/1.1)
 	// Set but empty: send none
@@ -19271,7 +19283,7 @@ const file_resource_proto_rawDesc = "" +
 	"\t_endpoint\x1a\x12\n" +
 	"\x10OpenAIModerationB\n" +
 	"\n" +
-	"\bprovider\"\xa4\v\n" +
+	"\bprovider\"\xeb\v\n" +
 	"\tTLSConfig\x12\x12\n" +
 	"\x04cert\x18\x01 \x01(\fR\x04cert\x12\x1f\n" +
 	"\vprivate_key\x18\x02 \x01(\fR\n" +
@@ -19284,7 +19296,9 @@ const file_resource_proto_rawDesc = "" +
 	"maxVersion\x88\x01\x01\x12J\n" +
 	"\tmtls_mode\x18\a \x01(\x0e2-.agentgateway.dev.resource.TLSConfig.MTLSModeR\bmtlsMode\x12e\n" +
 	"\x13key_exchange_groups\x18\b \x03(\x0e25.agentgateway.dev.resource.TLSConfig.KeyExchangeGroupR\x11keyExchangeGroups\x12e\n" +
-	"\x12certificate_source\x18\t \x01(\x0e26.agentgateway.dev.resource.TLSConfig.CertificateSourceR\x11certificateSource\"O\n" +
+	"\x12certificate_source\x18\t \x01(\x0e26.agentgateway.dev.resource.TLSConfig.CertificateSourceR\x11certificateSource\x12E\n" +
+	"\x1fspiffe_additional_trust_domains\x18\n" +
+	" \x03(\tR\x1cspiffeAdditionalTrustDomains\"O\n" +
 	"\x11CertificateSource\x12\n" +
 	"\n" +
 	"\x06INLINE\x10\x00\x12\x12\n" +
@@ -20019,7 +20033,7 @@ const file_resource_proto_rawDesc = "" +
 	"\vPolicyPhase\x12\t\n" +
 	"\x05ROUTE\x10\x00\x12\v\n" +
 	"\aGATEWAY\x10\x01B\x06\n" +
-	"\x04kindJ\x04\b\x19\x10\x1a\"\xa7u\n" +
+	"\x04kindJ\x04\b\x19\x10\x1a\"\xceu\n" +
 	"\x11BackendPolicySpec\x12D\n" +
 	"\x03a2a\x18\x01 \x01(\v20.agentgateway.dev.resource.BackendPolicySpec.A2aH\x00R\x03a2a\x12l\n" +
 	"\x11inference_routing\x18\x02 \x01(\v2=.agentgateway.dev.resource.BackendPolicySpec.InferenceRoutingH\x00R\x10inferenceRouting\x12Z\n" +
@@ -20263,7 +20277,7 @@ const file_resource_proto_rawDesc = "" +
 	"\x11_health_thresholdJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05R\x11max_eviction_timeR\x14max_eviction_percent\x1a\x8c\x01\n" +
 	"\x06Health\x12/\n" +
 	"\x13unhealthy_condition\x18\x01 \x01(\tR\x12unhealthyCondition\x12Q\n" +
-	"\beviction\x18\x02 \x01(\v25.agentgateway.dev.resource.BackendPolicySpec.EvictionR\beviction\x1a\xd9\x06\n" +
+	"\beviction\x18\x02 \x01(\v25.agentgateway.dev.resource.BackendPolicySpec.EvictionR\beviction\x1a\x80\a\n" +
 	"\n" +
 	"BackendTLS\x12\x17\n" +
 	"\x04cert\x18\x01 \x01(\fH\x00R\x04cert\x88\x01\x01\x12\x15\n" +
@@ -20297,7 +20311,7 @@ const file_resource_proto_rawDesc = "" +
 	"_cert_pathB\v\n" +
 	"\t_key_pathB\f\n" +
 	"\n" +
-	"_root_path\x1a\xba\x02\n" +
+	"_root_pathJ\x04\b\r\x10\x0eR\x1fspiffe_additional_trust_domains\x1a\xba\x02\n" +
 	"\vBackendHTTP\x12^\n" +
 	"\aversion\x18\x01 \x01(\x0e2D.agentgateway.dev.resource.BackendPolicySpec.BackendHTTP.HttpVersionR\aversion\x12B\n" +
 	"\x0frequest_timeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x0erequestTimeout\x12Q\n" +

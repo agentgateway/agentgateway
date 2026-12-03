@@ -1396,11 +1396,10 @@ spec:
                                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                                               type: string
                                                             verifySubjectAltNames:
-                                                              description: SANs to
-                                                                verify in the server
-                                                                certificate. Defaults
-                                                                to `sni`, or the destination
-                                                                hostname.
+                                                              description: |-
+                                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                                               items:
                                                                 maxLength: 256
                                                                 minLength: 1
@@ -2000,11 +1999,10 @@ spec:
                                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                                               type: string
                                                             verifySubjectAltNames:
-                                                              description: SANs to
-                                                                verify in the server
-                                                                certificate. Defaults
-                                                                to `sni`, or the destination
-                                                                hostname.
+                                                              description: |-
+                                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                                               items:
                                                                 maxLength: 256
                                                                 minLength: 1
@@ -2627,11 +2625,10 @@ spec:
                                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                                               type: string
                                                             verifySubjectAltNames:
-                                                              description: SANs to
-                                                                verify in the server
-                                                                certificate. Defaults
-                                                                to `sni`, or the destination
-                                                                hostname.
+                                                              description: |-
+                                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                                               items:
                                                                 maxLength: 256
                                                                 minLength: 1
@@ -3590,10 +3587,10 @@ spec:
                                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                                           type: string
                                                         verifySubjectAltNames:
-                                                          description: SANs to verify
-                                                            in the server certificate.
-                                                            Defaults to `sni`, or
-                                                            the destination hostname.
+                                                          description: |-
+                                                            SANs accepted for the server certificate; defaults to the destination hostname.
+                                                            With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                            If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                                           items:
                                                             maxLength: 256
                                                             minLength: 1
@@ -4772,11 +4769,10 @@ spec:
                                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                                               type: string
                                                             verifySubjectAltNames:
-                                                              description: SANs to
-                                                                verify in the server
-                                                                certificate. Defaults
-                                                                to `sni`, or the destination
-                                                                hostname.
+                                                              description: |-
+                                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                                               items:
                                                                 maxLength: 256
                                                                 minLength: 1
@@ -5376,11 +5372,10 @@ spec:
                                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                                               type: string
                                                             verifySubjectAltNames:
-                                                              description: SANs to
-                                                                verify in the server
-                                                                certificate. Defaults
-                                                                to `sni`, or the destination
-                                                                hostname.
+                                                              description: |-
+                                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                                               items:
                                                                 maxLength: 256
                                                                 minLength: 1
@@ -6354,10 +6349,10 @@ spec:
                                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                                           type: string
                                                         verifySubjectAltNames:
-                                                          description: SANs to verify
-                                                            in the server certificate.
-                                                            Defaults to `sni`, or
-                                                            the destination hostname.
+                                                          description: |-
+                                                            SANs accepted for the server certificate; defaults to the destination hostname.
+                                                            With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                            If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                                           items:
                                                             maxLength: 256
                                                             minLength: 1
@@ -9217,9 +9212,10 @@ spec:
                                         pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                         type: string
                                       verifySubjectAltNames:
-                                        description: SANs to verify in the server
-                                          certificate. Defaults to `sni`, or the destination
-                                          hostname.
+                                        description: |-
+                                          SANs accepted for the server certificate; defaults to the destination hostname.
+                                          With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                          If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                         items:
                                           maxLength: 256
                                           minLength: 1
@@ -12503,8 +12499,10 @@ spec:
                                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                       type: string
                                     verifySubjectAltNames:
-                                      description: SANs to verify in the server certificate.
-                                        Defaults to `sni`, or the destination hostname.
+                                      description: |-
+                                        SANs accepted for the server certificate; defaults to the destination hostname.
+                                        With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                        If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                       items:
                                         maxLength: 256
                                         minLength: 1
@@ -13460,9 +13458,10 @@ spec:
                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                               type: string
                                             verifySubjectAltNames:
-                                              description: SANs to verify in the server
-                                                certificate. Defaults to `sni`, or
-                                                the destination hostname.
+                                              description: |-
+                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                               items:
                                                 maxLength: 256
                                                 minLength: 1
@@ -13951,9 +13950,10 @@ spec:
                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                               type: string
                                             verifySubjectAltNames:
-                                              description: SANs to verify in the server
-                                                certificate. Defaults to `sni`, or
-                                                the destination hostname.
+                                              description: |-
+                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                               items:
                                                 maxLength: 256
                                                 minLength: 1
@@ -14467,9 +14467,10 @@ spec:
                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                               type: string
                                             verifySubjectAltNames:
-                                              description: SANs to verify in the server
-                                                certificate. Defaults to `sni`, or
-                                                the destination hostname.
+                                              description: |-
+                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                               items:
                                                 maxLength: 256
                                                 minLength: 1
@@ -15279,9 +15280,10 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                           type: string
                                         verifySubjectAltNames:
-                                          description: SANs to verify in the server
-                                            certificate. Defaults to `sni`, or the
-                                            destination hostname.
+                                          description: |-
+                                            SANs accepted for the server certificate; defaults to the destination hostname.
+                                            With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                            If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                           items:
                                             maxLength: 256
                                             minLength: 1
@@ -16281,9 +16283,10 @@ spec:
                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                               type: string
                                             verifySubjectAltNames:
-                                              description: SANs to verify in the server
-                                                certificate. Defaults to `sni`, or
-                                                the destination hostname.
+                                              description: |-
+                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                               items:
                                                 maxLength: 256
                                                 minLength: 1
@@ -16772,9 +16775,10 @@ spec:
                                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                               type: string
                                             verifySubjectAltNames:
-                                              description: SANs to verify in the server
-                                                certificate. Defaults to `sni`, or
-                                                the destination hostname.
+                                              description: |-
+                                                SANs accepted for the server certificate; defaults to the destination hostname.
+                                                With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                                If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                               items:
                                                 maxLength: 256
                                                 minLength: 1
@@ -17597,9 +17601,10 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                           type: string
                                         verifySubjectAltNames:
-                                          description: SANs to verify in the server
-                                            certificate. Defaults to `sni`, or the
-                                            destination hostname.
+                                          description: |-
+                                            SANs accepted for the server certificate; defaults to the destination hostname.
+                                            With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                                            If omitted with SPIFFE, accepts any SVID in the local trust domain.
                                           items:
                                             maxLength: 256
                                             minLength: 1
@@ -20927,8 +20932,10 @@ spec:
                         pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                         type: string
                       verifySubjectAltNames:
-                        description: SANs to verify in the server certificate. Defaults
-                          to `sni`, or the destination hostname.
+                        description: |-
+                          SANs accepted for the server certificate; defaults to the destination hostname.
+                          With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+                          If omitted with SPIFFE, accepts any SVID in the local trust domain.
                         items:
                           maxLength: 256
                           minLength: 1

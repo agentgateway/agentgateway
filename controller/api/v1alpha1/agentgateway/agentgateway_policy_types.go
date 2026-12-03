@@ -601,7 +601,9 @@ type BackendTLS struct {
 	// +optional
 	Sni *SNI `json:"sni,omitempty"`
 
-	// SANs to verify in the server certificate. Defaults to `sni`, or the destination hostname.
+	// SANs accepted for the server certificate; defaults to the destination hostname.
+	// With SPIFFE, accepts DNS names or SPIFFE IDs; only SPIFFE IDs select federated bundles.
+	// If omitted with SPIFFE, accepts any SVID in the local trust domain.
 	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16

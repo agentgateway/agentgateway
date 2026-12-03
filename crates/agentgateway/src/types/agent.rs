@@ -7,6 +7,7 @@ use std::num::NonZeroU16;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ::spiffe::TrustDomain;
 use anyhow::anyhow;
 use hashbrown::Equivalent;
 use heck::ToSnakeCase;
@@ -23,7 +24,7 @@ use serde::{Serialize, Serializer};
 use serde_json::Value;
 
 use crate::control::caclient::CaClient;
-use crate::control::spiffe::SpiffeClient;
+use crate::control::spiffe::{SpiffeClient, normalize_trust_domains};
 use crate::http::auth::{BackendAuth, BackendAuthCredential, BackendAuthKind};
 use crate::http::authorization::RuleSet;
 use crate::http::backendtls::ResolvedBackendTLS;
@@ -249,8 +250,16 @@ pub struct ServerTLSConfig {
 enum ServerTlsCertificateSource {
 	Static,
 	DynamicCa,
-	IstioWorkload { mtls: bool, default_alpns: Alpns },
-	Spiffe { default_alpns: Alpns },
+	IstioWorkload {
+		mtls: bool,
+		default_alpns: Alpns,
+	},
+	Spiffe {
+		default_alpns: Alpns,
+		/// Federated trust domains (beyond the gateway's own) whose client SVIDs this listener
+		/// accepts; the local trust domain is always implicit.
+		additional_trust_domains: Vec<TrustDomain>,
+	},
 }
 
 impl Eq for ServerTLSConfig {}
@@ -408,9 +417,12 @@ impl ServerTLSConfig {
 	}
 
 	/// Serving identity sourced from the SPIFFE Workload API
-	pub fn spiffe(default_alpns: Alpns) -> Self {
+	pub fn spiffe(default_alpns: Alpns, additional_trust_domains: Vec<String>) -> Self {
 		Self {
-			source: ServerTlsCertificateSource::Spiffe { default_alpns },
+			source: ServerTlsCertificateSource::Spiffe {
+				default_alpns,
+				additional_trust_domains: normalize_trust_domains(&additional_trust_domains),
+			},
 			base_config: None,
 			inputs: None,
 			insecure_fallback_verifier: None,
@@ -439,12 +451,16 @@ impl ServerTLSConfig {
 			return Ok(Arc::new(cert.server_config(alpns, *mtls)?));
 		}
 
-		if let ServerTlsCertificateSource::Spiffe { default_alpns } = &self.source {
+		if let ServerTlsCertificateSource::Spiffe {
+			default_alpns,
+			additional_trust_domains,
+		} = &self.source
+		{
 			let spiffe = spiffe.ok_or_else(|| anyhow!("SPIFFE source is required for spiffe TLS"))?;
 			let alpns = tls
 				.and_then(|t| t.alpn.clone())
 				.unwrap_or_else(|| default_alpns.clone());
-			return Ok(spiffe.server_config(alpns)?);
+			return Ok(spiffe.server_config(alpns, additional_trust_domains.clone())?);
 		}
 
 		let inputs = match self.inputs.as_ref() {
@@ -3628,6 +3644,30 @@ pub mod defaults {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn spiffe_listener_normalizes_trust_domains_at_config_load() {
+		let config = ServerTLSConfig::spiffe(
+			vec![],
+			["Z.example", "bad domain", "", "a_example", "z.EXAMPLE"]
+				.map(String::from)
+				.to_vec(),
+		);
+		let ServerTlsCertificateSource::Spiffe {
+			additional_trust_domains,
+			..
+		} = config.source
+		else {
+			panic!("expected SPIFFE listener TLS");
+		};
+		assert_eq!(
+			additional_trust_domains,
+			[
+				TrustDomain::new("a_example").unwrap(),
+				TrustDomain::new("z.example").unwrap(),
+			]
+		);
+	}
 
 	#[cfg(feature = "fips")]
 	fn fips_test_certificate() -> (Vec<u8>, Vec<u8>) {

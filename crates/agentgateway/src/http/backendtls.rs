@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use ::spiffe::TrustDomain;
 use agent_core::strng;
 use agent_core::strng::Strng;
 use arc_swap::ArcSwap;
@@ -11,6 +12,7 @@ use rustls_pki_types::{CertificateDer, ServerName};
 use serde::Serializer;
 use tracing::{info, trace, warn};
 
+use crate::control::spiffe::trust_domains_from_sans;
 use crate::resource_manager::FileAccess;
 use crate::serdes::{schema_de, schema_ser};
 use crate::transport::tls;
@@ -140,8 +142,10 @@ pub struct SpiffeBackendTLS {
 	/// Explicit ALPN protocols; `None` means the default `h2,http/1.1` (and allows a per-request
 	/// HTTP-version hint to narrow the offered set).
 	pub alpn: Option<Vec<String>>,
-	/// Expected upstream SPIFFE IDs to pin; empty means accept any SVID chaining to the bundle.
+	/// Expected upstream DNS names or SPIFFE IDs; empty means accept any local-domain SVID.
 	pub verify_sans: Vec<String>,
+	/// Trust domains derived from `verify_sans` when configuration is built.
+	pub trust_domains: Vec<TrustDomain>,
 }
 
 impl BackendTLS {
@@ -325,8 +329,10 @@ pub struct LocalBackendTLS {
 	key_exchange_groups: Option<Vec<tls::KeyExchangeGroup>>,
 	/// Get the gateway's client identity and trust roots from the SPIFFE Workload API.
 	/// Mutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.
-	/// Pin specific upstream SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`);
-	/// If `subjectAltNames` is omitted, any SVID chaining to the SPIFFE trust bundle is accepted
+	/// Verify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).
+	/// Only SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.
+	/// The backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID
+	/// from the gateway's local trust domain is accepted.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub spiffe: Option<LocalSpiffeBackendTLS>,
 }
@@ -334,7 +340,7 @@ pub struct LocalBackendTLS {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct LocalSpiffeBackendTLS {} // Empty config for now, allows values to be added in the future.
+pub struct LocalSpiffeBackendTLS {}
 
 #[derive(Default, Debug)]
 pub struct ResolvedBackendTLS {
@@ -573,9 +579,12 @@ impl ResolvedBackendTLS {
 					"backend TLS 'spiffe' is mutually exclusive with 'cert'/'key'/'root'/'insecure'/'insecureHost'/'keyExchangeGroups'"
 				);
 			}
+			let verify_sans = self.subject_alt_names.unwrap_or_default();
+			let trust_domains = trust_domains_from_sans(&verify_sans)?;
 			BackendTLSSource::Spiffe(SpiffeBackendTLS {
 				alpn: self.alpn,
-				verify_sans: self.subject_alt_names.unwrap_or_default(),
+				verify_sans,
+				trust_domains,
 			})
 		} else {
 			let files = FileSources {
@@ -892,10 +901,105 @@ mod hot_reload_tests {
 	}
 }
 
-#[cfg(all(test, feature = "fips"))]
+#[cfg(test)]
 mod tests {
 	use super::*;
 
+	#[test]
+	fn spiffe_backend_derives_trust_domains_at_config_load() {
+		let sans = [
+			"spiffe://Z.example/service",
+			"api.partner.example",
+			"spiffe://a_example/service",
+			"spiffe://z.EXAMPLE/another",
+		]
+		.map(String::from)
+		.to_vec();
+		let config = ResolvedBackendTLS {
+			spiffe: true,
+			subject_alt_names: Some(sans.clone()),
+			..Default::default()
+		}
+		.try_into()
+		.unwrap();
+		let BackendTLSSource::Spiffe(config) = config.source else {
+			panic!("expected SPIFFE backend TLS");
+		};
+		assert_eq!(
+			config.trust_domains,
+			[
+				TrustDomain::new("a_example").unwrap(),
+				TrustDomain::new("z.example").unwrap(),
+			]
+		);
+		assert_eq!(config.verify_sans, sans);
+	}
+
+	#[test]
+	fn spiffe_backend_dns_sans_do_not_add_trust_domains() {
+		let sans = vec![
+			"federated.example".to_string(),
+			"api.partner.example".to_string(),
+		];
+		let config = ResolvedBackendTLS {
+			spiffe: true,
+			subject_alt_names: Some(sans.clone()),
+			..Default::default()
+		}
+		.try_into()
+		.unwrap();
+		let BackendTLSSource::Spiffe(config) = config.source else {
+			panic!("expected SPIFFE backend TLS");
+		};
+		assert!(config.trust_domains.is_empty());
+		assert_eq!(config.verify_sans, sans);
+	}
+
+	#[test]
+	fn spiffe_backend_rejects_invalid_sans_at_config_load() {
+		for san in [
+			"",
+			"bad domain",
+			"https://example.org/service",
+			"spiffe://",
+			"spiffe://example.org:443/service",
+			"spiffe://example.org/service?query=1",
+		] {
+			let result = ResolvedBackendTLS {
+				spiffe: true,
+				subject_alt_names: Some(vec![
+					"spiffe://example.org/valid".to_string(),
+					san.to_string(),
+				]),
+				..Default::default()
+			}
+			.try_into();
+			assert!(
+				result
+					.unwrap_err()
+					.to_string()
+					.contains("invalid SPIFFE verification SAN"),
+				"invalid SAN {san:?} must reject the backend TLS configuration"
+			);
+		}
+	}
+
+	#[test]
+	fn spiffe_backend_without_sans_has_no_federated_domains() {
+		let config = ResolvedBackendTLS {
+			spiffe: true,
+			..Default::default()
+		}
+		.try_into()
+		.unwrap();
+		let BackendTLSSource::Spiffe(config) = config.source else {
+			panic!("expected SPIFFE backend TLS");
+		};
+		assert!(config.trust_domains.is_empty());
+		assert!(config.verify_sans.is_empty());
+	}
+
+	#[cfg(feature = "fips")]
 	#[test]
 	fn fips_config_backend_tls_rejects_non_approved_key_exchange_group() {
 		let result = ResolvedBackendTLS {

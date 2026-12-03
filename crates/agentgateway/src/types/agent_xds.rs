@@ -447,7 +447,7 @@ fn server_tls_config_from_proto(
 					.to_string(),
 			);
 		}
-		return ServerTLSConfig::spiffe(default_alpns);
+		return ServerTLSConfig::spiffe(default_alpns, value.spiffe_additional_trust_domains.clone());
 	}
 
 	if certificate_source == proto::agent::tls_config::CertificateSource::DynamicCa {
