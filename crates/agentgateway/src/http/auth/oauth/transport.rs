@@ -89,11 +89,7 @@ fn token_endpoint_backend_error(status: StatusCode, source: anyhow::Error) -> Ba
 		debug!(%status, error = %source, "oauth token exchange rejected gateway credentials");
 		BackendAuthError::local(anyhow!("token exchange returned status {status}"))
 	} else {
-		if status.is_server_error() {
-			warn!(%status, error = %source, "oauth token exchange returned non-success status");
-		} else {
-			debug!(%status, error = %source, "oauth token exchange returned non-success status");
-		}
+		warn!(%status, error = %source, "oauth token exchange returned non-success status");
 		BackendAuthError::credential_provider(anyhow!("token exchange returned status {status}"))
 	}
 }
@@ -147,25 +143,25 @@ impl TokenResponse {
 					.into(),
 				);
 			}
-		} else if require_token_type || self.token_type.is_some() {
-			// Only bearer-style tokens are forwarded
-			let Some(token_type) = self.token_type.as_deref() else {
-				return Err(
-					BackendAuthError::credential_provider(anyhow!(
-						"token exchange response missing token_type"
-					))
-					.into(),
-				);
-			};
-			if !token_type.eq_ignore_ascii_case("Bearer") {
-				return Err(
-					BackendAuthError::credential_provider(anyhow!(
-						"token exchange returned unsupported token_type: {token_type}",
-					))
-					.into(),
-				);
+		} else {
+			if require_token_type || self.token_type.is_some() {
+				let Some(token_type) = self.token_type.as_deref() else {
+					return Err(
+						BackendAuthError::credential_provider(anyhow!(
+							"token exchange response missing token_type"
+						))
+						.into(),
+					);
+				};
+				if !token_type.eq_ignore_ascii_case("Bearer") {
+					return Err(
+						BackendAuthError::credential_provider(anyhow!(
+							"token exchange returned unsupported token_type: {token_type}",
+						))
+						.into(),
+					);
+				}
 			}
-
 			if let (Some(expected), Some(issued)) = (expected_issued_token_type, &self.issued_token_type)
 			{
 				let issued = OAuthTokenType::from_urn(issued).ok_or_else(|| {
