@@ -12,7 +12,6 @@ use super::{
 	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthClientAuthMethod, OAuthGrantType,
 	OAuthTokenExchangeAuth, OAuthTokenType, sign_client_assertion,
 };
-use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
@@ -24,7 +23,7 @@ use crate::json;
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference};
+use crate::types::agent::{Backend, BackendTrafficPolicy, ResourceName, SimpleBackendReference};
 
 /// Default token-endpoint timeout, overridable by backend request-timeout policy
 const DEFAULT_TOKEN_ENDPOINT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -324,14 +323,27 @@ pub(super) async fn request_token_at_uri(
 	client: &PolicyClient,
 	spec: &TokenRequestSpec<'_>,
 	req: &ExchangeRequest,
+	backend_tls: Option<&crate::http::backendtls::BackendTLS>,
 	timeout: Duration,
 	response_limit: usize,
 ) -> Result<TokenEndpointResponse, FetchError> {
 	let mut req = build_token_request(spec, req)?;
 	req.extensions_mut().insert(BackendRequestTimeout(timeout));
-	req.extensions_mut().insert(DynamicBackendAddressValidation);
+	let policies = if req.uri().scheme() == Some(&::http::uri::Scheme::HTTPS) {
+		vec![BackendTrafficPolicy::BackendTLS(
+			backend_tls
+				.cloned()
+				.unwrap_or_else(|| crate::http::backendtls::SYSTEM_TRUST.clone()),
+		)]
+	} else {
+		vec![]
+	};
 	let resp = client
-		.simple_call(req)
+		.call_with_explicit_policies_list(
+			req,
+			Backend::Dynamic(ResourceName::new("token-exchange".into(), "".into()), None),
+			policies,
+		)
 		.await
 		.map_err(classify_token_endpoint_call_error)?;
 	decode_token_response_with_limit(resp, spec, response_limit).await
