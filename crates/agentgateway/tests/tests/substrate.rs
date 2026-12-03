@@ -45,13 +45,13 @@ fn substrate_control_api_wire_tags() {
 			name: "b".into(),
 		}),
 		options: Some(protos::ateapi::MintActorCertificateOptions {
-			actor_uid: "uid-1".into(),
+			uid: "uid-1".into(),
 		}),
 		certificate_signing_request: vec![1, 2, 3],
 	};
 	assert_eq!(
 		prost::Message::encode_to_vec(&request),
-		b"\x0a\x06\x0a\x01a\x12\x01b\x1a\x03\x01\x02\x03\x22\x07\x0a\x05uid-1",
+		b"\x0a\x06\x0a\x01a\x12\x01b\x12\x03\x01\x02\x03\x1a\x07\x0a\x05uid-1",
 	);
 }
 
@@ -2529,7 +2529,9 @@ async fn substrate_egress_presents_selected_client_certificate(
 	use api::client_certificate_source::Source;
 	let source = actor_minted.map(|actor_minted| {
 		if actor_minted {
-			Source::ActorCertificate(api::ActorClientCertificateSource {})
+			Source::ActorCertificate(api::ActorClientCertificateSource {
+				key_type: api::ActorCertificateKeyType::EcdsaP256.into(),
+			})
 		} else {
 			Source::CredentialProviderBundle(protos::ateapi::ClientCertificateProviderBundle {
 				credential_uri: URI.to_owned(),

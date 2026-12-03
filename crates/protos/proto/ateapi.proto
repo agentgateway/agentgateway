@@ -123,7 +123,14 @@ message ClientCertificateProviderBundle {
 }
 
 // Reserved for the Substrate egress gateway's actor certificate issuer.
-message ActorClientCertificateSource {}
+message ActorClientCertificateSource {
+  ActorCertificateKeyType key_type = 1;
+}
+
+enum ActorCertificateKeyType {
+  ACTOR_CERTIFICATE_KEY_TYPE_UNSPECIFIED = 0;
+  ACTOR_CERTIFICATE_KEY_TYPE_ECDSA_P256 = 1;
+}
 
 message TLSPassthroughRule {
   repeated string hostnames = 1;
@@ -173,17 +180,15 @@ message MintActorJwtResponse {
 }
 
 message MintActorCertificateRequest {
-  reserved 2;
-  reserved "actor_uid";
-
   // The actor's atespace and name are required.
   ObjectRef actor = 1;
-  bytes certificate_signing_request = 3;
-  MintActorCertificateOptions options = 4;
+  bytes certificate_signing_request = 2;
+  MintActorCertificateOptions options = 3;
 }
 
 message MintActorCertificateOptions {
-  string actor_uid = 1;
+  // UID of the actor referenced by MintActorCertificateRequest.actor.
+  string uid = 1;
 }
 
 message MintActorCertificateResponse {

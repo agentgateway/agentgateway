@@ -417,7 +417,11 @@ impl SubstrateEgress {
 	) -> Result<ClientCertificate, ProxyError> {
 		use protos::ateapi::client_certificate_source::Source;
 		match &source.source {
-			Some(Source::ActorCertificate(_)) => self.actor_client_certificate(client, identity).await,
+			Some(Source::ActorCertificate(source)) => {
+				self
+					.actor_client_certificate(client, identity, source.key_type())
+					.await
+			},
 			Some(Source::CredentialProviderBundle(bundle)) => {
 				self
 					.provider_client_certificate(client, identity, &bundle.credential_uri)
@@ -478,7 +482,17 @@ impl SubstrateEgress {
 		&self,
 		client: &PolicyClient,
 		identity: &ActorIdentity,
+		key_type: protos::ateapi::ActorCertificateKeyType,
 	) -> Result<ClientCertificate, ProxyError> {
+		use protos::ateapi::ActorCertificateKeyType;
+		let algorithm = match key_type {
+			ActorCertificateKeyType::EcdsaP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+			ActorCertificateKeyType::Unspecified => {
+				return Err(ProxyError::SubstrateEgressDenied(
+					"unsupported actor client certificate key type".to_owned(),
+				));
+			},
+		};
 		let actor_uid = identity.actor_uid.clone().ok_or_else(|| {
 			ProxyError::SubstrateEgressDenied("actor identity is missing a UID".to_owned())
 		})?;
@@ -493,7 +507,7 @@ impl SubstrateEgress {
 			return Ok(cert);
 		}
 
-		let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|error| {
+		let key = rcgen::KeyPair::generate_for(algorithm).map_err(|error| {
 			ProxyError::SubstrateEgressUnavailable(format!(
 				"could not generate actor client certificate key: {error}"
 			))
@@ -514,7 +528,7 @@ impl SubstrateEgress {
 				name: identity.actor_name.clone(),
 			}),
 			options: Some(protos::ateapi::MintActorCertificateOptions {
-				actor_uid: actor_uid.clone(),
+				uid: actor_uid.clone(),
 			}),
 			certificate_signing_request: csr.der().to_vec(),
 		});
@@ -995,7 +1009,11 @@ mod tests {
 		let (jwt, cert) = tokio::time::timeout(Duration::from_secs(10), async {
 			tokio::join!(
 				policy.actor_jwt(&client, &identity, &source, None),
-				policy.actor_client_certificate(&client, &identity),
+				policy.actor_client_certificate(
+					&client,
+					&identity,
+					protos::ateapi::ActorCertificateKeyType::EcdsaP256
+				),
 			)
 		})
 		.await
@@ -1269,7 +1287,13 @@ mod tests {
 			actor_name: "my-actor".into(),
 			actor_uid: Some("uid-1".into()),
 		};
-		let fetch = |identity| policy.actor_client_certificate(&client, identity);
+		let fetch = |identity| {
+			policy.actor_client_certificate(
+				&client,
+				identity,
+				protos::ateapi::ActorCertificateKeyType::EcdsaP256,
+			)
+		};
 		let first = fetch(&identity).await.unwrap().leaf_sha256();
 		assert_eq!(fetch(&identity).await.unwrap().leaf_sha256(), first);
 		assert_eq!(calls.load(Ordering::Relaxed), 1);
