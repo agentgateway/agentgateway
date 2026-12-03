@@ -96,6 +96,7 @@ pub trait ResponseType: Send + Sync {
 	) -> anyhow::Result<()>;
 	fn serialize(&self) -> serde_json::Result<Vec<u8>>;
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ResponseText, &mut String));
+	fn log_client_tool_calls(&mut self) {}
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -582,6 +583,14 @@ impl OutputMessage {
 				},
 			})
 			.collect()
+	}
+}
+
+fn logged_tool_arguments(raw: &str) -> serde_json::Value {
+	match serde_json::from_str(raw) {
+		Ok(arguments) => arguments,
+		Err(_) if raw.trim().is_empty() => serde_json::Value::Object(serde_json::Map::new()),
+		Err(_) => serde_json::Value::String(raw.to_owned()),
 	}
 }
 

@@ -256,7 +256,17 @@ struct ProviderResponse<T> {
 	response: T,
 	usage: Option<ProviderUsage>,
 	id: Option<Strng>,
+	tool_calls: ToolCallSource,
 	finish_reasons: Option<Vec<Strng>>,
+}
+
+enum ToolCallSource {
+	Provider {
+		tool_calls: Vec<crate::OutputMessagePart>,
+		/// The client's finish reason, even when it received none of these calls.
+		finish_reason: Option<Strng>,
+	},
+	ClientResponse,
 }
 
 impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderResponse<T> {
@@ -276,6 +286,20 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 		}
 		response.response_id = self.id.clone();
 		response.finish_reasons = self.finish_reasons.clone();
+		if log_content.tool_calls
+			&& let ToolCallSource::Provider {
+				tool_calls,
+				finish_reason,
+			} = &self.tool_calls
+		{
+			response.output_messages = (!tool_calls.is_empty()).then(|| {
+				vec![crate::OutputMessage {
+					role: agent_core::strng::literal!("assistant"),
+					content: tool_calls.clone(),
+					finish_reason: finish_reason.clone(),
+				}]
+			});
+		}
 		response
 	}
 
@@ -296,6 +320,10 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(crate::types::ResponseText, &mut String)) {
 		self.response.visit_text_mut(f)
+	}
+
+	fn log_client_tool_calls(&mut self) {
+		self.tool_calls = ToolCallSource::ClientResponse;
 	}
 }
 
@@ -424,5 +452,73 @@ mod tests {
 			json!("{\"location\": \"Par")
 		);
 		assert_eq!(tool_arguments_to_input("  "), json!("  "));
+	}
+
+	#[rstest::rstest]
+	#[case::cut_off("length", true, Some("max_tokens"))]
+	#[case::call_dropped("tool_calls", true, Some("end_turn"))]
+	#[case::logging_disabled("length", false, None)]
+	fn tool_calls_are_logged_as_the_provider_sent_them(
+		#[case] finish_reason: &str,
+		#[case] tool_calls: bool,
+		#[case] logged_finish_reason: Option<&str>,
+	) {
+		let provider = json!({
+			"id": "chatcmpl-1",
+			"object": "chat.completion",
+			"created": 1,
+			"model": "gpt-x",
+			"choices": [{
+				"index": 0,
+				"message": {
+					"role": "assistant",
+					"content": null,
+					"tool_calls": [{
+						"id": "call_1",
+						"type": "function",
+						"function": {"name": "get_weather", "arguments": "{\"location\": \"Par"},
+					}],
+				},
+				"finish_reason": finish_reason,
+			}, {
+				"index": 1,
+				"message": {
+					"role": "assistant",
+					"content": null,
+					"tool_calls": [{
+						"id": "call_2",
+						"type": "function",
+						"function": {"name": "get_time", "arguments": "{}"},
+					}],
+				},
+				"finish_reason": "tool_calls",
+			}],
+		});
+		let bytes = bytes::Bytes::from(serde_json::to_vec(&provider).unwrap());
+		let response = super::completions::from_messages::translate_response(&bytes, "gpt-x").unwrap();
+
+		let logged = response.to_llm_response(crate::LogContentFields {
+			completion: false,
+			tool_calls,
+		});
+
+		let expected = logged_finish_reason.map(|finish_reason| {
+			json!([{
+				"role": "assistant",
+				"content": [{
+					"type": "tool_call",
+					"id": "call_1",
+					"name": "get_weather",
+					"arguments": "{\"location\": \"Par",
+				}],
+				"finish_reason": finish_reason,
+			}])
+		});
+		assert_eq!(
+			logged
+				.output_messages
+				.map(|m| serde_json::to_value(m).unwrap()),
+			expected
+		);
 	}
 }

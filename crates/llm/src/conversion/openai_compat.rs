@@ -520,6 +520,7 @@ pub mod to_responses {
 	use types::completions::typed as completions;
 	use types::responses::typed as responses;
 
+	use crate::conversion::ToolCallSource;
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
@@ -537,17 +538,23 @@ pub mod to_responses {
 			.map_err(logged_response_parsing(bytes))?;
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons = resp.finish_reasons();
+		let tool_calls = types::completions::typed_tool_calls(&resp);
 		let mut typed = translate_response_internal(resp, model);
 		if let Some(namespaces) = namespaces {
 			namespaces.restore_response(&mut typed);
 		}
 		let passthrough =
 			json::convert::<_, types::responses::Response>(&typed).map_err(AIError::ResponseParsing)?;
+		let finish_reason = Some(strng::new(&passthrough.status));
 		Ok(Box::new(super::super::ProviderResponse {
 			response: passthrough,
 			usage: None,
 			id,
 			finish_reasons,
+			tool_calls: ToolCallSource::Provider {
+				tool_calls,
+				finish_reason,
+			},
 		}))
 	}
 

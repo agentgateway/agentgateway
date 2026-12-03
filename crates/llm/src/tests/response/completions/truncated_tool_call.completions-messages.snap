@@ -33,7 +33,7 @@ info:
         "type": "tool_use",
         "id": "call_1",
         "name": "get_weather",
-        "input": "{\"location\": \"Par"
+        "input": {}
       }
     ],
     "model": "gpt-x",

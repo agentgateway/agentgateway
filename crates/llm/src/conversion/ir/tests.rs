@@ -619,6 +619,103 @@ fn drops_completions_legacy_function_call() {
 	);
 }
 
+#[rstest]
+#[case::object("{\"location\": \"Paris\"}", Some(json!({"location": "Paris"})), &[])]
+#[case::empty("", Some(json!({})), &[])]
+#[case::null("null", Some(json!({})), &[])]
+#[case::cut_in_first_value("{\"location\": \"Par", Some(json!({})), &[ARGUMENTS])]
+#[case::cut_after_a_member(
+	"{\"title\": \"Paris\", \"body\": \"Paris began",
+	Some(json!({"title": "Paris"})),
+	&[ARGUMENTS]
+)]
+#[case::cut_after_a_closed_value(
+	"{\"title\": \"Paris\", \"tags\": [\"a\", \"b\"]",
+	Some(json!({"title": "Paris", "tags": ["a", "b"]})),
+	&[ARGUMENTS]
+)]
+#[case::cut_in_a_nested_value(
+	"{\"title\": \"Paris\", \"meta\": {\"year\": 1, \"by\": \"Ann",
+	Some(json!({"title": "Paris"})),
+	&[ARGUMENTS]
+)]
+#[case::number_may_be_cut("{\"title\": \"Paris\", \"year\": 17", Some(json!({"title": "Paris"})), &[ARGUMENTS])]
+#[case::escaped_quote_and_comma(
+	"{\"quote\": \"say \\\"hi, there\\\"\", \"body\": \"cut",
+	Some(json!({"quote": "say \"hi, there\""})),
+	&[ARGUMENTS]
+)]
+#[case::not_an_object("[\"Paris\"]", None, &["choices[0].message.tool_calls[0]"])]
+#[case::number_then_space(
+	"{\"title\": \"Paris\", \"year\": 17 ",
+	Some(json!({"title": "Paris", "year": 17})),
+	&[ARGUMENTS]
+)]
+#[case::cut_after_true("{\"enabled\": true", Some(json!({"enabled": true})), &[ARGUMENTS])]
+#[case::cut_after_false("{\"enabled\": false", Some(json!({"enabled": false})), &[ARGUMENTS])]
+#[case::cut_after_null("{\"note\": null", Some(json!({"note": null})), &[ARGUMENTS])]
+#[case::cut_in_a_literal("{\"title\": \"Paris\", \"enabled\": tru", Some(json!({"title": "Paris"})), &[ARGUMENTS])]
+#[case::not_json("Paris", None, &["choices[0].message.tool_calls[0]"])]
+#[case::malformed_object("{BAD}", None, &["choices[0].message.tool_calls[0]"])]
+#[case::malformed_after_a_member("{\"count\": 17, BAD", None, &["choices[0].message.tool_calls[0]"])]
+fn reads_tool_arguments_at_token_limit(
+	#[case] arguments: &str,
+	#[case] expected: Option<Value>,
+	#[case] expected_dropped: &[&str],
+) {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "length", "message": {
+			"role": "assistant",
+			"content": null,
+			"tool_calls": [
+				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": arguments}},
+			],
+		}},
+	]));
+	let mut dropped = ir::Drops::new(true);
+	let reply = ir::completions::reply::parse(reply, &mut dropped).expect("parses");
+	let wire = serde_json::to_value(ir::messages::reply::render(reply)).expect("serializes");
+	let dropped = dropped
+		.list
+		.iter()
+		.map(|dropped| dropped.path.as_str())
+		.collect::<Vec<_>>();
+	match expected {
+		Some(input) => assert_eq!(wire["content"][0]["input"], input),
+		None => assert_eq!(wire["content"], json!([])),
+	}
+	assert_eq!(dropped, expected_dropped);
+}
+
+const ARGUMENTS: &str = "choices[0].message.tool_calls[0].function.arguments";
+
+#[test]
+fn drops_tool_call_with_broken_arguments_in_a_finished_reply() {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "tool_calls", "message": {
+			"role": "assistant",
+			"content": null,
+			"tool_calls": [{"type": "function", "id": "call_1", "function": {
+				"name": "lookup",
+				"arguments": "{\"path\": \"/tmp\", \"recursive\": tru",
+			}}],
+		}},
+	]));
+	let mut dropped = ir::Drops::new(true);
+	let reply = ir::completions::reply::parse(reply, &mut dropped).expect("parses");
+	let wire = serde_json::to_value(ir::messages::reply::render(reply)).expect("serializes");
+	assert_eq!(wire["content"], json!([]));
+	assert_eq!(wire["stop_reason"], "end_turn");
+	assert_eq!(
+		dropped
+			.list
+			.iter()
+			.map(|dropped| dropped.path.as_str())
+			.collect::<Vec<_>>(),
+		["choices[0].message.tool_calls[0]"]
+	);
+}
+
 #[test]
 fn skips_empty_completions_text_and_refusal() {
 	let reply = completions_reply(&json!([

@@ -999,6 +999,7 @@ pub mod to_completions {
 	use serde_json::Value;
 
 	use super::*;
+	use crate::conversion::ToolCallSource;
 	use crate::types::completions::typed as completions;
 	use crate::{StreamingUsageGuard, json, parse};
 
@@ -1016,6 +1017,7 @@ pub mod to_completions {
 			usage: None,
 			id: resp.response_id.as_deref().map(strng::new),
 			finish_reasons: resp.finish_reasons(),
+			tool_calls: ToolCallSource::ClientResponse,
 		}))
 	}
 
