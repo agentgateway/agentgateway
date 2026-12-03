@@ -1349,7 +1349,11 @@ impl AIProvider {
 				&& let AIProvider::Custom(provider) = self
 				&& let Some(path) = provider.formats.iter().find_map(|f| {
 					let path = f.path.as_deref()?;
-					(req.uri().path().strip_prefix("/v1")? == f.format.detect_path()?).then_some(path)
+					req
+						.uri()
+						.path()
+						.ends_with(f.format.detect_path()?)
+						.then_some(path)
 				}) {
 				return http::modify_req_uri(req, |uri| Self::set_path_and_query(uri, path));
 			}
