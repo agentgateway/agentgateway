@@ -253,6 +253,49 @@ impl PartialEq for Value<'_> {
 	}
 }
 
+/// For `map()` / `filter()`, whose loop step is `@result + [e]` or `cond ? @result + [e] : @result`
+/// under an always-true loop condition, the optional `cond` and the `[e]` appended on each step.
+/// Users cannot name `@result`, so nothing observes the list between steps and it can be built in
+/// place instead of copied on every step.
+fn append_step(
+	comprehension: &crate::common::ast::ComprehensionExpr,
+) -> Option<(Option<&Expression>, &Expression)> {
+	let is_accu = |e: &Expression| matches!(&e.expr, Expr::Ident(n) if *n == comprehension.accu_var);
+	let always = matches!(
+		&comprehension.loop_cond.expr,
+		Expr::Literal(CelVal::Boolean(true)) | Expr::Inline(Value::Bool(true))
+	);
+	if comprehension.accu_var != "@result" || !always {
+		return None;
+	}
+	let (cond, add) = match &comprehension.loop_step.expr {
+		Expr::Call(call)
+			if call.func_name == operators::CONDITIONAL
+				&& call.args.len() == 3
+				&& is_accu(&call.args[2]) =>
+		{
+			(Some(&call.args[0]), &call.args[1])
+		},
+		_ => (None, &comprehension.loop_step),
+	};
+	let Expr::Call(add) = &add.expr else {
+		return None;
+	};
+	if add.func_name != operators::ADD
+		|| add.target.is_some()
+		|| add.args.len() != 2
+		|| !is_accu(&add.args[0])
+	{
+		return None;
+	}
+	let elems = &add.args[1];
+	match &elems.expr {
+		Expr::List(l) if l.optional_indices.is_empty() => Some((cond, elems)),
+		Expr::Inline(Value::List(_)) => Some((cond, elems)),
+		_ => None,
+	}
+}
+
 /// For `all()` / `exists()`, whose loop step is `@result && x` / `@result || x`, the step value
 /// that decides the result even if another element errored: `false` for `&&`, `true` for `||`.
 fn absorbing_value(comprehension: &crate::common::ast::ComprehensionExpr) -> Option<bool> {
@@ -1094,6 +1137,35 @@ impl<'a> Value<'a> {
 		let accu_init = Value::resolve(&comprehension.accu_init, ctx, resolver)?;
 		let iter = Value::resolve_materialized(&comprehension.iter_range, ctx, resolver)?;
 		let mut accu = accu_init;
+		if let Some((cond, elems)) = append_step(comprehension)
+			&& let Value::List(init) = &accu
+		{
+			let mut out = init.as_ref().to_vec();
+			let mut step = |item: Value<'vars>| -> Result<(), ExecutionError> {
+				let with_iter = SingleVarResolver::new(resolver, &comprehension.iter_var, item);
+				if let Some(cond) = cond
+					&& !Value::resolve(cond, ctx, &with_iter)?.to_bool()?
+				{
+					return Ok(());
+				}
+				match Value::resolve(elems, ctx, &with_iter)? {
+					Value::List(l) => out.extend(l.as_ref().iter().cloned()),
+					_ => return Err(ExecutionError::NoSuchOverload),
+				}
+				Ok(())
+			};
+			match iter {
+				Value::List(items) => items.as_ref().iter().try_for_each(|i| step(i.clone()))?,
+				Value::Map(map) => map.iter_keys().try_for_each(|k| step(Value::from(k)))?,
+				_ => return Err(crate::ExecutionError::NoSuchOverload),
+			}
+			let comp_resolver = SingleVarResolver::new(
+				resolver,
+				&comprehension.accu_var,
+				Value::List(ListValue::PartiallyOwned(out.into())),
+			);
+			return Value::resolve(&comprehension.result, ctx, &comp_resolver);
+		}
 		let absorbing = absorbing_value(comprehension);
 		let mut pending = None;
 		match iter {
@@ -1636,6 +1708,27 @@ mod tests {
 			program.execute_with(&ctx, &vars),
 			Err(ExecutionError::UnsupportedListIndex(Value::Float(0.5)))
 		);
+	}
+
+	#[test]
+	fn test_map_and_filter() {
+		let big: Vec<Value> = (0..100_000).map(Value::Int).collect();
+		let mut vars = MapResolver::new();
+		vars.add_variable_from_value("big", Value::List(ListValue::PartiallyOwned(big.into())));
+		let ctx = Context::default();
+		for expr in [
+			"[1, 2, 3].map(x, x * 2) == [2, 4, 6]",
+			"[1, 2, 3].map(x, x > 1, x) == [2, 3]",
+			"[1, 2, 3].filter(x, x != 2) == [1, 3]",
+			"[1, 2].map(x, 0) == [0, 0]",
+			"{'a': 1, 'b': 2}.map(k, k) == ['a', 'b']",
+			"[[1], [2]].map(x, x.map(y, y + 1)) == [[2], [3]]",
+			// Quadratic in the list's length if each step copies the list built so far.
+			"big.map(x, x).size() == 100000 && big.filter(x, true).size() == 100000",
+		] {
+			let program = Program::compile(expr).unwrap();
+			assert_eq!(program.execute_with(&ctx, &vars), Ok(true.into()), "{expr}");
+		}
 	}
 
 	#[test]
