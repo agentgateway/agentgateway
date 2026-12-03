@@ -19,7 +19,7 @@ use super::{
 	CacheTokenConvention, LLMInfo, LLMResponse, Provider, anthropic, azure, bedrock, gemini, openai,
 	vertex,
 };
-use crate::{ModelCatalogSource, apply, schema};
+use crate::{ModelCatalogSource, apply, schema, schema_enum};
 
 mod model;
 pub mod refresh;
@@ -433,6 +433,20 @@ impl CatalogSnapshot {
 	/// Looks up one model in this immutable snapshot.
 	pub(crate) fn model(&self, provider: &str, model: &str) -> Option<&Model> {
 		self.catalog.as_ref()?.resolve(provider, model)
+	}
+
+	/// Whether one model can be priced, before any usage is known.
+	pub(crate) fn cost_status(&self, provider: &str, model: &str) -> CostLookupStatus {
+		let Some(catalog) = self.catalog.as_ref() else {
+			return CostLookupStatus::NoCatalog;
+		};
+		match catalog.resolve_entry(provider, model) {
+			None => CostLookupStatus::Missing,
+			Some((_, entry)) if entry.effective_rates(0, &PricingTier::Standard).is_empty() => {
+				CostLookupStatus::Unpriced
+			},
+			Some(_) => CostLookupStatus::Exact,
+		}
 	}
 
 	/// Borrow model IDs for one provider from this immutable snapshot.
@@ -984,7 +998,8 @@ fn watch_catalog_files(
 	Ok(task.abort_handle())
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, EncodeLabelValue)]
+#[apply(schema_enum!)]
+#[derive(Default, EncodeLabelValue)]
 pub enum CostLookupStatus {
 	Exact,
 	Unpriced,
@@ -993,7 +1008,7 @@ pub enum CostLookupStatus {
 	NoCatalog,
 }
 
-fn status_name(status: CostLookupStatus) -> &'static str {
+pub(crate) fn status_name(status: CostLookupStatus) -> &'static str {
 	match status {
 		CostLookupStatus::Exact => "exact",
 		CostLookupStatus::Unpriced => "unpriced",
