@@ -29,7 +29,7 @@
 		"@tanstack/react-router": "=1.170.45",
 		"antd": "=6.6.8",
 		"dayjs": "=1.11.23",
-		"dompurify": "=3.4.17",
+		"dompurify": "=3.4.18",
 		"js-yaml": "=5.5.0",
 		"lucide-react": "=1.60.0",
 		"marked": "=18.1.1",
