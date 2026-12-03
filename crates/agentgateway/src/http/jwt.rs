@@ -66,6 +66,8 @@ pub enum JwkError {
 		key_id: String,
 		curve: EllipticCurve,
 	},
+	#[error("the JWKS contains no usable keys")]
+	NoUsableKeys,
 }
 
 #[derive(Clone)]
@@ -383,27 +385,25 @@ impl Provider {
 			_ => None,
 		};
 
+		let jwk_count = jwks.keys.len();
 		for jwk in jwks.keys {
-			let kid = jwk.common.key_id.ok_or(JwkError::MissingKeyId)?;
-
-			let decoding_key =
-				match &jwk.algorithm {
-					AlgorithmParameters::RSA(rsa) => DecodingKey::from_rsa_components(&rsa.n, &rsa.e)
-						.map_err(|err| JwkError::DecodingError {
-							key_id: kid.clone(),
-							error: err,
-						})?,
-					AlgorithmParameters::EllipticCurve(ec) => DecodingKey::from_ec_components(&ec.x, &ec.y)
-						.map_err(|err| JwkError::DecodingError {
-						key_id: kid.clone(),
-						error: err,
-					})?,
+			// Keys that cannot be used are skipped so the rest of the set still verifies (RFC 7517 §5).
+			let decoding_key = || -> Result<(String, DecodingKey), JwkError> {
+				let kid = jwk.common.key_id.clone().ok_or(JwkError::MissingKeyId)?;
+				let decoding_error = |error| JwkError::DecodingError {
+					key_id: kid.clone(),
+					error,
+				};
+				let key = match &jwk.algorithm {
+					AlgorithmParameters::RSA(rsa) => {
+						DecodingKey::from_rsa_components(&rsa.n, &rsa.e).map_err(decoding_error)?
+					},
+					AlgorithmParameters::EllipticCurve(ec) => {
+						DecodingKey::from_ec_components(&ec.x, &ec.y).map_err(decoding_error)?
+					},
 					AlgorithmParameters::OctetKeyPair(okp) => match &okp.curve {
 						EllipticCurve::Ed25519 => {
-							DecodingKey::from_ed_components(&okp.x).map_err(|err| JwkError::DecodingError {
-								key_id: kid.clone(),
-								error: err,
-							})?
+							DecodingKey::from_ed_components(&okp.x).map_err(decoding_error)?
 						},
 						other => {
 							return Err(JwkError::UnsupportedCurve {
@@ -419,6 +419,15 @@ impl Provider {
 						});
 					},
 				};
+				Ok((kid, key))
+			};
+			let (kid, decoding_key) = match decoding_key() {
+				Ok(k) => k,
+				Err(err) => {
+					tracing::warn!(issuer, "skipping JWK: {err}");
+					continue;
+				},
+			};
 
 			let supported_algorithms = match to_supported_alg(jwk.common.key_algorithm) {
 				None => {
@@ -476,6 +485,9 @@ impl Provider {
 			);
 		}
 
+		if keys.is_empty() && jwk_count > 0 {
+			return Err(JwkError::NoUsableKeys);
+		}
 		Ok(Provider { issuer, keys })
 	}
 }
