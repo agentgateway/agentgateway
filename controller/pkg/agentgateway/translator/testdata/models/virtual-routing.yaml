@@ -234,8 +234,10 @@ output:
         weighted:
           targets:
           - model: gpt-5-mini
+            route: default/gpt-5-mini.llm
             weight: 90
           - model: gpt-5-large
+            route: default/openai-models.llm
             weight: 1
 - gateway:
     Name: virtual-models
@@ -304,6 +306,7 @@ output:
             - request.headers["x-session-id"]
             ttl: duration("5m")
           fallbackModel: gpt-5-mini
+          fallbackRoute: default/gpt-5-mini.llm
           headers:
             x-tenant: request.headers["x-tenant"]
           inlinePolicies:
@@ -330,8 +333,10 @@ output:
         conditional:
           targets:
           - model: gpt-5-large
+            route: default/openai-models.llm
             when: request.headers["x-tier"] == "premium"
           - model: gpt-5-mini
+            route: default/gpt-5-mini.llm
 status:
 - apiVersion: agentgateway.dev/v1alpha1
   kind: AgentgatewayModel

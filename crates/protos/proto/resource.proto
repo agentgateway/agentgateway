@@ -2402,15 +2402,20 @@ message ModelRoute {
         // This is not a ModelRoute resource key. The data plane rewrites the
         // incoming request model to this value, then resolves it against the
         // concrete ModelRoute.match.model values/patterns in the same listener's model
-        // table. For Kubernetes AgentgatewayModel ModelTargetReference, the
-        // control plane sets this to target.model when specified; otherwise it
-        // uses the referenced model's effective match.model, defaulting to the
-        // referenced resource name when match.model is omitted.
+        // table, restricted to the route named by route when set. For Kubernetes
+        // AgentgatewayModel ModelTargetReference, the control plane sets this to
+        // target.model when specified; otherwise it uses the referenced model's
+        // effective match.model, defaulting to the referenced resource name when
+        // match.model is omitted.
         string model = 1;
         uint32 weight = 2;
         // The control plane could not resolve this target. If selected, the
         // request fails instead of resolving model against wildcard routes.
         bool invalid = 3;
+        // Key of the concrete ModelRoute serving this target. When set, the
+        // target resolves only to that route, which must also match model, and
+        // never to a virtual model of the same name.
+        optional string route = 4;
       }
       repeated Target targets = 1;
     }
@@ -2427,6 +2432,8 @@ message ModelRoute {
         // The control plane could not resolve this target. If its condition
         // matches, the request fails instead of falling through.
         bool invalid = 3;
+        // Same contract as Weighted.Target.route.
+        optional string route = 4;
       }
       repeated Target targets = 1;
     }
@@ -2460,6 +2467,8 @@ message ModelRoute {
       optional string fallback_model = 7;
       // Reuse callout responses.
       TrafficPolicySpec.ExternalAuth.Cache cache = 8;
+      // Same contract as Weighted.Target.route, for fallback_model.
+      optional string fallback_route = 9;
     }
 
     oneof routing {

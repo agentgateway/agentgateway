@@ -5179,6 +5179,7 @@ async fn convert_llm_config(
 		router_models.push(llm::model_router::ModelRoute {
 			discovery,
 			id: model_config.id.clone(),
+			route_key: None,
 			name: model_config.name.clone(),
 			created: startup_timestamp,
 			visibility: model_config.visibility,
@@ -5218,6 +5219,7 @@ async fn convert_llm_config(
 							model: target.model.clone(),
 							when: target.when.clone(),
 							invalid: false,
+							route: None,
 						})
 						.collect(),
 				)
@@ -5231,6 +5233,7 @@ async fn convert_llm_config(
 							model: target.model.clone(),
 							weight: target.weight,
 							invalid: false,
+							route: None,
 						})
 						.collect(),
 				)
