@@ -572,7 +572,7 @@ fn records_completions_reply_drops() {
 			"content": null,
 			"tool_calls": [
 				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": "{\"q\":\"docs\"}"}},
-				{"type": "custom", "id": "call_2", "custom_tool": {"name": "grep", "input": "docs"}},
+				{"type": "custom", "id": "call_2", "custom": {"name": "grep", "input": "docs"}},
 			],
 		}},
 		{"index": 1, "finish_reason": "stop", "message": {"role": "assistant", "content": "other"}},

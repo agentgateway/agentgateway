@@ -859,13 +859,13 @@ pub mod from_completions {
 						}));
 					},
 					completions::MessageToolCalls::Custom(call) => {
-						let input = match serde_json::from_str::<serde_json::Value>(&call.custom_tool.input) {
+						let input = match serde_json::from_str::<serde_json::Value>(&call.custom.input) {
 							Ok(serde_json::Value::Object(input)) => serde_json::Value::Object(input),
 							_ => serde_json::json!({}),
 						};
 						content.push(bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
 							tool_use_id: call.id.clone(),
-							name: tool_name_map.register(&call.custom_tool.name),
+							name: tool_name_map.register(&call.custom.name),
 							input,
 						}));
 					},
@@ -965,7 +965,7 @@ pub mod from_completions {
 						tool_name_map.register(&call.function.name);
 					},
 					completions::MessageToolCalls::Custom(call) => {
-						tool_name_map.register(&call.custom_tool.name);
+						tool_name_map.register(&call.custom.name);
 					},
 				};
 			}
