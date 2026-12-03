@@ -171,7 +171,7 @@ func PerGatewayCollection[T IntoProto[TT], TT proto.Message](collection krt.Coll
 			handler := nc.RegisterBatch(func(o []krt.Event[DiscoveryResource]) {
 				un := make(sets.String, len(o))
 				for _, oo := range o {
-					un.Insert(oo.Latest().Name)
+					un.Insert(oo.Latest().ResourceName())
 				}
 				pr := PushRequest{
 					ConfigsUpdated: map[TypeUrl]sets.String{
@@ -231,7 +231,7 @@ func NewDiscoveryServer(debugger *krt.DebugHandler, nackPublisher *nack.Publishe
 			DebounceAfter: DebounceAfter,
 			DebounceMax:   DebounceMax,
 		},
-		Collections: make(map[string]CollectionGenerator),
+		Collections: make(map[string]Generator),
 	}
 
 	for _, r := range reg {
@@ -248,7 +248,7 @@ type DiscoveryServer struct {
 	// default generator, or the combination of Generator metadata and TypeUrl to select a
 	// different generator for a type.
 	// Normal istio clients use the default generator - will not be impacted by this.
-	Collections map[string]CollectionGenerator
+	Collections map[string]Generator
 
 	// concurrentPushLimit is a semaphore that limits the amount of concurrent XDS pushes.
 	concurrentPushLimit chan struct{}
@@ -1165,12 +1165,9 @@ func (s *DiscoveryServer) initProxyMetadata(node *envoycorev3.Node) *Proxy {
 	}
 }
 
-func (s *DiscoveryServer) findGenerator(url string) (CollectionGenerator, bool) {
+func (s *DiscoveryServer) findGenerator(url string) (Generator, bool) {
 	c, f := s.Collections[url]
-	if f {
-		return c, f
-	}
-	return CollectionGenerator{}, false
+	return c, f
 }
 
 var connectionNumber = int64(0)
@@ -1178,6 +1175,11 @@ var connectionNumber = int64(0)
 func connectionID(node string) string {
 	id := stdatomic.AddInt64(&connectionNumber, 1)
 	return node + "-" + strconv.FormatInt(id, 10)
+}
+
+// Generator computes the resources to send to a connection for one type.
+type Generator interface {
+	GenerateDeltas(req *PushRequest, w *model.WatchedResource, gw types.NamespacedName) (model.Resources, model.DeletedResources, error)
 }
 
 type CollectionGenerator struct {
@@ -1218,8 +1220,14 @@ func (e CollectionGenerator) GenerateDeltas(req *PushRequest, w *model.WatchedRe
 		originalKey := k
 		var keys []string
 		if e.PerGateway {
+			owner, name := splitGatewayKey(k)
+			if owner != gw && owner != (types.NamespacedName{}) {
+				// Changed for another gateway
+				continue
+			}
+			originalKey = name
 			// Lookup both unscoped and for our gateway
-			keys = []string{types.NamespacedName{}.String() + "/" + k, gw.String() + "/" + k}
+			keys = []string{types.NamespacedName{}.String() + "/" + name, gw.String() + "/" + name}
 		} else {
 			// Just lookup the key, no need to worry about gateways
 			keys = []string{k}
@@ -1249,12 +1257,19 @@ func (e CollectionGenerator) GenerateDeltas(req *PushRequest, w *model.WatchedRe
 	return res, deletes, nil
 }
 
+// splitGatewayKey splits a per-gateway collection key into its gateway and resource name.
+func splitGatewayKey(key string) (types.NamespacedName, string) {
+	ns, rest, _ := strings.Cut(key, "/")
+	gw, name, _ := strings.Cut(rest, "/")
+	return types.NamespacedName{Namespace: ns, Name: gw}, name
+}
+
 type TypeUrl string
 
 // PushRequest defines a request to push to proxies
 // It is used to send updates to the config update debouncer and pass to the PushQueue.
 type PushRequest struct {
-	// ConfigsUpdated keeps track of configs that have changed.
+	// ConfigsUpdated keeps track of configs that have changed, by collection key.
 	ConfigsUpdated map[TypeUrl]sets.String
 
 	IsFromRequest bool
