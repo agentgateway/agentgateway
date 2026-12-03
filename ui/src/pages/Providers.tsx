@@ -28,6 +28,7 @@ import {
 	resetFinishedSaves,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRuntimeInfo,
 	useUpsertConfigResource
 } from '@/hooks';
@@ -76,6 +77,9 @@ export function ProvidersPage() {
 				isDatabaseConfigResource(resources, 'llm.provider', activeEditing.previousName))
 	);
 
+	const editingRow = useLoadedRow(resources, 'llm.provider', activeEditing?.previousName);
+	const deletingRow = useLoadedRow(resources, 'llm.provider', deletingProvider ?? undefined);
+
 	function openNewProvider() {
 		resetSaves();
 		setEditing(null);
@@ -108,14 +112,14 @@ export function ProvidersPage() {
 
 	function saveProvider(provider: LlmProvider, previousName?: string) {
 		upsertResource.mutate(
-			{ kind: 'llm.provider', value: provider, previousId: previousName },
+			{ kind: 'llm.provider', value: provider, previousId: previousName, row: editingRow },
 			{ onSuccess: closeProviderEditor }
 		);
 	}
 
 	function deleteProvider(name: string) {
 		deleteResource.mutate(
-			{ kind: 'llm.provider', id: name },
+			{ kind: 'llm.provider', id: name, row: deletingRow },
 			{
 				onSuccess: () => setDeletingProvider(null)
 			}
