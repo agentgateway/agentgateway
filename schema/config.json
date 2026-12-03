@@ -10415,7 +10415,7 @@
           "default": null
         },
         "authorization": {
-          "description": "Authorize incoming requests after this backend is selected.",
+          "description": "Authorize incoming requests after this backend is selected.\nRuns before backend authentication and before backend request modifications,\nsuch as URL rewrites, header modifiers, and transformations.",
           "anyOf": [
             {
               "$ref": "#/$defs/Authorization"

@@ -2926,6 +2926,8 @@ pub struct LocalBackendPolicies {
 	#[serde(default)]
 	pub ext_authz: Option<crate::http::ext_authz::ExtAuthz>,
 	/// Authorize incoming requests after this backend is selected.
+	/// Runs before backend authentication and before backend request modifications,
+	/// such as URL rewrites, header modifiers, and transformations.
 	#[serde(default)]
 	pub authorization: Option<Authorization>,
 

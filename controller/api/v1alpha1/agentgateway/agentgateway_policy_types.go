@@ -423,7 +423,9 @@ type BackendFull struct {
 
 	// Authorization rules that clients must satisfy after this backend is selected.
 	// Unlike traffic authorization, this policy is evaluated against the request
-	// associated with the selected destination backend.
+	// associated with the selected destination backend. It runs before backend
+	// authentication and before request modifications from `backendRef` filters and
+	// backend policies, such as URL rewrites, header modifiers, and transformations.
 	// +optional
 	Authorization *Authorization `json:"authorization,omitempty"`
 
