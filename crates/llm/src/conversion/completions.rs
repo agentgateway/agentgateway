@@ -832,10 +832,16 @@ pub mod from_messages {
 		// Explicit prompt-cache breakpoints are accepted only by GPT 5.6 and newer models.
 		let supports_prompt_cache_breakpoint =
 			crate::conversion::supports_prompt_cache_breakpoint(&model);
+		// Set once any breakpoint is emitted; decides the request's cache mode (see below).
+		let breakpoint_emitted = std::cell::Cell::new(false);
 		let cache_breakpoint = |cache_control: Option<messages::CacheControlEphemeral>| {
-			cache_control
+			let breakpoint = cache_control
 				.filter(|_| supports_prompt_cache_breakpoint)
-				.map(Into::into)
+				.map(Into::into);
+			if breakpoint.is_some() {
+				breakpoint_emitted.set(true);
+			}
+			breakpoint
 		};
 
 		let output_effort = output_config
@@ -913,9 +919,18 @@ pub mod from_messages {
 				},
 			));
 		}
+		// Breakpoints before the last user message; `breakpoint_emitted` then tracks the ones from
+		// it on.
+		let mut earlier_breakpoint = false;
+		let last_message = messages
+			.iter()
+			.rposition(|msg| msg.role == messages::Role::User);
 
 		// Convert messages from Anthropic to universal format
-		for msg in messages {
+		for (index, msg) in messages.into_iter().enumerate() {
+			if Some(index) == last_message {
+				earlier_breakpoint = breakpoint_emitted.replace(false);
+			}
 			match msg.role {
 				messages::Role::User => {
 					let mut parts: Vec<completions::RequestUserMessageContentPart> = Vec::new();
@@ -995,6 +1010,7 @@ pub mod from_messages {
 											}
 										}
 										if let Some(cache_control) = trailing_cache_control {
+											breakpoint_emitted.set(true);
 											let breakpoint = Some(cache_control.into());
 											if let Some(completions::RequestToolMessageContentPart::Text(part)) =
 												tool_parts.last_mut()
@@ -1290,6 +1306,10 @@ pub mod from_messages {
 			service_tier: None,
 			parallel_tool_calls,
 			web_search_options: None,
+			prompt_cache_options: crate::conversion::explicit_prompt_cache_mode(
+				earlier_breakpoint || breakpoint_emitted.get(),
+				breakpoint_emitted.get(),
+			),
 		}
 	}
 }

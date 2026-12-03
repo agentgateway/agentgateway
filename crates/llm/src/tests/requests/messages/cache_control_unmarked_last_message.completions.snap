@@ -1,0 +1,93 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/messages/cache_control_unmarked_last_message.json
+info:
+  model: gpt-5.6-terra
+  max_tokens: 1024
+  system: Answer questions about the document.
+  messages:
+    - role: user
+      content:
+        - type: text
+          text: "<shared document>"
+          cache_control:
+            type: ephemeral
+    - role: assistant
+      content: I have read the document.
+    - role: user
+      content: A question that changes on every request.
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "system",
+        "content": "Answer questions about the document."
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<shared document>",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "I have read the document."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "A question that changes on every request."
+          }
+        ]
+      }
+    ],
+    "model": "gpt-5.6-terra",
+    "max_completion_tokens": 1024,
+    "stream": false,
+    "prompt_cache_options": {
+      "mode": "explicit"
+    }
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5.6-terra",
+    "provider": "openai",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "Answer questions about the document."
+      },
+      {
+        "role": "user",
+        "content": "<shared document>"
+      },
+      {
+        "role": "assistant",
+        "content": "I have read the document."
+      },
+      {
+        "role": "user",
+        "content": "A question that changes on every request."
+      }
+    ]
+  }
+}
