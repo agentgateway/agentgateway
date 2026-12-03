@@ -212,6 +212,13 @@ var (
 		"The maximum amount of time to wait for events while debouncing. If events keep showing up with no breaks "+
 			"for this time, we'll trigger a push.",
 	).Get()
+
+	SendTimeout = env.Register(
+		"KGW_XDS_SEND_TIMEOUT",
+		30*time.Second,
+		"The maximum time to wait for an xDS client to accept a response. A client that does not read "+
+			"within this time is disconnected so it cannot hold a push slot. Zero disables the timeout.",
+	).Get()
 )
 
 // NewDiscoveryServer creates a DiscoveryServer for agentgateway that sources data from KRT collections via registered generators
@@ -503,7 +510,7 @@ func (conn *Connection) sendDelta(res *discovery.DeltaDiscoveryResponse) error {
 		defer func() { xds.RecordSendTime(time.Since(start)) }()
 		return conn.deltaStream.Send(res)
 	}
-	err := sendResonse()
+	err := sendWithTimeout(sendResonse, SendTimeout)
 	if err == nil {
 		conn.proxy.UpdateWatchedResource(res.TypeUrl, func(wr *model.WatchedResource) *model.WatchedResource {
 			if wr == nil {
@@ -518,6 +525,26 @@ func (conn *Connection) sendDelta(res *discovery.DeltaDiscoveryResponse) error {
 		xds.ResponseWriteTimeouts.Increment()
 	}
 	return err
+}
+
+// sendWithTimeout runs send and returns DeadlineExceeded if it does not finish within timeout.
+// The caller must end the stream on that error, which unblocks the pending send.
+func sendWithTimeout(send func() error, timeout time.Duration) error {
+	if timeout <= 0 {
+		return send()
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- send()
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-errCh:
+		return err
+	case <-timer.C:
+		return status.Errorf(codes.DeadlineExceeded, "timeout sending xDS response after %v", timeout)
+	}
 }
 
 // processDeltaRequest is handling one request. This is currently called from the 'main' thread, which also
