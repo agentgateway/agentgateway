@@ -1165,6 +1165,43 @@ llm:
 }
 
 #[tokio::test]
+async fn llm_original_model_survives_route_rewrite() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let config = format!(
+		r#"
+gateways:
+  default:
+    port: 0
+llm:
+  policies:
+    transformations:
+      request:
+        set:
+          x-route-original: llm.originalModel
+        body: 'toJson(json(request.body).merge({{"model": "router-model"}}))'
+  models:
+  - name: router-model
+    provider: openAI
+    params:
+      model: upstream-model
+      baseUrl: http://{addr}/v1
+    requestTransformation:
+      set:
+        x-provider-original: llm.originalModel
+"#,
+		addr = mock.address(),
+	);
+	let t = setup_local_llm_config(&config).await;
+	let res =
+		send_completions_with_model(t.serve_http(strng::literal!("bind/0")), "client-model", &[]).await;
+	assert_eq!(res.status(), StatusCode::OK);
+	let req = single_upstream_request(&mock).await;
+	let header = |name: &str| req.headers[name].to_str().unwrap().to_string();
+	assert_eq!(header("x-route-original"), "client-model");
+	assert_eq!(header("x-provider-original"), "client-model");
+}
+
+#[tokio::test]
 async fn llm_conditional_virtual_model_no_match_returns_json_error() {
 	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
 	let config = format!(

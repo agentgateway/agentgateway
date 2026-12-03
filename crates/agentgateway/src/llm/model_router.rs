@@ -472,9 +472,12 @@ impl ModelRouter {
 		if !api_key_model_authorized(req, &requested_model.model) {
 			return ResolveResult::Error(Error::ApiKeyModelDenied(requested_model.model));
 		}
-		req
-			.extensions_mut()
-			.insert(OriginalModel(requested_model.model.clone()));
+		// Route policies may have rewritten the model already; keep the one seen before them.
+		let original = req.extensions().get::<cel::RequestModel>().map_or_else(
+			|| requested_model.model.clone(),
+			|m| m.original_model.to_string(),
+		);
+		req.extensions_mut().insert(OriginalModel(original));
 		if let Some(virtual_model) = self
 			.virtual_models
 			.iter()
