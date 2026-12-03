@@ -193,9 +193,13 @@ pub(super) struct TokenRequestSpec<'a> {
 impl<'a> From<&'a OAuthTokenExchangeAuth> for TokenRequestSpec<'a> {
 	fn from(auth: &'a OAuthTokenExchangeAuth) -> Self {
 		Self {
-			target: auth.target.target.as_ref(),
-			policies: &auth.target.policies,
-			path: &auth.path,
+			target: auth.target.target.target.as_ref(),
+			policies: &auth.target.target.policies,
+			path: auth
+				.target
+				.path
+				.as_ref()
+				.map_or(auth.path.as_str(), |path| path.as_str()),
 			grant_type: auth.grant_type,
 			client_auth: auth.client_auth.as_ref(),
 			audiences: &auth.audiences,
@@ -210,9 +214,13 @@ impl<'a> From<&'a OAuthTokenExchangeAuth> for TokenRequestSpec<'a> {
 impl<'a> From<&'a ChainedExchange> for TokenRequestSpec<'a> {
 	fn from(auth: &'a ChainedExchange) -> Self {
 		Self {
-			target: auth.target.target.as_ref(),
-			policies: &auth.target.policies,
-			path: &auth.path,
+			target: auth.target.target.target.as_ref(),
+			policies: &auth.target.target.policies,
+			path: auth
+				.target
+				.path
+				.as_ref()
+				.map_or(auth.path.as_str(), |path| path.as_str()),
 			grant_type: OAuthGrantType::JwtBearer,
 			client_auth: auth.client_auth.as_ref(),
 			audiences: &auth.audiences,
