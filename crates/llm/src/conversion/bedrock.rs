@@ -4020,9 +4020,9 @@ mod helpers {
 	use crate::types::responses::typed::PromptCacheBreakpointConfig;
 
 	// Betas Bedrock accepts (Runtime, Mantle, and Converse); it rejects any other value. Checked
-	// against Bedrock 2026-11-15. Native Anthropic Messages requests pass betas through unless
-	// AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS is set; Converse always filters.
-	pub(super) const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
+	// against Bedrock 2026-11-15. AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS replaces this list,
+	// and `default` in it expands to this list.
+	const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 		"afk-mode-2026-01-31",
 		"auto-mode-classifier-2026-07-16",
 		"claude-code-20250219",
@@ -4077,8 +4077,6 @@ mod helpers {
 	const ALLOWED_BETA_HEADERS_ENV: &str = "AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS";
 	const DEFAULT_SENTINEL: &str = "default";
 
-	static FILTER_NATIVE_BETA_HEADERS: LazyLock<bool> =
-		LazyLock::new(|| std::env::var_os(ALLOWED_BETA_HEADERS_ENV).is_some());
 	static ALLOWED_BETA_HEADERS: LazyLock<Vec<String>> = LazyLock::new(|| {
 		let default_allowed_beta_headers = || {
 			DEFAULT_ALLOWED_BETA_HEADERS
@@ -4434,24 +4432,10 @@ mod helpers {
 		))
 	}
 
-	/// Drops `anthropic-beta` values from a native Anthropic Messages request: `oauth-*` (Claude Code
-	/// OAuth logins), which Bedrock rejects, and, when the allowlist is explicitly configured, values
-	/// outside it.
+	/// Drops `anthropic-beta` values outside the allowlist from a native Anthropic Messages request,
+	/// since Bedrock rejects the whole request for any value it does not support.
 	pub fn filter_native_beta_header(headers: &mut http::HeaderMap) -> Result<(), AIError> {
-		let allowlist = FILTER_NATIVE_BETA_HEADERS.then(|| ALLOWED_BETA_HEADERS.as_slice());
-		filter_native_beta_header_with(headers, allowlist)
-	}
-
-	pub(super) fn filter_native_beta_header_with(
-		headers: &mut http::HeaderMap,
-		allowlist: Option<&[String]>,
-	) -> Result<(), AIError> {
-		let joined = beta_headers(headers, |f| {
-			!f.is_empty()
-				&& !f.starts_with("oauth-")
-				&& allowlist.is_none_or(|allowed| allowed.iter().any(|a| a == f))
-		})?
-		.join(",");
+		let joined = allowed_beta_headers(headers, |_| true)?.join(",");
 		headers.remove("anthropic-beta");
 		if !joined.is_empty() {
 			let value = http::HeaderValue::from_str(&joined)
