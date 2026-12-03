@@ -27,6 +27,15 @@ spec:
               retry:
                 attempts: 1
                 condition: 'json(response.body).error.retryable'
+          - webhook:
+              backendRef:
+                name: webhook
+                kind: Service
+                group: ""
+                port: 80
+            policies:
+              retry:
+                attempts: 1
         response:
           - azureContentSafety:
               endpoint: my-resource.cognitiveservices.azure.com
@@ -36,6 +45,15 @@ spec:
                 attempts: 3
                 codes: [503]
 
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webhook
+  namespace: default
+spec:
+  ports:
+    - port: 80
 ---
 # Output
 output:
@@ -68,6 +86,16 @@ output:
                 location: us-central1
                 projectId: model-armor-project-id
                 templateId: model-armor-template-id
+            - webhook:
+                action: REJECT_AUDIT_ACTION_REJECT
+                backend:
+                  port: 80
+                  service:
+                    hostname: webhook.default.svc.cluster.local
+                    namespace: default
+                inlinePolicies:
+                - retry:
+                    attempts: 1
             response:
             - azureContentSafety:
                 action: REJECT_AUDIT_ACTION_REJECT

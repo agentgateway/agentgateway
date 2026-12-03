@@ -1988,7 +1988,7 @@ spec:
             auth:
               gcp: {}
 ---
-_err: policies is not supported for regex or webhook guards
+_err: policies is not supported for regex guards
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:

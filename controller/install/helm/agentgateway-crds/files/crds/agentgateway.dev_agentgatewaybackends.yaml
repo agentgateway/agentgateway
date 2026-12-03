@@ -2785,7 +2785,7 @@ spec:
                                                 policies:
                                                   description: |-
                                                     Policies for communicating with the prompt guard provider. Not supported
-                                                    for `regex` or `webhook` guards.
+                                                    for `regex` guards.
                                                   properties:
                                                     auth:
                                                       description: Settings for authenticating
@@ -3982,9 +3982,8 @@ spec:
                                               type: object
                                               x-kubernetes-validations:
                                               - message: policies is not supported
-                                                  for regex or webhook guards
-                                                rule: '!has(self.policies) || (!has(self.regex)
-                                                  && !has(self.webhook))'
+                                                  for regex guards
+                                                rule: '!has(self.policies) || !has(self.regex)'
                                               - message: policies may not be set together
                                                   with the deprecated provider-level
                                                   policies
@@ -5547,7 +5546,7 @@ spec:
                                                 policies:
                                                   description: |-
                                                     Policies for communicating with the prompt guard provider. Not supported
-                                                    for `regex` or `webhook` guards.
+                                                    for `regex` guards.
                                                   properties:
                                                     auth:
                                                       description: Settings for authenticating
@@ -6744,9 +6743,8 @@ spec:
                                               type: object
                                               x-kubernetes-validations:
                                               - message: policies is not supported
-                                                  for regex or webhook guards
-                                                rule: '!has(self.policies) || (!has(self.regex)
-                                                  && !has(self.webhook))'
+                                                  for regex guards
+                                                rule: '!has(self.policies) || !has(self.regex)'
                                               - message: policies may not be set together
                                                   with the deprecated provider-level
                                                   policies
@@ -14597,7 +14595,7 @@ spec:
                                 policies:
                                   description: |-
                                     Policies for communicating with the prompt guard provider. Not supported
-                                    for `regex` or `webhook` guards.
+                                    for `regex` guards.
                                   properties:
                                     auth:
                                       description: Settings for authenticating to
@@ -15631,10 +15629,8 @@ spec:
                                   type: object
                               type: object
                               x-kubernetes-validations:
-                              - message: policies is not supported for regex or webhook
-                                  guards
-                                rule: '!has(self.policies) || (!has(self.regex) &&
-                                  !has(self.webhook))'
+                              - message: policies is not supported for regex guards
+                                rule: '!has(self.policies) || !has(self.regex)'
                               - message: policies may not be set together with the
                                   deprecated provider-level policies
                                 rule: '!has(self.policies) || ((!has(self.openAIModeration)
@@ -16918,7 +16914,7 @@ spec:
                                 policies:
                                   description: |-
                                     Policies for communicating with the prompt guard provider. Not supported
-                                    for `regex` or `webhook` guards.
+                                    for `regex` guards.
                                   properties:
                                     auth:
                                       description: Settings for authenticating to
@@ -17952,10 +17948,8 @@ spec:
                                   type: object
                               type: object
                               x-kubernetes-validations:
-                              - message: policies is not supported for regex or webhook
-                                  guards
-                                rule: '!has(self.policies) || (!has(self.regex) &&
-                                  !has(self.webhook))'
+                              - message: policies is not supported for regex guards
+                                rule: '!has(self.policies) || !has(self.regex)'
                               - message: policies may not be set together with the
                                   deprecated provider-level policies
                                 rule: '!has(self.policies) || ((!has(self.bedrockGuardrails)

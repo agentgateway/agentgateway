@@ -1037,7 +1037,7 @@ fn convert_backend_ai_policy(
 						llm::policy::RequestGuardKind::Regex(convert_regex_rules(rr, diagnostics))
 					},
 					Kind::Webhook(wh) => {
-						llm::policy::RequestGuardKind::Webhook(convert_webhook(wh, diagnostics)?)
+						llm::policy::RequestGuardKind::Webhook(convert_webhook(wh, diagnostics, false)?)
 					},
 					Kind::OpenaiModeration(m) => {
 						let pols =
@@ -1111,7 +1111,7 @@ fn convert_backend_ai_policy(
 					llm::policy::ResponseGuardKind::Regex(convert_regex_rules(rr, diagnostics))
 				},
 				response_guard::Kind::Webhook(wh) => {
-					llm::policy::ResponseGuardKind::Webhook(convert_webhook(wh, diagnostics).ok()?)
+					llm::policy::ResponseGuardKind::Webhook(convert_webhook(wh, diagnostics, true).ok()?)
 				},
 				response_guard::Kind::GoogleModelArmor(gma) => {
 					let pols =
@@ -4425,17 +4425,21 @@ fn convert_azure_content_safety(
 	}
 }
 
+/// Converts a webhook guard. With `skip_invalid_policies`, an inline policy that fails to convert
+/// is dropped instead of failing the whole webhook.
 fn convert_webhook(
 	w: &proto::agent::backend_policy_spec::ai::Webhook,
 	diagnostics: &mut Diagnostics,
+	skip_invalid_policies: bool,
 ) -> Result<llm::policy::Webhook, ProtoError> {
-	// The xDS Webhook message carries no inline backend policies yet; a
-	// named Backend reference still brings its own policies with it.
-	let target: RetryableBackend = SimpleBackendReferenceWithPolicies {
+	let target = RetryableBackend {
 		target: Arc::new(resolve_simple_reference(w.backend.as_ref())),
-		policies: vec![],
-	}
-	.into();
+		policies: retryable_backend_policies_from_proto(
+			&w.inline_policies,
+			diagnostics,
+			skip_invalid_policies,
+		)?,
+	};
 
 	let forward_header_matches = convert_header_match(
 		diagnostics,
@@ -6879,9 +6883,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert!(
 			result.headers.is_empty(),
 			"empty headers map should produce empty vec"
@@ -6904,9 +6909,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert_eq!(result.headers.len(), 2, "both headers should be parsed");
 		// Verify header names are valid
 		let names: std::collections::HashSet<_> =
@@ -6933,9 +6939,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert_eq!(result.headers.len(), 1);
 		// :path is a valid pseudo-header
 		let p = &result.headers[0];
@@ -6959,10 +6966,11 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
 		// convert_webhook returns Result, but invalid header names produce warnings not errors
-		let result = convert_webhook(&wh, &mut diag)
+		let result = convert_webhook(&wh, &mut diag, false)
 			.expect("invalid header names should produce warnings, not errors");
 		assert_eq!(
 			result.headers.len(),
