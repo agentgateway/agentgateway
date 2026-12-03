@@ -271,6 +271,7 @@ async fn token_exchange_client_sends_and_caches_the_complete_request() {
 			&policy_client(),
 			TokenExchangeRequest {
 				endpoint: &first_endpoint,
+				backend_tls: None,
 				subject_token: subject.clone(),
 				audiences: &audiences,
 				scopes: &scopes,
@@ -286,6 +287,7 @@ async fn token_exchange_client_sends_and_caches_the_complete_request() {
 			&policy_client(),
 			TokenExchangeRequest {
 				endpoint: &first_endpoint,
+				backend_tls: None,
 				subject_token: subject.clone(),
 				audiences: &audiences,
 				scopes: &scopes,
@@ -302,6 +304,7 @@ async fn token_exchange_client_sends_and_caches_the_complete_request() {
 			&policy_client(),
 			TokenExchangeRequest {
 				endpoint: &second_endpoint,
+				backend_tls: None,
 				subject_token: subject,
 				audiences: &audiences,
 				scopes: &scopes,
@@ -350,6 +353,7 @@ async fn token_exchange_client_rejects_unsafe_endpoint_addresses() {
 			&policy_client_with_dynamic_address_filter(),
 			TokenExchangeRequest {
 				endpoint: &format!("{}/token", endpoint.uri()),
+				backend_tls: None,
 				subject_token: SecretString::from("actor-jwt".to_owned()),
 				audiences: &[],
 				scopes: &[],
@@ -365,6 +369,49 @@ async fn token_exchange_client_rejects_unsafe_endpoint_addresses() {
 		FetchError::Backend(BackendAuthError::Local(_))
 	));
 	assert!(endpoint.received_requests().await.unwrap().is_empty());
+}
+
+#[cfg(feature = "crypto-aws-lc")]
+#[tokio::test]
+async fn token_exchange_client_uses_backend_tls_policy() {
+	let (endpoint, certs) = crate::test_helpers::proxymock::tls_mock().await;
+	Mock::given(method("POST"))
+		.and(path("/token"))
+		.respond_with(ResponseTemplate::new(200).set_body_json(token_body()))
+		.with_priority(1)
+		.mount(&endpoint)
+		.await;
+	let backend_tls = crate::http::backendtls::ResolvedBackendTLS {
+		root: Some(certs.root_cert.pem().into_bytes()),
+		hostname: Some("localhost".to_owned()),
+		..Default::default()
+	}
+	.try_into()
+	.unwrap();
+	let client = PolicyClient::new(
+		crate::test_helpers::proxymock::setup_proxy_test("{}")
+			.unwrap()
+			.inputs(),
+	);
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let token = exchange
+		.exchange(
+			&client,
+			TokenExchangeRequest {
+				endpoint: &format!("https://localhost:{}/token", endpoint.address().port()),
+				backend_tls: Some(&backend_tls),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: None,
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap();
+	assert_eq!(token.expose_secret(), "upstream-token");
 }
 
 fn assert_proto_err_contains(proto: proto::OAuthTokenExchange, expected: &str) {
