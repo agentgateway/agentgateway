@@ -236,10 +236,6 @@ impl SubstrateEgress {
 		let Some(effects) = effects else {
 			return Ok(());
 		};
-		let backend_tls = req
-			.extensions()
-			.get::<crate::http::backendtls::BackendTLS>()
-			.cloned();
 		for injection in &effects.replace_headers {
 			if !req.headers().contains_key(&injection.header) {
 				continue;
@@ -254,11 +250,7 @@ impl SubstrateEgress {
 					self.credential(client, identity, provider, uri).await?
 				},
 				("", Some(source), None) => self.actor_jwt(client, identity, source).await?,
-				("", None, Some(source)) => {
-					self
-						.token_exchange(client, identity, source, backend_tls.as_ref())
-						.await?
-				},
+				("", None, Some(source)) => self.token_exchange(client, identity, source).await?,
 				_ => {
 					return Err(ProxyError::SubstrateEgressDenied(
 						"credential effect must specify exactly one credential source".to_owned(),
@@ -328,7 +320,6 @@ impl SubstrateEgress {
 		client: &PolicyClient,
 		identity: &ActorIdentity,
 		source: &protos::ateapi::TokenExchangeSource,
-		backend_tls: Option<&crate::http::backendtls::BackendTLS>,
 	) -> Result<Vec<u8>, ProxyError> {
 		let endpoint = token_exchange_url(source)?;
 		let subject_source = source.subject_actor_jwt.as_ref().ok_or_else(|| {
@@ -353,7 +344,6 @@ impl SubstrateEgress {
 				&policy_client,
 				TokenExchangeRequest {
 					endpoint: endpoint.as_str(),
-					backend_tls,
 					subject_token: SecretString::from(subject),
 					audiences: &source.audiences,
 					scopes: &source.scopes,
