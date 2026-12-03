@@ -11,7 +11,10 @@ use tonic::Code;
 use x509_parser::extensions::{GeneralName, ParsedExtension};
 use x509_parser::prelude::FromDer;
 
-use super::{ActorIdentity, EgressActorResolution, TRACE_POLICY_KIND};
+use super::{
+	ActorIdentity, EgressActorResolution, FETCH_SECRET_RPC, GET_ACTOR_EGRESS_POLICY_RPC,
+	MINT_ACTOR_CERTIFICATE_RPC, MINT_ACTOR_JWT_RPC, TRACE_POLICY_KIND,
+};
 use crate::http::backendtls::ClientCertificate;
 use crate::http::{PolicyResponse, Request};
 use crate::proxy::ProxyError;
@@ -27,6 +30,7 @@ const DEFAULT_CREDENTIAL_CACHE_CAPACITY: usize = 8192;
 const DEFAULT_CREDENTIAL_CACHE_TTL: Duration = Duration::from_secs(300);
 const INVALID_CERTIFICATE_CACHE_TTL: Duration = Duration::from_secs(5);
 const CREDENTIAL_FETCH_TIMEOUT: Duration = Duration::from_secs(4);
+const PREVIEW_HEADER: &str = "ate-preview-allowed";
 
 /// The inner HTTP transport, independent of the actor's CONNECT transport or URI scheme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,16 +317,17 @@ impl SubstrateEgress {
 			expiration_seconds: source.expiration_seconds,
 			client_certificate_sha256: binding.map_or_else(Vec::new, |sha256| sha256.to_vec()),
 		});
+		// TODO: Remove the opt-in when Substrate graduates EgressClientCertificates.
 		if binding.is_some() {
 			request.metadata_mut().insert(
-				"ate-preview-allowed",
+				PREVIEW_HEADER,
 				tonic::metadata::MetadataValue::from_static("true"),
 			);
 		}
 		let mut span = policy_client.start_grpc_span(
 			&mut request,
 			self.target.target.as_ref(),
-			"/substrate.ateapi.v1.Control/MintActorJwt",
+			MINT_ACTOR_JWT_RPC,
 		);
 		let mut control = protos::ateapi::control_client::ControlClient::new(channel);
 		let requested_at = Instant::now();
@@ -385,7 +390,7 @@ impl SubstrateEgress {
 		let mut span = policy_client.start_grpc_span(
 			&mut request,
 			provider.target.target.as_ref(),
-			"/substrate.credprovider.v1.CredentialProvider/FetchSecret",
+			FETCH_SECRET_RPC,
 		);
 		let mut provider =
 			protos::credprovider::credential_provider_client::CredentialProviderClient::new(channel);
@@ -411,15 +416,25 @@ impl SubstrateEgress {
 		source: &protos::ateapi::ClientCertificateSource,
 	) -> Result<ClientCertificate, ProxyError> {
 		use protos::ateapi::client_certificate_source::Source;
-		if matches!(&source.source, Some(Source::ActorCertificate(_))) {
-			return self.actor_client_certificate(client, identity).await;
-		}
-		let Some(Source::CredentialProviderBundle(bundle)) = &source.source else {
-			return Err(ProxyError::SubstrateEgressDenied(
+		match &source.source {
+			Some(Source::ActorCertificate(_)) => self.actor_client_certificate(client, identity).await,
+			Some(Source::CredentialProviderBundle(bundle)) => {
+				self
+					.provider_client_certificate(client, identity, &bundle.credential_uri)
+					.await
+			},
+			None => Err(ProxyError::SubstrateEgressDenied(
 				"client certificate source is missing".to_owned(),
-			));
-		};
-		let uri = &bundle.credential_uri;
+			)),
+		}
+	}
+
+	async fn provider_client_certificate(
+		&self,
+		client: &PolicyClient,
+		identity: &ActorIdentity,
+		uri: &str,
+	) -> Result<ClientCertificate, ProxyError> {
 		let provider = self.provider_for_uri(uri)?;
 		let actor_identity = actor_spiffe_uri(&identity.atespace, &identity.actor_name);
 		let ttl = provider.cache_ttl.unwrap_or(DEFAULT_CREDENTIAL_CACHE_TTL);
@@ -430,7 +445,7 @@ impl SubstrateEgress {
 			.map(|uid| CredentialCacheKey {
 				actor_identity: actor_identity.clone(),
 				actor_uid: Some(uid.clone()),
-				uri: uri.clone(),
+				uri: uri.to_owned(),
 			});
 		if let Some(cached) = key
 			.as_ref()
@@ -498,17 +513,20 @@ impl SubstrateEgress {
 				atespace: identity.atespace.clone(),
 				name: identity.actor_name.clone(),
 			}),
-			actor_uid: actor_uid.clone(),
+			options: Some(protos::ateapi::MintActorCertificateOptions {
+				actor_uid: actor_uid.clone(),
+			}),
 			certificate_signing_request: csr.der().to_vec(),
 		});
+		// TODO: Remove the opt-in when Substrate graduates EgressClientCertificates.
 		request.metadata_mut().insert(
-			"ate-preview-allowed",
+			PREVIEW_HEADER,
 			tonic::metadata::MetadataValue::from_static("true"),
 		);
 		let mut span = policy_client.start_grpc_span(
 			&mut request,
 			self.target.target.as_ref(),
-			"/substrate.ateapi.v1.Control/MintActorCertificate",
+			MINT_ACTOR_CERTIFICATE_RPC,
 		);
 		let mut control = protos::ateapi::control_client::ControlClient::new(channel);
 		let response = tokio::time::timeout(
@@ -713,14 +731,15 @@ async fn fetch_policy(
 			name: identity.actor_name.clone(),
 		}),
 	});
+	// TODO: Remove the opt-in when Substrate graduates EgressClientCertificates.
 	request.metadata_mut().insert(
-		"ate-preview-allowed",
+		PREVIEW_HEADER,
 		tonic::metadata::MetadataValue::from_static("true"),
 	);
 	let mut span = policy_client.start_grpc_span(
 		&mut request,
 		target.target.as_ref(),
-		"/substrate.ateapi.v1.Control/GetActorEgressPolicy",
+		GET_ACTOR_EGRESS_POLICY_RPC,
 	);
 	let response = crate::proxy::dtrace::scope_future(
 		Some(TRACE_POLICY_KIND),

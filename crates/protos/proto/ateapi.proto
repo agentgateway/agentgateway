@@ -173,10 +173,17 @@ message MintActorJwtResponse {
 }
 
 message MintActorCertificateRequest {
+  reserved 2;
+  reserved "actor_uid";
+
   // The actor's atespace and name are required.
   ObjectRef actor = 1;
-  string actor_uid = 2;
   bytes certificate_signing_request = 3;
+  MintActorCertificateOptions options = 4;
+}
+
+message MintActorCertificateOptions {
+  string actor_uid = 1;
 }
 
 message MintActorCertificateResponse {
