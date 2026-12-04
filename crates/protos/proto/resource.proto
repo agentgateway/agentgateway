@@ -1497,6 +1497,17 @@ message BackendPolicySpec {
 
         // When true, further analysis stops if a blocklist is hit
         optional bool halt_on_blocklist_hit = 4;
+
+        // Per-category severity thresholds (0-6). Only listed categories are
+        // checked; omitted categories are never blocked. Mutually exclusive
+        // with severity_threshold.
+        message CategoryThresholds {
+          optional int32 hate = 1;
+          optional int32 self_harm = 2;
+          optional int32 sexual = 3;
+          optional int32 violence = 4;
+        }
+        CategoryThresholds category_thresholds = 5;
       }
 
       // Detect Text Jailbreak API settings. Only applied to request guards.

@@ -325,12 +325,18 @@ type AzureContentSafety struct {
 	DetectJailbreak *AzureContentSafetyDetectJailbreak `json:"detectJailbreak,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="!(has(self.severityThreshold) && has(self.categoryThresholds))",message="severityThreshold and categoryThresholds are mutually exclusive"
 type AzureContentSafetyAnalyzeText struct {
 	// Severity at or above which content is flagged (0-6). Defaults to 2.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=6
 	// +optional
 	SeverityThreshold *int32 `json:"severityThreshold,omitempty"`
+
+	// Per-category thresholds; omitted categories are never blocked.
+	// Mutually exclusive with severityThreshold.
+	// +optional
+	CategoryThresholds *AzureContentSafetyCategoryThresholds `json:"categoryThresholds,omitempty"`
 
 	// Analyze Text API version. Defaults to `2024-09-01`.
 	// +optional
@@ -346,6 +352,32 @@ type AzureContentSafetyAnalyzeText struct {
 	// When true, further analysis stops if a blocklist is hit.
 	// +optional
 	HaltOnBlocklistHit *bool `json:"haltOnBlocklistHit,omitempty"`
+}
+
+type AzureContentSafetyCategoryThresholds struct {
+	// Hate category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	Hate *int32 `json:"hate,omitempty"`
+
+	// SelfHarm category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	SelfHarm *int32 `json:"selfHarm,omitempty"`
+
+	// Sexual category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	Sexual *int32 `json:"sexual,omitempty"`
+
+	// Violence category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	Violence *int32 `json:"violence,omitempty"`
 }
 
 type AzureContentSafetyDetectJailbreak struct {

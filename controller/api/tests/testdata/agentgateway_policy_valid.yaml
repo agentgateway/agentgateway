@@ -1703,3 +1703,25 @@ spec:
               retry:
                 attempts: 1
                 condition: 'json(response.body).error.retryable'
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: azure-content-safety-category-thresholds
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  backend:
+    ai:
+      promptGuard:
+        request:
+        - azureContentSafety:
+            endpoint: my-resource.cognitiveservices.azure.com
+            analyzeText:
+              categoryThresholds:
+                hate: 4
+                selfHarm: 2
+                sexual: 4
+                violence: 6

@@ -1,0 +1,86 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: ai-category-thresholds
+  namespace: default
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: test
+  backend:
+    ai:
+      promptGuard:
+        request:
+        - azureContentSafety:
+            endpoint: my-resource.cognitiveservices.azure.com
+            analyzeText:
+              categoryThresholds:
+                hate: 4
+                selfHarm: 2
+                sexual: 4
+                violence: 6
+          policies:
+            auth:
+              key: test-content-safety-key
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        ai:
+          promptGuard:
+            request:
+            - azureContentSafety:
+                action: REJECT_AUDIT_ACTION_REJECT
+                analyzeText:
+                  categoryThresholds:
+                    hate: 4
+                    selfHarm: 2
+                    sexual: 4
+                    violence: 6
+                endpoint: my-resource.cognitiveservices.azure.com
+                inlinePolicies:
+                - auth:
+                    key:
+                      secret: test-content-safety-key
+      key: backend/default/ai-category-thresholds:ai:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: ai-category-thresholds
+        namespace: default
+      target:
+        route:
+          kind: HTTPRoute
+          name: test
+          namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: ai-category-thresholds
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway
