@@ -2270,34 +2270,30 @@ impl AIProvider {
 		let path_model = Self::mutate_path_model(policies, &mut parts, log)?;
 
 		let mut req = if is_json {
-			// Body mutations may rewrite the model, so record the client's first. A path model takes
-			// precedence over the body's and was recorded by mutate_path_model.
-			let mut record_body_model = |value: &serde_json::Value| {
+			match cached {
+				Some(json::ParsedJson(value)) => Ok(value),
+				None => serde_json::from_slice(bytes.as_ref())
+					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err)),
+			}
+			.and_then(|mut value| {
+				// The provider model and body mutations may rewrite the model, so record the client's
+				// first. A path model takes precedence over the body's and was recorded by
+				// mutate_path_model.
 				if !path_model && let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
 					model_router::OriginalModel::record(&mut parts.extensions, model.to_string());
 				}
-			};
-			if let Some(json::ParsedJson(value)) = cached {
-				match policies {
-					Some(p) => {
-						record_body_model(&value);
-						p.unmarshal_request_value(value, log)
-					},
-					None => Ok(types::detect::Request::Json(value)),
+				// Replace only a model the client sent, and before body mutations so they still win.
+				if let Some(provider_model) = self.override_model()
+					&& let Some(model) = value.get_mut("model")
+				{
+					*model = provider_model.as_str().into();
 				}
-			} else if let Some(p) = policies
-				&& p.has_request_body_mutations()
-			{
-				serde_json::from_slice::<serde_json::Value>(bytes.as_ref())
-					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err))
-					.and_then(|value| {
-						record_body_model(&value);
-						p.unmarshal_request_value(value, log)
-					})
-			} else {
-				serde_json::from_slice(bytes.as_ref())
-					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err))
-			}
+				match policies {
+					Some(p) => p.apply_request_body_mutations(value, log),
+					None => Ok(value),
+				}
+			})
+			.map(types::detect::Request::Json)
 			.unwrap_or_else(|_| types::detect::Request::new_raw(bytes))
 		} else if let Some(boundary) = multipart_boundary {
 			// Multipart bodies (e.g. audio transcriptions, image edits) are forwarded as-is, but we still
