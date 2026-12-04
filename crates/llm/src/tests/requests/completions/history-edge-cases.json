@@ -68,7 +68,7 @@
         {
           "id": "call_c",
           "type": "custom",
-          "custom_tool": { "name": "run_sql", "input": "select 1" }
+          "custom": { "name": "run_sql", "input": "select 1" }
         }
       ]
     },
