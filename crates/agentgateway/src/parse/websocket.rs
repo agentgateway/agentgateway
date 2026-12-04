@@ -444,6 +444,7 @@ pub async fn guarded_realtime_proxy<C, S>(
 				&policy_client_clone,
 				&req_headers,
 				original_clone,
+				None,
 				guardrail_log,
 			);
 			let mut delta_hold: Vec<Bytes> = Vec::new();

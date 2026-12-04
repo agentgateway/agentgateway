@@ -675,6 +675,7 @@ impl PromptGuard {
 		client: &crate::proxy::httpproxy::PolicyClient,
 		http_headers: &HeaderMap,
 		original: Option<Arc<cel::RequestSnapshot>>,
+		llm: Option<Arc<cel::LLMContext>>,
 		guardrail_log: GuardrailLog,
 	) -> Vec<Box<dyn StreamingEvaluator>> {
 		self
@@ -686,6 +687,7 @@ impl PromptGuard {
 					client.clone(),
 					http_headers.clone(),
 					original.clone(),
+					llm.clone(),
 					guardrail_log.clone(),
 				)
 			})
@@ -699,6 +701,7 @@ impl PromptGuard {
 		client: &crate::proxy::httpproxy::PolicyClient,
 		http_headers: &HeaderMap,
 		original: Option<&cel::RequestSnapshot>,
+		llm: Option<&cel::LLMContext>,
 		guardrail_log: Option<&GuardrailLog>,
 	) -> anyhow::Result<(Option<StreamingGuardrailOutcome>, GuardrailAction)> {
 		if window.is_empty() {
@@ -712,7 +715,7 @@ impl PromptGuard {
 			&mut resp,
 			http_headers,
 			client,
-			original,
+			webhook::EvaluationContext::response(original, llm),
 			guardrail_log,
 			true,
 		)
@@ -1770,18 +1773,11 @@ impl Policy {
 		http_headers: &HeaderMap,
 		client: &PolicyClient,
 		webhook: &Webhook,
-		original: Option<&cel::RequestSnapshot>,
+		context: webhook::EvaluationContext<'_>,
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		let messages = resp.to_webhook_choices();
 		let headers = Self::get_webhook_forward_headers(http_headers, &webhook.forward_header_matches);
-		let whr = webhook::send_response(
-			client,
-			webhook,
-			webhook::EvaluationContext::new(original, None),
-			&headers,
-			messages,
-		)
-		.await?;
+		let whr = webhook::send_response(client, webhook, context, &headers, messages).await?;
 		if webhook.action == RejectAuditAction::Audit {
 			let (would_action, reason) = match whr.action {
 				ResponseAction::Mask(m) => ("mask", m.reason),
@@ -2007,15 +2003,17 @@ impl Policy {
 		http_headers: &HeaderMap,
 		guards: &Vec<ResponseGuard>,
 		original: Option<&cel::RequestSnapshot>,
+		llm: &cel::LLMContext,
 		guardrail_log: Option<&GuardrailLog>,
 	) -> anyhow::Result<Option<Response>> {
+		let context = webhook::EvaluationContext::response(original, Some(llm));
 		for g in guards {
 			let (action, rejection) = Self::apply_single_response_guard(
 				g,
 				resp,
 				http_headers,
 				client,
-				original,
+				context,
 				guardrail_log,
 				false,
 			)
@@ -2034,19 +2032,25 @@ impl Policy {
 		resp: &mut dyn ResponseType,
 		http_headers: &HeaderMap,
 		client: &PolicyClient,
-		original: Option<&cel::RequestSnapshot>,
+		context: webhook::EvaluationContext<'_>,
 		guardrail_log: Option<&GuardrailLog>,
 		streaming: bool,
 	) -> anyhow::Result<(GuardrailAction, Option<Response>)> {
-		let (outcome, detail) =
-			match Self::evaluate_single_response_guard(guard, resp, http_headers, client, original).await
-			{
-				Err(e) if !streaming && guard.failure_mode() == FailureMode::FailOpen => {
-					tracing::warn!("response guard error, failing open: {e}");
-					(GuardrailOutcome::FailOpen, None)
-				},
-				result => result?,
-			};
+		let (outcome, detail) = match Self::evaluate_single_response_guard(
+			guard,
+			resp,
+			http_headers,
+			client,
+			context,
+		)
+		.await
+		{
+			Err(e) if !streaming && guard.failure_mode() == FailureMode::FailOpen => {
+				tracing::warn!("response guard error, failing open: {e}");
+				(GuardrailOutcome::FailOpen, None)
+			},
+			result => result?,
+		};
 
 		if streaming && matches!(outcome, GuardrailOutcome::Masked(_)) {
 			// Streaming cannot apply masking; do not report this as a passed check.
@@ -2069,7 +2073,7 @@ impl Policy {
 		resp: &mut dyn ResponseType,
 		http_headers: &HeaderMap,
 		client: &PolicyClient,
-		original: Option<&cel::RequestSnapshot>,
+		context: webhook::EvaluationContext<'_>,
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		match &guard.kind {
 			ResponseGuardKind::Regex(rg) => Ok((
@@ -2077,7 +2081,7 @@ impl Policy {
 				None,
 			)),
 			ResponseGuardKind::Webhook(wh) => {
-				Self::evaluate_webhook_response(resp, http_headers, client, wh, original).await
+				Self::evaluate_webhook_response(resp, http_headers, client, wh, context).await
 			},
 			ResponseGuardKind::BedrockGuardrails(bg) => {
 				Self::evaluate_bedrock_guardrails_response(

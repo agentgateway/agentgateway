@@ -2876,13 +2876,21 @@ impl AIProvider {
 				response_prompt_guard_headers(&parts.headers, rate_limit.request_traceparent.as_ref());
 
 			// Apply response prompt guard
-			if req.input_format.supports_prompt_guard()
-				&& let Some(dr) = Policy::apply_response_prompt_guard(
+			if req.input_format.supports_prompt_guard() && !rate_limit.prompt_guard.is_empty() {
+				let llm = Box::new(LLMContext::from_llm_info(
+					LLMInfo::new(
+						req.clone(),
+						resp.to_llm_response(LogContentFields::default()),
+					),
+					model_catalog,
+				));
+				if let Some(dr) = Policy::apply_response_prompt_guard(
 					&client,
 					resp.as_mut(),
 					&prompt_guard_headers,
 					&rate_limit.prompt_guard,
 					req_snapshot.as_deref(),
+					&llm,
 					Some(&guardrail_log),
 				)
 				.await
@@ -2890,10 +2898,11 @@ impl AIProvider {
 					warn!("failed to apply response prompt guard: {e}");
 					AIError::PromptWebhookError
 				})? {
-				return Ok(dr.map(|replacement| {
-					managed_body.replace_content(replacement.into_boxed().into());
-					managed_body
-				}));
+					return Ok(dr.map(|replacement| {
+						managed_body.replace_content(replacement.into_boxed().into());
+						managed_body
+					}));
+				}
 			}
 
 			let mut llm_resp = resp.to_llm_response(log_content);
@@ -3393,6 +3402,7 @@ impl AIProvider {
 				&client,
 				&prompt_guard_headers,
 				req_snapshot.clone(),
+				resp.extensions().get::<LLMContext>().cloned().map(Arc::new),
 				guardrail_log,
 			)
 		} else {
