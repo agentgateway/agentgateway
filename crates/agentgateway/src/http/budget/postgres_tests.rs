@@ -378,11 +378,11 @@ async fn upsert_ignores_stale_windows_and_accepts_reconfigured_ones() {
 	);
 }
 
-/// TODO: temporary migration from key-hash budget ids, see `BudgetPolicy::legacy_rows`.
-/// Two upgraded proxies share a database holding usage written under the key hash. Both merge it
-/// at once, so it must be moved exactly once; a row left over from another window is dropped.
+/// TODO: temporary migration from key-hash budget ids, see `BudgetPolicy::move_legacy_rows`.
+/// Two upgraded proxies share a database holding usage written under the key hash. Both move it
+/// at once, so it must be moved exactly once.
 #[tokio::test]
-async fn legacy_key_hash_usage_is_merged_once_across_proxies() {
+async fn legacy_key_hash_usage_is_moved_once_across_proxies() {
 	let Some(postgres) = TestPostgres::from_env() else {
 		return;
 	};
@@ -410,33 +410,21 @@ async fn legacy_key_hash_usage_is_merged_once_across_proxies() {
 	let budgets = key.budgets.clone().unwrap();
 	let current_id = budget_id(&budgets.api_key_id, &budgets.budgets[0]);
 	let legacy_id = budget_id(key_hash.as_str(), &budgets.budgets[0]);
-	assert_ne!(current_id, legacy_id);
 
 	let (window_start, window_end) = budget_window(Utc::now(), UNBOUNDED_WINDOW).unwrap();
-	let write = |id: String, window_start: i64, used_amount: i64| {
-		let pool = pool.clone();
-		async move {
-			sqlx::query(
-				"INSERT INTO budget_usage (budget_id, window_start, window_end, unit, used_amount, updated_at) \
-				 VALUES ($1, $2, $3, 'Tokens', $4, 0)",
-			)
-			.bind(id)
-			.bind(window_start)
-			.bind(window_end.timestamp_millis())
-			.bind(used_amount)
-			.execute(&pool)
-			.await
-			.unwrap();
-		}
-	};
-	let rows = || async {
-		sqlx::query_as::<_, (String, i64)>(
-			"SELECT budget_id, used_amount FROM budget_usage ORDER BY budget_id",
+	for (id, used_amount) in [(&legacy_id, 7), (&current_id, 1)] {
+		sqlx::query(
+			"INSERT INTO budget_usage (budget_id, window_start, window_end, unit, used_amount, updated_at) \
+			 VALUES ($1, $2, $3, 'Tokens', $4, 0)",
 		)
-		.fetch_all(&pool)
+		.bind(id)
+		.bind(window_start.timestamp_millis())
+		.bind(window_end.timestamp_millis())
+		.bind(used_amount)
+		.execute(&pool)
 		.await
-		.unwrap()
-	};
+		.unwrap();
+	}
 	let start = || async {
 		let policy = Arc::new(BudgetPolicy::default());
 		policy
@@ -447,27 +435,21 @@ async fn legacy_key_hash_usage_is_merged_once_across_proxies() {
 		policy
 	};
 
-	write(legacy_id.clone(), window_start.timestamp_millis(), 7).await;
-	write(current_id.clone(), window_start.timestamp_millis(), 1).await;
 	let (first, second) = (start().await, start().await);
+	let (a, b) = tokio::join!(first.move_legacy_rows(), second.move_legacy_rows());
+	a.unwrap();
+	b.unwrap();
+	let rows = sqlx::query_as::<_, (String, i64)>(
+		"SELECT budget_id, used_amount FROM budget_usage ORDER BY budget_id",
+	)
+	.fetch_all(&pool)
+	.await
+	.unwrap();
+	assert_eq!(rows, vec![(current_id.clone(), 8)]);
 	for policy in [&first, &second] {
 		assert_eq!(
 			policy.counters.get(&current_id).unwrap().amount,
 			Decimal::from(8)
 		);
 	}
-	let (a, b) = tokio::join!(first.flush(), second.flush());
-	a.unwrap();
-	b.unwrap();
-	assert_eq!(rows().await, vec![(current_id.clone(), 8)]);
-
-	// A legacy row from another window is removed without being counted.
-	write(legacy_id.clone(), window_start.timestamp_millis() + 1, 50).await;
-	first.flush().await.unwrap();
-	first.flush().await.unwrap();
-	assert_eq!(rows().await, vec![(current_id.clone(), 8)]);
-	assert_eq!(
-		first.counters.get(&current_id).unwrap().amount,
-		Decimal::from(8)
-	);
 }

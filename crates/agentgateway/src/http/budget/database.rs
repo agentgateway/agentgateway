@@ -16,8 +16,6 @@ const FLUSH_INTERVAL: Duration = Duration::from_secs(5);
 const SQLITE_SCHEMA: &str = include_str!("sqlite_schema.sql");
 const SQLITE_UPSERT: &str = include_str!("sqlite_upsert.sql");
 const POSTGRES_UPSERT: &str = include_str!("postgres_upsert.sql");
-const SQLITE_MERGE_LEGACY: &str = include_str!("sqlite_merge_legacy.sql");
-const POSTGRES_MERGE_LEGACY: &str = include_str!("postgres_merge_legacy.sql");
 /// Keeps budget migrations independent from other SQLx-managed schemas that may share the database.
 pub(super) const POSTGRES_MIGRATIONS_TABLE: &str = "_agentgateway_budget_migrations";
 /// Bounds how long schema setup waits on the migration lock or table locks before failing.
@@ -132,32 +130,7 @@ impl BudgetPolicy {
 			.collect()
 	}
 
-	fn reconcile(&self, mut persisted: HashMap<String, PersistedBudgetUsage>, now: UnixDate) {
-		// TODO: temporary migration from key-hash budget ids, see `BudgetPolicy::legacy_rows`. A row
-		// under a known legacy id is not a counter of its own; it is folded in below instead.
-		let aliases = self
-			.counters
-			.iter()
-			.filter_map(|counter| {
-				let legacy_id = counter.definition.as_ref()?.legacy_id.clone()?;
-				Some((legacy_id, counter.key().clone()))
-			})
-			.collect::<Vec<_>>();
-		let mut legacy = Vec::new();
-		for (legacy_id, budget_id) in aliases {
-			// A key without an id still stores its budget under the key hash, so the row belongs to
-			// that budget and is not legacy.
-			if self.is_configured(&legacy_id) {
-				continue;
-			}
-			self
-				.counters
-				.remove_if(&legacy_id, |_, counter| counter.definition.is_none());
-			if let Some(row) = persisted.remove(&legacy_id) {
-				legacy.push((legacy_id, budget_id, row));
-			}
-		}
-
+	fn reconcile(&self, persisted: HashMap<String, PersistedBudgetUsage>, now: UnixDate) {
 		for (budget_id, row) in &persisted {
 			match self.counters.entry(budget_id.clone()) {
 				dashmap::mapref::entry::Entry::Occupied(mut entry) => {
@@ -173,30 +146,6 @@ impl BudgetPolicy {
 				counter.reconcile(None, now);
 			}
 		}
-
-		// Totals were just rebuilt from the database, so adding legacy rows here never counts twice.
-		for (legacy_id, budget_id, row) in legacy {
-			if let Some(mut counter) = self.counters.get_mut(&budget_id)
-				&& row.window_end > now
-			{
-				counter.absorb(
-					row.unit,
-					row.window_start,
-					row.window_end,
-					persisted_amount(&row),
-					row.updated_at,
-				);
-			}
-			self.legacy_rows.insert(legacy_id, budget_id);
-		}
-	}
-
-	/// Whether a configured budget is stored under `budget_id`.
-	fn is_configured(&self, budget_id: &str) -> bool {
-		self
-			.counters
-			.get(budget_id)
-			.is_some_and(|counter| counter.definition.is_some())
 	}
 
 	/// Snapshots nonzero per-counter deltas, atomically increments them in the database, subtracts
@@ -206,11 +155,10 @@ impl BudgetPolicy {
 			return Ok(());
 		};
 		let _flush = self.flush_lock.lock().await;
-		if self.legacy_rows.is_empty()
-			&& !self
-				.counters
-				.iter()
-				.any(|counter| counter.definition.is_some() || !counter.pending.is_zero())
+		if !self
+			.counters
+			.iter()
+			.any(|counter| counter.definition.is_some() || !counter.pending.is_zero())
 		{
 			return Ok(());
 		}
@@ -257,52 +205,10 @@ impl BudgetPolicy {
 			))
 		});
 
-		// TODO: temporary migration from key-hash budget ids, see `BudgetPolicy::legacy_rows`. Each
-		// legacy row is merged into the current row for the window its counter is in, then deleted.
-		// Replaying a merge is harmless: the row is gone after the first one. On Postgres the merge
-		// deletes the row first and inserts what was deleted, so concurrent merges and writes from
-		// older replicas cannot lose or double count usage; SQLite holds the write lock from the
-		// merge until commit. Sorted for a deterministic order within each flush.
-		// A budget configured under a legacy id after the row was recorded owns that row.
-		self
-			.legacy_rows
-			.retain(|legacy_id, _| !self.is_configured(legacy_id));
-		let mut merges = Vec::new();
-		for entry in self.legacy_rows.iter() {
-			let window = self
-				.counters
-				.get(entry.value())
-				.and_then(|counter| Some((counter.window_start, counter.window_end, counter.unit?)));
-			if let Some((window_start, window_end, unit)) = window {
-				merges.push(LegacyMerge {
-					legacy_id: entry.key().clone(),
-					budget_id: entry.value().clone(),
-					window_start,
-					window_end,
-					unit,
-				});
-			}
-		}
-		merges.sort_by(|a, b| (&a.budget_id, &a.legacy_id).cmp(&(&b.budget_id, &b.legacy_id)));
-
-		if !pending.is_empty() || !merges.is_empty() {
+		if !pending.is_empty() {
 			match pool {
 				crate::database::DatabasePool::Sqlite(pool) => {
 					let mut transaction = pool.begin().await?;
-					for merge in &merges {
-						sqlx::query(SQLITE_MERGE_LEGACY)
-							.bind(&merge.budget_id)
-							.bind(&merge.legacy_id)
-							.bind(merge.window_start.timestamp_millis())
-							.bind(merge.window_end.timestamp_millis())
-							.bind(merge.unit.as_str())
-							.execute(&mut *transaction)
-							.await?;
-						sqlx::query("DELETE FROM budget_usage WHERE budget_id = ?")
-							.bind(&merge.legacy_id)
-							.execute(&mut *transaction)
-							.await?;
-					}
 					for counter in &pending {
 						sqlx::query(SQLITE_UPSERT)
 							.bind(&counter.budget_id)
@@ -318,16 +224,6 @@ impl BudgetPolicy {
 				},
 				crate::database::DatabasePool::Postgres(pool) => {
 					let mut transaction = pool.begin().await?;
-					for merge in &merges {
-						sqlx::query(POSTGRES_MERGE_LEGACY)
-							.bind(&merge.budget_id)
-							.bind(&merge.legacy_id)
-							.bind(merge.window_start.timestamp_millis())
-							.bind(merge.window_end.timestamp_millis())
-							.bind(merge.unit.as_str())
-							.execute(&mut *transaction)
-							.await?;
-					}
 					for counter in &pending {
 						sqlx::query(POSTGRES_UPSERT)
 							.bind(&counter.budget_id)
@@ -341,13 +237,6 @@ impl BudgetPolicy {
 					}
 					transaction.commit().await?;
 				},
-			}
-			for merge in merges {
-				self
-					.legacy_rows
-					.remove_if(&merge.legacy_id, |_, budget_id| {
-						*budget_id == merge.budget_id
-					});
 			}
 		}
 		for flushed in pending {
@@ -365,22 +254,107 @@ impl BudgetPolicy {
 		self.reconcile(persisted, updated_at);
 		Ok(())
 	}
-}
 
-/// TODO: temporary migration from key-hash budget ids, see `BudgetPolicy::legacy_rows`.
-struct LegacyMerge {
-	legacy_id: String,
-	budget_id: String,
-	window_start: UnixDate,
-	window_end: UnixDate,
-	unit: BudgetLimitUnit,
-}
-
-fn persisted_amount(row: &PersistedBudgetUsage) -> Decimal {
-	match row.unit {
-		Some(BudgetLimitUnit::Usd) => Decimal::new(row.used_amount, 9),
-		Some(BudgetLimitUnit::Tokens) => Decimal::from(row.used_amount),
-		None => Decimal::ZERO,
+	/// Moves usage that older releases stored under the key hash to the key id budget. Each row is
+	/// deleted and, when it matches the configured unit and window length, written again through the
+	/// regular upsert, so it follows the same window rules as any other write.
+	///
+	/// TODO: temporary migration; remove once releases that keyed budgets by key hash are no longer
+	/// supported.
+	pub(super) async fn move_legacy_rows(&self) -> anyhow::Result<()> {
+		let Some(pool) = self.database.get() else {
+			return Ok(());
+		};
+		{
+			let _flush = self.flush_lock.lock().await;
+			let mut moves = self
+				.counters
+				.iter()
+				.filter_map(|counter| {
+					let legacy_id = counter.definition.as_ref()?.legacy_id.clone()?;
+					let rolling = i64::try_from(counter.rolling.as_millis()).ok()?;
+					Some((legacy_id, counter.key().clone(), counter.unit?, rolling))
+				})
+				.collect::<Vec<_>>();
+			// Only rows that were loaded. A configured budget under the key hash belongs to a key without
+			// an id, so it is not legacy.
+			moves.retain(|(legacy_id, ..)| {
+				self
+					.counters
+					.get(legacy_id)
+					.is_some_and(|counter| counter.definition.is_none())
+			});
+			if moves.is_empty() {
+				return Ok(());
+			}
+			// Proxies moving the same rows concurrently lock them in the same order.
+			moves.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+			match pool {
+				crate::database::DatabasePool::Sqlite(pool) => {
+					let mut transaction = pool.begin().await?;
+					for (legacy_id, budget_id, unit, rolling) in &moves {
+						let row = sqlx::query_as::<_, (i64, i64, Option<String>, i64, i64)>(
+							"DELETE FROM budget_usage WHERE budget_id = ? \
+							RETURNING window_start, window_end, unit, used_amount, updated_at",
+						)
+						.bind(legacy_id)
+						.fetch_optional(&mut *transaction)
+						.await?;
+						let Some((window_start, window_end, row_unit, used_amount, updated_at)) = row else {
+							continue;
+						};
+						if row_unit.as_deref() != Some(unit.as_str()) || window_end - window_start != *rolling {
+							continue;
+						}
+						sqlx::query(SQLITE_UPSERT)
+							.bind(budget_id)
+							.bind(window_start)
+							.bind(window_end)
+							.bind(unit.as_str())
+							.bind(used_amount)
+							.bind(updated_at)
+							.execute(&mut *transaction)
+							.await?;
+					}
+					transaction.commit().await?;
+				},
+				crate::database::DatabasePool::Postgres(pool) => {
+					let mut transaction = pool.begin().await?;
+					for (legacy_id, budget_id, unit, rolling) in &moves {
+						let row = sqlx::query_as::<_, (i64, i64, Option<String>, i64, i64)>(
+							"DELETE FROM budget_usage WHERE budget_id = $1 \
+							RETURNING window_start, window_end, unit, used_amount, updated_at",
+						)
+						.bind(legacy_id)
+						.fetch_optional(&mut *transaction)
+						.await?;
+						let Some((window_start, window_end, row_unit, used_amount, updated_at)) = row else {
+							continue;
+						};
+						if row_unit.as_deref() != Some(unit.as_str()) || window_end - window_start != *rolling {
+							continue;
+						}
+						sqlx::query(POSTGRES_UPSERT)
+							.bind(budget_id)
+							.bind(window_start)
+							.bind(window_end)
+							.bind(unit.as_str())
+							.bind(used_amount)
+							.bind(updated_at)
+							.execute(&mut *transaction)
+							.await?;
+					}
+					transaction.commit().await?;
+				},
+			}
+			// Drop the loaded copies of the moved rows; the flush loads the merged totals.
+			for (legacy_id, ..) in &moves {
+				self.counters.remove_if(legacy_id, |_, counter| {
+					counter.definition.is_none() && counter.pending.is_zero()
+				});
+			}
+		}
+		self.flush().await
 	}
 }
 
@@ -431,7 +405,11 @@ impl BudgetCounter {
 	fn from_persisted(row: &PersistedBudgetUsage) -> Self {
 		Self {
 			definition: None,
-			amount: persisted_amount(row),
+			amount: match row.unit {
+				Some(BudgetLimitUnit::Usd) => Decimal::new(row.used_amount, 9),
+				Some(BudgetLimitUnit::Tokens) => Decimal::from(row.used_amount),
+				None => Decimal::ZERO,
+			},
 			pending: Decimal::ZERO,
 			unit: row.unit,
 			rolling: (row.window_end - row.window_start)
@@ -466,7 +444,11 @@ impl BudgetCounter {
 		if self.window_start != row.window_start || self.window_end != row.window_end {
 			self.pending = Decimal::ZERO;
 		}
-		self.amount = persisted_amount(row) + self.pending;
+		self.amount = match row.unit {
+			Some(BudgetLimitUnit::Usd) => Decimal::new(row.used_amount, 9),
+			Some(BudgetLimitUnit::Tokens) => Decimal::from(row.used_amount),
+			None => Decimal::ZERO,
+		} + self.pending;
 		self.window_start = row.window_start;
 		self.window_end = row.window_end;
 		self.updated_at = self.updated_at.max(row.updated_at);

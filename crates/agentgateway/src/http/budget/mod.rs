@@ -78,22 +78,6 @@ impl BudgetCounter {
 		Ok(())
 	}
 
-	/// Adds usage persisted under a legacy budget id when it belongs to this counter's current
-	/// window and unit; usage from another window or unit no longer counts.
-	fn absorb(
-		&mut self,
-		unit: Option<BudgetLimitUnit>,
-		window_start: UnixDate,
-		window_end: UnixDate,
-		amount: Decimal,
-		updated_at: UnixDate,
-	) {
-		if unit == self.unit && window_start == self.window_start && window_end == self.window_end {
-			self.amount += amount;
-			self.updated_at = self.updated_at.max(updated_at);
-		}
-	}
-
 	/// Advances an expired counter to the epoch-aligned fixed window containing `now`. Counters
 	/// without a window never expire.
 	fn refresh(&mut self, now: UnixDate) {
@@ -131,8 +115,8 @@ struct PendingBudgetUsage {
 struct BudgetDefinition {
 	api_key: String,
 	budget: Budget,
-	/// Id this budget was stored under by releases that keyed budgets by the key hash. Only an
-	/// alias: usage found under it is folded into this budget; see [`BudgetPolicy::legacy_rows`].
+	/// Id this budget was stored under by releases that keyed budgets by the key hash; see
+	/// [`BudgetPolicy::move_legacy_rows`].
 	legacy_id: Option<String>,
 }
 
@@ -291,13 +275,6 @@ pub struct BudgetPolicy {
 	/// share runtime counters with the process-wide policy but do not mutate them until reload succeeds.
 	#[serde(skip)]
 	registration: Option<Arc<DashMap<String, BudgetDefinition>>>,
-	/// Legacy budget ids with a persisted row, mapped to the budget that already counts that usage
-	/// in memory. The next flush merges each row into the current one and deletes it.
-	///
-	/// TODO: temporary migration from key-hash budget ids; remove once releases that wrote them are
-	/// no longer supported.
-	#[serde(skip)]
-	legacy_rows: Arc<DashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -365,7 +342,6 @@ impl BudgetPolicy {
 			database: self.database.clone(),
 			flush_lock: self.flush_lock.clone(),
 			registration: Some(Arc::new(DashMap::new())),
-			legacy_rows: self.legacy_rows.clone(),
 		}
 	}
 
@@ -392,6 +368,20 @@ impl BudgetPolicy {
 			if !registration.0.contains_key(counter.key()) {
 				counter.definition = None;
 			}
+		}
+		// TODO: temporary migration from key-hash budget ids.
+		if self.database.get().is_some()
+			&& registration
+				.0
+				.values()
+				.any(|definition| definition.legacy_id.is_some())
+		{
+			let policy = self.clone();
+			tokio::spawn(async move {
+				if let Err(err) = policy.move_legacy_rows().await {
+					tracing::warn!(target: "budget", ?err, "failed to move key-hash budget usage");
+				}
+			});
 		}
 		Ok(())
 	}
@@ -449,37 +439,7 @@ impl BudgetPolicy {
 				entry.insert(BudgetCounter::configured(definition, now)?);
 			},
 		}
-		if let Some(legacy_id) = &definition.legacy_id {
-			self.absorb_legacy_counter(legacy_id, budget_id, now);
-		}
 		Ok(())
-	}
-
-	/// TODO: temporary migration from key-hash budget ids, see [`Self::legacy_rows`].
-	///
-	/// A legacy row is never a counter of its own. Rows preloaded before their alias was known are
-	/// folded into the current counter here, which also removes them, so a later reload cannot
-	/// count them twice. Rows read once the alias is known are folded by `reconcile` instead.
-	fn absorb_legacy_counter(&self, legacy_id: &str, budget_id: &str, now: UnixDate) {
-		let Some((_, legacy)) = self
-			.counters
-			.remove_if(legacy_id, |_, counter| counter.definition.is_none())
-		else {
-			return;
-		};
-		if let Some(mut counter) = self.counters.get_mut(budget_id) {
-			counter.refresh(now);
-			counter.absorb(
-				legacy.unit,
-				legacy.window_start,
-				legacy.window_end,
-				legacy.amount,
-				legacy.updated_at,
-			);
-		}
-		self
-			.legacy_rows
-			.insert(legacy_id.to_owned(), budget_id.to_owned());
 	}
 
 	/// Refreshes each matched counter before a request, logs exceeded budgets, and returns the first
@@ -919,194 +879,109 @@ CREATE TABLE budget_usage (
 		assert!(compile(serde_json::json!([])).is_ok());
 	}
 
-	/// Usage persisted by a release that keyed budgets by the key hash, under `legacy_id`.
-	struct LegacyFixture {
-		pool: sqlx::SqlitePool,
-		authentication: crate::http::apikey::APIKeyAuthentication,
-		budget_id: String,
-		legacy_id: String,
-		window_start: i64,
-		window_end: i64,
-	}
-
-	impl LegacyFixture {
-		async fn new() -> Self {
-			let pool = sqlx::sqlite::SqlitePoolOptions::new()
-				.max_connections(1)
-				.connect("sqlite::memory:")
-				.await
-				.unwrap();
-			let keys: crate::http::apikey::LocalAPIKeys = serde_json::from_value(serde_json::json!({
-				"keys": [{
-					"key": "sk-upgraded",
-					"metadata": {"name": "upgraded", "agentgateway.dev/id": "upgraded-id"},
-					"budgets": [{
-						"name": "lifetime",
-						"limit": {"unit": "Tokens", "amount": 100},
-						"onBudgetExceeded": "Block"
-					}]
-				}]
-			}))
+	/// TODO: temporary migration from key-hash budget ids, see `BudgetPolicy::move_legacy_rows`.
+	#[tokio::test]
+	async fn key_hash_usage_moves_to_the_key_id() {
+		let pool = sqlx::sqlite::SqlitePoolOptions::new()
+			.max_connections(1)
+			.connect("sqlite::memory:")
+			.await
 			.unwrap();
-			let authentication = keys.compile().unwrap();
-			let (key_hash, policy) = authentication.users.iter().next().unwrap();
-			let budgets = policy.budgets.clone().unwrap();
-			let budget_id = budget_id(&budgets.api_key_id, &budgets.budgets[0]);
-			let legacy_id = super::budget_id(key_hash.as_str(), &budgets.budgets[0]);
-			assert_ne!(budget_id, legacy_id);
-			// Creates the schema.
-			Arc::new(BudgetPolicy::default())
-				.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
-				.await
-				.unwrap();
-			let (window_start, window_end) = budget_window(Utc::now(), UNBOUNDED_WINDOW).unwrap();
-			Self {
-				pool,
-				authentication,
-				budget_id,
-				legacy_id,
-				window_start: window_start.timestamp_millis(),
-				window_end: window_end.timestamp_millis(),
-			}
-		}
-
-		async fn write(&self, budget_id: &str, used_amount: i64) {
-			sqlx::query(
-				"INSERT INTO budget_usage (budget_id, window_start, window_end, unit, used_amount, updated_at) VALUES (?, ?, ?, 'Tokens', ?, 0) \
-				ON CONFLICT(budget_id) DO UPDATE SET used_amount = budget_usage.used_amount + excluded.used_amount",
+		let compile = |keys: serde_json::Value| {
+			serde_json::from_value::<crate::http::apikey::LocalAPIKeys>(
+				serde_json::json!({ "keys": keys }),
 			)
-			.bind(budget_id)
-			.bind(self.window_start)
-			.bind(self.window_end)
+			.unwrap()
+			.compile()
+			.unwrap()
+		};
+		let budget = serde_json::json!([{
+			"name": "lifetime",
+			"limit": {"unit": "Tokens", "amount": 100},
+			"onBudgetExceeded": "Block"
+		}]);
+		let with_ids = compile(serde_json::json!([
+			{"key": "sk-a", "metadata": {"name": "a", "agentgateway.dev/id": "a"}, "budgets": budget},
+			{"key": "sk-b", "metadata": {"name": "b", "agentgateway.dev/id": "b"}, "budgets": budget},
+			{"key": "sk-c", "metadata": {"name": "c", "agentgateway.dev/id": "c"}, "budgets": budget},
+		]));
+		// The same key value as `b`, configured without an id, so the key-hash row is its own.
+		let without_id = compile(serde_json::json!([
+			{"key": "sk-b", "metadata": {"name": "b-by-hash"}, "budgets": budget},
+		]));
+		let ids = |name: &str| {
+			let (key_hash, budgets) = with_ids
+				.users
+				.iter()
+				.find_map(|(key_hash, policy)| {
+					Some((
+						key_hash,
+						policy.budgets.as_ref().filter(|b| b.api_key == name)?,
+					))
+				})
+				.unwrap();
+			(
+				budget_id(&budgets.api_key_id, &budgets.budgets[0]),
+				budget_id(key_hash.as_str(), &budgets.budgets[0]),
+			)
+		};
+		let (a_id, a_hash) = ids("a");
+		let (_, b_hash) = ids("b");
+		let (c_id, c_hash) = ids("c");
+
+		// Usage persisted by a release that keyed budgets by the key hash.
+		Arc::new(BudgetPolicy::default())
+			.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
+			.await
+			.unwrap();
+		let (window_start, window_end) = budget_window(Utc::now(), UNBOUNDED_WINDOW).unwrap();
+		// `c` was a USD budget before the upgrade, so its key-hash usage no longer counts.
+		for (id, unit, used_amount) in [
+			(&a_hash, "Tokens", 7),
+			(&a_id, "Tokens", 1),
+			(&b_hash, "Tokens", 5),
+			(&c_hash, "USD", 9),
+			(&c_id, "Tokens", 3),
+		] {
+			sqlx::query(
+				"INSERT INTO budget_usage (budget_id, window_start, window_end, unit, used_amount, updated_at) VALUES (?, ?, ?, ?, ?, 0)",
+			)
+			.bind(id)
+			.bind(window_start.timestamp_millis())
+			.bind(window_end.timestamp_millis())
+			.bind(unit)
 			.bind(used_amount)
-			.execute(&self.pool)
+			.execute(&pool)
 			.await
 			.unwrap();
 		}
 
-		async fn rows(&self) -> Vec<(String, i64)> {
-			sqlx::query_as("SELECT budget_id, used_amount FROM budget_usage ORDER BY budget_id")
-				.fetch_all(&self.pool)
-				.await
-				.unwrap()
-		}
+		let policy = Arc::new(BudgetPolicy::default());
+		policy
+			.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
+			.await
+			.unwrap();
+		policy.register(&with_ids, true).unwrap();
+		policy.register(&without_id, true).unwrap();
+		policy.move_legacy_rows().await.unwrap();
 
-		async fn start(&self) -> Arc<BudgetPolicy> {
-			let policy = Arc::new(BudgetPolicy::default());
-			policy
-				.initialize(crate::database::DatabasePool::Sqlite(self.pool.clone()))
-				.await
-				.unwrap();
-			policy
-		}
-
-		/// Loads the configuration the way a reload does.
-		fn reload(&self, policy: &BudgetPolicy) {
-			let candidate = policy.registration_policy();
-			candidate.register(&self.authentication, true).unwrap();
-			policy.apply_registration(candidate.registration()).unwrap();
-		}
-
-		fn used(&self, policy: &BudgetPolicy) -> Decimal {
-			policy.counters.get(&self.budget_id).unwrap().amount
-		}
-	}
-
-	#[tokio::test]
-	async fn legacy_usage_counts_as_soon_as_the_key_is_registered() {
-		let fixture = LegacyFixture::new().await;
-		fixture.write(&fixture.legacy_id, 7).await;
-		// Another upgraded replica already wrote under the key id.
-		fixture.write(&fixture.budget_id, 1).await;
-
-		let policy = fixture.start().await;
-		fixture.reload(&policy);
-		assert_eq!(fixture.used(&policy), Decimal::from(8));
-		assert!(!policy.counters.contains_key(&fixture.legacy_id));
-		// A reload before the next flush does not count the legacy usage again.
-		fixture.reload(&policy);
-		assert_eq!(fixture.used(&policy), Decimal::from(8));
-
-		{
-			let mut counter = policy.counters.get_mut(&fixture.budget_id).unwrap();
-			counter.amount += Decimal::from(2);
-			counter.pending += Decimal::from(2);
-		}
-		policy.flush().await.unwrap();
-		assert_eq!(fixture.rows().await, vec![(fixture.budget_id.clone(), 10)]);
-		assert_eq!(fixture.used(&policy), Decimal::from(10));
-		assert!(policy.legacy_rows.is_empty());
-
-		// Without legacy rows, reloads and flushes have nothing to migrate.
-		fixture.reload(&policy);
-		assert!(policy.legacy_rows.is_empty());
-		policy.flush().await.unwrap();
-		assert_eq!(fixture.rows().await, vec![(fixture.budget_id.clone(), 10)]);
-		assert_eq!(fixture.used(&policy), Decimal::from(10));
-	}
-
-	#[tokio::test]
-	async fn legacy_usage_written_after_the_upgrade_is_merged() {
-		let fixture = LegacyFixture::new().await;
-		let policy = fixture.start().await;
-		fixture.reload(&policy);
-		fixture.write(&fixture.budget_id, 5).await;
-		policy.flush().await.unwrap();
-		assert!(policy.legacy_rows.is_empty());
-
-		// A replica still running the previous release charges the key under its hash.
-		fixture.write(&fixture.legacy_id, 3).await;
-		policy.flush().await.unwrap();
-		assert_eq!(fixture.used(&policy), Decimal::from(8));
-		assert!(!policy.counters.contains_key(&fixture.legacy_id));
-		policy.flush().await.unwrap();
-		assert_eq!(fixture.rows().await, vec![(fixture.budget_id.clone(), 8)]);
-		assert_eq!(fixture.used(&policy), Decimal::from(8));
-		assert!(policy.legacy_rows.is_empty());
-	}
-
-	/// The same key value is configured twice: once with an id and once without. The key without
-	/// an id keeps its budget under the key hash, which is also the legacy id of the other key.
-	#[tokio::test]
-	async fn legacy_id_of_one_key_can_be_the_budget_of_another() {
-		let fixture = LegacyFixture::new().await;
-		let keys: crate::http::apikey::LocalAPIKeys = serde_json::from_value(serde_json::json!({
-			"keys": [{
-				"key": "sk-upgraded",
-				"metadata": {"name": "by-hash"},
-				"budgets": [{
-					"name": "lifetime",
-					"limit": {"unit": "Tokens", "amount": 100},
-					"onBudgetExceeded": "Block"
-				}]
-			}]
-		}))
+		let rows = sqlx::query_as::<_, (String, i64)>(
+			"SELECT budget_id, used_amount FROM budget_usage ORDER BY budget_id",
+		)
+		.fetch_all(&pool)
+		.await
 		.unwrap();
-		let by_hash = keys.compile().unwrap();
-		let used_by_hash =
-			|policy: &BudgetPolicy| policy.counters.get(&fixture.legacy_id).unwrap().amount;
-
-		// The row is preloaded and claimed as legacy before the key without an id is registered.
-		fixture.write(&fixture.legacy_id, 7).await;
-		let policy = fixture.start().await;
-		policy.register(&fixture.authentication, true).unwrap();
-		policy.register(&by_hash, true).unwrap();
-		policy.flush().await.unwrap();
-		assert_eq!(used_by_hash(&policy), Decimal::from(7));
-		assert_eq!(fixture.used(&policy), Decimal::ZERO);
-
-		for _ in 0..2 {
-			{
-				let mut counter = policy.counters.get_mut(&fixture.legacy_id).unwrap();
-				counter.amount += Decimal::from(10);
-				counter.pending += Decimal::from(10);
-			}
-			policy.flush().await.unwrap();
-		}
-		assert_eq!(used_by_hash(&policy), Decimal::from(27));
-		assert_eq!(fixture.used(&policy), Decimal::ZERO);
-		assert_eq!(fixture.rows().await, vec![(fixture.legacy_id.clone(), 27)]);
-		assert!(policy.legacy_rows.is_empty());
+		assert_eq!(
+			rows,
+			vec![(a_id.clone(), 8), (c_id.clone(), 3), (b_hash.clone(), 5)]
+		);
+		assert_eq!(policy.counters.get(&a_id).unwrap().amount, Decimal::from(8));
+		assert_eq!(
+			policy.counters.get(&b_hash).unwrap().amount,
+			Decimal::from(5)
+		);
+		assert!(!policy.counters.contains_key(&a_hash));
+		assert!(!policy.counters.contains_key(&c_hash));
 	}
 
 	#[tokio::test]
