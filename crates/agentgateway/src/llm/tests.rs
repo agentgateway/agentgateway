@@ -4307,51 +4307,6 @@ async fn responses_passthrough_stream_captures_completion_and_tool_calls() {
 }
 
 #[tokio::test]
-async fn completions_passthrough_stream_skips_azure_prompt_filter_chunk_for_provider_fields() {
-	let input = r#"data: {"choices":[],"created":0,"id":"","model":"","object":"","prompt_filter_results":[{"prompt_index":0,"content_filter_results":{}}]}
-
-data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}],"created":1,"id":"chatcmpl-1","model":"gpt-5-2025-08-07","object":"chat.completion.chunk","service_tier":"flex"}
-
-data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"created":1,"id":"chatcmpl-1","model":"gpt-5-2025-08-07","object":"chat.completion.chunk","service_tier":"flex"}
-
-data: {"choices":[],"created":1,"id":"chatcmpl-1","model":"gpt-5-2025-08-07","object":"chat.completion.chunk","service_tier":"flex","usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}
-
-data: [DONE]
-
-"#;
-	let log = AsyncLog::default();
-	let log2 = log.clone();
-	log.store(Some(LLMInfo {
-		request: LLMRequest {
-			input_format: InputFormat::Completions,
-			cache_convention: CacheTokenConvention::pending(),
-			request_model: "gpt-5".into(),
-			provider: "azure".into(),
-			streaming: true,
-			..Default::default()
-		},
-		response: LLMResponse::default(),
-	}));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
-	let body = conversion::completions::passthrough_stream(
-		logger,
-		llm::LogContentFields::default(),
-		Response::new(Body::from(input)),
-	);
-	let _ = body.into_body().collect().await.unwrap();
-	let info = log2
-		.take()
-		.expect("log should have LLMInfo after stream completes");
-	assert_eq!(
-		info.response.provider_model.as_deref(),
-		Some("gpt-5-2025-08-07")
-	);
-	assert_eq!(info.response.response_id.as_deref(), Some("chatcmpl-1"));
-	assert_eq!(info.response.service_tier.as_deref(), Some("flex"));
-	assert_eq!(info.response.output_tokens, Some(1));
-}
-
-#[tokio::test]
 async fn responses_passthrough_stream_preserves_moderation_chunks() {
 	let input_bytes = br#"event: response.completed
 data: {"type":"response.completed","sequence_number":1,"response":{"created_at":123,"id":"resp_123","model":"gpt-5","object":"response","output":[],"status":"completed","moderation":{"input":{"flagged":false},"output":{"flagged":true}}}}

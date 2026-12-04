@@ -1213,6 +1213,7 @@ mod responses {
 	];
 	const COMPLETIONS_STREAM_RESPONSES: &[(&str, &[&str])] = &[
 		("stream-content_filter", &[COMPLETIONS_TO_MESSAGES]),
+		("stream-azure_prompt_filter", &[COMPLETIONS_TO_COMPLETIONS]),
 		("stream", ALL_COMPLETIONS),
 		("stream_mistral_reasoning", ALL_COMPLETIONS),
 		(
