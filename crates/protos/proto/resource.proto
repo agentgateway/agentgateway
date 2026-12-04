@@ -324,6 +324,9 @@ message TLSConfig {
   // If empty, defaults are used.
   repeated KeyExchangeGroup key_exchange_groups = 8;
   CertificateSource certificate_source = 9;
+  // Federated trust domains (beyond the gateway's own) whose inbound client SVIDs are accepted.
+  // The local trust domain is always implicit. Only applicable when certificate_source is SPIFFE.
+  repeated string spiffe_additional_trust_domains = 10;
 }
 
 enum Protocol {
@@ -1409,6 +1412,7 @@ message BackendPolicySpec {
       // REJECT (default) enforces the webhook's verdict; AUDIT records it
       // without blocking or masking.
       RejectAuditAction action = 5;
+      repeated BackendPolicySpec inline_policies = 6;
     }
 
     message Moderation {
@@ -1734,8 +1738,10 @@ message BackendPolicySpec {
     VerificationMode verification = 4;
     // If set, override the SNI explicitly. Otherwise, it is auto-derived.
     optional string hostname = 5;
-    // If set, the request must come from one of these hostnames. Otherwise, the destination
-    // is used.
+    // If set, the backend certificate must match one of these names. Otherwise, the destination
+    // is used. With SPIFFE, DNS names and SPIFFE IDs are accepted, but only SPIFFE IDs select
+    // additional trust domains' Workload API bundles. An empty list accepts only the gateway's
+    // local trust domain.
     repeated string verify_subject_alt_names = 6;
     // Unset: use defaults (h2,http/1.1)
     // Set but empty: send none
@@ -1749,6 +1755,8 @@ message BackendPolicySpec {
     optional string cert_path = 10;
     optional string key_path = 11;
     optional string root_path = 12;
+    reserved 13;
+    reserved "spiffe_additional_trust_domains";
   }
   message BackendHTTP {
     enum HttpVersion {
@@ -1925,6 +1933,8 @@ message BackendPolicySpec {
     TrafficPolicySpec.RBAC authorization = 19;
     SessionAffinity session_affinity = 20;
     UrlRewrite url_rewrite = 21;
+    // Retries for policy callouts. Ignored on the main request path.
+    Retry retry = 22;
   }
 }
 
@@ -2036,6 +2046,13 @@ message AIBackend {
     RERANK = 7;
     DECISIONS = 8;
     SYSTEM_ONE = 9;
+    TRANSCRIPTION = 10;
+    SPEECH = 11;
+    AUDIO_TRANSLATION = 12;
+    IMAGE_GENERATION = 13;
+    IMAGE_EDIT = 14;
+    IMAGE_VARIATION = 15;
+    OCR = 16;
   }
   message ProviderFormatConfig {
     ProviderFormat format = 1;
@@ -2393,15 +2410,20 @@ message ModelRoute {
         // This is not a ModelRoute resource key. The data plane rewrites the
         // incoming request model to this value, then resolves it against the
         // concrete ModelRoute.match.model values/patterns in the same listener's model
-        // table. For Kubernetes AgentgatewayModel ModelTargetReference, the
-        // control plane sets this to target.model when specified; otherwise it
-        // uses the referenced model's effective match.model, defaulting to the
-        // referenced resource name when match.model is omitted.
+        // table, restricted to the route named by route when set. For Kubernetes
+        // AgentgatewayModel ModelTargetReference, the control plane sets this to
+        // target.model when specified; otherwise it uses the referenced model's
+        // effective match.model, defaulting to the referenced resource name when
+        // match.model is omitted.
         string model = 1;
         uint32 weight = 2;
         // The control plane could not resolve this target. If selected, the
         // request fails instead of resolving model against wildcard routes.
         bool invalid = 3;
+        // Key of the concrete ModelRoute serving this target. When set, the
+        // target resolves only to that route, which must also match model, and
+        // never to a virtual model of the same name.
+        optional string route = 4;
       }
       repeated Target targets = 1;
     }
@@ -2418,6 +2440,8 @@ message ModelRoute {
         // The control plane could not resolve this target. If its condition
         // matches, the request fails instead of falling through.
         bool invalid = 3;
+        // Same contract as Weighted.Target.route.
+        optional string route = 4;
       }
       repeated Target targets = 1;
     }
@@ -2451,6 +2475,8 @@ message ModelRoute {
       optional string fallback_model = 7;
       // Reuse callout responses.
       TrafficPolicySpec.ExternalAuth.Cache cache = 8;
+      // Same contract as Weighted.Target.route, for fallback_model.
+      optional string fallback_route = 9;
     }
 
     oneof routing {

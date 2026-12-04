@@ -13,6 +13,8 @@ pub fn insert_all(ctx: &mut Context) {
 	ctx.add_function_direct("cidr", wrapnew(Cidr::parse));
 	ctx.add_function_direct("ip", wrapnew(IP::parse));
 	ctx.add_function("isIP", is_ip);
+	ctx.add_function("isCIDR", is_cidr);
+	ctx.add_qualified_function("ip", "isCanonical", is_canonical);
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize)]
@@ -25,6 +27,7 @@ impl Cidr {
 				ip => "ip",
 				masked => "masked",
 				prefix_length => "prefixLength",
+				string => "string",
 			},
 			{
 				contains_ip_or_string => "containsIP",
@@ -55,8 +58,17 @@ impl Cidr {
 	}
 
 	fn contains_cidr(&self, ftx: &FunctionContext) -> FVResult<'static> {
-		let cidr = ftx.arg(0)?;
-		let cidr: &Cidr = cast(&cidr)?;
+		let v: Value = ftx.arg(0)?;
+		let cidr = match v {
+			Value::String(s) => Cidr::parse(ftx, s.as_ref())?,
+			Value::Object(o) => cast::<Cidr>(&o)?.clone(),
+			_ => {
+				return Err(ExecutionError::UnexpectedType {
+					got: v.type_of().as_str(),
+					want: "string or CIDR",
+				});
+			},
+		};
 		Ok(self.0.contains(&cidr.0).into())
 	}
 
@@ -68,6 +80,10 @@ impl Cidr {
 		Ok(Value::Object(OpaqueValue::new(Cidr(
 			ipnet::IpNet::new(self.0.network(), self.0.prefix_len()).expect("prefix is pre-validated"),
 		))))
+	}
+
+	fn string(&self) -> FVResult<'static> {
+		Ok(Value::String(self.0.to_string().into()))
 	}
 
 	fn prefix_length(&self) -> FVResult<'static> {
@@ -84,16 +100,28 @@ fn is_ip<'a>(ftx: &mut FunctionContext<'a, '_>, s: Argument) -> FVResult<'a> {
 	Ok(IpAddr::from_str(&s).is_ok().into())
 }
 
+fn is_cidr<'a>(ftx: &mut FunctionContext<'a, '_>, s: Argument) -> FVResult<'a> {
+	let s: StringValue = s.load_value(ftx)?;
+	Ok(ipnet::IpNet::from_str(&s).is_ok().into())
+}
+
+/// Whether the IP string is in canonical form, e.g. `2001:db8::68` rather than `2001:DB8::68`.
+fn is_canonical<'a>(ftx: &mut FunctionContext<'a, '_>, s: Argument) -> FVResult<'a> {
+	let s: StringValue = s.load_value(ftx)?;
+	let ip = IP::parse(ftx, &s)?;
+	Ok((ip.0.to_string() == s.as_ref()).into())
+}
+
 impl IP {
 	crate::impl_functions! {
 		{
 			family => "family",
-			// is_canonical =>  "isCanonical",
 			is_unspecified => "isUnspecified",
 			is_loopback => "isLoopback",
 			is_link_local_multicast => "isLinkLocalMulticast",
 			is_link_local_unicast => "isLinkLocalUnicast",
 			is_global_unicast => "isGlobalUnicast",
+			string => "string",
 		},
 		{
 
@@ -104,6 +132,10 @@ impl IP {
 	}
 	fn parse(ftx: &FunctionContext, s: &str) -> FResult<IP> {
 		Ok(IP(net::IpAddr::from_str(s).map_err(|x| ftx.error(x))?))
+	}
+
+	fn string(&self) -> FVResult<'static> {
+		Ok(Value::String(self.0.to_string().into()))
 	}
 
 	fn family(&self) -> FVResult<'static> {
@@ -150,16 +182,9 @@ impl IP {
 		Ok(b.into())
 	}
 	fn is_global_unicast(&self) -> FVResult<'static> {
+		// Matches Go's `netip.Addr.IsGlobalUnicast`: private and unique local addresses are included.
 		let b = match self.0 {
 			net::IpAddr::V4(ip) => {
-				// Global if it's unicast and NOT:
-				// - private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)
-				// - loopback (127.0.0.0/8)
-				// - link-local (169.254.0.0/16)
-				// - broadcast (255.255.255.255)
-				// - multicast (224.0.0.0/4)
-				// - reserved (0.0.0.0/8, 240.0.0.0/4)
-
 				!ip.is_loopback()
 					&& !ip.is_link_local()
 					&& !ip.is_broadcast()
@@ -167,18 +192,10 @@ impl IP {
 					&& !ip.is_unspecified()
 			},
 			net::IpAddr::V6(ip) => {
-				// Global if it's unicast and NOT:
-				// - loopback (::1)
-				// - unspecified (::)
-				// - link-local (fe80::/10)
-				// - unique local (fc00::/7)
-				// - multicast (ff00::/8)
-
 				!ip.is_loopback()
-                  && !ip.is_unspecified()
-                  && !ip.is_multicast()
-                  && (ip.segments()[0] & 0xfe00) != 0xfc00  // Not fc00::/7 (ULA)
-                  && (ip.segments()[0] & 0xffc0) != 0xfe80 // Not fe80::/10 (link-local)
+					&& !ip.is_unspecified()
+					&& !ip.is_multicast()
+					&& (ip.segments()[0] & 0xffc0) != 0xfe80
 			},
 		};
 		Ok(b.into())

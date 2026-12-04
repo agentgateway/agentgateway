@@ -127,15 +127,15 @@ fn test_extract_beta_headers_variants() {
 }
 
 // The betas Claude Code sends to a first-party gateway. Bedrock rejects the last three: the gateway
-// maps advanced-tool-use to Bedrock's betas and, with an allowlist, drops the other two.
+// maps advanced-tool-use to Bedrock's betas and drops the other two.
 const CLAUDE_CODE_BETAS: &str = "claude-code-20250219,context-1m-2025-08-07,\
 	interleaved-thinking-2025-05-14,advanced-tool-use-2025-11-20,extended-cache-ttl-2025-04-11,\
 	prompt-caching-scope-2026-01-05";
 
-fn native_beta_header(value: &str, allowlist: Option<&[String]>) -> Option<String> {
+fn native_beta_header(value: &str) -> Option<String> {
 	let mut headers = HeaderMap::new();
 	headers.insert("anthropic-beta", value.parse().unwrap());
-	helpers::filter_native_beta_header_with(&mut headers, allowlist).unwrap();
+	helpers::filter_native_beta_header(&mut headers).unwrap();
 	assert!(headers.get_all("anthropic-beta").iter().count() <= 1);
 	headers
 		.get("anthropic-beta")
@@ -144,12 +144,8 @@ fn native_beta_header(value: &str, allowlist: Option<&[String]>) -> Option<Strin
 
 #[test]
 fn test_native_beta_header_allowlist() {
-	let allowlist: Vec<String> = helpers::DEFAULT_ALLOWED_BETA_HEADERS
-		.iter()
-		.map(ToString::to_string)
-		.collect();
 	assert_eq!(
-		native_beta_header(CLAUDE_CODE_BETAS, Some(&allowlist)).as_deref(),
+		native_beta_header(CLAUDE_CODE_BETAS).as_deref(),
 		Some(
 			"claude-code-20250219,context-1m-2025-08-07,interleaved-thinking-2025-05-14,\
 			 tool-search-tool-2025-10-19,tool-examples-2025-10-29"
@@ -157,31 +153,12 @@ fn test_native_beta_header_allowlist() {
 	);
 	// The mapped betas collapse into the Bedrock ones the client also sent.
 	assert_eq!(
-		native_beta_header(
-			"tool-search-tool-2025-10-19,advanced-tool-use-2025-11-20",
-			Some(&allowlist)
-		)
-		.as_deref(),
+		native_beta_header("tool-search-tool-2025-10-19,advanced-tool-use-2025-11-20").as_deref(),
 		Some("tool-search-tool-2025-10-19,tool-examples-2025-10-29")
 	);
 	assert_eq!(
-		native_beta_header(
-			"oauth-2025-04-20,prompt-caching-scope-2026-01-05",
-			Some(&allowlist)
-		),
+		native_beta_header("oauth-2025-04-20,prompt-caching-scope-2026-01-05"),
 		None
-	);
-}
-
-#[test]
-fn test_native_beta_header_passthrough() {
-	assert_eq!(
-		native_beta_header(&format!("oauth-2025-04-20,{CLAUDE_CODE_BETAS}"), None).as_deref(),
-		Some(
-			"claude-code-20250219,context-1m-2025-08-07,interleaved-thinking-2025-05-14,\
-			 tool-search-tool-2025-10-19,tool-examples-2025-10-29,extended-cache-ttl-2025-04-11,\
-			 prompt-caching-scope-2026-01-05"
-		)
 	);
 }
 
@@ -2208,4 +2185,133 @@ fn test_responses_input_file_unknown_format_is_rejected() {
 			.contains("document format could not be determined"),
 		"unexpected error: {err}"
 	);
+}
+
+#[rstest::rstest]
+#[case::auto(json!("auto"), json!({ "auto": {} }))]
+#[case::required(json!("required"), json!({ "any": {} }))]
+#[case::none(json!("none"), serde_json::Value::Null)]
+#[case::function(
+	json!({ "type": "function", "function": { "name": "lookup" } }),
+	json!({ "tool": { "name": "lookup" } })
+)]
+fn test_completions_tool_choice_maps_to_converse(
+	#[case] tool_choice: serde_json::Value,
+	#[case] expected: serde_json::Value,
+) {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::completions::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"messages": [{ "role": "user", "content": "hi" }],
+		"tools": [{ "type": "function", "function": { "name": "lookup" } }],
+		"tool_choice": tool_choice
+	}))
+	.expect("valid completions request");
+
+	let body = super::from_completions::translate(&req, &provider, None, None, None)
+		.unwrap()
+		.body;
+	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(body["toolConfig"]["toolChoice"], expected);
+}
+
+#[rstest::rstest]
+#[case::auto(json!("auto"), json!({ "auto": {} }))]
+#[case::required(json!("required"), json!({ "any": {} }))]
+#[case::none(json!("none"), serde_json::Value::Null)]
+#[case::hosted_tool(json!({ "type": "file_search" }), serde_json::Value::Null)]
+#[case::shell(json!({ "type": "shell" }), serde_json::Value::Null)]
+fn test_responses_tool_choice_maps_to_converse(
+	#[case] tool_choice: serde_json::Value,
+	#[case] expected: serde_json::Value,
+) {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::responses::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"input": "hi",
+		"tools": [{ "type": "function", "name": "lookup", "parameters": { "type": "object" } }],
+		"tool_choice": tool_choice
+	}))
+	.expect("valid responses request");
+
+	let body = super::from_responses::translate(&req, &provider, None, None, None)
+		.unwrap()
+		.body;
+	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(body["toolConfig"]["toolChoice"], expected);
+}
+
+#[test]
+fn test_completions_file_id_to_bedrock_returns_error() {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::completions::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"messages": [{
+			"role": "user",
+			"content": [{ "type": "file", "file": { "file_id": "file-123" } }]
+		}]
+	}))
+	.expect("valid completions request");
+
+	let err = super::from_completions::translate(&req, &provider, None, None, None).unwrap_err();
+	assert!(
+		err
+			.to_string()
+			.contains("cannot resolve OpenAI file_id (file-123)"),
+		"{err}"
+	);
+}
+
+#[rstest::rstest]
+#[case::file_outside_user_message(
+	json!({
+		"role": "assistant",
+		"content": [{ "type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBE" }]
+	}),
+	"bedrock document inputs are only supported on user messages"
+)]
+#[case::data_url_not_base64(
+	json!({
+		"role": "user",
+		"content": [{ "type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf,JVBE" }]
+	}),
+	"bedrock file data URLs must be base64-encoded"
+)]
+fn test_responses_file_input_to_bedrock_returns_error(
+	#[case] message: serde_json::Value,
+	#[case] expected: &str,
+) {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req: types::responses::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-sonnet",
+		"input": [message]
+	}))
+	.expect("valid responses request");
+
+	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	assert!(err.to_string().contains(expected), "{err}");
 }

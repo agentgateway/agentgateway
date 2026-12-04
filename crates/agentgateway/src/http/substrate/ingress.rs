@@ -36,7 +36,6 @@ pub(crate) const STALE_ASSIGNMENT_HEADER: &str = "x-ate-assignment-stale";
 const ERROR_INFO_DOMAIN: &str = "ate.dev";
 const REASON_API_UNAVAILABLE: &str = "API_UNAVAILABLE";
 const REASON_LOT_FULL: &str = "LOT_FULL";
-const REASON_TERMINAL_STATE: &str = "TERMINAL_STATE";
 
 #[derive(Debug, Clone, thiserror::Error)]
 enum ResumeError {
@@ -49,6 +48,24 @@ enum ResumeError {
 }
 
 impl ResumeError {
+	fn route_outcome(&self) -> RouteOutcome {
+		match self {
+			Self::ParkingFull => RouteOutcome::NoCapacity,
+			Self::InvalidResponse(_) => RouteOutcome::ResumeError,
+			Self::Status(status) => match status.code() {
+				Code::Cancelled => RouteOutcome::Cancelled,
+				Code::DeadlineExceeded => RouteOutcome::Timeout,
+				Code::ResourceExhausted => RouteOutcome::NoCapacity,
+				Code::FailedPrecondition => RouteOutcome::FailedPrecondition,
+				Code::Aborted => RouteOutcome::LockConflict,
+				Code::NotFound => RouteOutcome::NotFound,
+				Code::Unavailable => RouteOutcome::Unavailable,
+				Code::PermissionDenied => RouteOutcome::Denied,
+				_ => RouteOutcome::ResumeError,
+			},
+		}
+	}
+
 	fn into_proxy_error(self, actor: &ActorRef) -> ProxyError {
 		let (status, body, reason) = match self {
 			Self::ParkingFull => (
@@ -455,11 +472,7 @@ impl SubstrateIngress {
 	fn retryable_while_parked(&self, status: &Status) -> bool {
 		matches!(status.code(), Code::Aborted)
 			|| (self.request_parking.enabled()
-				&& matches!(
-					status.code(),
-					Code::FailedPrecondition | Code::ResourceExhausted | Code::Unavailable
-				)
-				&& status_reason(status).as_deref() != Some(REASON_TERMINAL_STATE))
+				&& matches!(status.code(), Code::ResourceExhausted | Code::Unavailable))
 	}
 
 	async fn resolve(&self, client: &PolicyClient, actor: ActorRef) -> ResolutionResult {
@@ -618,7 +631,7 @@ impl SubstrateRequestState {
 				Ok(Target::Address(target))
 			},
 			Err((error, source)) => {
-				self.route_outcome = Some(RouteOutcome::ResumeError);
+				self.route_outcome = Some(error.route_outcome());
 				pol_event!(
 					TRACE_POLICY_KIND,
 					Severity::Error,
@@ -833,6 +846,30 @@ mod tests {
 					.as_ref(),
 				expected.as_bytes()
 			);
+		}
+	}
+
+	#[test]
+	fn resume_errors_keep_substrate_route_outcomes() {
+		for (error, expected) in [
+			(
+				super::ResumeError::Status(Status::permission_denied("denied")),
+				super::RouteOutcome::Denied,
+			),
+			(
+				super::ResumeError::Status(Status::not_found("missing")),
+				super::RouteOutcome::NotFound,
+			),
+			(
+				super::ResumeError::Status(Status::unavailable("down")),
+				super::RouteOutcome::Unavailable,
+			),
+			(
+				super::ResumeError::ParkingFull,
+				super::RouteOutcome::NoCapacity,
+			),
+		] {
+			assert_eq!(error.route_outcome(), expected);
 		}
 	}
 

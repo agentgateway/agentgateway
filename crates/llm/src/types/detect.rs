@@ -150,25 +150,36 @@ pub fn amend_request_info(llm_info: &mut LLMRequest, path: &str) {
 	}
 }
 
+/// Returns the path prefix before `/models/`, the model segment, and the method.
+pub fn vertex_publisher_model_path(path: &str) -> Option<(&str, &str, &str)> {
+	let (prefix, model_and_method) = path.rsplit_once("/models/")?;
+	let (_, publisher) = prefix.rsplit_once("/publishers/")?;
+	let (model, method) = model_and_method.rsplit_once(':')?;
+	if [publisher, model, method]
+		.into_iter()
+		.any(|segment| segment.is_empty() || segment.contains('/'))
+	{
+		return None;
+	}
+	// Vertex's Anthropic count-tokens endpoint carries the model in the body.
+	if model == "count-tokens" && matches!(method, "rawPredict" | "streamRawPredict") {
+		return None;
+	}
+	Some((prefix, model, method))
+}
+
 pub fn extract_model_from_path(path: &str) -> Option<Strng> {
-	let model = if path.ends_with(":streamRawPredict") || path.ends_with(":rawPredict") {
-		// Vertex's Anthropic count-tokens endpoint is `models/count-tokens:rawPredict`, with the
-		// model in the body.
-		path
-			.split_once("/publishers/")
-			.and_then(|(_, rest)| rest.split_once("/models/"))
-			.and_then(|(_, rest)| rest.split_once(':').map(|(model, _)| model))
-			.filter(|model| *model != "count-tokens")
+	let model = if let Some((_, model, _)) = vertex_publisher_model_path(path) {
+		Some(model)
 	} else if path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":generateContent")
 		|| path.ends_with(":countTokens")
 	{
-		// Vertex nests models under publishers/{publisher}/models/; the Gemini API uses a
-		// bare /v1beta/models/{model}:suffix with no publisher segment.
-		let scoped = path
-			.split_once("/publishers/")
-			.map_or(path, |(_, rest)| rest);
-		scoped
+		// Gemini API: /v1beta/models/{model}:suffix.
+		if path.contains("/publishers/") {
+			return None;
+		}
+		path
 			.split_once("/models/")
 			.and_then(|(_, rest)| rest.split_once(':').map(|(model, _)| model))
 	} else if path.ends_with("/invoke-with-response-stream")

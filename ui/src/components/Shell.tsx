@@ -188,7 +188,10 @@ export function Shell() {
 				</Layout.Header>
 				<Layout.Content className="content">
 					{runtime.data?.ui.servedByAdmin && !dumpMode && !config.isPending && (
-						<AdminPortBanner url={uiGatewayUrl(config.data)} configLoaded={config.isSuccess} />
+						<AdminPortBanner
+							url={uiGatewayUrl(sections?.endpoints.ui, config.data?.ui?.basePath ?? undefined)}
+							configLoaded={config.isSuccess}
+						/>
 					)}
 					{runtime.data?.configReload && !runtime.data.configReload.synchronized && (
 						<StatusBanner state="warn" title="Configuration reload failed">

@@ -35,6 +35,7 @@ pub mod from_responses {
 	) -> Option<completions::PromptCacheBreakpointParam> {
 		breakpoint.map(|_| completions::PromptCacheBreakpointParam {
 			mode: completions::PromptCacheBreakpointParamMode::Explicit,
+			ttl: None,
 		})
 	}
 
@@ -269,7 +270,7 @@ pub mod from_responses {
 					Item::CustomToolCall(call) => {
 						let arguments = serde_json::to_string(&call.input).unwrap_or_else(|_| "{}".to_string());
 						let tool_call = completions::MessageToolCalls::Function(completions::MessageToolCall {
-							id: call.id.clone(),
+							id: call.call_id.clone(),
 							function: completions::FunctionCall {
 								name: call.name.clone(),
 								arguments,
@@ -297,7 +298,7 @@ pub mod from_responses {
 						messages.push(completions::RequestMessage::Tool(
 							completions::RequestToolMessage {
 								content: completions::RequestToolMessageContent::Text(text),
-								tool_call_id: output.id.clone().unwrap_or_default(),
+								tool_call_id: output.call_id.clone(),
 							},
 						));
 					},
@@ -324,8 +325,10 @@ pub mod from_responses {
 				})
 				.collect()
 		});
+		let tools = tools.filter(|tools| !tools.is_empty());
 
-		let tool_choice = req.tool_choice.as_ref().and_then(|tc| {
+		let parallel_tool_calls = tools.as_ref().and(req.parallel_tool_calls);
+		let tool_choice = tools.as_ref().and(req.tool_choice.as_ref()).and_then(|tc| {
 			use responses::{ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam};
 			match tc {
 				ToolChoiceParam::Option(ToolChoiceOptions::Auto) => Some(
@@ -409,7 +412,7 @@ pub mod from_responses {
 			temperature: req.temperature,
 			top_p: req.top_p,
 			max_completion_tokens: req.max_output_tokens,
-			parallel_tool_calls: req.parallel_tool_calls,
+			parallel_tool_calls,
 			vendor_extensions: completions::RequestVendorExtensions::default(),
 			max_tokens: None,
 			stop: None,
@@ -649,6 +652,8 @@ pub mod to_responses {
 				code: responses::ResponseErrorCode::Other("content_filter".to_string()),
 				message: "Content filtered".to_string(),
 				misalignment: None,
+				param: None,
+				r#type: None,
 			}),
 			_ => None,
 		};
@@ -1336,6 +1341,8 @@ pub mod to_responses {
 					code: responses::ResponseErrorCode::Other("content_filter".to_string()),
 					message: "Content filtered".to_string(),
 					misalignment: None,
+					param: None,
+					r#type: None,
 				},
 			),
 		};

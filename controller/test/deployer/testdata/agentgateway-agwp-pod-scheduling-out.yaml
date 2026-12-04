@@ -165,9 +165,12 @@ spec:
           capabilities:
             drop:
             - ALL
+          privileged: false
           readOnlyRootFilesystem: true
           runAsNonRoot: true
           runAsUser: 10101
+          seccompProfile:
+            type: RuntimeDefault
         startupProbe:
           failureThreshold: 60
           httpGet:
@@ -191,6 +194,8 @@ spec:
         fsGroup: 3000
         runAsGroup: 2000
         runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       serviceAccountName: gw
       terminationGracePeriodSeconds: 60
       tolerations:

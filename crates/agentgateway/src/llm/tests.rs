@@ -569,7 +569,7 @@ fn gemini_error_passes_google_shape_through() {
 #[test]
 fn strip_alt_query_removes_only_alt() {
 	let mut req = crate::http::tests_common::request(
-		"https://example.com/v1beta/models/m:streamGenerateContent?alt=sse&key=abc",
+		"https://example.com/v1beta/models/m:streamGenerateContent?alt=sse&%24alt=json%3Benum-encoding%3Dint&key=abc",
 		http::Method::POST,
 		&[],
 	);
@@ -2967,6 +2967,44 @@ fn setup_request_custom_detect_replaces_v1_with_path_prefix(
 		None,
 		None,
 		Some(path_prefix),
+		true,
+		None,
+		None,
+	)
+	.expect("setup_request should succeed");
+
+	assert_eq!(req.uri().path(), expected_path);
+}
+
+#[rstest::rstest]
+#[case::v1("/v1/audio/speech", "/custom/tts")]
+#[case::nested("/tenant/v1/audio/speech", "/custom/tts")]
+#[case::unversioned("/audio/speech", "/custom/tts")]
+#[case::other_format("/v1/ocr", "/v1/ocr")]
+fn setup_request_custom_detect_uses_format_path(
+	#[case] request_path: &str,
+	#[case] expected_path: &str,
+) {
+	let mut req = crate::http::tests_common::request(
+		&format!("https://example.com{request_path}"),
+		http::Method::POST,
+		&[],
+	);
+
+	AIProvider::Custom(custom::Provider {
+		model_override: None,
+		provider_override: None,
+		formats: vec![custom::ProviderFormatConfig {
+			format: custom::ProviderFormat::Speech,
+			path: Some(strng::literal!("/custom/tts")),
+		}],
+	})
+	.setup_request(
+		&mut req,
+		RouteType::Detect,
+		None,
+		None,
+		None,
 		true,
 		None,
 		None,

@@ -184,7 +184,9 @@ fn provider_streams_decode_the_same_however_they_are_split() {
 				whole,
 				"{name}: 1-byte reads, limit {limit}"
 			);
-			for split in 1..input.len() {
+			// Each split replays the entire stream, so bound the number of two-read cases.
+			let stride = (input.len() - 1).div_ceil(32);
+			for split in (1..input.len()).step_by(stride) {
 				let (a, b) = input.split_at(split);
 				assert_eq!(
 					decode(&[a, b], limit),

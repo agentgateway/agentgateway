@@ -1491,6 +1491,7 @@ async fn incoming_connect_uses_backend_tunnel_proxy() {
 
 #[tokio::test]
 async fn incoming_connect_snapshots_request_for_cel_logging() {
+	let test_name = "incoming_connect_snapshots_request_for_cel_logging";
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let target_addr = listener.local_addr().unwrap();
 	let upstream = tokio::spawn(async move {
@@ -1503,6 +1504,7 @@ async fn incoming_connect_snapshots_request_for_cel_logging() {
 			"logging": {
 				"fields": {
 					"add": {
+						"test": format!("'{test_name}'"),
 						"request": "request",
 						"backend": "backend",
 					},
@@ -1536,6 +1538,7 @@ async fn incoming_connect_snapshots_request_for_cel_logging() {
 
 	let log = agent_core::telemetry::testing::eventually_find(&[
 		("scope", "request"),
+		("test", test_name),
 		("endpoint", &target_addr.to_string()),
 	])
 	.await

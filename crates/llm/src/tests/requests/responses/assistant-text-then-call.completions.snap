@@ -1,0 +1,127 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/assistant-text-then-call.json
+info:
+  model: gpt-4o
+  max_output_tokens: 256
+  tools:
+    - type: function
+      name: get_weather
+      parameters:
+        type: object
+        properties:
+          location:
+            type: string
+        required:
+          - location
+  input:
+    - type: message
+      role: user
+      content:
+        - type: input_text
+          text: Weather in Columbus?
+    - type: message
+      id: msg_0000000000000001
+      role: assistant
+      status: completed
+      content:
+        - type: output_text
+          text: Let me check.
+          annotations: []
+        - type: refusal
+          refusal: I will not guess.
+    - type: function_call
+      call_id: call_1
+      name: get_weather
+      arguments: "{\"location\":\"Columbus, OH\"}"
+    - type: function_call_output
+      call_id: call_1
+      output:
+        - type: input_text
+          text: "Cloudy, 15C."
+        - type: input_image
+          image_url: "https://example.com/radar.png"
+          detail: auto
+    - type: function_call_output
+      call_id: ""
+      output: orphaned output
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Weather in Columbus?"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "Let me check."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_1",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"location\":\"Columbus, OH\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Cloudy, 15C.",
+        "tool_call_id": "call_1"
+      }
+    ],
+    "model": "gpt-4o",
+    "max_completion_tokens": 256,
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "location": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "location"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "openai",
+    "streaming": false,
+    "params": {
+      "max_tokens": 256
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Weather in Columbus?"
+      },
+      {
+        "role": "assistant",
+        "content": "Let me check."
+      }
+    ]
+  }
+}

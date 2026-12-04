@@ -52,6 +52,10 @@ pub struct VirtualModelCallout {
 	/// The TTL is evaluated with `callout` available, before `transformation` is applied.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cache: Option<CacheConfig>,
+	/// XDS-only: the concrete route the fallback model resolves to.
+	#[serde(skip)]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	pub(crate) fallback_route: Option<agent_core::strng::Strng>,
 	#[serde(skip)]
 	#[cfg_attr(feature = "schema", schemars(skip))]
 	pub(crate) cache_store: Option<ExpiringCache<CacheKey, Arc<JsonValue>>>,
@@ -183,6 +187,7 @@ impl VirtualModelCallout {
 			.method(Method::POST)
 			.uri(path)
 			.header(CONTENT_TYPE, content_type)
+			.extension(http::BufferLimit::new(http::buffer_limit(req)))
 			.body(http::Body::from(body))?;
 		for (k, expr) in &self.headers {
 			let value = HeaderOrPseudoValue::from_cel_result(k, exec.eval(expr).ok());

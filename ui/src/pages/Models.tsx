@@ -373,6 +373,11 @@ function ModelsEditorPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
+				) : modelQuery.forbidden && virtualModelQuery.forbidden ? (
+					<EmptyState
+						title="Models are hidden"
+						description="Your access does not include viewing models."
+					/>
 				) : modelRows.length === 0 ? (
 					<EmptyState
 						title="No models configured"

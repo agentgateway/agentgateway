@@ -461,8 +461,51 @@ export function fileResources(config: TestConfig, filter?: string) {
 		source: 'file',
 		value
 	}));
-	const resources = [...lists, ...mcpResources, ...gateways];
+	// As the gateway does, the API key policy lists its keys as resources of their own.
+	const llmPolicies = Object.entries(record(llm.policies)).map(([id, value]) => {
+		const { keys: _keys, ...policy } = record(value);
+		return { kind: 'llm.policy', id, source: 'file', value: id === 'apiKey' ? policy : value };
+	});
+	const apiKeys = array(record(record(llm.policies).apiKey).keys).map((value, index) => ({
+		kind: 'llm.apiKey',
+		id: stringValue(record(record(value).metadata)['agentgateway.dev/id']) || `@index:${index}`,
+		source: 'file',
+		value
+	}));
+	const resources = [...lists, ...llmPolicies, ...apiKeys, ...mcpResources, ...gateways];
 	return resources.filter(resource => !filter || resource.kind === filter);
+}
+
+/** Where the browser reaches the LLM and MCP surfaces, as the gateway reports it in the runtime. */
+export function runtimeEndpoints(config: TestConfig) {
+	const ui = record(config.ui);
+	const gateways = record(config.gateways);
+	const refs = (surface: Record<string, unknown>, implicitDefault: boolean) => {
+		const listed = [surface.gateways].flat().filter(ref => typeof ref === 'string');
+		return listed.length || !implicitDefault ? listed : ['default'];
+	};
+	const bound = (names: string[]) => names.filter(name => name.split('/')[0] in gateways);
+	const uiGateways = config.ui ? bound(refs(ui, true)) : [];
+	const endpoint = (section: string, defaultPort: number) => {
+		if (!config[section]) return undefined;
+		const surface = record(config[section]);
+		const tls = Boolean(surface.tls);
+		const own = bound(refs(surface, surface.port == null && !tls));
+		if (own.some(name => uiGateways.includes(name))) {
+			return { kind: 'sameOrigin', basePath: stringValue(ui.basePath) };
+		}
+		const gateway = record(gateways[own[0]?.split('/')[0]]);
+		return {
+			kind: 'listener',
+			port: gateway.port ?? surface.port ?? defaultPort,
+			scheme: (own.length ? gateway.tls : tls) ? 'https' : 'http'
+		};
+	};
+	const uiGateway = record(gateways[uiGateways[0]?.split('/')[0]]);
+	const uiEndpoint = uiGateways.length
+		? { kind: 'listener', port: uiGateway.port, scheme: uiGateway.tls ? 'https' : 'http' }
+		: undefined;
+	return { llm: endpoint('llm', 4000), mcp: endpoint('mcp', 3000), ui: uiEndpoint };
 }
 
 export async function mockGateway(page: Page, initialConfig: TestConfig = populatedConfig()) {
@@ -492,7 +535,8 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 				traffic:
 					array(config.binds).length > 0 ||
 					['gateways', 'routes', 'tcpRoutes'].some(key => key in config),
-				binds: array(config.binds).length > 0
+				binds: array(config.binds).length > 0,
+				endpoints: runtimeEndpoints(config)
 			},
 			configReload: { synchronized: true, lastError: null }
 		});

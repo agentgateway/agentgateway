@@ -19,7 +19,8 @@ async fn webhook_fail_open_emits_single_metric() {
 				target: SimpleBackendReferenceWithPolicies {
 					target: Arc::new(SimpleBackendReference::Invalid),
 					policies: vec![],
-				},
+				}
+				.into(),
 				headers: Default::default(),
 				forward_header_matches: vec![],
 				failure_mode: FailureMode::FailOpen,
@@ -287,7 +288,7 @@ fn model_armor_blocked_records_guardrail_info() {
 		template_id: strng::new("templates/my-template"),
 		project_id: strng::new("proj"),
 		location: None,
-		policies: vec![],
+		policies: Default::default(),
 		action: Default::default(),
 	};
 	let (outcome, detail): (GuardrailOutcome<RequestGuardMutation>, _) =
@@ -979,7 +980,7 @@ fn bedrock_test_config() -> BedrockGuardrails {
 		guardrail_identifier: strng::new("gr-test"),
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-west-2"),
-		policies: vec![],
+		policies: Default::default(),
 		action: Default::default(),
 	}
 }
@@ -2277,22 +2278,22 @@ fn test_bedrock_guardrails_user_credentials_take_precedence() {
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-east-1"),
 		action: RejectAuditAction::Reject,
-		policies: vec![BackendTrafficPolicy::backend_auth(BackendAuthKind::Aws(
-			AwsAuth::ExplicitConfig {
+		policies: crate::types::agent::RetryableBackendPolicies::from(vec![
+			BackendTrafficPolicy::backend_auth(BackendAuthKind::Aws(AwsAuth::ExplicitConfig {
 				access_key_id: SecretString::new("AKIAIOSFODNN7EXAMPLE".into()),
 				secret_access_key: SecretString::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
 				region: Some("us-east-1".to_string()),
 				session_token: None,
 				service_name: None,
-			},
-		))],
+			})),
+		]),
 	};
 
 	let pols = guardrails.build_request_policies();
 
 	// Resolve through the real policy resolution code (same path as call_with_explicit_policies)
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2322,16 +2323,18 @@ fn test_bedrock_guardrails_api_key_auth_takes_precedence() {
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-east-1"),
 		action: RejectAuditAction::Reject,
-		policies: vec![BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
-			value: SecretString::new("bedrock-api-key".into()).into(),
-			location: None,
-		})],
+		policies: crate::types::agent::RetryableBackendPolicies::from(vec![
+			BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
+				value: SecretString::new("bedrock-api-key".into()).into(),
+				location: None,
+			}),
+		]),
 	};
 
 	let pols = guardrails.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2361,13 +2364,13 @@ fn test_bedrock_guardrails_implicit_auth_used_when_no_user_credentials() {
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-west-2"),
 		action: RejectAuditAction::Reject,
-		policies: vec![],
+		policies: Default::default(),
 	};
 
 	let pols = guardrails.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2400,16 +2403,18 @@ fn test_google_model_armor_user_credentials_take_precedence() {
 		project_id: strng::new("test-project"),
 		location: Some(strng::new("us-central1")),
 		action: RejectAuditAction::Reject,
-		policies: vec![BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
-			value: SecretString::new("user-provided-api-key".into()).into(),
-			location: None,
-		})],
+		policies: crate::types::agent::RetryableBackendPolicies::from(vec![
+			BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
+				value: SecretString::new("user-provided-api-key".into()).into(),
+				location: None,
+			}),
+		]),
 	};
 
 	let pols = model_armor.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2439,13 +2444,13 @@ fn test_google_model_armor_implicit_auth_used_when_no_user_credentials() {
 		project_id: strng::new("test-project"),
 		location: None,
 		action: RejectAuditAction::Reject,
-		policies: vec![],
+		policies: Default::default(),
 	};
 
 	let pols = model_armor.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2468,7 +2473,7 @@ fn azure_content_safety_with_policies(
 		failure_mode: FailureMode::FailClosed,
 		endpoint: strng::new("test.cognitiveservices.azure.com"),
 		action: RejectAuditAction::Reject,
-		policies,
+		policies: policies.into(),
 		cached_azure_auth: Default::default(),
 		analyze_text: Some(AnalyzeTextConfig {
 			severity_threshold: None,
@@ -2496,7 +2501,7 @@ fn test_azure_content_safety_user_credentials_take_precedence() {
 	)]);
 
 	let pols = azure_content_safety::build_policies(&acs);
-	let resolved = BindStore::default().inline_backend_policies(&pols);
+	let resolved = BindStore::default().inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2528,8 +2533,8 @@ fn resolved_azure_content_safety_key_location(
 			location,
 		},
 	)]);
-	let resolved =
-		BindStore::default().inline_backend_policies(&azure_content_safety::build_policies(&acs));
+	let resolved = BindStore::default()
+		.inline_backend_policies(azure_content_safety::build_policies(&acs).policies());
 	match resolved.backend_auth {
 		Some(BackendAuth {
 			kind: Some(BackendAuthKind::Key { location, .. }),
@@ -2578,7 +2583,7 @@ fn test_azure_content_safety_implicit_auth_used_when_no_user_credentials() {
 	let acs = azure_content_safety_with_policies(vec![]);
 
 	let pols = azure_content_safety::build_policies(&acs);
-	let resolved = BindStore::default().inline_backend_policies(&pols);
+	let resolved = BindStore::default().inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -4399,7 +4404,8 @@ mod webhook_mask {
 					*server.address(),
 				))),
 				policies: vec![],
-			},
+			}
+			.into(),
 			headers: Default::default(),
 			forward_header_matches: vec![],
 			failure_mode: FailureMode::FailClosed,

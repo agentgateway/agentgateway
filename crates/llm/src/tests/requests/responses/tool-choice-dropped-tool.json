@@ -1,0 +1,13 @@
+{
+  "model": "gpt-4o",
+  "max_output_tokens": 128,
+  "tools": [
+    {
+      "type": "custom",
+      "name": "apply_patch",
+      "format": { "type": "text" }
+    }
+  ],
+  "tool_choice": { "type": "custom", "name": "apply_patch" },
+  "input": "Apply the fix."
+}

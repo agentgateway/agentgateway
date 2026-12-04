@@ -1,0 +1,44 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/max_tokens.json
+info:
+  output:
+    message:
+      role: assistant
+      content:
+        - text: Partial response
+  stopReason: max_tokens
+  usage:
+    inputTokens: 18
+    outputTokens: 46
+    totalTokens: 64
+---
+{
+  "response": {
+    "id": "[id]",
+    "type": "message",
+    "role": "assistant",
+    "model": "input-model",
+    "stop_reason": "max_tokens",
+    "stop_sequence": null,
+    "usage": {
+      "input_tokens": 18,
+      "output_tokens": 46
+    },
+    "content": [
+      {
+        "text": "Partial response",
+        "type": "text"
+      }
+    ]
+  },
+  "parsed": {
+    "input_tokens": 18,
+    "output_tokens": 46,
+    "total_tokens": 64,
+    "provider_model": "input-model",
+    "finish_reasons": [
+      "max_tokens"
+    ]
+  }
+}

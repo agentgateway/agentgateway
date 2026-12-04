@@ -284,7 +284,7 @@ func (s *Syncer) buildFinalListenerSetStatus(
 			Name:        gwl.ParentObject.Name,
 			SectionName: gwl.ParentInfo.SectionName,
 		}}
-	}).AsCollection(append(krtopts.ToOptions("translator/ListenerSetListenersByParentSection"), utils.SectionedNamespacedNameIndexCollectionFunc)...)
+	})
 	return krt.NewCollection(listenerSetStatus,
 		func(ctx krt.HandlerContext, i krt.ObjectWithStatus[*gwv1.ListenerSet, gwv1.ListenerSetStatus]) *krt.ObjectWithStatus[*gwv1.ListenerSet, gwv1.ListenerSetStatus] {
 			// Skip if listenerset not allowed
@@ -304,7 +304,7 @@ func (s *Syncer) buildFinalListenerSetStatus(
 				counts[r.ListenerName]++
 			}
 			for idx, l := range i.Obj.Spec.Listeners {
-				gatewayListeners := krtutil.FetchIndexObjects(ctx, gatewayIndex, utils.SectionedNamespacedName{
+				gatewayListeners := gatewayIndex.Fetch(ctx, utils.SectionedNamespacedName{
 					Namespace:   i.Obj.Namespace,
 					Name:        i.Obj.Name,
 					SectionName: l.Name,
@@ -706,7 +706,7 @@ func (s *Syncer) buildAgwResources(
 	agwRoutes := krt.JoinCollection(routeCollections, krtopts.ToOptions("resources/Routes")...)
 	routeAttachmentsIndex := krt.NewIndex(routeAttachments, "from", func(o *plugins.RouteAttachment) []utils.TypedNamespacedName {
 		return []utils.TypedNamespacedName{o.From}
-	}).AsCollection(append(krtopts.ToOptions("translator/RouteAttachmentsBySource"), utils.TypedNamespacedNameIndexCollectionFunc)...)
+	})
 
 	listenerFilterAncestors := krt.NewManyCollection(gatewayParents, func(krtctx krt.HandlerContext, object krt.IndexObject[string, *translator.GatewayListener]) []*utils.AncestorBackend {
 		if len(object.Objects) == 0 {
@@ -719,7 +719,6 @@ func (s *Syncer) buildAgwResources(
 	ancestorsIndex := krt.NewIndex(ancestorBackends, "ancestors", func(o *utils.AncestorBackend) []utils.TypedNamespacedName {
 		return []utils.TypedNamespacedName{o.Backend}
 	})
-	ancestorCollection := ancestorsIndex.AsCollection(append(krtopts.ToOptions("translator/AncestorBackendsByBackend"), utils.TypedNamespacedNameIndexCollectionFunc)...)
 
 	// Build a per-ListenerSet → parent-Gateway attachment index.
 	// Each entry maps the ListenerSet identity to its parent Gateway so that
@@ -746,9 +745,9 @@ func (s *Syncer) buildAgwResources(
 	listenerSetAttachmentsIdx := krt.NewIndex(listenerSetAttachments, "ls-to-gateway",
 		func(o *plugins.RouteAttachment) []utils.TypedNamespacedName {
 			return []utils.TypedNamespacedName{o.To}
-		}).AsCollection(append(krtopts.ToOptions("translator/ListenerSetGatewayAttachmentsByTarget"), utils.TypedNamespacedNameIndexCollectionFunc)...)
+		})
 
-	referenceIndex := plugins.BuildReferenceIndex(ancestorCollection, routeAttachmentsIndex, referenceTypes)
+	referenceIndex := plugins.BuildReferenceIndex(ancestorsIndex, routeAttachmentsIndex, referenceTypes)
 
 	// Phase 1: Collect policy references (e.g. ext_proc backendRefs) BEFORE building
 	// policies. This ensures BackendTLSPolicy can look up gateways for backends that
@@ -759,8 +758,7 @@ func (s *Syncer) buildAgwResources(
 	policyReferencesIndex := krt.NewIndex(joinedPolicyReferences, "policyReferences", func(o *plugins.PolicyAttachment) []utils.TypedNamespacedName {
 		return []utils.TypedNamespacedName{o.Backend}
 	})
-	policyReferencesIndexCollection := policyReferencesIndex.AsCollection(append(krtopts.ToOptions("references/PolicyReferencesByBackend"), utils.TypedNamespacedNameIndexCollectionFunc)...)
-	referenceIndex = referenceIndex.WithPolicyAttachments(policyReferencesIndexCollection)
+	referenceIndex = referenceIndex.WithPolicyAttachments(policyReferencesIndex)
 	referenceIndex = referenceIndex.WithListenerSetAttachments(listenerSetAttachmentsIdx)
 
 	// Phase 2: Build policies with the fully-populated reference index.

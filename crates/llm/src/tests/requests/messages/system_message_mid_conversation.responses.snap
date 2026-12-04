@@ -1,0 +1,204 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/messages/system_message_mid_conversation.json
+info:
+  model: claude-sonnet-4-5
+  max_tokens: 1024
+  system:
+    - type: text
+      text: Top-level system prompt
+      cache_control:
+        type: ephemeral
+  messages:
+    - role: system
+      content:
+        - type: text
+          text: Leading system message
+    - role: user
+      content:
+        - type: text
+          text: Look something up
+    - role: assistant
+      content:
+        - type: tool_use
+          id: call_1
+          name: lookup
+          input: {}
+    - role: system
+      content:
+        - type: text
+          text: Reminder between tool use and result
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: call_1
+          content: lookup result
+    - role: assistant
+      content:
+        - type: text
+          text: Here is what I found
+    - role: system
+      content:
+        - type: text
+          text: Mid-conversation reminder
+          cache_control:
+            type: ephemeral
+    - role: user
+      content:
+        - type: text
+          text: "Thanks, continue"
+          cache_control:
+            type: ephemeral
+  tools:
+    - name: lookup
+      description: Look up information
+      input_schema:
+        type: object
+        properties: {}
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "system",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Leading system message"
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Look something up"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "lookup",
+        "arguments": "{}",
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "role": "system",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Reminder between tool use and result"
+          }
+        ]
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": "lookup result",
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "id": "msg_redacted",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Here is what I found",
+            "annotations": []
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "role": "system",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Mid-conversation reminder"
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Thanks, continue"
+          }
+        ]
+      }
+    ],
+    "model": "claude-sonnet-4-5",
+    "max_output_tokens": 1024,
+    "stream": false,
+    "instructions": "Top-level system prompt",
+    "tools": [
+      {
+        "type": "function",
+        "name": "lookup",
+        "description": "Look up information",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        },
+        "strict": false
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-4-5",
+    "provider": "responses",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "Top-level system prompt"
+      },
+      {
+        "role": "system",
+        "content": "Leading system message"
+      },
+      {
+        "role": "user",
+        "content": "Look something up"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "system",
+        "content": "Reminder between tool use and result"
+      },
+      {
+        "role": "user",
+        "content": ""
+      },
+      {
+        "role": "assistant",
+        "content": "Here is what I found"
+      },
+      {
+        "role": "system",
+        "content": "Mid-conversation reminder"
+      },
+      {
+        "role": "user",
+        "content": "Thanks, continue"
+      }
+    ]
+  }
+}

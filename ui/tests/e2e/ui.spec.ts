@@ -8,6 +8,7 @@ import {
 	mockGateway,
 	mockXdsGateway,
 	populatedConfig,
+	runtimeEndpoints,
 	sameOriginGatewayConfig,
 	xdsDump,
 	xdsDumpModels,
@@ -380,6 +381,23 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 
 	await expect(page.getByRole('button', { name: /^Traffic enabled/ })).toBeVisible();
 	await expect(page.locator('.nav-list').getByRole('link', { name: 'Gateways' })).toBeVisible();
+});
+
+// #4608: neither surface sets gateways or port, so both land on the default gateway rather than
+// the legacy 4000/3000 ports.
+test('home labels surfaces on the implicit default gateway', async ({ page }) => {
+	await mockGateway(page, {
+		config: {},
+		gateways: { default: { port: 8080 } },
+		ui: { gateways: 'default' },
+		llm: { models: [{ name: 'gpt-4', provider: 'openAI' }] },
+		mcp: { targets: [{ name: 'time', mcp: { host: 'http://localhost:3001/mcp' } }] }
+	});
+	await page.goto('/');
+
+	const surfaces = page.getByRole('region', { name: 'Gateway surfaces' });
+	await expect(surfaces.getByText('Port 8080')).toHaveCount(2);
+	await expect(surfaces.getByText(/Port (3000|4000)/)).toHaveCount(0);
 });
 
 test('attaches traffic routes to gateways', async ({ page }) => {
@@ -1650,10 +1668,18 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	await page.route('**/api/config/resources**', async route => {
 		const request = route.request();
 		if (request.method() === 'GET') {
+			// A kind lists its file resources along with the database ones.
+			const [, kind] = new URL(request.url()).pathname.split('/api/config/resources/');
+			const listed = kind ? decodeURIComponent(kind) : undefined;
 			await route.fulfill({
 				status: 200,
 				contentType: 'application/json',
-				body: JSON.stringify({ resources })
+				body: JSON.stringify({
+					resources: [
+						...fileResources(config, listed),
+						...resources.filter(resource => !listed || resource.kind === listed)
+					]
+				})
 			});
 			return;
 		}
@@ -1992,6 +2018,13 @@ for (const servedByAdmin of [false, true]) {
 			json(route, {
 				build: {},
 				ui: { gatewayMode: 'standalone', configStoreMode: 'file', servedByAdmin },
+				config: {
+					llm: true,
+					mcp: true,
+					traffic: true,
+					binds: false,
+					endpoints: runtimeEndpoints(sameOriginGatewayConfig())
+				},
 				// A failed reload banner renders from the same response, so its presence proves the page read it.
 				configReload: { synchronized: false, lastError: 'bad config' }
 			})

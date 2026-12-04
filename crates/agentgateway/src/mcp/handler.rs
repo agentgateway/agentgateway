@@ -485,11 +485,16 @@ impl Relay {
 		if let Some(default) = self.upstreams.default_target_name.as_ref() {
 			Ok((default.as_str(), res))
 		} else {
-			res
+			let (target, name) = res
 				.split_once(DELIMITER)
 				.ok_or(UpstreamError::InvalidRequest(
 					"invalid resource name".to_string(),
-				))
+				))?;
+			let target = self
+				.upstreams
+				.get_name(target)
+				.ok_or_else(|| UpstreamError::InvalidRequest(format!("unknown service {target}")))?;
+			Ok((target, name))
 		}
 	}
 

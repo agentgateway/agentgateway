@@ -169,6 +169,11 @@ impl App {
 		{
 			return Ok(resp);
 		}
+		if auth::is_well_known_endpoint(req.uri().path())
+			|| req.extensions().get::<auth::ReservedOAuthPath>().is_some()
+		{
+			return Err(ProxyError::RouteNotFound);
+		}
 		log.request_snapshot = log
 			.cel
 			.cel_context
@@ -222,6 +227,11 @@ impl App {
 			.await
 		};
 		let upstream_end = Instant::now();
+		if let Some(md) = log.mcp_guardrails.load_clone()
+			&& let Some(snapshot) = log.request_snapshot.as_mut()
+		{
+			Arc::make_mut(snapshot).mcp_guardrails = Some(md);
+		}
 		// This aggregates the total time; no per-backend timings for fanout.
 		log.upstream_duration = Some(upstream_end - upstream_start);
 		if response.is_ok() {

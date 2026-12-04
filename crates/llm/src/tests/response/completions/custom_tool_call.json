@@ -1,0 +1,29 @@
+{
+  "id": "chatcmpl-custom-tool-call-test",
+  "object": "chat.completion",
+  "created": 1772656915,
+  "model": "gpt-5",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_fn",
+            "type": "function",
+            "function": { "name": "get_weather", "arguments": "{\"location\":\"Berlin\"}" }
+          },
+          {
+            "id": "call_custom",
+            "type": "custom",
+            "custom_tool": { "name": "run_sql", "input": "select 1" }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": { "prompt_tokens": 25, "completion_tokens": 18, "total_tokens": 43 }
+}

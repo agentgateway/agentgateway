@@ -704,6 +704,35 @@ async fn network_authorization_deny() {
 }
 
 #[tokio::test]
+async fn network_authorization_https_sni() {
+	let mock = simple_mock().await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(*mock.address())
+		.with_bind(crate::tests::tls::https_bind())
+		.with_route(basic_route(*mock.address()));
+	t.attach_frontend_policy(json!({
+		"networkAuthorization": {
+			"rules": ["destination.hostname == 'a.example.com'"],
+		},
+	}))
+	.await;
+
+	let io = t.serve_https(BIND_KEY, Some("a.example.com"));
+	let res = RequestBuilder::new(Method::GET, "http://a.example.com")
+		.send(io)
+		.await
+		.expect("matching SNI should be allowed");
+	assert_eq!(res.status(), 200);
+
+	let io = t.serve_https(BIND_KEY, Some("b.example.com"));
+	RequestBuilder::new(Method::GET, "http://b.example.com")
+		.send(io)
+		.await
+		.expect_err("non-matching SNI should be denied");
+}
+
+#[tokio::test]
 async fn network_http_ext_authz_denies_tcp_connection() {
 	let backend = simple_mock().await;
 	let (_backend, mut bind, io) = setup_tcp_mock(backend);

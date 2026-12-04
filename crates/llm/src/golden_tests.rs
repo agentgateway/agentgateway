@@ -149,25 +149,35 @@ mod requests {
 
 	const COMPLETION_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("prompt-cache-breakpoint", &[ANTHROPIC, BEDROCK]),
-		("cache_control_blank_text", &[BEDROCK]),
+		(
+			"prompt-cache-breakpoint",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"cache_control_blank_text",
+			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI],
+		),
 		("full", &[ANTHROPIC, BEDROCK]),
 		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("parallel-tool-call", &[BEDROCK, VERTEX_GEMINI]),
+		("parallel-tool-call", &[BEDROCK, VERTEX_GEMINI, ANTHROPIC]),
 		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("reasoning-adaptive", &[ANTHROPIC, BEDROCK]),
-		("reasoning_max", &[ANTHROPIC, VERTEX_GEMINI]),
-		("reasoning_replay", &[ANTHROPIC, BEDROCK]),
-		("reasoning_replay_unsigned", &[ANTHROPIC, BEDROCK]),
-		("image-url", &[ANTHROPIC]),
-		("image-inline", &[VERTEX_GEMINI]),
-		("image-file", &[VERTEX_GEMINI]),
+		("reasoning-adaptive", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("reasoning_max", &[ANTHROPIC, VERTEX_GEMINI, BEDROCK]),
+		("reasoning_replay", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		(
+			"reasoning_replay_unsigned",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+		),
+		("image-url", &[ANTHROPIC, VERTEX_GEMINI]),
+		("image-inline", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("image-file", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("file-inline", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("file-uri", &[VERTEX_GEMINI]),
-		("structured-output", &[VERTEX_GEMINI]),
-		("multi-turn-tools", &[VERTEX_GEMINI]),
+		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("structured-output", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
-		("generation-config", &[VERTEX_GEMINI]),
+		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
 	];
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
@@ -202,15 +212,43 @@ mod requests {
 			"cache_control",
 			&[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES],
 		),
-		("cache_control_dropped_blocks", &[BEDROCK]),
-		("cache_control_reasoning_prefix", &[BEDROCK]),
-		("cache_control_responses", &[RESPONSES]),
-		("cache_control_unsupported", &[COMPLETIONS, RESPONSES]),
-		("cache_control_dropped_server_tools", &[BEDROCK]),
-		("system_message_mid_conversation", &[BEDROCK]),
-		("document_inline", &[BEDROCK]),
-		("gpt_adaptive_thinking_with_tools", &[COMPLETIONS]),
-		("reasoning_unsupported_model", &[COMPLETIONS, RESPONSES]),
+		(
+			"cache_control_dropped_blocks",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"cache_control_reasoning_prefix",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"cache_control_responses",
+			&[RESPONSES, BEDROCK, COMPLETIONS],
+		),
+		(
+			"cache_control_unsupported",
+			&[COMPLETIONS, RESPONSES, BEDROCK],
+		),
+		(
+			"cache_control_dropped_server_tools",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"system_message_mid_conversation",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"system_message_single_block",
+			&[COMPLETIONS, BEDROCK, RESPONSES],
+		),
+		("document_inline", &[BEDROCK, COMPLETIONS, RESPONSES]),
+		(
+			"gpt_adaptive_thinking_with_tools",
+			&[COMPLETIONS, BEDROCK, RESPONSES],
+		),
+		(
+			"reasoning_unsupported_model",
+			&[COMPLETIONS, RESPONSES, BEDROCK],
+		),
 		("reasoning_replay", &[BEDROCK, COMPLETIONS, RESPONSES]),
 		(
 			"tool_history_without_tools",
@@ -221,33 +259,46 @@ mod requests {
 			"tool_result_unknown_part",
 			&[COMPLETIONS, BEDROCK, RESPONSES],
 		),
-		("responses_agent_subset", &[RESPONSES]),
+		("responses_agent_subset", &[COMPLETIONS, RESPONSES, BEDROCK]),
 		(
 			"tool_result_error",
-			&[COMPLETIONS, RESPONSES, BEDROCK_PROMPT_CACHING],
+			&[COMPLETIONS, RESPONSES, BEDROCK_PROMPT_CACHING, BEDROCK],
 		),
-		("citations", &[COMPLETIONS, RESPONSES]),
-		("unknown_content", &[COMPLETIONS, RESPONSES]),
-		("reasoning_enabled", &[COMPLETIONS, RESPONSES]),
-		("stop_sequences", &[COMPLETIONS, RESPONSES]),
-		("tool_result_empty", &[COMPLETIONS, RESPONSES]),
-		("tool_result_image", &[COMPLETIONS, RESPONSES]),
-		("document", &[ANTHROPIC, RESPONSES]),
-		("document_unsupported_source", &[RESPONSES]),
+		("citations", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("unknown_content", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("reasoning_enabled", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("stop_sequences", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("tool_result_empty", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("tool_result_image", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("document", &[ANTHROPIC, RESPONSES, BEDROCK, COMPLETIONS]),
+		(
+			"document_unsupported_source",
+			&[RESPONSES, BEDROCK, COMPLETIONS],
+		),
+		("history-edge-cases", &[BEDROCK]),
 	];
 	const RESPONSES_REQUESTS: &[(&str, &[&str])] = &[
 		("namespace-tools", &[BEDROCK, GEMINI]),
-		("namespace-tools-long", &[BEDROCK]),
+		("namespace-tools-long", &[BEDROCK, COMPLETIONS]),
 		("basic", &[BEDROCK, GEMINI]),
 		("instructions", &[BEDROCK, GEMINI]),
 		("input-list", &[BEDROCK, GEMINI]),
 		("codex-assistant-history", &[BEDROCK, GEMINI]),
 		("parallel-tool-call", &[BEDROCK, GEMINI]),
-		("structured-output", &[BEDROCK]),
+		("structured-output", &[BEDROCK, COMPLETIONS]),
+		("structured-output-json-object", &[BEDROCK, COMPLETIONS]),
 		("input-media", &[BEDROCK, COMPLETIONS]),
 		("input-images", &[COMPLETIONS]),
 		("cache_control", &[BEDROCK, GEMINI]),
-		("cache_control_tool_outputs", &[BEDROCK]),
+		("cache_control_tool_outputs", &[BEDROCK, COMPLETIONS]),
+		("assistant-text-then-call", &[COMPLETIONS]),
+		("custom-tool-history", &[COMPLETIONS, BEDROCK]),
+		("reasoning-effort-minimal", &[BEDROCK, COMPLETIONS]),
+		("reasoning-effort-none", &[BEDROCK, COMPLETIONS]),
+		("system-roles", &[BEDROCK, COMPLETIONS]),
+		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
+		("history-edge-cases", &[BEDROCK]),
+		("empty-tools", &[COMPLETIONS]),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, BEDROCK, VERTEX]),
@@ -269,6 +320,7 @@ mod requests {
 		("array", &[OPENAI, COPILOT, BEDROCK_COHERE, VERTEX]),
 		("full", &[VERTEX]),
 		("embed-content", &[VERTEX]),
+		("batch-embed-contents", &[VERTEX]),
 	];
 	const RERANK_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[COHERE, BEDROCK, VERTEX]),
@@ -524,7 +576,15 @@ mod requests {
 						})
 					},
 					VERTEX => test_request(VERTEX, &path, |i: &mut types::embeddings::Request| {
-						conversion::vertex::from_embeddings::translate(i, &vertex)
+						conversion::vertex::from_embeddings::translate(i, &vertex).map(|(body, state)| {
+							if name == &"batch-embed-contents" {
+								assert!(matches!(
+									state,
+									Some(ProviderState::VertexBatchEmbedContents)
+								));
+							}
+							body
+						})
 					}),
 					other => panic!("unsupported provider in EMBEDDINGS_REQUESTS: {other}"),
 				}
@@ -581,6 +641,20 @@ mod requests {
 				conversion::gemini::from_decisions::translate(i).map(|(body, _)| body)
 			});
 		}
+	}
+
+	#[test]
+	fn decisions_history() {
+		let path = "requests/decisions/history.json";
+		test_request(OPENAI, path, |i: &mut types::decisions::Request| {
+			serde_json::to_vec(i).map_err(AIError::RequestMarshal)
+		});
+		test_request(SYSTEMONE, path, |i: &mut types::decisions::Request| {
+			conversion::systemone::from_decisions::translate(i).map(|(body, _)| body)
+		});
+		test_request(GEMINI, path, |i: &mut types::decisions::Request| {
+			conversion::gemini::from_decisions::translate(i).map(|(body, _)| body)
+		});
 	}
 
 	#[test]
@@ -978,12 +1052,14 @@ mod responses {
 	];
 	const BEDROCK_RESPONSES: &[(&str, &[&str])] = &[
 		("basic", ALL_BEDROCK),
-		("max_tokens", &[BEDROCK_TO_RESPONSES]),
 		("tool", ALL_BEDROCK),
 		("reasoning", ALL_BEDROCK),
 		("reasoning_redacted", ALL_BEDROCK),
 		("reasoning_unsigned", ALL_BEDROCK),
 		("cache_write", ALL_BEDROCK),
+		("max_tokens", ALL_BEDROCK),
+		("guardrail_intervened", ALL_BEDROCK),
+		("model_context_window_exceeded", ALL_BEDROCK),
 	];
 	const ALL_ANTHROPIC: &[&str] = &[
 		MESSAGES_TO_MESSAGES,
@@ -999,6 +1075,9 @@ mod responses {
 		("tool", ALL_ANTHROPIC),
 		("thinking", ALL_ANTHROPIC),
 		("multiple_text_blocks", ALL_ANTHROPIC),
+		("max_tokens", ALL_ANTHROPIC),
+		("refusal", &[MESSAGES_TO_COMPLETIONS]),
+		("redacted_thinking", &[MESSAGES_TO_COMPLETIONS]),
 	];
 	const ALL_COMPLETIONS: &[&str] = &[
 		COMPLETIONS_TO_COMPLETIONS,
@@ -1007,25 +1086,46 @@ mod responses {
 		COMPLETIONS_TO_DETECT,
 	];
 	const COMPLETIONS_RESPONSES: &[(&str, &[&str])] = &[
-		("content_filter", &[COMPLETIONS_TO_MESSAGES]),
+		(
+			"content_filter",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
+		(
+			"multiple_choices",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 		("basic", ALL_COMPLETIONS),
 		(
 			"missing_model",
 			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
 		),
-		("stop_sequence", &[COMPLETIONS_TO_MESSAGES]),
+		(
+			"stop_sequence",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 		("audio", ALL_COMPLETIONS),
 		(
 			"cache_write",
-			&[COMPLETIONS_TO_COMPLETIONS, COMPLETIONS_TO_MESSAGES],
+			&[
+				COMPLETIONS_TO_COMPLETIONS,
+				COMPLETIONS_TO_MESSAGES,
+				COMPLETIONS_TO_RESPONSES,
+			],
 		),
 		("openrouter_reasoning", ALL_COMPLETIONS),
 		("mistral_reasoning", ALL_COMPLETIONS),
 		(
 			"reasoning",
-			&[COMPLETIONS_TO_COMPLETIONS, COMPLETIONS_TO_MESSAGES],
+			&[
+				COMPLETIONS_TO_COMPLETIONS,
+				COMPLETIONS_TO_MESSAGES,
+				COMPLETIONS_TO_RESPONSES,
+			],
 		),
-		("reasoning_omitted", &[COMPLETIONS_TO_MESSAGES]),
+		(
+			"reasoning_omitted",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 		("gemini_zero_completion_tokens", ALL_COMPLETIONS),
 		("gemini_with_completion_tokens", ALL_COMPLETIONS),
 		(
@@ -1038,12 +1138,24 @@ mod responses {
 		),
 		("tool_call", ALL_COMPLETIONS),
 		(
+			"tool_call_finish_stop",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
+		(
+			"refusal",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
+		(
 			"truncated_tool_call",
 			&[
 				COMPLETIONS_TO_COMPLETIONS,
 				COMPLETIONS_TO_MESSAGES,
 				COMPLETIONS_TO_RESPONSES,
 			],
+		),
+		(
+			"custom_tool_call",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
 		),
 	];
 	const RESPONSES_RESPONSES: &[(&str, &[&str])] = &[
@@ -1088,6 +1200,10 @@ mod responses {
 		("response/openai/gemini-embeddings.json", COPILOT),
 		("response/vertex/embeddings.json", VERTEX),
 		("response/vertex/embed-content.json", VERTEX_EMBED_CONTENT),
+		(
+			"response/vertex/batch-embed-contents.json",
+			VERTEX_EMBED_CONTENT,
+		),
 		("response/openai/embeddings.json", OPENAI),
 		("response/openai/gemini-embeddings.json", OPENAI),
 	];
@@ -1097,7 +1213,14 @@ mod responses {
 		("response/vertex/rerank-no-details.json", VERTEX),
 		("response/cohere/rerank.json", COHERE),
 	];
-	const VERTEX_GEMINI_RESPONSES: &[&str] = &["basic", "tool", "reasoning", "blocked"];
+	const VERTEX_GEMINI_RESPONSES: &[&str] = &[
+		"basic",
+		"tool",
+		"reasoning",
+		"blocked",
+		"max_tokens",
+		"multiple_candidates",
+	];
 	const DETECT_RESPONSES: &[(&str, &str)] = &[
 		("response/detect/bedrock-invoke.bin", BEDROCK_TO_DETECT),
 		(

@@ -150,6 +150,18 @@ spec:
     tls:
       sni: ""
 ---
+_err: 'unknown fields'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-tls-spiffe-removed-additional-domains
+spec:
+  backend:
+    tls:
+      certificateSource: SPIFFE
+      additionalTrustDomains:
+        - partner.example
+---
 _err: "randomSampling in body must be of type string"
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
@@ -1976,7 +1988,7 @@ spec:
             auth:
               gcp: {}
 ---
-_err: policies is not supported for regex or webhook guards
+_err: policies is not supported for regex guards
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:

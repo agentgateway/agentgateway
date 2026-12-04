@@ -91,17 +91,17 @@ pub(crate) enum RequestProtocol {
 	AI,
 }
 
-fn classify_request_protocol(req: &Request, backend: &Backend) -> RequestProtocol {
+fn classify_request_protocol(req: &mut Request, backend: &Backend) -> RequestProtocol {
 	match backend {
-		// Only JSON-RPC traffic is handled as MCP; transport and discovery endpoints
-		// continue through the ordinary HTTP path.
-		Backend::MCP(_, _)
-			if req.method() == ::http::Method::POST
-				&& !mcp::auth::is_well_known_endpoint(req.uri().path())
-				&& !req.uri().path().ends_with("client-registration")
-				&& !crate::http::is_grpc_request(req) =>
-		{
-			RequestProtocol::Mcp
+		Backend::MCP(_, _) => {
+			if mcp::auth::is_well_known_endpoint(req.uri().path()) {
+				req.extensions_mut().insert(mcp::auth::ReservedOAuthPath);
+				RequestProtocol::Http
+			} else if req.method() == ::http::Method::POST && !crate::http::is_grpc_request(req) {
+				RequestProtocol::Mcp
+			} else {
+				RequestProtocol::Http
+			}
 		},
 		Backend::AI(_, _) | Backend::LLMRouter(_, _) => RequestProtocol::AI,
 		_ => RequestProtocol::Http,
@@ -867,6 +867,8 @@ impl HTTPProxy {
 
 		crate::http::mark_sensitive_headers(req, &self.inputs.cfg.sensitive_headers);
 		normalize_uri(self.is_https(), req)?;
+		let original_url = http::filters::OriginalUrl(req.uri().clone());
+		req.extensions_mut().insert(original_url);
 		set_destination_hostname(req);
 		Ok(bind)
 	}
@@ -1079,7 +1081,7 @@ impl HTTPProxy {
 			.as_ref()
 			.ok()
 			.and_then(Option::as_ref)
-			.map(|backend| classify_request_protocol(&req, &backend.backend.backend))
+			.map(|backend| classify_request_protocol(&mut req, &backend.backend.backend))
 			.unwrap_or(RequestProtocol::Http);
 		if request_protocol == RequestProtocol::AI {
 			req
@@ -1700,9 +1702,12 @@ impl HTTPProxy {
 				.and_then(|p| p.prompt_guard.clone())
 				.filter(|g| g.streaming.is_enabled())
 			{
+				let policy_client = self
+					.policy_client()
+					.with_parent_extensions(resp.extensions());
 				resp.extensions_mut().insert(RealtimeGuardContext {
 					prompt_guard,
-					policy_client: self.policy_client(),
+					policy_client,
 					req_headers: upgrade_req_headers,
 					request_snapshot: log.request_snapshot.clone(),
 				});
@@ -1936,7 +1941,11 @@ fn resolve_backend_tls(
 			})?;
 			let alpns = spiffe_backend_alpns(spiffe_tls, http_version_override);
 			let config = spiffe
-				.client_config(alpns, spiffe_tls.verify_sans.clone())
+				.client_config(
+					alpns,
+					spiffe_tls.verify_sans.clone(),
+					spiffe_tls.trust_domains.clone(),
+				)
 				.map_err(|e| ProxyError::Processing(anyhow!("SPIFFE backend TLS: {e}")))?;
 			Ok(VersionedBackendTLS {
 				hostname_override: backend_tls.hostname_override.clone(),
@@ -2930,6 +2939,7 @@ async fn make_backend_call(
 			))
 			.await?;
 		}
+		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await;
 	}
 	set_backend_cel_context(
 		&mut req,
@@ -4027,6 +4037,7 @@ mod tests {
 		let spiffe_tls = SpiffeBackendTLS {
 			alpn: Some(vec!["h2".to_string()]),
 			verify_sans: vec![],
+			trust_domains: vec![],
 		};
 		assert_eq!(
 			spiffe_backend_alpns(&spiffe_tls, Some(::http::Version::HTTP_11)),
@@ -4044,6 +4055,7 @@ mod tests {
 		let spiffe_tls = SpiffeBackendTLS {
 			alpn: None,
 			verify_sans: vec![],
+			trust_domains: vec![],
 		};
 		assert_eq!(
 			spiffe_backend_alpns(&spiffe_tls, None),
@@ -4056,6 +4068,7 @@ mod tests {
 		let spiffe_tls = SpiffeBackendTLS {
 			alpn: None,
 			verify_sans: vec![],
+			trust_domains: vec![],
 		};
 		assert_eq!(
 			spiffe_backend_alpns(&spiffe_tls, Some(::http::Version::HTTP_11)),
@@ -5243,6 +5256,7 @@ struct PolicyClientContext {
 	outbound: Option<OutboundCallLabels>,
 	span_writer: SpanWriter,
 	dtrace_scope: Option<String>,
+	buffer_limit: Option<http::BufferLimit>,
 }
 
 impl PolicyClient {
@@ -5258,19 +5272,29 @@ impl PolicyClient {
 	}
 
 	pub(crate) fn with_parent_extensions(&self, extensions: &::http::Extensions) -> PolicyClient {
-		let Some(span_writer) = extensions.get::<SpanWriter>().cloned() else {
+		let span_writer = extensions.get::<SpanWriter>();
+		let buffer_limit = extensions.get::<http::BufferLimit>();
+		let context = self.context.as_deref();
+		if span_writer.is_none() && buffer_limit.is_none() {
 			return self.clone();
-		};
+		}
 		PolicyClient {
 			inputs: self.inputs.clone(),
 			context: Some(Arc::new(PolicyClientContext {
 				outbound: self.outbound(),
-				span_writer,
-				dtrace_scope: self
-					.context
-					.as_ref()
-					.and_then(|context| context.dtrace_scope.clone()),
+				span_writer: span_writer
+					.or_else(|| context.map(|c| &c.span_writer))
+					.cloned()
+					.unwrap_or_default(),
+				dtrace_scope: context.and_then(|c| c.dtrace_scope.clone()),
+				buffer_limit: buffer_limit.cloned(),
 			})),
+		}
+	}
+
+	pub(crate) fn copy_parent_buffer_limit<B>(&self, req: &mut ::http::Request<B>) {
+		if let Some(limit) = self.context.as_ref().and_then(|c| c.buffer_limit.clone()) {
+			req.extensions_mut().insert(limit);
 		}
 	}
 
@@ -5289,6 +5313,7 @@ impl PolicyClient {
 					.map(|context| context.span_writer.clone())
 					.unwrap_or_default(),
 				dtrace_scope: None,
+				buffer_limit: self.context.as_ref().and_then(|c| c.buffer_limit.clone()),
 			})),
 		}
 	}
@@ -5304,6 +5329,7 @@ impl PolicyClient {
 					.map(|context| context.span_writer.clone())
 					.unwrap_or_default(),
 				dtrace_scope: Some(scope.into()),
+				buffer_limit: self.context.as_ref().and_then(|c| c.buffer_limit.clone()),
 			})),
 		}
 	}

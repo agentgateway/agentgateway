@@ -148,6 +148,11 @@ export function ProvidersPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
+				) : providerQuery.forbidden ? (
+					<EmptyState
+						title="Providers are hidden"
+						description="Your access does not include viewing providers."
+					/>
 				) : providers.length === 0 ? (
 					<EmptyState
 						title="No shared providers configured"
@@ -194,6 +199,7 @@ export function ProvidersPage() {
 									title: 'Used by',
 									key: 'usage',
 									render: (_, provider) => {
+										if (modelQuery.forbidden) return '—';
 										const usage = providerUsage(provider.name, models).length;
 										return usage ? (
 											<Tag color="success">
@@ -209,7 +215,9 @@ export function ProvidersPage() {
 									align: 'right',
 									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 									render: (_, provider) => {
-										const used = providerUsage(provider.name, models).length > 0;
+										// Usage is unknown when the models are hidden, so the provider counts as referenced.
+										const used =
+											modelQuery.forbidden || providerUsage(provider.name, models).length > 0;
 										const fileOwned = hybrid && !databaseBacked(provider);
 										return (
 											<div className="row-actions">

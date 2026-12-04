@@ -1,0 +1,429 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: shared
+  namespace: tenant-a
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+  - name: llm
+    port: 8080
+    protocol: HTTP
+    allowedRoutes:
+      kinds:
+      - group: agentgateway.dev
+        kind: AgentgatewayModel
+      namespaces:
+        from: All
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: openai-all
+  namespace: tenant-a
+spec:
+  parentRefs:
+  - name: shared
+    sectionName: llm
+  match:
+    model: gpt-*
+  provider: OpenAI
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: mini
+  namespace: tenant-b
+spec:
+  parentRefs:
+  - name: shared
+    namespace: tenant-a
+    sectionName: llm
+  match:
+    model: gpt-4o-mini
+  provider: OpenAI
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: via-weighted
+  namespace: tenant-a
+spec:
+  parentRefs:
+  - name: shared
+    sectionName: llm
+  virtualModel:
+    weighted:
+      targets:
+      - modelRef:
+          name: openai-all
+        model: gpt-4o-mini
+        weight: 50
+      - modelRef:
+          name: openai-all
+        model: gpt-4o
+        weight: 50
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: via-conditional
+  namespace: tenant-a
+spec:
+  parentRefs:
+  - name: shared
+    sectionName: llm
+  virtualModel:
+    conditional:
+      targets:
+      - modelRef:
+          name: openai-all
+        model: gpt-4o-mini
+        when: request.headers["x-tier"] == "mini"
+      - modelRef:
+          name: openai-all
+        model: claude-3-5-sonnet
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: via-failover
+  namespace: tenant-a
+spec:
+  parentRefs:
+  - name: shared
+    sectionName: llm
+  virtualModel:
+    failover:
+      targets:
+      - modelRef:
+          name: openai-all
+        model: gpt-4o-mini
+        priority: 1
+      - modelRef:
+          name: openai-all
+        model: claude-3-5-sonnet
+        priority: 2
+
+---
+# Output
+output:
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - name: backend
+            openai: {}
+      key: tenant-a/openai-all/backend.llm
+      name:
+        name: openai-all
+        namespace: tenant-a
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - name: openai-all
+            openai:
+              model: gpt-4o-mini
+      key: tenant-a/via-failover/failover.llm
+      name:
+        name: via-failover
+        namespace: tenant-a
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - name: backend
+            openai: {}
+      key: tenant-b/mini/backend.llm
+      name:
+        name: mini
+        namespace: tenant-b
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    bind:
+      key: 8080/tenant-a/shared
+      port: 8080
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    listener:
+      bindKey: 8080/tenant-a/shared
+      key: tenant-a/shared.llm
+      name:
+        gatewayName: shared
+        gatewayNamespace: tenant-a
+        listenerName: llm
+      protocol: HTTP
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: tenant-a/openai-all/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: tenant-a/openai-all.llm
+      listenerKey: tenant-a/shared.llm
+      match:
+        model: gpt-*
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    modelRoute:
+      key: tenant-a/via-conditional.llm
+      listenerKey: tenant-a/shared.llm
+      match:
+        model: via-conditional
+      virtualModel:
+        conditional:
+          targets:
+          - model: gpt-4o-mini
+            route: tenant-a/openai-all.llm
+            when: request.headers["x-tier"] == "mini"
+          - invalid: true
+            model: claude-3-5-sonnet
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    modelRoute:
+      key: tenant-a/via-failover.llm
+      listenerKey: tenant-a/shared.llm
+      match:
+        model: via-failover
+      virtualModel:
+        failover:
+          backend:
+            backend: tenant-a/via-failover/failover.llm
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    modelRoute:
+      key: tenant-a/via-weighted.llm
+      listenerKey: tenant-a/shared.llm
+      match:
+        model: via-weighted
+      virtualModel:
+        weighted:
+          targets:
+          - model: gpt-4o-mini
+            route: tenant-a/openai-all.llm
+            weight: 50
+          - model: gpt-4o
+            route: tenant-a/openai-all.llm
+            weight: 50
+- gateway:
+    Name: shared
+    Namespace: tenant-a
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: tenant-b/mini/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: tenant-b/mini.llm
+      listenerKey: tenant-a/shared.llm
+      match:
+        model: gpt-4o-mini
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: openai-all
+    namespace: tenant-a
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: shared
+        namespace: tenant-a
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: via-conditional
+    namespace: tenant-a
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: model target tenant-a/openai-all model "claude-3-5-sonnet" does not
+          match "gpt-*"
+        reason: Invalid
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: shared
+        namespace: tenant-a
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: via-failover
+    namespace: tenant-a
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: model target tenant-a/openai-all model "claude-3-5-sonnet" does not
+          match "gpt-*"
+        reason: Invalid
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: shared
+        namespace: tenant-a
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: via-weighted
+    namespace: tenant-a
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: shared
+        namespace: tenant-a
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: mini
+    namespace: tenant-b
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: shared
+        namespace: tenant-a
+        sectionName: llm
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: Gateway
+  metadata:
+    name: shared
+    namespace: tenant-a
+  spec: null
+  status:
+    attachedListenerSets: 0
+    conditions:
+    - lastTransitionTime: fake
+      message: ""
+      reason: Accepted
+      status: "True"
+      type: Accepted
+    - lastTransitionTime: fake
+      message: Successfully programmed Gateway
+      reason: Programmed
+      status: "True"
+      type: Programmed
+    listeners:
+    - attachedRoutes: 5
+      conditions:
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: NoConflicts
+        status: "False"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: llm
+      supportedKinds:
+      - group: agentgateway.dev
+        kind: AgentgatewayModel

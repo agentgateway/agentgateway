@@ -447,7 +447,7 @@ fn server_tls_config_from_proto(
 					.to_string(),
 			);
 		}
-		return ServerTLSConfig::spiffe(default_alpns);
+		return ServerTLSConfig::spiffe(default_alpns, value.spiffe_additional_trust_domains.clone());
 	}
 
 	if certificate_source == proto::agent::tls_config::CertificateSource::DynamicCa {
@@ -891,6 +891,13 @@ fn convert_provider_format(
 		Ok(ProtoFormat::Rerank) => Ok(llm::custom::ProviderFormat::Rerank),
 		Ok(ProtoFormat::Decisions) => Ok(llm::custom::ProviderFormat::Decisions),
 		Ok(ProtoFormat::SystemOne) => Ok(llm::custom::ProviderFormat::SystemOne),
+		Ok(ProtoFormat::Transcription) => Ok(llm::custom::ProviderFormat::Transcription),
+		Ok(ProtoFormat::Speech) => Ok(llm::custom::ProviderFormat::Speech),
+		Ok(ProtoFormat::AudioTranslation) => Ok(llm::custom::ProviderFormat::AudioTranslation),
+		Ok(ProtoFormat::ImageGeneration) => Ok(llm::custom::ProviderFormat::ImageGeneration),
+		Ok(ProtoFormat::ImageEdit) => Ok(llm::custom::ProviderFormat::ImageEdit),
+		Ok(ProtoFormat::ImageVariation) => Ok(llm::custom::ProviderFormat::ImageVariation),
+		Ok(ProtoFormat::Ocr) => Ok(llm::custom::ProviderFormat::Ocr),
 		Err(_) => Err(ProtoError::Generic(format!(
 			"AI backend custom provider at index {provider_idx} has unknown supported format value {proto_format}"
 		))),
@@ -1037,14 +1044,11 @@ fn convert_backend_ai_policy(
 						llm::policy::RequestGuardKind::Regex(convert_regex_rules(rr, diagnostics))
 					},
 					Kind::Webhook(wh) => {
-						llm::policy::RequestGuardKind::Webhook(convert_webhook(wh, diagnostics)?)
+						llm::policy::RequestGuardKind::Webhook(convert_webhook(wh, diagnostics, false)?)
 					},
 					Kind::OpenaiModeration(m) => {
-						let pols = m
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&m.inline_policies, diagnostics, false)?;
 						let md = llm::policy::Moderation {
 							model: m.model.as_deref().map(strng::new),
 							action: convert_reject_audit(m.action),
@@ -1054,11 +1058,8 @@ fn convert_backend_ai_policy(
 						llm::policy::RequestGuardKind::OpenAIModeration(md)
 					},
 					Kind::GoogleModelArmor(gma) => {
-						let pols = gma
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&gma.inline_policies, diagnostics, false)?;
 						llm::policy::RequestGuardKind::GoogleModelArmor(llm::policy::GoogleModelArmor {
 							template_id: strng::new(&gma.template_id),
 							project_id: strng::new(&gma.project_id),
@@ -1069,11 +1070,8 @@ fn convert_backend_ai_policy(
 						})
 					},
 					Kind::BedrockGuardrails(bg) => {
-						let pols = bg
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&bg.inline_policies, diagnostics, false)?;
 						llm::policy::RequestGuardKind::BedrockGuardrails(llm::policy::BedrockGuardrails {
 							guardrail_identifier: strng::new(&bg.identifier),
 							guardrail_version: strng::new(&bg.version),
@@ -1084,11 +1082,8 @@ fn convert_backend_ai_policy(
 						})
 					},
 					Kind::AzureContentSafety(acs) => {
-						let pols = acs
-							.inline_policies
-							.iter()
-							.map(|policy| backend_policy_from_proto(policy, diagnostics))
-							.collect::<Result<Vec<_>, _>>()?;
+						let pols =
+							retryable_backend_policies_from_proto(&acs.inline_policies, diagnostics, false)?;
 						llm::policy::RequestGuardKind::AzureContentSafety(convert_azure_content_safety(
 							acs, pols,
 						))
@@ -1123,14 +1118,11 @@ fn convert_backend_ai_policy(
 					llm::policy::ResponseGuardKind::Regex(convert_regex_rules(rr, diagnostics))
 				},
 				response_guard::Kind::Webhook(wh) => {
-					llm::policy::ResponseGuardKind::Webhook(convert_webhook(wh, diagnostics).ok()?)
+					llm::policy::ResponseGuardKind::Webhook(convert_webhook(wh, diagnostics, true).ok()?)
 				},
 				response_guard::Kind::GoogleModelArmor(gma) => {
-					let pols = gma
-						.inline_policies
-						.iter()
-						.filter_map(|p| backend_policy_from_proto(p, diagnostics).ok())
-						.collect::<Vec<_>>();
+					let pols =
+						retryable_backend_policies_from_proto(&gma.inline_policies, diagnostics, true).ok()?;
 					llm::policy::ResponseGuardKind::GoogleModelArmor(llm::policy::GoogleModelArmor {
 						template_id: strng::new(&gma.template_id),
 						project_id: strng::new(&gma.project_id),
@@ -1141,11 +1133,8 @@ fn convert_backend_ai_policy(
 					})
 				},
 				response_guard::Kind::BedrockGuardrails(bg) => {
-					let pols = bg
-						.inline_policies
-						.iter()
-						.filter_map(|p| backend_policy_from_proto(p, diagnostics).ok())
-						.collect::<Vec<_>>();
+					let pols =
+						retryable_backend_policies_from_proto(&bg.inline_policies, diagnostics, true).ok()?;
 					llm::policy::ResponseGuardKind::BedrockGuardrails(llm::policy::BedrockGuardrails {
 						guardrail_identifier: strng::new(&bg.identifier),
 						guardrail_version: strng::new(&bg.version),
@@ -1156,11 +1145,8 @@ fn convert_backend_ai_policy(
 					})
 				},
 				response_guard::Kind::AzureContentSafety(acs) => {
-					let pols = acs
-						.inline_policies
-						.iter()
-						.filter_map(|p| backend_policy_from_proto(p, diagnostics).ok())
-						.collect::<Vec<_>>();
+					let pols =
+						retryable_backend_policies_from_proto(&acs.inline_policies, diagnostics, true).ok()?;
 					let mut acs = convert_azure_content_safety(acs, pols);
 					// Jailbreak detection only applies to requests.
 					acs.detect_jailbreak = None;
@@ -1830,6 +1816,7 @@ impl ModelRoute {
 						.collect::<Result<Vec<_>, _>>()?,
 				};
 				ModelRouteKind::Concrete(llm::model_router::ModelRoute {
+					route_key: Some(strng::new(&s.key)),
 					discovery: concrete.discovery_provider.as_ref().and_then(|provider| {
 						// Invalid providers are reported by the backend carrying the same config.
 						let provider_config = concrete
@@ -1881,6 +1868,7 @@ impl ModelRoute {
 									model: target.model.clone(),
 									weight: target.weight as usize,
 									invalid: target.invalid,
+									route: target.route.as_deref().map(strng::new),
 								})
 								.collect(),
 						)
@@ -1909,6 +1897,7 @@ impl ModelRoute {
 									)
 								}),
 								invalid: target.invalid,
+								route: target.route.as_deref().map(strng::new),
 							});
 						}
 						llm::model_router::VirtualModelRouting::Conditional(targets)
@@ -1988,6 +1977,7 @@ impl ModelRoute {
 								},
 								None => llm::router_callout::VirtualModelCalloutFailureMode::FailClosed,
 							},
+							fallback_route: callout.fallback_route.as_deref().map(strng::new),
 							cache,
 							cache_store: None,
 						};
@@ -2708,7 +2698,75 @@ fn backend_policy_from_proto(
 			BackendTrafficPolicy::RequestMirror(mirrors)
 		},
 		Some(bps::Kind::Health(h)) => BackendTrafficPolicy::Health(convert_health(h, diagnostics)),
+		Some(bps::Kind::Retry(_)) => {
+			return Err(ProtoError::Generic(
+				"retry is not supported for this backend".to_string(),
+			));
+		},
 		None => return Err(ProtoError::MissingRequiredField),
+	})
+}
+
+/// Converts the inline policies of an HTTP callout that supports retries. With `skip_invalid`,
+/// a policy that fails to convert is dropped instead of failing the whole list.
+fn retryable_backend_policies_from_proto(
+	specs: &[proto::agent::BackendPolicySpec],
+	diagnostics: &mut Diagnostics,
+	skip_invalid: bool,
+) -> Result<RetryableBackendPolicies, ProtoError> {
+	let mut policies = Vec::new();
+	let mut retry = None;
+	for spec in specs {
+		let converted = match &spec.kind {
+			Some(proto::agent::backend_policy_spec::Kind::Retry(r)) => {
+				retry_from_proto(r, diagnostics).map(|r| retry = Some(Arc::new(r)))
+			},
+			_ => backend_policy_from_proto(spec, diagnostics).map(|p| policies.push(p)),
+		};
+		if let Err(e) = converted
+			&& !skip_invalid
+		{
+			return Err(e);
+		}
+	}
+	Ok(RetryableBackendPolicies::new(policies, retry))
+}
+
+fn retry_from_proto(
+	r: &proto::agent::Retry,
+	diagnostics: &mut Diagnostics,
+) -> Result<http::retry::Policy, ProtoError> {
+	let attempts = r.attempts.map(|a| a.clamp(0, 255) as u8).unwrap_or(1);
+	let backoff = r.backoff.as_ref().map(|d| (*d).try_into()).transpose()?;
+	let codes = r
+		.retry_status_codes
+		.iter()
+		.map(|c| StatusCode::from_u16(*c as u16).map_err(|e| ProtoError::Generic(e.to_string())))
+		.collect::<Result<Vec<_>, _>>()?;
+	let precondition = if r.precondition.is_empty() {
+		None
+	} else {
+		Some(permissive_cel_expression_arc(
+			diagnostics,
+			"retry.precondition",
+			&r.precondition,
+		))
+	};
+	let condition = if r.condition.is_empty() {
+		None
+	} else {
+		Some(permissive_cel_expression_arc(
+			diagnostics,
+			"retry.condition",
+			&r.condition,
+		))
+	};
+	Ok(http::retry::Policy {
+		attempts,
+		backoff,
+		codes: codes.into_boxed_slice(),
+		precondition,
+		condition,
 	})
 }
 
@@ -2770,40 +2828,7 @@ fn traffic_policy_from_proto(
 				.map(|d| (*d).try_into())
 				.transpose()?,
 		}),
-		Some(tps::Kind::Retry(r)) => {
-			let attempts = r.attempts.map(|a| a.clamp(0, 255) as u8).unwrap_or(1);
-			let backoff = r.backoff.as_ref().map(|d| (*d).try_into()).transpose()?;
-			let codes = r
-				.retry_status_codes
-				.iter()
-				.map(|c| StatusCode::from_u16(*c as u16).map_err(|e| ProtoError::Generic(e.to_string())))
-				.collect::<Result<Vec<_>, _>>()?;
-			let precondition = if r.precondition.is_empty() {
-				None
-			} else {
-				Some(permissive_cel_expression_arc(
-					diagnostics,
-					"retry.precondition",
-					&r.precondition,
-				))
-			};
-			let condition = if r.condition.is_empty() {
-				None
-			} else {
-				Some(permissive_cel_expression_arc(
-					diagnostics,
-					"retry.condition",
-					&r.condition,
-				))
-			};
-			TrafficPolicy::Retry(http::retry::Policy {
-				attempts,
-				backoff,
-				codes: codes.into_boxed_slice(),
-				precondition,
-				condition,
-			})
-		},
+		Some(tps::Kind::Retry(r)) => TrafficPolicy::Retry(retry_from_proto(r, diagnostics)?),
 		Some(tps::Kind::Delay(d)) => TrafficPolicy::Delay(http::delay::Policy {
 			duration: permissive_cel_expression_arc(diagnostics, "delay.duration", &d.duration),
 		}),
@@ -3459,7 +3484,8 @@ fn external_auth_from_proto(
 							diagnostics,
 							format!("traffic.extAuthz.http.metadata.{k}"),
 							v,
-						);
+						)
+						.without_response_attributes();
 						Ok::<_, ProtoError>((k.to_owned(), Arc::new(ve)))
 					})
 					.collect::<Result<_, _>>()?,
@@ -3469,10 +3495,10 @@ fn external_auth_from_proto(
 		.as_ref()
 		.map(|cache| crate::http::expiring_cache::ExpiringCache::new(cache.max_entries))
 		.unwrap_or_else(crate::http::ext_authz::default_cache_store);
-	let policies = backend_policies_from_proto(&ea.inline_policies, diagnostics)?;
-	Ok(http::ext_authz::ExtAuthz {
+	let policies = retryable_backend_policies_from_proto(&ea.inline_policies, diagnostics, false)?;
+	let ext_authz = http::ext_authz::ExtAuthz {
 		protocol,
-		target: SimpleBackendReferenceWithPolicies {
+		target: RetryableBackend {
 			target: Arc::new(target),
 			policies,
 		},
@@ -3495,7 +3521,11 @@ fn external_auth_from_proto(
 		include_request_body,
 		cache,
 		cache_store,
-	})
+	};
+	ext_authz
+		.validate()
+		.map_err(|e| ProtoError::Generic(e.to_string()))?;
+	Ok(ext_authz)
 }
 
 fn convert_duration(d: prost_types::Duration) -> Duration {
@@ -4376,7 +4406,7 @@ fn convert_guardrail_failure_mode(mode: i32) -> llm::policy::FailureMode {
 
 fn convert_azure_content_safety(
 	acs: &proto::agent::backend_policy_spec::ai::AzureContentSafety,
-	policies: Vec<BackendTrafficPolicy>,
+	policies: RetryableBackendPolicies,
 ) -> llm::policy::AzureContentSafety {
 	llm::policy::AzureContentSafety {
 		endpoint: strng::new(&acs.endpoint),
@@ -4406,15 +4436,20 @@ fn convert_azure_content_safety(
 	}
 }
 
+/// Converts a webhook guard. With `skip_invalid_policies`, an inline policy that fails to convert
+/// is dropped instead of failing the whole webhook.
 fn convert_webhook(
 	w: &proto::agent::backend_policy_spec::ai::Webhook,
 	diagnostics: &mut Diagnostics,
+	skip_invalid_policies: bool,
 ) -> Result<llm::policy::Webhook, ProtoError> {
-	// The xDS Webhook message carries no inline backend policies yet; a
-	// named Backend reference still brings its own policies with it.
-	let target = SimpleBackendReferenceWithPolicies {
+	let target = RetryableBackend {
 		target: Arc::new(resolve_simple_reference(w.backend.as_ref())),
-		policies: vec![],
+		policies: retryable_backend_policies_from_proto(
+			&w.inline_policies,
+			diagnostics,
+			skip_invalid_policies,
+		)?,
 	};
 
 	let forward_header_matches = convert_header_match(
@@ -6185,11 +6220,13 @@ mod tests {
 				routing: Some(Routing::Weighted(Weighted {
 					targets: vec![
 						weighted::Target {
+							route: None,
 							model: "openai/gpt-5-mini".to_string(),
 							weight: 40,
 							invalid: true,
 						},
 						weighted::Target {
+							route: None,
 							model: "anthropic/claude-haiku-4-5".to_string(),
 							weight: 60,
 							invalid: false,
@@ -6239,11 +6276,13 @@ mod tests {
 				routing: Some(Routing::Conditional(Conditional {
 					targets: vec![
 						conditional::Target {
+							route: None,
 							model: "gpt-5-large".to_string(),
 							when: Some(r#"request.headers["x-tier"] == "premium""#.to_string()),
 							invalid: true,
 						},
 						conditional::Target {
+							route: None,
 							model: "gpt-5-mini".to_string(),
 							when: None,
 							invalid: false,
@@ -6290,11 +6329,13 @@ mod tests {
 				routing: Some(Routing::Conditional(Conditional {
 					targets: vec![
 						conditional::Target {
+							route: None,
 							model: "gpt-5-mini".to_string(),
 							when: None,
 							invalid: false,
 						},
 						conditional::Target {
+							route: None,
 							model: "gpt-5-large".to_string(),
 							when: Some("true".to_string()),
 							invalid: false,
@@ -6859,9 +6900,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert!(
 			result.headers.is_empty(),
 			"empty headers map should produce empty vec"
@@ -6884,9 +6926,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert_eq!(result.headers.len(), 2, "both headers should be parsed");
 		// Verify header names are valid
 		let names: std::collections::HashSet<_> =
@@ -6913,9 +6956,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert_eq!(result.headers.len(), 1);
 		// :path is a valid pseudo-header
 		let p = &result.headers[0];
@@ -6939,10 +6983,11 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
 		// convert_webhook returns Result, but invalid header names produce warnings not errors
-		let result = convert_webhook(&wh, &mut diag)
+		let result = convert_webhook(&wh, &mut diag, false)
 			.expect("invalid header names should produce warnings, not errors");
 		assert_eq!(
 			result.headers.len(),

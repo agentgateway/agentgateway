@@ -919,7 +919,8 @@ impl Gateway {
 			tls.and_then(|t| t.src_identity.clone()),
 			unverified_workload,
 		);
-		let dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
+		let mut dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
+		dst.hostname = tls.and_then(|t| t.server_name.as_deref()).map(strng::new);
 		// Surface CONNECT tunnel headers (captured in `terminate_connect_tunnel`) on
 		// the source context so request policies can reference `source.connectHeaders`.
 		// Move the map out of the stream extension (it has no other consumer) to avoid

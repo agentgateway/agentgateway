@@ -1,0 +1,27 @@
+{
+  "id": "msg_01RedactedThinking",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-opus-4-6",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "Checking the forecast first.",
+      "signature": "Es8DCkYI"
+    },
+    {
+      "type": "redacted_thinking",
+      "data": "EmwKAhgBEgy3va3pzix/LafPsn4aDFIT2Xlxh0L5L8rLVyIwxtE3rAFBa8cr3qpP"
+    },
+    {
+      "type": "text",
+      "text": "It will be sunny."
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 40,
+    "output_tokens": 120
+  }
+}

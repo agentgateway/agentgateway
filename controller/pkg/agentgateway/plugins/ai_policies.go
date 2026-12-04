@@ -18,7 +18,7 @@ func processRequestGuard(ctx PolicyCtx, namespace string, reqs []agentgateway.Pr
 	for _, req := range reqs {
 		pgReq := &api.BackendPolicySpec_Ai_RequestGuard{}
 		if req.Webhook != nil {
-			wh, err := processWebhook(ctx, namespace, req.Webhook)
+			wh, err := processWebhook(ctx, namespace, req.Webhook, req.Policies)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -84,7 +84,7 @@ func processResponseGuard(ctx PolicyCtx, namespace string, resps []agentgateway.
 	for _, resp := range resps {
 		pgResp := &api.BackendPolicySpec_Ai_ResponseGuard{}
 		if resp.Webhook != nil {
-			wh, err := processWebhook(ctx, namespace, resp.Webhook)
+			wh, err := processWebhook(ctx, namespace, resp.Webhook, resp.Policies)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -158,7 +158,7 @@ func processPromptEnrichment(enrichment *agentgateway.AIPromptEnrichment) *api.B
 	return pgPromptEnrichment
 }
 
-func processWebhook(ctx PolicyCtx, namespace string, webhook *agentgateway.Webhook) (*api.BackendPolicySpec_Ai_Webhook, error) {
+func processWebhook(ctx PolicyCtx, namespace string, webhook *agentgateway.Webhook, policies *agentgateway.PromptGuardPolicy) (*api.BackendPolicySpec_Ai_Webhook, error) {
 	if webhook == nil {
 		return nil, nil
 	}
@@ -175,6 +175,13 @@ func processWebhook(ctx PolicyCtx, namespace string, webhook *agentgateway.Webho
 		Backend:     be,
 		FailureMode: guardrailFailureMode(webhook.FailureMode),
 		Action:      mapRejectAuditAction(webhook.Action),
+	}
+
+	pols, err := translateGuardPolicies(ctx, namespace, policies, nil)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("failed to translate webhook policies: %v", err))
+	} else {
+		w.InlinePolicies = pols
 	}
 
 	w.Headers = castCELMap(webhook.Headers, func(key string, expr agentgateway.CELExpression) {
@@ -294,7 +301,7 @@ func processModeration(ctx PolicyCtx, namespace string, moderation *agentgateway
 	pgModeration.Action = mapRejectAuditAction(moderation.Action)
 	pgModeration.FailureMode = guardrailFailureMode(moderation.FailureMode)
 
-	pols, err := translateAuxiliaryBackendPolicies(ctx, namespace, guardPolicies(policies, moderation.Policies))
+	pols, err := translateGuardPolicies(ctx, namespace, policies, moderation.Policies)
 	if err != nil {
 		logger.Warn("failed to translate policy", "err", err)
 	} else {
@@ -317,7 +324,7 @@ func processBedrockGuardrails(ctx PolicyCtx, namespace string, guardrails *agent
 		FailureMode: guardrailFailureMode(guardrails.FailureMode),
 	}
 
-	pols, err := translateAuxiliaryBackendPolicies(ctx, namespace, guardPolicies(policies, guardrails.Policies))
+	pols, err := translateGuardPolicies(ctx, namespace, policies, guardrails.Policies)
 	if err != nil {
 		logger.Warn("failed to translate policy", "err", err)
 	} else {
@@ -346,7 +353,7 @@ func processGoogleModelArmor(ctx PolicyCtx, namespace string, armor *agentgatewa
 		pgArmor.Location = new("us-central1")
 	}
 
-	pols, err := translateAuxiliaryBackendPolicies(ctx, namespace, guardPolicies(policies, armor.Policies))
+	pols, err := translateGuardPolicies(ctx, namespace, policies, armor.Policies)
 	if err != nil {
 		logger.Warn("failed to translate policy", "err", err)
 	} else {
@@ -381,13 +388,11 @@ func processAzureContentSafety(ctx PolicyCtx, namespace string, acs *agentgatewa
 		}
 	}
 
-	if policies != nil {
-		pols, err := translateAuxiliaryBackendPolicies(ctx, namespace, policies)
-		if err != nil {
-			logger.Warn("failed to translate policy", "err", err)
-		} else {
-			pgACS.InlinePolicies = pols
-		}
+	pols, err := translateGuardPolicies(ctx, namespace, policies, nil)
+	if err != nil {
+		logger.Warn("failed to translate policy", "err", err)
+	} else {
+		pgACS.InlinePolicies = pols
 	}
 
 	return pgACS
@@ -395,6 +400,38 @@ func processAzureContentSafety(ctx PolicyCtx, namespace string, acs *agentgatewa
 
 type backendSimplePolicy interface {
 	BackendSimple() *agentgateway.BackendSimple
+}
+
+// translateGuardPolicies translates the policies for calling a prompt guard provider,
+// including retry. An invalid retry is dropped so the other policies still apply.
+func translateGuardPolicies(ctx PolicyCtx, namespace string, guardLevel *agentgateway.PromptGuardPolicy, deprecated backendSimplePolicy) ([]*api.BackendPolicySpec, error) {
+	pols, err := translateAuxiliaryBackendPolicies(ctx, namespace, guardPolicies(guardLevel, deprecated))
+	if err != nil {
+		return nil, err
+	}
+	retry, err := TranslateGuardRetry(guardLevel)
+	if err != nil {
+		logger.Warn("failed to translate guard retry policy", "err", err)
+		return pols, nil
+	}
+	if retry != nil {
+		pols = append(pols, retry)
+	}
+	return pols, nil
+}
+
+// TranslateGuardRetry translates a prompt guard's retry, or returns nil if none is set.
+func TranslateGuardRetry(policies *agentgateway.PromptGuardPolicy) (*api.BackendPolicySpec, error) {
+	if policies == nil || policies.Retry == nil {
+		return nil, nil
+	}
+	retry, err := translateRetry(policies.Retry)
+	if err != nil {
+		return nil, err
+	}
+	return &api.BackendPolicySpec{
+		Kind: &api.BackendPolicySpec_Retry{Retry: retry},
+	}, nil
 }
 
 // guardPolicies prefers guard-level policies over the deprecated provider-level policies.

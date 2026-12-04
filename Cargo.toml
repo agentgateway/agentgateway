@@ -1,8 +1,10 @@
 [patch.crates-io]
+# Pending a release with https://github.com/hyperium/hyper-util/pull/356
+hyper-util = { git = "https://github.com/hyperium/hyper-util", rev = "f6ecbd4c2db0603f2f251206fd4a54316f1a9dbc" }
 schemars = { git = "https://github.com/howardjohn/schemars", rev = "f3e45a59786debf49e67d6bd6d8dcffc004d39ff" }
 http-serde = { git = "https://gitlab.com/howardjohn/http-serde", rev = "c2e482be0ddf029895ba72ef8749b9f94b388fc7" }
 wiremock = { git = "https://github.com/howardjohn/wiremock-rs", rev = "79e5f488d8bc3bce2f7b397b5791b5caef5129e6" }
-async-openai = { git = "https://github.com/howardjohn/async-openai", rev = "fa0cf6c879b0ce30658df604d76d0b42f27b134c" }
+async-openai = { git = "https://github.com/howardjohn/async-openai", rev = "fd85cd345c062fe082d27defc9fcc030019a3d03" }
 # Pending https://github.com/bldr-project/yaml-serde-edit/pull/1
 yaml-serde-edit = { git = "https://github.com/howardjohn/yaml-serde-edit", rev = "683e137f6760f47bb0db3d124c211433a4819f54" }
 
@@ -68,7 +70,7 @@ anyhow = "1.0"
 arc-swap = "1.9"
 arcstr = { version = "1.2", features = ["serde"] }
 assert_matches = "1.5.0"
-async-openai = { version = "0.42", default-features = false, features = ["chat-completion-types", "decision-types", "moderation-types", "response-types", "realtime-types"] }
+async-openai = { version = "0.43", default-features = false, features = ["chat-completion-types", "decision-types", "moderation-types", "response-types", "realtime-types"] }
 async-stream = "0.3"
 async-trait = "0.1"
 aws-config = { version = "1.13.2", default-features = false, features = ["default-https-client", "rt-tokio", "sso"] }
@@ -137,8 +139,8 @@ itertools = "0.15"
 jsonwebtoken = { version = "11" }
 lazy_static = "1.5"
 libc = "0.2"
-notify = "8.2"
-notify-debouncer-full = "0.7"
+notify = "9.0"
+notify-debouncer-full = "0.8"
 md-5 = "0.11"
 memchr = "2"
 num_cpus = "1.17"
@@ -156,7 +158,7 @@ phonenumber = "0.3"
 pin-project-lite = "0.2"
 pingora-pool = "0.9"
 ppp = "2.3"
-pprof-alloc = "0.6"
+pprof-alloc = "0.7"
 # NOTE: the "frame-pointer" feature is NOT enabled here. pprof 0.15's
 # frame-pointer unwinder only supports x86_64/aarch64/riscv64/loongarch64, and
 # its call site is not arch-gated, so enabling it breaks the build on other
@@ -166,7 +168,7 @@ pprof = { version = "0.15", features = [
     "protobuf-codec",
     "criterion",
 ] }
-prometheus-client =  { version = "0.25", features = [
+prometheus-client =  { version = "0.26", features = [
     "prometheus_protobuf",
     "protobuf-protox"
 ] }
@@ -184,7 +186,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "charset",
     "rustls",
 ] }
-rstest = "0.28"
+rstest = "0.29"
 rust_decimal = { version = "1", default-features = false }
 mime_guess = "2.0"
 rustc_version = "0.4"

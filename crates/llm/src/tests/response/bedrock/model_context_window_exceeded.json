@@ -1,0 +1,18 @@
+{
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "The summary so far covers the first"
+        }
+      ]
+    }
+  },
+  "stopReason": "model_context_window_exceeded",
+  "usage": {
+    "inputTokens": 199990,
+    "outputTokens": 10,
+    "totalTokens": 200000
+  }
+}
