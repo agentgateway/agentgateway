@@ -17,6 +17,7 @@ const RESPONSE_PATH: &str = "response";
 pub(super) struct EvaluationContext<'a> {
 	request: Option<&'a RequestSnapshot>,
 	llm_request: Option<&'a serde_json::Value>,
+	llm: Option<&'a cel::LLMContext>,
 }
 
 impl<'a> EvaluationContext<'a> {
@@ -27,14 +28,30 @@ impl<'a> EvaluationContext<'a> {
 		Self {
 			request,
 			llm_request,
+			llm: None,
+		}
+	}
+
+	pub(super) fn response(
+		request: Option<&'a RequestSnapshot>,
+		llm: Option<&'a cel::LLMContext>,
+	) -> Self {
+		Self {
+			request,
+			llm_request: None,
+			llm,
 		}
 	}
 
 	fn executor(self) -> cel::Executor<'a> {
-		match self.llm_request {
+		let mut executor = match self.llm_request {
 			Some(llm_request) => cel::Executor::new_llm(self.request, llm_request),
 			None => cel::Executor::new_request_snapshot(self.request),
+		};
+		if let Some(llm) = self.llm {
+			executor.llm = cel::LLMView::Context(llm);
 		}
+		executor
 	}
 }
 
@@ -336,10 +353,8 @@ mod tests {
 		cel::snapshot_request(&mut req, false)
 	}
 
-	/// Response guardrails only see the request snapshot; `llm.requestModel` must still resolve
-	/// so header expressions behave the same in both phases.
 	#[test]
-	fn response_webhook_headers_see_request_model() {
+	fn response_webhook_headers_prefer_processed_model() {
 		let mut req = ::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.body(crate::http::Body::empty())
@@ -349,18 +364,32 @@ mod tests {
 			original_model: "general".into(),
 		});
 		let snap = cel::snapshot_request(&mut req, false);
-		let wh = webhook(vec![(
-			HeaderOrPseudo::Header(::http::HeaderName::from_static("x-model")),
-			expr("llm.requestModel"),
-		)]);
-		let resp = build_request_for_response(
-			&wh,
-			EvaluationContext::new(Some(&snap), None),
-			&HeaderMap::new(),
-			vec![],
-		)
-		.unwrap();
-		assert_eq!(resp.headers().get("x-model").unwrap(), "general");
+		let llm = cel::LLMContext::from(agent_llm::LLMRequest {
+			request_model: "specialized".into(),
+			original_model: Some("general".into()),
+			..Default::default()
+		});
+		let wh = webhook(vec![
+			(
+				HeaderOrPseudo::Header(::http::HeaderName::from_static("x-model")),
+				expr("llm.requestModel"),
+			),
+			(
+				HeaderOrPseudo::Header(::http::HeaderName::from_static("x-original-model")),
+				expr("llm.originalModel"),
+			),
+		]);
+		for (context, model) in [(Some(&llm), "specialized"), (None, "general")] {
+			let resp = build_request_for_response(
+				&wh,
+				EvaluationContext::response(Some(&snap), context),
+				&HeaderMap::new(),
+				vec![],
+			)
+			.unwrap();
+			assert_eq!(resp.headers().get("x-model").unwrap(), model);
+			assert_eq!(resp.headers().get("x-original-model").unwrap(), "general");
+		}
 	}
 
 	fn claims() -> Claims {
