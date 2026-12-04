@@ -1364,71 +1364,7 @@ async fn stateless_vnext_tools_list_reaches_upstream() {
 	);
 }
 
-// Regression test for https://github.com/agentgateway/agentgateway/issues/4697: a transport
-// failure on an MCP backend must be retried like any other upstream call failure.
-#[tokio::test]
-async fn retry_policy_retries_mcp_transport_failure() {
-	use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-	// The first connection is closed without a response; the second serves tools/list.
-	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let addr = listener.local_addr().unwrap();
-	let upstream = tokio::spawn(async move {
-		let mut second_request = String::new();
-		for attempt in 0..2 {
-			let (mut socket, _) = listener.accept().await.unwrap();
-			let mut request = Vec::new();
-			let mut header_end = None;
-			let mut content_length = 0usize;
-			loop {
-				let mut buffer = [0; 1024];
-				let read = socket.read(&mut buffer).await.unwrap();
-				assert_ne!(read, 0, "proxy closed before sending the full request");
-				request.extend_from_slice(&buffer[..read]);
-				if header_end.is_none()
-					&& let Some(pos) = request.windows(4).position(|w| w == b"\r\n\r\n")
-				{
-					header_end = Some(pos + 4);
-					let headers = String::from_utf8_lossy(&request[..pos]).to_lowercase();
-					for line in headers.lines() {
-						if let Some(v) = line.strip_prefix("content-length:") {
-							content_length = v.trim().parse().unwrap();
-						}
-					}
-				}
-				if let Some(end) = header_end
-					&& request.len() >= end + content_length
-				{
-					break;
-				}
-			}
-			if attempt == 0 {
-				drop(socket);
-				continue;
-			}
-			second_request = String::from_utf8_lossy(&request).to_string();
-			let body = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}"#;
-			let response = format!(
-				"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
-				body.len()
-			);
-			socket.write_all(response.as_bytes()).await.unwrap();
-		}
-		second_request
-	});
-
-	let mut t = setup_proxy_test("{}")
-		.unwrap()
-		.with_mcp_backend(addr, false, false)
-		.with_bind(simple_bind())
-		.with_route(basic_route(addr));
-	t.attach_route_policy(serde_json::json!({
-		"retry": {"attempts": 1, "backoff": "100ms", "codes": [500, 502, 503]}
-	}))
-	.await;
-	let io = t.serve_real_listener(BIND_KEY).await;
-
-	let client = reqwest::Client::new();
+fn modern_tools_list(client: &reqwest::Client, io: SocketAddr) -> reqwest::RequestBuilder {
 	let body = serde_json::json!({
 		"jsonrpc": "2.0",
 		"id": 1,
@@ -1441,9 +1377,39 @@ async fn retry_policy_retries_mcp_transport_failure() {
 			}
 		}
 	});
-	let resp = mcp_json_post(&client, &format!("http://{io}/mcp"), &body)
+	mcp_json_post(client, &format!("http://{io}/mcp"), &body)
 		.header("mcp-protocol-version", "2026-07-28")
 		.header("mcp-method", "tools/list")
+}
+
+#[tokio::test]
+async fn retry_policy_retries_mcp_transport_failure() {
+	let mock = mock_streamable_http_server(false).await;
+	// Closes the first upstream connection, relays the rest to the mock.
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let mock_addr = mock.addr;
+	tokio::spawn(async move {
+		drop(listener.accept().await.unwrap());
+		loop {
+			let (mut inbound, _) = listener.accept().await.unwrap();
+			tokio::spawn(async move {
+				let mut upstream = tokio::net::TcpStream::connect(mock_addr).await.unwrap();
+				let _ = tokio::io::copy_bidirectional(&mut inbound, &mut upstream).await;
+			});
+		}
+	});
+
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_mcp_backend(addr, false, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+	t.attach_route_policy(serde_json::json!({"retry": {"attempts": 1}}))
+		.await;
+	let io = t.serve_real_listener(BIND_KEY).await;
+
+	let resp = modern_tools_list(&reqwest::Client::new(), io)
 		.send()
 		.await
 		.unwrap();
@@ -1453,10 +1419,32 @@ async fn retry_policy_retries_mcp_transport_failure() {
 		text.contains("echo"),
 		"expected the upstream tools, got {text}"
 	);
-	let second_request = upstream.await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_transport_failure_without_retry_is_jsonrpc_error() {
+	let down = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = down.local_addr().unwrap();
+	drop(down);
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_mcp_backend(addr, false, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+	let io = t.serve_real_listener(BIND_KEY).await;
+
+	let resp = modern_tools_list(&reqwest::Client::new(), io)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+	let json: serde_json::Value = resp.json().await.unwrap();
 	assert!(
-		second_request.to_lowercase().contains("x-retry-attempt: 1"),
-		"expected a retry attempt to reach the upstream, got: {second_request}"
+		is_json_subset(
+			&serde_json::json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32603}}),
+			&json
+		),
+		"unexpected body: {json}"
 	);
 }
 

@@ -449,9 +449,6 @@ impl Session {
 				| ProxyError::McpAuthenticationFailure(_, _)
 				| ProxyError::DirectResponse { .. }),
 			))) => Err(p),
-			// Transport-level failures keep their retryable classification so the route retry
-			// policy can retry them like any other upstream call failure.
-			Err(UpstreamError::Http(ClientError::Proxy(p))) if p.is_retryable() => Err(p),
 			Err(UpstreamError::Authorization {
 				resource_type,
 				resource_name,
@@ -478,7 +475,11 @@ impl Session {
 				Err(mcp::Error::Unavailable(req_id, message).into())
 			},
 			// TODO: this is too broad. We have a big tangle of errors to untangle though
-			Err(e) => Err(mcp::Error::SendError(req_id, e.to_string()).into()),
+			Err(e) => {
+				let retryable =
+					matches!(&e, UpstreamError::Http(ClientError::Proxy(p)) if p.is_retryable());
+				Err(mcp::Error::SendError(req_id, e.to_string(), retryable).into())
+			},
 		}
 	}
 

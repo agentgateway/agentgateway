@@ -195,8 +195,9 @@ pub enum Error {
 	Stdio(io::Error),
 	#[error("upstream error: {}", .0.status())]
 	UpstreamError(Box<SyncResponse>),
+	/// The `bool` is whether the underlying upstream failure is retryable.
 	#[error("failed to send message: {1}")]
-	SendError(Option<RequestId>, String),
+	SendError(Option<RequestId>, String, bool),
 	/// Server-side availability/capability condition (no upstreams reachable, method unsupported by
 	/// the selected transport). Maps to a JSON-RPC internal error, not invalid-params: the client's
 	/// request was well-formed.
@@ -285,7 +286,7 @@ impl Error {
 			Error::RateLimited { .. } => "rate limit exceeded",
 			Error::StartSession(_) => "failed to create session",
 			Error::Stdio(_) => "failed to start stdio server",
-			Error::SendError(_, _) => "failed to send message",
+			Error::SendError(..) => "failed to send message",
 			Error::EstablishGetStream(_) => "failed to establish stream",
 			Error::ForwardLegacySse(_) => "failed to forward message",
 			Error::CreateSseUrl(_) => "failed to create sse url",
@@ -375,7 +376,7 @@ impl Error {
 			),
 			_ => {
 				let (id, code) = match self {
-					Error::SendError(Some(id), _) | Error::Unavailable(Some(id), _) => {
+					Error::SendError(Some(id), ..) | Error::Unavailable(Some(id), _) => {
 						(id.clone(), ErrorCode::INTERNAL_ERROR)
 					},
 					Error::Authorization(id, _, _) => (id.clone(), ErrorCode::INVALID_PARAMS),
