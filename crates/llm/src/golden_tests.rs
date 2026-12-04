@@ -1023,6 +1023,7 @@ mod responses {
 				(r#""item_id":"(msg|call)_[0-9a-f]+""#, r#""item_id":"$1_xxx""#),
 				(r#""item_id":"rs_[0-9a-f]{16}""#, r#""item_id":"rs_xxx""#),
 				(r#""call_id":"call_[0-9a-f]+""#, r#""call_id":"call_xxx""#),
+				(r#"\\"call_id\\":\\"call_[0-9a-f]+\\""#, r#"\"call_id\":\"call_xxx\""#),
 			],
 		}, {
 			insta::assert_snapshot!(format!("{snapshot_name}-streaming"), report);
@@ -1292,6 +1293,7 @@ mod responses {
 			"stream-vllm_reasoning",
 			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
 		),
+		("stream-gemini_tool_signature", &[COMPLETIONS_TO_RESPONSES]),
 	];
 	const VERTEX_GEMINI_STREAM_RESPONSES: &[&str] = &["stream_tool"];
 	const RESPONSES_STREAM_RESPONSES: &[(&str, &[&str])] = &[

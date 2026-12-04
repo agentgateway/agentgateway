@@ -845,8 +845,7 @@ pub mod typed {
 	#[allow(deprecated_in_future)]
 	pub use async_openai::types::chat::{
 		ChatCompletionAudio, ChatCompletionFunctionCall, ChatCompletionFunctions,
-		ChatCompletionMessageCustomToolCall, ChatCompletionMessageToolCallChunk,
-		ChatCompletionNamedToolChoice as NamedToolChoice,
+		ChatCompletionMessageCustomToolCall, ChatCompletionNamedToolChoice as NamedToolChoice,
 		ChatCompletionRequestAssistantMessageAudio as RequestAssistantMessageAudio,
 		ChatCompletionRequestAssistantMessageContent as RequestAssistantMessageContent,
 		ChatCompletionRequestAssistantMessageContentPart as RequestAssistantMessageContentPart,
@@ -913,6 +912,33 @@ pub mod typed {
 					thought_signature: Some(signature),
 				}),
 			});
+		}
+	}
+
+	/// A tool call delta of a streamed response. Gemini's OpenAI-compatible endpoint sends the
+	/// thought signature in `extra_content` on the call's first delta.
+	#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+	pub struct ChatCompletionMessageToolCallChunk {
+		pub index: u32,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub id: Option<String>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub r#type: Option<FunctionType>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub function: Option<FunctionCallStream>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub extra_content: Option<ExtraContent>,
+	}
+
+	impl ChatCompletionMessageToolCallChunk {
+		pub fn thought_signature(&self) -> Option<&str> {
+			self
+				.extra_content
+				.as_ref()?
+				.google
+				.as_ref()?
+				.thought_signature
+				.as_deref()
 		}
 	}
 

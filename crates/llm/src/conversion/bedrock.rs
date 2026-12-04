@@ -1348,6 +1348,7 @@ pub mod from_completions {
 									name: Some(name),
 									arguments: None,
 								}),
+								extra_content: None,
 							},
 						]);
 						let choice = completions::ChatChoiceStream::with_delta(d);
@@ -1419,6 +1420,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some(tu.input),
 										}),
+										extra_content: None,
 									}]);
 								}
 							},
@@ -1449,6 +1451,7 @@ pub mod from_completions {
 										name: None,
 										arguments: Some("{}".to_string()),
 									}),
+									extra_content: None,
 								},
 							]);
 							mk(vec![completions::ChatChoiceStream::with_delta(d)], None)

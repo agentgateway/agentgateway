@@ -1280,6 +1280,7 @@ pub mod to_completions {
 						name: Some(call.name.to_string()),
 						arguments: Some(encode_args(call.args)),
 					}),
+					extra_content: None,
 				});
 			}
 
