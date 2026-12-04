@@ -731,7 +731,9 @@ impl UpstreamGroup {
 					self.backend.stateful,
 					target.name.to_string(),
 				);
-				let client = sse::Client::new(upstream_client, path.into());
+				let client = sse::Client::new(upstream_client, path.into()).map_err(|e| {
+					mcp::Error::Unavailable(None, format!("invalid URI for target {}: {e}", target.name))
+				})?;
 
 				upstream::Upstream::McpSSE(client)
 			},
