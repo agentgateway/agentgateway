@@ -37,7 +37,8 @@ import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
-import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
+import { uiGatewayUrl } from '@/gatewayUrls';
+import { useConfigDumpMode, useEffectiveGatewayConfig, useRuntimeInfo } from '@/hooks';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -74,6 +75,9 @@ export function Shell() {
 	const mode = useConfigDumpMode();
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
+	const config = useEffectiveGatewayConfig({
+		enabled: Boolean(runtime.data?.ui.servedByAdmin && mode.data && !dumpMode)
+	});
 	const { theme, toggleTheme } = useTheme();
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
@@ -183,6 +187,12 @@ export function Shell() {
 					</div>
 				</Layout.Header>
 				<Layout.Content className="content">
+					{runtime.data?.ui.servedByAdmin && !dumpMode && !config.isPending && (
+						<AdminPortBanner
+							url={uiGatewayUrl(sections?.endpoints.ui, config.data?.ui?.basePath ?? undefined)}
+							configLoaded={config.isSuccess}
+						/>
+					)}
 					{runtime.data?.configReload && !runtime.data.configReload.synchronized && (
 						<StatusBanner state="warn" title="Configuration reload failed">
 							The last configuration reload was rejected, so the gateway is still running the
@@ -198,6 +208,25 @@ export function Shell() {
 				</Layout.Content>
 			</Layout>
 		</Layout>
+	);
+}
+
+function AdminPortBanner({ url, configLoaded }: { url: string | null; configLoaded: boolean }) {
+	return (
+		<StatusBanner state="warn" title="Use the gateway UI">
+			The admin port still serves this UI, but it's legacy. Some features, like the playgrounds,
+			don't work here.{' '}
+			{url ? (
+				<>
+					Open it at <a href={url}>{url}</a>.
+				</>
+			) : configLoaded ? (
+				<>
+					To serve it on a gateway, add a <code>ui</code> section to your config. See the{' '}
+					<a href="https://agentgateway.dev/docs/standalone/latest/">docs</a>.
+				</>
+			) : null}
+		</StatusBanner>
 	);
 }
 

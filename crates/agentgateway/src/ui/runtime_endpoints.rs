@@ -1,4 +1,4 @@
-//! Where a browser showing the UI reaches the LLM and MCP surfaces.
+//! Where a browser showing the UI reaches the LLM and MCP surfaces, and the UI on its gateway.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -10,6 +10,9 @@ pub(super) struct RuntimeEndpoints {
 	llm: Option<Endpoint>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	mcp: Option<Endpoint>,
+	/// The gateway listener the UI is attached to, if any.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	ui: Option<Endpoint>,
 }
 
 #[derive(Serialize)]
@@ -67,6 +70,10 @@ pub(super) fn endpoints(config: &Value) -> RuntimeEndpoints {
 	RuntimeEndpoints {
 		llm: endpoint("llm", 4000, !config["llm"]["tls"].is_null()),
 		mcp: endpoint("mcp", 3000, false),
+		ui: ui_listeners.first().map(|listener| Endpoint::Listener {
+			port: listener.port,
+			scheme: listener.scheme,
+		}),
 	}
 }
 
@@ -197,7 +204,8 @@ mod tests {
 			})),
 			json!({
 				"llm": { "kind": "listener", "port": 9443, "scheme": "https" },
-				"mcp": { "kind": "sameOrigin", "basePath": "/gateway" }
+				"mcp": { "kind": "sameOrigin", "basePath": "/gateway" },
+				"ui": { "kind": "listener", "port": 8080, "scheme": "http" }
 			})
 		);
 	}
