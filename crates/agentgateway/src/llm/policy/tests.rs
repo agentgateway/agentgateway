@@ -590,7 +590,7 @@ async fn model_armor_response_skips_tool_call_with_empty_reasoning() {
 		template_id: strng::new("templates/my-template"),
 		project_id: strng::new("proj"),
 		location: None,
-		policies: vec![],
+		policies: Default::default(),
 		action: Default::default(),
 	};
 	let client = crate::test_helpers::policy_client();
