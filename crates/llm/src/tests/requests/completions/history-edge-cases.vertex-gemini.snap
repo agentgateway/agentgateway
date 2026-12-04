@@ -303,7 +303,7 @@ info:
         "functionDeclarations": [
           {
             "name": "get_weather",
-            "parameters": {
+            "parametersJsonSchema": {
               "type": "object",
               "properties": {
                 "location": {
@@ -314,7 +314,7 @@ info:
           },
           {
             "name": "get_time",
-            "parameters": {
+            "parametersJsonSchema": {
               "type": "object",
               "properties": {
                 "zone": {

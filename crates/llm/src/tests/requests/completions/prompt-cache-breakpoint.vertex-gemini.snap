@@ -113,7 +113,7 @@ info:
           {
             "name": "lookup",
             "description": "Look up information",
-            "parameters": {
+            "parametersJsonSchema": {
               "type": "object",
               "properties": {}
             }
