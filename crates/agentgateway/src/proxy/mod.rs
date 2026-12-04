@@ -91,7 +91,6 @@ impl ProxyError {
 			ProxyError::RateLimitFailed
 			| ProxyError::RateLimitExceeded { .. }
 			| ProxyError::ConcurrencyLimitExceeded { .. }
-			| ProxyError::ConcurrencyLimitKeyFailed
 			| ProxyError::RemoteRateLimitExceeded { .. }
 			| ProxyError::BudgetExceeded(_) => ProxyResponseReason::RateLimit,
 			ProxyError::GuardrailRejected { .. } => ProxyResponseReason::Guardrail,
@@ -279,8 +278,6 @@ pub enum ProxyError {
 	},
 	#[error("concurrency limit exceeded")]
 	ConcurrencyLimitExceeded { limit: u32, in_flight: u32 },
-	#[error("concurrency limit key could not be evaluated")]
-	ConcurrencyLimitKeyFailed,
 	// remote (RLS) denial; into_response_with_grpc builds the 429 body and headers
 	#[error("rate limit exceeded")]
 	RemoteRateLimitExceeded {
@@ -502,7 +499,6 @@ impl ProxyError {
 			ProxyError::RateLimitExceeded { .. } => "rate limit exceeded",
 			ProxyError::RateLimitFailed => "rate limit failed",
 			ProxyError::ConcurrencyLimitExceeded { .. } => "concurrency limit exceeded",
-			ProxyError::ConcurrencyLimitKeyFailed => "concurrency limit failed",
 			ProxyError::InvalidRequest => "invalid request",
 			ProxyError::UpgradeFailed(_, _) => "request upgrade failed",
 			ProxyError::MethodNotAllowed => "method not allowed",
@@ -614,9 +610,6 @@ impl ProxyError {
 			// Rate limit service communication failure is a server error (500), not a rate limit (429).
 			// This matches Envoy's behavior (status_on_error defaults to 500).
 			ProxyError::RateLimitFailed => StatusCode::INTERNAL_SERVER_ERROR,
-			// A request the rule cannot key is rejected by failureMode: failClosed, like a failed
-			// rate limit service.
-			ProxyError::ConcurrencyLimitKeyFailed => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::GuardrailRejected { ref response, .. } => response.status(),
 			ProxyError::DirectResponse { ref response, .. } => response.status(),
 

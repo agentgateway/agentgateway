@@ -5,50 +5,67 @@
 //! been sent, or when the client goes away. Keys are computed with CEL, so a limit can be per
 //! caller, per model, or both. Counters are local to one proxy instance.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
-use parking_lot::Mutex;
+use agent_core::strng::{self, Strng};
+use dashmap::DashMap;
+use dashmap::mapref::entry::Entry;
 
 use crate::cel::{Executor, Expression};
-use crate::http::{Body, Response};
 use crate::proxy::ProxyError;
 use crate::*;
 
 #[derive(Debug, Default)]
-struct Counters(Mutex<HashMap<String, u32>>);
+struct Counters {
+	/// Requests without a key: every request of a rule without a key, and requests whose key is
+	/// empty or cannot be evaluated.
+	shared: AtomicU32,
+	/// One counter per key value. A key is removed once nothing is in flight for it, so the map
+	/// never holds more keys than there are requests in flight. Created on the first keyed request,
+	/// so a rule without a key never allocates its shards.
+	keyed: OnceLock<DashMap<Strng, u32>>,
+}
+
+impl Counters {
+	fn keyed(&self) -> &DashMap<Strng, u32> {
+		self.keyed.get_or_init(DashMap::new)
+	}
+}
+
+/// The counter a permit holds a slot in.
+#[derive(Debug)]
+enum Slot {
+	Shared,
+	Keyed(Strng),
+}
 
 /// A slot taken from a counter. The slot is returned when the permit is dropped.
 #[derive(Debug)]
 pub struct Permit {
 	counters: Arc<Counters>,
-	key: String,
+	slot: Slot,
 }
 
 impl Drop for Permit {
 	fn drop(&mut self) {
-		let mut counters = self.counters.0.lock();
-		if let Some(in_flight) = counters.get_mut(&self.key) {
-			*in_flight = in_flight.saturating_sub(1);
-			if *in_flight == 0 {
-				counters.remove(&self.key);
-			}
+		match &self.slot {
+			Slot::Shared => {
+				self.counters.shared.fetch_sub(1, Ordering::Relaxed);
+			},
+			Slot::Keyed(key) => {
+				// Decrement and remove under the same shard lock, so a concurrent take cannot see a
+				// removed key with a stale count.
+				if let Entry::Occupied(mut in_flight) = self.counters.keyed().entry(key.clone()) {
+					if *in_flight.get() <= 1 {
+						in_flight.remove();
+					} else {
+						*in_flight.get_mut() -= 1;
+					}
+				}
+			},
 		}
 	}
-}
-
-/// What happens to a request whose key cannot be evaluated to a string.
-#[apply(schema!)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConcurrencyLimitFailureMode"))]
-#[derive(Default, Copy, PartialEq, Eq)]
-pub enum FailureMode {
-	/// Reject the request with a 500 (default).
-	#[default]
-	#[serde(rename = "failClosed", alias = "FailClosed")]
-	FailClosed,
-	/// Let the request through without counting it.
-	#[serde(rename = "failOpen", alias = "FailOpen")]
-	FailOpen,
 }
 
 /// Limits how many requests may be in flight at once for a key.
@@ -58,25 +75,20 @@ pub struct ConcurrencyLimit {
 	/// with a 429.
 	pub limit: u32,
 	/// CEL expression selecting the counter, for example `jwt.sub` or
-	/// `jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to
-	/// shares one counter.
+	/// `jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests
+	/// without a key, or whose key is empty or cannot be evaluated, share one counter.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub key: Option<Arc<Expression>>,
-	/// What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)
-	/// rejects it with a 500, `failOpen` lets it through without counting it.
-	#[serde(default)]
-	pub failure_mode: FailureMode,
 	#[serde(skip)]
 	#[cfg_attr(feature = "schema", schemars(skip))]
 	counters: Arc<Counters>,
 }
 
 impl ConcurrencyLimit {
-	pub fn new(limit: u32, key: Option<Arc<Expression>>, failure_mode: FailureMode) -> Self {
+	pub fn new(limit: u32, key: Option<Arc<Expression>>) -> Self {
 		Self {
 			limit,
 			key,
-			failure_mode,
 			counters: Default::default(),
 		}
 	}
@@ -85,65 +97,64 @@ impl ConcurrencyLimit {
 		self.key.iter().map(|e| e.as_ref())
 	}
 
-	/// The counter the request counts against, or `None` when its key cannot be evaluated.
-	fn evaluate_key(&self, exec: &Executor<'_>) -> Option<String> {
-		let Some(expr) = &self.key else {
-			return Some(String::new());
+	/// The key this request counts against, or `None` for the shared counter: when there is no
+	/// key, or it is empty, or it does not evaluate to a string.
+	fn evaluate_key(&self, exec: &Executor<'_>) -> Option<Strng> {
+		let expr = self.key.as_ref()?;
+		let value = exec.eval(expr);
+		let key = value.as_ref().ok().and_then(|v| v.as_str().ok());
+		let Some(key) = key.as_deref().filter(|k| !k.is_empty()) else {
+			debug!(expression = %expr.original_expression, "no concurrency key for this request; using the shared counter");
+			return None;
 		};
-		let key = exec
-			.eval(expr)
-			.map_err(|e| format!("failed to evaluate: {e}"))
-			.and_then(|v| v.as_string().map_err(|_| "is not a string".to_string()));
-		key
-			.inspect_err(|why| debug!(expression = %expr.original_expression, "concurrency key {why}"))
-			.ok()
+		Some(strng::new(key))
 	}
 
-	/// Take a slot for this request, or reject it. A request whose key cannot be evaluated takes
-	/// no slot: under `failOpen` it is let through uncounted (`None`).
-	pub fn take(&self, exec: &Executor<'_>) -> Result<Option<Permit>, ProxyError> {
-		let Some(key) = self.evaluate_key(exec) else {
-			return match self.failure_mode {
-				FailureMode::FailOpen => Ok(None),
-				FailureMode::FailClosed => Err(ProxyError::ConcurrencyLimitKeyFailed),
-			};
-		};
+	/// Take a slot for this request, or reject it.
+	pub fn take(&self, exec: &Executor<'_>) -> Result<Permit, ProxyError> {
 		let limit = self.limit;
-		let mut counters = self.counters.0.lock();
-		let in_flight = counters.get(&key).copied().unwrap_or(0);
-		if in_flight >= limit {
-			return Err(ProxyError::ConcurrencyLimitExceeded { limit, in_flight });
-		}
-		counters.insert(key.clone(), in_flight + 1);
-		Ok(Some(Permit {
+		let exceeded = |in_flight| ProxyError::ConcurrencyLimitExceeded { limit, in_flight };
+		let slot = match self.evaluate_key(exec) {
+			None => {
+				self
+					.counters
+					.shared
+					.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+						(n < limit).then_some(n + 1)
+					})
+					.map_err(exceeded)?;
+				Slot::Shared
+			},
+			Some(key) => {
+				match self.counters.keyed().entry(key.clone()) {
+					Entry::Occupied(mut in_flight) => {
+						let n = in_flight.get_mut();
+						if *n >= limit {
+							return Err(exceeded(*n));
+						}
+						*n += 1;
+					},
+					Entry::Vacant(_) if limit == 0 => return Err(exceeded(0)),
+					Entry::Vacant(entry) => {
+						entry.insert(1);
+					},
+				}
+				Slot::Keyed(key)
+			},
+		};
+		Ok(Permit {
 			counters: self.counters.clone(),
-			key,
-		}))
+			slot,
+		})
 	}
 
 	#[cfg(test)]
-	pub fn in_flight(&self, key: &str) -> u32 {
-		self.counters.0.lock().get(key).copied().unwrap_or(0)
+	pub fn in_flight(&self, key: Option<&str>) -> u32 {
+		match key {
+			None => self.counters.shared.load(Ordering::Relaxed),
+			Some(key) => self.counters.keyed().get(key).map(|n| *n).unwrap_or(0),
+		}
 	}
-}
-
-/// The slots one request holds. It lives in the request extensions, so every retry attempt sees
-/// the same guard, and in the final response body, so the slots are released when the body is done.
-#[derive(Debug, Default)]
-pub struct ConcurrencyGuard {
-	permits: Mutex<Vec<Permit>>,
-}
-
-impl ConcurrencyGuard {
-	pub fn hold(&self, permit: Permit) {
-		self.permits.lock().push(permit);
-	}
-}
-
-/// Keep the request's slots until the response body is complete or dropped.
-pub fn hold_until_complete(resp: &mut Response, guard: Arc<ConcurrencyGuard>) {
-	let body = std::mem::replace(resp.body_mut(), Body::empty());
-	*resp.body_mut() = body.with_drop_guard(guard);
 }
 
 /// The concurrency limits of one policy; every one of them must admit the request.
@@ -163,19 +174,19 @@ impl crate::store::RequestPolicyTrait for ConcurrencyLimits {
 	async fn apply(
 		&self,
 		_client: &crate::proxy::httpproxy::PolicyClient,
-		_log: &mut crate::telemetry::log::RequestLog,
+		log: &mut crate::telemetry::log::RequestLog,
 		req: &mut crate::http::Request,
 	) -> Result<crate::http::PolicyResponse, ProxyError> {
-		let guard = req
-			.extensions_mut()
-			.get_or_insert_default::<Arc<ConcurrencyGuard>>()
-			.clone();
 		let exec = Executor::new_request(req);
-		for limit in self.iter() {
-			if let Some(permit) = limit.take(&exec)? {
-				guard.hold(permit);
-			}
-		}
+		// Take every slot before keeping any: if one rule rejects, the slots already taken are
+		// dropped, and so released, right here.
+		let permits = self
+			.iter()
+			.map(|limit| limit.take(&exec))
+			.collect::<Result<Vec<_>, _>>()?;
+		// The log lives until the response body is done, and moves into the task that runs an
+		// upgraded connection or CONNECT tunnel, so the slots are held for the whole exchange.
+		log.concurrency_permits.extend(permits);
 		Ok(Default::default())
 	}
 
@@ -192,10 +203,7 @@ mod proxy_tests;
 mod tests {
 	use super::*;
 
-	fn acquire(
-		limit: &ConcurrencyLimit,
-		req: &crate::http::Request,
-	) -> Result<Option<Permit>, ProxyError> {
+	fn acquire(limit: &ConcurrencyLimit, req: &crate::http::Request) -> Result<Permit, ProxyError> {
 		limit.take(&Executor::new_request(req))
 	}
 
@@ -203,25 +211,21 @@ mod tests {
 		::http::Request::builder()
 			.uri("http://localhost/v1/chat/completions")
 			.header("x-user", user)
-			.body(Body::empty())
+			.body(crate::http::Body::empty())
 			.unwrap()
 	}
 
-	fn keyed(limit: u32, key: &str, failure_mode: FailureMode) -> ConcurrencyLimit {
-		ConcurrencyLimit::new(
-			limit,
-			Some(Arc::new(Expression::new_strict(key).unwrap())),
-			failure_mode,
-		)
+	fn keyed(limit: u32, key: &str) -> ConcurrencyLimit {
+		ConcurrencyLimit::new(limit, Some(Arc::new(Expression::new_strict(key).unwrap())))
 	}
 
 	#[test]
 	fn slots_are_counted_per_key_and_released_on_drop() {
-		let limit = keyed(1, r#"request.headers["x-user"]"#, FailureMode::FailClosed);
+		let limit = keyed(1, r#"request.headers["x-user"]"#);
 		let alice = request("alice");
 		let bob = request("bob");
 		let first = acquire(&limit, &alice).unwrap();
-		assert_eq!(limit.in_flight("alice"), 1);
+		assert_eq!(limit.in_flight(Some("alice")), 1);
 		let err = acquire(&limit, &alice).unwrap_err();
 		assert!(matches!(
 			err,
@@ -231,39 +235,54 @@ mod tests {
 			}
 		));
 		let other = acquire(&limit, &bob).unwrap();
-		assert_eq!(limit.in_flight("bob"), 1);
+		assert_eq!(limit.in_flight(Some("bob")), 1);
 		drop(first);
-		assert_eq!(limit.in_flight("alice"), 0);
+		assert_eq!(limit.in_flight(Some("alice")), 0);
+		assert!(limit.counters.keyed().get("alice").is_none());
 		acquire(&limit, &alice).unwrap();
 		drop(other);
-		assert_eq!(limit.in_flight("bob"), 0);
+		assert!(limit.counters.keyed().is_empty());
 	}
 
 	#[test]
-	fn a_key_that_cannot_be_evaluated_fails_closed() {
-		let limit = keyed(
-			2,
-			r#"request.headers["x-missing"]"#,
-			FailureMode::FailClosed,
-		);
-		let err = acquire(&limit, &request("alice")).unwrap_err();
-		assert!(matches!(err, ProxyError::ConcurrencyLimitKeyFailed));
-		assert_eq!(limit.in_flight(""), 0);
+	fn a_rule_without_a_key_counts_on_the_shared_counter() {
+		let limit = ConcurrencyLimit::new(1, None);
+		let held = acquire(&limit, &request("alice")).unwrap();
+		assert_eq!(limit.in_flight(None), 1);
+		assert!(acquire(&limit, &request("bob")).is_err());
+		drop(held);
+		assert_eq!(limit.in_flight(None), 0);
+		acquire(&limit, &request("bob")).unwrap();
+		assert!(limit.counters.keyed.get().is_none());
 	}
 
 	#[test]
-	fn a_key_that_cannot_be_evaluated_fails_open_uncounted() {
-		let limit = keyed(1, r#"request.headers["x-missing"]"#, FailureMode::FailOpen);
-		let req = request("alice");
-		for _ in 0..3 {
-			assert!(acquire(&limit, &req).unwrap().is_none());
-		}
-		assert_eq!(limit.in_flight(""), 0);
+	fn missing_or_empty_keys_share_one_counter() {
+		let limit = keyed(1, r#"request.headers["x-user"]"#);
+		let missing = ::http::Request::builder()
+			.uri("http://localhost/")
+			.body(crate::http::Body::empty())
+			.unwrap();
+		let _held = acquire(&limit, &missing).unwrap();
+		assert_eq!(limit.in_flight(None), 1);
+		// An empty key is a missing key, not a key of its own.
+		assert!(acquire(&limit, &request("")).is_err());
+		assert!(limit.counters.keyed().is_empty());
+		// Requests with a key are unaffected.
+		acquire(&limit, &request("alice")).unwrap();
+	}
+
+	#[test]
+	fn a_zero_limit_admits_nothing() {
+		let limit = keyed(0, r#"request.headers["x-user"]"#);
+		assert!(acquire(&limit, &request("alice")).is_err());
+		assert!(limit.counters.keyed().is_empty());
+		assert!(acquire(&ConcurrencyLimit::new(0, None), &request("alice")).is_err());
 	}
 
 	#[test]
 	fn keys_can_read_the_requested_model() {
-		let limit = keyed(1, "llm.requestModel", FailureMode::FailClosed);
+		let limit = keyed(1, "llm.requestModel");
 		let with_model = |model: &str| {
 			let mut req = request("alice");
 			req.extensions_mut().insert(crate::cel::RequestModel {
@@ -275,6 +294,6 @@ mod tests {
 		let qwen = with_model("qwen3");
 		let _held = acquire(&limit, &qwen).unwrap();
 		assert!(acquire(&limit, &qwen).is_err());
-		assert!(acquire(&limit, &with_model("llama")).unwrap().is_some());
+		acquire(&limit, &with_model("llama")).unwrap();
 	}
 }

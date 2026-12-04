@@ -14,7 +14,6 @@ spec:
       - limit: 32
       - limit: 4
         key: jwt.sub
-        failureMode: FailOpen
       - limit: 2
         key: jwt.sub + "/" + llm.requestModel
 
@@ -39,8 +38,7 @@ output:
         concurrencyLimit:
           rules:
           - limit: 32
-          - failureMode: FAIL_OPEN
-            key: jwt.sub
+          - key: jwt.sub
             limit: 4
           - key: jwt.sub + "/" + llm.requestModel
             limit: 2

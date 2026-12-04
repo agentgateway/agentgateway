@@ -368,11 +368,9 @@
 |`binds[].listeners[].routes[].policies.concurrencyLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`binds[].listeners[].routes[].policies.concurrencyLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`binds[].listeners[].routes[].policies.concurrencyLimit.conditional[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`binds[].listeners[].routes[].policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`binds[].listeners[].routes[].policies.concurrencyLimit.conditional[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`binds[].listeners[].routes[].policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`binds[].listeners[].routes[].policies.concurrencyLimit[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`binds[].listeners[].routes[].policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`binds[].listeners[].routes[].policies.concurrencyLimit[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`binds[].listeners[].routes[].policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit`|object|Remote rate limit checks for incoming requests.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`binds[].listeners[].routes[].policies.remoteRateLimit.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -1944,11 +1942,9 @@
 |`policies[].policy.concurrencyLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`policies[].policy.concurrencyLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`policies[].policy.concurrencyLimit.conditional[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`policies[].policy.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`policies[].policy.concurrencyLimit.conditional[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`policies[].policy.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`policies[].policy.concurrencyLimit[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`policies[].policy.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`policies[].policy.concurrencyLimit[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`policies[].policy.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`policies[].policy.remoteRateLimit`|object|Remote rate limit checks for incoming requests.|
 |`policies[].policy.remoteRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`policies[].policy.remoteRateLimit.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -3096,11 +3092,9 @@
 |`routeGroups[].routes[].policies.concurrencyLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routeGroups[].routes[].policies.concurrencyLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`routeGroups[].routes[].policies.concurrencyLimit.conditional[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`routeGroups[].routes[].policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`routeGroups[].routes[].policies.concurrencyLimit.conditional[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`routeGroups[].routes[].policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`routeGroups[].routes[].policies.concurrencyLimit[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`routeGroups[].routes[].policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`routeGroups[].routes[].policies.concurrencyLimit[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`routeGroups[].routes[].policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`routeGroups[].routes[].policies.remoteRateLimit`|object|Remote rate limit checks for incoming requests.|
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routeGroups[].routes[].policies.remoteRateLimit.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -4741,11 +4735,9 @@
 |`routes[].policies.concurrencyLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routes[].policies.concurrencyLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`routes[].policies.concurrencyLimit.conditional[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`routes[].policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`routes[].policies.concurrencyLimit.conditional[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`routes[].policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`routes[].policies.concurrencyLimit[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`routes[].policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`routes[].policies.concurrencyLimit[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`routes[].policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`routes[].policies.remoteRateLimit`|object|Remote rate limit checks for incoming requests.|
 |`routes[].policies.remoteRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routes[].policies.remoteRateLimit.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -6237,8 +6229,7 @@
 |`llm.policies.localRateLimit[].key`|string|CEL expression selecting the bucket, for example `jwt.sub` for a per-user limit or<br>`jwt.team` for a per-team limit. Each distinct value gets its own bucket with the limits<br>above. Requests without a key, or whose key cannot be evaluated, share one bucket. Buckets<br>are local to one proxy instance, which keeps a bounded number of them per rule and drops the<br>least used ones.|
 |`llm.policies.concurrencyLimit`|[]object|Limits on in-flight requests, counted per key on this proxy instance.|
 |`llm.policies.concurrencyLimit[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`llm.policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`llm.policies.concurrencyLimit[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`llm.policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`llm.policies.remoteRateLimit`|object|Remote rate limit checks for incoming requests.|
 |`llm.policies.remoteRateLimit.service`|object|Service reference. Service must be defined in the top level services list.|
 |`llm.policies.remoteRateLimit.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -6484,11 +6475,9 @@
 |`mcp.policies.concurrencyLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`mcp.policies.concurrencyLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
 |`mcp.policies.concurrencyLimit.conditional[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`mcp.policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`mcp.policies.concurrencyLimit.conditional[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`mcp.policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`mcp.policies.concurrencyLimit[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
-|`mcp.policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to<br>shares one counter.|
-|`mcp.policies.concurrencyLimit[].failureMode`|enum|What happens to a request whose key cannot be evaluated to a string: `failClosed` (default)<br>rejects it with a 500, `failOpen` lets it through without counting it.<br>Possible values: `failClosed`, `FailClosed`, `failOpen`, `FailOpen`.|
+|`mcp.policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`mcp.policies.remoteRateLimit`|object|Remote rate limit checks for incoming requests.|
 |`mcp.policies.remoteRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`mcp.policies.remoteRateLimit.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -7012,6 +7001,13 @@
 |`mcp.endpoints[].policies.localRateLimit[].fillInterval`|string|How often the local bucket is refilled.|
 |`mcp.endpoints[].policies.localRateLimit[].type`|enum|Whether this limit counts requests or LLM tokens.<br>Possible values: `requests`, `tokens`.|
 |`mcp.endpoints[].policies.localRateLimit[].key`|string|CEL expression selecting the bucket, for example `jwt.sub` for a per-user limit or<br>`jwt.team` for a per-team limit. Each distinct value gets its own bucket with the limits<br>above. Requests without a key, or whose key cannot be evaluated, share one bucket. Buckets<br>are local to one proxy instance, which keeps a bounded number of them per rule and drops the<br>least used ones.|
+|`mcp.endpoints[].policies.concurrencyLimit`|object|Limits on in-flight requests, counted per key on this proxy instance.|
+|`mcp.endpoints[].policies.concurrencyLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
+|`mcp.endpoints[].policies.concurrencyLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
+|`mcp.endpoints[].policies.concurrencyLimit.conditional[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
+|`mcp.endpoints[].policies.concurrencyLimit.conditional[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
+|`mcp.endpoints[].policies.concurrencyLimit[].limit`|integer|Maximum number of in-flight requests allowed per key. Requests over the limit are rejected<br>with a 429.|
+|`mcp.endpoints[].policies.concurrencyLimit[].key`|string|CEL expression selecting the counter, for example `jwt.sub` or<br>`jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests<br>without a key, or whose key is empty or cannot be evaluated, share one counter.|
 |`mcp.endpoints[].policies.remoteRateLimit`|object|Remote rate limit checks for incoming requests.|
 |`mcp.endpoints[].policies.remoteRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`mcp.endpoints[].policies.remoteRateLimit.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|

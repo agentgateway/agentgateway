@@ -1911,8 +1911,7 @@ func processConcurrencyLimitTraffic(_ PolicyCtx, limits *[]agentgateway.Concurre
 	rules := make([]*api.TrafficPolicySpec_ConcurrencyLimit_Rule, 0, len(*limits))
 	for _, limit := range *limits {
 		rule := &api.TrafficPolicySpec_ConcurrencyLimit_Rule{
-			Limit:       uint32(limit.Limit), //nolint:gosec // G115: Limit is validated by kubebuilder to be >= 0
-			FailureMode: concurrencyLimitFailureMode(limit.FailureMode),
+			Limit: uint32(limit.Limit), //nolint:gosec // G115: Limit is validated by kubebuilder to be >= 1
 		}
 		rule.Key = castCELPtr(limit.Key, func(expr agentgateway.CELExpression) {
 			errs = append(errs, fmt.Errorf("concurrency limit key is not a valid CEL expression: %s", expr))
@@ -2078,13 +2077,6 @@ func extAuthFailureMode(mode agentgateway.FailureMode) api.TrafficPolicySpec_Ext
 		return api.TrafficPolicySpec_ExternalAuth_ALLOW
 	}
 	return api.TrafficPolicySpec_ExternalAuth_DENY
-}
-
-func concurrencyLimitFailureMode(mode agentgateway.FailureMode) api.TrafficPolicySpec_ConcurrencyLimit_Rule_FailureMode {
-	if mode == agentgateway.FailOpen {
-		return api.TrafficPolicySpec_ConcurrencyLimit_Rule_FAIL_OPEN
-	}
-	return api.TrafficPolicySpec_ConcurrencyLimit_Rule_FAIL_CLOSED
 }
 
 func remoteRateLimitFailureMode(mode agentgateway.FailureMode) api.TrafficPolicySpec_RemoteRateLimit_FailureMode {

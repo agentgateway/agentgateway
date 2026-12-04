@@ -3387,21 +3387,16 @@ const (
 // instance, without coordination between instances.
 type ConcurrencyLimit struct {
 	// Maximum number of in-flight requests allowed per key. Requests over the limit fail with a
-	// `429` error. `0` rejects every request the rule applies to.
-	// +kubebuilder:validation:Minimum=0
+	// `429` error.
+	// +kubebuilder:validation:Minimum=1
 	// +required
 	Limit int32 `json:"limit"`
 
 	// CEL expression selecting the counter, for example `jwt.sub` or
-	// `jwt.sub + "/" + llm.requestModel`. Without a key, every request the rule applies to
-	// shares one counter.
+	// `jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests
+	// without a key, or whose key is empty or cannot be evaluated, share one counter.
 	// +optional
 	Key *CELExpression `json:"key,omitempty"`
-
-	// What happens to a request whose key cannot be evaluated. `FailClosed` (default) rejects it
-	// with a `500` error; `FailOpen` lets it through without counting it.
-	// +optional
-	FailureMode FailureMode `json:"failureMode,omitempty"`
 }
 
 // Local rate limiting policy. Local rate limits are handled on a per-proxy basis, without coordination

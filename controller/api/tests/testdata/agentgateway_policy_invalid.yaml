@@ -749,6 +749,21 @@ spec:
               - requests: 1
                 unit: Minutes
 ---
+_err: 'should be greater than or equal to 1'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: traffic-ratelimit-concurrency-zero-limit
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  traffic:
+    rateLimit:
+      concurrency:
+        - limit: 0
+---
 _err: 'at least one of the fields in [concurrency global local] must be set'
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy

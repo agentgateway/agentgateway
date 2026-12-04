@@ -2901,14 +2901,7 @@ fn traffic_policy_from_proto(
 								k,
 							)
 						});
-					let failure_mode =
-						match tps::concurrency_limit::rule::FailureMode::try_from(rule.failure_mode) {
-							Ok(tps::concurrency_limit::rule::FailureMode::FailOpen) => {
-								http::concurrencylimit::FailureMode::FailOpen
-							},
-							_ => http::concurrencylimit::FailureMode::FailClosed,
-						};
-					http::concurrencylimit::ConcurrencyLimit::new(rule.limit, key, failure_mode)
+					http::concurrencylimit::ConcurrencyLimit::new(rule.limit, key)
 				})
 				.collect::<Vec<_>>();
 			TrafficPolicy::ConcurrencyLimit(RequestPolicy::single(

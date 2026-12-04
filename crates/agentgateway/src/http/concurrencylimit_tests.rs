@@ -252,29 +252,90 @@ async fn rejection_is_a_429_with_a_body() {
 	);
 }
 
+async fn route_with_policy(upstream: &MockServer, policy: serde_json::Value) -> TestBind {
+	setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(*upstream.address())
+		.with_bind(simple_bind())
+		.with_route(basic_route(*upstream.address()))
+		.attach_route_policy_builder(policy)
+		.await
+}
+
 #[tokio::test]
-async fn a_request_whose_key_cannot_be_evaluated_follows_the_failure_mode() {
+async fn requests_without_a_key_share_one_counter() {
 	let upstream = slow_upstream().await;
-	for (failure_mode, status) in [("failClosed", 500), ("failOpen", 200)] {
-		let t = setup_proxy_test("{}")
-			.unwrap()
-			.with_backend(*upstream.address())
-			.with_bind(simple_bind())
-			.with_route(basic_route(*upstream.address()))
-			.attach_route_policy_builder(json!({
-				"concurrencyLimit": [{
-					"limit": 1, "key": "request.headers[\"x-user\"]", "failureMode": failure_mode,
-				}]
-			}))
-			.await;
-		// No x-user header: the key cannot be evaluated.
-		let resp = send_request_headers(
-			t.serve_http(BIND_KEY),
-			Method::GET,
-			"http://localhost/",
-			&[],
-		)
-		.await;
-		assert_eq!(drain(resp).await, status, "{failure_mode}");
-	}
+	let t = route_with_policy(
+		&upstream,
+		json!({"concurrencyLimit": [{"limit": 1, "key": "request.headers[\"x-user\"]"}]}),
+	)
+	.await;
+
+	// No x-user header: the request counts on the shared counter.
+	let io = t.serve_http(BIND_KEY);
+	let held =
+		tokio::spawn(
+			async move { send_request_headers(io, Method::GET, "http://localhost/", &[]).await },
+		);
+	tokio::time::sleep(Duration::from_millis(100)).await;
+
+	let second = send_request_headers(
+		t.serve_http(BIND_KEY),
+		Method::GET,
+		"http://localhost/",
+		&[],
+	)
+	.await;
+	assert_eq!(second.status(), 429);
+	// A request with a key has its own counter.
+	let alice = send_request_headers(
+		t.serve_http(BIND_KEY),
+		Method::GET,
+		"http://localhost/",
+		&[("x-user", "alice")],
+	)
+	.await;
+	assert_eq!(drain(alice).await, 200);
+	assert_eq!(drain(held.await.unwrap()).await, 200);
+}
+
+#[tokio::test]
+async fn a_rejected_request_releases_the_slots_it_took() {
+	let upstream = slow_upstream().await;
+	let t = route_with_policy(
+		&upstream,
+		json!({
+			"concurrencyLimit": [
+				{"limit": 2},
+				{"limit": 1, "key": "request.headers[\"x-user\"]"},
+			]
+		}),
+	)
+	.await;
+
+	let io = t.serve_http(BIND_KEY);
+	let held = tokio::spawn(async move {
+		send_request_headers(io, Method::GET, "http://localhost/", &[("x-user", "alice")]).await
+	});
+	tokio::time::sleep(Duration::from_millis(100)).await;
+
+	// The shared rule admits alice's second request, then her own rule rejects it. The shared slot
+	// it took must be given back, or bob would find the shared rule full.
+	let again = send_request_headers(
+		t.serve_http(BIND_KEY),
+		Method::GET,
+		"http://localhost/",
+		&[("x-user", "alice")],
+	)
+	.await;
+	assert_eq!(again.status(), 429);
+	let bob = send_request_headers(
+		t.serve_http(BIND_KEY),
+		Method::GET,
+		"http://localhost/",
+		&[("x-user", "bob")],
+	)
+	.await;
+	assert_eq!(drain(bob).await, 200);
+	assert_eq!(drain(held.await.unwrap()).await, 200);
 }
