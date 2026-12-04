@@ -326,10 +326,128 @@ impl Provider {
 	}
 }
 
+/// The native-API side of the thinking rewrites Converse applies in `translate_internal`:
+/// adaptive models reject `enabled`, always-on models reject `disabled`, and between-tools models
+/// take `between_tools` in place of `disabled`.
+pub fn rewrite_native_thinking(
+	req: &mut crate::types::messages::Request,
+	catalog: crate::model_catalog::Catalog<'_>,
+) {
+	let Some(model) = req.model.as_deref() else {
+		return;
+	};
+	let capabilities = crate::model_catalog::anthropic_thinking_capabilities(model, catalog);
+	let requested = req.rest.get("thinking");
+	let kind = requested
+		.and_then(|t| t.get("type"))
+		.and_then(|t| t.as_str());
+	let thinking = match kind {
+		Some("enabled") if capabilities.adaptive && !capabilities.legacy => {
+			req
+				.output_config
+				.get_or_insert_with(|| crate::types::messages::RequestOutputConfig {
+					effort: None,
+					rest: serde_json::json!({}),
+				})
+				.effort
+				.get_or_insert_with(|| "high".to_owned());
+			let mut adaptive = serde_json::json!({"type": "adaptive"});
+			if let Some(display) = requested.and_then(|t| t.get("display")) {
+				adaptive["display"] = display.clone();
+			}
+			Some(adaptive)
+		},
+		Some("disabled") if capabilities.always_on => None,
+		Some("disabled") if capabilities.between_tools => {
+			Some(serde_json::json!({"type": "between_tools"}))
+		},
+		_ => return,
+	};
+	let Some(body) = req.rest.as_object_mut() else {
+		return;
+	};
+	match thinking {
+		Some(thinking) => body.insert("thinking".into(), thinking),
+		None => body.remove("thinking"),
+	};
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::{ChatFormat, RouteType};
+
+	#[test]
+	fn native_messages_get_the_converse_thinking_rewrites() {
+		use crate::model_catalog::{TestCatalog, tags};
+		let opus = "anthropic.claude-opus-5-5";
+		let sonnet = "anthropic.claude-sonnet-5-5";
+		let haiku = "anthropic.claude-haiku-4-5";
+		let cat = TestCatalog::new([
+			(
+				opus,
+				&[tags::ADAPTIVE_THINKING, tags::ALWAYS_ON_THINKING][..],
+			),
+			(
+				sonnet,
+				&[tags::ADAPTIVE_THINKING, tags::BETWEEN_TOOLS_THINKING][..],
+			),
+			(haiku, &[tags::LEGACY_THINKING][..]),
+		]);
+		let run = |model: &str, extra: serde_json::Value| {
+			let mut body = serde_json::json!({
+				"model": model,
+				"max_tokens": 64,
+				"messages": [{"role": "user", "content": "hi"}]
+			});
+			body
+				.as_object_mut()
+				.unwrap()
+				.extend(extra.as_object().unwrap().clone());
+			let mut r: crate::types::messages::Request = serde_json::from_value(body).unwrap();
+			rewrite_native_thinking(&mut r, Some(&cat));
+			(
+				r.rest.get("thinking").cloned(),
+				r.output_config.map(|c| serde_json::to_value(c).unwrap()),
+			)
+		};
+		let disabled = serde_json::json!({"thinking": {"type": "disabled"}});
+		let enabled = serde_json::json!({"thinking": {"type": "enabled", "budget_tokens": 1024}});
+
+		assert_eq!(run(opus, disabled.clone()), (None, None));
+		assert_eq!(
+			run(sonnet, disabled.clone()).0,
+			Some(serde_json::json!({"type": "between_tools"}))
+		);
+		assert_eq!(
+			run(haiku, disabled.clone()).0,
+			Some(serde_json::json!({"type": "disabled"}))
+		);
+		assert_eq!(
+			run(sonnet, enabled.clone()),
+			(
+				Some(serde_json::json!({"type": "adaptive"})),
+				Some(serde_json::json!({"effort": "high"}))
+			)
+		);
+		assert_eq!(
+			run(
+				opus,
+				serde_json::json!({
+					"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"},
+					"output_config": {"effort": "low"}
+				})
+			),
+			(
+				Some(serde_json::json!({"type": "adaptive", "display": "summarized"})),
+				Some(serde_json::json!({"effort": "low"}))
+			)
+		);
+		assert_eq!(
+			run(haiku, enabled).0,
+			Some(serde_json::json!({"type": "enabled", "budget_tokens": 1024}))
+		);
+	}
 
 	fn provider(pref: BedrockEndpointPreference) -> Provider {
 		Provider {

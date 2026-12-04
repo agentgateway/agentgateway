@@ -1289,6 +1289,53 @@ mod tests {
 	}
 
 	#[test]
+	fn bedrock_messages_disabled_thinking_follows_the_builtin_catalog() {
+		let catalog = CatalogSnapshot::parse(BUILTIN_CATALOG_JSON).unwrap();
+		let provider = agent_llm::bedrock::Provider {
+			model_override: None,
+			region: agent_core::strng::new("us-east-1"),
+			guardrail_identifier: None,
+			guardrail_version: None,
+			endpoint_preference: Default::default(),
+		};
+		let thinking_for = |model: &str| {
+			let req: agent_llm::types::messages::Request = serde_json::from_value(serde_json::json!({
+				"model": model,
+				"max_tokens": 64,
+				"thinking": {"type": "disabled"},
+				"messages": [{"role": "user", "content": "Reply with the word ok"}],
+			}))
+			.unwrap();
+			let out = agent_llm::conversion::bedrock::from_messages::translate(
+				&req,
+				&provider,
+				None,
+				None,
+				Some(&catalog),
+			)
+			.unwrap();
+			let body: serde_json::Value = serde_json::from_slice(&out.body).unwrap();
+			body["additionalModelRequestFields"]["thinking"].clone()
+		};
+		assert_eq!(
+			thinking_for("au.anthropic.claude-sonnet-5-5"),
+			serde_json::json!({"type": "between_tools"})
+		);
+		assert_eq!(
+			thinking_for("global.anthropic.claude-sonnet-5-5"),
+			serde_json::json!({"type": "between_tools"})
+		);
+		assert_eq!(
+			thinking_for("global.anthropic.claude-opus-5-5"),
+			serde_json::Value::Null
+		);
+		assert_eq!(
+			thinking_for("global.anthropic.claude-fable-5-1"),
+			serde_json::Value::Null
+		);
+	}
+
+	#[test]
 	fn openai_family_splits_cached_out_of_input_when_priced() {
 		let resp = LLMResponse {
 			input_tokens: Some(1000),

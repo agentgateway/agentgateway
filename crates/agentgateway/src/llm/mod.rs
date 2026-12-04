@@ -600,6 +600,11 @@ impl ChatTranslation {
 		let mut req = req;
 		if let AIProvider::Bedrock(p) = ctx.provider {
 			p.sanitize_runtime_request(&mut req, ctx.catalog);
+			if matches!(self.output, ChatFormat::AnthropicMessages)
+				&& let types::ChatRequest::Messages(r) = &mut req
+			{
+				bedrock::rewrite_native_thinking(r, ctx.catalog);
+			}
 		}
 		let body = match self.output {
 			ChatFormat::OpenAICompletions => return render_openai_completions(req, ctx),
