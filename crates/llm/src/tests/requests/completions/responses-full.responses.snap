@@ -1,0 +1,277 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/responses-full.json
+info:
+  model: gpt-5.6
+  service_tier: priority
+  user: user_12345
+  prompt_cache_key: tenant-a
+  prompt_cache_retention: 24h
+  prompt_cache_options:
+    mode: explicit
+    ttl: 30m
+  safety_identifier: user-hash
+  metadata:
+    tenant: acme
+  messages:
+    - role: system
+      content:
+        - type: text
+          text: You are a helpful assistant.
+          prompt_cache_breakpoint:
+            mode: explicit
+    - role: user
+      content:
+        - type: text
+          text: Inspect this image and check the weather.
+          prompt_cache_breakpoint:
+            mode: explicit
+        - type: image_url
+          image_url:
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+            detail: low
+          prompt_cache_breakpoint:
+            mode: explicit
+    - role: assistant
+      content:
+        - type: text
+          text: Looking that up now.
+          prompt_cache_breakpoint:
+            mode: explicit
+      tool_calls:
+        - id: call_1
+          type: function
+          function:
+            name: get_weather
+            arguments: "{\"location\":\"NYC\"}"
+    - role: tool
+      tool_call_id: call_1
+      content:
+        - type: text
+          text: "Sunny, 22C"
+          prompt_cache_breakpoint:
+            mode: explicit
+  max_tokens: 1000
+  temperature: 0.7
+  top_p: 0.9
+  reasoning_effort: medium
+  verbosity: low
+  stop:
+    - END
+  seed: 42
+  presence_penalty: 0.1
+  frequency_penalty: 0.2
+  stream: true
+  stream_options:
+    include_usage: true
+    include_obfuscation: false
+  response_format:
+    type: json_object
+  tool_choice:
+    type: allowed_tools
+    allowed_tools:
+      mode: required
+      tools:
+        - type: function
+          function:
+            name: get_weather
+  tools:
+    - type: function
+      function:
+        name: get_weather
+        description: Get the current weather in a given location
+        parameters:
+          type: object
+          properties:
+            location:
+              type: string
+          required:
+            - location
+    - type: custom
+      custom:
+        name: shell
+        description: Run a shell command
+        format:
+          type: grammar
+          grammar:
+            syntax: lark
+            definition: "start: /ls.*/"
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "system",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "You are a helpful assistant.",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Inspect this image and check the weather.",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          },
+          {
+            "detail": "low",
+            "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            "type": "input_image",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "id": "msg_redacted",
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Looking that up now.",
+            "annotations": [],
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "get_weather",
+        "arguments": "{\"location\":\"NYC\"}"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": [
+          {
+            "type": "input_text",
+            "text": "Sunny, 22C",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ]
+      }
+    ],
+    "model": "gpt-5.6",
+    "max_output_tokens": 1000,
+    "temperature": 0.7,
+    "top_p": 0.9,
+    "stream": true,
+    "reasoning": {
+      "effort": "medium"
+    },
+    "store": false,
+    "service_tier": "priority",
+    "prompt_cache_key": "tenant-a",
+    "prompt_cache_retention": "24h",
+    "safety_identifier": "user-hash",
+    "prompt_cache_options": {
+      "mode": "explicit",
+      "ttl": "30m"
+    },
+    "metadata": {
+      "tenant": "acme"
+    },
+    "text": {
+      "format": {
+        "type": "json_object"
+      },
+      "verbosity": "low"
+    },
+    "user": "user_12345",
+    "tools": [
+      {
+        "name": "get_weather",
+        "description": "Get the current weather in a given location",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "location": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "location"
+          ]
+        },
+        "type": "function",
+        "strict": false
+      },
+      {
+        "name": "shell",
+        "description": "Run a shell command",
+        "format": {
+          "type": "grammar",
+          "syntax": "lark",
+          "definition": "start: /ls.*/"
+        },
+        "type": "custom"
+      }
+    ],
+    "tool_choice": {
+      "type": "allowed_tools",
+      "mode": "required",
+      "tools": [
+        {
+          "name": "get_weather",
+          "type": "function"
+        }
+      ]
+    },
+    "stream_options": {
+      "include_obfuscation": false
+    }
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5.6",
+    "provider": "responses",
+    "streaming": true,
+    "params": {
+      "temperature": 0.699999988079071,
+      "top_p": 0.8999999761581421,
+      "frequency_penalty": 0.20000000298023224,
+      "presence_penalty": 0.10000000149011612,
+      "seed": 42,
+      "max_tokens": 1000,
+      "reasoning_effort": "medium"
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "You are a helpful assistant."
+      },
+      {
+        "role": "user",
+        "content": "Inspect this image and check the weather."
+      },
+      {
+        "role": "assistant",
+        "content": "Looking that up now."
+      },
+      {
+        "role": "tool",
+        "content": "Sunny, 22C"
+      }
+    ]
+  }
+}

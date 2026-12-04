@@ -490,7 +490,10 @@ impl NormalizedMessagePart {
 }
 
 pub(crate) fn normalized_tool_call(value: &serde_json::Value) -> Option<NormalizedMessagePart> {
-	let function = value.get("function").unwrap_or(value);
+	let function = value
+		.get("function")
+		.or_else(|| value.get("custom"))
+		.unwrap_or(value);
 	let name = function.get("name")?.as_str()?;
 	let id = value
 		.get("id")

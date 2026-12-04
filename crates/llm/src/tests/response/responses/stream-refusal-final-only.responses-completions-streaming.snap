@@ -1,0 +1,28 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/responses/stream-refusal-final-only.json
+---
+data: {"id":"","object":"chat.completion.chunk","created":123,"model":"gpt-4.1-mini","choices":[{"index":0,"delta":{"refusal":"I cannot help with that.","role":"assistant"},"finish_reason":null}],"usage":null}
+
+data: {"id":"","object":"chat.completion.chunk","created":123,"model":"gpt-4.1-mini","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}
+
+data: {"id":"","object":"chat.completion.chunk","created":123,"model":"gpt-4.1-mini","choices":[],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 5,
+  "output_tokens": 3,
+  "total_tokens": 8,
+  "reasoning_tokens": 0,
+  "cached_input_tokens": 0,
+  "provider_model": "gpt-4.1-mini",
+  "finish_reasons": [
+    "stop"
+  ],
+  "completion": [
+    ""
+  ]
+}

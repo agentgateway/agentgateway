@@ -148,19 +148,23 @@ mod requests {
 	}
 
 	const COMPLETION_REQUESTS: &[(&str, &[&str])] = &[
-		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
 		(
 			"prompt-cache-breakpoint",
-			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
 		),
 		(
 			"cache_control_blank_text",
 			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI],
 		),
 		("full", &[ANTHROPIC, BEDROCK]),
-		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("parallel-tool-call", &[BEDROCK, VERTEX_GEMINI, ANTHROPIC]),
-		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("responses-full", &[RESPONSES]),
+		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
+		(
+			"parallel-tool-call",
+			&[BEDROCK, VERTEX_GEMINI, ANTHROPIC, RESPONSES],
+		),
+		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
 		("reasoning-adaptive", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
 		("reasoning_max", &[ANTHROPIC, VERTEX_GEMINI, BEDROCK]),
 		("reasoning_replay", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
@@ -168,13 +172,22 @@ mod requests {
 			"reasoning_replay_unsigned",
 			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
 		),
-		("image-url", &[ANTHROPIC, VERTEX_GEMINI]),
+		("image-url", &[ANTHROPIC, VERTEX_GEMINI, RESPONSES]),
 		("image-inline", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("image-file", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("file-inline", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		(
+			"file-inline",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
+		),
 		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("structured-output", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		(
+			"structured-output",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"multi-turn-tools",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
 		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
@@ -386,6 +399,9 @@ mod requests {
 							conversion::vertex_gemini::from_completions::translate(&resolved)
 						},
 					),
+					RESPONSES => test_request(RESPONSES, &path, |i| {
+						conversion::responses::from_completions::translate(i)
+					}),
 					other => panic!("unsupported provider in COMPLETION_REQUESTS: {other}"),
 				}
 			}
@@ -1043,6 +1059,7 @@ mod responses {
 	const RESPONSES_TO_RESPONSES: &str = "responses-responses";
 	const RESPONSES_TO_DETECT: &str = "responses-detect";
 	const RESPONSES_TO_MESSAGES: &str = "responses-messages";
+	const RESPONSES_TO_COMPLETIONS: &str = "responses-completions";
 	const VERTEX_GEMINI_TO_COMPLETIONS: &str = "vertex-gemini-completions";
 
 	const ALL_BEDROCK: &[&str] = &[
@@ -1165,6 +1182,7 @@ mod responses {
 				RESPONSES_TO_RESPONSES,
 				RESPONSES_TO_DETECT,
 				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
 			],
 		),
 		(
@@ -1173,20 +1191,39 @@ mod responses {
 				RESPONSES_TO_MESSAGES,
 				RESPONSES_TO_RESPONSES,
 				RESPONSES_TO_DETECT,
+				RESPONSES_TO_COMPLETIONS,
 			],
 		),
-		("reasoning", &[RESPONSES_TO_MESSAGES]),
-		("custom-tool", &[RESPONSES_TO_RESPONSES]),
+		(
+			"reasoning",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"custom-tool",
+			&[RESPONSES_TO_RESPONSES, RESPONSES_TO_COMPLETIONS],
+		),
 		(
 			"truncated_tool_call",
 			&[RESPONSES_TO_RESPONSES, RESPONSES_TO_MESSAGES],
 		),
-		("max_tokens", &[RESPONSES_TO_MESSAGES]),
-		("incomplete_no_details", &[RESPONSES_TO_MESSAGES]),
-		("content_filter", &[RESPONSES_TO_MESSAGES]),
+		(
+			"max_tokens",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"incomplete_no_details",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"content_filter",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 		("context_window", &[RESPONSES_TO_MESSAGES]),
-		("failed", &[RESPONSES_TO_MESSAGES]),
-		("empty_tool_call", &[RESPONSES_TO_MESSAGES]),
+		("failed", &[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS]),
+		(
+			"empty_tool_call",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 	];
 	const EMBEDDING_RESPONSES: &[(&str, &str)] = &[
 		("response/bedrock-titan/embeddings.json", BEDROCK_TITAN),
@@ -1300,9 +1337,13 @@ mod responses {
 				RESPONSES_TO_RESPONSES,
 				RESPONSES_TO_DETECT,
 				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
 			],
 		),
-		("stream-custom-tool", &[RESPONSES_TO_RESPONSES]),
+		(
+			"stream-custom-tool",
+			&[RESPONSES_TO_RESPONSES, RESPONSES_TO_COMPLETIONS],
+		),
 		(
 			"stream-image",
 			&[
@@ -1311,14 +1352,35 @@ mod responses {
 				RESPONSES_TO_MESSAGES,
 			],
 		),
-		("stream-refusal", &[RESPONSES_TO_MESSAGES]),
-		("stream-refusal-final-only", &[RESPONSES_TO_MESSAGES]),
-		("stream-error", &[RESPONSES_TO_MESSAGES]),
-		("stream-max_tokens", &[RESPONSES_TO_MESSAGES]),
-		("stream-incomplete_no_details", &[RESPONSES_TO_MESSAGES]),
-		("stream-content_filter", &[RESPONSES_TO_MESSAGES]),
+		(
+			"stream-refusal",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"stream-refusal-final-only",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"stream-error",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"stream-max_tokens",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"stream-incomplete_no_details",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"stream-content_filter",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 		("stream-context_window", &[RESPONSES_TO_MESSAGES]),
-		("stream-failed", &[RESPONSES_TO_MESSAGES]),
+		(
+			"stream-failed",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 	];
 
 	#[tokio::test]
@@ -1511,6 +1573,9 @@ mod responses {
 					}),
 					RESPONSES_TO_MESSAGES => test_response(provider, &path, |i| {
 						conversion::responses::from_messages::translate_response(&i)
+					}),
+					RESPONSES_TO_COMPLETIONS => test_response(provider, &path, |i| {
+						conversion::responses::from_completions::translate_response(&i)
 					}),
 					other => panic!("unsupported provider in RESPONSES_RESPONSES: {other}"),
 				}
@@ -1871,6 +1936,14 @@ mod responses {
 					RESPONSES_TO_DETECT => types::detect::passthrough_stream(reporter, response),
 					RESPONSES_TO_MESSAGES => response.map(|body| {
 						conversion::responses::from_messages::translate_stream(
+							body,
+							BUFFER_LIMIT,
+							reporter,
+							LOG_CONTENT,
+						)
+					}),
+					RESPONSES_TO_COMPLETIONS => response.map(|body| {
+						conversion::responses::from_completions::translate_stream(
 							body,
 							BUFFER_LIMIT,
 							reporter,
