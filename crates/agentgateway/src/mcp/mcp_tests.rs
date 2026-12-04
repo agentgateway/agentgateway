@@ -10383,9 +10383,10 @@ async fn upstream_calls_proxy_token_exchange_and_cache() {
 
 #[tokio::test]
 async fn upstream_calls_proxy_failed_mcp_transport() {
-	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-	let addr = listener.local_addr().unwrap();
-	drop(listener);
+	// Reserve the port without listening so upstream connections are refused.
+	let socket = tokio::net::TcpSocket::new_v4().unwrap();
+	socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+	let addr = socket.local_addr().unwrap();
 	let mut t = setup_proxy_test("{}")
 		.unwrap()
 		.with_mcp_backend_and_target_policies(addr, false, false, vec![], vec![], false)
