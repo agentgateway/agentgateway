@@ -143,33 +143,16 @@ impl Provider {
 		catalog: crate::model_catalog::Catalog<'_>,
 	) {
 		use crate::types::ChatRequest;
-		let model = match &*req {
-			ChatRequest::Messages(r) => r.model.clone(),
-			ChatRequest::Completions(r) => r.model.clone(),
-			ChatRequest::Responses(r) => r.model.clone(),
+		let (model, rest) = match req {
+			ChatRequest::Messages(r) => (r.model.as_deref(), &mut r.rest),
+			ChatRequest::Completions(r) => (r.model.as_deref(), &mut r.rest),
+			ChatRequest::Responses(r) => (r.model.as_deref(), &mut r.rest),
 			ChatRequest::Gemini(_) => return,
 		};
-		let endpoint = self.resolve_endpoint(super::RouteType::Messages, model.as_deref(), catalog);
-		if !self.native_chat(endpoint) {
+		let endpoint = self.resolve_endpoint(super::RouteType::Messages, model, catalog);
+		if endpoint != BedrockEndpoint::Runtime || !self.native_chat(endpoint) {
 			return;
 		}
-		if let ChatRequest::Messages(r) = req
-			&& let Some(model) = model.as_deref()
-		{
-			rewrite_native_thinking(
-				r,
-				crate::model_catalog::anthropic_thinking_capabilities(model, catalog),
-			);
-		}
-		if endpoint != BedrockEndpoint::Runtime {
-			return;
-		}
-		let rest = match req {
-			ChatRequest::Messages(r) => &mut r.rest,
-			ChatRequest::Completions(r) => &mut r.rest,
-			ChatRequest::Responses(r) => &mut r.rest,
-			ChatRequest::Gemini(_) => return,
-		};
 		let clean = |s: &mut String| {
 			s.retain(|c| {
 				c.is_ascii_alphanumeric() || c.is_ascii_whitespace() || ":_@$#=/+,.-".contains(c)
@@ -346,13 +329,16 @@ impl Provider {
 /// The native-API side of the thinking rewrites Converse applies in `translate_internal`:
 /// adaptive models reject `enabled`, always-on models reject `disabled`, and between-tools models
 /// take `between_tools` in place of `disabled`.
-fn rewrite_native_thinking(
+pub fn rewrite_native_thinking(
 	req: &mut crate::types::messages::Request,
-	capabilities: crate::model_catalog::AnthropicThinkingCapabilities,
+	catalog: crate::model_catalog::Catalog<'_>,
 ) {
-	let kind = req
-		.rest
-		.get("thinking")
+	let Some(model) = req.model.as_deref() else {
+		return;
+	};
+	let capabilities = crate::model_catalog::anthropic_thinking_capabilities(model, catalog);
+	let requested = req.rest.get("thinking");
+	let kind = requested
 		.and_then(|t| t.get("type"))
 		.and_then(|t| t.as_str());
 	let thinking = match kind {
@@ -365,7 +351,11 @@ fn rewrite_native_thinking(
 				})
 				.effort
 				.get_or_insert_with(|| "high".to_owned());
-			Some(serde_json::json!({"type": "adaptive"}))
+			let mut adaptive = serde_json::json!({"type": "adaptive"});
+			if let Some(display) = requested.and_then(|t| t.get("display")) {
+				adaptive["display"] = display.clone();
+			}
+			Some(adaptive)
 		},
 		Some("disabled") if capabilities.always_on => None,
 		Some("disabled") if capabilities.between_tools => {
@@ -396,23 +386,15 @@ mod tests {
 		let cat = TestCatalog::new([
 			(
 				opus,
-				&[
-					tags::MANTLE,
-					tags::ADAPTIVE_THINKING,
-					tags::ALWAYS_ON_THINKING,
-				][..],
+				&[tags::ADAPTIVE_THINKING, tags::ALWAYS_ON_THINKING][..],
 			),
 			(
 				sonnet,
-				&[
-					tags::MANTLE,
-					tags::ADAPTIVE_THINKING,
-					tags::BETWEEN_TOOLS_THINKING,
-				][..],
+				&[tags::ADAPTIVE_THINKING, tags::BETWEEN_TOOLS_THINKING][..],
 			),
-			(haiku, &[tags::MANTLE, tags::LEGACY_THINKING][..]),
+			(haiku, &[tags::LEGACY_THINKING][..]),
 		]);
-		let run = |pref: BedrockEndpointPreference, model: &str, extra: serde_json::Value| {
+		let run = |model: &str, extra: serde_json::Value| {
 			let mut body = serde_json::json!({
 				"model": model,
 				"max_tokens": 64,
@@ -422,31 +404,27 @@ mod tests {
 				.as_object_mut()
 				.unwrap()
 				.extend(extra.as_object().unwrap().clone());
-			let mut req = crate::types::ChatRequest::Messages(serde_json::from_value(body).unwrap());
-			provider(pref).sanitize_runtime_request(&mut req, Some(&cat));
-			let crate::types::ChatRequest::Messages(r) = req else {
-				unreachable!()
-			};
+			let mut r: crate::types::messages::Request = serde_json::from_value(body).unwrap();
+			rewrite_native_thinking(&mut r, Some(&cat));
 			(
 				r.rest.get("thinking").cloned(),
 				r.output_config.map(|c| serde_json::to_value(c).unwrap()),
 			)
 		};
-		let mantle = BedrockEndpointPreference::MantleOnly;
 		let disabled = serde_json::json!({"thinking": {"type": "disabled"}});
 		let enabled = serde_json::json!({"thinking": {"type": "enabled", "budget_tokens": 1024}});
 
-		assert_eq!(run(mantle, opus, disabled.clone()), (None, None));
+		assert_eq!(run(opus, disabled.clone()), (None, None));
 		assert_eq!(
-			run(mantle, sonnet, disabled.clone()).0,
+			run(sonnet, disabled.clone()).0,
 			Some(serde_json::json!({"type": "between_tools"}))
 		);
 		assert_eq!(
-			run(mantle, haiku, disabled.clone()).0,
+			run(haiku, disabled.clone()).0,
 			Some(serde_json::json!({"type": "disabled"}))
 		);
 		assert_eq!(
-			run(mantle, sonnet, enabled.clone()),
+			run(sonnet, enabled.clone()),
 			(
 				Some(serde_json::json!({"type": "adaptive"})),
 				Some(serde_json::json!({"effort": "high"}))
@@ -454,18 +432,19 @@ mod tests {
 		);
 		assert_eq!(
 			run(
-				mantle,
 				opus,
 				serde_json::json!({
-					"thinking": {"type": "enabled", "budget_tokens": 1024},
+					"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"},
 					"output_config": {"effort": "low"}
 				})
+			),
+			(
+				Some(serde_json::json!({"type": "adaptive", "display": "summarized"})),
+				Some(serde_json::json!({"effort": "low"}))
 			)
-			.1,
-			Some(serde_json::json!({"effort": "low"}))
 		);
 		assert_eq!(
-			run(mantle, haiku, enabled).0,
+			run(haiku, enabled).0,
 			Some(serde_json::json!({"type": "enabled", "budget_tokens": 1024}))
 		);
 	}
