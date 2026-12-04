@@ -802,6 +802,69 @@ test('XDS mode counts targetRef policies on dump routes', async ({ page }) => {
 	).toHaveText('2');
 });
 
+test('XDS mode filters the read-only policies', async ({ page }) => {
+	const policy = (
+		namespace: string,
+		name: string,
+		target: Record<string, unknown>,
+		body: Record<string, unknown>
+	) => ({
+		key: `traffic/${namespace}/${name}`,
+		name: { kind: 'AgentgatewayPolicy', namespace, name },
+		target,
+		policy: { traffic: body }
+	});
+	const dump = xdsDump([]);
+	dump.policies = [
+		policy(
+			'team-a',
+			'edge-jwt',
+			{ gateway: { gatewayName: 'edge', gatewayNamespace: 'infra' } },
+			{ jwtAuth: {} }
+		),
+		policy(
+			'team-b',
+			'checkout-cors',
+			{ route: { name: 'checkout', namespace: 'team-b', kind: 'HTTPRoute' } },
+			{ cors: {} }
+		),
+		policy(
+			'team-b',
+			'checkout-jwt',
+			{ route: { name: 'checkout', namespace: 'team-b', kind: 'HTTPRoute' } },
+			{ jwtAuth: {} }
+		)
+	];
+	const gateway = await mockXdsGateway(page, dump);
+	await page.goto('/traffic/policies');
+
+	const rows = page.locator('.ant-table-tbody tr.ant-table-row');
+	await expect(rows).toHaveCount(3);
+
+	await page.getByRole('combobox', { name: 'Namespace' }).click();
+	await page.getByRole('option', { name: 'team-b' }).click();
+	await page.keyboard.press('Escape');
+	await expect(rows).toHaveCount(2);
+	await expect(page.getByText('Showing 2 of 3 policies')).toBeVisible();
+
+	await page.getByRole('combobox', { name: 'Type' }).click();
+	await page.getByRole('option', { name: 'jwtAuth' }).click();
+	await page.keyboard.press('Escape');
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText('team-b/checkout-jwt');
+
+	await page.getByRole('button', { name: 'Clear filters' }).click();
+	await expect(rows).toHaveCount(3);
+
+	await page.getByLabel('Search').fill('EDGE');
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText('team-a/edge-jwt');
+
+	await page.getByLabel('Search').fill('nothing-matches');
+	await expect(page.getByText('No policies match the filters')).toBeVisible();
+	expect(gateway.writeRequests).toEqual([]);
+});
+
 test('XDS mode offers Client Setup with models from the config dump', async ({ page }) => {
 	const gateway = await mockXdsGateway(page);
 	await page.goto('/llm/client-setup');
