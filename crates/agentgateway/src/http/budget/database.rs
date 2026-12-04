@@ -254,6 +254,108 @@ impl BudgetPolicy {
 		self.reconcile(persisted, updated_at);
 		Ok(())
 	}
+
+	/// Moves usage that older releases stored under the key hash to the key id budget. Each row is
+	/// deleted and, when it matches the configured unit and window length, written again through the
+	/// regular upsert, so it follows the same window rules as any other write.
+	///
+	/// TODO: temporary migration; remove once releases that keyed budgets by key hash are no longer
+	/// supported.
+	pub(super) async fn move_legacy_rows(&self) -> anyhow::Result<()> {
+		let Some(pool) = self.database.get() else {
+			return Ok(());
+		};
+		{
+			let _flush = self.flush_lock.lock().await;
+			let mut moves = self
+				.counters
+				.iter()
+				.filter_map(|counter| {
+					let legacy_id = counter.definition.as_ref()?.legacy_id.clone()?;
+					let rolling = i64::try_from(counter.rolling.as_millis()).ok()?;
+					Some((legacy_id, counter.key().clone(), counter.unit?, rolling))
+				})
+				.collect::<Vec<_>>();
+			// Only rows that were loaded. A configured budget under the key hash belongs to a key without
+			// an id, so it is not legacy.
+			moves.retain(|(legacy_id, ..)| {
+				self
+					.counters
+					.get(legacy_id)
+					.is_some_and(|counter| counter.definition.is_none())
+			});
+			if moves.is_empty() {
+				return Ok(());
+			}
+			// Proxies moving the same rows concurrently lock them in the same order.
+			moves.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+			match pool {
+				crate::database::DatabasePool::Sqlite(pool) => {
+					let mut transaction = pool.begin().await?;
+					for (legacy_id, budget_id, unit, rolling) in &moves {
+						let row = sqlx::query_as::<_, (i64, i64, Option<String>, i64, i64)>(
+							"DELETE FROM budget_usage WHERE budget_id = ? \
+							RETURNING window_start, window_end, unit, used_amount, updated_at",
+						)
+						.bind(legacy_id)
+						.fetch_optional(&mut *transaction)
+						.await?;
+						let Some((window_start, window_end, row_unit, used_amount, updated_at)) = row else {
+							continue;
+						};
+						if row_unit.as_deref() != Some(unit.as_str()) || window_end - window_start != *rolling {
+							continue;
+						}
+						sqlx::query(SQLITE_UPSERT)
+							.bind(budget_id)
+							.bind(window_start)
+							.bind(window_end)
+							.bind(unit.as_str())
+							.bind(used_amount)
+							.bind(updated_at)
+							.execute(&mut *transaction)
+							.await?;
+					}
+					transaction.commit().await?;
+				},
+				crate::database::DatabasePool::Postgres(pool) => {
+					let mut transaction = pool.begin().await?;
+					for (legacy_id, budget_id, unit, rolling) in &moves {
+						let row = sqlx::query_as::<_, (i64, i64, Option<String>, i64, i64)>(
+							"DELETE FROM budget_usage WHERE budget_id = $1 \
+							RETURNING window_start, window_end, unit, used_amount, updated_at",
+						)
+						.bind(legacy_id)
+						.fetch_optional(&mut *transaction)
+						.await?;
+						let Some((window_start, window_end, row_unit, used_amount, updated_at)) = row else {
+							continue;
+						};
+						if row_unit.as_deref() != Some(unit.as_str()) || window_end - window_start != *rolling {
+							continue;
+						}
+						sqlx::query(POSTGRES_UPSERT)
+							.bind(budget_id)
+							.bind(window_start)
+							.bind(window_end)
+							.bind(unit.as_str())
+							.bind(used_amount)
+							.bind(updated_at)
+							.execute(&mut *transaction)
+							.await?;
+					}
+					transaction.commit().await?;
+				},
+			}
+			// Drop the loaded copies of the moved rows; the flush loads the merged totals.
+			for (legacy_id, ..) in &moves {
+				self.counters.remove_if(legacy_id, |_, counter| {
+					counter.definition.is_none() && counter.pending.is_zero()
+				});
+			}
+		}
+		self.flush().await
+	}
 }
 
 /// Runs the budget migrations. The migrator serializes concurrent proxies with an advisory lock
