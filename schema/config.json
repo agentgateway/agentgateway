@@ -2388,7 +2388,18 @@
           "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/LocalRateLimitPolicy"
+              "$ref": "#/$defs/LocalPolicyList_RateLimitSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concurrencyLimit": {
+          "description": "Limits on in-flight requests, counted per key on this proxy instance.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalPolicyList_ConcurrencyLimit"
             },
             {
               "type": "null"
@@ -6673,7 +6684,8 @@
         }
       ]
     },
-    "LocalRateLimitPolicy": {
+    "LocalPolicyList_RateLimitSpec": {
+      "description": "A list of rules, given either as the list itself or as conditional entries that each carry\none rule.",
       "anyOf": [
         {
           "$ref": "#/$defs/LocalConditionalPolicies_RateLimitSpec"
@@ -6811,6 +6823,101 @@
       "additionalProperties": false,
       "required": [
         "fillInterval"
+      ]
+    },
+    "LocalPolicyList_ConcurrencyLimit": {
+      "description": "A list of rules, given either as the list itself or as conditional entries that each carry\none rule.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalConditionalPolicies_ConcurrencyLimit"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConcurrencyLimit"
+          }
+        }
+      ]
+    },
+    "LocalConditionalPolicies_ConcurrencyLimit": {
+      "type": "object",
+      "properties": {
+        "conditional": {
+          "description": "conditional policy entries. An entry without a condition must be the final fallback.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalConditionalPolicy_ConcurrencyLimit"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditional"
+      ]
+    },
+    "LocalConditionalPolicy_ConcurrencyLimit": {
+      "description": "Limits how many requests may be in flight at once for a key.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "description": "condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "description": "Maximum number of in-flight requests allowed per key. Requests over the limit are rejected\nwith a 429.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "key": {
+          "description": "CEL expression selecting the counter, for example `jwt.sub` or\n`jwt.sub + \"/\" + llm.requestModel`. Each distinct value gets its own counter. Requests\nwithout a key, or whose key is empty or cannot be evaluated, share one counter.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "limit"
+      ]
+    },
+    "ConcurrencyLimit": {
+      "description": "Limits how many requests may be in flight at once for a key.",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "description": "Maximum number of in-flight requests allowed per key. Requests over the limit are rejected\nwith a 429.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "key": {
+          "description": "CEL expression selecting the counter, for example `jwt.sub` or\n`jwt.sub + \"/\" + llm.requestModel`. Each distinct value gets its own counter. Requests\nwithout a key, or whose key is empty or cannot be evaluated, share one counter.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "limit"
       ]
     },
     "LocalExplicitOrConditional_RemoteRateLimit": {
@@ -14071,6 +14178,14 @@
           },
           "default": []
         },
+        "concurrencyLimit": {
+          "description": "Limits on in-flight requests, counted per key on this proxy instance.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConcurrencyLimit"
+          },
+          "default": []
+        },
         "remoteRateLimit": {
           "description": "Remote rate limit checks for incoming requests.",
           "anyOf": [
@@ -14510,6 +14625,10 @@
           "title": "localRateLimit"
         },
         {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/concurrencyLimit",
+          "title": "concurrencyLimit"
+        },
+        {
           "$ref": "#/$defs/LocalLLMPolicy/properties/remoteRateLimit",
           "title": "remoteRateLimit"
         },
@@ -14597,6 +14716,10 @@
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/localRateLimit",
           "title": "localRateLimit"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/concurrencyLimit",
+          "title": "concurrencyLimit"
         },
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/remoteRateLimit",

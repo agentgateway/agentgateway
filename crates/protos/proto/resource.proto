@@ -1028,6 +1028,17 @@ message TrafficPolicySpec {
     // Inline backend policies (e.g. TLS, auth) for the remote rate limit backend.
     repeated BackendPolicySpec inline_policies = 5;
   }
+  // ConcurrencyLimit bounds the number of in-flight requests per key on each proxy instance.
+  message ConcurrencyLimit {
+    message Rule {
+      // Maximum number of in-flight requests allowed per key.
+      uint32 limit = 1;
+      // CEL expression selecting the counter. Requests without a key, or whose key is empty or
+      // cannot be evaluated, share one counter.
+      optional string key = 2;
+    }
+    repeated Rule rules = 1;
+  }
   message LocalRateLimit {
     enum Type {
       REQUEST = 0;
@@ -1344,6 +1355,7 @@ message TrafficPolicySpec {
     Buffer buffer = 22;
     Delay delay = 23;
     Compression compression = 24;
+    ConcurrencyLimit concurrency_limit = 26;
   }
 }
 

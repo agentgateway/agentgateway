@@ -337,6 +337,11 @@ async fn apply_request_policies(
 		.apply_selected("remote rate limit", c, l, req, &mut rp.rate_limit_headers)
 		.await?;
 
+	pol
+		.concurrency_limit
+		.apply_without_response("concurrency limit", c, l, req, rp.headers())
+		.await?;
+
 	rp.buffer = pol.buffer.apply("buffer", c, l, req, rp.headers()).await?;
 
 	// ExtProc uses RequestPolicy for conditional selection and CEL registration only.
