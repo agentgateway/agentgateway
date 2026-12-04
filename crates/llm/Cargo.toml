@@ -47,4 +47,6 @@ vector-map.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+proptest.workspace = true
+regex.workspace = true
 rstest.workspace = true

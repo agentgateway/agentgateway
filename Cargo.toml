@@ -172,6 +172,7 @@ prometheus-client =  { version = "0.26", features = [
     "prometheus_protobuf",
     "protobuf-protox"
 ] }
+proptest = { version = "1.12", default-features = false, features = ["std", "handle-panics"] }
 prost = "0.14"
 prost-build = "0.14"
 prost-types = "0.14"

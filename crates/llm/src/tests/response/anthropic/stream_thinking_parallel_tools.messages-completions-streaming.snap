@@ -1,0 +1,93 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/stream_thinking_parallel_tools.json
+---
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"role":"assistant","reasoning_content":"The user is asking"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"reasoning_content":" for two"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"reasoning_content":" pieces of information about"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"reasoning_content":" Paris:\n1"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"reasoning_content":". The weather"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"reasoning_content":"\n2. The local"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"reasoning_signature":"Eo0GCrgBCBQYAipA89EykzOBQNFwVzTgv0GbLtMcMsrm7JoY8yGwuYKzHORg6BQTqSacgx91/Hvl/bUHZkaLUhFZpzADMmGO+gxefjIZY2xhdWRlLWhhaWt1LTQtNS0yMDI1MTAwMTgAQgh0aGlua2luZ1okODExYWEyNmMtNTQ0My00NjY3LWJiYjUtOGNmZDRkNTg2ZmI5mgEbChljbGF1ZGUtaGFpa3UtNC01LTIwMjUxMDAxqAHb277YBhIMVRXqH5XtzV+DZ/h+Ggy3xG41AuYLD/Gl3MUiMJdG/LcnMlwbR8pmOC3RAwuxEsXRIU1oIWio77XC8klQYwXIyc/ROKXoNWz3tTFMkyqBBGsvdrZQCe6SX9CqfDawIkli1XqDN5oLBWdnpDWf7j2eRzL2k/O3/fWWAiYotZu5GU/LBYp3I/hl0cMB2FZIvv3NQlTzUYxIJIUFsQpUkDEx0/g3w9F9dJQX3MuIytru6UPz6bhxjZ4w/nKhawKeJTS8FzaLE9QZprWAZBU4mkqthkKYOIvIOJLLrLi6s3FYCRmKz5yjCJM9xF1faPP+msOJH+pJbFV9i3JHkj78k6Updh0fGAfVraRJDr6ZRU3+80QhpbKZTozq0xpCG6OCBQsMqaEXskz7KuRsLp6nvk5l8ywWG98/gE7e+0YuutAZ/LRdyjBA6Dqq4y4Z2cWcU9IQgGp9lVLrw3Vaql37uQnGYq8Idqub8ILE05fHnMogGyJphLjk7ZNAdFUYV8AjuDbxCm1vZ9qcXloj45ldbH5eXqRa1+NMGGtaQFpVsxC1HWhNgMvPQ/RtWbto1lFfYPjokIaEXCIY+3DfwNfg179BbjvagJm7pERugpwl9HR6PxOCJVQS2ppHbfaTZSYkVrN9BvWVxmrMsKCf9jQKpXaTMFBbaKhWCfE4oQjAXBxrtomAeXTVDkLIK96tuwxCePpHKz/pCokf+dn1Wz9WTVAVh2FtbYAdrZZ2lyyMjliFFlkpUaRPVxQIDBjzkC7B26zy/OdIvMDSPg6qhPjdl/XWzBgB"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":"I'll"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":" get you"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":" the weather and local"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":" time for Paris right"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":" now"}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":"."}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"id":"toolu_01PMGcY2rjNjEChswD1QHJnq","type":"function","function":{"name":"get_weather"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"{\"locat"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"ion\": \""}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"Paris\"}"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":1,"id":"toolu_011iek2X2CJgS3d73bZ413NM","type":"function","function":{"name":"get_time"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":1,"function":{"arguments":"{\"locat"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":1,"function":{"arguments":"ion\": \""}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":1,"function":{"arguments":"Paris\"}"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"msg_011ChcMXVeYhpNEtmsgZSRxi","choices":[{"index":0,"delta":{"content":null},"finish_reason":"tool_calls"}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":"standard","system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":672,"completion_tokens":235,"total_tokens":907,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 672,
+  "output_tokens": 235,
+  "total_tokens": 907,
+  "cache_creation_input_tokens": 0,
+  "cache_creation_1h_input_tokens": 0,
+  "cached_input_tokens": 0,
+  "service_tier": "standard",
+  "provider_model": "claude-haiku-4-5-20251001",
+  "response_id": "msg_011ChcMXVeYhpNEtmsgZSRxi",
+  "finish_reasons": [
+    "tool_use"
+  ],
+  "completion": [
+    "I'll get you the weather and local time for Paris right now."
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "toolu_01PMGcY2rjNjEChswD1QHJnq",
+          "name": "get_weather",
+          "arguments": {
+            "location": "Paris"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "toolu_011iek2X2CJgS3d73bZ413NM",
+          "name": "get_time",
+          "arguments": {
+            "location": "Paris"
+          }
+        }
+      ],
+      "finish_reason": "tool_use"
+    }
+  ]
+}
