@@ -53,20 +53,17 @@ impl McpHttpClient {
 			));
 		let client = self.client.with_parent(&req);
 		let mut policies = self.base_policies.clone();
-		let mut pinned_endpoint = None;
-
-		if self.stateful
-			&& policies.override_dest.is_none()
-			&& let Some(pinned) = *self.pinned_dest.lock().unwrap()
-		{
+		let pinned = (self.stateful && policies.override_dest.is_none())
+			.then(|| self.pinned_backend())
+			.flatten();
+		if let Some(pinned) = pinned {
 			tracing::trace!(
 				target = %self.target_name,
 				backend = %self.backend,
-				endpoint = %pinned.0,
+				endpoint = %pinned,
 				"using pinned backend endpoint"
 			);
-			policies.override_dest = Some(pinned.0);
-			pinned_endpoint = Some(pinned.0);
+			policies.override_dest = Some(pinned);
 		}
 
 		let resp = Box::pin(
@@ -78,9 +75,9 @@ impl McpHttpClient {
 				.call_with_explicit_policies_untraced(req, &self.backend, policies),
 		)
 		.await
-		.map_err(|e| match (e, pinned_endpoint) {
-			// The pinned endpoint is gone from the service, so the upstream session is gone too.
-			// Return UnknownSession so the client starts a new session.
+		.map_err(|e| match (e, pinned) {
+			// The pinned endpoint is no longer a member of the service, so the upstream session is gone
+			// too. Return UnknownSession so the client starts a new session.
 			(ProxyError::NoHealthyEndpoints, Some(endpoint)) => {
 				tracing::debug!(
 					target = %self.target_name,
