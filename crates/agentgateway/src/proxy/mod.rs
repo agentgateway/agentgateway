@@ -425,6 +425,7 @@ impl ProxyError {
 			ProxyError::UpstreamCallFailed(_) => true,
 			ProxyError::UpstreamCallTimeout => true,
 			ProxyError::DnsResolution { .. } => true,
+			ProxyError::MCP(mcp::Error::SendError(_, _, retryable)) => *retryable,
 			_ => false,
 		}
 	}
@@ -643,7 +644,7 @@ impl ProxyError {
 			ProxyError::MCP(mcp::Error::OpenAPI(_)) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::MCP(mcp::Error::NoBackends) => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::MCP(mcp::Error::UpstreamError(ref e)) => e.status(),
-			ProxyError::MCP(mcp::Error::SendError(_, _)) => StatusCode::INTERNAL_SERVER_ERROR,
+			ProxyError::MCP(mcp::Error::SendError(..)) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::MCP(mcp::Error::Unavailable(_, _)) => StatusCode::SERVICE_UNAVAILABLE,
 			// Note: we do not return a 401/403 here, as the obscure that it was rejected due to auth
 			ProxyError::MCP(mcp::Error::Authorization(_, _, _)) => StatusCode::BAD_REQUEST,
@@ -1314,10 +1315,15 @@ mod tests {
 					None,
 				),
 				ProxyError::SubstrateEgressDenied("secret backend detail".into()),
-				ProxyError::MCP(mcp::Error::SendError(None, "secret backend detail".into())),
+				ProxyError::MCP(mcp::Error::SendError(
+					None,
+					"secret backend detail".into(),
+					false,
+				)),
 				ProxyError::MCP(mcp::Error::SendError(
 					Some(RequestId::Number(7)),
 					"secret backend detail".into(),
+					false,
 				)),
 				ProxyError::MCP(mcp::Error::Unavailable(
 					Some(RequestId::Number(7)),

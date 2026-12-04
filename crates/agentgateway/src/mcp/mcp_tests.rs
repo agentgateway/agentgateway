@@ -1364,6 +1364,90 @@ async fn stateless_vnext_tools_list_reaches_upstream() {
 	);
 }
 
+fn modern_tools_list(client: &reqwest::Client, io: SocketAddr) -> reqwest::RequestBuilder {
+	let body = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "tools/list",
+		"params": {
+			"_meta": {
+				"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+				"io.modelcontextprotocol/clientInfo": {"name": "probe-client", "version": "0"},
+				"io.modelcontextprotocol/clientCapabilities": {}
+			}
+		}
+	});
+	mcp_json_post(client, &format!("http://{io}/mcp"), &body)
+		.header("mcp-protocol-version", "2026-07-28")
+		.header("mcp-method", "tools/list")
+}
+
+#[tokio::test]
+async fn retry_policy_retries_mcp_transport_failure() {
+	let mock = mock_streamable_http_server(false).await;
+	// Closes the first upstream connection, relays the rest to the mock.
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let mock_addr = mock.addr;
+	tokio::spawn(async move {
+		drop(listener.accept().await.unwrap());
+		loop {
+			let (mut inbound, _) = listener.accept().await.unwrap();
+			tokio::spawn(async move {
+				let mut upstream = tokio::net::TcpStream::connect(mock_addr).await.unwrap();
+				let _ = tokio::io::copy_bidirectional(&mut inbound, &mut upstream).await;
+			});
+		}
+	});
+
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_mcp_backend(addr, false, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+	t.attach_route_policy(serde_json::json!({"retry": {"attempts": 1}}))
+		.await;
+	let io = t.serve_real_listener(BIND_KEY).await;
+
+	let resp = modern_tools_list(&reqwest::Client::new(), io)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::OK);
+	let text = resp.text().await.unwrap();
+	assert!(
+		text.contains("echo"),
+		"expected the upstream tools, got {text}"
+	);
+}
+
+#[tokio::test]
+async fn mcp_transport_failure_without_retry_is_jsonrpc_error() {
+	let down = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = down.local_addr().unwrap();
+	drop(down);
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_mcp_backend(addr, false, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+	let io = t.serve_real_listener(BIND_KEY).await;
+
+	let resp = modern_tools_list(&reqwest::Client::new(), io)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+	let json: serde_json::Value = resp.json().await.unwrap();
+	assert!(
+		is_json_subset(
+			&serde_json::json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32603}}),
+			&json
+		),
+		"unexpected body: {json}"
+	);
+}
+
 #[tokio::test]
 async fn modern_client_multiplex_mixed_servers_falls_back_to_legacy_initialize() {
 	let down = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
