@@ -102,6 +102,13 @@ pub mod from_responses {
 								)
 							},
 						};
+						let is_empty = match &content {
+							completions::RequestAssistantMessageContent::Text(text) => text.is_empty(),
+							completions::RequestAssistantMessageContent::Array(parts) => parts.is_empty(),
+						};
+						if is_empty {
+							continue;
+						}
 						messages.push(completions::RequestMessage::Assistant(
 							completions::RequestAssistantMessage {
 								content: Some(content),
@@ -207,13 +214,12 @@ pub mod from_responses {
 								.collect::<Vec<_>>()
 								.join("\n");
 
+							if text.is_empty() {
+								continue;
+							}
 							messages.push(completions::RequestMessage::Assistant(
 								completions::RequestAssistantMessage {
-									content: if text.is_empty() {
-										None
-									} else {
-										Some(completions::RequestAssistantMessageContent::Text(text))
-									},
+									content: Some(completions::RequestAssistantMessageContent::Text(text)),
 									..Default::default()
 								},
 							));
