@@ -271,9 +271,7 @@ pub(crate) fn parse_openapi_schema(
 							let name = op
 								.operation_id
 								.clone()
-								.ok_or(ParseError::InformationRequired(format!(
-									"operation_id is required for {path}"
-								)))?;
+								.unwrap_or_else(|| derive_tool_name(method, path));
 
 							// Build the schema
 							let mut final_schema = JsonSchema::default();
@@ -425,6 +423,28 @@ pub(crate) fn parse_openapi_schema(
 		Ok(tool_defs) => Ok(tool_defs.into_iter().flatten().collect()),
 		Err(e) => Err(e),
 	}
+}
+
+/// Tool name for an operation without an `operationId`: the method followed by
+/// each path segment with its first letter uppercased, e.g.
+/// `GET /v1/products/{productId}` becomes `getV1ProductsProductId`.
+fn derive_tool_name(method: &str, path: &str) -> String {
+	let mut name = method.to_ascii_lowercase();
+	for seg in path.split('/') {
+		let mut chars = seg.chars().filter(|c| !matches!(c, '{' | '}'));
+		if let Some(first) = chars.next() {
+			name.extend(first.to_uppercase());
+			name.extend(chars);
+		}
+	}
+	name
+		.chars()
+		.map(|c| match c {
+			'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
+			_ => '_',
+		})
+		.take(128)
+		.collect()
 }
 
 // Used to index the parameter types for the schema
