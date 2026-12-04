@@ -267,7 +267,11 @@ pub mod from_completions {
 		let mut call_meta: std::collections::HashMap<String, (String, usize)> = Default::default();
 		let mut system_text: Vec<String> = Vec::new();
 		let mut contents: Vec<vg::Content> = Vec::new();
+		let mut tool_media: Vec<(usize, Vec<vg::Part>)> = Vec::new();
 		for m in messages {
+			if matches!(m.role.as_str(), "user" | "assistant") {
+				flush_tool_media(&mut contents, &mut tool_media);
+			}
 			match m.role.as_str() {
 				"system" | "developer" => {
 					system_text.extend(content_text(&m.content).filter(|t| !t.is_empty()));
@@ -306,9 +310,9 @@ pub mod from_completions {
 						.tool_call_id
 						.as_deref()
 						.map(|id| split_tool_call_id(id).0.to_string());
-					let name = base_id
-						.as_deref()
-						.and_then(|id| call_meta.get(id))
+					let meta = base_id.as_deref().and_then(|id| call_meta.get(id));
+					let call_index = meta.map(|(_, idx)| *idx).unwrap_or(usize::MAX);
+					let name = meta
 						.map(|(name, _)| name.clone())
 						.or_else(|| m.name.clone())
 						.unwrap_or_default();
@@ -316,6 +320,13 @@ pub mod from_completions {
 					let response = content_text(&m.content)
 						.map(|t| json!({ "content": t }))
 						.unwrap_or_else(|| json!({}));
+					tool_media.push((
+						call_index,
+						user_parts(&m.content)?
+							.into_iter()
+							.filter(|p| !is_text_part(p))
+							.collect(),
+					));
 					// Carry the base id as a transient correlation key, the post-loop pass orders the
 					// responses to match the call order, then strips it.
 					let part = vg::Part::FunctionResponse(vg::FunctionResponsePart {
@@ -332,6 +343,8 @@ pub mod from_completions {
 				_ => {},
 			}
 		}
+
+		flush_tool_media(&mut contents, &mut tool_media);
 
 		// Vertex rejects `id` and correlates functionResponse to functionCall positionally, so each
 		// response group must follow the assistant's tool_calls order even when a client returns the
@@ -626,6 +639,12 @@ pub mod from_completions {
 			parts,
 			rest: Value::Null,
 		});
+	}
+
+	fn flush_tool_media(contents: &mut Vec<vg::Content>, media: &mut Vec<(usize, Vec<vg::Part>)>) {
+		media.sort_by_key(|(call_index, _)| *call_index);
+		let parts = media.drain(..).flat_map(|(_, parts)| parts).collect();
+		push_content(contents, "user", parts);
 	}
 
 	fn build_tools(req: &types::completions::Request) -> Vec<vg::Tool> {
