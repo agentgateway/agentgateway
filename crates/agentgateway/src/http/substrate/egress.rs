@@ -527,7 +527,7 @@ impl SubstrateEgress {
 				atespace: identity.atespace.clone(),
 				name: identity.actor_name.clone(),
 			}),
-			options: Some(protos::ateapi::MintActorCertificateOptions {
+			options: Some(protos::ateapi::mint_actor_certificate_request::Options {
 				uid: actor_uid.clone(),
 			}),
 			certificate_signing_request: csr.der().to_vec(),
@@ -1043,7 +1043,6 @@ mod tests {
 				let call = self.0.fetch_add(1, Ordering::Relaxed);
 				Ok(MintActorJwtResponse {
 					actor_jwt: format!("{call}:{:?}", req.client_certificate_sha256),
-					..Default::default()
 				})
 			}
 		}

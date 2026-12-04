@@ -44,7 +44,7 @@ fn substrate_control_api_wire_tags() {
 			atespace: "a".into(),
 			name: "b".into(),
 		}),
-		options: Some(protos::ateapi::MintActorCertificateOptions {
+		options: Some(protos::ateapi::mint_actor_certificate_request::Options {
 			uid: "uid-1".into(),
 		}),
 		certificate_signing_request: vec![1, 2, 3],
@@ -2003,7 +2003,6 @@ async fn substrate_egress_replaces_only_requested_credentials(
 			credential_uri: "ate-secret://unconfigured/default/token".to_owned(),
 			..Default::default()
 		}],
-		..Default::default()
 	});
 	let any_port = Some(protos::ateapi::Ports {
 		all: Some(protos::ateapi::AllPorts {}),
@@ -2496,7 +2495,7 @@ async fn substrate_egress_presents_selected_client_certificate(
 	let mut server = tokio::task::JoinSet::new();
 	server.spawn(async move {
 		let mut connections = tokio::task::JoinSet::new();
-		for connection_id in 0.. {
+		for connection_id in 0..=u64::MAX {
 			let (tcp, _) = listener.accept().await.unwrap();
 			let acceptor = acceptor.clone();
 			connections.spawn(async move {
@@ -3501,7 +3500,6 @@ async fn substrate_egress_propagates_trace_context_to_policy_and_credential_call
 						credential_uri: "ate-secret://kubernetes.io/default/upstream-token".to_owned(),
 						actor_jwt: None,
 					}],
-					..Default::default()
 				}),
 			}),
 			..Default::default()

@@ -45,8 +45,9 @@ impl ClientCertificate {
 		chain: Vec<CertificateDer<'static>>,
 		private_key: PrivateKeyDer<'static>,
 	) -> anyhow::Result<Self> {
-        use crate::crypto::digest::Sha256;
 		use x509_parser::prelude::FromDer;
+
+		use crate::crypto::digest::Sha256;
 
 		let leaf = chain
 			.first()
@@ -85,7 +86,7 @@ impl ClientCertificate {
 		Ok(Self {
 			certified_key,
 			validity,
-			fingerprint: hasher.finalize().into(),
+			fingerprint: hasher.finalize(),
 		})
 	}
 
@@ -290,7 +291,7 @@ pub struct VersionedBackendTLS {
 	pub peer_identity_mode: tls::PeerIdentityMode,
 	/// Client certificate selected for this connection.
 	/// Dynamic client identity used for TLS and to partition pooled connections.
-	pub client_certificate: Option<ClientCertificate>,
+	pub(crate) client_certificate: Option<ClientCertificate>,
 }
 
 #[derive(Debug, Clone)]
