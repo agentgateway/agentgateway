@@ -109,12 +109,7 @@ pub mod from_responses {
 						if is_empty {
 							continue;
 						}
-						messages.push(completions::RequestMessage::Assistant(
-							completions::RequestAssistantMessage {
-								content: Some(content),
-								..Default::default()
-							},
-						));
+						push_assistant_content(&mut messages, content);
 					},
 					ResponsesRole::System | ResponsesRole::Developer => {
 						let content = match msg.content {
@@ -217,12 +212,10 @@ pub mod from_responses {
 							if text.is_empty() {
 								continue;
 							}
-							messages.push(completions::RequestMessage::Assistant(
-								completions::RequestAssistantMessage {
-									content: Some(completions::RequestAssistantMessageContent::Text(text)),
-									..Default::default()
-								},
-							));
+							push_assistant_content(
+								&mut messages,
+								completions::RequestAssistantMessageContent::Text(text),
+							);
 						},
 					},
 					Item::FunctionCall(call) => {
@@ -440,6 +433,25 @@ pub mod from_responses {
 			service_tier: None,
 			web_search_options: None,
 		})
+	}
+
+	fn push_assistant_content(
+		messages: &mut Vec<completions::RequestMessage>,
+		content: completions::RequestAssistantMessageContent,
+	) {
+		if let Some(completions::RequestMessage::Assistant(message)) = messages.last_mut()
+			&& message.tool_calls.is_some()
+			&& message.content.is_none()
+		{
+			message.content = Some(content);
+			return;
+		}
+		messages.push(completions::RequestMessage::Assistant(
+			completions::RequestAssistantMessage {
+				content: Some(content),
+				..Default::default()
+			},
+		));
 	}
 
 	fn translate_user_content(
