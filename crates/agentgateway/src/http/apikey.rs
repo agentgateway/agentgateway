@@ -459,8 +459,10 @@ pub enum LocalAPIKey {
 		key: APIKey,
 		/// Optional metadata attached to requests authenticated with this key.
 		metadata: Option<UserMetadata>,
-		/// Model patterns this key is allowed to access.
+		/// Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.
 		/// Omitted means no additional constraint; an empty list denies all models.
+		/// Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.
+		/// For a virtual model, the virtual model name is checked; the models it routes to are not.
 		/// Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.
 		#[serde(rename = "allowedModels", default)]
 		allowed_models: Option<Vec<String>>,
@@ -475,8 +477,10 @@ pub enum LocalAPIKey {
 		key_hash: APIKeyHash,
 		/// Optional metadata attached to requests authenticated with this key.
 		metadata: Option<UserMetadata>,
-		/// Model patterns this key is allowed to access.
+		/// Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.
 		/// Omitted means no additional constraint; an empty list denies all models.
+		/// Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.
+		/// For a virtual model, the virtual model name is checked; the models it routes to are not.
 		/// Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.
 		#[serde(rename = "allowedModels", default)]
 		allowed_models: Option<Vec<String>>,

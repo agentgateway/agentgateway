@@ -7572,7 +7572,7 @@
               "description": "Optional metadata attached to requests authenticated with this key."
             },
             "allowedModels": {
-              "description": "Model patterns this key is allowed to access.\nOmitted means no additional constraint; an empty list denies all models.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
+              "description": "Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.\nOmitted means no additional constraint; an empty list denies all models.\nOnly enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.\nFor a virtual model, the virtual model name is checked; the models it routes to are not.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
               "type": [
                 "array",
                 "null"
@@ -7606,7 +7606,7 @@
               "description": "Optional metadata attached to requests authenticated with this key."
             },
             "allowedModels": {
-              "description": "Model patterns this key is allowed to access.\nOmitted means no additional constraint; an empty list denies all models.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
+              "description": "Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.\nOmitted means no additional constraint; an empty list denies all models.\nOnly enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.\nFor a virtual model, the virtual model name is checked; the models it routes to are not.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
               "type": [
                 "array",
                 "null"
