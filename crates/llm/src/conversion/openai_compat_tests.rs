@@ -181,3 +181,57 @@ fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
 		.collect();
 	assert_eq!(sigs, ["sig1", "sig2"]);
 }
+
+fn translated_messages(input: Value) -> Vec<Value> {
+	let request: crate::types::responses::Request =
+		serde_json::from_value(json!({"model": "gpt-5.1", "input": input})).unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let request = serde_json::to_value(&translated.request).unwrap();
+	request["messages"].as_array().unwrap().clone()
+}
+
+#[rstest::rstest]
+#[case::typed_empty_array(json!({"type": "message", "role": "assistant", "content": []}))]
+#[case::easy_empty_array(json!({"role": "assistant", "content": []}))]
+#[case::easy_empty_text(json!({"role": "assistant", "content": ""}))]
+fn responses_to_completions_folds_an_empty_assistant_message_into_the_next_tool_call(
+	#[case] empty_assistant: Value,
+) {
+	let messages = translated_messages(json!([
+		{"role": "user", "content": "run it"},
+		empty_assistant,
+		{"type": "function_call", "call_id": "c1", "name": "shell", "arguments": "{}"},
+		{"type": "function_call_output", "call_id": "c1", "output": "ok"}
+	]));
+
+	let roles: Vec<_> = messages
+		.iter()
+		.map(|m| m["role"].as_str().unwrap())
+		.collect();
+	assert_eq!(roles, ["user", "assistant", "tool"], "{messages:?}");
+	assert_eq!(messages[1]["tool_calls"][0]["id"], "c1");
+	assert!(
+		messages[1]["content"].is_null() || messages[1]["content"] == json!(""),
+		"{messages:?}"
+	);
+}
+
+#[rstest::rstest]
+#[case::typed_empty_array(json!({"type": "message", "role": "assistant", "content": []}))]
+#[case::easy_empty_array(json!({"role": "assistant", "content": []}))]
+#[case::easy_empty_text(json!({"role": "assistant", "content": ""}))]
+fn responses_to_completions_drops_an_empty_assistant_message_without_tool_calls(
+	#[case] empty_assistant: Value,
+) {
+	let messages = translated_messages(json!([
+		{"role": "user", "content": "hello"},
+		empty_assistant,
+		{"role": "user", "content": "still there?"}
+	]));
+
+	let roles: Vec<_> = messages
+		.iter()
+		.map(|m| m["role"].as_str().unwrap())
+		.collect();
+	assert_eq!(roles, ["user", "user"], "{messages:?}");
+}
