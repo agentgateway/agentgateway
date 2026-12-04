@@ -90,6 +90,72 @@ fn records_unmatched_gemini_signature() {
 	);
 }
 
+/// Chat Completions takes one assistant message per turn, so consecutive assistant entries join.
+#[test]
+fn joins_consecutive_assistant_messages_for_completions() {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 64,
+		"messages": [
+			{"role": "user", "content": "weather?"},
+			{"role": "assistant", "content": [{"type": "text", "text": "Checking."}]},
+			{"role": "assistant", "content": [
+				{"type": "tool_use", "id": "call_1", "name": "get_weather", "input": {}},
+			]},
+		],
+	}))
+	.expect("failed to parse request");
+	let (request, _) = translate_completions(&request).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+	assert_eq!(
+		wire["messages"][1],
+		json!({
+			"role": "assistant",
+			"content": [{"type": "text", "text": "Checking."}],
+			"tool_calls": [{
+				"type": "function",
+				"id": "call_1",
+				"function": {"name": "get_weather", "arguments": "{}"},
+			}],
+		})
+	);
+	assert_eq!(wire["messages"].as_array().map(Vec::len), Some(2));
+}
+
+/// A block on the wrong side of the conversation is left unread rather than moved to another turn.
+#[rstest]
+#[case::call_in_user_turn(
+	"user",
+	json!({"type": "tool_use", "id": "call_1", "name": "lookup", "input": {}})
+)]
+#[case::result_in_assistant_turn(
+	"assistant",
+	json!({"type": "tool_result", "tool_use_id": "call_1", "content": "ok"})
+)]
+#[case::reasoning_in_user_turn(
+	"user",
+	json!({"type": "thinking", "thinking": "hmm", "signature": "sig"})
+)]
+fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 64,
+		"messages": [{"role": role, "content": [{"type": "text", "text": "hi"}, block]}],
+	}))
+	.expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let read = ir::messages::request::parse(&request, &mut dropped).expect("reads");
+	assert_eq!(read.history.len(), 1);
+	assert_eq!(
+		dropped
+			.list
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![("messages[0].content[1]", DropReason::Unread)]
+	);
+}
+
 fn drop_request() -> types::messages::Request {
 	serde_json::from_value(json!({
 		"model": "gpt-5.6-terra",
@@ -184,7 +250,7 @@ fn refuses_max_tokens_over_u32() {
 	request["max_tokens"] = json!(u64::from(u32::MAX) + 1);
 	assert_eq!(
 		refusal(request),
-		"messages max_tokens exceeds responses max_output_tokens range"
+		"max output tokens exceed responses max_output_tokens range"
 	);
 }
 
@@ -196,7 +262,7 @@ fn refuses_completions_max_tokens_over_u32() {
 	match translate_completions(&request) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
-			"messages max_tokens exceeds completions max_completion_tokens range"
+			"max output tokens exceed completions max_completion_tokens range"
 		),
 		other => panic!("expected a refusal, got {other:?}"),
 	}
@@ -468,6 +534,97 @@ fn drops_tool_choice_without_tools(
 	assert_eq!(paths, expected_paths);
 }
 
+#[test]
+fn records_completions_to_messages_request_drops() {
+	let (request, dropped) = completions_to_messages(json!({
+		"model": "claude-sonnet-4-5",
+		"max_completion_tokens": 1024,
+		"n": 2,
+		"seed": 7,
+		"reasoning_effort": "high",
+		"messages": [
+			{"role": "system", "content": "Be brief.", "name": "rules"},
+			{"role": "user", "content": [
+				{"type": "text", "text": " "},
+				{"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk=", "detail": "low"}},
+				{"type": "input_audio", "input_audio": {"data": "aGk=", "format": "wav"}},
+				{"type": "text", "text": "hi", "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "30m"}},
+			]},
+			{"role": "assistant", "reasoning_content": "unsigned", "tool_calls": [
+				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": "{}"}},
+			]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+		],
+		"tools": [
+			{"type": "function", "function": {"name": "lookup", "strict": true}},
+			{"type": "custom", "custom": {"name": "grep", "format": {"type": "text"}}},
+		],
+	}))
+	.expect("translates");
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![
+			("n", DropReason::Unread),
+			("seed", DropReason::Unread),
+			("messages[0].name", DropReason::Unread),
+			("messages[1].content[2]", DropReason::Unread),
+			("messages[1].content[0]", DropReason::Unsupported),
+			("messages[1].content[1].detail", DropReason::Unsupported),
+			(
+				"messages[1].content[3].cache_control.ttl",
+				DropReason::Unsupported
+			),
+			("messages[2].reasoning_content", DropReason::Unsupported),
+			("tools[0].strict", DropReason::Unsupported),
+			("tools[1]", DropReason::Unsupported),
+			("reasoning_effort", DropReason::Unsupported),
+		]
+	);
+	let wire = serde_json::to_value(request).expect("messages request serializes");
+	assert_eq!(
+		wire["tools"],
+		json!([{"name": "lookup", "input_schema": {"type": "object", "properties": {}}}])
+	);
+	assert_eq!(wire.get("thinking"), None);
+	// Only the unsigned reasoning is left out; the call its result answers is still sent.
+	assert_eq!(
+		wire["messages"][1]["content"],
+		json!([{"type": "tool_use", "id": "call_1", "name": "lookup", "input": {}}])
+	);
+}
+
+/// Messages cannot send an OpenAI custom tool, so a choice that forces one is refused.
+#[rstest]
+#[case::named(json!({"type": "custom", "custom": {"name": "grep"}}))]
+#[case::required(json!("required"))]
+fn refuses_forced_custom_tool_for_messages(#[case] tool_choice: Value) {
+	let error = completions_to_messages(json!({
+		"model": "claude-sonnet-4-5",
+		"messages": [{"role": "user", "content": "hi"}],
+		"tools": [{"type": "custom", "custom": {"name": "grep", "format": {"type": "text"}}}],
+		"tool_choice": tool_choice,
+	}))
+	.expect_err("refuses");
+	assert!(
+		matches!(&error, AIError::UnsupportedConversion(reason) if reason.contains("tool_choice")),
+		"{error:?}"
+	);
+}
+
+/// The Messages request sent upstream for a Chat Completions request, and what was left out.
+fn completions_to_messages(
+	request: Value,
+) -> Result<(types::messages::typed::Request, Vec<Dropped>), AIError> {
+	let request = serde_json::from_value(request).expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let request = ir::completions::request::parse(&request, &mut dropped)?;
+	let request = ir::messages::request::render(request, None, &mut dropped)?;
+	Ok((request, dropped.list))
+}
+
 /// The request sent upstream and what was left out of it.
 fn translate_request(
 	request: &types::messages::Request,
@@ -667,6 +824,73 @@ fn translate_reply(reply: responses::Response) -> (MessagesResponse, Vec<Dropped
 	let mut dropped = ir::Drops::new(true);
 	let reply = ir::responses::reply::parse(reply, &mut dropped).expect("parses");
 	(ir::messages::reply::render(reply), dropped.list)
+}
+
+#[test]
+fn records_messages_to_completions_reply_drops() {
+	let (reply, dropped) = messages_to_completions(
+		json!([
+			{"type": "redacted_thinking", "data": "opaque"},
+			{"type": "text", "text": "See the docs.", "citations": [
+				{"type": "web_search_result_location", "url": "https://example.com", "title": "Example", "cited_text": "docs", "encrypted_index": ""},
+				{"type": "char_location", "cited_text": "docs", "document_index": 0, "start_char_index": 0, "end_char_index": 4},
+			]},
+			{"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "docs"}},
+		]),
+		"stop_sequence",
+		Some("</end>"),
+	);
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![
+			("content[0]", DropReason::Unread),
+			("content[1].citations[1]", DropReason::Unread),
+			("content[2]", DropReason::Unread),
+			("stop_sequence", DropReason::Unsupported),
+			("citations", DropReason::Unsupported),
+		]
+	);
+	let wire = serde_json::to_value(reply).expect("completions reply serializes");
+	assert_eq!(wire["choices"][0]["message"]["content"], "See the docs.");
+	assert_eq!(wire["choices"][0]["finish_reason"], "stop");
+}
+
+/// Chat Completions has no finish reason for a paused turn or an exceeded context window.
+#[rstest]
+#[case::pause_turn("pause_turn", "stop")]
+#[case::context_window("model_context_window_exceeded", "length")]
+#[case::refusal("refusal", "content_filter")]
+fn sends_messages_stop_reason_as_finish_reason(#[case] stop_reason: &str, #[case] expected: &str) {
+	let (reply, _) =
+		messages_to_completions(json!([{"type": "text", "text": "Hi"}]), stop_reason, None);
+	let wire = serde_json::to_value(reply).expect("completions reply serializes");
+	assert_eq!(wire["choices"][0]["finish_reason"], expected);
+}
+
+/// The Chat Completions reply for a buffered Messages reply, and what was left out of it.
+fn messages_to_completions(
+	content: Value,
+	stop_reason: &str,
+	stop_sequence: Option<&str>,
+) -> (types::completions::typed::Response, Vec<Dropped>) {
+	let reply = serde_json::from_value(json!({
+		"id": "msg_1",
+		"type": "message",
+		"role": "assistant",
+		"model": "claude-sonnet-4-5",
+		"content": content,
+		"stop_reason": stop_reason,
+		"stop_sequence": stop_sequence,
+		"usage": {"input_tokens": 1, "output_tokens": 1},
+	}))
+	.expect("failed to parse reply");
+	let mut dropped = ir::Drops::new(true);
+	let reply = ir::messages::reply::parse(reply, &mut dropped);
+	let reply = ir::completions::reply::render(reply, &mut dropped);
+	(reply, dropped.list)
 }
 
 /// A buffered Chat Completions reply with `choices` and no usage.
