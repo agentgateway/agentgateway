@@ -593,7 +593,7 @@ pub mod to_responses {
 					status: Some(responses::OutputStatus::Completed),
 				}));
 			}
-			if let Some(content) = &choice.message.content {
+			if let Some(content) = choice.message.content.as_ref().filter(|c| !c.is_empty()) {
 				text_parts.push(responses::OutputMessageContent::OutputText(
 					responses::OutputTextContent {
 						annotations: vec![],

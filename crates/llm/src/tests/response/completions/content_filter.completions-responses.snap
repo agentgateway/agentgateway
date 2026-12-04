@@ -21,22 +21,7 @@ info:
   "response": {
     "id": "[id]",
     "status": "failed",
-    "output": [
-      {
-        "type": "message",
-        "content": [
-          {
-            "type": "output_text",
-            "annotations": [],
-            "logprobs": null,
-            "text": ""
-          }
-        ],
-        "id": "[id]",
-        "role": "assistant",
-        "status": "completed"
-      }
-    ],
+    "output": [],
     "model": "input-model",
     "usage": {
       "input_tokens": 10,
