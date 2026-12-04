@@ -20,6 +20,7 @@ pub mod from_responses {
 	}
 
 	pub fn translate_request(req: &types::responses::Request) -> Result<TranslatedRequest, AIError> {
+		validate_raw_web_search_tools(req)?;
 		let mut typed = json::convert::<_, responses::CreateResponse>(req)
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Responses, err))?;
 		let namespaces =
@@ -28,6 +29,61 @@ pub mod from_responses {
 			request: translate_internal(typed)?,
 			namespaces,
 		})
+	}
+
+	/// Validate raw `web_search*` tool filters and `include` fields before typed `CreateResponse`
+	/// conversion, because `async_openai::types::responses::WebSearchToolFilters` only models
+	/// `allowed_domains` and would otherwise silently drop `blocked_domains` or other filter
+	/// restrictions.
+	fn validate_raw_web_search_tools(req: &types::responses::Request) -> Result<(), AIError> {
+		if req
+			.rest
+			.get("include")
+			.and_then(serde_json::Value::as_array)
+			.is_some_and(|items| {
+				items
+					.iter()
+					.any(|v| v.as_str() == Some("web_search_call.action.sources"))
+			}) {
+			return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+				"Responses include 'web_search_call.action.sources' cannot be returned by Chat Completions"
+			)));
+		}
+		if req
+			.rest
+			.get("tool_choice")
+			.and_then(serde_json::Value::as_str)
+			== Some("none")
+		{
+			return Ok(());
+		}
+		let Some(tools) = req.rest.get("tools").and_then(serde_json::Value::as_array) else {
+			return Ok(());
+		};
+		for tool in tools {
+			let is_web_search = tool
+				.get("type")
+				.and_then(serde_json::Value::as_str)
+				.is_some_and(|t| t == "web_search" || t.starts_with("web_search_"));
+			if !is_web_search {
+				continue;
+			}
+			if let Some(filters) = tool.get("filters").and_then(serde_json::Value::as_object) {
+				for (key, val) in filters {
+					let non_empty = match val {
+						serde_json::Value::Null => false,
+						serde_json::Value::Array(arr) => !arr.is_empty(),
+						_ => true,
+					};
+					if non_empty {
+						return Err(AIError::UnsupportedConversion(agent_core::strng::new(
+							format!("Responses web_search filters.{key} cannot be enforced by Chat Completions"),
+						)));
+					}
+				}
+			}
+		}
+		Ok(())
 	}
 
 	fn cache_breakpoint(
@@ -307,59 +363,113 @@ pub mod from_responses {
 			}
 		}
 
-		let tools: Option<Vec<completions::Tool>> = req.tools.as_ref().map(|tools| {
-			tools
-				.iter()
-				.filter_map(|tool| match tool {
-					responses::Tool::Function(func) => {
-						Some(completions::Tool::Function(completions::FunctionTool {
-							function: completions::FunctionObject {
-								name: func.name.clone(),
-								description: func.description.clone(),
-								parameters: func.parameters.clone(),
-								strict: func.strict,
-							},
-						}))
-					},
-					_ => None,
-				})
-				.collect()
-		});
-		let tools = tools.filter(|tools| !tools.is_empty());
+		let tool_choice_is_none = matches!(
+			req.tool_choice.as_ref(),
+			Some(responses::ToolChoiceParam::Option(
+				responses::ToolChoiceOptions::None
+			))
+		);
+		if tool_choice_is_none && req.model.as_deref().is_some_and(|m| m.contains("-search")) {
+			return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+				"Responses tool_choice='none' cannot disable web search on always-search Chat models"
+			)));
+		}
+		let mut web_search_options: Option<completions::WebSearchOptions> = None;
+		let tools: Option<Vec<completions::Tool>> = match req.tools.as_ref() {
+			Some(tools) => {
+				let mut mapped = Vec::new();
+				for tool in tools {
+					match tool {
+						responses::Tool::Function(func) => {
+							mapped.push(completions::Tool::Function(completions::FunctionTool {
+								function: completions::FunctionObject {
+									name: func.name.clone(),
+									description: func.description.clone(),
+									parameters: func.parameters.clone(),
+									strict: func.strict,
+								},
+							}));
+						},
+						responses::Tool::WebSearch(ws)
+						| responses::Tool::WebSearch20250826(ws)
+						| responses::Tool::WebSearchPreview(ws)
+						| responses::Tool::WebSearchPreview20250311(ws) => {
+							// When tool_choice is "none", omit web_search_options so the Chat
+							// Completions backend cannot run a hosted web search.
+							if tool_choice_is_none {
+								continue;
+							}
+							if web_search_options.is_some() {
+								return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+									"Chat Completions supports at most one web_search tool"
+								)));
+							}
+							web_search_options = Some(translate_web_search_tool(ws)?);
+						},
+						_ => {},
+					}
+				}
+				(!mapped.is_empty()).then_some(mapped)
+			},
+			None => None,
+		};
 
 		let parallel_tool_calls = tools.as_ref().and(req.parallel_tool_calls);
-		let tool_choice = tools.as_ref().and(req.tool_choice.as_ref()).and_then(|tc| {
-			use responses::{ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam};
-			match tc {
-				ToolChoiceParam::Option(ToolChoiceOptions::Auto) => Some(
-					completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Auto),
-				),
-				ToolChoiceParam::Option(ToolChoiceOptions::Required) => Some(
-					completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Required),
-				),
-				ToolChoiceParam::Option(ToolChoiceOptions::None) => Some(
-					completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::None),
-				),
-				ToolChoiceParam::Function(ToolChoiceFunction { name }) => Some(
-					completions::ToolChoiceOption::Function(completions::NamedToolChoice {
-						function: completions::FunctionName { name: name.clone() },
-					}),
-				),
-				ToolChoiceParam::BuiltIn(_)
-				| ToolChoiceParam::AllowedTools(_)
-				| ToolChoiceParam::Mcp(_)
-				| ToolChoiceParam::Custom(_)
-				| ToolChoiceParam::ProgrammaticToolCalling
-				| ToolChoiceParam::ApplyPatch
-				| ToolChoiceParam::Shell => {
-					tracing::warn!(
-						"Unsupported tool choice for OpenAI-compatible chat completions: {:?}",
-						tc
-					);
-					None
-				},
-			}
-		});
+		let tool_choice = match req.tool_choice.as_ref() {
+			Some(tc) => {
+				use responses::{ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam};
+				match tc {
+					ToolChoiceParam::Option(ToolChoiceOptions::Required) if web_search_options.is_some() => {
+						return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+							"Responses tool_choice='required' with web_search cannot be represented in Chat Completions"
+						)));
+					},
+					ToolChoiceParam::BuiltIn(
+						async_openai::types::responses::ToolChoiceTypes::WebSearchPreview
+						| async_openai::types::responses::ToolChoiceTypes::WebSearchPreview20250311,
+					) => {
+						return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+							"Responses built-in web_search tool_choice cannot be forced in Chat Completions"
+						)));
+					},
+					ToolChoiceParam::AllowedTools(_) if web_search_options.is_some() => {
+						return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+							"Responses tool_choice 'allowed_tools' cannot be enforced alongside web_search in Chat Completions"
+						)));
+					},
+					// OpenAI Chat Completions rejects `tool_choice` when `tools` is omitted.
+					_ if tools.is_none() => None,
+					ToolChoiceParam::Option(ToolChoiceOptions::Auto) => Some(
+						completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Auto),
+					),
+					ToolChoiceParam::Option(ToolChoiceOptions::Required) => Some(
+						completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Required),
+					),
+					ToolChoiceParam::Option(ToolChoiceOptions::None) => Some(
+						completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::None),
+					),
+					ToolChoiceParam::Function(ToolChoiceFunction { name }) => Some(
+						completions::ToolChoiceOption::Function(completions::NamedToolChoice {
+							function: completions::FunctionName { name: name.clone() },
+						}),
+					),
+					ToolChoiceParam::BuiltIn(_)
+					| ToolChoiceParam::AllowedTools(_)
+					| ToolChoiceParam::Mcp(_)
+					| ToolChoiceParam::Custom(_)
+					| ToolChoiceParam::ProgrammaticToolCalling
+					| ToolChoiceParam::ApplyPatch
+					| ToolChoiceParam::Shell => {
+						tracing::warn!(
+							"Unsupported tool choice for OpenAI-compatible chat completions: {:?}",
+							tc
+						);
+						None
+					},
+				}
+			},
+			None => None,
+		};
 
 		let reasoning_effort = req.reasoning.as_ref().and_then(|r| {
 			r.effort.as_ref().and_then(|e| match e {
@@ -432,7 +542,62 @@ pub mod from_responses {
 			function_call: None,
 			functions: None,
 			service_tier: None,
-			web_search_options: None,
+			web_search_options,
+		})
+	}
+
+	fn translate_web_search_tool(
+		ws: &async_openai::types::responses::WebSearchTool,
+	) -> Result<completions::WebSearchOptions, AIError> {
+		if ws.external_web_access == Some(false) {
+			return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+				"Responses web_search external_web_access=false cannot be enforced by Chat Completions"
+			)));
+		}
+		if ws
+			.filters
+			.as_ref()
+			.and_then(|f| f.allowed_domains.as_deref())
+			.is_some_and(|d| !d.is_empty())
+		{
+			return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+				"Responses web_search filters.allowed_domains cannot be enforced by Chat Completions"
+			)));
+		}
+		if ws
+			.search_content_types
+			.as_deref()
+			.is_some_and(|t| !t.is_empty())
+		{
+			return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+				"Responses web_search search_content_types cannot be enforced by Chat Completions"
+			)));
+		}
+		let search_context_size = ws.search_context_size.map(|size| match size {
+			responses::WebSearchToolSearchContextSize::Low => completions::WebSearchContextSize::Low,
+			responses::WebSearchToolSearchContextSize::Medium => {
+				completions::WebSearchContextSize::Medium
+			},
+			responses::WebSearchToolSearchContextSize::High => completions::WebSearchContextSize::High,
+		});
+		let user_location = ws
+			.user_location
+			.as_ref()
+			.map(|loc| completions::WebSearchUserLocation {
+				r#type: completions::WebSearchUserLocationType::Approximate,
+				approximate: completions::WebSearchLocation {
+					country: loc.country.clone(),
+					region: loc.region.clone(),
+					city: loc.city.clone(),
+					timezone: loc.timezone.clone(),
+				},
+			});
+		Ok(completions::WebSearchOptions {
+			search_context_size,
+			user_location,
+			max_uses: None,
+			allowed_domains: None,
+			blocked_domains: None,
 		})
 	}
 
@@ -551,6 +716,34 @@ pub mod to_responses {
 		}))
 	}
 
+	// `async_openai::types::responses::UrlCitationBody` has private fields, so construct
+	// `responses::Annotation::UrlCitation` through serde_json.
+	fn translate_annotations(
+		annotations: Option<&[completions::Annotation]>,
+	) -> Vec<responses::Annotation> {
+		annotations
+			.into_iter()
+			.flatten()
+			.filter_map(|ann| match ann {
+				completions::Annotation::UrlCitation { url_citation } => {
+					match serde_json::from_value(serde_json::json!({
+						"type": "url_citation",
+						"url": url_citation.url,
+						"title": url_citation.title,
+						"start_index": url_citation.start_index,
+						"end_index": url_citation.end_index,
+					})) {
+						Ok(ann) => Some(ann),
+						Err(err) => {
+							tracing::debug!(error = %err, "skipping url_citation annotation that failed to convert to Responses format");
+							None
+						},
+					}
+				},
+			})
+			.collect()
+	}
+
 	fn translate_response_internal(resp: completions::Response, model: &str) -> responses::Response {
 		let response_id = format!("resp_{:016x}", rand::rng().random::<u64>());
 		let response_builder = types::responses::ResponseBuilder::new(response_id, model.to_string());
@@ -578,7 +771,7 @@ pub mod to_responses {
 			if let Some(content) = &choice.message.content {
 				text_parts.push(responses::OutputMessageContent::OutputText(
 					responses::OutputTextContent {
-						annotations: vec![],
+						annotations: translate_annotations(choice.message.annotations.as_deref()),
 						logprobs: None,
 						text: content.clone(),
 					},
@@ -698,10 +891,9 @@ pub mod to_responses {
 		namespaces: Option<std::sync::Arc<crate::conversion::namespace_tools::NamespaceToolMap>>,
 	) -> Body {
 		use responses::{
-			FunctionToolCall, OutputContent, OutputItem, OutputStatus, OutputTextContent, ReasoningItem,
-			ResponseContentPartAddedEvent, ResponseFunctionCallArgumentsDeltaEvent,
-			ResponseOutputItemAddedEvent, ResponseReasoningTextDeltaEvent, ResponseStreamEvent,
-			ResponseTextDeltaEvent,
+			FunctionToolCall, OutputItem, OutputStatus, ReasoningItem,
+			ResponseFunctionCallArgumentsDeltaEvent, ResponseOutputItemAddedEvent,
+			ResponseReasoningTextDeltaEvent, ResponseStreamEvent, ResponseTextDeltaEvent,
 		};
 
 		let mut last_token_at: Option<Instant> = None;
@@ -726,6 +918,7 @@ pub mod to_responses {
 		// The full text, for `output_text.done` and the finished items: clients
 		// (the SDKs' `get_final_response()`) read those, not the deltas.
 		let mut text = String::new();
+		let mut annotations: Vec<responses::Annotation> = Vec::new();
 		let mut pending_stop_reason: Option<completions::FinishReason> = None;
 		let mut pending_usage: Option<completions::Usage> = None;
 
@@ -756,6 +949,7 @@ pub mod to_responses {
 								&mut next_output_index,
 								&sent_content_part,
 								&text,
+								&annotations,
 								&log,
 								response_builder,
 								&mut completion,
@@ -862,24 +1056,13 @@ pub mod to_responses {
 									&mut next_output_index,
 									&message_item_id,
 								);
-								if !sent_content_part {
-									sent_content_part = true;
-									sequence_number += 1;
-									events.push((
-										"event",
-										ResponseStreamEvent::ResponseContentPartAdded(ResponseContentPartAddedEvent {
-											sequence_number,
-											item_id: message_item_id.clone(),
-											output_index: message_output_index,
-											content_index: 0,
-											part: OutputContent::OutputText(OutputTextContent {
-												text: String::new(),
-												annotations: Vec::new(),
-												logprobs: None,
-											}),
-										}),
-									));
-								}
+								open_content_part(
+									&mut events,
+									&mut sequence_number,
+									&mut sent_content_part,
+									message_output_index,
+									&message_item_id,
+								);
 
 								record_token(&mut last_token_at, &log);
 
@@ -895,6 +1078,44 @@ pub mod to_responses {
 										logprobs: None,
 									}),
 								));
+							}
+
+							if !flushed && let Some(delta_annotations) = choice.delta.annotations.as_deref() {
+								let translated = translate_annotations(Some(delta_annotations));
+								if !translated.is_empty() {
+									let message_output_index = open_message(
+										&mut events,
+										&mut sequence_number,
+										&mut message_output_index,
+										&mut next_output_index,
+										&message_item_id,
+									);
+									open_content_part(
+										&mut events,
+										&mut sequence_number,
+										&mut sent_content_part,
+										message_output_index,
+										&message_item_id,
+									);
+									for ann in translated {
+										let annotation_index = annotations.len() as u32;
+										annotations.push(ann.clone());
+										sequence_number += 1;
+										events.push((
+											"event",
+											ResponseStreamEvent::ResponseOutputTextAnnotationAdded(
+												responses::ResponseOutputTextAnnotationAddedEvent {
+													sequence_number,
+													output_index: message_output_index,
+													content_index: 0,
+													annotation_index,
+													item_id: message_item_id.clone(),
+													annotation: Some(ann),
+												},
+											),
+										));
+									}
+								}
 							}
 
 							if let Some(tcs) = &choice.delta.tool_calls {
@@ -1012,6 +1233,7 @@ pub mod to_responses {
 								&mut next_output_index,
 								&sent_content_part,
 								&text,
+								&annotations,
 								&log,
 								response_builder,
 								&mut completion,
@@ -1041,6 +1263,37 @@ pub mod to_responses {
 				log.update(|r| r.response.inter_chunk_latencies.record(gap));
 			},
 		}
+	}
+
+	/// Emits `content_part.added` once when the message's output_text part first opens.
+	fn open_content_part(
+		events: &mut Vec<(&'static str, responses::ResponseStreamEvent)>,
+		sequence_number: &mut u64,
+		sent_content_part: &mut bool,
+		message_output_index: u32,
+		message_item_id: &str,
+	) {
+		if *sent_content_part {
+			return;
+		}
+		*sent_content_part = true;
+		*sequence_number += 1;
+		events.push((
+			"event",
+			responses::ResponseStreamEvent::ResponseContentPartAdded(
+				responses::ResponseContentPartAddedEvent {
+					sequence_number: *sequence_number,
+					item_id: message_item_id.to_string(),
+					output_index: message_output_index,
+					content_index: 0,
+					part: responses::OutputContent::OutputText(responses::OutputTextContent {
+						text: String::new(),
+						annotations: Vec::new(),
+						logprobs: None,
+					}),
+				},
+			),
+		));
 	}
 
 	/// Emits the message's `output_item.added` the first time it is needed and returns its index.
@@ -1088,6 +1341,7 @@ pub mod to_responses {
 		next_output_index: &mut u32,
 		sent_content_part: &bool,
 		text: &str,
+		annotations: &[responses::Annotation],
 		log: &StreamingUsageGuard,
 		response_builder: &types::responses::ResponseBuilder,
 		completion: &mut Option<String>,
@@ -1240,14 +1494,14 @@ pub mod to_responses {
 					output_index: message_output_index,
 					content_index: 0,
 					part: OutputContent::OutputText(OutputTextContent {
-						annotations: Vec::new(),
+						annotations: annotations.to_vec(),
 						logprobs: None,
 						text: text.to_string(),
 					}),
 				}),
 			));
 			content.push(OutputMessageContent::OutputText(OutputTextContent {
-				annotations: Vec::new(),
+				annotations: annotations.to_vec(),
 				logprobs: None,
 				text: text.to_string(),
 			}));

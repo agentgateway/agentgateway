@@ -167,13 +167,22 @@ pub mod from_completions {
 			mime_from_ext_token(hint).map(str::to_string)
 		}
 	}
+	#[cfg(test)]
 	pub fn translate(req: &types::completions::Request) -> Result<Vec<u8>, AIError> {
-		let out = build_request(req)?;
+		translate_for_backend(req, true)
+	}
+
+	pub fn translate_for_backend(
+		req: &types::completions::Request,
+		supports_exclude_domains: bool,
+	) -> Result<Vec<u8>, AIError> {
+		let out = build_request_for_backend(req, supports_exclude_domains)?;
 		serde_json::to_vec(&out).map_err(AIError::RequestMarshal)
 	}
 
-	pub(super) fn build_request(
+	fn build_request_for_backend(
 		req: &types::completions::Request,
+		supports_exclude_domains: bool,
 	) -> Result<vg::GenerateContentRequest, AIError> {
 		let model = req
 			.model
@@ -199,8 +208,29 @@ pub mod from_completions {
 			rest: Value::Null,
 		});
 
-		let tools = build_tools(req);
-		let tool_config = build_tool_config(req);
+		let tools = build_tools(req, supports_exclude_domains)?;
+		let has_web_search = tools.iter().any(|t| t.rest.get("googleSearch").is_some());
+		let has_function_declarations = tools.iter().any(|t| !t.function_declarations.is_empty());
+		let web_search_disabled = req
+			.rest
+			.get("web_search_options")
+			.is_some_and(|v| !v.is_null())
+			&& !has_web_search;
+		let tool_config = if (has_web_search || web_search_disabled) && !has_function_declarations {
+			if has_web_search
+				&& req
+					.tool_choice
+					.as_ref()
+					.is_some_and(|tc| tc.as_str() != Some("auto"))
+			{
+				tracing::warn!(
+					"omitting toolConfig for search-only Gemini request without functionDeclarations"
+				);
+			}
+			None
+		} else {
+			build_tool_config(req)
+		};
 		let generation_config = build_generation_config(req, model);
 
 		let cached_content = req
@@ -225,6 +255,15 @@ pub mod from_completions {
 		let labels = req.rest.get("labels").and_then(|v| v.as_object().cloned());
 
 		let (system_instruction, tools, tool_config) = if cached_content.is_some() {
+			if req
+				.rest
+				.get("web_search_options")
+				.is_some_and(|v| !v.is_null())
+			{
+				return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+					"Gemini does not support web_search_options alongside cachedContent"
+				)));
+			}
 			let dropped: Vec<&str> = [
 				("systemInstruction", system_instruction.is_some()),
 				("tools", !tools.is_empty()),
@@ -628,38 +667,105 @@ pub mod from_completions {
 		});
 	}
 
-	fn build_tools(req: &types::completions::Request) -> Vec<vg::Tool> {
-		let Some(tools) = &req.tools else {
-			return Vec::new();
-		};
-		let decls: Vec<vg::FunctionDeclaration> = tools
-			.iter()
-			.filter_map(|t| t.get("function"))
-			.map(|f| vg::FunctionDeclaration {
-				name: f
-					.get("name")
-					.and_then(Value::as_str)
-					.unwrap_or_default()
-					.to_string(),
-				description: f
-					.get("description")
-					.and_then(Value::as_str)
-					.map(str::to_string),
-				parameters_json_schema: f
-					.get("parameters")
-					.filter(|v| !v.is_null())
-					.map(normalize_gemini_schema),
-				rest: Default::default(),
-			})
-			.collect();
-		if decls.is_empty() {
-			Vec::new()
-		} else {
-			vec![vg::Tool {
-				function_declarations: decls,
-				rest: Default::default(),
-			}]
+	fn build_tools(
+		req: &types::completions::Request,
+		supports_exclude_domains: bool,
+	) -> Result<Vec<vg::Tool>, AIError> {
+		let mut out = Vec::new();
+		if let Some(tools) = &req.tools {
+			let decls: Vec<vg::FunctionDeclaration> = tools
+				.iter()
+				.filter_map(|t| t.get("function"))
+				.map(|f| vg::FunctionDeclaration {
+					name: f
+						.get("name")
+						.and_then(Value::as_str)
+						.unwrap_or_default()
+						.to_string(),
+					description: f
+						.get("description")
+						.and_then(Value::as_str)
+						.map(str::to_string),
+					parameters_json_schema: f
+						.get("parameters")
+						.filter(|v| !v.is_null())
+						.map(normalize_gemini_schema),
+					rest: Default::default(),
+				})
+				.collect();
+			if !decls.is_empty() {
+				out.push(vg::Tool {
+					function_declarations: decls,
+					rest: Default::default(),
+				});
+			}
 		}
+		if let Some(ws_tool) = build_web_search_tool(req, supports_exclude_domains)? {
+			if !out.is_empty() {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"web_search_options cannot be combined with function tools on Gemini generateContent"
+				)));
+			}
+			out.push(ws_tool);
+		}
+		Ok(out)
+	}
+
+	fn build_web_search_tool(
+		req: &types::completions::Request,
+		supports_exclude_domains: bool,
+	) -> Result<Option<vg::Tool>, AIError> {
+		let Some(raw) = req.rest.get("web_search_options").filter(|v| !v.is_null()) else {
+			return Ok(None);
+		};
+		// When the caller explicitly disabled tools with tool_choice: "none", omit googleSearch
+		// so Gemini does not execute a hosted search.
+		if req.tool_choice.as_ref().and_then(Value::as_str) == Some("none") {
+			return Ok(None);
+		}
+		let opts: types::completions::typed::WebSearchOptions = serde_json::from_value(raw.clone())
+			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Completions, err))?;
+
+		if opts.search_context_size.is_some() {
+			tracing::warn!(
+				"web_search_options.search_context_size is not supported by Gemini grounding; ignoring"
+			);
+		}
+		if opts.user_location.is_some() {
+			tracing::warn!(
+				"web_search_options.user_location is not supported by Gemini grounding; ignoring"
+			);
+		}
+		if opts.max_uses.is_some() {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"web_search_options.max_uses is not supported by Gemini grounding"
+			)));
+		}
+		if opts
+			.allowed_domains
+			.as_deref()
+			.is_some_and(|d| !d.is_empty())
+		{
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"web_search_options.allowed_domains is not supported by Gemini grounding"
+			)));
+		}
+
+		let google_search = match opts.blocked_domains {
+			Some(domains) if !domains.is_empty() => {
+				if !supports_exclude_domains {
+					return Err(AIError::UnsupportedConversion(strng::literal!(
+						"web_search_options.blocked_domains is not supported by the Gemini Developer API"
+					)));
+				}
+				json!({ "excludeDomains": domains })
+			},
+			_ => json!({}),
+		};
+		Ok(Some(vg::Tool {
+			function_declarations: Vec::new(),
+			rest: json!({ "googleSearch": google_search }),
+		}))
 	}
 
 	fn build_tool_config(req: &types::completions::Request) -> Option<vg::ToolConfig> {
@@ -1116,6 +1222,103 @@ pub mod to_completions {
 		}
 	}
 
+	fn byte_to_char_offset(text: &str, byte_offset: usize) -> usize {
+		if byte_offset == 0 {
+			return 0;
+		}
+		if byte_offset >= text.len() {
+			return text.chars().count();
+		}
+		let mut boundary = byte_offset;
+		while boundary > 0 && !text.is_char_boundary(boundary) {
+			boundary -= 1;
+		}
+		if boundary != byte_offset {
+			tracing::warn!(
+				byte_offset,
+				boundary,
+				"Gemini grounding offset landed mid-codepoint; char index truncated"
+			);
+		}
+		text[..boundary].chars().count()
+	}
+
+	/// Resolve `GroundingMetadata` supports against visible text parts indexed by `Segment.partIndex`.
+	/// `part_spans[part_idx]` holds `(char_offset_in_concatenated_content, part_text)` for visible
+	/// non-thought text parts, or `None` for thought / non-text parts.
+	fn extract_grounding_citations(
+		supports: &[vg::GroundingSupport],
+		chunks: &[vg::GroundingChunk],
+		part_spans: &[Option<(usize, &str)>],
+	) -> Vec<completions::Annotation> {
+		supports
+			.iter()
+			.flat_map(|support| {
+				let Some(segment) = &support.segment else {
+					return Vec::new();
+				};
+				let part_idx = segment.part_index.unwrap_or(0);
+				let Some((part_char_offset, part_text)) = part_spans.get(part_idx).and_then(|s| *s) else {
+					tracing::debug!(
+						part_idx,
+						num_parts = part_spans.len(),
+						"skipping Gemini grounding support targeting non-text or out-of-range part"
+					);
+					return Vec::new();
+				};
+				let start_byte = segment.start_index.unwrap_or(0);
+				let end_byte = segment.end_index.unwrap_or(0);
+				if start_byte >= end_byte {
+					return Vec::new();
+				}
+				let start_char =
+					part_char_offset.saturating_add(byte_to_char_offset(part_text, start_byte));
+				let end_char = part_char_offset.saturating_add(byte_to_char_offset(part_text, end_byte));
+				if start_char >= end_char {
+					return Vec::new();
+				}
+				let start_index = u32::try_from(start_char).unwrap_or(u32::MAX);
+				let end_index = u32::try_from(end_char).unwrap_or(u32::MAX);
+				support
+					.grounding_chunk_indices
+					.iter()
+					.filter_map(|&chunk_index| {
+						let chunk = chunks.get(chunk_index)?;
+						let source = chunk.web.as_ref().or(chunk.retrieved_context.as_ref())?;
+						let url = source.uri.as_deref().filter(|u| !u.is_empty())?;
+						Some(completions::Annotation::UrlCitation {
+							url_citation: completions::UrlCitation {
+								url: url.to_string(),
+								title: source.title.clone().unwrap_or_default(),
+								start_index,
+								end_index,
+							},
+						})
+					})
+					.collect::<Vec<_>>()
+			})
+			.collect()
+	}
+
+	fn visible_part_spans(content: Option<&vg::Content>) -> Vec<Option<(usize, &str)>> {
+		let Some(content) = content else {
+			return Vec::new();
+		};
+		let mut char_offset = 0usize;
+		content
+			.parts
+			.iter()
+			.map(|part| match part {
+				vg::Part::Text(t) if t.thought != Some(true) => {
+					let span = (char_offset, t.text.as_str());
+					char_offset += t.text.chars().count();
+					Some(span)
+				},
+				_ => None,
+			})
+			.collect()
+	}
+
 	fn build_choice(index: u32, cand: &vg::Candidate, request_id: &str) -> completions::ChatChoice {
 		let decoded = decode_parts(cand.content.as_ref());
 
@@ -1156,6 +1359,14 @@ pub mod to_completions {
 		};
 		let reasoning = (!decoded.reasoning.is_empty()).then_some(decoded.reasoning);
 		let tool_calls = has_tool_calls.then_some(tool_calls);
+		let annotations = cand
+			.grounding_metadata
+			.as_ref()
+			.map(|gm| {
+				let part_spans = visible_part_spans(cand.content.as_ref());
+				extract_grounding_citations(&gm.grounding_supports, &gm.grounding_chunks, &part_spans)
+			})
+			.filter(|anns| !anns.is_empty());
 
 		completions::ChatChoice {
 			rest: Default::default(),
@@ -1163,6 +1374,7 @@ pub mod to_completions {
 			message: completions::ResponseMessage {
 				content,
 				tool_calls,
+				annotations,
 				reasoning_content: reasoning,
 				// Known limitation: a Gemini-3 `thoughtSignature` on a reasoning-only turn (no tool call
 				// to carry it in a tool_call id) is dropped, since the OpenAI shape has no signature slot.
@@ -1221,6 +1433,14 @@ pub mod to_completions {
 		role_emitted: bool,
 		saw_function_call: bool,
 		tool_index: u32,
+		total_visible_chars: usize,
+		/// Coalesced parts matching `visible_part_spans` in non-streaming `build_choice`:
+		/// `None` for thought / non-text parts, `Some((char_offset, text))` for visible text parts.
+		stream_parts: Vec<Option<(usize, String)>>,
+		last_part_was_thought: bool,
+		grounding_chunks: Vec<vg::GroundingChunk>,
+		pending_annotations: Vec<completions::Annotation>,
+		pending_terminal: Option<completions::StreamResponse>,
 	}
 
 	impl StreamState {
@@ -1232,7 +1452,89 @@ pub mod to_completions {
 				role_emitted: false,
 				saw_function_call: false,
 				tool_index: 0,
+				total_visible_chars: 0,
+				stream_parts: Vec::new(),
+				last_part_was_thought: false,
+				grounding_chunks: Vec::new(),
+				pending_annotations: Vec::new(),
+				pending_terminal: None,
 			}
+		}
+
+		fn record_parts(&mut self, content: Option<&vg::Content>) {
+			let Some(content) = content else {
+				return;
+			};
+			// Only the first part in an SSE event continues the previous part slot; any
+			// subsequent part in a multi-part event opens an explicit new slot for `partIndex`.
+			for (part_pos, part) in content.parts.iter().enumerate() {
+				let may_coalesce = part_pos == 0;
+				match part {
+					vg::Part::Text(t) if t.thought == Some(true) => {
+						if !may_coalesce || !self.last_part_was_thought {
+							self.stream_parts.push(None);
+							self.last_part_was_thought = true;
+						}
+					},
+					vg::Part::Text(t) => {
+						self.last_part_was_thought = false;
+						if may_coalesce && let Some(Some((_, text))) = self.stream_parts.last_mut() {
+							text.push_str(&t.text);
+						} else {
+							self
+								.stream_parts
+								.push(Some((self.total_visible_chars, t.text.clone())));
+						}
+						self.total_visible_chars += t.text.chars().count();
+					},
+					_ => {
+						self.last_part_was_thought = false;
+						self.stream_parts.push(None);
+					},
+				}
+			}
+		}
+
+		pub(super) fn flush_pending(&mut self) -> Option<completions::StreamResponse> {
+			let annotations = (!self.pending_annotations.is_empty())
+				.then(|| std::mem::take(&mut self.pending_annotations));
+			if let Some(mut terminal) = self.pending_terminal.take() {
+				if let Some(anns) = annotations {
+					if let Some(choice) = terminal.choices.first_mut() {
+						choice.delta.annotations = Some(anns);
+					} else {
+						terminal.choices.push(completions::ChatChoiceStream {
+							delta: completions::StreamResponseDelta {
+								annotations: Some(anns),
+								..Default::default()
+							},
+							..Default::default()
+						});
+					}
+				}
+				return Some(terminal);
+			}
+			let anns = annotations?;
+			let id = self
+				.stream_id
+				.clone()
+				.unwrap_or_else(|| format!("vertex-gemini-{}", self.created));
+			Some(completions::StreamResponse {
+				id,
+				choices: vec![completions::ChatChoiceStream {
+					delta: completions::StreamResponseDelta {
+						annotations: Some(anns),
+						..Default::default()
+					},
+					..Default::default()
+				}],
+				created: self.created,
+				model: self.model_version.clone(),
+				service_tier: None,
+				system_fingerprint: None,
+				object: "chat.completion.chunk".to_string(),
+				usage: None,
+			})
 		}
 		pub(super) fn translate(
 			&mut self,
@@ -1306,49 +1608,116 @@ pub mod to_completions {
 			if !decoded.content.is_empty() {
 				delta.content = Some(decoded.content);
 			}
+			self.record_parts(cand.and_then(|c| c.content.as_ref()));
 			if !decoded.reasoning.is_empty() {
 				delta.reasoning_content = Some(decoded.reasoning);
 			}
 			if !tool_calls.is_empty() {
 				delta.tool_calls = Some(tool_calls);
 			}
+			if let Some(gm) = cand.and_then(|c| c.grounding_metadata.as_ref()) {
+				// Replace stored chunks whenever the current event carries a non-empty list so
+				// cumulative or per-event `groundingChunks` never corrupt 0-based chunk indices;
+				// fall back to previously seen chunks only when this event omits them.
+				if !gm.grounding_chunks.is_empty() {
+					self.grounding_chunks = gm.grounding_chunks.clone();
+				}
+				if !gm.grounding_supports.is_empty() {
+					let part_spans: Vec<Option<(usize, &str)>> = self
+						.stream_parts
+						.iter()
+						.map(|p| p.as_ref().map(|(off, text)| (*off, text.as_str())))
+						.collect();
+					for ann in
+						extract_grounding_citations(&gm.grounding_supports, &self.grounding_chunks, &part_spans)
+					{
+						if !self.pending_annotations.contains(&ann) {
+							self.pending_annotations.push(ann);
+						}
+					}
+				}
+			}
 
 			let has_delta = delta.role.is_some()
 				|| delta.content.is_some()
 				|| delta.reasoning_content.is_some()
 				|| delta.tool_calls.is_some();
-			// Gemini attaches cumulative usageMetadata to interim content chunks too; only surface it
-			// on a terminal chunk (one carrying finish_reason, or a usage-only chunk with no delta) so
-			// the client sees a single OpenAI-style final usage rather than a growing total on every
-			// chunk. Telemetry and rate-limit accounting read the cumulative counts separately in
-			// translate_stream, so suppressing it here does not affect them.
+			// Gemini attaches cumulative usageMetadata to interim content chunks too; only
+			// surface it on a terminal chunk (one carrying finish_reason, or a usage-only
+			// chunk with no delta) so the client sees a single OpenAI-style final usage.
+			let is_terminal = finish.is_some() || (!has_delta && chunk.usage_metadata.is_some());
 			let usage = chunk
 				.usage_metadata
 				.as_ref()
-				.filter(|_| finish.is_some() || !has_delta)
+				.filter(|_| is_terminal)
 				.map(build_usage);
-			let choices = if has_delta || finish.is_some() {
-				vec![completions::ChatChoiceStream {
-					delta,
-					finish_reason: finish,
-					..Default::default()
-				}]
-			} else {
-				vec![]
-			};
-			if choices.is_empty() && usage.is_none() {
+			let service_tier = chunk.usage_metadata.as_ref().and_then(openai_service_tier);
+
+			// Hold terminal state until `flush_pending()` on Done/Eof so any trailing
+			// `groundingMetadata` or final `usageMetadata` (even arriving after `finishReason`)
+			// lands together in one single terminal chunk before `[DONE]`.
+			if is_terminal {
+				if let Some(existing) = self.pending_terminal.as_mut() {
+					if let Some(f) = finish {
+						if let Some(choice) = existing.choices.first_mut() {
+							choice.finish_reason = Some(f);
+						} else {
+							existing.choices.push(completions::ChatChoiceStream {
+								delta,
+								finish_reason: Some(f),
+								..Default::default()
+							});
+						}
+					}
+					if let Some(u) = usage {
+						existing.usage = Some(u);
+					}
+					if let Some(tier) = service_tier {
+						existing.service_tier = Some(tier);
+					}
+					if existing.model.is_empty() && !self.model_version.is_empty() {
+						existing.model = self.model_version.clone();
+					}
+				} else {
+					let choices = if has_delta || finish.is_some() {
+						vec![completions::ChatChoiceStream {
+							delta,
+							finish_reason: finish,
+							..Default::default()
+						}]
+					} else {
+						vec![]
+					};
+					self.pending_terminal = Some(completions::StreamResponse {
+						id,
+						choices,
+						created: self.created,
+						model: self.model_version.clone(),
+						service_tier,
+						system_fingerprint: None,
+						object: "chat.completion.chunk".to_string(),
+						usage,
+					});
+				}
+				return None;
+			}
+			if !has_delta {
 				return None;
 			}
 
 			Some(completions::StreamResponse {
 				id,
-				choices,
+				choices: vec![completions::ChatChoiceStream {
+					delta,
+					finish_reason: None,
+					..Default::default()
+				}],
 				created: self.created,
 				model: self.model_version.clone(),
-				service_tier: chunk.usage_metadata.as_ref().and_then(openai_service_tier),
+				service_tier,
 				system_fingerprint: None,
 				object: "chat.completion.chunk".to_string(),
-				usage,
+				usage: None,
 			})
 		}
 	}
@@ -1373,51 +1742,51 @@ pub mod to_completions {
 			completions::StreamResponse,
 			_,
 		>(b, buffer_limit, move |ev| {
-			let chunk = match ev {
-				parse::sse::SseJsonEvent::Data(Ok(c)) => c,
+			let translated = match ev {
+				parse::sse::SseJsonEvent::Data(Ok(chunk)) => {
+					let now = Instant::now();
+					if !saw_token {
+						saw_token = true;
+						last_token_at = Some(now);
+						log.update(|r| r.response.first_token = Some(now));
+					} else if let Some(prev) = last_token_at.replace(now) {
+						let gap = now.duration_since(prev);
+						log.update(|r| r.response.inter_chunk_latencies.record(gap));
+					}
+					if let Some(m) = &chunk.model_version {
+						log.update(|r| {
+							if r.response.provider_model.is_none() {
+								r.response.provider_model = Some(strng::new(m));
+							}
+						});
+					}
+					record_provider_chunk(&log, &chunk);
+					if let Some(um) = &chunk.usage_metadata {
+						let (prompt, completion, total) = um.counts();
+						log.update(|r| {
+							r.response.input_tokens = Some(prompt);
+							r.response.output_tokens = Some(completion);
+							r.response.total_tokens = Some(total);
+							r.response.cached_input_tokens = um.cached_content_token_count;
+							r.response.reasoning_tokens = um.thoughts_token_count;
+							r.response.service_tier = um
+								.service_tier
+								.as_deref()
+								.or(um.traffic_type.as_deref())
+								.map(strng::new);
+						});
+					}
+					state.translate(&chunk)
+				},
 				parse::sse::SseJsonEvent::Data(Err(e)) => {
 					tracing::debug!("failed to parse gemini stream chunk: {e}");
 					return vec![];
 				},
-				parse::sse::SseJsonEvent::Done
-				| parse::sse::SseJsonEvent::Eof
-				| parse::sse::SseJsonEvent::Error => return vec![],
+				parse::sse::SseJsonEvent::Done | parse::sse::SseJsonEvent::Eof => state.flush_pending(),
+				parse::sse::SseJsonEvent::Error => return vec![],
 			};
 
-			let now = Instant::now();
-			if !saw_token {
-				saw_token = true;
-				last_token_at = Some(now);
-				log.update(|r| r.response.first_token = Some(now));
-			} else if let Some(prev) = last_token_at.replace(now) {
-				let gap = now.duration_since(prev);
-				log.update(|r| r.response.inter_chunk_latencies.record(gap));
-			}
-			if let Some(m) = &chunk.model_version {
-				log.update(|r| {
-					if r.response.provider_model.is_none() {
-						r.response.provider_model = Some(strng::new(m));
-					}
-				});
-			}
-			record_provider_chunk(&log, &chunk);
-			if let Some(um) = &chunk.usage_metadata {
-				let (prompt, completion, total) = um.counts();
-				log.update(|r| {
-					r.response.input_tokens = Some(prompt);
-					r.response.output_tokens = Some(completion);
-					r.response.total_tokens = Some(total);
-					r.response.cached_input_tokens = um.cached_content_token_count;
-					r.response.reasoning_tokens = um.thoughts_token_count;
-					r.response.service_tier = um
-						.service_tier
-						.as_deref()
-						.or(um.traffic_type.as_deref())
-						.map(strng::new);
-				});
-			}
-
-			match state.translate(&chunk) {
+			match translated {
 				// Gemini may omit modelVersion on a chunk
 				Some(mut sr) => {
 					if sr.model.is_empty() {

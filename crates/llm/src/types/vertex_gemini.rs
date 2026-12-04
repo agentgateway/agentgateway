@@ -376,6 +376,65 @@ pub struct Candidate {
 	pub finish_reason: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub index: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub grounding_metadata: Option<GroundingMetadata>,
+	#[serde(flatten, default)]
+	pub rest: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundingMetadata {
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub grounding_chunks: Vec<GroundingChunk>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub grounding_supports: Vec<GroundingSupport>,
+	#[serde(flatten, default)]
+	pub rest: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundingChunk {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub web: Option<GroundingChunkSource>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub retrieved_context: Option<GroundingChunkSource>,
+	#[serde(flatten, default)]
+	pub rest: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundingChunkSource {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub uri: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub title: Option<String>,
+	#[serde(flatten, default)]
+	pub rest: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundingSupport {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub segment: Option<GroundingSegment>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub grounding_chunk_indices: Vec<usize>,
+	#[serde(flatten, default)]
+	pub rest: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundingSegment {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub part_index: Option<usize>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub start_index: Option<usize>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub end_index: Option<usize>,
 	#[serde(flatten, default)]
 	pub rest: serde_json::Value,
 }

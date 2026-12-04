@@ -1,0 +1,49 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/web-search.json
+info:
+  model: claude-sonnet-4-5
+  messages:
+    - role: user
+      content: What is the latest Rust release?
+  web_search_options:
+    blocked_domains:
+      - spam.example.com
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "What is the latest Rust release?"
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "googleSearch": {
+          "excludeDomains": [
+            "spam.example.com"
+          ]
+        }
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-4-5",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "What is the latest Rust release?"
+      }
+    ]
+  }
+}

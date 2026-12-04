@@ -1140,16 +1140,19 @@ fn streaming_thought_and_answer_split() {
 #[test]
 fn streaming_tool_call_has_id_index_and_overrides_finish() {
 	let mut s = to_completions::StreamState::new();
-	let c = stream_chunk(
-		&mut s,
-		json!({
-			"responseId": "r1",
-			"candidates": [{ "content": { "role": "model", "parts": [
-				{ "functionCall": { "name": "get_weather", "args": { "city": "Berlin" } } }
-			]}, "finishReason": "STOP" }]
-		}),
-	)
-	.unwrap();
+	assert!(
+		stream_chunk(
+			&mut s,
+			json!({
+				"responseId": "r1",
+				"candidates": [{ "content": { "role": "model", "parts": [
+					{ "functionCall": { "name": "get_weather", "args": { "city": "Berlin" } } }
+				]}, "finishReason": "STOP" }]
+			}),
+		)
+		.is_none()
+	);
+	let c = serde_json::to_value(s.flush_pending().unwrap()).unwrap();
 	let tc = &c["choices"][0]["delta"]["tool_calls"][0];
 	assert_eq!(tc["index"], 0);
 	assert_eq!(tc["id"], "call_r1_0");
@@ -1214,14 +1217,17 @@ fn streaming_trailing_usage_chunk_has_empty_choices() {
 		&mut s,
 		json!({ "candidates": [{ "content": { "role": "model", "parts": [{ "text": "hi" }] } }] }),
 	);
-	let c = stream_chunk(
-		&mut s,
-		json!({ "usageMetadata": {
-			"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7,
-			"thoughtsTokenCount": 1, "cachedContentTokenCount": 3
-		}}),
-	)
-	.unwrap();
+	assert!(
+		stream_chunk(
+			&mut s,
+			json!({ "usageMetadata": {
+				"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7,
+				"thoughtsTokenCount": 1, "cachedContentTokenCount": 3
+			}}),
+		)
+		.is_none()
+	);
+	let c = serde_json::to_value(s.flush_pending().unwrap()).unwrap();
 	assert!(c["choices"].as_array().unwrap().is_empty());
 	assert_eq!(c["usage"]["prompt_tokens"], 5);
 	// completion_tokens includes thoughts (OpenAI semantics); the breakdown stays in details.
@@ -1253,16 +1259,19 @@ fn streaming_usage_suppressed_on_interim_content_chunks() {
 	);
 	assert_eq!(c1["choices"][0]["delta"]["content"], "hi");
 
-	// The final chunk (carrying finish_reason) surfaces the single, final cumulative usage.
-	let c2 = stream_chunk(
-		&mut s,
-		json!({
-			"candidates": [{ "content": { "role": "model", "parts": [{ "text": "!" }] },
-				"finishReason": "STOP" }],
-			"usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7 }
-		}),
-	)
-	.unwrap();
+	// The final chunk (carrying finish_reason) surfaces the single, final cumulative usage on flush.
+	assert!(
+		stream_chunk(
+			&mut s,
+			json!({
+				"candidates": [{ "content": { "role": "model", "parts": [{ "text": "!" }] },
+					"finishReason": "STOP" }],
+				"usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7 }
+			}),
+		)
+		.is_none()
+	);
+	let c2 = serde_json::to_value(s.flush_pending().unwrap()).unwrap();
 	assert_eq!(c2["usage"]["total_tokens"], 7);
 	assert_eq!(c2["choices"][0]["finish_reason"], "stop");
 }
@@ -1493,6 +1502,495 @@ mod passthrough {
 			);
 			assert_eq!(captured.lock().unwrap().response.total_tokens, None);
 		}
+	}
+
+	#[test]
+	fn web_search_options_translates_to_google_search_tool() {
+		// Search-only request with tool_choice: "auto" must omit toolConfig.
+		let empty = to_gemini(json!({
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "What is the weather?"}],
+			"tool_choice": "auto",
+			"web_search_options": {
+				"search_context_size": "medium",
+				"user_location": {"type": "approximate", "approximate": {"country": "US"}}
+			}
+		}));
+		assert_eq!(empty["tools"], json!([{"googleSearch": {}}]));
+		assert!(empty.get("toolConfig").is_none());
+
+		let with_blocked = to_gemini(json!({
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "Search docs"}],
+			"web_search_options": {
+				"blocked_domains": ["spam.example.com", "ads.example.com"]
+			}
+		}));
+		assert_eq!(
+			with_blocked["tools"],
+			json!([{"googleSearch": {"excludeDomains": ["spam.example.com", "ads.example.com"]}}])
+		);
+
+		// tool_choice: "none" must omit googleSearch and orphan toolConfig.
+		let disabled = to_gemini(json!({
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "No search"}],
+			"tool_choice": "none",
+			"web_search_options": {}
+		}));
+		assert!(disabled.get("tools").is_none());
+		assert!(disabled.get("toolConfig").is_none());
+
+		// Combining function declarations with googleSearch is unsupported on Gemini generateContent.
+		let combined: crate::types::completions::Request = serde_json::from_value(json!({
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "Search docs"}],
+			"tools": [{
+				"type": "function",
+				"function": {"name": "lookup", "parameters": {"type": "object"}}
+			}],
+			"web_search_options": {}
+		}))
+		.unwrap();
+		let err = from_completions::translate(&combined)
+			.expect_err("combining function tools and web_search_options must fail");
+		assert!(
+			matches!(&err, AIError::UnsupportedConversion(msg) if msg.contains("cannot be combined")),
+			"unexpected error: {err:?}"
+		);
+	}
+
+	#[rstest::rstest]
+	#[case::max_uses(json!({"max_uses": 2}), "max_uses")]
+	#[case::allowed_domains(json!({"allowed_domains": ["example.com"]}), "allowed_domains")]
+	fn web_search_options_rejects_unenforceable_restrictions(
+		#[case] web_search_options: Value,
+		#[case] expected_substr: &str,
+	) {
+		let req: crate::types::completions::Request = serde_json::from_value(json!({
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "Hello"}],
+			"web_search_options": web_search_options,
+		}))
+		.unwrap();
+		let err = from_completions::translate(&req).expect_err("expected unsupported conversion");
+		assert!(
+			matches!(&err, AIError::UnsupportedConversion(msg) if msg.contains(expected_substr)),
+			"unexpected error: {err:?}"
+		);
+	}
+
+	#[test]
+	fn blocked_domains_rejected_on_gemini_developer_api() {
+		let req: crate::types::completions::Request = serde_json::from_value(json!({
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "Hello"}],
+			"web_search_options": {"blocked_domains": ["spam.example.com"]},
+		}))
+		.unwrap();
+		let err = from_completions::translate_for_backend(&req, false)
+			.expect_err("Gemini Developer API does not support excludeDomains");
+		assert!(
+			matches!(&err, AIError::UnsupportedConversion(msg) if msg.contains("blocked_domains")),
+			"unexpected error: {err:?}"
+		);
+		assert!(from_completions::translate_for_backend(&req, true).is_ok());
+	}
+
+	#[test]
+	fn grounding_metadata_maps_part_index_and_utf8_char_offsets() {
+		// Part 0: thought (ignored)
+		// Part 1: "Café 🚀 " -> 11 bytes, 7 chars (chars 0..7)
+		// Part 2: "is 東京!" -> 10 bytes, 6 chars (chars 7..13)
+		let resp = json!({
+			"responseId": "resp_g1",
+			"modelVersion": "gemini-2.5-flash",
+			"candidates": [{
+				"content": {
+					"role": "model",
+					"parts": [
+						{"text": "thinking...", "thought": true},
+						{"text": "Café 🚀 "},
+						{"text": "is 東京!"}
+					]
+				},
+				"finishReason": "STOP",
+				"groundingMetadata": {
+					"groundingChunks": [
+						{"web": {"uri": "https://example.com/cafe", "title": "Cafe Guide"}},
+						{"retrievedContext": {"uri": "https://example.com/tokyo", "title": "Tokyo Wiki"}},
+						{"web": {"title": "Missing URI"}}
+					],
+					"groundingSupports": [
+						{
+							// Thought part (partIndex 0) must be skipped.
+							"segment": {"partIndex": 0, "startIndex": 0, "endIndex": 5},
+							"groundingChunkIndices": [0]
+						},
+						{
+							// Omitted startIndex defaults to 0 (proto3); bytes 0..10 of part 1 -> "Café 🚀" (chars 0..6)
+							"segment": {"partIndex": 1, "endIndex": 10},
+							"groundingChunkIndices": [0, 2, 99]
+						},
+						{
+							// Part 2 bytes 3..9 -> "東京" (part 2 chars 3..5 -> rebased 10..12)
+							"segment": {"partIndex": 2, "startIndex": 3, "endIndex": 9},
+							"groundingChunkIndices": [0, 1]
+						},
+						{
+							// Both bytes fall inside 🚀 (bytes 6..10 of part 1) -> post-clamping start == end -> skipped.
+							"segment": {"partIndex": 1, "startIndex": 7, "endIndex": 8},
+							"groundingChunkIndices": [0]
+						},
+						{
+							// Mid-codepoint start (byte 8 inside 🚀 -> char 5) to byte 11 -> chars 5..7
+							"segment": {"partIndex": 1, "startIndex": 8, "endIndex": 11},
+							"groundingChunkIndices": [1]
+						}
+					]
+				}
+			}]
+		});
+		let bytes = Bytes::from(serde_json::to_vec(&resp).unwrap());
+		let translated = to_completions::translate_response(&bytes).unwrap();
+		let out: Value = serde_json::from_slice(&translated.serialize().unwrap()).unwrap();
+
+		assert_eq!(out["choices"][0]["message"]["content"], "Café 🚀 is 東京!");
+		assert_eq!(
+			out["choices"][0]["message"]["annotations"],
+			json!([
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://example.com/cafe",
+						"title": "Cafe Guide",
+						"start_index": 0,
+						"end_index": 6
+					}
+				},
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://example.com/cafe",
+						"title": "Cafe Guide",
+						"start_index": 10,
+						"end_index": 12
+					}
+				},
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://example.com/tokyo",
+						"title": "Tokyo Wiki",
+						"start_index": 10,
+						"end_index": 12
+					}
+				},
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://example.com/tokyo",
+						"title": "Tokyo Wiki",
+						"start_index": 5,
+						"end_index": 7
+					}
+				}
+			])
+		);
+	}
+
+	#[test]
+	fn stream_grounding_handles_thinking_part_index_cumulative_chunks_and_post_finish_trailer() {
+		let mut state = to_completions::StreamState::new();
+		// Chunk 0: thought part (slot 0 = None).
+		let c0: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"responseId": "resp_gs1",
+			"modelVersion": "gemini-2.5-flash",
+			"candidates": [{
+				"content": {"role": "model", "parts": [{"text": "planning...", "thought": true}]}
+			}]
+		}))
+		.unwrap();
+		// Chunk 1: visible text starts (slot 1) + initial groundingChunks [A].
+		let c1: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"candidates": [{
+				"content": {"role": "model", "parts": [{"text": "Café "}]},
+				"groundingMetadata": {
+					"groundingChunks": [
+						{"web": {"uri": "https://example.com/cafe", "title": "Cafe"}}
+					]
+				}
+			}]
+		}))
+		.unwrap();
+		// Chunk 2: continues visible text (slot 1) + cumulative groundingChunks [A, B] with
+		// support referencing partIndex 1 and chunk index 1 (must resolve to B, not A!).
+		let c2: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"candidates": [{
+				"content": {"role": "model", "parts": [{"text": "東京"}]},
+				"groundingMetadata": {
+					"groundingChunks": [
+						{"web": {"uri": "https://example.com/cafe", "title": "Cafe"}},
+						{"web": {"uri": "https://example.com/tokyo", "title": "Tokyo"}}
+					],
+					"groundingSupports": [
+						{"segment": {"partIndex": 1, "startIndex": 6, "endIndex": 12}, "groundingChunkIndices": [1]}
+					]
+				}
+			}]
+		}))
+		.unwrap();
+		// Chunk 3: repeats the same support on finishReason: STOP (without groundingChunks -> falls back to stored [A, B]).
+		let c3: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"candidates": [{
+				"finishReason": "STOP",
+				"groundingMetadata": {
+					"groundingSupports": [
+						{"segment": {"partIndex": 1, "startIndex": 6, "endIndex": 12}, "groundingChunkIndices": [1]}
+					]
+				}
+			}]
+		}))
+		.unwrap();
+		// Chunk 4: post-finish trailer with a new citation for chunk 0 ("Café ") AND final usage.
+		let c4: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"candidates": [{
+				"groundingMetadata": {
+					"groundingSupports": [
+						{"segment": {"partIndex": 1, "startIndex": 0, "endIndex": 5}, "groundingChunkIndices": [0]}
+					]
+				}
+			}],
+			"usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15}
+		}))
+		.unwrap();
+
+		assert!(
+			state.translate(&c0).unwrap().choices[0]
+				.delta
+				.annotations
+				.is_none()
+		);
+		assert!(
+			state.translate(&c1).unwrap().choices[0]
+				.delta
+				.annotations
+				.is_none()
+		);
+		assert!(
+			state.translate(&c2).unwrap().choices[0]
+				.delta
+				.annotations
+				.is_none()
+		);
+		// Chunk 3 & 4 hold finish_reason and usage until flush_pending() so annotations,
+		// finish_reason, and final usage land together in one terminal chunk.
+		assert!(state.translate(&c3).is_none());
+		assert!(state.translate(&c4).is_none());
+
+		let flushed = serde_json::to_value(state.flush_pending().unwrap()).unwrap();
+		assert_eq!(flushed["choices"][0]["finish_reason"], "stop");
+		assert_eq!(flushed["usage"]["total_tokens"], 15);
+		assert_eq!(
+			flushed["choices"][0]["delta"]["annotations"],
+			json!([
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://example.com/tokyo",
+						"title": "Tokyo",
+						"start_index": 5,
+						"end_index": 7
+					}
+				},
+				{
+					"type": "url_citation",
+					"url_citation": {
+						"url": "https://example.com/cafe",
+						"title": "Cafe",
+						"start_index": 0,
+						"end_index": 4
+					}
+				}
+			])
+		);
+		assert!(state.flush_pending().is_none());
+
+		// Thought-to-text multi-part transition chunk keeps thought in slot 0 and answer in slot 1.
+		let mut transition_state = to_completions::StreamState::new();
+		let t0: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"responseId": "resp_tr",
+			"modelVersion": "gemini-2.5-flash",
+			"candidates": [{
+				"content": {"role": "model", "parts": [{"text": "plan", "thought": true}]}
+			}]
+		}))
+		.unwrap();
+		let t1: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"candidates": [{
+				"content": {"role": "model", "parts": [{"text": " done", "thought": true}, {"text": "Answer"}]},
+				"finishReason": "STOP",
+				"groundingMetadata": {
+					"groundingChunks": [{"web": {"uri": "https://example.com/a", "title": "A"}}],
+					"groundingSupports": [
+						{"segment": {"partIndex": 1, "startIndex": 0, "endIndex": 6}, "groundingChunkIndices": [0]}
+					]
+				}
+			}]
+		}))
+		.unwrap();
+		transition_state.translate(&t0);
+		transition_state.translate(&t1);
+		let tr_flushed = serde_json::to_value(transition_state.flush_pending().unwrap()).unwrap();
+		assert_eq!(
+			tr_flushed["choices"][0]["delta"]["annotations"],
+			json!([{
+				"type": "url_citation",
+				"url_citation": {
+					"url": "https://example.com/a",
+					"title": "A",
+					"start_index": 0,
+					"end_index": 6
+				}
+			}])
+		);
+
+		// Distinct text parts in a single SSE event preserve separate partIndex slots.
+		let mut multi_part_state = to_completions::StreamState::new();
+		let mp: vg::GenerateContentResponse = serde_json::from_value(json!({
+			"responseId": "resp_mp",
+			"modelVersion": "gemini-2.5-flash",
+			"candidates": [{
+				"content": {"role": "model", "parts": [{"text": "First."}, {"text": "Second."}]},
+				"finishReason": "STOP",
+				"groundingMetadata": {
+					"groundingChunks": [{"web": {"uri": "https://example.com/2", "title": "Two"}}],
+					"groundingSupports": [
+						{"segment": {"partIndex": 1, "startIndex": 0, "endIndex": 7}, "groundingChunkIndices": [0]}
+					]
+				}
+			}]
+		}))
+		.unwrap();
+		multi_part_state.translate(&mp);
+		let mp_flushed = serde_json::to_value(multi_part_state.flush_pending().unwrap()).unwrap();
+		assert_eq!(
+			mp_flushed["choices"][0]["delta"]["annotations"],
+			json!([{
+				"type": "url_citation",
+				"url_citation": {
+					"url": "https://example.com/2",
+					"title": "Two",
+					"start_index": 6,
+					"end_index": 13
+				}
+			}])
+		);
+	}
+
+	#[tokio::test]
+	async fn translate_stream_grounding_emits_single_terminal_chunk_with_model_fallback_before_done()
+	{
+		let sse = concat!(
+			"data: {\"responseId\":\"resp_e2e\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Rust is fast.\"}]}}]}\n\n",
+			"data: {\"candidates\":[{\"finishReason\":\"STOP\",\"groundingMetadata\":{\"groundingChunks\":[{\"web\":{\"uri\":\"https://rust-lang.org\",\"title\":\"Rust\"}}],\"groundingSupports\":[{\"segment\":{\"startIndex\":0,\"endIndex\":13},\"groundingChunkIndices\":[0]}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":3,\"totalTokenCount\":8}}\n\n",
+		);
+		let captured = captured_info();
+		let body = to_completions::translate_stream(
+			agent_http::Body::from(sse),
+			1024 * 1024,
+			"gemini-2.5-flash".into(),
+			StreamingUsageGuard::new(Box::new(Capture(captured.clone()))),
+			LogContentFields {
+				completion: true,
+				tool_calls: false,
+			},
+		);
+		let raw = body.collect().await.unwrap().to_bytes();
+		let text = String::from_utf8(raw.to_vec()).unwrap();
+		let lines: Vec<&str> = text
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.collect();
+		assert_eq!(*lines.last().unwrap(), "[DONE]");
+		let chunks: Vec<Value> = lines[..lines.len() - 1]
+			.iter()
+			.map(|line| serde_json::from_str(line).unwrap())
+			.collect();
+		assert_eq!(chunks.len(), 2);
+		assert_eq!(chunks[0]["choices"][0]["delta"]["content"], "Rust is fast.");
+		assert!(chunks[0]["choices"][0].get("finish_reason").is_none());
+		assert!(chunks[0]["usage"].is_null());
+
+		// Final chunk before [DONE] carries model fallback, annotations, finish_reason, and usage.
+		assert_eq!(chunks[1]["model"], "gemini-2.5-flash");
+		assert_eq!(chunks[1]["choices"][0]["finish_reason"], "stop");
+		assert_eq!(chunks[1]["usage"]["total_tokens"], 8);
+		assert_eq!(
+			chunks[1]["choices"][0]["delta"]["annotations"],
+			json!([{
+				"type": "url_citation",
+				"url_citation": {
+					"url": "https://rust-lang.org",
+					"title": "Rust",
+					"start_index": 0,
+					"end_index": 13
+				}
+			}])
+		);
+	}
+
+	#[tokio::test]
+	async fn translate_stream_merges_grounding_arriving_after_finish_into_single_terminal_chunk() {
+		let sse = concat!(
+			"data: {\"responseId\":\"resp_post\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Rust is fast.\"}]}}]}\n\n",
+			"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":3,\"totalTokenCount\":8}}\n\n",
+			"data: {\"candidates\":[{\"groundingMetadata\":{\"groundingChunks\":[{\"web\":{\"uri\":\"https://rust-lang.org\",\"title\":\"Rust\"}}],\"groundingSupports\":[{\"segment\":{\"startIndex\":0,\"endIndex\":13},\"groundingChunkIndices\":[0]}]}}]}\n\n",
+		);
+		let captured = captured_info();
+		let body = to_completions::translate_stream(
+			agent_http::Body::from(sse),
+			1024 * 1024,
+			"gemini-2.5-flash".into(),
+			StreamingUsageGuard::new(Box::new(Capture(captured.clone()))),
+			LogContentFields::default(),
+		);
+		let raw = body.collect().await.unwrap().to_bytes();
+		let text = String::from_utf8(raw.to_vec()).unwrap();
+		let lines: Vec<&str> = text
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.collect();
+		assert_eq!(*lines.last().unwrap(), "[DONE]");
+		let chunks: Vec<Value> = lines[..lines.len() - 1]
+			.iter()
+			.map(|line| serde_json::from_str(line).unwrap())
+			.collect();
+		assert_eq!(chunks.len(), 2);
+		assert_eq!(chunks[0]["choices"][0]["delta"]["content"], "Rust is fast.");
+		assert_eq!(chunks[1]["choices"][0]["finish_reason"], "stop");
+		assert_eq!(chunks[1]["usage"]["total_tokens"], 8);
+		assert_eq!(
+			chunks[1]["choices"][0]["delta"]["annotations"][0]["url_citation"]["url"],
+			"https://rust-lang.org"
+		);
+	}
+
+	#[test]
+	fn web_search_options_rejected_with_cached_content() {
+		let req: crate::types::completions::Request = serde_json::from_value(json!({
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "News?"}],
+			"cachedContent": "projects/p/locations/l/cachedContents/123",
+			"web_search_options": {"blocked_domains": ["spam.example.com"]}
+		}))
+		.unwrap();
+		let err = from_completions::translate_for_backend(&req, true)
+			.expect_err("cachedContent + web_search_options must fail");
+		assert!(
+			matches!(&err, crate::AIError::UnsupportedConversion(msg) if msg.contains("cachedContent")),
+			"unexpected error: {err:?}"
+		);
 	}
 }
 

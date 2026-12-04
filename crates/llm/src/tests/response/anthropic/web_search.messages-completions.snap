@@ -1,0 +1,80 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/web_search.json
+info:
+  id: msg_01WebSearchTest
+  type: message
+  role: assistant
+  model: claude-sonnet-4-5
+  content:
+    - type: text
+      text: "Let me look that up. "
+    - type: server_tool_use
+      id: srvtoolu_01WebSearch
+      name: web_search
+      input:
+        query: latest Rust release
+    - type: web_search_tool_result
+      tool_use_id: srvtoolu_01WebSearch
+      content:
+        - type: web_search_result
+          url: "https://blog.rust-lang.org/"
+          title: Rust Blog
+    - type: text
+      text: The latest Rust release is available on the Rust Blog.
+      citations:
+        - type: web_search_result_location
+          url: "https://blog.rust-lang.org/"
+          title: Rust Blog
+          cited_text: latest Rust release
+          encrypted_index: enc_1
+  stop_reason: end_turn
+  stop_sequence: ~
+  usage:
+    input_tokens: 25
+    output_tokens: 40
+---
+{
+  "response": {
+    "model": "claude-sonnet-4-5",
+    "usage": {
+      "prompt_tokens": 25,
+      "completion_tokens": 40,
+      "total_tokens": 65
+    },
+    "choices": [
+      {
+        "message": {
+          "content": "Let me look that up. The latest Rust release is available on the Rust Blog.",
+          "role": "assistant",
+          "annotations": [
+            {
+              "type": "url_citation",
+              "url_citation": {
+                "end_index": 75,
+                "start_index": 21,
+                "title": "Rust Blog",
+                "url": "https://blog.rust-lang.org/"
+              }
+            }
+          ]
+        },
+        "index": 0,
+        "finish_reason": "stop"
+      }
+    ],
+    "id": "[id]",
+    "created": "[date]",
+    "object": "chat.completion"
+  },
+  "parsed": {
+    "input_tokens": 25,
+    "output_tokens": 40,
+    "total_tokens": 65,
+    "provider_model": "claude-sonnet-4-5",
+    "response_id": "msg_01WebSearchTest",
+    "finish_reasons": [
+      "end_turn"
+    ]
+  }
+}
