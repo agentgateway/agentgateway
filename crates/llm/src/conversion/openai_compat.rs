@@ -922,14 +922,16 @@ pub mod to_responses {
 									}
 
 									let is_new = !tool_calls.contains_key(&tool_index);
-									if is_new {
+
+									let entry = tool_calls.entry(tool_index).or_insert_with(|| {
 										let item_id = format!("call_{:016x}", rand::rng().random::<u64>());
 										if let Some(signature) = tc.thought_signature() {
 											let output_index = next_output_index;
 											next_output_index += 1;
+											let reasoning_id = format!("rs_{:016x}", rand::rng().random::<u64>());
 											let item = |status| {
 												OutputItem::Reasoning(ReasoningItem {
-													id: Some(format!("rs_{:016x}", rand::rng().random::<u64>())),
+													id: Some(reasoning_id.clone()),
 													summary: vec![],
 													content: None,
 													encrypted_content: Some(
@@ -965,14 +967,8 @@ pub mod to_responses {
 										}
 										let output_index = next_output_index;
 										next_output_index += 1;
-										tool_calls.insert(
-											tool_index,
-											(item_id, String::new(), String::new(), output_index),
-										);
-									}
-									let entry = tool_calls
-										.get_mut(&tool_index)
-										.expect("the tool call was inserted above");
+										(item_id, String::new(), String::new(), output_index)
+									});
 
 									if let Some(function) = &tc.function {
 										if let Some(name) = &function.name {
