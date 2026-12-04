@@ -2606,3 +2606,12 @@ async fn initialize_falls_back_when_client_requests_modern_only_version() {
 	let value = serde_json::to_value(first).unwrap();
 	assert_eq!(value["result"]["protocolVersion"], json!("2025-11-25"));
 }
+
+#[rstest]
+#[case::params("get", "/v1/products/{productId}", "getV1ProductsProductId")]
+#[case::root("get", "/", "get")]
+#[case::mixed_param_segment("get", "/files/{name}.json", "getFilesName_json")]
+#[case::separators_kept("post", "/pet-store/user_profiles", "postPet-storeUser_profiles")]
+fn test_derive_tool_name(#[case] verb: &str, #[case] route: &str, #[case] expected: &str) {
+	assert_eq!(super::derive_tool_name(verb, route), expected);
+}
