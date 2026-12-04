@@ -103,6 +103,15 @@ jobs:
     - name: Lint
       run: make lint
 
+  semconv-live-check:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+    - name: Check span attributes against the pinned semantic conventions
+      run: make semconv-live-check
+
   #### UI jobs ####
   ui-lint:
     runs-on: ubuntu-24.04
