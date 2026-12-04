@@ -1364,6 +1364,102 @@ async fn stateless_vnext_tools_list_reaches_upstream() {
 	);
 }
 
+// Regression test for https://github.com/agentgateway/agentgateway/issues/4697: a transport
+// failure on an MCP backend must be retried like any other upstream call failure.
+#[tokio::test]
+async fn retry_policy_retries_mcp_transport_failure() {
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+	// The first connection is closed without a response; the second serves tools/list.
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let upstream = tokio::spawn(async move {
+		let mut second_request = String::new();
+		for attempt in 0..2 {
+			let (mut socket, _) = listener.accept().await.unwrap();
+			let mut request = Vec::new();
+			let mut header_end = None;
+			let mut content_length = 0usize;
+			loop {
+				let mut buffer = [0; 1024];
+				let read = socket.read(&mut buffer).await.unwrap();
+				assert_ne!(read, 0, "proxy closed before sending the full request");
+				request.extend_from_slice(&buffer[..read]);
+				if header_end.is_none()
+					&& let Some(pos) = request.windows(4).position(|w| w == b"\r\n\r\n")
+				{
+					header_end = Some(pos + 4);
+					let headers = String::from_utf8_lossy(&request[..pos]).to_lowercase();
+					for line in headers.lines() {
+						if let Some(v) = line.strip_prefix("content-length:") {
+							content_length = v.trim().parse().unwrap();
+						}
+					}
+				}
+				if let Some(end) = header_end
+					&& request.len() >= end + content_length
+				{
+					break;
+				}
+			}
+			if attempt == 0 {
+				drop(socket);
+				continue;
+			}
+			second_request = String::from_utf8_lossy(&request).to_string();
+			let body = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}"#;
+			let response = format!(
+				"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+				body.len()
+			);
+			socket.write_all(response.as_bytes()).await.unwrap();
+		}
+		second_request
+	});
+
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_mcp_backend(addr, false, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+	t.attach_route_policy(serde_json::json!({
+		"retry": {"attempts": 1, "backoff": "100ms", "codes": [500, 502, 503]}
+	}))
+	.await;
+	let io = t.serve_real_listener(BIND_KEY).await;
+
+	let client = reqwest::Client::new();
+	let body = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "tools/list",
+		"params": {
+			"_meta": {
+				"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+				"io.modelcontextprotocol/clientInfo": {"name": "probe-client", "version": "0"},
+				"io.modelcontextprotocol/clientCapabilities": {}
+			}
+		}
+	});
+	let resp = mcp_json_post(&client, &format!("http://{io}/mcp"), &body)
+		.header("mcp-protocol-version", "2026-07-28")
+		.header("mcp-method", "tools/list")
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::OK);
+	let text = resp.text().await.unwrap();
+	assert!(
+		text.contains("echo"),
+		"expected the upstream tools, got {text}"
+	);
+	let second_request = upstream.await.unwrap();
+	assert!(
+		second_request.to_lowercase().contains("x-retry-attempt: 1"),
+		"expected a retry attempt to reach the upstream, got: {second_request}"
+	);
+}
+
 #[tokio::test]
 async fn modern_client_multiplex_mixed_servers_falls_back_to_legacy_initialize() {
 	let down = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
