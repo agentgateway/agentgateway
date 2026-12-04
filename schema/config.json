@@ -267,6 +267,17 @@
             "null"
           ]
         },
+        "eccCurve": {
+          "description": "Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf\ncertificates. Defaults to P256.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EccCurve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "serviceAccount": {
           "description": "Kubernetes service account for this gateway, used in its SPIFFE identity.",
           "type": [
@@ -1084,6 +1095,14 @@
         }
       },
       "additionalProperties": false
+    },
+    "EccCurve": {
+      "description": "Elliptic curve for workload keys and CSR signatures.",
+      "type": "string",
+      "enum": [
+        "P256",
+        "P384"
+      ]
     },
     "RawStandardAttributes": {
       "type": "object",
