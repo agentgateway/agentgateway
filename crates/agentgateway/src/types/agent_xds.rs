@@ -390,6 +390,7 @@ impl TryFrom<proto::agent::tls_config::KeyExchangeGroup>
 			proto::agent::tls_config::KeyExchangeGroup::P256 => Ok(Kx::P256),
 			proto::agent::tls_config::KeyExchangeGroup::P384 => Ok(Kx::P384),
 			proto::agent::tls_config::KeyExchangeGroup::X25519Mlkem768 => Ok(Kx::X25519_MLKEM768),
+			proto::agent::tls_config::KeyExchangeGroup::Mlkem1024 => Ok(Kx::MLKEM1024),
 		}
 	}
 }

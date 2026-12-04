@@ -565,6 +565,8 @@ func convertTLSKeyExchangeGroups(groups []agentgateway.KeyExchangeGroup) []api.T
 			out = append(out, api.TLSConfig_P384)
 		case agentgateway.KeyExchangeGroupX25519MLKEM768:
 			out = append(out, api.TLSConfig_X25519_MLKEM768)
+		case agentgateway.KeyExchangeGroupMLKEM1024:
+			out = append(out, api.TLSConfig_MLKEM1024)
 		default:
 			logger.Warn("unknown tls key exchange group", "key_exchange_group", group)
 			continue

@@ -584,6 +584,7 @@ const (
 	TLSConfig_P256                           TLSConfig_KeyExchangeGroup = 2
 	TLSConfig_P384                           TLSConfig_KeyExchangeGroup = 3
 	TLSConfig_X25519_MLKEM768                TLSConfig_KeyExchangeGroup = 4
+	TLSConfig_MLKEM1024                      TLSConfig_KeyExchangeGroup = 5
 )
 
 // Enum value maps for TLSConfig_KeyExchangeGroup.
@@ -594,6 +595,7 @@ var (
 		2: "P256",
 		3: "P384",
 		4: "X25519_MLKEM768",
+		5: "MLKEM1024",
 	}
 	TLSConfig_KeyExchangeGroup_value = map[string]int32{
 		"KEY_EXCHANGE_GROUP_UNSPECIFIED": 0,
@@ -601,6 +603,7 @@ var (
 		"P256":                           2,
 		"P384":                           3,
 		"X25519_MLKEM768":                4,
+		"MLKEM1024":                      5,
 	}
 )
 
@@ -19342,7 +19345,7 @@ const file_resource_proto_rawDesc = "" +
 	"\t_endpoint\x1a\x12\n" +
 	"\x10OpenAIModerationB\n" +
 	"\n" +
-	"\bprovider\"\xeb\v\n" +
+	"\bprovider\"\xfa\v\n" +
 	"\tTLSConfig\x12\x12\n" +
 	"\x04cert\x18\x01 \x01(\fR\x04cert\x12\x1f\n" +
 	"\vprivate_key\x18\x02 \x01(\fR\n" +
@@ -19386,14 +19389,15 @@ const file_resource_proto_rawDesc = "" +
 	"-TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256\x10\x06\x12)\n" +
 	"%TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384\x10\a\x12)\n" +
 	"%TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256\x10\b\x12/\n" +
-	"+TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256\x10\t\"k\n" +
+	"+TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256\x10\t\"z\n" +
 	"\x10KeyExchangeGroup\x12\"\n" +
 	"\x1eKEY_EXCHANGE_GROUP_UNSPECIFIED\x10\x00\x12\n" +
 	"\n" +
 	"\x06X25519\x10\x01\x12\b\n" +
 	"\x04P256\x10\x02\x12\b\n" +
 	"\x04P384\x10\x03\x12\x13\n" +
-	"\x0fX25519_MLKEM768\x10\x04B\a\n" +
+	"\x0fX25519_MLKEM768\x10\x04\x12\r\n" +
+	"\tMLKEM1024\x10\x05B\a\n" +
 	"\x05_rootB\x0e\n" +
 	"\f_min_versionB\x0e\n" +
 	"\f_max_version\"\xc2\x01\n" +

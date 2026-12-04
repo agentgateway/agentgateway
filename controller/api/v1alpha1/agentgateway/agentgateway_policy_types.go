@@ -952,6 +952,7 @@ const (
 	KeyExchangeGroupP256           KeyExchangeGroup = "P-256"
 	KeyExchangeGroupP384           KeyExchangeGroup = "P-384"
 	KeyExchangeGroupX25519MLKEM768 KeyExchangeGroup = "X25519_MLKEM768"
+	KeyExchangeGroupMLKEM1024      KeyExchangeGroup = "MLKEM1024"
 )
 
 // +kubebuilder:validation:AtLeastOneFieldSet
