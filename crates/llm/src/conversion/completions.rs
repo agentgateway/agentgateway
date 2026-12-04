@@ -733,8 +733,6 @@ pub fn passthrough_stream(
 		log_content.tool_calls.then(std::collections::HashMap::new);
 	let buffer_limit = agent_http::response_buffer_limit(&resp);
 	resp.map(|b| {
-		let mut seen_provider = false;
-		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
 		parse::sse::json_passthrough::<types::completions::typed::StreamResponse>(
 			b,
@@ -785,24 +783,26 @@ pub fn passthrough_stream(
 							}
 						}
 						let now = Instant::now();
-						if !saw_token {
-							saw_token = true;
-							last_token_at = Some(now);
-							log.update(|r| {
-								r.response.first_token = Some(now);
-							});
-						} else if let Some(prev) = last_token_at.replace(now) {
-							let gap = now.duration_since(prev);
-							log.update(|r| r.response.inter_chunk_latencies.record(gap));
-						}
-						if !seen_provider {
-							seen_provider = true;
-							log.update(|r| {
+						let gap = last_token_at
+							.replace(now)
+							.map(|prev| now.duration_since(prev));
+						log.update(|r| {
+							match gap {
+								None => r.response.first_token = Some(now),
+								Some(gap) => r.response.inter_chunk_latencies.record(gap),
+							}
+							if r.response.provider_model.is_none() && !f.model.is_empty() {
 								r.response.provider_model = Some(strng::new(&f.model));
+							}
+							if r.response.response_id.is_none() && !f.id.is_empty() {
 								r.response.response_id = Some(strng::new(&f.id));
-								r.response.service_tier = f.service_tier.as_deref().map(Into::into);
-							});
-						}
+							}
+							if r.response.service_tier.is_none()
+								&& let Some(tier) = f.service_tier.as_deref()
+							{
+								r.response.service_tier = Some(tier.into());
+							}
+						});
 						if let Some(u) = f.usage {
 							log.update(|r| {
 								r.response.input_tokens = Some(u.prompt_tokens as u64);
