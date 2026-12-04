@@ -296,3 +296,66 @@ fn completions_to_responses_omits_the_message_item_for_a_tool_call_only_reply(
 		.collect();
 	assert_eq!(types, ["function_call"]);
 }
+
+struct NoopReporter;
+
+impl crate::StreamingUsageReporter for NoopReporter {
+	fn update(&self, _: &mut dyn FnMut(&mut crate::LLMInfo)) {}
+	fn report_usage(&mut self) {}
+}
+
+fn chunk(delta: Value, finish_reason: Option<&str>) -> String {
+	let chunk = json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion.chunk",
+		"created": 1772656915,
+		"model": "gpt-5.1",
+		"choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+	});
+	format!("data: {chunk}\n\n")
+}
+
+/// The `response.output_item.done` items in the order a streaming client receives them.
+async fn streamed_done_items(chunks: &[String]) -> Vec<Value> {
+	use http_body_util::BodyExt;
+
+	let body = agent_http::Body::from(format!("{}data: [DONE]\n\n", chunks.concat()));
+	let translated = to_responses::translate_stream(
+		body,
+		1024 * 1024,
+		crate::StreamingUsageGuard::new(Box::new(NoopReporter)),
+		crate::LogContentFields {
+			completion: true,
+			tool_calls: true,
+		},
+		None,
+	);
+	let bytes = translated.collect().await.unwrap().to_bytes();
+	String::from_utf8(bytes.to_vec())
+		.unwrap()
+		.lines()
+		.filter_map(|line| line.strip_prefix("data: "))
+		.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+		.filter(|event| event["type"] == "response.output_item.done")
+		.collect()
+}
+
+#[tokio::test]
+async fn streamed_tool_call_only_reply_has_no_message_item() {
+	let chunks = [
+		chunk(json!({"role": "assistant", "content": ""}), None),
+		chunk(
+			json!({"tool_calls": [{"index": 0, "id": "c1", "type": "function",
+				"function": {"name": "shell", "arguments": "{}"}}]}),
+			None,
+		),
+		chunk(json!({}), Some("tool_calls")),
+	];
+
+	let done = streamed_done_items(&chunks).await;
+	let types: Vec<_> = done
+		.iter()
+		.map(|event| event["item"]["type"].as_str().unwrap())
+		.collect();
+	assert_eq!(types, ["function_call"]);
+}
