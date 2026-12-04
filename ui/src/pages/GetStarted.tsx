@@ -2,6 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Button } from 'antd';
 import { useEffect, useState } from 'react';
 
+import type { RuntimeInfo } from '@/api/runtimeApi';
 import { gatewayOptions } from '@/components/GatewayBindingEditor';
 import {
 	ButtonLink,
@@ -13,12 +14,13 @@ import {
 } from '@/components/Primitives';
 import { startupGatewayRefs } from '@/config';
 import {
-	useEffectiveGatewayConfig,
+	runtimeConfigError,
+	useConfigResourcesByKind,
 	useEnableSurface,
-	useMcpConfigData,
-	useTrafficConfigData
+	useRawGatewayConfig,
+	useRuntimeInfo
 } from '@/hooks';
-import type { GatewayConfig } from '@/types';
+import { trafficGatewayMap } from '@/traffic';
 
 type SurfaceKind = 'llm' | 'mcp' | 'traffic';
 
@@ -27,7 +29,7 @@ const surfaceConfig: Record<
 	{
 		title: string;
 		description: string;
-		enabled: (config: GatewayConfig | undefined) => boolean;
+		enabled: (config: RuntimeInfo['config']) => boolean;
 		destination: string;
 		destinationLabel: string;
 	}
@@ -49,8 +51,7 @@ const surfaceConfig: Record<
 	traffic: {
 		title: 'Enable Traffic',
 		description: 'Add traffic settings to the configuration, then set up gateways and routes.',
-		enabled: config =>
-			Boolean(config && ('gateways' in config || 'routes' in config || 'binds' in config)),
+		enabled: config => Boolean(config?.traffic),
 		destination: '/traffic/gateways',
 		destinationLabel: 'Continue to gateways'
 	}
@@ -69,33 +70,22 @@ export function TrafficGetStartedPage() {
 }
 
 function GetStartedPage(props: { surface: SurfaceKind }) {
-	const config = useEffectiveGatewayConfig();
-	const mcpData = useMcpConfigData();
-	const trafficData = useTrafficConfigData();
+	const runtime = useRuntimeInfo();
+	// The gateway choice is offered for LLM and MCP only.
+	const chooseGateway = props.surface === 'llm' || props.surface === 'mcp';
+	const rawConfig = useRawGatewayConfig({ enabled: chooseGateway });
+	const gatewayQuery = useConfigResourcesByKind('traffic.gateway', { enabled: chooseGateway });
 	const enableSurface = useEnableSurface();
 	const navigate = useNavigate();
 	const surface = surfaceConfig[props.surface];
-	const effectiveConfig =
-		props.surface === 'mcp'
-			? mcpData.data
-			: props.surface === 'traffic'
-				? trafficData.data
-				: config.data;
-	const loading =
-		config.isLoading ||
-		(props.surface === 'mcp' && mcpData.isLoading) ||
-		(props.surface === 'traffic' && trafficData.isLoading);
+	const loading = runtime.isLoading || rawConfig.isLoading || gatewayQuery.isLoading;
 	const configError =
-		config.error ??
-		(props.surface === 'mcp'
-			? mcpData.error
-			: props.surface === 'traffic'
-				? trafficData.error
-				: null);
-	const enabled = surface.enabled(effectiveConfig);
+		runtime.error ?? rawConfig.error ?? gatewayQuery.error ?? runtimeConfigError(runtime.data);
+	const enabled = surface.enabled(runtime.data?.config);
 	const [gateway, setGateway] = useState('');
-	const options = gatewayOptions(trafficData.data ?? config.data);
-	const defaultGateways = startupGatewayRefs(trafficData.data ?? config.data);
+	const gateways = { gateways: trafficGatewayMap(gatewayQuery.data?.resources) };
+	const options = gatewayOptions(gateways);
+	const defaultGateways = startupGatewayRefs({ ...gateways, ui: rawConfig.data?.ui });
 
 	useEffect(() => {
 		if (!loading && !configError && enabled) {
@@ -144,7 +134,7 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 			) : null}
 
 			<Panel className="surface-enable-panel">
-				{!enabled && (props.surface === 'llm' || props.surface === 'mcp') ? (
+				{!enabled && chooseGateway ? (
 					<details className="schema-details">
 						<summary>Advanced</summary>
 						<FieldGroup label="Gateway">
@@ -175,7 +165,7 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 					) : (
 						<Button
 							type="primary"
-							disabled={loading || enableSurface.isPending}
+							disabled={loading || Boolean(configError) || enableSurface.isPending}
 							onClick={() => void enable()}
 						>
 							Enable

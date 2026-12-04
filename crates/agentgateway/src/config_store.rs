@@ -818,6 +818,7 @@ fn prune_file_mcp_endpoint(config: &mut Value, endpoint: &str) {
 
 /// Lists the resources defined in a file-backed config. API keys are listed as `llm.apiKey`
 /// resources rather than inside `llm.policy/apiKey`; settings list the fields set in the file.
+/// API keys and routes without an ID are listed as `@index:<position>`.
 pub(crate) fn file_config_resources(
 	config: &Value,
 	kind: Option<ConfigResourceKind>,
@@ -833,7 +834,23 @@ pub(crate) fn file_config_resources(
 	for kind in kinds {
 		let items: Vec<(String, Value)> = match file_resource_collection(kind) {
 			Some(FileResourceCollection::List(path)) => array(path)
-				.filter_map(|value| Some((resource_id(kind, value).ok()?, value.clone())))
+				.enumerate()
+				.filter_map(|(index, value)| {
+					let id = match resource_id(kind, value) {
+						Ok(id) => id,
+						// Routes may be unnamed; they are listed by position.
+						Err(_)
+							if matches!(
+								kind,
+								ConfigResourceKind::TrafficRoute | ConfigResourceKind::TrafficTcpRoute
+							) =>
+						{
+							format!("@index:{index}")
+						},
+						Err(_) => return None,
+					};
+					Some((id, value.clone()))
+				})
 				.collect(),
 			Some(FileResourceCollection::Map(path)) => crate::json::traverse(config, path)
 				.and_then(Value::as_object)

@@ -232,8 +232,12 @@ struct RuntimeInfo {
 struct RuntimeConfigInfo {
 	llm: bool,
 	mcp: bool,
+	/// Whether the config has a `ui` section.
+	ui: bool,
 	traffic: bool,
 	binds: bool,
+	/// Whether `config.database` is set.
+	database: bool,
 	endpoints: runtime_endpoints::RuntimeEndpoints,
 }
 
@@ -427,8 +431,12 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 		RuntimeConfigInfo {
 			llm: set("llm"),
 			mcp: set("mcp"),
+			ui: config.get("ui").is_some(),
 			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
 			binds,
+			database: config
+				.pointer("/config/database")
+				.is_some_and(|value| !value.is_null()),
 			endpoints: runtime_endpoints::endpoints(&config),
 		}
 	});

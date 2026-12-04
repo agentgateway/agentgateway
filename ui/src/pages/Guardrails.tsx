@@ -36,7 +36,13 @@ import type {
 	RequestRejection1,
 	Webhook
 } from '@/gateway-config';
-import { useDeleteConfigResource, useLlmConfigData, useUpsertPolicyResource } from '@/hooks';
+import {
+	useConfigResourcesByKind,
+	useDeleteConfigResource,
+	useRawGatewayConfig,
+	useRuntimeInfo,
+	useUpsertPolicyResource
+} from '@/hooks';
 import { deepEqual, mergeEdits } from '@/mergeEdits';
 import { BackendPoliciesField } from '@/policies/PolicyFormControls';
 import { cleanEmpty } from '@/policies/policyUtils';
@@ -187,14 +193,18 @@ function GuardrailProviderIcon(props: { src: string; alt: string }) {
 }
 
 export function GuardrailsPage() {
-	const { config, rawConfig, hybrid, policies, isLoading, error } = useLlmConfigData();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const policyQuery = useConfigResourcesByKind('llm.policy');
+	const resource = policyQuery.data?.resources.find(resource => resource.id === 'guardrails');
+	const guardrails = (resource?.value ?? null) as LlmGuardrail | null;
+	const fileOwned = resource?.source === 'file';
+	const isLoading = runtime.isLoading || policyQuery.isLoading;
+	const error = runtime.error ?? policyQuery.error;
+	const diffConfig = useRawGatewayConfig({ enabled: !isLoading && !(hybrid && !fileOwned) });
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
-	const guardrails = (policies.guardrails ?? null) as LlmGuardrail | null;
-	const fileOwned = Boolean(
-		rawConfig.data?.llm?.policies && Object.hasOwn(rawConfig.data.llm.policies, 'guardrails')
-	);
 	const saving = upsertPolicy.isPending || deleteResource.isPending;
 	const saveError = upsertPolicy.error?.message ?? deleteResource.error?.message ?? null;
 	const [removeAllOpen, setRemoveAllOpen] = useState(false);
@@ -248,11 +258,15 @@ export function GuardrailsPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
+				) : policyQuery.forbidden ? (
+					<StatusBanner state="warn" title="Guardrails are hidden">
+						Your access does not include viewing LLM policies.
+					</StatusBanner>
 				) : (
 					<GuardrailsEditor
 						key={JSON.stringify(guardrails ?? emptyGuardrails())}
 						initial={guardrails ?? emptyGuardrails()}
-						config={config.data}
+						config={diffConfig.data}
 						help={help}
 						databaseBacked={hybrid && !fileOwned}
 						saving={saving}

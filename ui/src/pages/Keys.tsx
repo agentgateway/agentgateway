@@ -13,7 +13,7 @@ import {
 	Trash2,
 	X
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { BudgetStatus, BudgetStatusResponse } from '@/api/budgetsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
@@ -35,13 +35,15 @@ import {
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
-import { getApiKeyPolicy, isDatabaseConfigResource, upsertVirtualKey } from '@/config';
+import { getApiKeyPolicy, upsertVirtualKey } from '@/config';
 import { hasKeyValue, keyDisplay, keyHintMetadata, keyValue } from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import {
 	useBudgetStatus,
+	useConfigResourcesByKind,
 	useDeleteConfigResource,
-	useLlmConfigData,
+	useRawGatewayConfig,
+	useRuntimeInfo,
 	useUpsertConfigResource,
 	useUpsertPolicyResource
 } from '@/hooks';
@@ -63,16 +65,25 @@ const apiKeyIdMetadata = 'agentgateway.dev/id';
 const keyHashSupported = Boolean(globalThis.crypto?.subtle);
 
 export function KeysPage() {
-	const {
-		config,
-		rawConfig,
-		hybrid,
-		resources,
-		policies,
-		apiKeys: keys,
-		isLoading,
-		error
-	} = useLlmConfigData();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const keyQuery = useConfigResourcesByKind('llm.apiKey');
+	const policyQuery = useConfigResourcesByKind('llm.policy');
+	const modelQuery = useConfigResourcesByKind('llm.model');
+	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel');
+	const keyResources = useMemo(() => keyQuery.data?.resources ?? [], [keyQuery.data]);
+	const keys = useMemo(() => keyResources.map(resource => resource.value), [keyResources]);
+	const modelSuggestions = useMemo(
+		() =>
+			[...(modelQuery.data?.resources ?? []), ...(virtualModelQuery.data?.resources ?? [])]
+				.map(resource => resource.value.name)
+				.filter((name): name is string => typeof name === 'string'),
+		[modelQuery.data, virtualModelQuery.data]
+	);
+	const policyResource = policyQuery.data?.resources.find(resource => resource.id === 'apiKey');
+	const isLoading = runtime.isLoading || keyQuery.isLoading || policyQuery.isLoading;
+	const error = runtime.error ?? keyQuery.error ?? policyQuery.error;
+	const forbidden = keyQuery.forbidden || policyQuery.forbidden;
 	const upsertResource = useUpsertConfigResource();
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
@@ -80,10 +91,8 @@ export function KeysPage() {
 		enabled: keys.some(key => key.budgets?.length)
 	});
 	const help = useSchemaHelp();
-	const policy = (policies.apiKey ?? null) as LlmApiKeyPolicy | null;
-	const filePolicyOwned = Boolean(
-		rawConfig.data?.llm?.policies && Object.hasOwn(rawConfig.data.llm.policies, 'apiKey')
-	);
+	const policy = (policyResource?.value ?? null) as LlmApiKeyPolicy | null;
+	const filePolicyOwned = policyResource?.source === 'file';
 	const policyReadOnly = hybrid && filePolicyOwned;
 	const [editing, setEditing] = useState<{
 		previousKey?: string;
@@ -108,17 +117,25 @@ export function KeysPage() {
 		upsertPolicy.error?.message ??
 		deleteResource.error?.message ??
 		null;
-	const unavailable = isLoading || Boolean(error);
+	const unavailable = isLoading || Boolean(error) || forbidden;
+	const keyEditorOpen = Boolean(activeEditing) || advancedOpen;
+	const fileOwnedEditing = activeEditing
+		? !hybrid || (Boolean(activeEditing.previousKey) && !databaseKeyId(activeEditing.key))
+		: advancedOpen && !(hybrid && !filePolicyOwned);
+	const diffConfig = useRawGatewayConfig({ enabled: keyEditorOpen && fileOwnedEditing });
+
+	function keyResource(key: VirtualApiKey) {
+		return keyResources.find(resource => keyValue(resource.value) === keyValue(key));
+	}
 
 	function databaseKeyId(key: VirtualApiKey) {
-		const id = keyId(key);
-		return hybrid && id && isDatabaseConfigResource(resources, 'llm.apiKey', id) ? id : undefined;
+		const resource = keyResource(key);
+		return hybrid && resource?.source === 'database' ? resource.id : undefined;
 	}
 
 	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
 		const previous = previousKey ? keys.find(item => keyValue(item) === previousKey) : undefined;
-		const previousIndex = previous ? keys.indexOf(previous) : -1;
-		const previousId = previous ? keyId(previous) || `@index:${previousIndex}` : undefined;
+		const previousId = previous ? keyResource(previous)?.id : undefined;
 		const value = structuredClone(key);
 		if (value.metadata && typeof value.metadata === 'object') {
 			value.metadata = withoutServerMetadata(metadataObject(value.metadata));
@@ -140,8 +157,7 @@ export function KeysPage() {
 	}
 
 	function removeKey(key: VirtualApiKey) {
-		const index = keys.indexOf(key);
-		const id = keyId(key) || (index >= 0 ? `@index:${index}` : '');
+		const id = keyResource(key)?.id;
 		if (!id) return;
 		deleteResource.mutate(
 			{ kind: 'llm.apiKey', id },
@@ -231,6 +247,10 @@ export function KeysPage() {
 				) : error ? (
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
+					</StatusBanner>
+				) : forbidden ? (
+					<StatusBanner state="warn" title="Keys are hidden">
+						Your access does not include viewing virtual API keys and their policy.
 					</StatusBanner>
 				) : !policy ? (
 					<EmptyState
@@ -371,7 +391,9 @@ export function KeysPage() {
 				<KeyEditor
 					key={activeEditing.previousKey ?? 'new'}
 					initial={activeEditing.key}
-					config={config.data}
+					config={diffConfig.data}
+					databaseConfigured={Boolean(runtime.data?.config?.database)}
+					modelSuggestions={modelSuggestions}
 					previousKey={activeEditing.previousKey}
 					help={help}
 					existingKeys={keys}
@@ -429,7 +451,7 @@ export function KeysPage() {
 			) : null}
 			{advancedOpen && !unavailable ? (
 				<AdvancedSettingsDrawer
-					config={config.data}
+					config={diffConfig.data}
 					policy={policy}
 					databaseBacked={hybrid && !filePolicyOwned}
 					readOnly={policyReadOnly}
@@ -621,6 +643,8 @@ function KeyEditor(props: {
 	previousKey?: string;
 	help: SchemaHelp;
 	existingKeys: VirtualApiKey[];
+	databaseConfigured: boolean;
+	modelSuggestions: string[];
 	databaseBacked: boolean;
 	saving: boolean;
 	saveError?: string | null;
@@ -696,10 +720,6 @@ function KeyEditor(props: {
 				budget.limit.amount < 0 ||
 				(budget.limit.unit === 'Tokens' && !Number.isInteger(budget.limit.amount))
 		) || new Set(budgetNames).size !== budgetNames.length;
-	const modelSuggestions = [
-		...(props.config?.llm?.models ?? []).map(model => model.name),
-		...(props.config?.llm?.virtualModels ?? []).map(model => model.name)
-	].filter((name): name is string => typeof name === 'string');
 	const merged = useMergedEdits(props.previousKey ? props.initial : undefined, virtualKey(), [
 		'$defs',
 		'LocalAPIKey'
@@ -926,7 +946,7 @@ function KeyEditor(props: {
 					)
 				}
 			>
-				{!props.config?.config?.database ? (
+				{!props.databaseConfigured ? (
 					<StatusBanner state="warn" title="Database required">
 						API key budgets require <code>config.database</code> to be configured.
 					</StatusBanner>
@@ -988,7 +1008,7 @@ function KeyEditor(props: {
 						onChange={value => update({ allowedModels: value })}
 						placeholder="gpt-5.5 or openai/*"
 						emptyText="No model patterns configured."
-						suggestions={modelSuggestions}
+						suggestions={props.modelSuggestions}
 					/>
 				) : null}
 				{submitted && modelError ? (
