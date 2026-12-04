@@ -43,6 +43,9 @@ impl Debug for Client {
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectTimeout(pub Duration);
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DynamicBackendAddressValidation;
+
 pub struct Call {
 	pub req: http::Request,
 	pub target: Target,
@@ -659,6 +662,10 @@ impl Client {
 	}
 
 	pub async fn simple_call(&self, req: http::Request) -> Result<http::Response, ProxyError> {
+		let dynamic_backend = req
+			.extensions()
+			.get::<DynamicBackendAddressValidation>()
+			.is_some();
 		let host = req
 			.uri()
 			.host()
@@ -677,8 +684,34 @@ impl Client {
 		} else {
 			ApplicationTransport::Plaintext
 		};
-		let target = Target::from((host.trim_start_matches('[').trim_end_matches(']'), port));
-		let transport = self.callout_transport(Transport::Plain(app), &target);
+		let mut target = Target::from((host.trim_start_matches('[').trim_end_matches(']'), port));
+		let mut transport = self.callout_transport(Transport::Plain(app), &target);
+		if dynamic_backend && transport.skip_dns_resolution() {
+			let resolution = self.connector.resolve_target(false, &target).await?;
+			if !self.allow_dynamic_loopback {
+				check_dynamic_backend_resolution(
+					resolution,
+					&self.connector.backend_config.dynamic_backend_blocked_cidrs,
+				)?;
+			}
+			let TargetResolution::Resolved(address) = resolution else {
+				return Err(ProxyError::DynamicBackendAddressDenied);
+			};
+			match &mut transport {
+				Transport::Tunnel(app, tunnel)
+					if tunnel.connect || matches!(app, ApplicationTransport::Tls(_)) =>
+				{
+					if let (ApplicationTransport::Tls(tls), Target::Hostname(host, _)) = (app, &target) {
+						tls.hostname_override = Some(
+							rustls_pki_types::ServerName::try_from(host.to_string())
+								.map_err(|error| ProxyError::Processing(anyhow::Error::new(error)))?,
+						);
+					}
+					target = Target::Address(address);
+				},
+				_ => return Err(ProxyError::DynamicBackendAddressDenied),
+			}
+		}
 		let tcp = req
 			.extensions()
 			.get::<ConnectTimeout>()
@@ -696,7 +729,7 @@ impl Client {
 					max_connection_duration: None,
 					backend: None,
 				},
-				dynamic_backend: false,
+				dynamic_backend,
 			})
 			.await
 	}
