@@ -738,23 +738,15 @@ pub mod reply {
 			parts.push(ReplyPart::Refusal(refusal));
 		}
 
-		let hit_token_limit = choice.finish_reason == Some(wire::FinishReason::Length);
 		for (idx, call) in message.tool_calls.into_iter().flatten().enumerate() {
 			let path = || format!("choices[0].message.tool_calls[{idx}]");
 			let wire::MessageToolCalls::Function(call) = call else {
 				dropped.unread(path);
 				continue;
 			};
-			let arguments = match parse_tool_input(&call.function.arguments, hit_token_limit) {
-				ParsedToolInput::Complete(input) => input,
-				ParsedToolInput::Recovered(input) => {
-					dropped.unread(|| format!("{}.function.arguments", path()));
-					input
-				},
-				ParsedToolInput::Unusable => {
-					dropped.unread(path);
-					continue;
-				},
+			let Some(arguments) = tool_input(&call.function.arguments) else {
+				dropped.unread(path);
+				continue;
 			};
 			// A Gemini thought signature rides in a reasoning part placed before its tool call.
 			if let Some(signature) = call.thought_signature() {
@@ -780,72 +772,15 @@ pub mod reply {
 		})
 	}
 
-	enum ParsedToolInput {
-		Complete(Map<String, Value>),
-		Recovered(Map<String, Value>),
-		Unusable,
-	}
-
-	fn parse_tool_input(arguments: &str, hit_token_limit: bool) -> ParsedToolInput {
+	fn tool_input(arguments: &str) -> Option<Map<String, Value>> {
 		if arguments.trim().is_empty() {
-			return ParsedToolInput::Complete(Map::new());
+			return Some(Map::new());
 		}
 		match serde_json::from_str::<Value>(arguments) {
-			Ok(Value::Object(input)) => ParsedToolInput::Complete(input),
-			Ok(Value::Null) => ParsedToolInput::Complete(Map::new()),
-			Err(err) if hit_token_limit && err.is_eof() => truncated_tool_input(arguments)
-				.map_or(ParsedToolInput::Unusable, ParsedToolInput::Recovered),
-			_ => ParsedToolInput::Unusable,
+			Ok(Value::Object(input)) => Some(input),
+			Ok(Value::Null) => Some(Map::new()),
+			_ => None,
 		}
-	}
-
-	fn truncated_tool_input(arguments: &str) -> Option<Map<String, Value>> {
-		let arguments = arguments.trim_start();
-		if !arguments.starts_with('{') {
-			return None;
-		}
-		let parse_with_closing_brace =
-			|text: &str| match serde_json::from_str::<Value>(&format!("{text}}}")) {
-				Ok(Value::Object(input)) => Some(input),
-				_ => None,
-			};
-		// A trailing 1 could be the start of 12, so wait for a delimiter before keeping it.
-		if !arguments.ends_with(|c: char| c.is_ascii_digit())
-			&& let Some(input) = parse_with_closing_brace(arguments)
-		{
-			return Some(input);
-		}
-		parse_with_closing_brace(&arguments[..complete_members_end(arguments)])
-	}
-
-	fn complete_members_end(arguments: &str) -> usize {
-		// With no complete member, keep only the opening brace.
-		let mut prefix_end = 1;
-		let mut depth = 0usize;
-		let mut in_string = false;
-		let mut escaped = false;
-		for (index, c) in arguments.char_indices() {
-			if escaped {
-				escaped = false;
-				continue;
-			}
-			if in_string {
-				match c {
-					'\\' => escaped = true,
-					'"' => in_string = false,
-					_ => {},
-				}
-				continue;
-			}
-			match c {
-				'"' => in_string = true,
-				'{' | '[' => depth += 1,
-				'}' | ']' => depth = depth.saturating_sub(1),
-				',' if depth == 1 => prefix_end = index,
-				_ => {},
-			}
-		}
-		prefix_end
 	}
 }
 

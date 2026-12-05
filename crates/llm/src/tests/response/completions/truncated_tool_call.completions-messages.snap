@@ -28,14 +28,7 @@ info:
     "id": "[id]",
     "type": "message",
     "role": "assistant",
-    "content": [
-      {
-        "type": "tool_use",
-        "id": "call_1",
-        "name": "get_weather",
-        "input": {}
-      }
-    ],
+    "content": [],
     "model": "gpt-x",
     "stop_reason": "max_tokens",
     "stop_sequence": null,
