@@ -21,21 +21,39 @@ config:
           model: gpt-4o
           baseUrl: $AZURE_API_BASE
           azureApiVersion: $AZURE_API_VERSION
-          apiKey: $AZURE_API_KEY
           azureResourceName: unused
           azureResourceType: openAI
         defaults:
           temperature: $DEFAULT_TEMPERATURE
           stop:
             - $STOP_SEQUENCE
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_API_KEY
+            location:
+              header:
+                name: api-key
       - name: env-version-model
         provider: azure
         params:
           azureApiVersion: $AZURE_API_VERSION
-          apiKey: $AZURE_WEST_KEY
           model: gpt-4o
           azureResourceName: west
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_WEST_KEY
+            location:
+              header:
+                name: api-key
       - name: env-version-credential
         provider: azure
         params:
@@ -43,6 +61,10 @@ config:
           model: gpt-4o
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: v1-key
         provider: azure
         params:
@@ -51,6 +73,10 @@ config:
           azureApiVersion: v1
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: foundry-key
         provider: azure
         params:
@@ -59,6 +85,10 @@ config:
           azureResourceName: hub
           azureResourceType: foundry
           azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
 findings:
   - sourcePath: "model_list[0]"
     status: exact
@@ -70,8 +100,8 @@ findings:
     status: manual
     message: "LiteLLM api_version is an environment reference; the upstream URL matches LiteLLM only when it resolves to a dated version, because LiteLLM sends v1, preview, latest and none to the v1 API; set azureApiVersion to v1 for those"
   - sourcePath: "model_list[0].litellm_params.api_key"
-    status: manual
-    message: "LiteLLM sends this key in the api-key header to dated Azure OpenAI API versions, where agentgateway sends apiKey as a bearer token; set the model's auth to send it in the api-key header"
+    status: approximate
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for env-version-model
@@ -88,8 +118,8 @@ findings:
     status: manual
     message: "LiteLLM api_version is an environment reference; the upstream URL matches LiteLLM only when it resolves to a dated version, because LiteLLM sends v1, preview, latest and none to the v1 API; set azureApiVersion to v1 for those"
   - sourcePath: "credential_list[0].credential_values.api_key"
-    status: manual
-    message: "LiteLLM sends this key in the api-key header to dated Azure OpenAI API versions, where agentgateway sends apiKey as a bearer token; set the model's auth to send it in the api-key header"
+    status: approximate
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for env-version-credential

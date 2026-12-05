@@ -22,6 +22,10 @@ config:
           azureApiVersion: 2024-10-21
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: v1-base
         provider: azure
         params:
@@ -29,6 +33,10 @@ config:
           azureResourceName: east
           azureResourceType: openAI
           azureApiVersion: v1
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: preview
         provider: azure
         params:
@@ -36,12 +44,20 @@ config:
           azureApiVersion: v1
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: default-version
         provider: azure
         params:
           model: gpt-4.1-mini
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: shared
         provider:
           reference: imported/litellm/azure-west
@@ -54,6 +70,10 @@ config:
           azureResourceName: hub
           azureResourceType: foundry
           azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: foundry-v1
         provider: azure
         params:
@@ -61,6 +81,10 @@ config:
           azureResourceName: hub
           azureResourceType: foundry
           azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: v1-base-dated
         provider: azure
         params:
@@ -69,6 +93,10 @@ config:
           azureApiVersion: 2024-10-21
           azureResourceName: unused
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: custom-host
         provider: azure
         params:
@@ -77,6 +105,10 @@ config:
           azureApiVersion: 2024-10-21
           azureResourceName: unused
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: shared-foundry
         provider:
           reference: imported/litellm/foundry-shared
@@ -94,6 +126,10 @@ config:
           azureApiVersion: v1
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: custom-host-v1
         provider: azure
         params:
@@ -102,6 +138,10 @@ config:
           azureApiVersion: v1
           azureResourceName: unused
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: base-url
         provider: azure
         params:
@@ -109,6 +149,10 @@ config:
           azureApiVersion: 2024-10-21
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: shared-base-url
         provider:
           reference: imported/litellm/azure-alias
@@ -136,6 +180,10 @@ config:
           azureApiVersion: v1
           azureResourceName: east
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: custom-v1-path
         provider: azure
         params:
@@ -144,6 +192,10 @@ config:
           azureApiVersion: v1
           azureResourceName: unused
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: custom-prefix-v1-path
         provider: azure
         params:
@@ -152,6 +204,10 @@ config:
           azureApiVersion: v1
           azureResourceName: unused
           azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
       - name: reversed-azure
         provider:
           reference: imported/litellm/foundry-dated-reversed
@@ -169,24 +225,44 @@ config:
           azureApiVersion: 2024-10-21
           azureResourceName: west
           azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
       - name: imported/litellm/foundry-shared
         provider: azure
         params:
           azureResourceName: hub
           azureResourceType: foundry
           azureProjectName: chat
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
       - name: imported/litellm/foundry-agent-first
         provider: azure
         params:
           azureResourceName: hub
           azureResourceType: foundry
           azureProjectName: chat
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
       - name: imported/litellm/azure-alias
         provider: azure
         params:
           azureApiVersion: 2024-10-21
           azureResourceName: west
           azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
       - name: imported/litellm/foundry-dated
         provider: azure
         params:
@@ -194,6 +270,11 @@ config:
           azureResourceName: hub
           azureResourceType: foundry
           azureProjectName: chat
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
       - name: imported/litellm/foundry-dated/2
         provider: azure
         params:
@@ -201,6 +282,11 @@ config:
           azureApiVersion: 2024-10-21
           azureResourceName: unused
           azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
       - name: imported/litellm/foundry-dated-reversed
         provider: azure
         params:
@@ -208,6 +294,11 @@ config:
           azureApiVersion: 2024-10-21
           azureResourceName: unused
           azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
       - name: imported/litellm/foundry-dated-reversed/2
         provider: azure
         params:
@@ -215,6 +306,11 @@ config:
           azureResourceName: hub
           azureResourceType: foundry
           azureProjectName: chat
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
 findings:
   - sourcePath: "model_list[0]"
     status: exact

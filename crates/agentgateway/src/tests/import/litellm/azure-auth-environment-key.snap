@@ -1,0 +1,65 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/azure-auth-environment-key.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: key-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_EAST_KEY
+            location:
+              header:
+                name: api-key
+findings:
+  - sourcePath: "model_list[0].litellm_params.tenant_id"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[0].litellm_params.client_id"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[0].litellm_params.client_secret"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[0]"
+    status: manual
+    message: LiteLLM authenticates with environment_variables.AZURE_API_KEY in preference to the Entra ID values; the model was not emitted
+  - sourcePath: "model_list[1].litellm_params.azure_ad_token"
+    status: manual
+    message: "Mapped to the model's backend auth; LiteLLM authenticates with AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET instead when its environment sets all three, but the model was not emitted"
+  - sourcePath: "model_list[1]"
+    status: manual
+    message: LiteLLM authenticates with environment_variables.AZURE_API_KEY in preference to the Entra ID values; the model was not emitted
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for key-dated
+  - sourcePath: "model_list[2].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: environment_variables.AZURE_API_KEY
+    status: manual
+    message: Requires manual review and was not emitted

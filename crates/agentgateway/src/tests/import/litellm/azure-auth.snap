@@ -1,0 +1,986 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/azure-auth.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: key-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_EAST_KEY
+            location:
+              header:
+                name: api-key
+      - name: key-v1
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_EAST_KEY
+          azureResourceName: east
+          azureResourceType: openAI
+          azureApiVersion: v1
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: key-foundry
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_HUB_KEY
+          azureResourceName: hub
+          azureResourceType: foundry
+          azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: imported/litellm/key-credential/1
+        visibility: internal
+        provider:
+          reference: imported/litellm/azure-key
+        params:
+          model: gpt-4o
+      - name: imported/litellm/key-credential/2
+        visibility: internal
+        provider:
+          reference: imported/litellm/azure-key
+        params:
+          model: gpt-4o-mini
+      - name: token-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          key:
+            value: $AZURE_AD_TOKEN
+      - name: sp-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: sp-dated-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: sp-scope-foundry
+        provider: azure
+        params:
+          model: gpt-4o
+          azureResourceName: hub
+          azureResourceType: foundry
+          azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: sp-foundry-client
+                client_secret: $AZURE_CLIENT_SECRET
+            scopes:
+              - "api://custom-scope/.default"
+      - name: sp-key-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_EAST_KEY
+            location:
+              header:
+                name: api-key
+      - name: sp-key-credential
+        provider:
+          reference: imported/litellm/azure-key
+        params:
+          model: gpt-4.1
+      - name: token-key-v1
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_EAST_KEY
+          azureApiVersion: v1
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: sp-token-foundry
+        provider: azure
+        params:
+          model: gpt-4o
+          azureResourceName: hub
+          azureResourceType: foundry
+          azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: sp-token-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: none-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: key-credential-override
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2025-01-01
+          azureResourceName: west
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_WEST_KEY
+            location:
+              header:
+                name: api-key
+      - name: sp-credential-endpoint
+        provider:
+          reference: imported/litellm/azure-endpoint
+        params:
+          model: gpt-4o
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: sp-endpoint-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: token-username
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          key:
+            value: $AZURE_AD_TOKEN
+      - name: sp-credential
+        provider:
+          reference: imported/litellm/azure-sp
+        params:
+          model: gpt-4o
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: credential-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: sp-credential-client
+        provider:
+          reference: imported/litellm/azure-sp
+        params:
+          model: gpt-4o
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: model-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: sp-credential-key
+        provider: azure
+        params:
+          azureApiVersion: 2024-10-21
+          model: gpt-4o
+          azureResourceName: west
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_WEST_KEY
+            location:
+              header:
+                name: api-key
+      - name: token-credential
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          key:
+            value: $AZURE_AD_TOKEN
+      - name: partial-credential-secret
+        provider:
+          reference: imported/litellm/azure-partial
+        params:
+          model: gpt-4o
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: partial-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: null-key-sp
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: null-key-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: empty-key-token-v1
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: v1
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          key:
+            value: $AZURE_AD_TOKEN
+      - name: null-key-credential
+        provider:
+          reference: imported/litellm/azure-key
+        params:
+          model: gpt-4o
+      - name: sp-null-scope
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: null-scope-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: key-dated-authorization
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set:
+            authorization: Bearer configured
+        auth:
+          key:
+            value: $AZURE_EAST_KEY
+            location:
+              header:
+                name: api-key
+      - name: key-no-version
+        provider: azure
+        params:
+          model: gpt-4o
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_EAST_KEY
+            location:
+              header:
+                name: api-key
+      - name: key-password-v1
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_EAST_KEY
+          azureApiVersion: v1
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: sp-empty-scope-foundry
+        provider: azure
+        params:
+          model: gpt-4o
+          azureResourceName: hub
+          azureResourceType: foundry
+          azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: empty-scope-client
+                client_secret: $AZURE_CLIENT_SECRET
+    providers:
+      - name: imported/litellm/azure-key
+        provider: azure
+        params:
+          azureApiVersion: 2024-10-21
+          azureResourceName: west
+          azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - authorization
+          auth:
+            key:
+              value: $AZURE_WEST_KEY
+              location:
+                header:
+                  name: api-key
+      - name: imported/litellm/azure-endpoint
+        provider: azure
+        params:
+          azureApiVersion: 2024-10-21
+          azureResourceName: west
+          azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
+      - name: imported/litellm/azure-sp
+        provider: azure
+        params:
+          azureApiVersion: 2024-10-21
+          azureResourceName: west
+          azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
+      - name: imported/litellm/azure-partial
+        provider: azure
+        params:
+          azureApiVersion: 2024-10-21
+          azureResourceName: west
+          azureResourceType: openAI
+        defaults:
+          requestHeaders:
+            set: {}
+            remove:
+              - api-key
+    virtualModels:
+      - name: key-credential
+        routing:
+          weighted:
+            targets:
+              - model: imported/litellm/key-credential/1
+                weight: 1
+              - model: imported/litellm/key-credential/2
+                weight: 1
+findings:
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for key-dated
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for key-v1
+  - sourcePath: "model_list[1].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for key-foundry
+  - sourcePath: "model_list[2].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for key-credential
+  - sourcePath: "credential_list[0]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"azure-key\""
+  - sourcePath: "model_list[3].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-key\" to reusable agentgateway provider \"imported/litellm/azure-key\""
+  - sourcePath: "credential_list[0].credential_values.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "credential_list[0].credential_values.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for key-credential
+  - sourcePath: "model_list[4].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-key\" to reusable agentgateway provider \"imported/litellm/azure-key\""
+  - sourcePath: "model_list[5].litellm_params.azure_ad_token"
+    status: approximate
+    message: "Mapped to the model's backend auth; LiteLLM authenticates with AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET instead when its environment sets all three"
+  - sourcePath: "model_list[5].litellm_params.azure_scope"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with azure_ad_token; it was not emitted
+  - sourcePath: "model_list[5]"
+    status: exact
+    message: Imported model deployment for token-dated
+  - sourcePath: "model_list[5].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[6].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[6].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[6].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[6]"
+    status: exact
+    message: Imported model deployment for sp-dated
+  - sourcePath: "model_list[6].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[7].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[7].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[7].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[7].litellm_params.azure_scope"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[7]"
+    status: exact
+    message: Imported model deployment for sp-scope-foundry
+  - sourcePath: "model_list[7].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[8].litellm_params.tenant_id"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[8].litellm_params.client_id"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[8].litellm_params.client_secret"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[8].litellm_params.azure_scope"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[8]"
+    status: exact
+    message: Imported model deployment for sp-key-dated
+  - sourcePath: "model_list[8].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[8].litellm_params.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[9].litellm_params.tenant_id"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[9].litellm_params.client_id"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[9].litellm_params.client_secret"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[9]"
+    status: exact
+    message: Imported model deployment for sp-key-credential
+  - sourcePath: "model_list[9].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-key\" to reusable agentgateway provider \"imported/litellm/azure-key\""
+  - sourcePath: "model_list[10].litellm_params.azure_ad_token"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[10]"
+    status: exact
+    message: Imported model deployment for token-key-v1
+  - sourcePath: "model_list[10].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[11].litellm_params.azure_ad_token"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with the service principal, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[11].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[11].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[11].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[11]"
+    status: exact
+    message: Imported model deployment for sp-token-foundry
+  - sourcePath: "model_list[11].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[12].litellm_params.tenant_id"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "model_list[12].litellm_params.client_id"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "model_list[13].litellm_params.azure_ad_token"
+    status: manual
+    message: agentgateway cannot exchange a configured OIDC token for an Entra ID token; the model was not emitted
+  - sourcePath: "model_list[13].litellm_params.tenant_id"
+    status: manual
+    message: agentgateway cannot exchange a configured OIDC token for an Entra ID token; the model was not emitted
+  - sourcePath: "model_list[13].litellm_params.client_id"
+    status: manual
+    message: agentgateway cannot exchange a configured OIDC token for an Entra ID token; the model was not emitted
+  - sourcePath: "model_list[14].litellm_params.client_id"
+    status: unsupported
+    message: agentgateway has no username and password Azure credential; the model was not emitted
+  - sourcePath: "model_list[14].litellm_params.azure_username"
+    status: unsupported
+    message: agentgateway has no username and password Azure credential; the model was not emitted
+  - sourcePath: "model_list[14].litellm_params.azure_password"
+    status: unsupported
+    message: agentgateway has no username and password Azure credential; the model was not emitted
+  - sourcePath: "model_list[15].litellm_params.tenant_id"
+    status: manual
+    message: LiteLLM Azure credential parameters must be strings; the model was not emitted
+  - sourcePath: "model_list[15].litellm_params.client_id"
+    status: manual
+    message: LiteLLM Azure credential parameters must be strings; the model was not emitted
+  - sourcePath: "model_list[15].litellm_params.client_secret"
+    status: manual
+    message: LiteLLM Azure credential parameters must be strings; the model was not emitted
+  - sourcePath: "model_list[16]"
+    status: exact
+    message: Imported model deployment for none-dated
+  - sourcePath: "model_list[16].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[17]"
+    status: exact
+    message: Imported model deployment for key-credential-override
+  - sourcePath: "model_list[17].litellm_params.litellm_credential_name"
+    status: approximate
+    message: "Applied LiteLLM credential \"azure-key\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "credential_list[0].credential_values.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "credential_list[0].credential_values.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[18].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[18].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[18].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[18]"
+    status: exact
+    message: Imported model deployment for sp-credential-endpoint
+  - sourcePath: "credential_list[1]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"azure-endpoint\""
+  - sourcePath: "model_list[18].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-endpoint\" to reusable agentgateway provider \"imported/litellm/azure-endpoint\""
+  - sourcePath: "credential_list[1].credential_values.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "model_list[19].litellm_params.tenant_id"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[19].litellm_params.client_id"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[19].litellm_params.client_secret"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[19].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[20].litellm_params.azure_ad_token"
+    status: approximate
+    message: "Mapped to the model's backend auth; LiteLLM authenticates with AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET instead when its environment sets all three"
+  - sourcePath: "model_list[20].litellm_params.azure_username"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with azure_ad_token; it was not emitted
+  - sourcePath: "model_list[20]"
+    status: exact
+    message: Imported model deployment for token-username
+  - sourcePath: "model_list[20].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "credential_list[2].credential_values.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "credential_list[2].credential_values.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "credential_list[2].credential_values.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[21]"
+    status: exact
+    message: Imported model deployment for sp-credential
+  - sourcePath: "credential_list[2]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"azure-sp\""
+  - sourcePath: "model_list[21].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-sp\" to reusable agentgateway provider \"imported/litellm/azure-sp\""
+  - sourcePath: "credential_list[2].credential_values.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "credential_list[2].credential_values.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[22].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "credential_list[2].credential_values.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[22]"
+    status: exact
+    message: Imported model deployment for sp-credential-client
+  - sourcePath: "model_list[22].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-sp\" to reusable agentgateway provider \"imported/litellm/azure-sp\""
+  - sourcePath: "credential_list[2].credential_values.tenant_id"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "credential_list[2].credential_values.client_id"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "credential_list[2].credential_values.client_secret"
+    status: manual
+    message: LiteLLM does not use this parameter when it authenticates with api_key; it was not emitted
+  - sourcePath: "model_list[23]"
+    status: exact
+    message: Imported model deployment for sp-credential-key
+  - sourcePath: "model_list[23].litellm_params.litellm_credential_name"
+    status: approximate
+    message: "Applied LiteLLM credential \"azure-sp\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "credential_list[2].credential_values.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "model_list[23].litellm_params.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "credential_list[3].credential_values.azure_ad_token"
+    status: approximate
+    message: "Mapped to the model's backend auth; LiteLLM authenticates with AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET instead when its environment sets all three"
+  - sourcePath: "model_list[24]"
+    status: exact
+    message: Imported model deployment for token-credential
+  - sourcePath: "model_list[24].litellm_params.litellm_credential_name"
+    status: exact
+    message: "LiteLLM credential \"azure-token\" holds only Entra ID values, each reported at its own path"
+  - sourcePath: "model_list[24].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "credential_list[3].credential_values.azure_ad_token"
+    status: manual
+    message: "Mapped to the model's backend auth; LiteLLM authenticates with AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET instead when its environment sets all three, but the model was not emitted"
+  - sourcePath: "model_list[25].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "credential_list[4].credential_values.tenant_id"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "credential_list[4].credential_values.client_id"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "model_list[26].litellm_params.litellm_credential_name"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "credential_list[4].credential_values.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "credential_list[4].credential_values.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[27].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[27]"
+    status: exact
+    message: Imported model deployment for partial-credential-secret
+  - sourcePath: "credential_list[4]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"azure-partial\""
+  - sourcePath: "model_list[27].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-partial\" to reusable agentgateway provider \"imported/litellm/azure-partial\""
+  - sourcePath: "credential_list[4].credential_values.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "model_list[28].litellm_params.api_key"
+    status: exact
+    message: LiteLLM reads a null or empty value as unset; it was not emitted
+  - sourcePath: "model_list[28].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[28].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[28].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[28]"
+    status: exact
+    message: Imported model deployment for null-key-sp
+  - sourcePath: "model_list[28].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[29].litellm_params.api_key"
+    status: exact
+    message: LiteLLM reads a null or empty value as unset; it was not emitted
+  - sourcePath: "model_list[29].litellm_params.azure_ad_token"
+    status: approximate
+    message: "Mapped to the model's backend auth; LiteLLM authenticates with AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET instead when its environment sets all three"
+  - sourcePath: "model_list[29]"
+    status: exact
+    message: Imported model deployment for empty-key-token-v1
+  - sourcePath: "model_list[29].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[30].litellm_params.api_key"
+    status: exact
+    message: LiteLLM reads a null or empty value as unset; it was not emitted
+  - sourcePath: "model_list[30]"
+    status: exact
+    message: Imported model deployment for null-key-credential
+  - sourcePath: "model_list[30].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"azure-key\" to reusable agentgateway provider \"imported/litellm/azure-key\""
+  - sourcePath: "model_list[31].litellm_params.azure_scope"
+    status: exact
+    message: LiteLLM reads a null or empty value as unset; it was not emitted
+  - sourcePath: "model_list[31].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[31].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[31].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[31]"
+    status: exact
+    message: Imported model deployment for sp-null-scope
+  - sourcePath: "model_list[31].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[32].litellm_params.azure_ad_token"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[32]"
+    status: manual
+    message: "LiteLLM's dated Azure client rejects more than one of api_key, azure_ad_token and a token provider built from a service principal or a username and password; the model was not emitted"
+  - sourcePath: "model_list[33].litellm_params.azure_ad_token"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with the service principal, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[33].litellm_params.tenant_id"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[33].litellm_params.client_id"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[33].litellm_params.client_secret"
+    status: manual
+    message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[33]"
+    status: manual
+    message: "LiteLLM's dated Azure client rejects more than one of api_key, azure_ad_token and a token provider built from a service principal or a username and password; the model was not emitted"
+  - sourcePath: "credential_list[3].credential_values.azure_ad_token"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[34]"
+    status: manual
+    message: "LiteLLM's dated Azure client rejects more than one of api_key, azure_ad_token and a token provider built from a service principal or a username and password; the model was not emitted"
+  - sourcePath: "model_list[35].litellm_params.azure_ad_token"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "model_list[35].litellm_params.tenant_id"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "model_list[35].litellm_params.client_id"
+    status: manual
+    message: "LiteLLM completes a partial service principal from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, which agentgateway cannot combine with configured values; the model was not emitted"
+  - sourcePath: "model_list[36].litellm_params.extra_headers.Authorization"
+    status: exact
+    message: "Mapped fixed upstream header \"authorization\""
+  - sourcePath: "model_list[36]"
+    status: exact
+    message: Imported model deployment for key-dated-authorization
+  - sourcePath: "model_list[36].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[36].litellm_params.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[37]"
+    status: exact
+    message: Imported model deployment for key-no-version
+  - sourcePath: "model_list[37].litellm_params.api_version"
+    status: manual
+    message: "LiteLLM api_version is not set, so LiteLLM calls its default dated Azure API while agentgateway calls the v1 API; set azureApiVersion to keep the dated API"
+  - sourcePath: "model_list[37].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[37].litellm_params.api_key"
+    status: manual
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it; api_version is not set, so agentgateway calls the v1 API, not LiteLLM's default dated version, until azureApiVersion is set"
+  - sourcePath: "model_list[38].litellm_params.client_id"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[38].litellm_params.azure_username"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[38].litellm_params.azure_password"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[38]"
+    status: manual
+    message: "LiteLLM's dated Azure client rejects more than one of api_key, azure_ad_token and a token provider built from a service principal or a username and password; the model was not emitted"
+  - sourcePath: "model_list[39].litellm_params.client_id"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[39].litellm_params.azure_username"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[39].litellm_params.azure_password"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[39]"
+    status: exact
+    message: Imported model deployment for key-password-v1
+  - sourcePath: "model_list[39].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[40].litellm_params.azure_scope"
+    status: exact
+    message: LiteLLM reads a null or empty value as unset; it was not emitted
+  - sourcePath: "model_list[40].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[40].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[40].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[40]"
+    status: exact
+    message: Imported model deployment for sp-empty-scope-foundry
+  - sourcePath: "model_list[40].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"hub\""

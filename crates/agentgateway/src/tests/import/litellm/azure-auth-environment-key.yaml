@@ -1,0 +1,23 @@
+environment_variables:
+  AZURE_API_KEY: placeholder-key
+model_list:
+- model_name: sp-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-dated-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: token-v1
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: v1
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+- model_name: key-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    api_key: os.environ/AZURE_EAST_KEY

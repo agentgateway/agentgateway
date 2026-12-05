@@ -1,0 +1,306 @@
+credential_list:
+- credential_name: azure-key
+  credential_info: {}
+  credential_values:
+    api_base: https://west.openai.azure.com
+    api_key: os.environ/AZURE_WEST_KEY
+    api_version: "2024-10-21"
+- credential_name: azure-endpoint
+  credential_info: {}
+  credential_values:
+    api_base: https://west.openai.azure.com
+    api_version: "2024-10-21"
+- credential_name: azure-sp
+  credential_info: {}
+  credential_values:
+    api_base: https://west.openai.azure.com
+    api_version: "2024-10-21"
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: credential-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- credential_name: azure-token
+  credential_info: {}
+  credential_values:
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+- credential_name: azure-partial
+  credential_info: {}
+  credential_values:
+    api_base: https://west.openai.azure.com
+    api_version: "2024-10-21"
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: partial-client
+model_list:
+- model_name: key-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    api_key: os.environ/AZURE_EAST_KEY
+- model_name: key-v1
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com/openai/v1
+    api_key: os.environ/AZURE_EAST_KEY
+- model_name: key-foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    api_key: os.environ/AZURE_HUB_KEY
+- model_name: key-credential
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-key
+- model_name: key-credential
+  litellm_params:
+    model: azure/gpt-4o-mini
+    litellm_credential_name: azure-key
+- model_name: token-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+    azure_scope: api://custom-scope/.default
+- model_name: sp-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-dated-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: sp-scope-foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-foundry-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+    azure_scope: api://custom-scope/.default
+- model_name: sp-key-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    api_key: os.environ/AZURE_EAST_KEY
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-key-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+    azure_scope: api://custom-scope/.default
+- model_name: sp-key-credential
+  litellm_params:
+    model: azure/gpt-4.1
+    litellm_credential_name: azure-key
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-credential-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: token-key-v1
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: v1
+    api_key: os.environ/AZURE_EAST_KEY
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+- model_name: sp-token-foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-token-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: sp-partial
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-partial-client
+- model_name: oidc-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    azure_ad_token: oidc/env/OIDC_TOKEN
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: oidc-client
+- model_name: userpass-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    client_id: userpass-client
+    azure_username: user@example.com
+    azure_password: os.environ/AZURE_PASSWORD
+- model_name: non-string
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    tenant_id: 11111111
+    client_id: non-string-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: none-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+- model_name: key-credential-override
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-key
+    api_version: "2025-01-01"
+- model_name: sp-credential-endpoint
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-endpoint
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-endpoint-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: sp-missing-base
+  litellm_params:
+    model: azure/gpt-4o
+    api_version: "2024-10-21"
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-missing-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: token-username
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+    azure_username: user@example.com
+- model_name: sp-credential
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-sp
+- model_name: sp-credential-client
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-sp
+    client_id: model-client
+- model_name: sp-credential-key
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-sp
+    api_key: os.environ/AZURE_WEST_KEY
+- model_name: token-credential
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-token
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+- model_name: token-credential-missing-base
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-token
+- model_name: partial-credential
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-partial
+- model_name: partial-credential-secret
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-partial
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: null-key-sp
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    api_key: null
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: null-key-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: empty-key-token-v1
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: v1
+    api_key: ""
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+- model_name: null-key-credential
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-key
+    api_key: null
+- model_name: sp-null-scope
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: null-scope-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+    azure_scope: null
+- model_name: token-key-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    api_key: os.environ/AZURE_EAST_KEY
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+- model_name: sp-token-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: sp-token-dated-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+- model_name: token-credential-key
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    litellm_credential_name: azure-token
+    api_key: os.environ/AZURE_EAST_KEY
+- model_name: partial-token-v1
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: v1
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: partial-token-client
+- model_name: key-dated-authorization
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    api_key: os.environ/AZURE_EAST_KEY
+    extra_headers:
+      Authorization: Bearer configured
+- model_name: key-no-version
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_key: os.environ/AZURE_EAST_KEY
+- model_name: key-password-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    api_key: os.environ/AZURE_EAST_KEY
+    client_id: password-client
+    azure_username: user@example.com
+    azure_password: os.environ/AZURE_PASSWORD
+- model_name: key-password-v1
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: v1
+    api_key: os.environ/AZURE_EAST_KEY
+    client_id: password-client
+    azure_username: user@example.com
+    azure_password: os.environ/AZURE_PASSWORD
+- model_name: sp-empty-scope-foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: empty-scope-client
+    client_secret: os.environ/AZURE_CLIENT_SECRET
+    azure_scope: ""
