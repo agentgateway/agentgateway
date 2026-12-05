@@ -3746,6 +3746,76 @@ async fn token_endpoint_error_bodies_do_not_reveal_sent_credentials(#[case] stat
 	}
 }
 
+const JSON_ESCAPED_SECRET: &str = r#"client "secret" with \ backslash"#;
+
+#[rstest]
+#[case::client_error(400)]
+#[case::server_error(500)]
+#[tokio::test]
+async fn token_endpoint_json_error_bodies_do_not_reveal_escaped_credentials(#[case] status: u16) {
+	const ACTOR: &str = r#"actor "svid" \ must not be echoed"#;
+	// serde_json escapes the quotes and backslashes, so the raw secret no longer
+	// appears in the body text.
+	let echo = json!({
+		"error": "invalid_client",
+		"error_description": format!("bad client_secret {JSON_ESCAPED_SECRET} for actor {ACTOR}"),
+		"details": [{ "actor_token": ACTOR }],
+	});
+	let body = echo.to_string();
+	assert!(!body.contains(JSON_ESCAPED_SECRET) && !body.contains(ACTOR));
+	let dir = tempfile::tempdir().unwrap();
+	let token_path = dir.path().join("svid.jwt");
+	std::fs::write(&token_path, ACTOR).unwrap();
+	let mock = mock_token_endpoint(ResponseTemplate::new(status).set_body_string(body)).await;
+	let backend_auth = file_actor_backend_auth(&mock, &token_path, JSON_ESCAPED_SECRET);
+	let mut req = incoming_request();
+
+	let logs = CapturedLogs::default();
+	let err = logs
+		.capture(crate::http::auth::apply_backend_auth(
+			&backend_info(),
+			&backend_auth,
+			&mut req,
+		))
+		.await
+		.unwrap_err();
+
+	let seen = format!("{err:?}\n{err}\n{}", logs.text());
+	assert!(seen.contains("<redacted>"), "{seen}");
+	for secret in [ACTOR, JSON_ESCAPED_SECRET] {
+		let escaped = serde_json::to_string(secret).unwrap();
+		let escaped = escaped.trim_matches('"');
+		assert!(!seen.contains(secret), "{secret:?} shown: {seen}");
+		assert!(!seen.contains(escaped), "{secret:?} shown escaped: {seen}");
+		// Debug formatting escapes again; check that form too.
+		let debug = format!("{escaped:?}");
+		assert!(
+			!seen.contains(debug.trim_matches('"')),
+			"{secret:?} shown: {seen}"
+		);
+	}
+}
+
+#[rstest]
+#[case::json_value(
+	r#"{"error_description":"bad q\" \\ s"}"#,
+	r#"{"error_description":"bad <redacted>"}"#
+)]
+#[case::json_key_and_nested(
+	r#"{"q\" \\ s":[{"x":"q\" \\ s!"}]}"#,
+	r#"{"<redacted>":[{"x":"<redacted>!"}]}"#
+)]
+#[case::json_unicode_escape(r#"{"e":"\u0071\" \\ s"}"#, r#"{"e":"<redacted>"}"#)]
+#[case::raw_text(r#"error q" \ s here"#, "error <redacted> here")]
+#[case::form_text("client_secret=q%22+%5C+s&x=1", "client_secret=<redacted>&x=1")]
+#[case::invalid_json(r#"{"e": "q" \ s"#, r#"{"e": "<redacted>"#)]
+fn redacts_sent_credentials_in_json_and_text(#[case] body: &str, #[case] expected: &str) {
+	assert_eq!(
+		super::transport::redact_sent_credentials_for_test(body.as_bytes(), &[r#"q" \ s"#]),
+		expected
+	);
+}
+
 #[tokio::test]
 async fn rejects_na_token_type_as_non_bearer() {
 	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
