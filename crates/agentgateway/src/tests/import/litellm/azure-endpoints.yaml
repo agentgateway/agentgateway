@@ -1,0 +1,179 @@
+credential_list:
+- credential_name: azure-west
+  credential_info: {}
+  credential_values:
+    api_base: https://west.openai.azure.com
+    api_version: "2024-10-21"
+- credential_name: azure-no-base
+  credential_info: {}
+  credential_values:
+    api_version: "2024-10-21"
+- credential_name: foundry-shared
+  credential_info: {}
+  credential_values:
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+- credential_name: foundry-agent-first
+  credential_info: {}
+  credential_values:
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+- credential_name: azure-alias
+  credential_info: {}
+  credential_values:
+    base_url: https://west.openai.azure.com
+    api_version: "2024-10-21"
+- credential_name: foundry-dated
+  credential_info: {}
+  credential_values:
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    api_version: "2024-10-21"
+- credential_name: foundry-dated-reversed
+  credential_info: {}
+  credential_values:
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    api_version: "2024-10-21"
+model_list:
+- model_name: dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+- model_name: v1-base
+  litellm_params:
+    model: azure/gpt-4o-mini
+    api_base: https://east.openai.azure.com/openai/v1/
+- model_name: preview
+  litellm_params:
+    model: azure/gpt-4.1
+    api_base: https://east.openai.azure.com
+    api_version: preview
+- model_name: default-version
+  litellm_params:
+    model: azure/gpt-4.1-mini
+    api_base: https://east.openai.azure.com
+- model_name: shared
+  litellm_params:
+    model: azure/gpt-4.1-nano
+    litellm_credential_name: azure-west
+- model_name: foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+- model_name: foundry-v1
+  litellm_params:
+    model: azure_ai/gpt-4o-mini
+    api_base: https://hub.services.ai.azure.com/api/projects/chat/openai/v1
+- model_name: foundry-inference
+  litellm_params:
+    model: azure_ai/Phi-4
+    api_base: https://hub.services.ai.azure.com
+- model_name: foundry-claude
+  litellm_params:
+    model: azure_ai/claude-sonnet-4-5
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+- model_name: v1-base-dated
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com/openai/v1
+    api_version: "2024-10-21"
+- model_name: custom-host
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://azure.gateway.example
+    api_version: "2024-10-21"
+- model_name: missing
+  litellm_params:
+    model: azure/gpt-4o
+    api_version: "2024-10-21"
+- model_name: shared-missing
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-no-base
+- model_name: shared-foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    litellm_credential_name: foundry-shared
+- model_name: shared-foundry-agent
+  litellm_params:
+    model: azure_ai/agents/asst_123
+    litellm_credential_name: foundry-shared
+- model_name: agent-first
+  litellm_params:
+    model: azure_ai/agents/asst_123
+    litellm_credential_name: foundry-agent-first
+- model_name: chat-second
+  litellm_params:
+    model: azure_ai/gpt-4o
+    litellm_credential_name: foundry-agent-first
+- model_name: user-info
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://user:pass@azure.gateway.example
+    api_version: "2024-10-21"
+- model_name: fragment
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com/#fragment
+    api_version: "2024-10-21"
+- model_name: none-version
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "none"
+- model_name: custom-host-v1
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://azure.gateway.example
+    api_version: preview
+- model_name: cloudflare
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://gateway.ai.cloudflare.com/v1/account/gateway/azure-openai/east
+    api_version: "2024-10-21"
+- model_name: azure_ai/*
+  litellm_params:
+    model: azure_ai/*
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+- model_name: base-url
+  litellm_params:
+    model: azure/gpt-4o
+    base_url: https://east.openai.azure.com
+    api_version: "2024-10-21"
+- model_name: shared-base-url
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: azure-alias
+- model_name: mixed-foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    litellm_credential_name: foundry-dated
+- model_name: mixed-azure
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: foundry-dated
+- model_name: shadowed-api-base
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    litellm_credential_name: azure-alias
+- model_name: none-upper
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "NONE"
+- model_name: custom-v1-path
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://azure.gateway.example/openai/v1
+- model_name: custom-prefix-v1-path
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://azure.gateway.example/prefix/openai/v1/
+    api_version: preview
+- model_name: reversed-azure
+  litellm_params:
+    model: azure/gpt-4o
+    litellm_credential_name: foundry-dated-reversed
+- model_name: reversed-foundry
+  litellm_params:
+    model: azure_ai/gpt-4o
+    litellm_credential_name: foundry-dated-reversed

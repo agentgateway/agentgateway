@@ -22,11 +22,98 @@ config:
           baseUrl: $AZURE_API_BASE
           azureApiVersion: $AZURE_API_VERSION
           apiKey: $AZURE_API_KEY
+          azureResourceName: unused
+          azureResourceType: openAI
         defaults:
           temperature: $DEFAULT_TEMPERATURE
           stop:
             - $STOP_SEQUENCE
+      - name: env-version-model
+        provider: azure
+        params:
+          azureApiVersion: $AZURE_API_VERSION
+          apiKey: $AZURE_WEST_KEY
+          model: gpt-4o
+          azureResourceName: west
+          azureResourceType: openAI
+      - name: env-version-credential
+        provider: azure
+        params:
+          azureApiVersion: $AZURE_API_VERSION
+          model: gpt-4o
+          azureResourceName: east
+          azureResourceType: openAI
+      - name: v1-key
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_API_KEY
+          azureApiVersion: v1
+          azureResourceName: east
+          azureResourceType: openAI
+      - name: foundry-key
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $FOUNDRY_API_KEY
+          azureResourceName: hub
+          azureResourceType: foundry
+          azureProjectName: chat
 findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: approximate
+    message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[0].litellm_params.api_version"
+    status: manual
+    message: "LiteLLM api_version is an environment reference; the upstream URL matches LiteLLM only when it resolves to a dated version, because LiteLLM sends v1, preview, latest and none to the v1 API; set azureApiVersion to v1 for those"
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: "LiteLLM sends this key in the api-key header to dated Azure OpenAI API versions, where agentgateway sends apiKey as a bearer token; set the model's auth to send it in the api-key header"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for env-version-model
+  - sourcePath: "credential_list[0]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"west-no-version\""
+  - sourcePath: "model_list[1].litellm_params.litellm_credential_name"
+    status: approximate
+    message: "Applied LiteLLM credential \"west-no-version\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "credential_list[0].credential_values.base_url"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "model_list[1].litellm_params.api_version"
+    status: manual
+    message: "LiteLLM api_version is an environment reference; the upstream URL matches LiteLLM only when it resolves to a dated version, because LiteLLM sends v1, preview, latest and none to the v1 API; set azureApiVersion to v1 for those"
+  - sourcePath: "credential_list[0].credential_values.api_key"
+    status: manual
+    message: "LiteLLM sends this key in the api-key header to dated Azure OpenAI API versions, where agentgateway sends apiKey as a bearer token; set the model's auth to send it in the api-key header"
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for env-version-credential
+  - sourcePath: "credential_list[1]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"env-version\""
+  - sourcePath: "model_list[2].litellm_params.litellm_credential_name"
+    status: approximate
+    message: "Applied LiteLLM credential \"env-version\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "model_list[2].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "credential_list[1].credential_values.api_version"
+    status: manual
+    message: "LiteLLM api_version is an environment reference; the upstream URL matches LiteLLM only when it resolves to a dated version, because LiteLLM sends v1, preview, latest and none to the v1 API; set azureApiVersion to v1 for those"
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for v1-key
+  - sourcePath: "model_list[3].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for foundry-key
+  - sourcePath: "model_list[4].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"hub\""

@@ -20,9 +20,10 @@ config:
         provider: azure
         params:
           model: gpt-4o-east
-          baseUrl: "https://east.openai.azure.com"
-          azureApiVersion: 2025-01-01
           apiKey: $AZURE_EAST_KEY
+          azureApiVersion: 2025-01-01
+          azureResourceName: east
+          azureResourceType: openAI
         defaults:
           temperature: 0.2
       - name: imported/litellm/fast/2
@@ -71,6 +72,12 @@ findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for fast
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: "LiteLLM sends this key in the api-key header to dated Azure OpenAI API versions, where agentgateway sends apiKey as a bearer token; set the model's auth to send it in the api-key header"
   - sourcePath: "model_list[1].litellm_params.rpm"
     status: approximate
     message: Used RPM as the relative weight for generated weighted routes
