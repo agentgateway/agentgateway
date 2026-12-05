@@ -582,8 +582,9 @@ pub mod request {
 		let (thinking, effort) = w.reasoning(reasoning, &model, max_tokens, catalog);
 		let format = output_format.map(render_output_format);
 		let metadata = w.metadata(metadata);
-		let cache_control = cache.map(|CacheMark { ttl }| wire::CacheControlEphemeral::Ephemeral {
-			ttl: w.ttl(ttl, || "cache_control.ttl".to_string()),
+		let cache_control = cache.map(|CacheMark { ttl }| {
+			w.drop_ttl(ttl, || "cache_control.ttl".to_string());
+			wire::CacheControlEphemeral::Ephemeral { ttl: None }
 		});
 
 		Ok(wire::Request {
@@ -1149,19 +1150,16 @@ pub mod request {
 			path: impl FnOnce() -> String,
 		) -> Option<wire::CacheControlEphemeral> {
 			let CacheMark { ttl } = cache?;
-			Some(wire::CacheControlEphemeral::Ephemeral {
-				ttl: self.ttl(ttl, || format!("{}.cache_control.ttl", path())),
-			})
+			self.drop_ttl(ttl, || format!("{}.cache_control.ttl", path()));
+			Some(wire::CacheControlEphemeral::Ephemeral { ttl: None })
 		}
 
-		/// Messages keeps a cache lifetime only if it is one of its own.
-		fn ttl(&mut self, ttl: Option<String>, path: impl FnOnce() -> String) -> Option<String> {
-			let ttl = ttl?;
-			if matches!(ttl.as_str(), "5m" | "1h") {
-				return Some(ttl);
+		// TODO(mk): every lifetime comes from OpenAI (30m/12h), which Messages does not offer (5m/1h).
+		// Mapping 30m to 5m and 12h to 1h needs care: Messages rejects a 1h mark after a 5m one.
+		fn drop_ttl(&mut self, ttl: Option<String>, path: impl FnOnce() -> String) {
+			if ttl.is_some() {
+				self.dropped.unsupported(path);
 			}
-			self.dropped.unsupported(path);
-			None
 		}
 	}
 
