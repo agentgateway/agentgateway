@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
@@ -21,6 +22,13 @@ const ACTOR_TOKEN_FILE_STUCK_READ_TIMEOUTS: u32 = 10;
 /// read. While both are blocked no further read starts, so a hung filesystem
 /// holds at most two blocking threads per file.
 const ACTOR_TOKEN_FILE_MAX_READS_IN_FLIGHT: u32 = 2;
+
+/// Production readers by normalized path. Every policy that names a file, in this
+/// configuration or a later one, shares that file's reader, so the read cap holds
+/// per file. Entries are weak: a reader lives while a policy or a running read
+/// holds it, so a read still blocked after a reload keeps counting against the cap.
+static SHARED_READERS: LazyLock<Mutex<HashMap<PathBuf, Weak<Reader>>>> =
+	LazyLock::new(Default::default);
 
 type ReadToken = dyn Fn(&Path) -> anyhow::Result<SecretString> + Send + Sync;
 
@@ -71,13 +79,41 @@ impl fmt::Debug for ActorTokenFile {
 
 impl ActorTokenFile {
 	pub(super) fn new(file: PathBuf) -> Self {
-		Self::with_max_age(file, ACTOR_TOKEN_FILE_MAX_AGE)
+		let reader = shared_reader(&file, || {
+			Reader::new(
+				ACTOR_TOKEN_FILE_MAX_AGE,
+				ACTOR_TOKEN_FILE_READ_TIMEOUT,
+				production_read,
+			)
+		});
+		Self { file, reader }
+	}
+
+	/// Like `new`, through the shared registry, with a test read function. The
+	/// settings and read function are used only if no reader for the path is live.
+	#[cfg(test)]
+	pub(super) fn shared_with_reader(
+		file: PathBuf,
+		max_age: Duration,
+		read_timeout: Duration,
+		read: impl Fn(&Path) -> anyhow::Result<SecretString> + Send + Sync + 'static,
+	) -> Self {
+		let reader = shared_reader(&file, || Reader::new(max_age, read_timeout, read));
+		Self { file, reader }
+	}
+
+	#[cfg(test)]
+	pub(super) fn shares_reader_with(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.reader, &other.reader)
 	}
 
 	pub(super) fn with_max_age(file: PathBuf, max_age: Duration) -> Self {
-		Self::with_reader(file, max_age, ACTOR_TOKEN_FILE_READ_TIMEOUT, |path| {
-			read_token(path, &crate::http::backendtls::file_access())
-		})
+		Self::with_reader(
+			file,
+			max_age,
+			ACTOR_TOKEN_FILE_READ_TIMEOUT,
+			production_read,
+		)
 	}
 
 	pub(super) fn with_reader(
@@ -88,13 +124,7 @@ impl ActorTokenFile {
 	) -> Self {
 		Self {
 			file,
-			reader: Arc::new(Reader {
-				max_age,
-				read_timeout,
-				read: Box::new(read),
-				state: Mutex::new(State::default()),
-				refreshed: watch::Sender::new(0),
-			}),
+			reader: Arc::new(Reader::new(max_age, read_timeout, read)),
 		}
 	}
 
@@ -182,7 +212,49 @@ impl ActorTokenFile {
 	}
 }
 
+fn production_read(path: &Path) -> anyhow::Result<SecretString> {
+	read_token(path, &crate::http::backendtls::file_access())
+}
+
+/// The registry key: the absolute path with `.` components and repeated
+/// separators removed. `..` is kept, since it can follow a symlink, so two keys
+/// are equal only when the paths name the same file.
+fn normalized_path(file: &Path) -> PathBuf {
+	std::path::absolute(file)
+		.unwrap_or_else(|_| file.to_path_buf())
+		.components()
+		.collect()
+}
+
+fn shared_reader(file: &Path, make: impl FnOnce() -> Reader) -> Arc<Reader> {
+	let key = normalized_path(file);
+	let mut readers = SHARED_READERS
+		.lock()
+		.expect("actor token file registry lock poisoned");
+	if let Some(reader) = readers.get(&key).and_then(Weak::upgrade) {
+		return reader;
+	}
+	readers.retain(|_, reader| reader.strong_count() > 0);
+	let reader = Arc::new(make());
+	readers.insert(key, Arc::downgrade(&reader));
+	reader
+}
+
 impl Reader {
+	fn new(
+		max_age: Duration,
+		read_timeout: Duration,
+		read: impl Fn(&Path) -> anyhow::Result<SecretString> + Send + Sync + 'static,
+	) -> Self {
+		Self {
+			max_age,
+			read_timeout,
+			read: Box::new(read),
+			state: Mutex::new(State::default()),
+			refreshed: watch::Sender::new(0),
+		}
+	}
+
 	fn state(&self) -> MutexGuard<'_, State> {
 		self
 			.state
