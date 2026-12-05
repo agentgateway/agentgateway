@@ -3,6 +3,8 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use agent_core::prelude::Strng;
+use agent_core::strng;
 use anyhow::Context;
 use arc_swap::ArcSwap;
 pub use model::{
@@ -10,6 +12,7 @@ pub use model::{
 };
 use model::{Catalog as CatalogData, Rates, Usage};
 use prometheus_client::encoding::EncodeLabelValue;
+use quick_cache::sync::Cache;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use serde::{Deserialize, Serialize};
@@ -235,11 +238,25 @@ impl ModelCatalog {
 		}
 	}
 
+	/// Prices a completed request and remembers the outcome for request-time checks.
 	pub fn project(&self, info: &LLMInfo) -> CostProjection {
+		// One snapshot for both, so a reload in between cannot record an old catalog's result.
+		let state = self.state.load();
+		let projection = Self::project_on(&state.snapshot, info);
+		state.snapshot.observed.insert(
+			(
+				info.request.provider.clone(),
+				info.request.request_model.clone(),
+				info.request.original_model.clone(),
+			),
+			projection.status,
+		);
+		projection
+	}
+
+	fn project_on(snapshot: &CatalogSnapshot, info: &LLMInfo) -> CostProjection {
 		let provider = info.request.provider.as_str();
 		let convention = info.request.cache_convention;
-		let state = self.state.load();
-		let snapshot = &state.snapshot;
 		let primary = |resp: &LLMResponse| {
 			for model in [&info.response.served_model, &info.response.provider_model]
 				.into_iter()
@@ -350,7 +367,13 @@ pub struct CatalogSnapshot {
 	model_tags: std::collections::HashMap<String, Arc<std::collections::BTreeSet<String>>>,
 	/// Precomputed CEL view of each model, keyed by provider then model ID.
 	model_info: std::collections::HashMap<String, std::collections::HashMap<String, Arc<ModelInfo>>>,
+	/// Status billing found, keyed by what it prices: provider, upstream model, and the client's model
+	/// when it was rewritten. A new snapshot starts empty, since a reloaded catalog may price models
+	/// differently.
+	observed: Cache<(Strng, Strng, Option<Strng>), CostLookupStatus>,
 }
+
+const MAX_OBSERVED_MODELS: usize = 65_536;
 
 impl fmt::Debug for CatalogSnapshot {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -419,6 +442,7 @@ impl CatalogSnapshot {
 			catalog: Some(merged),
 			model_tags,
 			model_info,
+			observed: Cache::new(MAX_OBSERVED_MODELS),
 		}
 	}
 
@@ -427,6 +451,7 @@ impl CatalogSnapshot {
 			catalog: None,
 			model_tags: std::collections::HashMap::new(),
 			model_info: std::collections::HashMap::new(),
+			observed: Cache::new(MAX_OBSERVED_MODELS),
 		}
 	}
 
@@ -435,17 +460,28 @@ impl CatalogSnapshot {
 		self.catalog.as_ref()?.resolve(provider, model)
 	}
 
-	/// Whether one model can be priced, before any usage is known.
-	pub(crate) fn cost_status(&self, provider: &str, model: &str) -> CostLookupStatus {
+	/// Whether one model can be priced, before any usage is known. Billing prefers the model the
+	/// response reports, so only a priced request model is certain; otherwise this is the status
+	/// billing last found for the same request, unset until one is seen.
+	pub(crate) fn cost_status(
+		&self,
+		provider: &str,
+		model: &str,
+		upstream: &str,
+		original: Option<&str>,
+	) -> Option<CostLookupStatus> {
 		let Some(catalog) = self.catalog.as_ref() else {
-			return CostLookupStatus::NoCatalog;
+			return Some(CostLookupStatus::NoCatalog);
 		};
 		match catalog.resolve_entry(provider, model) {
-			None => CostLookupStatus::Missing,
-			Some((_, entry)) if entry.effective_rates(0, &PricingTier::Standard).is_empty() => {
-				CostLookupStatus::Unpriced
+			Some((_, entry)) if !entry.effective_rates(0, &PricingTier::Standard).is_empty() => {
+				Some(CostLookupStatus::Exact)
 			},
-			Some(_) => CostLookupStatus::Exact,
+			_ => self.observed.get(&(
+				strng::new(provider),
+				strng::new(upstream),
+				original.filter(|o| *o != upstream).map(strng::new),
+			)),
 		}
 	}
 

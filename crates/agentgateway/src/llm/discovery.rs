@@ -56,15 +56,20 @@ impl ModelDiscovery {
 
 	/// Finds the catalog model ID backing a served name.
 	pub fn catalog_model(&self, served: &str, catalog: &CatalogSnapshot) -> String {
+		// A name the catalog cannot resolve is kept as is.
+		let id = self.upstream_model(served);
+		if catalog.model(&self.provider, &id).is_some() {
+			id
+		} else {
+			self.model.as_deref().unwrap_or(served).to_string()
+		}
+	}
+
+	/// The model sent upstream for a served name.
+	pub fn upstream_model(&self, served: &str) -> String {
 		// A fixed model replaces the served name before the transformation runs.
 		let target = self.model.as_deref().unwrap_or(served);
-		// A name the catalog cannot resolve is kept as is.
-		let id = self.transformation.unapply(target);
-		if catalog.model(&self.provider, &id).is_some() {
-			id.into_owned()
-		} else {
-			target.to_string()
-		}
+		self.transformation.unapply(target).into_owned()
 	}
 
 	/// Client endpoints the gateway fully parses for the model, preferring those served natively.

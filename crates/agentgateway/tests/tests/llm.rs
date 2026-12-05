@@ -936,7 +936,7 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     params:
       model: priced
       baseUrl: http://{0}/v1
@@ -945,14 +945,14 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     params:
       baseUrl: http://{0}/v1
   - name: pre/*
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     params:
       baseUrl: http://{0}/v1
     transformation:
@@ -961,7 +961,7 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     params:
       baseUrl: http://{0}/v1
   virtualModels:
@@ -1011,18 +1011,24 @@ llm:
 		("priced", StatusCode::OK),
 		("free", StatusCode::OK),
 		("fast", StatusCode::OK),
+		// Unknown until a response shows billing cannot price it.
+		("unknown", StatusCode::OK),
 		("unknown", StatusCode::FORBIDDEN),
 		("pre/priced", StatusCode::OK),
 		("pre/priced-2024-08-06", StatusCode::OK),
+		// Learned for `pre/*` first, then for `*`, which it falls through to and sends unchanged.
+		("pre/unknown", StatusCode::OK),
+		("pre/unknown", StatusCode::OK),
 		("pre/unknown", StatusCode::FORBIDDEN),
 		("weighted", StatusCode::OK),
 		("failover-priced", StatusCode::OK),
+		("failover-missing", StatusCode::OK),
 		("failover-missing", StatusCode::FORBIDDEN),
 	] {
 		let res = send_completions_with_model(io.clone(), model, &[]).await;
 		assert_eq!(res.status(), status, "{model}");
 	}
-	assert_eq!(mock.received_requests().await.unwrap().len(), 7);
+	assert_eq!(mock.received_requests().await.unwrap().len(), 11);
 }
 
 #[tokio::test]
@@ -1037,7 +1043,7 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     overrides:
       model: priced
     params:
@@ -1046,7 +1052,7 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     overrides:
       model: unknown
     params:
@@ -1055,7 +1061,7 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     overrides:
       model: priced
     params:
@@ -1065,7 +1071,7 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     overrides:
       model: unknown
     params:
@@ -1075,7 +1081,7 @@ llm:
     provider: openAI
     authorization:
       rules:
-      - 'llm.costStatus != "missing"'
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
     overrides:
       model: unknown
     params:
@@ -1099,8 +1105,12 @@ llm:
 
 	for (model, status) in [
 		("overridden", StatusCode::OK),
-		("priced", StatusCode::FORBIDDEN),
+		// Billing prices the unknown override by the client's model, so this stays allowed.
+		("priced", StatusCode::OK),
+		("priced", StatusCode::OK),
 		("both", StatusCode::OK),
+		// Sends the same upstream model as `priced`, but billing cannot price it.
+		("both-unknown", StatusCode::OK),
 		("both-unknown", StatusCode::FORBIDDEN),
 		("transformed/priced", StatusCode::OK),
 	] {
@@ -1116,7 +1126,111 @@ llm:
 			serde_json::from_slice::<Value>(&req.body).expect("upstream request JSON")["model"].clone()
 		})
 		.collect();
-	assert_eq!(upstream_models, vec!["priced", "priced", "priced"]);
+	assert_eq!(
+		upstream_models,
+		vec![
+			"priced", "unknown", "unknown", "priced", "unknown", "priced"
+		]
+	);
+}
+
+#[tokio::test]
+async fn llm_local_router_learns_cost_status_from_responses() {
+	// Each upstream answers as one model; the catalog prices gpt-3.5-turbo-0125 and lists free unpriced.
+	let answering = |model: &str| {
+		let mut body: Value =
+			serde_json::from_slice(llm_body!("response/completions/basic.json")).unwrap();
+		body["model"] = json!(model);
+		serde_json::to_vec(&body).unwrap()
+	};
+	let priced = body_mock(&answering("gpt-3.5-turbo-0125")).await;
+	let unpriced = body_mock(&answering("free")).await;
+	let unknown = body_mock(&answering("mystery")).await;
+	let policies = r#"authorization:
+      rules:
+      - '!has(llm.costStatus) || llm.costStatus != "missing"'
+    requestTransformation:
+      set:
+        x-cost-status: 'default(llm.costStatus, "unset")'"#;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: mystery
+    provider: openAI
+    {policies}
+    params:
+      baseUrl: http://{unknown}/v1
+  - name: free
+    provider: openAI
+    {policies}
+    params:
+      baseUrl: http://{unpriced}/v1
+  - name: "*"
+    provider: openAI
+    {policies}
+    params:
+      baseUrl: http://{priced}/v1
+"#,
+		unknown = unknown.address(),
+		unpriced = unpriced.address(),
+		priced = priced.address(),
+	);
+	let t = setup_local_llm_config(&config).await;
+	let load_catalog = |models: &str| {
+		t.pi
+			.model_catalog
+			.replace_sources(vec![agentgateway::ModelCatalogSource::Inline {
+				inline: format!(r#"{{"providers":{{"openai":{{"models":{{{models}}}}}}}}}"#),
+			}])
+	};
+	let models = r#""gpt-3.5-turbo-0125":{"rates":{"input":"1","output":"2"}},"free":{}"#;
+	load_catalog(models).await.expect("inline catalog loads");
+	let io = t.serve_http(strng::literal!("bind/0"));
+	let cost_statuses = async |mock: &MockServer| -> Vec<String> {
+		let requests = mock.received_requests().await.unwrap();
+		requests
+			.iter()
+			.map(|req| req.headers["x-cost-status"].to_str().unwrap().to_string())
+			.collect()
+	};
+
+	let mut got = vec![];
+	for model in [
+		"my-deployment",
+		"my-deployment",
+		"free",
+		"free",
+		"mystery",
+		"mystery",
+	] {
+		let res = send_completions_with_model(io.clone(), model, &[]).await;
+		got.push((model, res.status()));
+	}
+	// The first call to each model is not known yet; its response decides later calls.
+	assert_eq!(
+		got,
+		vec![
+			("my-deployment", StatusCode::OK),
+			("my-deployment", StatusCode::OK),
+			("free", StatusCode::OK),
+			("free", StatusCode::OK),
+			("mystery", StatusCode::OK),
+			("mystery", StatusCode::FORBIDDEN),
+		]
+	);
+	assert_eq!(cost_statuses(&priced).await, ["unset", "exact"]);
+	assert_eq!(cost_statuses(&unpriced).await, ["unset", "unpriced"]);
+	assert_eq!(cost_statuses(&unknown).await, ["unset"]);
+
+	// A changed catalog may price models differently, so what was learned is dropped.
+	load_catalog(&format!(r#"{models},"other":{{}}"#))
+		.await
+		.expect("inline catalog reloads");
+	let res = send_completions_with_model(io.clone(), "mystery", &[]).await;
+	assert_eq!(res.status(), StatusCode::OK);
+	assert_eq!(cost_statuses(&unknown).await, ["unset", "unset"]);
 }
 
 #[tokio::test]

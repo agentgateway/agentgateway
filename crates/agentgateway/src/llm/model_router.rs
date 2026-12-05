@@ -822,7 +822,7 @@ impl ModelRouter {
 				Ok(None)
 			};
 		};
-		if let Some(status) = cost_status(model, requested_model, &catalog) {
+		if let Some(status) = cost_status(model, requested_model, req, &catalog) {
 			req.extensions_mut().insert(ModelCostStatus(status));
 		}
 		Ok(Some(ResolvedBackend {
@@ -900,7 +900,7 @@ fn model_authorized(
 			.get::<OriginalModel>()
 			.map_or_else(|| request_model.clone(), |m| strng::new(&m.0)),
 		request_model,
-		cost_status: cost_status(model, name, catalog),
+		cost_status: cost_status(model, name, req, catalog),
 	};
 	let mut exec = cel::Executor::new_request(req);
 	exec.llm = cel::LLMView::RequestModel(&llm);
@@ -910,15 +910,25 @@ fn model_authorized(
 fn cost_status(
 	model: &ModelRoute,
 	name: &str,
+	req: &Request,
 	catalog: &llm::catalog::CatalogSnapshot,
 ) -> Option<llm::catalog::CostLookupStatus> {
 	let discovery = model.discovery.as_ref()?;
-	Some(catalog.cost_status(&discovery.provider, &discovery.catalog_model(name, catalog)))
+	catalog.cost_status(
+		&discovery.provider,
+		&discovery.catalog_model(name, catalog),
+		&aliased(Some(&model.policies.llm), discovery.upstream_model(name)),
+		req
+			.extensions()
+			.get::<OriginalModel>()
+			.map(|m| m.0.as_str()),
+	)
 }
 
 pub(crate) fn provider_cost_status(
 	provider: &llm::AIProvider,
 	policy: Option<&llm::Policy>,
+	req: &Request,
 	catalog: &llm::catalog::CatalogSnapshot,
 ) -> Option<llm::catalog::CostLookupStatus> {
 	let model = provider.override_model()?;
@@ -930,10 +940,22 @@ pub(crate) fn provider_cost_status(
 			.and_then(|p| p.get("model"))
 			.map(AsRef::as_ref),
 	)?;
-	Some(catalog.cost_status(
+	catalog.cost_status(
 		&discovery.provider,
 		&discovery.catalog_model(&model, catalog),
-	))
+		&aliased(policy, discovery.upstream_model(&model)),
+		req
+			.extensions()
+			.get::<OriginalModel>()
+			.map(|m| m.0.as_str()),
+	)
+}
+
+/// Aliases are resolved after the body is rewritten, so they pick the upstream model last.
+fn aliased(policy: Option<&llm::Policy>, model: String) -> String {
+	policy
+		.and_then(|p| p.resolve_model_alias(&model))
+		.map_or(model, |m| m.to_string())
 }
 
 fn api_key_model_authorized(req: &Request, model: &str) -> bool {
@@ -1999,6 +2021,62 @@ mod tests {
 			.expect("error body");
 		let body: Value = serde_json::from_slice(&body).expect("error JSON");
 		assert_eq!(body["error"]["code"], "virtual_model_target_not_found");
+	}
+
+	#[tokio::test]
+	async fn cost_status_follows_model_alias() {
+		let catalog = llm::catalog::ModelCatalog::new(vec![crate::ModelCatalogSource::Inline {
+			inline: r#"{"providers":{"openai":{"models":{}}}}"#.to_string(),
+		}])
+		.await
+		.expect("inline catalog loads");
+		// Billing could not price the alias target.
+		catalog.project(&llm::LLMInfo::new(
+			llm::LLMRequest {
+				input_tokens: None,
+				input_format: llm::InputFormat::Completions,
+				cache_convention: llm::CacheTokenConvention::InputIncludesCache,
+				request_model: strng::literal!("target"),
+				original_model: None,
+				provider: strng::literal!("openai"),
+				streaming: false,
+				params: llm::LLMRequestParams::default(),
+				prompt: None,
+				provider_state: None,
+			},
+			llm::LLMResponse::default(),
+		));
+		let model = ModelRoute {
+			discovery: llm::discovery::ModelDiscovery::new(strng::literal!("openai"), None, None),
+			id: None,
+			name: "*".to_string(),
+			created: 0,
+			visibility: ModelVisibility::Public,
+			header_matches: vec![],
+			backend: RouteBackendReference {
+				weight: 1,
+				target: RouteBackendTarget::Invalid,
+				inline_policies: vec![],
+			},
+			policies: ModelRoutePolicies {
+				passthrough: None,
+				llm: Arc::new(llm::Policy {
+					model_aliases: [(strng::literal!("alias"), strng::literal!("target"))].into(),
+					..Default::default()
+				}),
+				authorization: None,
+			},
+			backend_policies: vec![],
+		};
+		let req = ::http::Request::builder()
+			.uri("http://example.com/v1/chat/completions")
+			.body(http::Body::empty())
+			.expect("valid request");
+
+		assert_eq!(
+			cost_status(&model, "alias", &req, &catalog.snapshot()),
+			Some(llm::catalog::CostLookupStatus::Missing)
+		);
 	}
 
 	#[test]
