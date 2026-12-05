@@ -486,6 +486,16 @@ impl ConfigImporter for LiteLlmImporter {
 		// JSON values hold `.inf` and `.nan` as null, so non-finite ids are read from the YAML.
 		let source = crate::yaml::from_str::<serde_norway::Value>(input).unwrap_or_default();
 		let mut deployments = Vec::new();
+		// A literal value in the file replaces the process environment, so only that one is known here.
+		// An included file or a secret manager can replace it in turn.
+		let environment = config
+			.environment_variables
+			.get("LITELLM_ENVIRONMENT")
+			.filter(|environment| {
+				!matches!(environment, Value::String(reference) if reference.starts_with("os.environ/"))
+					&& !config.other.contains_key("include")
+					&& !litellm_secret_manager_reads_environment(&config.general_settings)
+			});
 		let mut counts = HashMap::<String, usize>::new();
 		for (index, mut model) in config.model_list.into_iter().enumerate() {
 			let source_path = format!("model_list[{index}]");
@@ -518,6 +528,7 @@ impl ConfigImporter for LiteLlmImporter {
 					use_rpm_weights,
 					credential,
 					azure_refresh,
+					environment,
 					&mut plan.findings,
 				)
 			else {
@@ -1640,6 +1651,7 @@ impl LiteLlmCredentials {
 	}
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_litellm_model(
 	name: String,
 	model: LiteLlmModel,
@@ -1647,6 +1659,7 @@ fn import_litellm_model(
 	use_rpm_weights: bool,
 	credential: Option<&LiteLlmCredential>,
 	azure_refresh: bool,
+	environment: Option<&Value>,
 	findings: &mut Vec<ImportFinding>,
 ) -> Option<(
 	String,
@@ -1659,9 +1672,32 @@ fn import_litellm_model(
 		litellm_params: mut params,
 		model_info,
 		non_finite_id,
-		other,
+		mut other,
 	} = model;
-	let loaded = import_litellm_model_info(&model_info, non_finite_id, source_path, findings);
+	let loaded = import_litellm_model_info(
+		&model_info,
+		non_finite_id,
+		source_path,
+		environment,
+		findings,
+	);
+	// A merge key on the deployment can bring in a whole model_info, gate included.
+	let inherits_model_info = model_info.is_empty()
+		&& other.get("<<").is_some_and(|merge| {
+			merge
+				.as_array()
+				.map_or(std::slice::from_ref(merge), Vec::as_slice)
+				.iter()
+				.any(|merged| merged.get("model_info").is_some() || merged.get("<<").is_some())
+		});
+	if inherits_model_info {
+		other.remove("<<");
+		findings.push(ImportFinding {
+			source_path: format!("{source_path}.<<"),
+			status: ImportStatus::Manual,
+			message: "YAML merge keys are not expanded, so the model_info this deployment inherits, such as supported_environments, is unknown; the deployment was not emitted".to_string(),
+		});
+	}
 	report_unmapped_fields(
 		findings,
 		source_path,
@@ -1669,7 +1705,7 @@ fn import_litellm_model(
 		ImportStatus::Unsupported,
 		"Unrecognized LiteLLM model field was not emitted",
 	);
-	if !loaded {
+	if !loaded || inherits_model_info {
 		return None;
 	}
 	let model_id = match params.remove("model") {
@@ -1950,12 +1986,54 @@ fn yaml_1_1_reads_differently(id: &str) -> bool {
 		&& crate::yaml::from_str::<Value>(id).is_ok_and(|value| value.as_str() == Some(id))
 }
 
+/// Whether LiteLLM may read `LITELLM_ENVIRONMENT` from the configured secret manager. It does not
+/// with `write_only` access or for names outside `hosted_keys`, except that Azure Key Vault is
+/// asked for every name.
+fn litellm_secret_manager_reads_environment(general_settings: &Map<String, Value>) -> bool {
+	let setting = |key| {
+		general_settings
+			.get("key_management_settings")
+			.and_then(|settings| settings.get(key))
+	};
+	let hosted = |key: &Value| {
+		key
+			.as_str()
+			.is_some_and(|key| key == "LITELLM_ENVIRONMENT" || key.starts_with("os.environ/"))
+	};
+	match general_settings.get("key_management_system") {
+		None | Some(Value::Null) => false,
+		_ if setting("access_mode").and_then(Value::as_str) == Some("write_only") => false,
+		Some(Value::String(system))
+			if system != "azure_key_vault" && !system.starts_with("os.environ/") =>
+		{
+			setting("hosted_keys")
+				.and_then(Value::as_array)
+				.is_none_or(|keys| keys.iter().any(hosted))
+		},
+		_ => true,
+	}
+}
+
+/// Returns the `supported_environments` list, or `None` when LiteLLM rejects it.
+fn litellm_supported_environments(value: &Value) -> Option<&Vec<Value>> {
+	value.as_array().filter(|supported| {
+		supported.iter().all(|entry| {
+			matches!(
+				entry.as_str(),
+				Some("development" | "staging" | "production")
+			)
+		})
+	})
+}
+
 /// Reports every `model_info` field except a usable id, which the caller reports once it knows
-/// which deployments are emitted. Returns `false` when the id rules out the deployment.
+/// which deployments are emitted. Returns `false` when the id or the environments rule out the
+/// deployment.
 fn import_litellm_model_info(
 	model_info: &Map<String, Value>,
 	non_finite_id: bool,
 	source_path: &str,
+	environment: Option<&Value>,
 	findings: &mut Vec<ImportFinding>,
 ) -> bool {
 	let mut loaded = true;
@@ -1990,6 +2068,77 @@ fn import_litellm_model_info(
 				"LiteLLM model access groups were not converted; no authorization was emitted, so access to this model is not limited to those groups"
 					.to_string(),
 			),
+			// LiteLLM expands YAML merge keys; the importer does not, so an inherited gate is unknown.
+			"<<" if model_info.contains_key("supported_environments") => (
+				ImportStatus::Manual,
+				"YAML merge keys are not expanded, so the model_info fields this deployment inherits were not imported; its own supported_environments replaces an inherited one"
+					.to_string(),
+			),
+			"<<" => {
+				loaded = false;
+				(
+					ImportStatus::Manual,
+					"YAML merge keys are not expanded, so the model_info this deployment inherits, such as supported_environments, is unknown; the deployment was not emitted"
+						.to_string(),
+				)
+			},
+			"supported_environments" if value.is_null() => (
+				ImportStatus::Exact,
+				"LiteLLM supported_environments is null, which does not restrict the deployment"
+					.to_string(),
+			),
+			"supported_environments"
+				if value
+					.as_str()
+					.is_some_and(|reference| reference.starts_with("os.environ/")) =>
+			{
+				(
+					ImportStatus::Manual,
+					"LiteLLM resolves this reference at startup; it loads the deployment unrestricted when the variable is unset and does not load it otherwise; agentgateway does not gate the deployment by environment"
+						.to_string(),
+				)
+			},
+			"supported_environments" => {
+				match (litellm_supported_environments(value), environment) {
+					(None, _) => {
+						loaded = false;
+						(
+							ImportStatus::Unsupported,
+							"LiteLLM supported_environments is not a list of development, staging or production; LiteLLM does not load this deployment and it was not emitted"
+								.to_string(),
+						)
+					},
+					(Some(supported), _) if supported.is_empty() => {
+						loaded = false;
+						(
+							ImportStatus::Exact,
+							"LiteLLM supported_environments is empty; LiteLLM does not load this deployment in any environment and it was not emitted"
+								.to_string(),
+						)
+					},
+					(Some(_), None) => (
+						ImportStatus::Manual,
+						format!(
+							"LiteLLM loads this deployment only when LITELLM_ENVIRONMENT is one of {value}; this file alone does not fix its value, so agentgateway does not gate the deployment by environment"
+						),
+					),
+					(Some(supported), Some(environment)) if supported.contains(environment) => (
+						ImportStatus::Exact,
+						format!(
+							"LITELLM_ENVIRONMENT is {environment} in this file and the deployment supports it"
+						),
+					),
+					(Some(_), Some(environment)) => {
+						loaded = false;
+						(
+							ImportStatus::Exact,
+							format!(
+								"LITELLM_ENVIRONMENT is {environment} in this file, which is not one of the deployment's supported environments; LiteLLM does not load this deployment and it was not emitted"
+							),
+						)
+					},
+				}
+			},
 			_ => (
 				ImportStatus::Manual,
 				"LiteLLM model metadata requires manual review and was not emitted".to_string(),
@@ -3937,6 +4086,88 @@ router_settings:
 	#[test]
 	fn imports_litellm_deployment_ids_and_reports_access_groups() {
 		assert_litellm_golden("model-info");
+	}
+
+	#[test]
+	fn skips_litellm_deployments_inactive_for_the_configured_environment() {
+		assert_litellm_golden("model-info-environments");
+	}
+
+	#[test]
+	fn imports_litellm_supported_environments_without_a_fixed_environment() {
+		assert_litellm_golden("model-info-environments-unpinned");
+	}
+
+	#[test]
+	fn keeps_litellm_deployment_ids_shared_only_with_inactive_deployments() {
+		assert_litellm_golden("model-info-environments-shared-id");
+	}
+
+	#[test]
+	fn supported_environments_follow_only_a_fixed_litellm_environment() {
+		for (environment_variables, status, models) in [
+			("", ImportStatus::Manual, 2),
+			(
+				"environment_variables: { LITELLM_ENVIRONMENT: prod }",
+				ImportStatus::Exact,
+				1,
+			),
+			(
+				"environment_variables: { LITELLM_ENVIRONMENT: true }",
+				ImportStatus::Exact,
+				1,
+			),
+			(
+				"include: [other.yaml]\nenvironment_variables: { LITELLM_ENVIRONMENT: staging }",
+				ImportStatus::Manual,
+				2,
+			),
+			(
+				"general_settings: { key_management_system: aws_secret_manager }\nenvironment_variables: { LITELLM_ENVIRONMENT: staging }",
+				ImportStatus::Manual,
+				2,
+			),
+			(
+				"general_settings: { key_management_system: custom, key_management_settings: { access_mode: write_only } }\nenvironment_variables: { LITELLM_ENVIRONMENT: staging }",
+				ImportStatus::Exact,
+				1,
+			),
+			(
+				"general_settings: { key_management_system: custom, key_management_settings: { hosted_keys: [OTHER] } }\nenvironment_variables: { LITELLM_ENVIRONMENT: staging }",
+				ImportStatus::Exact,
+				1,
+			),
+			(
+				"general_settings: { key_management_system: azure_key_vault, key_management_settings: { hosted_keys: [OTHER] } }\nenvironment_variables: { LITELLM_ENVIRONMENT: staging }",
+				ImportStatus::Manual,
+				2,
+			),
+		] {
+			let result = import_config(
+				"litellm",
+				&format!(
+					r#"
+model_list:
+- model_name: gated
+  litellm_params:
+    model: openai/gpt-4o
+  model_info:
+    supported_environments: [production]
+- model_name: open
+  litellm_params:
+    model: openai/gpt-4o-mini
+{environment_variables}
+"#
+				),
+			)
+			.expect("import litellm config");
+
+			assert_eq!(
+				find_status(&result, "model_list[0].model_info.supported_environments"),
+				status
+			);
+			assert_eq!(imported_models(&result).len(), models);
+		}
 	}
 
 	#[test]

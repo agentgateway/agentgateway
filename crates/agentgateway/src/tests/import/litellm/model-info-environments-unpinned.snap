@@ -1,0 +1,74 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/model-info-environments-unpinned.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: imported/litellm/chat/1
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: imported/litellm/chat/2
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
+      - name: open
+        provider: openAI
+        params:
+          model: gpt-4.1
+          apiKey: $OPENAI_API_KEY
+    virtualModels:
+      - name: chat
+        routing:
+          weighted:
+            targets:
+              - model: imported/litellm/chat/1
+                weight: 1
+              - model: imported/litellm/chat/2
+                weight: 1
+findings:
+  - sourcePath: "model_list[0].model_info.supported_environments"
+    status: manual
+    message: "LiteLLM loads this deployment only when LITELLM_ENVIRONMENT is one of [\"production\"]; this file alone does not fix its value, so agentgateway does not gate the deployment by environment"
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_info.supported_environments"
+    status: manual
+    message: "LiteLLM loads this deployment only when LITELLM_ENVIRONMENT is one of [\"staging\"]; this file alone does not fix its value, so agentgateway does not gate the deployment by environment"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[2].model_info.supported_environments"
+    status: exact
+    message: "LiteLLM supported_environments is null, which does not restrict the deployment"
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for open
+  - sourcePath: "model_list[3].model_info.supported_environments"
+    status: unsupported
+    message: "LiteLLM supported_environments is not a list of development, staging or production; LiteLLM does not load this deployment and it was not emitted"
+  - sourcePath: "model_list[4].model_info.supported_environments"
+    status: manual
+    message: "LiteLLM loads this deployment only when LITELLM_ENVIRONMENT is one of [\"production\"]; this file alone does not fix its value, so agentgateway does not gate the deployment by environment"
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: unsupported
+    message: LiteLLM model must be a string and was not emitted
+  - sourcePath: environment_variables.LITELLM_ENVIRONMENT
+    status: manual
+    message: Requires manual review and was not emitted
