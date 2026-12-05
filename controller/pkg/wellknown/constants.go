@@ -15,6 +15,8 @@ const (
 	ClientSecret = "clientSecret"
 	// SigningKey is the key name in secret data for PEM-encoded signing keys.
 	SigningKey = "signingKey"
+	// ActorToken is the key name in secret data for an OAuth token exchange actor token.
+	ActorToken = "actorToken"
 	// Certificate is the key name in secret data for PEM-encoded certificates.
 	Certificate = "certificate"
 	// GCPCredentialsJSON is the key name for GCP ADC-compatible credential JSON.
