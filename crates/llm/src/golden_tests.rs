@@ -178,6 +178,7 @@ mod requests {
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
 		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
+		("service-tier-priority", &[ANTHROPIC, BEDROCK]),
 	];
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
@@ -212,6 +213,7 @@ mod requests {
 			"cache_control",
 			&[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES],
 		),
+		("speed-fast", &[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES]),
 		(
 			"cache_control_dropped_blocks",
 			&[BEDROCK, COMPLETIONS, RESPONSES],

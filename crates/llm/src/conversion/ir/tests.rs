@@ -614,6 +614,56 @@ fn refuses_forced_custom_tool_for_messages(#[case] tool_choice: Value) {
 	);
 }
 
+/// Only the priority tier has a Messages equivalent.
+#[rstest]
+#[case::unset(None, None, &[])]
+#[case::priority(Some("priority"), Some("fast"), &[])]
+#[case::flex(Some("flex"), None, &["service_tier"])]
+fn sends_completions_service_tier_as_speed(
+	#[case] service_tier: Option<&str>,
+	#[case] speed: Option<&str>,
+	#[case] dropped: &[&str],
+) {
+	let mut request = json!({
+		"model": "claude-sonnet-4-5",
+		"messages": [{"role": "user", "content": "hi"}],
+	});
+	if let Some(service_tier) = service_tier {
+		request["service_tier"] = json!(service_tier);
+	}
+	let (request, drops) = completions_to_messages(request).expect("translates");
+	assert_eq!(request.speed.as_deref(), speed);
+	assert_eq!(
+		drops
+			.iter()
+			.map(|dropped| dropped.path.as_str())
+			.collect::<Vec<_>>(),
+		dropped
+	);
+}
+
+#[rstest]
+#[case::unset(None, None, &[])]
+#[case::fast(Some("fast"), Some("priority"), &[])]
+#[case::standard(Some("standard"), None, &[])]
+#[case::unknown(Some("turbo"), None, &["speed"])]
+fn sends_messages_speed_as_service_tier(
+	#[case] speed: Option<&str>,
+	#[case] service_tier: Option<&str>,
+	#[case] dropped: &[&str],
+) {
+	let fields = speed.map_or_else(|| json!({}), |speed| json!({"speed": speed}));
+	let (request, drops) = translate_completions(&request_with(fields)).expect("translates");
+	assert_eq!(request.service_tier.as_deref(), service_tier);
+	assert_eq!(
+		drops
+			.iter()
+			.map(|dropped| dropped.path.as_str())
+			.collect::<Vec<_>>(),
+		dropped
+	);
+}
+
 /// The Messages request sent upstream for a Chat Completions request, and what was left out.
 fn completions_to_messages(
 	request: Value,

@@ -92,7 +92,12 @@ pub mod request {
 				("audio", audio.is_some()),
 				("presence_penalty", presence_penalty.is_some()),
 				("seed", seed.is_some()),
-				("service_tier", service_tier.is_some()),
+				(
+					"service_tier",
+					service_tier
+						.as_deref()
+						.is_some_and(|tier| tier != "priority"),
+				),
 				("stream_options", stream_options.is_some()),
 				("web_search_options", web_search_options.is_some()),
 				("function_call", function_call.is_some()),
@@ -164,6 +169,7 @@ pub mod request {
 			tool_choice: tool_choice.and_then(|choice| read_tool_choice(choice, dropped)),
 			parallel_tool_calls,
 			cache: None,
+			fast: service_tier.as_deref() == Some("priority"),
 		})
 	}
 
@@ -356,9 +362,7 @@ pub mod request {
 					(call.id, call.function.name, call.function.arguments)
 				},
 				// A custom call carries free-form text, which stays as the call's arguments.
-				wire::MessageToolCalls::Custom(call) => {
-					(call.id, call.custom.name, call.custom.input)
-				},
+				wire::MessageToolCalls::Custom(call) => (call.id, call.custom.name, call.custom.input),
 			};
 			history.push(Item {
 				location,
@@ -593,6 +597,7 @@ pub mod request {
 				parallel_tool_calls,
 				top_k,
 				cache,
+				fast,
 			} = req;
 
 			let request_messages = self.messages(instructions, history)?;
@@ -663,6 +668,7 @@ pub mod request {
 				tools: (!tools.is_empty()).then_some(tools),
 				tool_choice: tool_choice.map(Into::into),
 				parallel_tool_calls,
+				service_tier: fast.then(|| "priority".to_string()),
 				..Default::default()
 			})
 		}

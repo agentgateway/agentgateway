@@ -36,6 +36,7 @@ pub mod request {
 			thinking,
 			output_config,
 			cache_control,
+			speed,
 		} = typed;
 		let wire::OutputConfig { effort, format } = output_config.unwrap_or_default();
 
@@ -63,7 +64,19 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls: parallel_tool_calls.flatten(),
 			cache: cache_control.map(CacheMark::from),
+			fast: read_speed(speed, dropped),
 		})
+	}
+
+	fn read_speed(speed: Option<String>, dropped: &mut Drops) -> bool {
+		match speed.as_deref() {
+			None | Some("standard") => false,
+			Some("fast") => true,
+			Some(_) => {
+				dropped.unread(|| "speed".to_string());
+				false
+			},
+		}
 	}
 
 	fn read_reasoning(
@@ -553,6 +566,7 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls,
 			cache,
+			fast,
 		} = req;
 		let model = model.unwrap_or_default();
 		let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
@@ -589,6 +603,7 @@ pub mod request {
 			output_config: (effort.is_some() || format.is_some())
 				.then_some(wire::OutputConfig { effort, format }),
 			cache_control,
+			speed: fast.then(|| "fast".to_string()),
 		})
 	}
 

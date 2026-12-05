@@ -36,6 +36,9 @@ pub struct Request {
 	pub parallel_tool_calls: Option<bool>,
 	/// Request-wide automatic cache mark.
 	pub cache: Option<CacheMark>,
+	/// Faster, pricier processing: Chat Completions `service_tier: "priority"`, Messages
+	/// `speed: "fast"`.
+	pub fast: bool,
 }
 
 /// The leading system prompt in the shape the client sent it.

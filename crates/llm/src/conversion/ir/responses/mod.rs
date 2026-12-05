@@ -37,6 +37,7 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls,
 			cache,
+			fast,
 		} = req;
 		let model_name = model.as_deref().unwrap_or_default();
 		let mut writer = RequestWriter {
@@ -87,6 +88,12 @@ pub mod request {
 			rest.insert(
 				"parallel_tool_calls".to_string(),
 				Value::Bool(parallel_tool_calls),
+			);
+		}
+		if fast {
+			rest.insert(
+				"service_tier".to_string(),
+				Value::String("priority".to_string()),
 			);
 		}
 
