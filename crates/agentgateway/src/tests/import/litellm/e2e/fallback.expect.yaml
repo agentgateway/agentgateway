@@ -1,0 +1,57 @@
+upstreams:
+  primary:
+    status: 500
+  backup: {}
+requests:
+- body:
+    model: fast
+    messages:
+    - role: user
+      content: hi
+  expect:
+    status: 200
+    body:
+      choices:
+      - message:
+          content: Sorry, I couldn't find the name of the LLM provider. Could you please provide more information or context?
+    upstream: backup
+    tried: [primary]
+    upstreamBody:
+      model: gpt-4o-mini
+    upstreamHeaders:
+      authorization: Bearer backup-key
+  # LiteLLM falls back within the failing request; agentgateway fails over on the next one.
+  agentgateway:
+    status: 500
+    upstream: primary
+- body:
+    model: fast
+    messages:
+    - role: user
+      content: hi
+  expect:
+    status: 200
+    body:
+      choices:
+      - message:
+          content: Sorry, I couldn't find the name of the LLM provider. Could you please provide more information or context?
+    upstream: backup
+    tried: [primary]
+    upstreamBody:
+      model: gpt-4o-mini
+    upstreamHeaders:
+      authorization: Bearer backup-key
+  # LiteLLM tries the primary again on every request. agentgateway evicts it shortly after the
+  # failing response has ended, so wait instead of retrying, which would add a second failure.
+  agentgateway:
+    status: 200
+    body:
+      choices:
+      - message:
+          content: Sorry, I couldn't find the name of the LLM provider. Could you please provide more information or context?
+    upstream: backup
+    upstreamBody:
+      model: gpt-4o-mini
+    upstreamHeaders:
+      authorization: Bearer backup-key
+    wait: 500ms
