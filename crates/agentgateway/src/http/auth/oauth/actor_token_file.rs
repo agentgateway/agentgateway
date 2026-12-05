@@ -107,6 +107,7 @@ impl ActorTokenFile {
 		Arc::ptr_eq(&self.reader, &other.reader)
 	}
 
+	#[cfg(test)]
 	pub(super) fn with_max_age(file: PathBuf, max_age: Duration) -> Self {
 		Self::with_reader(
 			file,
@@ -116,6 +117,7 @@ impl ActorTokenFile {
 		)
 	}
 
+	#[cfg(test)]
 	pub(super) fn with_reader(
 		file: PathBuf,
 		max_age: Duration,
