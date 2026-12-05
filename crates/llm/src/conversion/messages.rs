@@ -289,6 +289,28 @@ mod tests {
 				.is_none()
 		);
 	}
+
+	#[test]
+	fn completions_reply_is_priced_at_the_tier_messages_served() {
+		let reply = serde_json::json!({
+			"id": "msg_fast",
+			"type": "message",
+			"role": "assistant",
+			"model": "claude-opus-4-6",
+			"content": [{"type": "text", "text": "Hi"}],
+			"stop_reason": "end_turn",
+			"stop_sequence": null,
+			"usage": {
+				"input_tokens": 10,
+				"output_tokens": 2,
+				"service_tier": "standard",
+				"speed": "fast"
+			}
+		});
+		let resp = from_completions::translate_response(&Bytes::from(reply.to_string())).unwrap();
+		let llm = resp.to_llm_response(crate::LogContentFields::default());
+		assert_eq!(llm.service_tier.as_deref(), Some("fast"));
+	}
 }
 
 fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
@@ -463,6 +485,10 @@ pub mod from_completions {
 			input_tokens: usage.input_tokens,
 			total_tokens: usage.input_tokens.saturating_add(usage.output_tokens),
 			cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
+			service_tier: crate::types::messages::served_tier(
+				resp.usage.service_tier.as_deref(),
+				resp.usage.speed.as_deref(),
+			),
 			usage_lines: crate::types::messages::usage_lines(&resp.usage.iterations),
 			..Default::default()
 		});
