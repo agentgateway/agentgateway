@@ -1312,12 +1312,18 @@ func BuildOAuthTokenExchange(ctx PolicyCtx, auth *agentgateway.OAuthTokenExchang
 		}
 	}
 	if auth.ActorToken != nil {
-		if err := validateExtractionAuthorizationLocation(&auth.ActorToken.Source, "oauth actorToken source"); err != nil {
-			errs = append(errs, err)
+		if auth.ActorToken.Source != nil {
+			if err := validateExtractionAuthorizationLocation(auth.ActorToken.Source, "oauth actorToken source"); err != nil {
+				errs = append(errs, err)
+			}
 		}
 		if auth.ActorToken.TokenType != nil {
 			errs = append(errs, validateOAuthTokenType(*auth.ActorToken.TokenType, "oauth actorToken tokenType"))
 		}
+	}
+	actorToken, err := buildOAuthActorToken(ctx, auth.ActorToken, namespace)
+	if err != nil {
+		errs = append(errs, err)
 	}
 
 	oauth := &api.OAuthTokenExchange{
@@ -1326,7 +1332,7 @@ func BuildOAuthTokenExchange(ctx PolicyCtx, auth *agentgateway.OAuthTokenExchang
 		InlinePolicies:        inlinePolicies,
 		GrantType:             translateOAuthGrantType(auth.GrantType),
 		SubjectToken:          translateOAuthTokenSpec(auth.SubjectToken),
-		ActorToken:            translateOAuthActorToken(auth.ActorToken),
+		ActorToken:            actorToken,
 		Audiences:             auth.Audiences,
 		Scopes:                auth.Scopes,
 		Resources:             auth.Resources,
@@ -1384,18 +1390,41 @@ func translateOAuthTokenSpec(spec *agentgateway.OAuthTokenSpec) *api.OAuthTokenE
 	return res
 }
 
-func translateOAuthActorToken(actor *agentgateway.OAuthActorToken) *api.OAuthTokenExchange_ActorToken {
+func buildOAuthActorToken(ctx PolicyCtx, actor *agentgateway.OAuthActorToken, namespace string) (*api.OAuthTokenExchange_ActorToken, error) {
 	if actor == nil {
-		return nil
+		return nil, nil
 	}
+	var errs []error
 	res := &api.OAuthTokenExchange_ActorToken{
-		Source:        translateAuthorizationExtractionLocation(&actor.Source),
 		EnforceMayAct: ptr.OrDefault(actor.MayAct, "") == agentgateway.OAuthMayActValidationModeRequired,
 	}
 	if actor.TokenType != nil {
 		res.TokenType = translateOAuthTokenType(*actor.TokenType)
 	}
-	return res
+	switch {
+	case actor.Source != nil && actor.SecretRef != nil:
+		errs = append(errs, errors.New("oauth actorToken source and secretRef are mutually exclusive"))
+	case actor.Source == nil && actor.SecretRef == nil:
+		errs = append(errs, errors.New("oauth actorToken requires source or secretRef"))
+	}
+	if actor.Source != nil {
+		res.Source = translateAuthorizationExtractionLocation(actor.Source)
+	}
+	if actor.SecretRef != nil {
+		data, key, err := ctx.ResolveCredentialKeyRef(*actor.SecretRef, namespace, wellknown.ActorToken)
+		if err != nil {
+			token := ""
+			res.Token = &token
+			errs = append(errs, err)
+		} else if value, exists := kubeutils.GetSecretDataValue(data, key); !exists || value == "" {
+			token := ""
+			res.Token = &token
+			errs = append(errs, fmt.Errorf("secret %s/%s missing %s value", namespace, actor.SecretRef.Name, key))
+		} else {
+			res.Token = &value
+		}
+	}
+	return res, errors.Join(errs...)
 }
 
 func buildOAuthClientAuth(ctx PolicyCtx, auth *agentgateway.OAuthClientAuth, namespace string) (*api.OAuthClientAuth, error) {

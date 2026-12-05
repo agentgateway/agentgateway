@@ -2149,11 +2149,21 @@ type OAuthTokenSpec struct {
 	TokenType *OAuthTokenType `json:"tokenType,omitempty"`
 }
 
+// +kubebuilder:validation:ExactlyOneOf=source;secretRef
 // +kubebuilder:validation:XValidation:rule="!has(self.mayAct) || self.mayAct != 'Required' || (has(self.tokenType) && self.tokenType == 'Jwt')",message="mayAct Required requires tokenType Jwt"
 type OAuthActorToken struct {
-	// Where to read the actor token. Actor tokens have no default source.
-	// +required
-	Source AuthorizationExtractionLocation `json:"source"`
+	// Where to read the actor token in the incoming request. Actor tokens have
+	// no default source: exactly one of source or secretRef must be set.
+	// +optional
+	Source *AuthorizationExtractionLocation `json:"source,omitempty"`
+
+	// Secret holding the actor token, for an actor token that belongs to the
+	// gateway rather than the caller, such as a workload identity JWT. The key
+	// defaults to `actorToken`. The value is sent to the gateway with the rest
+	// of the policy, so an update to the Secret is picked up on the next
+	// configuration push.
+	// +optional
+	SecretRef *LocalSecretKeyRef `json:"secretRef,omitempty"`
 
 	// OAuth token type. Empty defaults to AccessToken. Custom absolute URI values
 	// are supported for actor tokens.

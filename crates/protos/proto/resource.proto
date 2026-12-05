@@ -2386,9 +2386,9 @@ message OAuthTokenExchange {
   message ActorToken {
     // Where to extract the RFC 8693 actor_token from the incoming request. The
     // expression (CEL) variant is permitted here. Unlike subject_token, actor
-    // tokens have no default source: if actor_token is configured, source must
-    // be set explicitly so actor and subject are not accidentally the same
-    // credential.
+    // tokens have no default source: if actor_token is configured, exactly one
+    // of source or token must be set explicitly so actor and subject are not
+    // accidentally the same credential.
     AuthorizationLocation source = 1;
 
     // RFC 8693 token type URI sent as actor_token_type. Built-ins and custom
@@ -2398,6 +2398,11 @@ message OAuthTokenExchange {
 
     // Enforce that the subject's `may_act` claim authorizes the actor before exchanging.
     bool enforce_may_act = 3;
+
+    // Actor token value supplied by the control plane, for example read from a
+    // Kubernetes Secret. Sent as actor_token on every exchange. Mutually
+    // exclusive with source; an explicitly empty value is rejected.
+    optional string token = 4;
   }
 
   enum GrantType {

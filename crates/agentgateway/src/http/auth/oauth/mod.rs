@@ -367,28 +367,30 @@ impl OAuthTokenExchangeAuth {
 
 	async fn exchange_request(&self, req: &mut Request) -> Result<ExchangeRequest, ProxyError> {
 		let mut exchange = self.build_exchange_request(req)?;
-		if let Some(
-			spec @ ActorTokenSpec {
-				source: ActorTokenSource::File(file),
-				..
+		let Some(spec) = &self.actor_token else {
+			return Ok(exchange);
+		};
+		let token = match &spec.source {
+			// Request-sourced actor tokens are extracted in build_exchange_request.
+			ActorTokenSource::Request(_) => return Ok(exchange),
+			ActorTokenSource::Inline { token } => token.clone(),
+			ActorTokenSource::File(file) => {
+				if spec.enforce_may_act
+					&& subject_may_act(req, exchange.subject_token.expose_secret()).is_none()
+				{
+					// The file is not read on this path, so the event has no actor identity.
+					log_actor_token_exchange(spec, None, MayActOutcome::Denied);
+					return Err(ProxyError::AuthorizationFailed);
+				}
+				file.token().await.map_err(BackendAuthError::local)?
 			},
-		) = &self.actor_token
-		{
-			if spec.enforce_may_act
-				&& subject_may_act(req, exchange.subject_token.expose_secret()).is_none()
-			{
-				// The file is not read on this path, so the event has no actor identity.
-				log_actor_token_exchange(spec, None, MayActOutcome::Denied);
-				return Err(ProxyError::AuthorizationFailed);
-			}
-			let token = file.token().await.map_err(BackendAuthError::local)?;
-			exchange.actor = Some(authorize_actor_token(
-				spec,
-				req,
-				exchange.subject_token.expose_secret(),
-				token,
-			)?);
-		}
+		};
+		exchange.actor = Some(authorize_actor_token(
+			spec,
+			req,
+			exchange.subject_token.expose_secret(),
+			token,
+		)?);
 		Ok(exchange)
 	}
 
@@ -583,6 +585,12 @@ pub struct ActorTokenSpec {
 #[serde(untagged)]
 pub enum ActorTokenSource {
 	File(ActorTokenFile),
+	/// Token supplied by the control plane over xDS, for example read from a
+	/// Kubernetes Secret. Not available in local configuration.
+	Inline {
+		#[serde(serialize_with = "crate::ser_redact")]
+		token: SecretString,
+	},
 	Request(AuthorizationLocation),
 }
 
@@ -821,18 +829,38 @@ fn actor_token_from_proto(
 ) -> Result<ActorTokenSpec, ProtoError> {
 	// Unlike the subject token, the actor token has no default source: it must be
 	// explicit so actor and subject can't accidentally be the same credential.
-	if spec.source.is_none() {
-		return Err(ProtoError::Generic(
-			"oauth token exchange actor_token.source must be set".into(),
-		));
-	}
-	Ok(ActorTokenSpec {
-		source: ActorTokenSource::Request(authorization_location(
+	let source = match (spec.source.as_ref(), spec.token.as_deref()) {
+		(Some(_), Some(_)) => {
+			return Err(ProtoError::Generic(
+				"oauth token exchange actor_token.source and actor_token.token are mutually exclusive"
+					.into(),
+			));
+		},
+		(None, None) => {
+			return Err(ProtoError::Generic(
+				"oauth token exchange actor_token.source or actor_token.token must be set".into(),
+			));
+		},
+		(None, Some(token)) => {
+			let token = token.trim();
+			if token.is_empty() {
+				return Err(ProtoError::Generic(
+					"oauth token exchange actor_token.token must not be empty".into(),
+				));
+			}
+			ActorTokenSource::Inline {
+				token: SecretString::from(token.to_owned()),
+			}
+		},
+		(Some(location), None) => ActorTokenSource::Request(authorization_location(
 			diagnostics,
 			"backendAuth.oauth.actorToken.source",
-			spec.source.as_ref(),
+			Some(location),
 			AuthorizationLocation::default(),
 		)?),
+	};
+	Ok(ActorTokenSpec {
+		source,
 		token_type: if spec.token_type.is_empty() {
 			OAuthTokenType::default()
 		} else {
@@ -1128,6 +1156,7 @@ impl ActorTokenSource {
 	fn kind(&self) -> &'static str {
 		match self {
 			ActorTokenSource::File(_) => "file",
+			ActorTokenSource::Inline { .. } => "inline",
 			ActorTokenSource::Request(_) => "request",
 		}
 	}
