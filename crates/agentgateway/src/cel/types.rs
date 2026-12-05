@@ -805,12 +805,15 @@ impl<'a> Executor<'a> {
 		match res {
 			Ok(v) => Ok(v),
 			Err(e) => {
-				event!(
-					target: "cel",
-					tracing::Level::TRACE,
-					"failed to evaluate expression: {}",
-					e,
-				);
+				// Untraced requests carry credentials; the error can include evaluated values.
+				if !self.untraced {
+					event!(
+						target: "cel",
+						tracing::Level::TRACE,
+						"failed to evaluate expression: {}",
+						e,
+					);
+				}
 				Err(e.into())
 			},
 		}
@@ -821,11 +824,13 @@ impl<'a> Executor<'a> {
 			.map(|v| match v.as_bool() {
 				Ok(b) => b,
 				Err(e) => {
-					event!(
-						target: "cel",
-						tracing::Level::TRACE,
-						"failed to convert expression result to bool: {v:?}: {e}",
-					);
+					if !self.untraced {
+						event!(
+							target: "cel",
+							tracing::Level::TRACE,
+							"failed to convert expression result to bool: {v:?}: {e}",
+						);
+					}
 					false
 				},
 			})
