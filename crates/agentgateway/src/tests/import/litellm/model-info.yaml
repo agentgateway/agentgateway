@@ -1,0 +1,136 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: chat-primary
+    access_groups:
+    - beta-models
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: 42
+    base_model: gpt-4o-mini
+- model_name: embed
+  litellm_params:
+    model: openai/text-embedding-3-small
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id:
+    - not-a-scalar
+- model_name: plain
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: ""
+- model_name: shared
+  litellm_params:
+    model: openai/gpt-4.1
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: same-id
+- model_name: shared
+  litellm_params:
+    model: openai/gpt-4.1-mini
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: same-id
+- model_name: flag
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: true
+- model_name: flag-quoted
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: "True"
+- model_name: off
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: false
+- model_name: from-environment
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: os.environ/DEPLOYMENT_ID
+- model_name: dollar
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: literal-$DEPLOYMENT_ID
+- model_name: named-like-plain
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: plain
+- model_name: kept
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: kept-id
+- model_name: rejected
+  litellm_params:
+    model: unknown/model
+  model_info:
+    id: kept-id
+- model_name: indexed-like-plain
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: plain:0
+- model_name: leading-zero
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: 042
+- model_name: yaml-boolean
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: yes
+- model_name: quoted-exponent
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: "1e3"
+- model_name: exponent
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: 1e3
+- model_name: infinite
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: .inf
+- model_name: null-id
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    id: ~
+- model_name: azure-no-endpoint
+  litellm_params:
+    model: azure/gpt-4o
+    api_version: "2024-10-21"
+  model_info:
+    id: azure-no-endpoint-id

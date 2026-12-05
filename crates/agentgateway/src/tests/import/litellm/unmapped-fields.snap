@@ -15,14 +15,15 @@ config:
   llm:
     gateways: default
     models:
-      - name: chat
+      - id: deployment-1
+        name: chat
         provider: openAI
         params:
           model: gpt-4o
 findings:
   - sourcePath: "model_list[0].model_info.id"
-    status: manual
-    message: LiteLLM model metadata requires manual review and was not emitted
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
   - sourcePath: "model_list[0].custom_model_field"
     status: unsupported
     message: Unrecognized LiteLLM model field was not emitted
