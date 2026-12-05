@@ -1306,6 +1306,14 @@ impl ConfigImporter for LiteLlmImporter {
 					report_litellm_cache_value(&mut plan.findings, &source_path, value, status, message);
 					continue;
 				}
+				if let Some((status, message)) = litellm_operational_guidance(section, setting) {
+					plan.findings.push(ImportFinding {
+						source_path: format!("{section}.{setting}"),
+						status,
+						message,
+					});
+					continue;
+				}
 				plan.findings.push(ImportFinding {
 					source_path: format!("{section}.{setting}"),
 					status: ImportStatus::Manual,
@@ -1662,6 +1670,99 @@ fn report_litellm_callbacks(findings: &mut Vec<ImportFinding>, source_path: &str
 	}
 }
 
+/// Classifies LiteLLM operational settings. None has a standalone equivalent that behaves the same,
+/// so nothing is emitted for them.
+fn litellm_operational_guidance(section: &str, setting: &str) -> Option<(ImportStatus, String)> {
+	let (status, message) = match (section, setting) {
+		("general_settings", "database_connection_pool_limit") => (
+			ImportStatus::Manual,
+			"LiteLLM database pool size was not reused because agentgateway uses its own database; review config.database.maxConnections",
+		),
+		(
+			"general_settings",
+			"database_connection_timeout"
+			| "database_connection_pool_timeout"
+			| "database_connect_timeout"
+			| "database_socket_timeout"
+			| "database_max_idle_connection_lifetime",
+		) => (
+			ImportStatus::Unsupported,
+			"LiteLLM database connection tuning was not emitted; agentgateway's config.database accepts only url and maxConnections",
+		),
+		("general_settings", "database_disable_prepared_statements") => (
+			ImportStatus::Manual,
+			"LiteLLM prepared-statement setting was not reused; if it is enabled and agentgateway uses PostgreSQL, add statement-cache-capacity=0 to config.database.url so the driver uses unnamed statements instead of named prepared statements, and check that your connection pooler supports this",
+		),
+		("general_settings", "database_extra_connection_params") => (
+			ImportStatus::Manual,
+			"LiteLLM extra database connection parameters were not reused; if agentgateway uses PostgreSQL, carry over parameters its driver accepts, such as sslmode, in config.database.url. Prisma-only parameters such as pgbouncer are ignored there",
+		),
+		(
+			"general_settings",
+			"max_in_flight_requests_per_worker"
+			| "max_queued_requests_per_worker"
+			| "admission_queue_timeout_seconds",
+		) => (
+			ImportStatus::Manual,
+			"LiteLLM per-worker admission control was not emitted; review llm.policies.concurrencyLimit or frontendPolicies.http.maxConcurrentRequests, which reject requests over the limit instead of queueing them",
+		),
+		("general_settings", "ui_access_mode") => (
+			ImportStatus::Manual,
+			"LiteLLM admin UI access mode was not preserved; the generated config attaches the agentgateway UI to the default gateway without an access policy. Add ui.policies that require authentication and allow only the users this mode allows, such as administrators for admin_only, or remove ui",
+		),
+		("general_settings", "store_model_in_db") => (
+			ImportStatus::Manual,
+			"LiteLLM database-stored configuration settings were not emitted; models and other objects LiteLLM loads from its database when store_model_in_db is enabled are not in this file and were not imported",
+		),
+		("general_settings", "supported_db_objects") => (
+			ImportStatus::Manual,
+			"LiteLLM database object filter was not emitted; it selects which object types LiteLLM loads from its database, including MCP servers and search tools when store_model_in_db is false. agentgateway does not read LiteLLM's database, so migrate those objects separately",
+		),
+		("general_settings", "proxy_config_reload_interval_seconds") => (
+			ImportStatus::Manual,
+			"LiteLLM database reload interval was not emitted; LiteLLM reloads database-stored MCP servers and search tools on this interval even when store_model_in_db is false, and database-stored models when it is enabled, limited to the types in supported_db_objects when that is set. agentgateway does not read LiteLLM's database, so migrate those objects separately",
+		),
+		("environment_variables", "HOST" | "PORT" | "SSL_KEYFILE_PATH" | "SSL_CERTFILE_PATH") => (
+			ImportStatus::Manual,
+			"it was not emitted. Set gateways.default.port, gateways.default.bindAddress, and gateways.default.tls to match how LiteLLM is started",
+		),
+		("environment_variables", "NUM_WORKERS") => (
+			ImportStatus::Manual,
+			"agentgateway runs as one process. Review config.workerThreads",
+		),
+		("environment_variables", "KEEPALIVE_TIMEOUT") => (
+			ImportStatus::Manual,
+			"review frontendPolicies.http.http1IdleTimeout, which also limits how long a client may take to send request headers, where LiteLLM's keep-alive timeout applies only between requests",
+		),
+		("environment_variables", "LIMIT_CONCURRENCY") => (
+			ImportStatus::Manual,
+			"review frontendPolicies.http.maxConcurrentRequests, which counts in-flight requests, and frontendPolicies.tcp.maxConnections, which closes connections over its limit; LiteLLM answers 503 once either accepted connections or in-flight requests reach its limit",
+		),
+		("environment_variables", "MAX_REQUEST_HEADER_SIZE") => (
+			ImportStatus::Unsupported,
+			"standalone agentgateway has no setting for this limit, which caps the bytes LiteLLM buffers for an incomplete HTTP/1 request header block when uvicorn uses h11 and is ignored with httptools; frontendPolicies.http.http1MaxHeaders limits the header count and http2MaxHeaderSize applies to HTTP/2 only",
+		),
+		(
+			"environment_variables",
+			"MAX_REQUESTS_BEFORE_RESTART"
+			| "MAX_REQUESTS_BEFORE_RESTART_JITTER"
+			| "TIMEOUT_WORKER_HEALTHCHECK",
+		) => (
+			ImportStatus::Unsupported,
+			"agentgateway has no worker processes to recycle or health check",
+		),
+		_ => return None,
+	};
+	if section == "environment_variables" {
+		return Some((
+			status,
+			format!(
+				"LiteLLM takes this server start-up option from the command line or process environment before it applies environment_variables, so this entry does not configure the LiteLLM server; {message}"
+			),
+		));
+	}
+	Some((status, message.to_string()))
+}
 /// Maps LiteLLM router-level cooldown settings onto an agentgateway health eviction policy.
 ///
 /// LiteLLM cools a deployment down globally, whereas agentgateway attaches outlier detection to
@@ -5912,6 +6013,53 @@ litellm_settings:
 	#[test]
 	fn reports_invalid_max_fallbacks() {
 		assert_litellm_golden("default-fallbacks-max-invalid");
+	}
+
+	#[test]
+	fn classifies_litellm_operational_settings() {
+		assert_litellm_golden("operational-settings");
+	}
+
+	#[test]
+	fn classifies_every_litellm_operational_setting_in_its_own_section() {
+		let general = [
+			"database_connection_pool_limit",
+			"database_connection_timeout",
+			"database_connection_pool_timeout",
+			"database_connect_timeout",
+			"database_socket_timeout",
+			"database_max_idle_connection_lifetime",
+			"database_extra_connection_params",
+			"database_disable_prepared_statements",
+			"max_in_flight_requests_per_worker",
+			"max_queued_requests_per_worker",
+			"admission_queue_timeout_seconds",
+			"ui_access_mode",
+			"store_model_in_db",
+			"supported_db_objects",
+			"proxy_config_reload_interval_seconds",
+		];
+		let environment = [
+			"HOST",
+			"PORT",
+			"SSL_KEYFILE_PATH",
+			"SSL_CERTFILE_PATH",
+			"NUM_WORKERS",
+			"KEEPALIVE_TIMEOUT",
+			"LIMIT_CONCURRENCY",
+			"MAX_REQUEST_HEADER_SIZE",
+			"MAX_REQUESTS_BEFORE_RESTART",
+			"MAX_REQUESTS_BEFORE_RESTART_JITTER",
+			"TIMEOUT_WORKER_HEALTHCHECK",
+		];
+		for setting in general {
+			assert!(litellm_operational_guidance("general_settings", setting).is_some());
+			assert!(litellm_operational_guidance("environment_variables", setting).is_none());
+		}
+		for setting in environment {
+			assert!(litellm_operational_guidance("environment_variables", setting).is_some());
+			assert!(litellm_operational_guidance("general_settings", setting).is_none());
+		}
 	}
 
 	#[test]
