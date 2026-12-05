@@ -453,6 +453,7 @@ struct LiteLlmExtraHeaders {
 struct LiteLlmCredentials {
 	entries: IndexMap<String, LiteLlmCredential>,
 	ambiguous: HashSet<String>,
+	has_secret_reference_names: bool,
 	used: HashSet<String>,
 	emitted: HashMap<(String, String), String>,
 	reported_request_headers: HashSet<String>,
@@ -465,7 +466,7 @@ impl ConfigImporter for LiteLlmImporter {
 	}
 
 	fn import(&self, input: &str) -> anyhow::Result<ImportPlan> {
-		let config: LiteLlmConfig =
+		let mut config: LiteLlmConfig =
 			crate::yaml::from_str(input).context("invalid LiteLLM configuration")?;
 		if config.model_list.is_empty() {
 			bail!("LiteLLM configuration does not contain any model_list entries");
@@ -496,6 +497,26 @@ impl ConfigImporter for LiteLlmImporter {
 			// LiteLLM exports null as the string "None", so it counts as set.
 			environment: config.environment_variables.keys().cloned().collect(),
 		};
+		let secret_manager = litellm_secret_manager(&config.general_settings);
+		let mut credentials_removed = HashMap::<String, Vec<String>>::new();
+		for (index, credential) in config.credential_list.iter_mut().enumerate() {
+			let name = credential
+				.get("credential_name")
+				.and_then(Value::as_str)
+				.map(str::to_string);
+			if let Some(Value::Object(values)) = credential.get_mut("credential_values") {
+				let removed = review_litellm_secret_references(
+					values,
+					&format!("credential_list[{index}].credential_values"),
+					secret_manager.as_ref(),
+					&mut plan.findings,
+				);
+				// LiteLLM applies the first credential with a name.
+				if let Some(name) = name {
+					credentials_removed.entry(name).or_insert(removed);
+				}
+			}
+		}
 		let mut credentials = LiteLlmCredentials::parse(config.credential_list, &mut plan.findings);
 		let use_rpm_weights = match config.router_settings.get("routing_strategy") {
 			None => true,
@@ -588,6 +609,12 @@ impl ConfigImporter for LiteLlmImporter {
 		let mut counts = HashMap::<String, usize>::new();
 		for (index, mut model) in config.model_list.into_iter().enumerate() {
 			let source_path = format!("model_list[{index}]");
+			let removed = review_litellm_secret_references(
+				&mut model.litellm_params,
+				&format!("{source_path}.litellm_params"),
+				secret_manager.as_ref(),
+				&mut plan.findings,
+			);
 			let model_id = model
 				.litellm_params
 				.get("model")
@@ -630,6 +657,76 @@ impl ConfigImporter for LiteLlmImporter {
 				]
 				.iter()
 				.any(|key| model.litellm_params.contains_key(*key));
+			let params = &model.litellm_params;
+			let credential_name = params
+				.get("litellm_credential_name")
+				.and_then(Value::as_str);
+			let credential_path = format!("{source_path}.litellm_params.litellm_credential_name");
+			// A credential's value applies wherever the deployment leaves the key unset or null.
+			let unemitted = |key: &str| {
+				removed.iter().any(|removed| removed == key)
+					|| (params.get(key).is_none_or(Value::is_null)
+						&& credential_name
+							.and_then(|name| credentials_removed.get(name))
+							.is_some_and(|removed| removed.iter().any(|removed| removed == key)))
+			};
+			// The provider's default endpoint would receive the requests, and any retained API key.
+			let omitted = if unemitted("api_base") || unemitted("base_url") {
+				Some((
+					source_path.clone(),
+					"LiteLLM model endpoint was not emitted, so the model was not emitted".to_string(),
+				))
+			} else if unemitted("api_key") {
+				// Without it agentgateway would send a different key, or none, where LiteLLM sends the secret.
+				Some((
+					source_path.clone(),
+					"LiteLLM API key was not emitted, so the model was not emitted".to_string(),
+				))
+			} else if let Some(key) = LITELLM_AZURE_AUTH_PARAMS
+				.into_iter()
+				.chain(LITELLM_AWS_AUTH_PARAMS.map(|(key, _)| key))
+				.find(|key| unemitted(key))
+			{
+				// agentgateway would authenticate with its own Azure or AWS identity instead.
+				Some((
+					source_path.clone(),
+					format!("LiteLLM {key} was not emitted, so the model was not emitted"),
+				))
+			} else if let Some(name) = credential_name.filter(|name| name.starts_with("os.environ/")) {
+				Some((
+					credential_path,
+					format!(
+						"LiteLLM resolves credential name {name:?} before matching it against credential_list; the model was not emitted"
+					),
+				))
+			} else {
+				credential_name
+					.filter(|name| credentials.has_secret_reference_names && !credentials.is_defined(name))
+					.map(|name| {
+						(
+							credential_path,
+							format!(
+								"LiteLLM credential {name:?} is not defined, but LiteLLM can resolve a credential_list name that is a secret reference to it; the model was not emitted"
+							),
+						)
+					})
+			};
+			if let Some((finding_path, message)) = omitted {
+				plan.findings.push(ImportFinding {
+					source_path: finding_path,
+					status: ImportStatus::Manual,
+					message,
+				});
+				report_unemitted_model_info(
+					&mut plan.findings,
+					model_findings,
+					&source_path,
+					id.is_some(),
+				);
+				let mode = model.model_info.get("mode").cloned();
+				report_litellm_mode(&mut plan.findings, &source_path, mode, None);
+				continue;
+			}
 			let Some((public_name, mut imported, credential_name, model_upstream_headers)) =
 				import_litellm_model(
 					internal_name.clone(),
@@ -1177,6 +1274,33 @@ impl ConfigImporter for LiteLlmImporter {
 					report_litellm_database(&mut plan.findings, &format!("{section}.{setting}"));
 					continue;
 				}
+				if section == "general_settings"
+					&& matches!(
+						setting.as_str(),
+						"key_management_system" | "use_azure_key_vault" | "use_google_kms"
+					) {
+					plan.findings.push(ImportFinding {
+						source_path: format!("{section}.{setting}"),
+						status: ImportStatus::Unsupported,
+						message: "agentgateway has no secret manager integration; os.environ/ references are emitted as process environment references"
+							.to_string(),
+					});
+					continue;
+				}
+				if section == "general_settings"
+					&& setting == "key_management_settings"
+					&& let Some(Value::Object(settings)) = values.get(setting)
+					&& !settings.is_empty()
+				{
+					report_unmapped_fields(
+						&mut plan.findings,
+						&format!("{section}.{setting}"),
+						settings,
+						ImportStatus::Unsupported,
+						"LiteLLM secret manager setting has no agentgateway equivalent and was not emitted",
+					);
+					continue;
+				}
 				plan.findings.push(ImportFinding {
 					source_path: format!("{section}.{setting}"),
 					status: ImportStatus::Manual,
@@ -1546,6 +1670,7 @@ impl LiteLlmCredentials {
 	fn parse(entries: Vec<Value>, findings: &mut Vec<ImportFinding>) -> Self {
 		let mut parsed = Vec::new();
 		let mut counts = HashMap::<String, usize>::new();
+		let mut has_secret_reference_names = false;
 		for (index, entry) in entries.into_iter().enumerate() {
 			let source_path = format!("credential_list[{index}]");
 			let Value::Object(mut entry) = entry else {
@@ -1557,6 +1682,17 @@ impl LiteLlmCredentials {
 				continue;
 			};
 			let name = match entry.remove("credential_name") {
+				Some(Value::String(name)) if name.starts_with("os.environ/") => {
+					findings.push(ImportFinding {
+						source_path: format!("{source_path}.credential_name"),
+						status: ImportStatus::Manual,
+						message: format!(
+							"LiteLLM resolves credential name {name:?} before models are matched to it; the credential was not emitted"
+						),
+					});
+					has_secret_reference_names = true;
+					continue;
+				},
 				Some(Value::String(name)) if !name.is_empty() => name,
 				_ => {
 					findings.push(ImportFinding {
@@ -1681,11 +1817,16 @@ impl LiteLlmCredentials {
 		Self {
 			entries: credentials,
 			ambiguous,
+			has_secret_reference_names,
 			used: HashSet::new(),
 			emitted: HashMap::new(),
 			reported_request_headers: HashSet::new(),
 			reported_organization_providers: HashSet::new(),
 		}
+	}
+
+	fn is_defined(&self, name: &str) -> bool {
+		self.entries.contains_key(name) || self.ambiguous.contains(name)
 	}
 
 	fn report_unused(&self, findings: &mut Vec<ImportFinding>) {
@@ -3869,10 +4010,14 @@ fn normalize_environment_references(value: Value) -> Value {
 			Some(environment) => json!(format!("${environment}")),
 			None => json!(value),
 		},
+		// LiteLLM resolves references in mappings that are items of a list, but not in other items.
 		Value::Array(values) => Value::Array(
 			values
 				.into_iter()
-				.map(normalize_environment_references)
+				.map(|value| match value {
+					Value::Object(_) => normalize_environment_references(value),
+					value => value,
+				})
 				.collect(),
 		),
 		Value::Object(values) => Value::Object(
@@ -3883,6 +4028,145 @@ fn normalize_environment_references(value: Value) -> Value {
 		),
 		value => value,
 	}
+}
+
+/// The LiteLLM secret manager that serves `os.environ/` references ahead of the process environment.
+struct LiteLlmSecretManager {
+	system: String,
+	hosted_keys: Option<Vec<String>>,
+	/// LiteLLM reads from the manager only if this `os.environ/` access mode is not write_only.
+	access_mode_reference: Option<String>,
+}
+
+fn litellm_secret_manager(general_settings: &Map<String, Value>) -> Option<LiteLlmSecretManager> {
+	// LiteLLM resolves the references in this file before it initializes a manager that only the
+	// deprecated use_azure_key_vault or use_google_kms flag selects.
+	let Some(Value::String(system)) = general_settings.get("key_management_system") else {
+		return None;
+	};
+	let settings = general_settings.get("key_management_settings");
+	let setting = |key: &str| settings.and_then(|settings| settings.get(key));
+	let access_mode = setting("access_mode").and_then(Value::as_str);
+	if access_mode == Some("write_only") {
+		return None;
+	}
+	// LiteLLM picks the Azure Key Vault and Google KMS handlers by client type, so hosted_keys does
+	// not limit them. A manager named by an environment variable can be either.
+	let hosted_keys = setting("hosted_keys")
+		.and_then(Value::as_array)
+		.filter(|_| !matches!(system.as_str(), "azure_key_vault" | "google_kms"))
+		.filter(|_| !system.starts_with("os.environ/"))
+		.map(|keys| {
+			keys
+				.iter()
+				.filter_map(Value::as_str)
+				.map(str::to_string)
+				.collect()
+		});
+	Some(LiteLlmSecretManager {
+		system: system.clone(),
+		hosted_keys,
+		access_mode_reference: access_mode
+			.filter(|mode| mode.starts_with("os.environ/"))
+			.map(str::to_string),
+	})
+}
+
+/// Reports `os.environ/` references that a `$NAME` environment reference does not reproduce, and
+/// removes those agentgateway cannot reference, returning the removed keys. Secret values are never
+/// resolved.
+fn review_litellm_secret_references(
+	values: &mut Map<String, Value>,
+	prefix: &str,
+	secret_manager: Option<&LiteLlmSecretManager>,
+	findings: &mut Vec<ImportFinding>,
+) -> Vec<String> {
+	let mut removed = Vec::new();
+	values.retain(|key, value| {
+		let source_path = format!("{prefix}.{key}");
+		let reference = match value {
+			Value::Object(nested) => {
+				review_litellm_secret_references(nested, &source_path, secret_manager, findings);
+				return true;
+			},
+			// LiteLLM resolves references in mappings that are items of a list, not in other items.
+			Value::Array(items) => {
+				for (index, item) in items.iter_mut().enumerate() {
+					if let Value::Object(nested) = item {
+						let source_path = format!("{source_path}[{index}]");
+						review_litellm_secret_references(nested, &source_path, secret_manager, findings);
+					}
+				}
+				return true;
+			},
+			// A credential name reference is reported where its model is imported.
+			Value::String(reference) if key != "litellm_credential_name" => reference,
+			_ => return true,
+		};
+		let Some(name) = reference.strip_prefix("os.environ/") else {
+			return true;
+		};
+		// The names shellexpand expands when agentgateway loads its config.
+		let is_variable =
+			|name: &str| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+		// LiteLLM reads oidc/env/NAME from the process environment without asking a secret manager.
+		if let Some(variable) = name.strip_prefix("oidc/env/")
+			&& is_variable(variable)
+		{
+			*reference = format!("os.environ/{variable}");
+			return true;
+		}
+		let secret_manager = secret_manager.filter(|secret_manager| {
+			secret_manager
+				.hosted_keys
+				.as_ref()
+				.is_none_or(|keys| keys.iter().any(|key| key == name))
+		});
+		let emitted = is_variable(name);
+		let condition = secret_manager
+			.and_then(|secret_manager| secret_manager.access_mode_reference.as_ref())
+			.map(|access_mode| format!(" unless access_mode {access_mode:?} resolves to write_only"))
+			.unwrap_or_default();
+		let message = match secret_manager {
+			_ if name.starts_with("oidc/") => format!(
+				"LiteLLM OIDC token reference {name:?} has no agentgateway equivalent and was not emitted"
+			),
+			None if emitted => return true,
+			None => format!(
+				"LiteLLM secret reference {name:?} is not an environment variable name agentgateway can reference and was not emitted"
+			),
+			Some(secret_manager) if !emitted => format!(
+				"LiteLLM secret reference {name:?} is not an environment variable name agentgateway can reference and was not emitted; LiteLLM looks it up with secret manager {:?}{condition}",
+				secret_manager.system
+			),
+			Some(secret_manager) if secret_manager.system.starts_with("os.environ/") => format!(
+				"LiteLLM resolves {name:?} with the secret manager that {:?} names{condition}, which can read it from a vault or decrypt its environment value; where this field is emitted, agentgateway uses ${name} from its process environment as written",
+				secret_manager.system
+			),
+			Some(secret_manager)
+				if matches!(secret_manager.system.as_str(), "google_kms" | "aws_kms") =>
+			{
+				format!(
+					"LiteLLM decrypts environment variable {name:?} with {:?}{condition}; where this field is emitted, agentgateway uses ${name} as written, so it would need the plaintext secret",
+					secret_manager.system
+				)
+			},
+			Some(secret_manager) => format!(
+				"LiteLLM can read {name:?} from secret manager {:?}{condition} before the process environment; where this field is emitted, agentgateway resolves ${name} from its process environment only",
+				secret_manager.system
+			),
+		};
+		findings.push(ImportFinding {
+			source_path,
+			status: ImportStatus::Manual,
+			message,
+		});
+		if !emitted {
+			removed.push(key.clone());
+		}
+		emitted
+	});
+	removed
 }
 
 fn report_unmapped_fields(
@@ -5255,6 +5539,76 @@ model_list:
 	#[test]
 	fn reports_shadowed_and_noop_default_fallbacks() {
 		assert_litellm_golden("default-fallbacks-shadowed");
+	}
+
+	#[test]
+	fn reports_secret_manager_references_without_resolving_them() {
+		assert_litellm_golden("secret-manager-references");
+	}
+
+	#[test]
+	fn limits_secret_manager_findings_to_hosted_keys() {
+		assert_litellm_golden("secret-manager-hosted-keys");
+	}
+
+	#[test]
+	fn keeps_environment_references_for_write_only_secret_manager() {
+		assert_litellm_golden("secret-manager-write-only");
+	}
+
+	#[test]
+	fn reports_secret_manager_references_in_mappings_nested_in_lists() {
+		assert_litellm_golden("secret-manager-list-mappings");
+	}
+
+	#[test]
+	fn keeps_environment_references_for_deprecated_secret_manager_flags() {
+		assert_litellm_golden("secret-manager-legacy-flags");
+	}
+
+	#[test]
+	fn omits_secret_references_that_are_not_environment_variable_names() {
+		assert_litellm_golden("secret-manager-unreferenceable-names");
+	}
+
+	#[test]
+	fn reports_kms_references_outside_hosted_keys() {
+		assert_litellm_golden("secret-manager-hosted-keys-kms");
+	}
+
+	#[test]
+	fn reports_references_for_environment_selected_secret_manager() {
+		assert_litellm_golden("secret-manager-environment-selected");
+	}
+
+	#[test]
+	fn maps_oidc_environment_references_and_omits_other_oidc_references() {
+		assert_litellm_golden("secret-manager-oidc-references");
+	}
+
+	#[test]
+	fn omits_models_whose_credential_names_are_secret_references() {
+		assert_litellm_golden("secret-manager-credential-names");
+	}
+
+	#[test]
+	fn omits_models_whose_endpoint_reference_was_not_emitted() {
+		assert_litellm_golden("secret-manager-endpoint-references");
+	}
+
+	#[test]
+	fn omits_models_whose_effective_credential_values_were_not_emitted() {
+		assert_litellm_golden("secret-manager-effective-values");
+	}
+
+	#[test]
+	fn keeps_unicode_environment_variable_names() {
+		assert_litellm_golden("secret-manager-unicode-names");
+	}
+
+	#[test]
+	fn reports_secret_manager_findings_as_conditional_on_access_mode_reference() {
+		assert_litellm_golden("secret-manager-access-mode-reference");
 	}
 
 	#[test]

@@ -138,12 +138,12 @@ findings:
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for scalars
+  - sourcePath: "model_list[3].litellm_params.seed"
+    status: manual
+    message: "LiteLLM secret reference \"DEFAULT-SEED\" is not an environment variable name agentgateway can reference and was not emitted"
   - sourcePath: "model_list[3].litellm_params.temperature"
     status: approximate
     message: "Mapped to a request default; LiteLLM sends the environment value as a string, while agentgateway substitutes it into the configuration where it takes its YAML type"
-  - sourcePath: "model_list[3].litellm_params.seed"
-    status: manual
-    message: "agentgateway would reject or alter this request default, so it was not emitted"
   - sourcePath: "model_list[3].litellm_params.stop"
     status: approximate
     message: "Mapped to a request default; agentgateway also adds it to request bodies on endpoints where LiteLLM leaves it out, such as /v1/responses"
