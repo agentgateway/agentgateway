@@ -17,6 +17,9 @@ span more than one agentgateway traffic type.
 * [render-deploy](render-deploy/README.md): deploy standalone agentgateway on
   Render with a public HTTPS URL, a persistent `/config` disk, and a Blueprint
   (`render.yaml`).
+* [visado](visado/README.md): verify access tokens with visado over `extAuthz`,
+  authorize with an AuthZEN PDP, and pass an OAuth Transaction Token to the
+  backend.
 
 ### MCP
 
