@@ -2062,7 +2062,14 @@ impl Policy {
 		};
 
 		if streaming && matches!(outcome, GuardrailOutcome::Masked(_)) {
-			// Streaming cannot apply masking; do not report this as a passed check.
+			// Streaming cannot apply masking; audit instead and don't block the request.
+			record_guardrail(
+				guardrail_log,
+				GuardrailPhase::Response,
+				guard.kind.name(),
+				GuardrailAction::Audit,
+				detail,
+			);
 			return Ok((GuardrailAction::Allow, None));
 		}
 
