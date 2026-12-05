@@ -1,0 +1,51 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/router-drop-params.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: replaced
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+        defaults:
+          top_p: 0.9
+findings:
+  - sourcePath: router_settings.default_litellm_params.temperature
+    status: manual
+    message: "Listed in additional_drop_params, so LiteLLM removes it from requests; it was not emitted"
+  - sourcePath: router_settings.default_litellm_params.additional_drop_params
+    status: manual
+    message: "LiteLLM parameter dropping has no agentgateway equivalent and was not emitted; agentgateway does not check request parameters, including emitted defaults, against what the upstream model supports"
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[1].litellm_params.temperature"
+    status: manual
+    message: "Listed in additional_drop_params, so LiteLLM removes it from requests; it was not emitted"
+  - sourcePath: "model_list[1].litellm_params.top_p"
+    status: exact
+    message: Mapped to a request default
+  - sourcePath: "model_list[1].litellm_params.additional_drop_params"
+    status: manual
+    message: "LiteLLM parameter dropping has no agentgateway equivalent and was not emitted; agentgateway does not check request parameters, including emitted defaults, against what the upstream model supports"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for replaced

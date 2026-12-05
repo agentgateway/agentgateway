@@ -42,6 +42,9 @@ findings:
   - sourcePath: "credential_list[0].credential_info.description"
     status: manual
     message: LiteLLM credential metadata requires manual review and was not emitted
+  - sourcePath: router_settings.default_litellm_params.api_key
+    status: manual
+    message: LiteLLM parameter requires manual review and was not emitted
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
@@ -99,6 +102,3 @@ findings:
   - sourcePath: "credential_list[0]"
     status: manual
     message: "LiteLLM credential \"keyed\" is not referenced by an imported model and was not emitted"
-  - sourcePath: router_settings.default_litellm_params
-    status: manual
-    message: No automatic mapping is available; review this router setting

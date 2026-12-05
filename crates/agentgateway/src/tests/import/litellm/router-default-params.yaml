@@ -1,0 +1,28 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+    temperature: 0.2
+    top_p: 0.9
+    max_tokens: 100
+- model_name: plain
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: dropped
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+    additional_drop_params: [temperature]
+- model_name: gemini
+  litellm_params:
+    model: gemini/gemini-2.0-flash
+    api_key: os.environ/GEMINI_API_KEY
+router_settings:
+  default_litellm_params:
+    temperature: 0.4
+    top_p: null
+    max_tokens: many
+    seed: os.environ/DEFAULT_SEED
+    user: router-user

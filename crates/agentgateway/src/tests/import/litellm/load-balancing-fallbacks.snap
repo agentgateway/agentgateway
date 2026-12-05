@@ -78,6 +78,9 @@ findings:
   - sourcePath: "model_list[0].litellm_params.rpm"
     status: approximate
     message: Used RPM as the relative weight for generated weighted routes
+  - sourcePath: "model_list[0].litellm_params.temperature"
+    status: exact
+    message: Mapped to a request default
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for fast

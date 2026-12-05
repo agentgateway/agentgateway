@@ -26,7 +26,7 @@ config:
         defaults:
           temperature: $DEFAULT_TEMPERATURE
           stop:
-            - $STOP_SEQUENCE
+            - os.environ/STOP_SEQUENCE
         requestHeaders:
           set: {}
           remove:
@@ -90,6 +90,12 @@ config:
           remove:
             - api-key
 findings:
+  - sourcePath: "model_list[0].litellm_params.temperature"
+    status: approximate
+    message: "Mapped to a request default; LiteLLM sends the environment value as a string, while agentgateway substitutes it into the configuration where it takes its YAML type"
+  - sourcePath: "model_list[0].litellm_params.stop"
+    status: approximate
+    message: "Mapped to a request default; agentgateway also adds it to request bodies on endpoints where LiteLLM leaves it out, such as /v1/responses"
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
