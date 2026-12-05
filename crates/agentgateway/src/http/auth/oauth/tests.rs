@@ -1851,7 +1851,7 @@ fn assert_load_err(auth: OAuthTokenExchangeAuth, expected: &str) {
 	OAuthTokenExchangeAuth {
 		grant_type: OAuthGrantType::JwtBearer,
 		actor_token: Some(ActorTokenSpec {
-			source: AuthorizationLocation::default(),
+			source: ActorTokenSource::Request(AuthorizationLocation::default()),
 			token_type: OAuthTokenType::default(),
 			enforce_may_act: false,
 		}),
@@ -1862,10 +1862,10 @@ fn assert_load_err(auth: OAuthTokenExchangeAuth, expected: &str) {
 #[case::enforce_may_act_non_jwt_actor_token(
 	OAuthTokenExchangeAuth {
 		actor_token: Some(ActorTokenSpec {
-			source: AuthorizationLocation::Header {
+			source: ActorTokenSource::Request(AuthorizationLocation::Header {
 				name: ::http::HeaderName::from_static("x-actor-token"),
 				prefix: None,
-			},
+			}),
 			token_type: OAuthTokenType::AccessToken,
 			enforce_may_act: true,
 		}),
@@ -2158,6 +2158,7 @@ fn private_key_jwt_serialization_omits_unset_optional_headers() {
 			}),
 			token_type: TOKEN_TYPE_ACCESS.to_string(),
 			enforce_may_act: true,
+			token: None,
 		}),
 		..Default::default()
 	},
@@ -2301,10 +2302,10 @@ async fn sends_actor_token() {
 
 fn actor_token_with_header(enforce_may_act: bool) -> ActorTokenSpec {
 	ActorTokenSpec {
-		source: AuthorizationLocation::Header {
+		source: ActorTokenSource::Request(AuthorizationLocation::Header {
 			name: ::http::HeaderName::from_static("x-actor-token"),
 			prefix: None,
-		},
+		}),
 		token_type: OAuthTokenType::Jwt,
 		enforce_may_act,
 	}
@@ -2356,11 +2357,147 @@ fn actor_token_authorization_from_proto() {
 			}),
 			enforce_may_act: true,
 			token_type: TOKEN_TYPE_JWT.to_string(),
+			token: None,
 		}),
 		..Default::default()
 	};
 	let auth = OAuthTokenExchangeAuth::from_proto(proto, &mut Diagnostics::default()).unwrap();
 	assert!(auth.actor_token.unwrap().enforce_may_act);
+}
+
+fn inline_actor_token_proto(token: &str, enforce_may_act: bool) -> proto::OAuthTokenExchange {
+	proto::OAuthTokenExchange {
+		actor_token: Some(proto::o_auth_token_exchange::ActorToken {
+			token: Some(token.to_string()),
+			token_type: TOKEN_TYPE_JWT.to_string(),
+			enforce_may_act,
+			..Default::default()
+		}),
+		..Default::default()
+	}
+}
+
+#[test]
+fn inline_actor_token_from_proto() {
+	let auth = OAuthTokenExchangeAuth::from_proto(
+		inline_actor_token_proto(" actor-jwt\n", false),
+		&mut Diagnostics::default(),
+	)
+	.unwrap();
+	let spec = auth.actor_token.unwrap();
+	let ActorTokenSource::Inline { token } = &spec.source else {
+		panic!("expected an inline actor token source");
+	};
+	assert_eq!(token.expose_secret(), "actor-jwt");
+	assert_eq!(spec.token_type, OAuthTokenType::Jwt);
+}
+
+#[rstest]
+#[case::empty(
+	inline_actor_token_proto("  ", false),
+	"actor_token.token must not be empty"
+)]
+#[case::source_and_token(
+	proto::OAuthTokenExchange {
+		actor_token: Some(proto::o_auth_token_exchange::ActorToken {
+			source: Some(proto::AuthorizationLocation {
+				kind: Some(proto::authorization_location::Kind::Header(
+					proto::authorization_location::Header {
+						name: "x-actor-token".to_string(),
+						prefix: None,
+					},
+				)),
+			}),
+			token: Some("actor-jwt".to_string()),
+			..Default::default()
+		}),
+		..Default::default()
+	},
+	"mutually exclusive"
+)]
+#[case::jwt_bearer(
+	proto::OAuthTokenExchange {
+		grant_type: proto::o_auth_token_exchange::GrantType::JwtBearer as i32,
+		..inline_actor_token_proto("actor-jwt", false)
+	},
+	"actor_token"
+)]
+fn rejects_invalid_inline_actor_token_from_proto(
+	#[case] proto: proto::OAuthTokenExchange,
+	#[case] expected: &str,
+) {
+	assert_proto_err_contains(proto, expected);
+}
+
+#[test]
+fn inline_actor_token_is_redacted_when_serialized() {
+	const SECRET: &str = "inline-actor-secret";
+	let auth = OAuthTokenExchangeAuth::from_proto(
+		inline_actor_token_proto(SECRET, false),
+		&mut Diagnostics::default(),
+	)
+	.unwrap();
+	let spec = auth.actor_token.unwrap();
+	let dumped = serde_json::to_value(&spec).unwrap();
+	assert_eq!(dumped["source"], json!({"token": "<redacted>"}));
+	assert!(!dumped.to_string().contains(SECRET));
+	assert!(!format!("{spec:?}").contains(SECRET));
+}
+
+fn backend_auth_from_proto(
+	mock: &MockServer,
+	proto: proto::OAuthTokenExchange,
+) -> crate::http::auth::BackendAuth {
+	// Only the actor token comes from the proto; the endpoint points at the mock.
+	let actor_token = OAuthTokenExchangeAuth::from_proto(proto, &mut Diagnostics::default())
+		.unwrap()
+		.actor_token;
+	let a = OAuthTokenExchangeAuth {
+		actor_token,
+		..auth(endpoint(mock))
+	};
+	crate::http::auth::BackendAuth::new(crate::http::auth::BackendAuthKind::OAuthTokenExchange(
+		Box::new(a),
+	))
+}
+
+#[tokio::test]
+async fn dispatch_sends_inline_actor_token_and_leaves_request_untouched() {
+	let actor = jwt_with_claims(&json!({"sub": "spiffe://example.org/gateway"}));
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let backend_auth = backend_auth_from_proto(&mock, inline_actor_token_proto(&actor, true));
+	let subject = jwt_with_claims(&json!({"may_act": {"sub": "spiffe://example.org/gateway"}}));
+	let mut req = request_with_actor_header(&subject, "unrelated-header-value");
+
+	crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap();
+
+	let pairs = sent_form_params(&mock).await;
+	assert_eq!(pairs["actor_token"], actor);
+	assert_eq!(pairs["actor_token_type"], TOKEN_TYPE_JWT);
+	assert_eq!(
+		req.headers().get("x-actor-token").unwrap(),
+		"unrelated-header-value"
+	);
+}
+
+#[tokio::test]
+async fn inline_actor_token_not_allowed_by_may_act_is_refused_before_the_token_endpoint() {
+	let actor = jwt_with_claims(&json!({"sub": "spiffe://example.org/gateway"}));
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let backend_auth = backend_auth_from_proto(&mock, inline_actor_token_proto(&actor, true));
+	let subject = jwt_with_claims(&json!({"may_act": {"sub": "spiffe://example.org/other"}}));
+	let mut req = request_with_actor_header(&subject, "unrelated-header-value");
+
+	let err = crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(err, ProxyError::AuthorizationFailed),
+		"got: {err:?}"
+	);
+	assert!(mock.received_requests().await.unwrap().is_empty());
 }
 
 #[rstest]
@@ -2428,6 +2565,1351 @@ async fn enforce_may_act_falls_back_to_unvalidated_subject_token_without_jwt_pol
 	crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
 		.await
 		.unwrap();
+}
+
+fn actor_token_from_file(path: &std::path::Path, enforce_may_act: bool) -> ActorTokenSpec {
+	serde_json::from_value(json!({
+		"source": {"file": path},
+		"tokenType": TOKEN_TYPE_JWT,
+		"enforceMayAct": enforce_may_act,
+	}))
+	.unwrap()
+}
+
+fn actor_token_file_spec(path: &std::path::Path, max_age: Duration) -> ActorTokenSpec {
+	ActorTokenSpec {
+		source: ActorTokenSource::File(ActorTokenFile::with_max_age(path.to_path_buf(), max_age)),
+		token_type: OAuthTokenType::Jwt,
+		enforce_may_act: false,
+	}
+}
+
+fn actor_file(spec: &ActorTokenSpec) -> &ActorTokenFile {
+	match &spec.source {
+		ActorTokenSource::File(file) => file,
+		_ => panic!("expected a file actor token source"),
+	}
+}
+
+fn rotate_file(path: &std::path::Path, contents: &[u8]) {
+	let staged = path.with_extension("staged");
+	std::fs::write(&staged, contents).unwrap();
+	std::fs::rename(&staged, path).unwrap();
+}
+
+async fn current_token(file: &ActorTokenFile) -> String {
+	file.token().await.unwrap().expose_secret().to_string()
+}
+
+#[tokio::test]
+async fn actor_token_file_source_is_read_and_trimmed() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	std::fs::write(&path, "actor-svid\n").unwrap();
+
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(&path, false)),
+		..auth(Arc::new(SimpleBackendReference::Invalid))
+	};
+	let exchange = a.exchange_request(&mut incoming_request()).await.unwrap();
+	let (token, token_type) = exchange.actor.unwrap();
+	assert_eq!(token.expose_secret(), "actor-svid");
+	assert_eq!(token_type, OAuthTokenType::Jwt);
+}
+
+#[test]
+fn actor_token_file_is_not_read_when_the_config_is_parsed() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("not-written-yet.jwt");
+
+	let spec = actor_token_from_file(&path, false);
+	assert_eq!(actor_file(&spec).path(), path);
+}
+
+#[rstest]
+#[case::missing(None, "No such file")]
+#[case::empty(Some(&b""[..]), "is empty")]
+#[case::whitespace_only(Some(&b" \n"[..]), "is empty")]
+#[case::not_utf8(Some(&b"secret-part\xff\n"[..]), "not valid UTF-8")]
+#[tokio::test]
+async fn actor_token_file_read_errors_name_the_file_and_never_its_contents(
+	#[case] contents: Option<&[u8]>,
+	#[case] expected: &str,
+) {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	if let Some(contents) = contents {
+		std::fs::write(&path, contents).unwrap();
+	}
+
+	let err = format!(
+		"{:#}",
+		actor_token_file::read_token(&path, &Default::default()).unwrap_err()
+	);
+	assert!(err.contains(expected), "got: {err}");
+	assert!(err.contains(&path.display().to_string()), "got: {err}");
+	assert!(!err.contains("secret-part"), "got: {err}");
+
+	let err = actor_file(&actor_token_file_spec(&path, Duration::ZERO))
+		.token()
+		.await
+		.unwrap_err();
+	assert!(
+		err.to_string().contains(&path.display().to_string()),
+		"got: {err}"
+	);
+}
+
+#[tokio::test]
+async fn actor_token_file_is_reused_until_it_is_older_than_max_age() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	std::fs::write(&path, "first-svid").unwrap();
+	let spec = actor_token_file_spec(&path, Duration::from_secs(3600));
+	let file = actor_file(&spec);
+
+	assert_eq!(current_token(file).await, "first-svid");
+	rotate_file(&path, b"second-svid");
+	assert_eq!(current_token(file).await, "first-svid");
+	assert_eq!(current_token(&file.clone()).await, "first-svid");
+}
+
+#[tokio::test]
+async fn actor_token_file_picks_up_a_rotated_file() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	std::fs::write(&path, "first-svid\n").unwrap();
+	let spec = actor_token_file_spec(&path, Duration::ZERO);
+	let file = actor_file(&spec);
+
+	assert_eq!(current_token(file).await, "first-svid");
+	rotate_file(&path, b"second-svid\n");
+	assert_eq!(current_token(file).await, "second-svid");
+	std::fs::write(&path, "third-svid\n").unwrap();
+	assert_eq!(current_token(file).await, "third-svid");
+}
+
+#[tokio::test]
+async fn actor_token_file_keeps_the_last_good_token_when_a_refresh_fails() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	std::fs::write(&path, "good-svid\n").unwrap();
+	let spec = actor_token_file_spec(&path, Duration::ZERO);
+	let file = actor_file(&spec);
+	assert_eq!(current_token(file).await, "good-svid");
+
+	rotate_file(&path, b"");
+	assert_eq!(current_token(file).await, "good-svid");
+	rotate_file(&path, b"\xff\xfe");
+	assert_eq!(current_token(file).await, "good-svid");
+	std::fs::remove_file(&path).unwrap();
+	assert_eq!(current_token(file).await, "good-svid");
+
+	rotate_file(&path, b"next-svid\n");
+	assert_eq!(current_token(file).await, "next-svid");
+}
+
+#[tokio::test]
+async fn actor_token_file_source_shows_the_path_and_never_the_token() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	std::fs::write(&path, "actor-svid").unwrap();
+	let spec = actor_token_from_file(&path, false);
+	assert_eq!(current_token(actor_file(&spec)).await, "actor-svid");
+
+	let serialized = serde_json::to_value(&spec).unwrap();
+	assert_eq!(serialized["source"], json!({"file": path}));
+	assert!(!serialized.to_string().contains("actor-svid"));
+	let debug = format!("{spec:?}");
+	assert!(debug.contains(&path.display().to_string()), "got: {debug}");
+	assert!(!debug.contains("actor-svid"), "got: {debug}");
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case::proc("/proc/self/environ")]
+#[case::dev("/dev/zero")]
+#[tokio::test]
+async fn actor_token_file_refuses_builtin_denied_targets_at_read_time(#[case] target: &str) {
+	if !std::path::Path::new(target).exists() {
+		// /proc only exists on Linux; the case has nothing to check elsewhere.
+		return;
+	}
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	std::fs::write(&path, "good-svid\n").unwrap();
+	let spec = actor_token_file_spec(&path, Duration::ZERO);
+	let file = actor_file(&spec);
+	assert_eq!(current_token(file).await, "good-svid");
+
+	let staged = path.with_extension("staged");
+	std::os::unix::fs::symlink(target, &staged).unwrap();
+	std::fs::rename(&staged, &path).unwrap();
+	let err = format!(
+		"{:#}",
+		actor_token_file::read_token(&path, &Default::default()).unwrap_err()
+	);
+	assert!(err.contains("config.fileAccess"), "got: {err}");
+	assert_eq!(current_token(file).await, "good-svid");
+}
+
+#[tokio::test]
+async fn actor_token_file_read_checks_file_access() {
+	let dir = tempfile::tempdir().unwrap();
+	let denied = dir.path().join("denied");
+	std::fs::create_dir(&denied).unwrap();
+	let path = denied.join("svid.jwt");
+	std::fs::write(&path, "denied-svid").unwrap();
+	let file_access = crate::resource_manager::FileAccess {
+		deny: vec![denied.clone()],
+		..Default::default()
+	};
+	let err = format!(
+		"{:#}",
+		actor_token_file::read_token(&path, &file_access).unwrap_err()
+	);
+	assert!(err.contains("config.fileAccess"), "got: {err}");
+	assert!(!err.contains("denied-svid"), "got: {err}");
+}
+
+#[tokio::test]
+async fn actor_token_file_larger_than_the_cap_is_refused() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	let cap = actor_token_file::ACTOR_TOKEN_FILE_MAX_BYTES as usize;
+	std::fs::write(&path, "a".repeat(cap)).unwrap();
+	assert_eq!(
+		actor_token_file::read_token(&path, &Default::default())
+			.unwrap()
+			.expose_secret()
+			.len(),
+		cap
+	);
+
+	std::fs::write(&path, "a".repeat(cap + 1)).unwrap();
+	let err = format!(
+		"{:#}",
+		actor_token_file::read_token(&path, &Default::default()).unwrap_err()
+	);
+	assert!(err.contains("larger than"), "got: {err}");
+	assert!(err.contains(&path.display().to_string()), "got: {err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn actor_token_file_read_checks_the_file_it_opened() {
+	let dir = tempfile::tempdir().unwrap();
+	let denied = dir.path().join("denied");
+	std::fs::create_dir(&denied).unwrap();
+	let allowed_target = dir.path().join("allowed.txt");
+	let denied_target = denied.join("dummy.txt");
+	let fifo = dir.path().join("fifo");
+	std::fs::write(&allowed_target, "ALLOWED-TOKEN\n").unwrap();
+	std::fs::write(&denied_target, "DUMMY-DENIED-CONTENT\n").unwrap();
+	assert!(
+		std::process::Command::new("mkfifo")
+			.arg(&fifo)
+			.status()
+			.unwrap()
+			.success()
+	);
+	let path = dir.path().join("svid.jwt");
+	std::os::unix::fs::symlink(&allowed_target, &path).unwrap();
+	let file_access = crate::resource_manager::FileAccess {
+		deny: vec![denied.clone()],
+		..Default::default()
+	};
+
+	let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+	let flipper = {
+		let stop = stop.clone();
+		let path = path.clone();
+		let staged = dir.path().join("svid.staged");
+		let targets = [denied_target, fifo, allowed_target];
+		std::thread::spawn(move || {
+			for target in targets.iter().cycle() {
+				if stop.load(std::sync::atomic::Ordering::Relaxed) {
+					break;
+				}
+				std::os::unix::fs::symlink(target, &staged).unwrap();
+				std::fs::rename(&staged, &path).unwrap();
+			}
+		})
+	};
+	let (done_tx, done_rx) = std::sync::mpsc::channel();
+	std::thread::spawn(move || {
+		let (mut accepted, mut refused) = (0, 0);
+		let mut leaked = Vec::new();
+		for _ in 0..5000 {
+			match actor_token_file::read_token(&path, &file_access) {
+				Ok(token) if token.expose_secret() == "ALLOWED-TOKEN" => accepted += 1,
+				Ok(token) => leaked.push(token.expose_secret().to_string()),
+				Err(_) => refused += 1,
+			}
+		}
+		let _ = done_tx.send((accepted, refused, leaked));
+	});
+	let result = done_rx.recv_timeout(Duration::from_secs(60));
+	stop.store(true, std::sync::atomic::Ordering::Relaxed);
+	flipper.join().unwrap();
+	let (accepted, refused, leaked) = result.expect("a read blocked on the swapped-in FIFO");
+	assert!(
+		leaked.is_empty(),
+		"read a file that is not allowed: {leaked:?}"
+	);
+	assert!(
+		accepted > 0 && refused > 0,
+		"accepted {accepted}, refused {refused}"
+	);
+}
+
+#[test]
+fn actor_token_file_reads_at_most_once_per_max_age_under_contention() {
+	const MAX_AGE: Duration = Duration::from_millis(20);
+	let runtime = tokio::runtime::Builder::new_multi_thread()
+		.worker_threads(4)
+		.enable_all()
+		.build()
+		.unwrap();
+	let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+	let file = {
+		let reads = reads.clone();
+		ActorTokenFile::with_reader(
+			"/run/spiffe/svid.jwt".into(),
+			MAX_AGE,
+			Duration::from_secs(1),
+			move |_| {
+				reads.lock().unwrap().push(std::time::Instant::now());
+				Ok(SecretString::from("svid"))
+			},
+		)
+	};
+	let deadline = std::time::Instant::now() + Duration::from_secs(2);
+	let callers: Vec<_> = (0..32)
+		.map(|_| {
+			let file = file.clone();
+			let handle = runtime.handle().clone();
+			std::thread::spawn(move || {
+				while std::time::Instant::now() < deadline {
+					assert_eq!(
+						handle.block_on(file.token()).unwrap().expose_secret(),
+						"svid"
+					);
+				}
+			})
+		})
+		.collect();
+	for caller in callers {
+		caller.join().unwrap();
+	}
+	let reads = reads.lock().unwrap();
+	assert!(reads.len() > 1, "only {} reads", reads.len());
+	let too_close: Vec<_> = reads
+		.windows(2)
+		.map(|pair| pair[1] - pair[0])
+		.filter(|gap| *gap < MAX_AGE)
+		.collect();
+	assert!(
+		too_close.is_empty(),
+		"{} of {} reads started less than {MAX_AGE:?} after the previous one: {too_close:?}",
+		too_close.len(),
+		reads.len()
+	);
+}
+
+#[rstest]
+#[case::no_may_act(json!({"sub": "user"}))]
+#[case::malformed_may_act(json!({"sub": "user", "may_act": "actor-a"}))]
+#[case::empty_may_act(json!({"sub": "user", "may_act": {}}))]
+#[tokio::test]
+async fn subject_without_a_usable_may_act_is_refused_before_the_actor_token_file_is_read(
+	#[case] claims: serde_json::Value,
+) {
+	let (read, _unblock) = StallingRead::new();
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(ActorTokenSpec {
+			source: ActorTokenSource::File(read.file(Duration::ZERO, Duration::from_millis(200), None)),
+			token_type: OAuthTokenType::Jwt,
+			enforce_may_act: true,
+		}),
+		..auth(Arc::new(SimpleBackendReference::Invalid))
+	};
+	let mut req = ::http::Request::builder()
+		.uri("http://upstream/")
+		.header(
+			::http::header::AUTHORIZATION,
+			format!("Bearer {}", jwt_with_claims(&claims)),
+		)
+		.body(Body::empty())
+		.unwrap();
+	assert!(matches!(
+		a.exchange_request(&mut req).await,
+		Err(ProxyError::AuthorizationFailed)
+	));
+	assert_eq!(read.calls(), 0, "the actor token file must not be read");
+}
+
+struct StallingRead {
+	calls: Arc<std::sync::atomic::AtomicUsize>,
+	stall: Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<String>>>>,
+}
+
+impl StallingRead {
+	fn new() -> (Self, std::sync::mpsc::Sender<String>) {
+		let (tx, rx) = std::sync::mpsc::channel();
+		(
+			Self {
+				calls: Default::default(),
+				stall: Arc::new(std::sync::Mutex::new(Some(rx))),
+			},
+			tx,
+		)
+	}
+
+	fn file(&self, max_age: Duration, read_timeout: Duration, first: Option<&str>) -> ActorTokenFile {
+		let calls = self.calls.clone();
+		let stall = self.stall.clone();
+		let first = first.map(str::to_string);
+		ActorTokenFile::with_reader(
+			"/run/spiffe/svid.jwt".into(),
+			max_age,
+			read_timeout,
+			move |_| {
+				let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+				if n == 0
+					&& let Some(first) = &first
+				{
+					return Ok(SecretString::from(first.clone()));
+				}
+				let rx = stall
+					.lock()
+					.unwrap()
+					.take()
+					.expect("only one read may be in flight");
+				let token = rx.recv().map_err(|e| anyhow::anyhow!("{e}"))?;
+				*stall.lock().unwrap() = Some(rx);
+				Ok(SecretString::from(token))
+			},
+		)
+	}
+
+	fn calls(&self) -> usize {
+		self.calls.load(std::sync::atomic::Ordering::SeqCst)
+	}
+}
+
+#[tokio::test]
+async fn stalled_actor_token_file_refresh_serves_the_last_good_token() {
+	let (read, unblock) = StallingRead::new();
+	let file = read.file(
+		Duration::ZERO,
+		Duration::from_millis(200),
+		Some("good-svid"),
+	);
+	assert_eq!(current_token(&file).await, "good-svid");
+
+	let start = std::time::Instant::now();
+	assert_eq!(current_token(&file).await, "good-svid");
+	let starter = start.elapsed();
+	assert!(
+		starter >= Duration::from_millis(200) && starter < Duration::from_secs(2),
+		"took {starter:?}"
+	);
+
+	let start = std::time::Instant::now();
+	for _ in 0..10 {
+		assert_eq!(current_token(&file).await, "good-svid");
+	}
+	assert!(
+		start.elapsed() < Duration::from_millis(100),
+		"requests waited behind a stalled read: {:?}",
+		start.elapsed()
+	);
+	assert_eq!(read.calls(), 2, "only one stalled read may be in flight");
+
+	unblock.send("next-svid".into()).unwrap();
+	tokio::time::timeout(Duration::from_secs(5), async {
+		while current_token(&file).await != "next-svid" {
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await
+	.expect("the token read after the stall should be used");
+}
+
+#[tokio::test]
+async fn stalled_first_actor_token_file_read_fails_instead_of_hanging() {
+	let (read, unblock) = StallingRead::new();
+	let file = read.file(Duration::ZERO, Duration::from_millis(200), None);
+
+	let start = std::time::Instant::now();
+	let err = file.token().await.unwrap_err();
+	assert!(err.to_string().contains("svid.jwt"), "got: {err}");
+	assert!(
+		start.elapsed() < Duration::from_secs(2),
+		"took {:?}",
+		start.elapsed()
+	);
+	unblock.send("first-svid".into()).unwrap();
+}
+
+#[test]
+fn production_actor_token_files_share_a_reader_by_normalized_path() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().join("svid.jwt");
+	let a = ActorTokenFile::new(base.clone());
+	let dotted = dir.path().join(".").join("svid.jwt");
+	assert!(a.shares_reader_with(&ActorTokenFile::new(dotted)));
+	let doubled = PathBuf::from(format!("{}//svid.jwt", dir.path().display()));
+	assert!(a.shares_reader_with(&ActorTokenFile::new(doubled)));
+	// `..` can follow a symlink, so it is not folded away.
+	let parent = dir.path().join("sub").join("..").join("svid.jwt");
+	assert!(!a.shares_reader_with(&ActorTokenFile::new(parent)));
+	assert!(!a.shares_reader_with(&ActorTokenFile::new(dir.path().join("other.jwt"))));
+	// Test readers are never shared.
+	assert!(!a.shares_reader_with(&ActorTokenFile::with_max_age(base, Duration::ZERO)));
+}
+
+#[tokio::test]
+async fn hung_actor_token_file_holds_two_reads_across_policies_and_reloads() {
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	const READ_TIMEOUT: Duration = Duration::from_millis(20);
+	// Ten read timeouts make a read stuck; wait a little longer than that.
+	const STUCK: Duration = Duration::from_millis(260);
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("hung.jwt");
+	let calls = Arc::new(AtomicUsize::new(0));
+	let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+	let policy = |token: &'static str| {
+		let calls = calls.clone();
+		let gate = gate.clone();
+		ActorTokenFile::shared_with_reader(path.clone(), Duration::ZERO, READ_TIMEOUT, move |_| {
+			calls.fetch_add(1, Ordering::SeqCst);
+			let (open, cv) = &*gate;
+			let _open = cv.wait_while(open.lock().unwrap(), |open| !*open).unwrap();
+			Ok(SecretString::from(token))
+		})
+	};
+
+	// Two policies in one configuration name the same hung file.
+	let first = policy("svid");
+	let second = policy("unused");
+	assert!(first.shares_reader_with(&second));
+	assert!(first.token().await.is_err());
+	tokio::time::sleep(STUCK).await;
+	assert!(second.token().await.is_err());
+	assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+	// A reload drops both policies; the blocked reads keep the reader alive, so
+	// the new policy shares it and its cap.
+	drop((first, second));
+	let reloaded = policy("unused");
+	for _ in 0..3 {
+		tokio::time::sleep(STUCK).await;
+		assert!(reloaded.token().await.is_err());
+	}
+	let other = policy("unused");
+	assert!(other.token().await.is_err());
+	assert_eq!(
+		calls.load(Ordering::SeqCst),
+		2,
+		"a hung file may hold only two blocking reads"
+	);
+
+	// Releasing the reads publishes their token to the reloaded policy.
+	{
+		let (open, cv) = &*gate;
+		*open.lock().unwrap() = true;
+		cv.notify_all();
+	}
+	tokio::time::timeout(Duration::from_secs(5), async {
+		while !matches!(reloaded.token().await, Ok(t) if t.expose_secret() == "svid") {
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await
+	.expect("the released read should publish its token");
+
+	// Once no policy or read holds it, the reader goes and a new one is built.
+	drop((reloaded, other));
+	tokio::time::timeout(Duration::from_secs(5), async {
+		loop {
+			let fresh =
+				ActorTokenFile::shared_with_reader(path.clone(), Duration::ZERO, READ_TIMEOUT, |_| {
+					Ok(SecretString::from("fresh"))
+				});
+			if matches!(fresh.token().await, Ok(t) if t.expose_secret() == "fresh") {
+				break;
+			}
+			drop(fresh);
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await
+	.expect("a released reader should not stay registered");
+}
+
+#[tokio::test]
+async fn stuck_actor_token_file_read_does_not_block_later_reads() {
+	use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+	let calls = Arc::new(AtomicUsize::new(0));
+	let released = Arc::new(AtomicBool::new(false));
+	let (release, stuck) = std::sync::mpsc::channel::<()>();
+	let stuck = Arc::new(std::sync::Mutex::new(stuck));
+	let file = {
+		let (calls, released) = (calls.clone(), released.clone());
+		// Read timeout 20ms, so a read still running after 200ms counts as stuck.
+		ActorTokenFile::with_reader(
+			"/run/spiffe/svid.jwt".into(),
+			Duration::from_secs(60),
+			Duration::from_millis(20),
+			move |_| {
+				if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+					// Blocks like a hung filesystem until the test releases it.
+					let _ = stuck.lock().unwrap().recv();
+					released.store(true, Ordering::SeqCst);
+					return Err(anyhow::anyhow!("stuck read released"));
+				}
+				Ok(SecretString::from("fresh-svid"))
+			},
+		)
+	};
+
+	assert!(file.token().await.is_err());
+	assert!(file.token().await.is_err());
+	assert_eq!(
+		calls.load(Ordering::SeqCst),
+		1,
+		"a read in progress is not repeated"
+	);
+
+	tokio::time::sleep(Duration::from_millis(250)).await;
+	assert_eq!(current_token(&file).await, "fresh-svid");
+	assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+	// The stuck read finishing late must not replace the newer token.
+	drop(release);
+	tokio::time::timeout(Duration::from_secs(5), async {
+		while !released.load(Ordering::SeqCst) {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.unwrap();
+	tokio::time::sleep(Duration::from_millis(50)).await;
+	assert_eq!(current_token(&file).await, "fresh-svid");
+	assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// A read that blocks until its gate is opened, then returns `result`.
+struct GatedRead {
+	gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+	result: Option<&'static str>,
+	done: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[tokio::test]
+async fn failed_replacement_read_does_not_roll_back_a_newer_token() {
+	use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+	let (open_a, gate_a) = std::sync::mpsc::channel::<()>();
+	let (open_b, gate_b) = std::sync::mpsc::channel::<()>();
+	let reads = Arc::new([
+		GatedRead {
+			gate: std::sync::Mutex::new(gate_a),
+			result: Some("rotated-svid"),
+			done: Arc::new(AtomicBool::new(false)),
+		},
+		GatedRead {
+			gate: std::sync::Mutex::new(gate_b),
+			result: None,
+			done: Arc::new(AtomicBool::new(false)),
+		},
+	]);
+	let calls = Arc::new(AtomicUsize::new(0));
+	let file = {
+		let (reads, calls) = (reads.clone(), calls.clone());
+		// Read timeout 20ms, so read A counts as stuck after 200ms.
+		ActorTokenFile::with_reader(
+			"/run/spiffe/svid.jwt".into(),
+			Duration::from_secs(60),
+			Duration::from_millis(20),
+			move |_| {
+				let read = &reads[calls.fetch_add(1, Ordering::SeqCst)];
+				let _ = read.gate.lock().unwrap().recv();
+				read.done.store(true, Ordering::SeqCst);
+				read
+					.result
+					.map(SecretString::from)
+					.ok_or_else(|| anyhow::anyhow!("replacement read failed"))
+			},
+		)
+	};
+	let wait_done = |done: Arc<AtomicBool>| async move {
+		tokio::time::timeout(Duration::from_secs(5), async {
+			while !done.load(Ordering::SeqCst) {
+				tokio::time::sleep(Duration::from_millis(5)).await;
+			}
+		})
+		.await
+		.unwrap();
+		// Let the read publish its result after the closure returns.
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	};
+
+	// Read A starts and blocks; after it counts as stuck, replacement read B starts and blocks.
+	assert!(file.token().await.is_err());
+	tokio::time::sleep(Duration::from_millis(250)).await;
+	assert!(file.token().await.is_err());
+	assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+	// A finishes first and publishes the rotated token; then B fails.
+	open_a.send(()).unwrap();
+	wait_done(reads[0].done.clone()).await;
+	assert_eq!(current_token(&file).await, "rotated-svid");
+	open_b.send(()).unwrap();
+	wait_done(reads[1].done.clone()).await;
+
+	assert_eq!(current_token(&file).await, "rotated-svid");
+	assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn hung_actor_token_file_holds_at_most_two_blocking_reads() {
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	let calls = Arc::new(AtomicUsize::new(0));
+	let (release, hung) = std::sync::mpsc::channel::<()>();
+	let hung = Arc::new(std::sync::Mutex::new(hung));
+	let file = {
+		let calls = calls.clone();
+		// Read timeout 10ms, so a read counts as stuck after 100ms.
+		ActorTokenFile::with_reader(
+			"/run/spiffe/svid.jwt".into(),
+			Duration::ZERO,
+			Duration::from_millis(10),
+			move |_| {
+				calls.fetch_add(1, Ordering::SeqCst);
+				// Every read hangs, like a wedged filesystem, until the test ends.
+				let _ = hung.lock().unwrap().recv();
+				Err(anyhow::anyhow!("hung read released"))
+			},
+		)
+	};
+
+	// Ten stuck periods: without a cap this would start about ten blocking reads.
+	for _ in 0..10 {
+		assert!(file.token().await.is_err());
+		tokio::time::sleep(Duration::from_millis(120)).await;
+	}
+	assert_eq!(calls.load(Ordering::SeqCst), 2);
+	drop(release);
+}
+
+#[tokio::test]
+async fn client_errors_are_reported_before_the_actor_token_file_is_read() {
+	let (read, _unblock) = StallingRead::new();
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(ActorTokenSpec {
+			source: ActorTokenSource::File(read.file(Duration::ZERO, Duration::from_millis(200), None)),
+			token_type: OAuthTokenType::Jwt,
+			enforce_may_act: false,
+		}),
+		..auth(Arc::new(SimpleBackendReference::Invalid))
+	};
+
+	let mut no_subject = ::http::Request::builder()
+		.uri("http://upstream/")
+		.body(Body::empty())
+		.unwrap();
+	assert!(matches!(
+		a.exchange_request(&mut no_subject).await,
+		Err(ProxyError::InvalidRequest)
+	));
+
+	let expired = crate::http::jwt::tests::build_signed_token_with_payload(
+		"untrusted-key",
+		json!({"exp": jsonwebtoken::get_current_timestamp() - 30}),
+	);
+	let mut expired_subject = ::http::Request::builder()
+		.uri("http://upstream/")
+		.header(::http::header::AUTHORIZATION, format!("Bearer {expired}"))
+		.body(Body::empty())
+		.unwrap();
+	assert!(matches!(
+		a.exchange_request(&mut expired_subject).await,
+		Err(ProxyError::JwtAuthenticationFailure(_))
+	));
+	assert_eq!(read.calls(), 0, "the actor token file must not be read");
+}
+
+#[rstest]
+#[case::yaml_file(
+	"source:\n  file: /run/spiffe/intended.jwt\n  file: /run/spiffe/other.jwt\n",
+	true
+)]
+#[case::yaml_nested(
+	"source:\n  header:\n    name: x-actor-token\n    name: x-other\n",
+	true
+)]
+#[case::json_file(
+	r#"{"source": {"file": "/run/spiffe/intended.jwt", "file": "/run/spiffe/other.jwt"}}"#,
+	false
+)]
+#[case::json_nested(
+	r#"{"source": {"header": {"name": "x-actor-token", "name": "x-other"}}}"#,
+	false
+)]
+fn actor_token_source_rejects_duplicate_keys(#[case] input: &str, #[case] yaml: bool) {
+	let err = if yaml {
+		crate::serdes::yaml::from_str::<ActorTokenSpec>(input)
+			.expect_err("duplicate keys must be rejected")
+			.to_string()
+	} else {
+		serde_json::from_str::<ActorTokenSpec>(input)
+			.expect_err("duplicate keys must be rejected")
+			.to_string()
+	};
+	assert!(err.contains("duplicate"), "got: {err}");
+}
+
+#[rstest]
+#[case::header(json!({"header": {"name": "x-actor-token"}}))]
+#[case::expression(json!({"expression": "request.headers['x-actor-token']"}))]
+fn actor_token_request_sources_still_deserialize(#[case] source: serde_json::Value) {
+	let spec: ActorTokenSpec = serde_json::from_value(json!({"source": source.clone()})).unwrap();
+	assert!(matches!(spec.source, ActorTokenSource::Request(_)));
+	assert_eq!(serde_json::to_value(&spec).unwrap()["source"], source);
+}
+
+#[rstest]
+#[case::sequence(json!(["/run/spiffe/svid.jwt"]), "invalid type")]
+#[case::file_and_header(
+	json!({"file": "/run/spiffe/svid.jwt", "header": {"name": "x-actor-token"}}),
+	"unknown field `header`"
+)]
+#[case::file_not_a_string(json!({"file": 5}), "invalid type")]
+#[case::misspelled_source(json!({"headers": {"name": "x-actor-token"}}), "unknown variant `headers`")]
+fn actor_token_source_rejects_malformed_values(
+	#[case] source: serde_json::Value,
+	#[case] expected: &str,
+) {
+	let err = serde_json::from_value::<ActorTokenSpec>(json!({"source": source}))
+		.expect_err("malformed actor token source must be rejected");
+	assert!(err.to_string().contains(expected), "got: {err}");
+}
+
+#[test]
+fn actor_token_sources_deserialize_from_yaml() {
+	let spec: ActorTokenSpec =
+		crate::serdes::yaml::from_str("source:\n  header:\n    name: x-actor-token\n").unwrap();
+	assert!(matches!(
+		spec.source,
+		ActorTokenSource::Request(AuthorizationLocation::Header { .. })
+	));
+
+	let spec: ActorTokenSpec =
+		crate::serdes::yaml::from_str("source:\n  file: /run/spiffe/svid.jwt\n").unwrap();
+	assert_eq!(
+		actor_file(&spec).path(),
+		std::path::Path::new("/run/spiffe/svid.jwt")
+	);
+}
+
+#[tokio::test]
+async fn dispatch_sends_actor_token_from_file_and_leaves_request_untouched() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	let actor = jwt_with_claims(&json!({"sub": "spiffe://example.org/gateway"}));
+	std::fs::write(&path, format!("{actor}\n")).unwrap();
+
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(&path, true)),
+		..auth(endpoint(&mock))
+	};
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthTokenExchange(Box::new(a)),
+	);
+	let subject = jwt_with_claims(&json!({"may_act": {"sub": "spiffe://example.org/gateway"}}));
+	let mut req = request_with_actor_header(&subject, "unrelated-header-value");
+
+	crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap();
+
+	let pairs = sent_form_params(&mock).await;
+	assert_eq!(pairs["actor_token"], actor);
+	assert_eq!(pairs["actor_token_type"], TOKEN_TYPE_JWT);
+	assert_eq!(
+		req.headers().get("x-actor-token").unwrap(),
+		"unrelated-header-value"
+	);
+}
+
+#[tokio::test]
+async fn dispatch_without_a_readable_actor_token_file_fails_before_the_token_endpoint() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("missing.jwt");
+
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(&path, false)),
+		..auth(endpoint(&mock))
+	};
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthTokenExchange(Box::new(a)),
+	);
+	let mut req = incoming_request();
+
+	let err = crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap_err();
+	assert!(matches!(
+		err,
+		ProxyError::BackendAuthenticationFailed(crate::http::auth::BackendAuthError::Local(_))
+	));
+	assert!(mock.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn enforce_may_act_rejects_actor_token_from_file_not_named_by_subject() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	std::fs::write(
+		&path,
+		jwt_with_claims(&json!({"sub": "spiffe://example.org/other"})),
+	)
+	.unwrap();
+
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(&path, true)),
+		..auth(endpoint(&mock))
+	};
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthTokenExchange(Box::new(a)),
+	);
+	let subject = jwt_with_claims(&json!({"may_act": {"sub": "spiffe://example.org/gateway"}}));
+	let mut req = ::http::Request::builder()
+		.uri("http://upstream/")
+		.header(::http::header::AUTHORIZATION, format!("Bearer {subject}"))
+		.body(Body::empty())
+		.unwrap();
+
+	let err = crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap_err();
+	assert!(matches!(err, ProxyError::AuthorizationFailed));
+	assert!(mock.received_requests().await.unwrap().is_empty());
+}
+
+struct NumberedTokenEndpoint(std::sync::atomic::AtomicUsize);
+
+impl wiremock::Respond for NumberedTokenEndpoint {
+	fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+		let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+		ResponseTemplate::new(200).set_body_json(json!({
+			"access_token": format!("exchanged-{n}"),
+			"token_type": "Bearer",
+			"issued_token_type": TOKEN_TYPE_ACCESS,
+			"expires_in": 3600,
+		}))
+	}
+}
+
+async fn sent_actor_tokens(mock: &MockServer) -> Vec<String> {
+	mock
+		.received_requests()
+		.await
+		.unwrap()
+		.iter()
+		.map(|req| {
+			form_urlencoded::parse(&req.body)
+				.find(|(k, _)| k == "actor_token")
+				.map(|(_, v)| v.into_owned())
+				.unwrap()
+		})
+		.collect()
+}
+
+#[tokio::test]
+async fn rotated_actor_token_file_is_not_served_from_the_exchange_cache() {
+	let dir = tempfile::tempdir().unwrap();
+	let token_file = dir.path().join("svid.jwt");
+	std::fs::write(&token_file, "first-svid\n").unwrap();
+
+	let mock = MockServer::start().await;
+	Mock::given(method("POST"))
+		.and(path("/token"))
+		.respond_with(NumberedTokenEndpoint(Default::default()))
+		.mount(&mock)
+		.await;
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_file_spec(&token_file, Duration::ZERO)),
+		..auth(endpoint(&mock))
+	};
+	assert!(a.cache.is_some());
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthTokenExchange(Box::new(a)),
+	);
+	let exchange = || async {
+		let mut req = incoming_request();
+		crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+			.await
+			.unwrap();
+		req
+			.headers()
+			.get(::http::header::AUTHORIZATION)
+			.unwrap()
+			.to_str()
+			.unwrap()
+			.to_string()
+	};
+
+	assert_eq!(exchange().await, "Bearer exchanged-1");
+	assert_eq!(exchange().await, "Bearer exchanged-1");
+	assert_eq!(sent_actor_tokens(&mock).await, vec!["first-svid"]);
+
+	rotate_file(&token_file, b"second-svid\n");
+	assert_eq!(exchange().await, "Bearer exchanged-2");
+	assert_eq!(exchange().await, "Bearer exchanged-2");
+	assert_eq!(
+		sent_actor_tokens(&mock).await,
+		vec!["first-svid", "second-svid"]
+	);
+}
+
+fn encoded_forms(secret: &str) -> Vec<String> {
+	let mut forms = vec![
+		secret.to_string(),
+		form_urlencoded::byte_serialize(secret.as_bytes()).collect(),
+		percent_encoding::utf8_percent_encode(secret, percent_encoding::NON_ALPHANUMERIC).to_string(),
+	];
+	for pad in 0..3 {
+		let shifted = format!("{}{secret}", "x".repeat(pad));
+		let skip = pad.div_ceil(3) * 4;
+		for engine in [&BASE64_STANDARD, &base64::prelude::BASE64_URL_SAFE] {
+			let encoded = engine.encode(&shifted);
+			let stable = &encoded[skip..encoded.len() - 4];
+			forms.push(stable.to_string());
+		}
+	}
+	forms
+}
+
+fn decoded_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+	match value {
+		serde_json::Value::String(s) => {
+			out.push(s.clone());
+			for engine in [&BASE64_STANDARD, &base64::prelude::BASE64_URL_SAFE] {
+				if let Ok(bytes) = engine.decode(s) {
+					out.push(String::from_utf8_lossy(&bytes).into_owned());
+				}
+			}
+		},
+		serde_json::Value::Array(items) => items.iter().for_each(|v| decoded_strings(v, out)),
+		serde_json::Value::Object(map) => map.iter().for_each(|(k, v)| {
+			out.push(k.clone());
+			decoded_strings(v, out)
+		}),
+		_ => {},
+	}
+}
+
+fn trace_leaks(messages: &[serde_json::Value], secret: &str) -> Vec<String> {
+	let forms = encoded_forms(secret);
+	let mut leaks = Vec::new();
+	for msg in messages {
+		let raw = msg.to_string();
+		let mut texts = vec![raw.clone()];
+		decoded_strings(msg, &mut texts);
+		if texts
+			.iter()
+			.any(|text| forms.iter().any(|form| text.contains(form.as_str())))
+		{
+			leaks.push(raw);
+		}
+	}
+	leaks
+}
+
+#[test]
+fn trace_leak_check_finds_every_encoding() {
+	const SECRET: &str = "actor svid+/=must~not:be&traced";
+	let forms = encoded_forms(SECRET);
+	let form_body = format!(
+		"grant_type=x&actor_token={}&z=1",
+		form_urlencoded::byte_serialize(SECRET.as_bytes()).collect::<String>()
+	);
+	for (name, value) in [
+		("raw", json!({"a": SECRET})),
+		("form", json!({"a": form_body.clone()})),
+		(
+			"form base64",
+			json!({"body": BASE64_STANDARD.encode(&form_body)}),
+		),
+		(
+			"raw base64 offset 1",
+			json!({"b": BASE64_STANDARD.encode(format!("k={SECRET}"))}),
+		),
+		(
+			"raw base64 offset 2",
+			json!({"b": BASE64_STANDARD.encode(format!("ke={SECRET}"))}),
+		),
+		(
+			"nested",
+			json!({"x": [{"y": format!("prefix {SECRET} suffix")}]}),
+		),
+	] {
+		assert_eq!(
+			trace_leaks(std::slice::from_ref(&value), SECRET).len(),
+			1,
+			"{name} should be found: {value} forms {forms:?}"
+		);
+	}
+	assert!(trace_leaks(&[json!({"a": "nothing here"})], SECRET).is_empty());
+}
+
+#[tokio::test]
+async fn debug_trace_does_not_show_the_token_endpoint_request() {
+	const PATH: &str = "/oauth-actor-token-debug-trace-probe";
+	const ACTOR: &str = "actor svid+/=must~not:be&traced";
+	const CLIENT_SECRET: &str = "client secret+/=must~not:be&traced";
+	let dir = tempfile::tempdir().unwrap();
+	let token_path = dir.path().join("svid.jwt");
+	std::fs::write(&token_path, ACTOR).unwrap();
+
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let mut a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(&token_path, false)),
+		client_auth: Some(OAuthClientAuth {
+			client_id: "gateway-client".into(),
+			method: OAuthClientAuthMethod::ClientSecretPost {
+				client_secret: Some(SecretString::from(CLIENT_SECRET)),
+			},
+		}),
+		..auth(endpoint(&mock))
+	};
+	let transformation: crate::http::transformation_cel::Transformation =
+		serde_json::from_value(json!({
+			"request": {"set": {"x-token-endpoint-cel": "'constant'"}},
+		}))
+		.unwrap();
+	a.target.target.policies = vec![
+		BackendTrafficPolicy::RequestHeaderModifier(crate::http::filters::HeaderModifier {
+			set: vec![(
+				::http::HeaderName::from_static("x-token-endpoint-probe"),
+				::http::HeaderValue::from_static("1"),
+			)],
+			..Default::default()
+		}),
+		BackendTrafficPolicy::Transformation(Arc::new(transformation)),
+	];
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthTokenExchange(Box::new(a)),
+	);
+	let mut trace_rx = crate::proxy::dtrace::track_expression(Some(
+		cel::Expression::new_strict(format!("request.path == '{PATH}'")).unwrap(),
+	));
+	let req = ::http::Request::builder()
+		.uri(format!("http://upstream{PATH}"))
+		.header(::http::header::AUTHORIZATION, "Bearer subj")
+		.body(Body::empty())
+		.unwrap();
+
+	crate::proxy::dtrace::DebugTracer::maybe_scope(req, |mut req| async move {
+		crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+			.await
+			.unwrap();
+	})
+	.await;
+	let sent = sent_form_params(&mock).await;
+	assert_eq!(sent["actor_token"], ACTOR);
+	assert_eq!(sent["client_secret"], CLIENT_SECRET);
+	let received = mock.received_requests().await.unwrap();
+	assert_eq!(
+		received[0].headers.get("x-token-endpoint-probe").unwrap(),
+		"1"
+	);
+	assert_eq!(
+		received[0].headers.get("x-token-endpoint-cel").unwrap(),
+		"constant"
+	);
+
+	let mut messages = Vec::new();
+	while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(2), trace_rx.recv()).await {
+		messages.push(serde_json::to_value(&msg).unwrap());
+	}
+	let token_call_events = messages
+		.iter()
+		.filter(|msg| msg["scope"] == json!(["oidc"]))
+		.count();
+	assert!(
+		token_call_events > 0,
+		"the token endpoint call should be traced: {messages:?}"
+	);
+	// The issued access token is in the token endpoint response, which must not be traced either.
+	for secret in [ACTOR, CLIENT_SECRET, "upstream-token"] {
+		let leaks = trace_leaks(&messages, secret);
+		assert!(leaks.is_empty(), "trace shows {secret:?}: {leaks:#?}");
+	}
+}
+
+fn file_actor_backend_auth(
+	mock: &MockServer,
+	token_path: &std::path::Path,
+	client_secret: &str,
+) -> crate::http::auth::BackendAuth {
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(token_path, false)),
+		client_auth: Some(OAuthClientAuth {
+			client_id: "gateway-client".into(),
+			method: OAuthClientAuthMethod::ClientSecretPost {
+				client_secret: Some(SecretString::from(client_secret)),
+			},
+		}),
+		..auth(endpoint(mock))
+	};
+	crate::http::auth::BackendAuth::new(crate::http::auth::BackendAuthKind::OAuthTokenExchange(
+		Box::new(a),
+	))
+}
+
+#[tokio::test]
+async fn token_endpoint_calls_do_not_log_credentials_at_trace_level() {
+	const ACTOR: &str = "actor svid+/=must~not:be&logged";
+	const CLIENT_SECRET: &str = "client secret+/=must~not:be&logged";
+	let dir = tempfile::tempdir().unwrap();
+	let token_path = dir.path().join("svid.jwt");
+	std::fs::write(&token_path, ACTOR).unwrap();
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let backend_auth = file_actor_backend_auth(&mock, &token_path, CLIENT_SECRET);
+	let mut req = incoming_request();
+
+	let logs = CapturedLogs::default();
+	logs
+		.capture(crate::http::auth::apply_backend_auth(
+			&backend_info(),
+			&backend_auth,
+			&mut req,
+		))
+		.await
+		.unwrap();
+
+	let text = logs.text();
+	assert!(text.contains("sending request"), "{text}");
+	for secret in [ACTOR, CLIENT_SECRET] {
+		let encoded: String = form_urlencoded::byte_serialize(secret.as_bytes()).collect();
+		assert!(!text.contains(secret), "logs show {secret:?}: {text}");
+		assert!(!text.contains(&encoded), "logs show {encoded:?}: {text}");
+	}
+}
+
+#[rstest]
+#[case::client_error(400)]
+#[case::server_error(500)]
+#[tokio::test]
+async fn token_endpoint_error_bodies_do_not_reveal_sent_credentials(#[case] status: u16) {
+	const ACTOR: &str = "actor svid+/=must~not:be&echoed";
+	const CLIENT_SECRET: &str = "client secret+/=must~not:be&echoed";
+	let encoded = |s: &str| form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+	let echo = format!(
+		"bad request actor_token={} client_secret={} raw={ACTOR}",
+		encoded(ACTOR),
+		encoded(CLIENT_SECRET),
+	);
+	let dir = tempfile::tempdir().unwrap();
+	let token_path = dir.path().join("svid.jwt");
+	std::fs::write(&token_path, ACTOR).unwrap();
+	let mock = mock_token_endpoint(ResponseTemplate::new(status).set_body_string(echo)).await;
+	let backend_auth = file_actor_backend_auth(&mock, &token_path, CLIENT_SECRET);
+	let mut req = incoming_request();
+
+	let logs = CapturedLogs::default();
+	let err = logs
+		.capture(crate::http::auth::apply_backend_auth(
+			&backend_info(),
+			&backend_auth,
+			&mut req,
+		))
+		.await
+		.unwrap_err();
+
+	let seen = format!("{err:?}\n{err}\n{}", logs.text());
+	assert!(seen.contains("<redacted>"), "{seen}");
+	for secret in [ACTOR, CLIENT_SECRET] {
+		assert!(!seen.contains(secret), "{secret:?} shown: {seen}");
+		assert!(!seen.contains(&encoded(secret)), "{secret:?} shown: {seen}");
+	}
+}
+
+const JSON_ESCAPED_SECRET: &str = r#"client "secret" with \ backslash"#;
+
+#[rstest]
+#[case::client_error(400)]
+#[case::server_error(500)]
+#[tokio::test]
+async fn token_endpoint_json_error_bodies_do_not_reveal_escaped_credentials(#[case] status: u16) {
+	const ACTOR: &str = r#"actor "svid" \ must not be echoed"#;
+	// serde_json escapes the quotes and backslashes, so the raw secret no longer
+	// appears in the body text.
+	let echo = json!({
+		"error": "invalid_client",
+		"error_description": format!("bad client_secret {JSON_ESCAPED_SECRET} for actor {ACTOR}"),
+		"details": [{ "actor_token": ACTOR }],
+	});
+	let body = echo.to_string();
+	assert!(!body.contains(JSON_ESCAPED_SECRET) && !body.contains(ACTOR));
+	let dir = tempfile::tempdir().unwrap();
+	let token_path = dir.path().join("svid.jwt");
+	std::fs::write(&token_path, ACTOR).unwrap();
+	let mock = mock_token_endpoint(ResponseTemplate::new(status).set_body_string(body)).await;
+	let backend_auth = file_actor_backend_auth(&mock, &token_path, JSON_ESCAPED_SECRET);
+	let mut req = incoming_request();
+
+	let logs = CapturedLogs::default();
+	let err = logs
+		.capture(crate::http::auth::apply_backend_auth(
+			&backend_info(),
+			&backend_auth,
+			&mut req,
+		))
+		.await
+		.unwrap_err();
+
+	let seen = format!("{err:?}\n{err}\n{}", logs.text());
+	assert!(seen.contains("<redacted>"), "{seen}");
+	for secret in [ACTOR, JSON_ESCAPED_SECRET] {
+		let escaped = serde_json::to_string(secret).unwrap();
+		let escaped = escaped.trim_matches('"');
+		assert!(!seen.contains(secret), "{secret:?} shown: {seen}");
+		assert!(!seen.contains(escaped), "{secret:?} shown escaped: {seen}");
+		// Debug formatting escapes again; check that form too.
+		let debug = format!("{escaped:?}");
+		assert!(
+			!seen.contains(debug.trim_matches('"')),
+			"{secret:?} shown: {seen}"
+		);
+	}
+}
+
+#[rstest]
+#[case::json_value(
+	r#"{"error_description":"bad q\" \\ s"}"#,
+	r#"{"error_description":"bad <redacted>"}"#
+)]
+#[case::json_key_and_nested(
+	r#"{"q\" \\ s":[{"x":"q\" \\ s!"}]}"#,
+	r#"{"<redacted>":[{"x":"<redacted>!"}]}"#
+)]
+#[case::json_unicode_escape(r#"{"e":"\u0071\" \\ s"}"#, r#"{"e":"<redacted>"}"#)]
+#[case::raw_text(r#"error q" \ s here"#, "error <redacted> here")]
+#[case::form_text("client_secret=q%22+%5C+s&x=1", "client_secret=<redacted>&x=1")]
+#[case::invalid_json(r#"{"e": "q" \ s"#, r#"{"e": "<redacted>"#)]
+fn redacts_sent_credentials_in_json_and_text(#[case] body: &str, #[case] expected: &str) {
+	assert_eq!(
+		super::transport::redact_sent_credentials_for_test(body.as_bytes(), &[r#"q" \ s"#]),
+		expected
+	);
 }
 
 #[tokio::test]
@@ -2650,10 +4132,10 @@ async fn dispatch_removes_input_token_locations_before_inserting_output() {
 	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
 	let a = OAuthTokenExchangeAuth {
 		actor_token: Some(ActorTokenSpec {
-			source: AuthorizationLocation::Header {
+			source: ActorTokenSource::Request(AuthorizationLocation::Header {
 				name: ::http::HeaderName::from_static("x-actor-token"),
 				prefix: None,
-			},
+			}),
 			token_type: OAuthTokenType::Jwt,
 			enforce_may_act: false,
 		}),
@@ -2729,4 +4211,243 @@ fn rejects_only_expired_jwt_subject_tokens(
 fn allows_opaque_subject_token() {
 	let auth = auth(Arc::new(SimpleBackendReference::Invalid));
 	assert!(auth.build_exchange_request(&incoming_request()).is_ok());
+}
+
+#[derive(Clone, Default)]
+struct CapturedLogs(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLogs {
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		self.0.lock().unwrap().extend_from_slice(buf);
+		Ok(buf.len())
+	}
+
+	fn flush(&mut self) -> std::io::Result<()> {
+		Ok(())
+	}
+}
+
+impl CapturedLogs {
+	async fn capture<F: std::future::Future>(&self, f: F) -> F::Output {
+		use tracing::instrument::WithSubscriber;
+		let writer = self.clone();
+		let subscriber = tracing_subscriber::fmt()
+			.with_ansi(false)
+			.without_time()
+			.with_max_level(tracing::Level::TRACE)
+			.with_writer(move || writer.clone())
+			.finish();
+		f.with_subscriber(subscriber).await
+	}
+
+	fn text(&self) -> String {
+		String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+	}
+
+	/// Lines from this module only.
+	fn oauth_lines(&self) -> String {
+		self
+			.text()
+			.lines()
+			.filter(|l| l.contains(" agentgateway::http::auth::oauth: "))
+			.collect::<Vec<_>>()
+			.join("\n")
+	}
+
+	fn actor_events(&self) -> Vec<String> {
+		self
+			.text()
+			.lines()
+			.filter(|l| l.contains("oauth token exchange actor "))
+			.map(str::to_owned)
+			.collect()
+	}
+}
+
+const ACTOR_LOG_SECRET_CLAIM: &str = "actor-claim-that-must-not-be-logged";
+
+fn logged_actor_token(sub: &str) -> String {
+	jwt_with_claims(&json!({
+		"iss": "https://issuer.example",
+		"sub": sub,
+		"secret": ACTOR_LOG_SECRET_CLAIM,
+	}))
+}
+
+fn assert_no_token_material(logs: &str, tokens: &[&str]) {
+	assert!(!logs.contains(ACTOR_LOG_SECRET_CLAIM), "{logs}");
+	for token in tokens {
+		assert!(!logs.contains(token), "{logs}");
+		let payload = token.split('.').nth(1).unwrap();
+		assert!(!logs.contains(payload), "{logs}");
+	}
+}
+
+#[rstest]
+#[case::allowed(true, "actor-a", "allowed")]
+#[case::denied(true, "actor-b", "denied")]
+#[case::not_enforced(false, "actor-b", "not_enforced")]
+#[tokio::test]
+async fn actor_token_exchange_logs_identity_and_may_act_outcome_separately(
+	#[case] enforce_may_act: bool,
+	#[case] actor_sub: &str,
+	#[case] expected: &str,
+) {
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthTokenExchange(Box::new(OAuthTokenExchangeAuth {
+			actor_token: Some(actor_token_with_header(enforce_may_act)),
+			..auth(endpoint(&mock))
+		})),
+	);
+	let subject = jwt_with_claims(&json!({"sub": "subject-a", "may_act": {"sub": "actor-a"}}));
+	let actor = logged_actor_token(actor_sub);
+	let mut req = request_with_actor_header(&subject, &actor);
+
+	let logs = CapturedLogs::default();
+	let result = logs
+		.capture(crate::http::auth::apply_backend_auth(
+			&backend_info(),
+			&backend_auth,
+			&mut req,
+		))
+		.await;
+	if expected == "denied" {
+		assert!(matches!(result, Err(ProxyError::AuthorizationFailed)));
+	} else {
+		result.unwrap();
+	}
+
+	let events = logs.actor_events();
+	assert_eq!(events.len(), 1, "{}", logs.text());
+	let event = &events[0];
+	assert!(
+		event.contains(&format!("may_act=\"{expected}\"")),
+		"{event}"
+	);
+	assert!(
+		event.contains("actor_iss=\"https://issuer.example\""),
+		"{event}"
+	);
+	assert!(
+		event.contains(&format!("actor_sub=\"{actor_sub}\"")),
+		"{event}"
+	);
+	assert!(event.contains("actor_token_source=\"request\""), "{event}");
+	assert!(!event.contains("authorized"), "{event}");
+	assert_no_token_material(&logs.oauth_lines(), &[&actor, &subject]);
+}
+
+#[tokio::test]
+async fn actor_token_file_exchange_logs_file_source() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	let actor = logged_actor_token("spiffe://example.org/gateway");
+	std::fs::write(&path, &actor).unwrap();
+
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(&path, true)),
+		..auth(endpoint(&mock))
+	};
+	let subject = jwt_with_claims(&json!({"may_act": {"sub": "spiffe://example.org/gateway"}}));
+	let mut req = incoming_request_with_bearer(&subject);
+
+	let logs = CapturedLogs::default();
+	logs.capture(a.exchange_request(&mut req)).await.unwrap();
+
+	let events = logs.actor_events();
+	assert_eq!(events.len(), 1, "{}", logs.text());
+	assert!(events[0].contains("may_act=\"allowed\""), "{}", events[0]);
+	assert!(
+		events[0].contains("actor_sub=\"spiffe://example.org/gateway\""),
+		"{}",
+		events[0]
+	);
+	assert!(
+		events[0].contains("actor_token_source=\"file\""),
+		"{}",
+		events[0]
+	);
+	assert_no_token_material(&logs.oauth_lines(), &[&actor, &subject]);
+}
+
+#[tokio::test]
+async fn subject_without_may_act_logs_denied_for_actor_token_file_without_identity() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("svid.jwt");
+	let actor = logged_actor_token("spiffe://example.org/gateway");
+	std::fs::write(&path, &actor).unwrap();
+
+	let a = OAuthTokenExchangeAuth {
+		actor_token: Some(actor_token_from_file(&path, true)),
+		..auth(Arc::new(SimpleBackendReference::Invalid))
+	};
+	let subject = jwt_with_claims(&json!({"sub": "user"}));
+	let mut req = incoming_request_with_bearer(&subject);
+
+	let logs = CapturedLogs::default();
+	assert!(matches!(
+		logs.capture(a.exchange_request(&mut req)).await,
+		Err(ProxyError::AuthorizationFailed)
+	));
+
+	let events = logs.actor_events();
+	assert_eq!(events.len(), 1, "{}", logs.text());
+	assert!(events[0].contains("may_act=\"denied\""), "{}", events[0]);
+	assert!(
+		events[0].contains("actor_token_source=\"file\""),
+		"{}",
+		events[0]
+	);
+	assert!(!events[0].contains("actor_sub"), "{}", events[0]);
+	assert_no_token_material(&logs.oauth_lines(), &[&actor, &subject]);
+}
+
+#[rstest]
+#[case::claims_object(json!({"iss": "i", "sub": "s".repeat(1000)}), Some("i"), Some(256))]
+#[case::array_payload(json!(["i", "s"]), None, None)]
+#[case::non_string_claims(json!({"iss": 1, "sub": {"id": "s"}}), None, None)]
+#[tokio::test]
+async fn actor_event_identity_is_bounded_and_read_only_from_a_claims_object(
+	#[case] payload: serde_json::Value,
+	#[case] expected_iss: Option<&str>,
+	#[case] expected_sub_len: Option<usize>,
+) {
+	let actor = jwt_with_claims(&payload);
+	let logs = CapturedLogs::default();
+	logs
+		.capture(async {
+			log_actor_token_exchange(
+				&actor_token_with_header(false),
+				Some(&actor),
+				MayActOutcome::NotEnforced,
+			)
+		})
+		.await;
+	let events = logs.actor_events();
+	assert_eq!(events.len(), 1, "{}", logs.text());
+	let event = &events[0];
+	match expected_iss {
+		Some(iss) => assert!(event.contains(&format!("actor_iss=\"{iss}\"")), "{event}"),
+		None => assert!(!event.contains("actor_iss"), "{event}"),
+	}
+	match expected_sub_len {
+		Some(n) => {
+			assert!(
+				event.contains(&format!("actor_sub=\"{}\"", "s".repeat(n))),
+				"{event}"
+			);
+			assert!(!event.contains(&"s".repeat(n + 1)), "{event}");
+		},
+		None => assert!(!event.contains("actor_sub"), "{event}"),
+	}
+}
+
+fn incoming_request_with_bearer(token: &str) -> crate::http::Request {
+	::http::Request::builder()
+		.uri("http://upstream/")
+		.header(::http::header::AUTHORIZATION, format!("Bearer {token}"))
+		.body(Body::empty())
+		.unwrap()
 }

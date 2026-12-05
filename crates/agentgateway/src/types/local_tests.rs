@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use secrecy::SecretString;
@@ -3120,6 +3120,234 @@ binds:
 		)
 	})
 	.await;
+}
+
+async fn load_oauth_policy_with_file_access(
+	file_access: crate::resource_manager::FileAccess,
+	field: &str,
+) -> anyhow::Result<()> {
+	let manager = crate::resource_manager::ResourceManager::new(test_client()).unwrap();
+	let resources = crate::resource_manager::ResourceFetcher::cached_or_direct(manager, file_access);
+	let yaml = format!(
+		r#"
+binds:
+- port: 3000
+  listeners:
+  - routes:
+    - backends:
+      - host: 127.0.0.1:8080
+        policies:
+          backendAuth:
+            oauthTokenExchange:
+              host: 127.0.0.1:9000
+{field}
+"#
+	);
+	NormalizedLocalConfig::from(
+		&test_config(),
+		&resources,
+		ListenerTarget {
+			gateway_name: "name".into(),
+			gateway_namespace: "ns".into(),
+			listener_name: None,
+			port: None,
+		},
+		&yaml,
+	)
+	.await
+	.map(|_| ())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn oauth_actor_token_file_is_checked_against_file_access_like_client_secret() {
+	let dir = tempfile::tempdir().unwrap();
+	let denied = dir.path().join("denied");
+	fs::create_dir(&denied).unwrap();
+	let denied_file = denied.join("dummy.txt");
+	let allowed_file = dir.path().join("allowed.txt");
+	fs::write(&denied_file, "DUMMY-DENIED-CONTENT\n").unwrap();
+	fs::write(&allowed_file, "allowed\n").unwrap();
+	let fifo = dir.path().join("fifo");
+	assert!(
+		std::process::Command::new("mkfifo")
+			.arg(&fifo)
+			.status()
+			.unwrap()
+			.success()
+	);
+	let file_access = crate::resource_manager::FileAccess {
+		deny: vec![denied.clone()],
+		..Default::default()
+	};
+	let client_secret = |path: &Path| {
+		format!(
+			"              clientAuth:\n                clientId: c\n                clientSecret:\n                  file: {}",
+			path.display()
+		)
+	};
+	let actor_file = |path: &Path| {
+		format!(
+			"              actorToken:\n                source:\n                  file: {}",
+			path.display()
+		)
+	};
+
+	for (name, path, allowed) in [
+		("allowed", allowed_file.as_path(), true),
+		("denied", denied_file.as_path(), false),
+		("builtin /proc", Path::new("/proc/self/environ"), false),
+		("builtin /dev", Path::new("/dev/zero"), false),
+		("not a regular file", fifo.as_path(), false),
+	] {
+		for (kind, field) in [
+			("clientSecret", client_secret(path)),
+			("actorToken", actor_file(path)),
+		] {
+			let result = load_oauth_policy_with_file_access(file_access.clone(), &field).await;
+			assert_eq!(result.is_ok(), allowed, "{kind} {name}: {result:?}");
+			if let Err(err) = result {
+				let err = format!("{err:#}");
+				assert!(
+					!err.contains("DUMMY-DENIED-CONTENT"),
+					"{kind} {name}: {err}"
+				);
+			}
+		}
+	}
+}
+
+#[tokio::test]
+async fn oauth_actor_token_file_may_be_missing_when_its_path_is_allowed() {
+	let dir = tempfile::tempdir().unwrap();
+	let denied = dir.path().join("denied");
+	fs::create_dir(&denied).unwrap();
+	let file_access = crate::resource_manager::FileAccess {
+		deny: vec![denied.clone()],
+		..Default::default()
+	};
+	let actor_file = |path: &Path| {
+		format!(
+			"              actorToken:\n                source:\n                  file: {}",
+			path.display()
+		)
+	};
+
+	for (name, path, allowed) in [
+		("allowed", dir.path().join("svid.jwt"), true),
+		(
+			"allowed, folder not created yet",
+			dir.path().join("later").join("svid.jwt"),
+			true,
+		),
+		("denied", denied.join("svid.jwt"), false),
+		(
+			"builtin /proc",
+			PathBuf::from("/proc/self/missing-svid"),
+			false,
+		),
+	] {
+		let result = load_oauth_policy_with_file_access(file_access.clone(), &actor_file(&path)).await;
+		assert_eq!(result.is_ok(), allowed, "{name}: {result:?}");
+	}
+
+	// A symlink above a folder that does not exist yet is followed, so a path
+	// that only looks allowed is refused at load time.
+	#[cfg(unix)]
+	{
+		let link = dir.path().join("link-to-denied");
+		std::os::unix::fs::symlink(&denied, &link).unwrap();
+		let path = link.join("later").join("svid.jwt");
+		let result = load_oauth_policy_with_file_access(file_access.clone(), &actor_file(&path)).await;
+		assert!(
+			result.is_err(),
+			"symlinked denied folder, folder not created yet: {result:?}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn oauth_actor_token_file_is_not_a_config_reload_resource() {
+	let dir = tempfile::tempdir().unwrap();
+	let actor = dir.path().join("svid.jwt");
+	let secret = dir.path().join("client-secret");
+	fs::write(&actor, "first-svid\n").unwrap();
+	fs::write(&secret, "first-secret\n").unwrap();
+
+	let manager = crate::resource_manager::ResourceManager::new(test_client()).unwrap();
+	let resources = crate::resource_manager::ResourceFetcher::managed(manager.clone());
+	let mut changes = manager.subscribe_changes();
+	let yaml = format!(
+		r#"
+binds:
+- port: 3000
+  listeners:
+  - routes:
+    - backends:
+      - host: 127.0.0.1:8080
+        policies:
+          backendAuth:
+            oauthTokenExchange:
+              host: 127.0.0.1:9000
+              clientAuth:
+                clientId: gateway-client
+                clientSecret:
+                  file: {}
+              actorToken:
+                source:
+                  file: {}
+                tokenType: urn:ietf:params:oauth:token-type:jwt
+"#,
+		secret.display(),
+		actor.display()
+	);
+	let scope = resources.scope_full_computation();
+	NormalizedLocalConfig::from(
+		&test_config(),
+		&resources,
+		ListenerTarget {
+			gateway_name: "name".into(),
+			gateway_namespace: "ns".into(),
+			listener_name: None,
+			port: None,
+		},
+		&yaml,
+	)
+	.await
+	.expect("config with an actor token file should load");
+	scope.finish(true);
+	tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+	let _ = changes.borrow_and_update();
+
+	let staged = dir.path().join("svid.jwt.tmp");
+	fs::write(&staged, "second-svid\n").unwrap();
+	fs::rename(&staged, &actor).unwrap();
+	assert!(
+		tokio::time::timeout(std::time::Duration::from_secs(1), changes.changed())
+			.await
+			.is_err(),
+		"rotating the actor token file must not trigger a config reload"
+	);
+
+	fs::write(&secret, "second-secret\n").unwrap();
+	tokio::time::timeout(std::time::Duration::from_secs(10), async {
+		loop {
+			changes
+				.changed()
+				.await
+				.expect("resource change channel should stay open");
+			let resource = changes.borrow_and_update().resource.clone();
+			assert!(
+				!resource.contains("svid.jwt"),
+				"rotating the actor token file must not trigger a config reload: {resource}"
+			);
+			if resource.contains("client-secret") {
+				break;
+			}
+		}
+	})
+	.await
+	.expect("a change to the client secret file should still notify the resource manager");
 }
 
 /// A backend TLS file resolved by a serde hook during the parse is watched like a

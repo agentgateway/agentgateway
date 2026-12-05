@@ -18391,9 +18391,9 @@ type OAuthTokenExchange_ActorToken struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Where to extract the RFC 8693 actor_token from the incoming request. The
 	// expression (CEL) variant is permitted here. Unlike subject_token, actor
-	// tokens have no default source: if actor_token is configured, source must
-	// be set explicitly so actor and subject are not accidentally the same
-	// credential.
+	// tokens have no default source: if actor_token is configured, exactly one
+	// of source or token must be set explicitly so actor and subject are not
+	// accidentally the same credential.
 	Source *AuthorizationLocation `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
 	// RFC 8693 token type URI sent as actor_token_type. Built-ins and custom
 	// absolute URIs are accepted.
@@ -18401,6 +18401,10 @@ type OAuthTokenExchange_ActorToken struct {
 	TokenType string `protobuf:"bytes,2,opt,name=token_type,json=tokenType,proto3" json:"token_type,omitempty"`
 	// Enforce that the subject's `may_act` claim authorizes the actor before exchanging.
 	EnforceMayAct bool `protobuf:"varint,3,opt,name=enforce_may_act,json=enforceMayAct,proto3" json:"enforce_may_act,omitempty"`
+	// Actor token value supplied by the control plane, for example read from a
+	// Kubernetes Secret. Sent as actor_token on every exchange. Mutually
+	// exclusive with source; an explicitly empty value is rejected.
+	Token         *string `protobuf:"bytes,4,opt,name=token,proto3,oneof" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18454,6 +18458,13 @@ func (x *OAuthTokenExchange_ActorToken) GetEnforceMayAct() bool {
 		return x.EnforceMayAct
 	}
 	return false
+}
+
+func (x *OAuthTokenExchange_ActorToken) GetToken() string {
+	if x != nil && x.Token != nil {
+		return *x.Token
+	}
+	return ""
 }
 
 type OAuthTokenExchange_TokenCache struct {
@@ -20935,7 +20946,7 @@ const file_resource_proto_rawDesc = "" +
 	"\x13CLIENT_SECRET_BASIC\x10\x01\x12\x16\n" +
 	"\x12CLIENT_SECRET_POST\x10\x02\x12\x13\n" +
 	"\x0fPRIVATE_KEY_JWT\x10\x03B\x10\n" +
-	"\x0e_client_secret\"\xa1\x0e\n" +
+	"\x0e_client_secret\"\xc6\x0e\n" +
 	"\x12OAuthTokenExchange\x12R\n" +
 	"\x0etoken_endpoint\x18\x01 \x01(\v2+.agentgateway.dev.resource.BackendReferenceR\rtokenEndpoint\x123\n" +
 	"\x13token_endpoint_path\x18\a \x01(\tH\x00R\x11tokenEndpointPath\x88\x01\x01\x12U\n" +
@@ -20959,13 +20970,15 @@ const file_resource_proto_rawDesc = "" +
 	"\tTokenSpec\x12H\n" +
 	"\x06source\x18\x01 \x01(\v20.agentgateway.dev.resource.AuthorizationLocationR\x06source\x12\x1d\n" +
 	"\n" +
-	"token_type\x18\x02 \x01(\tR\ttokenType\x1a\x9d\x01\n" +
+	"token_type\x18\x02 \x01(\tR\ttokenType\x1a\xc2\x01\n" +
 	"\n" +
 	"ActorToken\x12H\n" +
 	"\x06source\x18\x01 \x01(\v20.agentgateway.dev.resource.AuthorizationLocationR\x06source\x12\x1d\n" +
 	"\n" +
 	"token_type\x18\x02 \x01(\tR\ttokenType\x12&\n" +
-	"\x0fenforce_may_act\x18\x03 \x01(\bR\renforceMayAct\x1aC\n" +
+	"\x0fenforce_may_act\x18\x03 \x01(\bR\renforceMayAct\x12\x19\n" +
+	"\x05token\x18\x04 \x01(\tH\x00R\x05token\x88\x01\x01B\b\n" +
+	"\x06_token\x1aC\n" +
 	"\x15AdditionalParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\x80\x02\n" +
@@ -22151,6 +22164,7 @@ func file_resource_proto_init() {
 		(*AIBackend_Provider_Copilot)(nil),
 	}
 	file_resource_proto_msgTypes[210].OneofWrappers = []any{}
+	file_resource_proto_msgTypes[212].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[215].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[217].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[220].OneofWrappers = []any{

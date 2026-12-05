@@ -538,10 +538,8 @@ func TestOAuthTokenExchangeRejectsUnsupportedConfigurations(t *testing.T) {
 				PolicyBackendEndpoint: oauthTokenEndpoint(),
 				GrantType:             new(agentgateway.OAuthGrantTypeJwtBearer),
 				ActorToken: &agentgateway.OAuthActorToken{
-					Source: agentgateway.AuthorizationExtractionLocation{
-						AuthorizationLocationFields: agentgateway.AuthorizationLocationFields{
-							Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
-						},
+					Source: &agentgateway.AuthorizationExtractionLocation{
+						Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
 					},
 				},
 			},
@@ -561,10 +559,8 @@ func TestOAuthTokenExchangeRejectsUnsupportedConfigurations(t *testing.T) {
 			auth: agentgateway.OAuthTokenExchange{
 				PolicyBackendEndpoint: oauthTokenEndpoint(),
 				ActorToken: &agentgateway.OAuthActorToken{
-					Source: agentgateway.AuthorizationExtractionLocation{
-						AuthorizationLocationFields: agentgateway.AuthorizationLocationFields{
-							Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
-						},
+					Source: &agentgateway.AuthorizationExtractionLocation{
+						Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
 					},
 					TokenType: new(agentgateway.OAuthTokenTypeAccessToken),
 					MayAct:    new(agentgateway.OAuthMayActValidationModeRequired),
@@ -589,7 +585,7 @@ func TestOAuthTokenExchangeRejectsUnsupportedConfigurations(t *testing.T) {
 			auth: agentgateway.OAuthTokenExchange{
 				PolicyBackendEndpoint: oauthTokenEndpoint(),
 				ActorToken: &agentgateway.OAuthActorToken{
-					Source: agentgateway.AuthorizationExtractionLocation{
+					Source: &agentgateway.AuthorizationExtractionLocation{
 						Expression: new(agentgateway.CELExpression("((")),
 					},
 				},
@@ -793,10 +789,8 @@ func TestOAuthTokenExchangeTokenTypeTranslation(t *testing.T) {
 			TokenType: new(agentgateway.OAuthTokenTypeAccessToken),
 		},
 		ActorToken: &agentgateway.OAuthActorToken{
-			Source: agentgateway.AuthorizationExtractionLocation{
-				AuthorizationLocationFields: agentgateway.AuthorizationLocationFields{
-					Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
-				},
+			Source: &agentgateway.AuthorizationExtractionLocation{
+				Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
 			},
 			TokenType: new(agentgateway.OAuthTokenTypeJWT),
 			MayAct:    new(agentgateway.OAuthMayActValidationModeRequired),
@@ -828,6 +822,129 @@ func TestOAuthTokenExchangeTokenTypeTranslation(t *testing.T) {
 	}
 	if oauth.GetAuthorizationLocation().GetHeader().GetName() != "X-Exchanged-Token" {
 		t.Fatalf("authorization location header = %q, want X-Exchanged-Token", oauth.GetAuthorizationLocation().GetHeader().GetName())
+	}
+}
+
+func TestOAuthTokenExchangeActorTokenFromSecret(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t,
+		&corev1.Secret{
+			Namespace: "default",
+			Name:      "gateway-actor",
+			Data:      map[string][]byte{"actorToken": []byte("actor-jwt\n")},
+		},
+		&corev1.Secret{
+			Namespace: "default",
+			Name:      "gateway-actor-custom-key",
+			Data:      map[string][]byte{"svid": []byte("custom-key-jwt")},
+		},
+	)
+
+	tests := []struct {
+		name      string
+		secretRef agentgateway.LocalSecretKeyRef
+		want      string
+	}{
+		{
+			name:      "default key",
+			secretRef: agentgateway.LocalSecretKeyRef{Name: "gateway-actor"},
+			want:      "actor-jwt",
+		},
+		{
+			name:      "custom key",
+			secretRef: agentgateway.LocalSecretKeyRef{Name: "gateway-actor-custom-key", Key: new("svid")},
+			want:      "custom-key-jwt",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy, err := buildOAuthTokenExchangePolicy(ctx, &agentgateway.OAuthTokenExchange{
+				PolicyBackendEndpoint: oauthTokenEndpoint(),
+				ActorToken: &agentgateway.OAuthActorToken{
+					SecretRef: &tt.secretRef,
+					TokenType: new(agentgateway.OAuthTokenTypeJWT),
+					MayAct:    new(agentgateway.OAuthMayActValidationModeRequired),
+				},
+			}, "default")
+			if err != nil {
+				t.Fatalf("buildOAuthTokenExchangePolicy() error = %v, want nil", err)
+			}
+			want := &api.OAuthTokenExchange_ActorToken{ //nolint:gosec // G101: test data, not a credential
+				Token:         new(tt.want),
+				TokenType:     "urn:ietf:params:oauth:token-type:jwt",
+				EnforceMayAct: true,
+			}
+			if got := policy.GetOauthTokenExchange().GetActorToken(); !proto.Equal(got, want) {
+				t.Fatalf("actor token = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestOAuthTokenExchangeActorTokenSecretErrorsSetTranslationError(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t,
+		&corev1.Secret{
+			Namespace: "default",
+			Name:      "wrong-key",
+			Data:      map[string][]byte{"other": []byte("value")},
+		},
+		&corev1.Secret{
+			Namespace: "default",
+			Name:      "blank",
+			Data:      map[string][]byte{"actorToken": []byte("  \n")},
+		},
+	)
+	header := &agentgateway.AuthorizationExtractionLocation{
+		Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
+	}
+
+	tests := []struct {
+		name  string
+		actor *agentgateway.OAuthActorToken
+		want  string
+	}{
+		{
+			name:  "missing key",
+			actor: &agentgateway.OAuthActorToken{SecretRef: &agentgateway.LocalSecretKeyRef{Name: "wrong-key"}},
+			want:  "secret default/wrong-key missing actorToken value",
+		},
+		{
+			name:  "blank value",
+			actor: &agentgateway.OAuthActorToken{SecretRef: &agentgateway.LocalSecretKeyRef{Name: "blank"}},
+			want:  "secret default/blank missing actorToken value",
+		},
+		{
+			name:  "missing secret",
+			actor: &agentgateway.OAuthActorToken{SecretRef: &agentgateway.LocalSecretKeyRef{Name: "absent"}},
+			want:  "absent",
+		},
+		{
+			name: "source and secretRef",
+			actor: &agentgateway.OAuthActorToken{
+				Source:    header,
+				SecretRef: &agentgateway.LocalSecretKeyRef{Name: "wrong-key"},
+			},
+			want: "oauth actorToken source and secretRef are mutually exclusive",
+		},
+		{
+			name:  "neither source nor secretRef",
+			actor: &agentgateway.OAuthActorToken{},
+			want:  "oauth actorToken requires source or secretRef",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy, err := buildOAuthTokenExchangePolicy(ctx, &agentgateway.OAuthTokenExchange{
+				PolicyBackendEndpoint: oauthTokenEndpoint(),
+				ActorToken:            tt.actor,
+			}, "default")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("buildOAuthTokenExchangePolicy() error = %v, want error containing %q", err, tt.want)
+			}
+			want := &api.OAuthTokenExchange{TranslationError: new(err.Error())}
+			if got := policy.GetOauthTokenExchange(); !proto.Equal(got, want) {
+				t.Fatalf("OAuth config = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -892,10 +1009,8 @@ func TestOAuthTokenExchangeRejectsInvalidCustomTokenTypes(t *testing.T) {
 				return &agentgateway.OAuthTokenExchange{
 					PolicyBackendEndpoint: oauthTokenEndpoint(),
 					ActorToken: &agentgateway.OAuthActorToken{
-						Source: agentgateway.AuthorizationExtractionLocation{
-							AuthorizationLocationFields: agentgateway.AuthorizationLocationFields{
-								Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
-							},
+						Source: &agentgateway.AuthorizationExtractionLocation{
+							Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
 						},
 						TokenType: new(tokenType),
 					},
@@ -910,10 +1025,8 @@ func TestOAuthTokenExchangeRejectsInvalidCustomTokenTypes(t *testing.T) {
 				return &agentgateway.OAuthTokenExchange{
 					PolicyBackendEndpoint: oauthTokenEndpoint(),
 					ActorToken: &agentgateway.OAuthActorToken{
-						Source: agentgateway.AuthorizationExtractionLocation{
-							AuthorizationLocationFields: agentgateway.AuthorizationLocationFields{
-								Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
-							},
+						Source: &agentgateway.AuthorizationExtractionLocation{
+							Header: &agentgateway.AuthorizationHeaderLocation{Name: "X-Actor-Token"},
 						},
 						TokenType: new(tokenType),
 					},

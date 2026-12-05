@@ -70,8 +70,16 @@ impl FileAccess {
 	/// and that the target is a regular file.
 	pub fn check(&self, path: &Path) -> anyhow::Result<()> {
 		let resolved = fs_err::canonicalize(path)?;
+		self.check_resolved(path, &resolved)?;
+		if !fs_err::metadata(&resolved)?.is_file() {
+			anyhow::bail!("file {} is not a regular file", path.display());
+		}
+		Ok(())
+	}
+
+	pub fn check_resolved(&self, path: &Path, resolved: &Path) -> anyhow::Result<()> {
 		let allowed = self.allowed(path, |prefix| prefix.to_path_buf())
-			&& self.allowed(&resolved, |prefix| {
+			&& self.allowed(resolved, |prefix| {
 				fs_err::canonicalize(prefix).unwrap_or_else(|_| prefix.to_path_buf())
 			});
 		if !allowed {
@@ -79,9 +87,6 @@ impl FileAccess {
 				"file {} is not allowed by config.fileAccess",
 				path.display()
 			);
-		}
-		if !fs_err::metadata(&resolved)?.is_file() {
-			anyhow::bail!("file {} is not a regular file", path.display());
 		}
 		Ok(())
 	}
@@ -213,6 +218,20 @@ impl ResourceFetcher {
 					Err(anyhow!("resource fetcher cannot fetch HTTP resource {url}"))
 				},
 			},
+		}
+	}
+
+	pub fn check_file_access(&self, path: &Path) -> anyhow::Result<()> {
+		match &self.mode {
+			ResourceFetcherMode::CachedOrDirect(_, file_access) => match fs_err::symlink_metadata(path) {
+				Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+					file_access.check_resolved(path, &resolve_missing(path))
+				},
+				_ => file_access.check(path),
+			},
+			ResourceFetcherMode::Managed(_)
+			| ResourceFetcherMode::Direct(_)
+			| ResourceFetcherMode::FilesOnly => Ok(()),
 		}
 	}
 
@@ -890,6 +909,29 @@ async fn maybe_sleep_until(till: Option<Instant>) {
 		sleep_until(till).await;
 	} else {
 		pending::<()>().await;
+	}
+}
+
+/// Resolves a path that does not exist yet: the nearest existing ancestor is
+/// canonicalized and the missing components are appended, so a symlink anywhere
+/// above the missing part is followed the way it will be once the file exists.
+fn resolve_missing(path: &Path) -> PathBuf {
+	let mut missing = Vec::new();
+	let mut ancestor = path;
+	loop {
+		if let Ok(resolved) = fs_err::canonicalize(ancestor) {
+			return missing
+				.iter()
+				.rev()
+				.fold(resolved, |resolved, name| resolved.join(name));
+		}
+		match (ancestor.parent(), ancestor.file_name()) {
+			(Some(parent), Some(name)) => {
+				missing.push(name.to_os_string());
+				ancestor = parent;
+			},
+			_ => return path.to_path_buf(),
+		}
 	}
 }
 
