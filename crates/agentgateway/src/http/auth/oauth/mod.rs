@@ -567,7 +567,7 @@ pub struct ActorTokenSpec {
 	/// Where the actor token is read from in the incoming request. The CEL
 	/// `expression` source is permitted (extraction only). Unlike subject tokens,
 	/// actor tokens have no default source.
-	#[cfg_attr(feature = "schema", schemars(with = "RawActorTokenSource"))]
+	#[cfg_attr(feature = "schema", schemars(with = "ActorTokenSourceSchema"))]
 	source: ActorTokenSource,
 	/// RFC 8693 actor token type URN; when omitted defaults to access_token and is still sent
 	#[serde(default)]
@@ -706,6 +706,31 @@ impl<'de> serde::Deserialize<'de> for StrictValue {
 	}
 }
 
+/// Schema for `ActorTokenSource`, by contract: configuration input accepts a file
+/// or request source only, while serialized output (the admin configuration dump)
+/// can also hold a control-plane token, shown redacted.
+#[cfg(feature = "schema")]
+struct ActorTokenSourceSchema;
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for ActorTokenSourceSchema {
+	fn inline_schema() -> bool {
+		true
+	}
+
+	fn schema_name() -> std::borrow::Cow<'static, str> {
+		"ActorTokenSource".into()
+	}
+
+	fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+		if generator.contract().is_serialize() {
+			generator.subschema_for::<SerializedActorTokenSource>()
+		} else {
+			generator.subschema_for::<RawActorTokenSource>()
+		}
+	}
+}
+
 #[cfg(feature = "schema")]
 #[derive(schemars::JsonSchema)]
 #[schemars(untagged)]
@@ -713,6 +738,25 @@ impl<'de> serde::Deserialize<'de> for StrictValue {
 enum RawActorTokenSource {
 	File(RawActorTokenFile),
 	Request(AuthorizationLocation),
+}
+
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[schemars(untagged)]
+#[allow(dead_code)]
+enum SerializedActorTokenSource {
+	File(RawActorTokenFile),
+	Inline(RedactedActorToken),
+	Request(AuthorizationLocation),
+}
+
+/// Token supplied by the control plane over xDS; its value is always redacted.
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[allow(dead_code)]
+struct RedactedActorToken {
+	token: String,
 }
 
 #[derive(serde::Deserialize)]
