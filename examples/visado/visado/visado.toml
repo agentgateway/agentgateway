@@ -1,0 +1,21 @@
+trust_domain = "example.org"
+grpc_listen = "0.0.0.0:9191"
+grpc_reachable_only_by_proxy = true
+http_listen = "0.0.0.0:8080"
+txn_lifetime = 60
+default_scope = "tickets.read"
+allowed_authorities = ["localhost:3000"]
+
+[signing_key]
+kid = "txn-1"
+jwk_file = "txn-signing.jwk.json"
+
+[pdp]
+endpoint = "http://pdp:8181/access/v1/evaluation"
+timeout_ms = 500
+allow_insecure_http = true
+
+[[oauth_issuers]]
+issuer = "http://localhost:8180/realms/agents"
+audience = "http://localhost:3000"
+jwks_file = "/etc/visado-keycloak/jwks.json"

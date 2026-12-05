@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+binds:
+- port: 3000
+  listeners:
+  - name: default
+    protocol: HTTP
+    routes:
+    - name: mcp
+      matches:
+      - path:
+          exact: /mcp
+      backends:
+      - mcp:
+          statefulMode: stateless
+          prefixMode: never
+          targets:
+          - name: files
+            mcp:
+              host: http://localhost:18000/mcp
+      policies:
+        extAuthz: &visado
+          host: localhost:9191
+          protocol:
+            grpc: {}
+          failureMode: deny
+          includeRequestBody:
+            maxRequestBytes: 65536
+            allowPartialMessage: false
+            packAsBytes: true
+    - name: tickets
+      backends:
+      - host: localhost:18080
+      policies:
+        extAuthz: *visado

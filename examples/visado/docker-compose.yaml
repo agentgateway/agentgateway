@@ -1,0 +1,58 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: [start-dev, --import-realm]
+    environment:
+      KC_HOSTNAME: http://localhost:8180
+    volumes:
+    - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    ports:
+    - "127.0.0.1:8180:8080"
+
+  keycloak-jwks:
+    image: alpine:3.22
+    command: ["/jwks.sh"]
+    volumes:
+    - ./keycloak/jwks.sh:/jwks.sh:ro
+    - keycloak-jwks:/out
+    depends_on:
+      keycloak:
+        condition: service_started
+
+  visado:
+    image: ghcr.io/dyokto/visado:0.5.0
+    volumes:
+    - ./visado:/etc/visado:ro
+    - keycloak-jwks:/etc/visado-keycloak:ro
+    ports:
+    - "127.0.0.1:9191:9191"
+    - "127.0.0.1:8080:8080"
+    depends_on:
+      pdp:
+        condition: service_started
+      keycloak-jwks:
+        condition: service_completed_successfully
+
+  pdp:
+    image: ghcr.io/kanywst/opa-authzen-plugin:0.12.1
+    command: [run, --server, --addr=0.0.0.0:8181, --config-file=/opa/config.yaml, /opa/policy.rego]
+    volumes:
+    - ./opa:/opa:ro
+
+  upstream:
+    image: mendhak/http-https-echo:37
+    environment:
+      HTTP_PORT: "8080"
+    ports:
+    - "127.0.0.1:18080:8080"
+
+  mcp:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/srv/server.py", "8000"]
+    volumes:
+    - ./mcp/server.py:/srv/server.py:ro
+    ports:
+    - "127.0.0.1:18000:8000"
+
+volumes:
+  keycloak-jwks:
