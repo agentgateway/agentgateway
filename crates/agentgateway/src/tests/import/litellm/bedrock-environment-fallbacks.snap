@@ -1,0 +1,89 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/bedrock-environment-fallbacks.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: bedrock-ambient
+        provider: bedrock
+        params:
+          model: "anthropic.claude-3-5-sonnet-20240620-v1:0"
+          awsRegion: us-east-1
+      - name: bedrock-session-credentials
+        provider: bedrock
+        params:
+          model: "anthropic.claude-3-5-sonnet-20240620-v1:0"
+          awsRegion: us-east-1
+        auth:
+          aws:
+            accessKeyId: $BEDROCK_ACCESS_KEY_ID
+            secretAccessKey: $BEDROCK_SECRET_ACCESS_KEY
+            sessionToken: $BEDROCK_SESSION_TOKEN
+      - name: bedrock-role-options
+        provider: bedrock
+        params:
+          model: "anthropic.claude-3-5-sonnet-20240620-v1:0"
+          awsRegion: us-east-1
+        auth:
+          aws:
+            assumeRole:
+              roleArn: "arn:aws:iam::123456789012:role/bedrock-caller"
+              sessionName: litellm-import
+              externalId: import-external-id
+findings:
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for bedrock-ambient
+  - sourcePath: "model_list[1]"
+    status: manual
+    message: "LiteLLM environment_variables AWS_SESSION_TOKEN set AWS credentials this deployment uses, which are not mapped; the model was not emitted"
+  - sourcePath: "model_list[2].litellm_params.aws_access_key_id"
+    status: exact
+    message: Mapped to AWS backend auth accessKeyId
+  - sourcePath: "model_list[2].litellm_params.aws_secret_access_key"
+    status: exact
+    message: Mapped to AWS backend auth secretAccessKey
+  - sourcePath: "model_list[2].litellm_params.aws_session_token"
+    status: exact
+    message: Mapped to AWS backend auth sessionToken
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for bedrock-session-credentials
+  - sourcePath: "model_list[3]"
+    status: manual
+    message: "LiteLLM environment_variables AWS_SESSION_NAME, AWS_EXTERNAL_ID set AWS credentials this deployment uses, which are not mapped; the model was not emitted"
+  - sourcePath: "model_list[4].litellm_params.aws_role_name"
+    status: approximate
+    message: Mapped to AWS backend auth roleArn; LiteLLM skips AssumeRole when it already runs as this role
+  - sourcePath: "model_list[4].litellm_params.aws_session_name"
+    status: exact
+    message: Mapped to AWS backend auth sessionName
+  - sourcePath: "model_list[4].litellm_params.aws_external_id"
+    status: exact
+    message: Mapped to AWS backend auth externalId
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for bedrock-role-options
+  - sourcePath: environment_variables.AWS_SESSION_TOKEN
+    status: manual
+    message: Requires manual review and was not emitted
+  - sourcePath: environment_variables.AWS_SESSION_NAME
+    status: manual
+    message: Requires manual review and was not emitted
+  - sourcePath: environment_variables.AWS_EXTERNAL_ID
+    status: manual
+    message: Requires manual review and was not emitted
+  - sourcePath: environment_variables.AWS_SESSION_TAGS
+    status: manual
+    message: Requires manual review and was not emitted

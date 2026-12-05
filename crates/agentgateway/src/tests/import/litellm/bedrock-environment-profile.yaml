@@ -1,0 +1,14 @@
+model_list:
+- model_name: bedrock-static-keys
+  litellm_params:
+    model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
+    aws_region_name: us-east-1
+    aws_access_key_id: os.environ/BEDROCK_ACCESS_KEY_ID
+    aws_secret_access_key: os.environ/BEDROCK_SECRET_ACCESS_KEY
+- model_name: bedrock-role
+  litellm_params:
+    model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
+    aws_region_name: us-east-1
+    aws_role_name: arn:aws:iam::123456789012:role/bedrock-caller
+environment_variables:
+  AWS_PROFILE_NAME: bedrock-caller
