@@ -186,7 +186,7 @@ pub mod from_messages {
 	use types::messages::typed as messages;
 	use types::responses::typed as responses;
 
-	use crate::conversion::ir;
+	use crate::conversion::{ToolCallSource, ir};
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
 	use crate::{
@@ -231,6 +231,7 @@ pub mod from_messages {
 			usage: provider_usage,
 			id,
 			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
 		}))
 	}
 

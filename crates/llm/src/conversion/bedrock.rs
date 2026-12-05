@@ -691,6 +691,7 @@ pub mod from_completions {
 
 	use super::helpers;
 	use crate::bedrock::Provider;
+	use crate::conversion::ToolCallSource;
 	use crate::conversion::completions::parse_data_url;
 	use crate::types::ResponseType;
 	use crate::types::completions::typed::UsagePromptDetails;
@@ -1255,6 +1256,7 @@ pub mod from_completions {
 			usage: provider_usage,
 			id: None,
 			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
 		}))
 	}
 
@@ -1564,6 +1566,7 @@ pub mod from_messages {
 
 	use super::helpers;
 	use crate::bedrock::Provider;
+	use crate::conversion::ToolCallSource;
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
 
@@ -2253,6 +2256,7 @@ pub mod from_messages {
 			usage: provider_usage,
 			id: None,
 			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
 		}))
 	}
 
@@ -2630,6 +2634,7 @@ pub mod from_responses {
 
 	use super::{ReasoningCarrier, helpers, responses_output_status};
 	use crate::bedrock::Provider;
+	use crate::conversion::ToolCallSource;
 	use crate::conversion::completions::parse_data_url;
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
@@ -3427,6 +3432,7 @@ pub mod from_responses {
 			usage: provider_usage,
 			id: None,
 			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
 		}))
 	}
 

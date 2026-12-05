@@ -682,11 +682,12 @@ pub mod request {
 
 pub mod reply {
 	use agent_core::strng;
+	use serde_json::{Map, Value};
 
 	use super::{parse_usage, stop_reason};
 	use crate::AIError;
+	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{Drops, Reply, ReplyPart};
-	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::types::completions::typed as wire;
 
 	/// Reads the first choice of a buffered reply; Messages has room for only one.
@@ -738,8 +739,13 @@ pub mod reply {
 		}
 
 		for (idx, call) in message.tool_calls.into_iter().flatten().enumerate() {
+			let path = || format!("choices[0].message.tool_calls[{idx}]");
 			let wire::MessageToolCalls::Function(call) = call else {
-				dropped.unread(|| format!("choices[0].message.tool_calls[{idx}]"));
+				dropped.unread(path);
+				continue;
+			};
+			let Some(arguments) = tool_input(&call.function.arguments) else {
+				dropped.unread(path);
 				continue;
 			};
 			// A Gemini thought signature rides in a reasoning part placed before its tool call.
@@ -750,7 +756,7 @@ pub mod reply {
 				});
 			}
 			parts.push(ReplyPart::ToolCall {
-				arguments: conversion::tool_arguments_to_input(&call.function.arguments),
+				arguments: Value::Object(arguments),
 				id: call.id,
 				name: call.function.name,
 			});
@@ -764,6 +770,17 @@ pub mod reply {
 			service_tier,
 			usage: usage.as_ref().map(parse_usage),
 		})
+	}
+
+	fn tool_input(arguments: &str) -> Option<Map<String, Value>> {
+		if arguments.trim().is_empty() {
+			return Some(Map::new());
+		}
+		match serde_json::from_str::<Value>(arguments) {
+			Ok(Value::Object(input)) => Some(input),
+			Ok(Value::Null) => Some(Map::new()),
+			_ => None,
+		}
 	}
 }
 
