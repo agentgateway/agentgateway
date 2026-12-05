@@ -12,7 +12,7 @@ use tonic::{Code, Status};
 use tonic_types::{ErrorDetail, StatusExt};
 
 use super::ateattr::{ResumeDisposition, RouteOutcome};
-use super::{ActorRef, CACHE_CAPACITY, TRACE_POLICY_KIND, valid_resource_name};
+use super::{ActorRef, CACHE_CAPACITY, RESUME_ACTOR_RPC, TRACE_POLICY_KIND, valid_resource_name};
 use crate::http::{PolicyResponse, Request, Response};
 use crate::proxy::dtrace::{Severity, pol_event};
 use crate::proxy::httpproxy::PolicyClient;
@@ -371,11 +371,8 @@ impl SubstrateIngress {
 				}
 				let response = {
 					let mut request = tonic::Request::new(message.clone());
-					let mut span = client.start_grpc_span(
-						&mut request,
-						self.target.target.as_ref(),
-						"/substrate.ateapi.v1.Control/ResumeActor",
-					);
+					let mut span =
+						client.start_grpc_span(&mut request, self.target.target.as_ref(), RESUME_ACTOR_RPC);
 					if let Some(span) = span.as_deref_mut() {
 						span.rename_span("substrate.ateapi.v1.Control/ResumeActor");
 					}
@@ -941,6 +938,13 @@ mod tests {
 			&self,
 			_request: GrpcRequest<protos::ateapi::MintActorJwtRequest>,
 		) -> Result<GrpcResponse<protos::ateapi::MintActorJwtResponse>, Status> {
+			Err(Status::unimplemented("not used"))
+		}
+
+		async fn mint_actor_certificate(
+			&self,
+			_request: GrpcRequest<protos::ateapi::MintActorCertificateRequest>,
+		) -> Result<GrpcResponse<protos::ateapi::MintActorCertificateResponse>, Status> {
 			Err(Status::unimplemented("not used"))
 		}
 	}
