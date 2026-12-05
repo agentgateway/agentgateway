@@ -3053,6 +3053,102 @@ async fn stalled_first_actor_token_file_read_fails_instead_of_hanging() {
 	unblock.send("first-svid".into()).unwrap();
 }
 
+#[test]
+fn production_actor_token_files_share_a_reader_by_normalized_path() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().join("svid.jwt");
+	let a = ActorTokenFile::new(base.clone());
+	let dotted = dir.path().join(".").join("svid.jwt");
+	assert!(a.shares_reader_with(&ActorTokenFile::new(dotted)));
+	let doubled = PathBuf::from(format!("{}//svid.jwt", dir.path().display()));
+	assert!(a.shares_reader_with(&ActorTokenFile::new(doubled)));
+	// `..` can follow a symlink, so it is not folded away.
+	let parent = dir.path().join("sub").join("..").join("svid.jwt");
+	assert!(!a.shares_reader_with(&ActorTokenFile::new(parent)));
+	assert!(!a.shares_reader_with(&ActorTokenFile::new(dir.path().join("other.jwt"))));
+	// Test readers are never shared.
+	assert!(!a.shares_reader_with(&ActorTokenFile::with_max_age(base, Duration::ZERO)));
+}
+
+#[tokio::test]
+async fn hung_actor_token_file_holds_two_reads_across_policies_and_reloads() {
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	const READ_TIMEOUT: Duration = Duration::from_millis(20);
+	// Ten read timeouts make a read stuck; wait a little longer than that.
+	const STUCK: Duration = Duration::from_millis(260);
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("hung.jwt");
+	let calls = Arc::new(AtomicUsize::new(0));
+	let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+	let policy = |token: &'static str| {
+		let calls = calls.clone();
+		let gate = gate.clone();
+		ActorTokenFile::shared_with_reader(path.clone(), Duration::ZERO, READ_TIMEOUT, move |_| {
+			calls.fetch_add(1, Ordering::SeqCst);
+			let (open, cv) = &*gate;
+			let _open = cv.wait_while(open.lock().unwrap(), |open| !*open).unwrap();
+			Ok(SecretString::from(token))
+		})
+	};
+
+	// Two policies in one configuration name the same hung file.
+	let first = policy("svid");
+	let second = policy("unused");
+	assert!(first.shares_reader_with(&second));
+	assert!(first.token().await.is_err());
+	tokio::time::sleep(STUCK).await;
+	assert!(second.token().await.is_err());
+	assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+	// A reload drops both policies; the blocked reads keep the reader alive, so
+	// the new policy shares it and its cap.
+	drop((first, second));
+	let reloaded = policy("unused");
+	for _ in 0..3 {
+		tokio::time::sleep(STUCK).await;
+		assert!(reloaded.token().await.is_err());
+	}
+	let other = policy("unused");
+	assert!(other.token().await.is_err());
+	assert_eq!(
+		calls.load(Ordering::SeqCst),
+		2,
+		"a hung file may hold only two blocking reads"
+	);
+
+	// Releasing the reads publishes their token to the reloaded policy.
+	{
+		let (open, cv) = &*gate;
+		*open.lock().unwrap() = true;
+		cv.notify_all();
+	}
+	tokio::time::timeout(Duration::from_secs(5), async {
+		while !matches!(reloaded.token().await, Ok(t) if t.expose_secret() == "svid") {
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await
+	.expect("the released read should publish its token");
+
+	// Once no policy or read holds it, the reader goes and a new one is built.
+	drop((reloaded, other));
+	tokio::time::timeout(Duration::from_secs(5), async {
+		loop {
+			let fresh =
+				ActorTokenFile::shared_with_reader(path.clone(), Duration::ZERO, READ_TIMEOUT, |_| {
+					Ok(SecretString::from("fresh"))
+				});
+			if matches!(fresh.token().await, Ok(t) if t.expose_secret() == "fresh") {
+				break;
+			}
+			drop(fresh);
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await
+	.expect("a released reader should not stay registered");
+}
+
 #[tokio::test]
 async fn stuck_actor_token_file_read_does_not_block_later_reads() {
 	use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
