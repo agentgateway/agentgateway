@@ -413,23 +413,71 @@ fn classify_token_endpoint_error(status: StatusCode, body: &[u8]) -> FetchError 
 /// Replaces every credential the token request carried, raw or form encoded,
 /// so a token endpoint (or a proxy in between) that echoes them in an error body
 /// cannot put them in the gateway's logs. Runs before the body is truncated.
+///
+/// A JSON body is decoded first and its strings are redacted before it is
+/// serialized again, so a credential that JSON escaping changed (one with a quote
+/// or a backslash, for example) is still found. Other bodies are matched as text.
 fn redact_sent_credentials(body: &[u8], credentials: &[SecretString]) -> String {
-	let mut text = String::from_utf8_lossy(body).into_owned();
 	// Longest first, so a short credential inside a longer one cannot break its match.
-	let mut credentials: Vec<&str> = credentials.iter().map(|c| c.expose_secret()).collect();
+	let mut credentials: Vec<&str> = credentials
+		.iter()
+		.map(|c| c.expose_secret())
+		.filter(|c| !c.is_empty())
+		.collect();
 	credentials.sort_by_key(|c| std::cmp::Reverse(c.len()));
-	for raw in credentials {
-		if raw.is_empty() {
-			continue;
+	let forms: Vec<(&str, String)> = credentials
+		.into_iter()
+		.map(|raw| {
+			let encoded: String = form_urlencoded::byte_serialize(raw.as_bytes()).collect();
+			(raw, encoded)
+		})
+		.collect();
+	if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(body) {
+		redact_json_strings(&mut value, &forms);
+		if let Ok(text) = serde_json::to_string(&value) {
+			// The text pass also covers anything the decoded pass could not see.
+			return redact_text(text, &forms);
 		}
-		let encoded: String = form_urlencoded::byte_serialize(raw.as_bytes()).collect();
-		for form in [raw, encoded.as_str()] {
+	}
+	redact_text(String::from_utf8_lossy(body).into_owned(), &forms)
+}
+
+fn redact_text(mut text: String, forms: &[(&str, String)]) -> String {
+	for (raw, encoded) in forms {
+		for form in [*raw, encoded.as_str()] {
 			if text.contains(form) {
 				text = text.replace(form, "<redacted>");
 			}
 		}
 	}
 	text
+}
+
+fn redact_json_strings(value: &mut serde_json::Value, forms: &[(&str, String)]) {
+	match value {
+		serde_json::Value::String(s) => {
+			*s = redact_text(std::mem::take(s), forms);
+		},
+		serde_json::Value::Array(items) => {
+			for item in items {
+				redact_json_strings(item, forms);
+			}
+		},
+		serde_json::Value::Object(map) => {
+			let entries = std::mem::take(map);
+			for (key, mut item) in entries {
+				redact_json_strings(&mut item, forms);
+				map.insert(redact_text(key, forms), item);
+			}
+		},
+		_ => {},
+	}
+}
+
+#[cfg(test)]
+pub(super) fn redact_sent_credentials_for_test(body: &[u8], credentials: &[&str]) -> String {
+	let credentials: Vec<SecretString> = credentials.iter().map(|c| SecretString::from(*c)).collect();
+	redact_sent_credentials(body, &credentials)
 }
 
 type SentCredentials = Vec<SecretString>;
