@@ -19,6 +19,7 @@ config:
         provider: openAI
         params:
           model: gpt-4o
+          apiKey: $OPENAI_API_KEY
       - name: chat-unserved
         provider: perplexity
         params:
@@ -27,6 +28,7 @@ config:
         provider: openAI
         params:
           model: text-embedding-3-small
+          apiKey: $OPENAI_API_KEY
       - name: embed-differs
         provider: cohere
         params:
@@ -43,6 +45,7 @@ config:
         provider: openAI
         params:
           model: gpt-3.5-turbo-instruct
+          apiKey: $OPENAI_API_KEY
       - name: images
         provider: bedrock
         params:
@@ -52,22 +55,27 @@ config:
         provider: openAI
         params:
           model: gpt-4.1
+          apiKey: $OPENAI_API_KEY
       - name: moderation
         provider: openAI
         params:
           model: omni-moderation-latest
+          apiKey: $OPENAI_API_KEY
       - name: not-a-string
         provider: openAI
         params:
           model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
       - name: image-edit
         provider: openAI
         params:
           model: gpt-image-1
+          apiKey: $OPENAI_API_KEY
       - name: chat-as-text-completion
         provider: openAI
         params:
           model: gpt-3.5-turbo-instruct
+          apiKey: $OPENAI_API_KEY
       - name: responses-translated
         provider: mistral
         params:
@@ -94,6 +102,7 @@ config:
         provider: openAI
         params:
           model: o3-pro
+          apiKey: $OPENAI_API_KEY
       - name: chat-exact
         provider: mistral
         params:
@@ -117,6 +126,9 @@ findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[1].model_info.mode"
     status: unsupported
     message: agentgateway serves provider perplexity only on /v1/responses; LiteLLM chat mode requests to /v1/chat/completions will fail
@@ -129,6 +141,9 @@ findings:
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for embed
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[3].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM embedding mode for provider cohere on /v1/embeddings; the upstream request or the response can differ from LiteLLM's"
@@ -153,6 +168,9 @@ findings:
   - sourcePath: "model_list[6]"
     status: exact
     message: Imported model deployment for instruct
+  - sourcePath: "model_list[6].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[7].model_info.mode"
     status: manual
     message: "agentgateway forwards LiteLLM image_generation mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
@@ -165,18 +183,27 @@ findings:
   - sourcePath: "model_list[8]"
     status: exact
     message: Imported model deployment for pinned-responses
+  - sourcePath: "model_list[8].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[9].model_info.mode"
     status: unsupported
     message: "LiteLLM mode \"moderation\" has no agentgateway model-serving endpoint"
   - sourcePath: "model_list[9]"
     status: exact
     message: Imported model deployment for moderation
+  - sourcePath: "model_list[9].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[10].model_info.mode"
     status: unsupported
     message: LiteLLM mode must be a string and was not evaluated
   - sourcePath: "model_list[10]"
     status: exact
     message: Imported model deployment for not-a-string
+  - sourcePath: "model_list[10].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[11].litellm_params.model"
     status: unsupported
     message: "LiteLLM provider \"replicate\" is not supported by this importer"
@@ -189,12 +216,18 @@ findings:
   - sourcePath: "model_list[12]"
     status: exact
     message: Imported model deployment for image-edit
+  - sourcePath: "model_list[12].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[13].model_info.mode"
     status: manual
     message: LiteLLM sends chat requests for text-completion-openai models to the upstream /v1/completions API; agentgateway sends them to /v1/chat/completions
   - sourcePath: "model_list[13]"
     status: exact
     message: Imported model deployment for chat-as-text-completion
+  - sourcePath: "model_list[13].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[14].model_info.mode"
     status: manual
     message: "LiteLLM responses mode routes chat requests through the Responses API; agentgateway does not pin this per model, and for provider mistral it forwards /v1/responses requests to the upstream Responses API, translates them to another upstream API, or rejects them, depending on the model"
@@ -237,6 +270,9 @@ findings:
   - sourcePath: "model_list[19]"
     status: exact
     message: Imported model deployment for chat-responses-only
+  - sourcePath: "model_list[19].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[20].model_info.mode"
     status: exact
     message: LiteLLM chat mode needs no agentgateway setting

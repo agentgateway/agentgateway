@@ -1,0 +1,489 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/openai-unauthenticated.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: no-key
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: no-key-custom-base
+        provider: openAI
+        params:
+          model: local
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $OPENAI_API_KEY
+      - name: empty-key
+        provider: openAI
+        params:
+          model: local
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $OPENAI_API_KEY
+      - name: null-key
+        provider: openAI
+        params:
+          model: local
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $OPENAI_API_KEY
+      - name: placeholder-key
+        provider: openAI
+        params:
+          model: local
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: EMPTY
+      - name: env-key
+        provider: openAI
+        params:
+          model: local
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $VLLM_API_KEY
+      - name: text-completion-no-key
+        provider: openAI
+        params:
+          model: gpt-3.5-turbo-instruct
+          apiKey: $OPENAI_API_KEY
+      - name: credential-without-key
+        provider:
+          reference: imported/litellm/local-base
+        params:
+          model: shared
+      - name: credential-without-key-again
+        provider:
+          reference: imported/litellm/local-base
+        params:
+          model: shared-2
+      - name: ollama-native-base
+        provider: ollama
+        params:
+          model: llama3
+          baseUrl: "http://localhost:11434/v1"
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: ollama-default-base
+        provider: ollama
+        params:
+          model: llama3
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: ollama-with-key
+        provider: ollama
+        params:
+          model: llama3
+          baseUrl: "http://ollama.internal:11434/v1"
+          apiKey: $OLLAMA_API_KEY
+      - name: ollama-env-base
+        provider: ollama
+        params:
+          model: llama3
+          baseUrl: $OLLAMA_API_BASE
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: openai-api-version
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
+      - name: custom-provider
+        provider: openAI
+        params:
+          model: meta-llama/Llama-3-8b
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: EMPTY
+      - name: custom-provider-prefixed
+        provider: openAI
+        params:
+          model: gpt-4.1
+          apiKey: $OPENAI_API_KEY
+      - name: ollama-credential-base
+        provider:
+          reference: imported/litellm/ollama-native
+        params:
+          model: llama3
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: credential-api-version
+        provider:
+          reference: imported/litellm/versioned
+        params:
+          model: gpt-4o
+      - name: custom-provider-empty
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: credential-model-api-version
+        provider:
+          reference: imported/litellm/keyed
+        params:
+          model: shared
+      - name: credential-and-model-api-version
+        provider:
+          reference: imported/litellm/versioned
+        params:
+          model: gpt-4o
+      - name: credential-null-key
+        provider:
+          reference: imported/litellm/keyed
+        params:
+          model: shared
+      - name: ollama-generate-base
+        provider: ollama
+        params:
+          model: llama3
+          baseUrl: "http://ollama.internal:11434/team/v1"
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: ollama-empty-base
+        provider: ollama
+        params:
+          model: llama3
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: custom-provider-openrouter
+        provider: openrouter
+        params:
+          model: openrouter/auto
+          apiKey: $OPENROUTER_API_KEY
+      - name: workload-identity
+        provider: openAI
+        params:
+          model: gpt-4o
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: custom-provider-openrouter-nested
+        provider: openrouter
+        params:
+          model: anthropic/claude-3.5-sonnet
+          apiKey: $OPENROUTER_API_KEY
+      - name: ollama-generate-under-v1
+        provider: ollama
+        params:
+          model: llama3
+          baseUrl: "http://ollama.internal:11434/v1"
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: custom-provider-azure-ai
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_AI_API_KEY
+          azureResourceName: hub
+          azureResourceType: foundry
+          azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: custom-provider-azure-ai-prefixed
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_AI_API_KEY
+          azureResourceName: hub
+          azureResourceType: foundry
+          azureProjectName: chat
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+    providers:
+      - name: imported/litellm/local-base
+        provider: openAI
+        params:
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $OPENAI_API_KEY
+      - name: imported/litellm/ollama-native
+        provider: ollama
+        params:
+          baseUrl: "http://ollama.internal:11434/v1"
+      - name: imported/litellm/versioned
+        provider: openAI
+        params:
+          apiKey: $OPENAI_API_KEY
+      - name: imported/litellm/keyed
+        provider: openAI
+        params:
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $VLLM_API_KEY
+findings:
+  - sourcePath: "credential_list[0].credential_info.description"
+    status: manual
+    message: LiteLLM credential metadata requires manual review and was not emitted
+  - sourcePath: "credential_list[1].credential_info.description"
+    status: manual
+    message: LiteLLM credential metadata requires manual review and was not emitted
+  - sourcePath: "credential_list[2].credential_info.description"
+    status: manual
+    message: LiteLLM credential metadata requires manual review and was not emitted
+  - sourcePath: "credential_list[3].credential_info.description"
+    status: manual
+    message: LiteLLM credential metadata requires manual review and was not emitted
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for no-key
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for no-key-custom-base
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for empty-key
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for null-key
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for placeholder-key
+  - sourcePath: "model_list[5]"
+    status: exact
+    message: Imported model deployment for env-key
+  - sourcePath: "model_list[6]"
+    status: exact
+    message: Imported model deployment for text-completion-no-key
+  - sourcePath: "model_list[6].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[7]"
+    status: exact
+    message: Imported model deployment for credential-without-key
+  - sourcePath: "credential_list[0]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"local-base\""
+  - sourcePath: "model_list[7].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"local-base\" to reusable agentgateway provider \"imported/litellm/local-base\""
+  - sourcePath: "credential_list[0].credential_values.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[8]"
+    status: exact
+    message: Imported model deployment for credential-without-key-again
+  - sourcePath: "model_list[8].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"local-base\" to reusable agentgateway provider \"imported/litellm/local-base\""
+  - sourcePath: "model_list[9]"
+    status: exact
+    message: Imported model deployment for ollama-native-base
+  - sourcePath: "model_list[9].litellm_params.api_base"
+    status: approximate
+    message: "LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API, so baseUrl was rewritten to end in /v1"
+  - sourcePath: "model_list[9].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[10]"
+    status: exact
+    message: Imported model deployment for ollama-default-base
+  - sourcePath: "model_list[10].litellm_params.api_base"
+    status: manual
+    message: "No api_base is set, so LiteLLM uses OLLAMA_API_BASE or http://localhost:11434; agentgateway uses http://localhost:11434/v1, so set params.baseUrl if OLLAMA_API_BASE is set"
+  - sourcePath: "model_list[10].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[11]"
+    status: exact
+    message: Imported model deployment for ollama-with-key
+  - sourcePath: "model_list[11].litellm_params.api_base"
+    status: approximate
+    message: "LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API, so baseUrl was rewritten to end in /v1"
+  - sourcePath: "model_list[12]"
+    status: exact
+    message: Imported model deployment for ollama-env-base
+  - sourcePath: "model_list[12].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API; make sure the referenced URL ends in /v1"
+  - sourcePath: "model_list[12].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[13]"
+    status: exact
+    message: Imported model deployment for openai-api-version
+  - sourcePath: "model_list[13].litellm_params.api_version"
+    status: exact
+    message: LiteLLM does not send api_version to OpenAI endpoints and it was not emitted
+  - sourcePath: "model_list[14].litellm_params.custom_llm_provider"
+    status: exact
+    message: Used custom_llm_provider to select the openAI provider
+  - sourcePath: "model_list[14]"
+    status: exact
+    message: Imported model deployment for custom-provider
+  - sourcePath: "model_list[15].litellm_params.custom_llm_provider"
+    status: exact
+    message: Used custom_llm_provider to select the openAI provider
+  - sourcePath: "model_list[15]"
+    status: exact
+    message: Imported model deployment for custom-provider-prefixed
+  - sourcePath: "model_list[16].litellm_params.custom_llm_provider"
+    status: unsupported
+    message: "LiteLLM provider \"hosted_vllm\" is not supported by this importer"
+  - sourcePath: "model_list[17]"
+    status: exact
+    message: Imported model deployment for ollama-credential-base
+  - sourcePath: "credential_list[1]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"ollama-native\""
+  - sourcePath: "model_list[17].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"ollama-native\" to reusable agentgateway provider \"imported/litellm/ollama-native\""
+  - sourcePath: "credential_list[1].credential_values.api_base"
+    status: approximate
+    message: "LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API, so baseUrl was rewritten to end in /v1"
+  - sourcePath: "credential_list[1].credential_values.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[18]"
+    status: exact
+    message: Imported model deployment for credential-api-version
+  - sourcePath: "credential_list[2]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"versioned\""
+  - sourcePath: "model_list[18].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"versioned\" to reusable agentgateway provider \"imported/litellm/versioned\""
+  - sourcePath: "credential_list[2].credential_values.api_version"
+    status: exact
+    message: LiteLLM does not send api_version to OpenAI endpoints and it was not emitted
+  - sourcePath: "model_list[19].litellm_params.custom_llm_provider"
+    status: manual
+    message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[19]"
+    status: exact
+    message: Imported model deployment for custom-provider-empty
+  - sourcePath: "model_list[20]"
+    status: exact
+    message: Imported model deployment for credential-model-api-version
+  - sourcePath: "credential_list[3]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"keyed\""
+  - sourcePath: "model_list[20].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"keyed\" to reusable agentgateway provider \"imported/litellm/keyed\""
+  - sourcePath: "model_list[20].litellm_params.api_version"
+    status: exact
+    message: LiteLLM does not send api_version to OpenAI endpoints and it was not emitted
+  - sourcePath: "model_list[21]"
+    status: exact
+    message: Imported model deployment for credential-and-model-api-version
+  - sourcePath: "model_list[21].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"versioned\" to reusable agentgateway provider \"imported/litellm/versioned\""
+  - sourcePath: "model_list[21].litellm_params.api_version"
+    status: exact
+    message: LiteLLM does not send api_version to OpenAI endpoints and it was not emitted
+  - sourcePath: "model_list[22]"
+    status: exact
+    message: Imported model deployment for credential-null-key
+  - sourcePath: "model_list[22].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"keyed\" to reusable agentgateway provider \"imported/litellm/keyed\""
+  - sourcePath: "model_list[23]"
+    status: exact
+    message: Imported model deployment for ollama-generate-base
+  - sourcePath: "model_list[23].litellm_params.api_base"
+    status: approximate
+    message: "LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API, so baseUrl was rewritten to end in /v1"
+  - sourcePath: "model_list[23].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[24]"
+    status: exact
+    message: Imported model deployment for ollama-empty-base
+  - sourcePath: "model_list[24].litellm_params.api_base"
+    status: manual
+    message: "No api_base is set, so LiteLLM uses OLLAMA_API_BASE or http://localhost:11434; agentgateway uses http://localhost:11434/v1, so set params.baseUrl if OLLAMA_API_BASE is set"
+  - sourcePath: "model_list[24].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[25].litellm_params.custom_llm_provider"
+    status: exact
+    message: Used custom_llm_provider to select the openrouter provider
+  - sourcePath: "model_list[25]"
+    status: exact
+    message: Imported model deployment for custom-provider-openrouter
+  - sourcePath: "model_list[26].litellm_params.openai_identity_token_file"
+    status: manual
+    message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[26].litellm_params.openai_identity_provider_id"
+    status: manual
+    message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[26].litellm_params.openai_service_account_id"
+    status: manual
+    message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[26]"
+    status: exact
+    message: Imported model deployment for workload-identity
+  - sourcePath: "model_list[26].litellm_params.api_key"
+    status: manual
+    message: "No api_key is set, so LiteLLM uses OPENAI_API_KEY or OpenAI workload identity; set params.apiKey manually; until then the client's Authorization header is removed and requests go upstream without one"
+  - sourcePath: "model_list[27].litellm_params.custom_llm_provider"
+    status: exact
+    message: Used custom_llm_provider to select the openrouter provider
+  - sourcePath: "model_list[27]"
+    status: exact
+    message: Imported model deployment for custom-provider-openrouter-nested
+  - sourcePath: "model_list[28]"
+    status: exact
+    message: Imported model deployment for ollama-generate-under-v1
+  - sourcePath: "model_list[28].litellm_params.api_base"
+    status: approximate
+    message: "LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API, so baseUrl was rewritten to end in /v1"
+  - sourcePath: "model_list[28].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[29].litellm_params.custom_llm_provider"
+    status: exact
+    message: Used custom_llm_provider to select the azure provider
+  - sourcePath: "model_list[29]"
+    status: exact
+    message: Imported model deployment for custom-provider-azure-ai
+  - sourcePath: "model_list[29].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[30].litellm_params.custom_llm_provider"
+    status: exact
+    message: Used custom_llm_provider to select the azure provider
+  - sourcePath: "model_list[30]"
+    status: exact
+    message: Imported model deployment for custom-provider-azure-ai-prefixed
+  - sourcePath: "model_list[30].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"hub\""

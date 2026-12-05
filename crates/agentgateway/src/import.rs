@@ -61,6 +61,7 @@ pub struct ImportedModel {
 	pub request_headers_override_defaults: bool,
 	/// Backend authentication emitted as the model's `auth`. When unset, the provider default applies.
 	pub auth: Option<Value>,
+	pub request_headers_remove: Vec<String>,
 	pub weight: usize,
 	/// False when the deployment overrides source-wide health settings, so
 	/// [`ImportPlan::model_health`] is not applied to it.
@@ -240,7 +241,7 @@ fn emit(source: &str, plan: ImportPlan, options: &ImportOptions) -> anyhow::Resu
 			);
 			let defaults = provider
 				.map(|provider| request_headers(&provider.request_headers, provider.auth.as_ref(), azure));
-			let headers = request_headers(
+			let mut headers = request_headers(
 				match provider {
 					Some(provider) if !model.request_headers_override_defaults => &provider.request_headers,
 					_ => &model.request_headers,
@@ -251,6 +252,9 @@ fn emit(source: &str, plan: ImportPlan, options: &ImportOptions) -> anyhow::Resu
 					.or(provider.and_then(|provider| provider.auth.as_ref())),
 				azure,
 			);
+			if !model.request_headers_remove.is_empty() {
+				headers["remove"] = json!(model.request_headers_remove);
+			}
 			if model.request_headers_override_defaults
 				|| !model.request_headers.is_empty()
 				|| (headers.get("remove").is_some() && defaults.as_ref() != Some(&headers))
@@ -520,6 +524,40 @@ impl ConfigImporter for LiteLlmImporter {
 					&& !config.other.contains_key("include")
 					&& !litellm_secret_manager_reads_environment(&config.general_settings)
 			});
+		// A router default key replaces every deployment's key; the litellm_settings keys only fill in
+		// for OpenAI deployments without one.
+		let router_key = is_set(
+			config
+				.router_settings
+				.get("default_litellm_params")
+				.and_then(|params| params.get("api_key")),
+		)
+		.then_some("router_settings.default_litellm_params.api_key");
+		let global_openai_key = is_set(config.litellm_settings.get("api_key"))
+			.then_some("litellm_settings.api_key")
+			.or_else(|| {
+				is_set(config.litellm_settings.get("openai_key")).then_some("litellm_settings.openai_key")
+			});
+		let global_api_base =
+			is_set(config.litellm_settings.get("api_base")).then_some("litellm_settings.api_base");
+		// OpenAI deployments without an api_base fall back to these, in this order.
+		let openai_api_base = global_api_base
+			.or_else(|| {
+				is_set(config.environment_variables.get("OPENAI_BASE_URL"))
+					.then_some("environment_variables.OPENAI_BASE_URL")
+			})
+			.or_else(|| {
+				is_set(config.environment_variables.get("OPENAI_API_BASE"))
+					.then_some("environment_variables.OPENAI_API_BASE")
+			});
+		// LiteLLM reads workload identity from all three variables when a deployment sets none of it.
+		let environment_workload_identity = [
+			"OPENAI_IDENTITY_PROVIDER_ID",
+			"OPENAI_SERVICE_ACCOUNT_ID",
+			"OPENAI_IDENTITY_TOKEN_FILE",
+		]
+		.iter()
+		.all(|name| is_set(config.environment_variables.get(*name)));
 		let mut counts = HashMap::<String, usize>::new();
 		for (index, mut model) in config.model_list.into_iter().enumerate() {
 			let source_path = format!("model_list[{index}]");
@@ -529,6 +567,19 @@ impl ConfigImporter for LiteLlmImporter {
 				.and_then(Value::as_str)
 				.unwrap_or_default()
 				.to_string();
+			// custom_llm_provider selects the provider as a prefix would, keeping the whole model name.
+			let model_id = match model
+				.litellm_params
+				.get("custom_llm_provider")
+				.and_then(Value::as_str)
+			{
+				Some(provider)
+					if !provider.is_empty() && !model_id.starts_with(&format!("{provider}/")) =>
+				{
+					format!("{provider}/{model_id}")
+				},
+				_ => model_id,
+			};
 			let base_key = azure_base_key(&model.litellm_params);
 			let credential = model
 				.litellm_params
@@ -544,6 +595,14 @@ impl ConfigImporter for LiteLlmImporter {
 			let model_findings = plan.findings.len();
 			let id = model.model_info.get("id").and_then(litellm_model_id);
 			let id_finding = plan.findings.len();
+			let workload_identity = environment_workload_identity
+				|| [
+					"openai_identity_provider_id",
+					"openai_service_account_id",
+					"openai_identity_token_file",
+				]
+				.iter()
+				.any(|key| model.litellm_params.contains_key(*key));
 			let Some((public_name, mut imported, credential_name, model_upstream_headers)) =
 				import_litellm_model(
 					internal_name.clone(),
@@ -631,33 +690,22 @@ impl ConfigImporter for LiteLlmImporter {
 						.any(|finding| finding.message.ends_with(LITELLM_AZURE_TOKEN_UNUSED));
 				let environment_key = azure_environment_key.filter(|_| mapped && imported.auth.is_some());
 				if rejected || environment_key.is_some() || !mapped {
-					plan
-						.findings
-						.retain(|finding| finding.source_path != source_path);
 					let params_path = format!("{source_path}.litellm_params.");
-					let mode_path = format!("{source_path}.model_info.mode");
 					for finding in &mut plan.findings[model_findings..] {
 						if (finding.status == ImportStatus::Exact
 							&& finding.source_path.starts_with(&params_path))
-							|| (finding.source_path == mode_path && finding.status != ImportStatus::Unsupported)
 							|| finding.message.starts_with(LITELLM_AZURE_AUTH_MAPPED)
 						{
 							finding.status = ImportStatus::Manual;
 							finding.message.push_str(", but the model was not emitted");
 						}
 					}
-					if id.is_some() {
-						plan.findings.insert(
-							id_finding,
-							ImportFinding {
-								source_path: format!("{source_path}.model_info.id"),
-								status: ImportStatus::Manual,
-								message:
-									"LiteLLM deployment id was not emitted because its deployment was not emitted"
-										.to_string(),
-							},
-						);
-					}
+					report_unemitted_model_info(
+						&mut plan.findings,
+						model_findings,
+						&source_path,
+						id.is_some(),
+					);
 					let (source_path, message) = if rejected {
 						let message = "LiteLLM's dated Azure client rejects more than one of api_key, azure_ad_token and a token provider built from a service principal or a username and password; the model was not emitted";
 						(source_path, message.to_string())
@@ -689,6 +737,78 @@ impl ConfigImporter for LiteLlmImporter {
 					credentials.emitted.remove(&key);
 				}
 			}
+			let provider = match &imported.provider {
+				ImportedModelProvider::Inline(provider) | ImportedModelProvider::Reference(provider) => {
+					provider.clone()
+				},
+			};
+			// A deployment's own value, even an empty one, overrides its credential's; null does not.
+			let effective_is_set = |param: &str| match imported.params.get(param) {
+				Some(Value::Null) | None => credential_name
+					.as_ref()
+					.and_then(|name| credentials.entries.get(name))
+					.is_some_and(|credential| is_set(credential.params.get(param))),
+				value => is_set(value),
+			};
+			// litellm_settings.api_base replaces any Ollama endpoint; OpenAI falls back only without its own.
+			let fallback_base = match provider.as_str() {
+				"ollama" => global_api_base,
+				"openAI" if !effective_is_set("baseUrl") => openai_api_base,
+				_ => None,
+			};
+			if let Some(fallback_base) = fallback_base {
+				plan.findings.push(ImportFinding {
+					source_path: format!("{source_path}.litellm_params.api_base"),
+					status: ImportStatus::Manual,
+					message: format!(
+						"LiteLLM sends this deployment to {fallback_base}, which is not mapped; the model was not emitted"
+					),
+				});
+				report_unemitted_model_info(
+					&mut plan.findings,
+					model_findings,
+					&source_path,
+					id.is_some(),
+				);
+				continue;
+			}
+			// LiteLLM sends the router key to Azure and Bedrock even when the deployment sets other credentials.
+			if let Some(router_key) = router_key
+				&& (effective_is_set("apiKey") || matches!(provider.as_str(), "azure" | "bedrock"))
+			{
+				let (path, message) = if effective_is_set("apiKey") {
+					(
+						format!("{source_path}.litellm_params.api_key"),
+						format!(
+							"LiteLLM replaces this deployment's key with {router_key}, which is not mapped; the model was not emitted"
+						),
+					)
+				} else {
+					(
+						source_path.clone(),
+						format!(
+							"LiteLLM authenticates this deployment with {router_key} as its API key, which is not mapped; the model was not emitted"
+						),
+					)
+				};
+				plan.findings.push(ImportFinding {
+					source_path: path,
+					status: ImportStatus::Manual,
+					message,
+				});
+				report_unemitted_model_info(
+					&mut plan.findings,
+					model_findings,
+					&source_path,
+					id.is_some(),
+				);
+				continue;
+			}
+			plan.findings.push(ImportFinding {
+				source_path: source_path.clone(),
+				status: ImportStatus::Exact,
+				message: format!("Imported model deployment for {public_name}"),
+			});
 			if shadowed {
 				plan.findings.push(ImportFinding {
 					source_path: format!("{source_path}.litellm_params.api_base"),
@@ -698,12 +818,21 @@ impl ConfigImporter for LiteLlmImporter {
 							.to_string(),
 				});
 			}
+			// LiteLLM drops a null api_key before it applies the named credential.
+			if imported.params.get("apiKey") == Some(&Value::Null) {
+				imported.params.remove("apiKey");
+			}
+			let own_params = imported.params.keys().cloned().collect::<Vec<_>>();
+			// LiteLLM ignores api_version on OpenAI endpoints, so it must not count as a credential override.
+			if provider == "openAI" {
+				imported.params.remove("azureApiVersion");
+			}
 			imported.id = id;
-			if let Some(credential_name) = credential_name {
+			if let Some(credential_name) = &credential_name {
 				credentials.apply(
 					self.source(),
 					&source_path,
-					&credential_name,
+					credential_name,
 					&model_upstream_headers,
 					&mut imported,
 					&mut plan,
@@ -734,6 +863,22 @@ impl ConfigImporter for LiteLlmImporter {
 			if let Some((params, auth)) = azure {
 				map_azure_api_key(params, auth, &key_path, &mut plan.findings);
 			}
+			let key_source = router_key.or(if provider == "openAI" {
+				global_openai_key
+					.or(workload_identity.then_some("OPENAI_API_KEY or OpenAI workload identity"))
+			} else {
+				None
+			});
+			apply_litellm_endpoint_params(
+				&source_path,
+				key_source,
+				&own_params,
+				credential_name
+					.as_ref()
+					.and_then(|name| credentials.entries.get(name)),
+				&mut imported,
+				&mut plan,
+			);
 			deployments.push((id_finding, source_path, public_name.clone()));
 			plan
 				.routes
@@ -1765,7 +1910,26 @@ fn import_litellm_model(
 			None
 		},
 	};
-	let (provider_prefix, upstream_model) = split_provider(&model_id);
+	let custom_provider = params
+		.get("custom_llm_provider")
+		.and_then(Value::as_str)
+		.filter(|provider| !provider.is_empty())
+		.map(str::to_string);
+	let (provider_prefix, upstream_model) = match &custom_provider {
+		// LiteLLM keeps the whole model name unless it starts with the named provider, and keeps
+		// OpenRouter's own IDs such as openrouter/auto.
+		Some(provider) => (
+			provider.as_str(),
+			match model_id
+				.strip_prefix(provider.as_str())
+				.and_then(|model| model.strip_prefix('/'))
+			{
+				Some(model) if provider != "openrouter" || model.contains('/') => model,
+				_ => &model_id,
+			},
+		),
+		None => split_provider(&model_id),
+	};
 	for (path, pattern, configured_pattern) in [
 		(
 			format!("{source_path}.model_name"),
@@ -1791,8 +1955,13 @@ fn import_litellm_model(
 		}
 	}
 	let Some(provider) = map_provider(provider_prefix) else {
+		let field = if custom_provider.is_some() {
+			"custom_llm_provider"
+		} else {
+			"model"
+		};
 		findings.push(ImportFinding {
-			source_path: format!("{source_path}.litellm_params.model"),
+			source_path: format!("{source_path}.litellm_params.{field}"),
 			status: ImportStatus::Unsupported,
 			message: format!("LiteLLM provider {provider_prefix:?} is not supported by this importer"),
 		});
@@ -1901,6 +2070,14 @@ fn import_litellm_model(
 		output_params.insert("model".to_string(), json!(upstream_model));
 	}
 	move_litellm_provider_params(&mut params, &mut output_params);
+	if custom_provider.is_some() {
+		params.remove("custom_llm_provider");
+		findings.push(ImportFinding {
+			source_path: format!("{source_path}.litellm_params.custom_llm_provider"),
+			status: ImportStatus::Exact,
+			message: format!("Used custom_llm_provider to select the {provider} provider"),
+		});
+	}
 	let organization = take_litellm_organization(
 		&mut params,
 		&format!("{source_path}.litellm_params.organization"),
@@ -2009,11 +2186,6 @@ fn import_litellm_model(
 		ImportStatus::Manual,
 		"LiteLLM parameter requires manual review and was not emitted",
 	);
-	findings.push(ImportFinding {
-		source_path: source_path.to_string(),
-		status: ImportStatus::Exact,
-		message: format!("Imported model deployment for {public_name}"),
-	});
 	Some((
 		public_name,
 		ImportedModel {
@@ -2025,6 +2197,7 @@ fn import_litellm_model(
 			request_headers,
 			request_headers_override_defaults: false,
 			auth,
+			request_headers_remove: Vec::new(),
 			weight,
 			inherits_model_health: !health_override,
 		},
@@ -2233,6 +2406,34 @@ fn import_litellm_model_info(
 	loaded
 }
 
+/// Reports the `model_info` of a deployment dropped after `import_litellm_model` accepted it: the
+/// id as not emitted, and the evaluated mode as not applying.
+fn report_unemitted_model_info(
+	findings: &mut Vec<ImportFinding>,
+	first_finding: usize,
+	source_path: &str,
+	has_id: bool,
+) {
+	let mode_path = format!("{source_path}.model_info.mode");
+	for finding in &mut findings[first_finding..] {
+		if finding.source_path == mode_path && finding.status != ImportStatus::Unsupported {
+			finding.status = ImportStatus::Manual;
+			finding.message.push_str(", but the model was not emitted");
+		}
+	}
+	if has_id {
+		findings.insert(
+			first_finding,
+			ImportFinding {
+				source_path: format!("{source_path}.model_info.id"),
+				status: ImportStatus::Manual,
+				message: "LiteLLM deployment id was not emitted because its deployment was not emitted"
+					.to_string(),
+			},
+		);
+	}
+}
+
 /// Reports whether agentgateway serves the operation named by LiteLLM `model_info.mode` for the
 /// deployment's provider. LiteLLM does not restrict endpoints by mode, so the model is emitted either way.
 fn report_litellm_mode(
@@ -2360,6 +2561,152 @@ fn report_litellm_mode(
 		status,
 		message,
 	});
+}
+
+/// Aligns endpoint parameters with what LiteLLM sends upstream, once credentials are applied.
+/// LiteLLM never forwards the caller's key, while agentgateway forwards the client's
+/// Authorization header when a model has no `apiKey`.
+fn apply_litellm_endpoint_params(
+	source_path: &str,
+	key_source: Option<&str>,
+	own_params: &[String],
+	credential: Option<&LiteLlmCredential>,
+	model: &mut ImportedModel,
+	plan: &mut ImportPlan,
+) {
+	let model_path = |field: &str| format!("{source_path}.litellm_params.{field}");
+	let shared = matches!(model.provider, ImportedModelProvider::Reference(_));
+	let (provider, params, provider_headers) = match &model.provider {
+		ImportedModelProvider::Inline(provider) => (provider.clone(), &mut model.params, None),
+		ImportedModelProvider::Reference(name) => {
+			let Some(provider) = plan.providers.iter_mut().find(|p| p.name == *name) else {
+				return;
+			};
+			(
+				provider.provider.clone(),
+				&mut provider.params,
+				Some(provider.request_headers.clone()),
+			)
+		},
+	};
+	// A value the deployment did not set itself is reported on the credential it came from.
+	let path = |field: &str, param: &str| match credential {
+		Some(credential)
+			if shared
+				|| (!own_params.iter().any(|key| key == param)
+					&& credential.params.contains_key(param)) =>
+		{
+			format!("{}.credential_values.{field}", credential.source_path)
+		},
+		_ => model_path(field),
+	};
+	let mut findings = Vec::new();
+	if provider == "openAI" {
+		let message = "LiteLLM does not send api_version to OpenAI endpoints and it was not emitted";
+		if own_params.iter().any(|key| key == "azureApiVersion") {
+			findings.push((
+				model_path("api_version"),
+				ImportStatus::Exact,
+				message.to_string(),
+			));
+		}
+		if params.remove("azureApiVersion").is_some() {
+			findings.push((
+				path("api_version", "azureApiVersion"),
+				ImportStatus::Exact,
+				message.to_string(),
+			));
+		}
+	}
+	if provider == "ollama" {
+		if !is_set(params.get("baseUrl")) {
+			params.remove("baseUrl");
+			findings.push((
+				path("api_base", "baseUrl"),
+				ImportStatus::Manual,
+				"No api_base is set, so LiteLLM uses OLLAMA_API_BASE or http://localhost:11434; agentgateway uses http://localhost:11434/v1, so set params.baseUrl if OLLAMA_API_BASE is set".to_string(),
+			));
+		} else if let Some(Value::String(base_url)) = params.get_mut("baseUrl") {
+			let trimmed = base_url.trim_end_matches('/');
+			// LiteLLM also accepts the full native endpoint as api_base.
+			let base = trimmed.strip_suffix("/api/generate").unwrap_or(trimmed);
+			let rewritten = if base.ends_with("/v1") {
+				base.to_string()
+			} else {
+				format!("{base}/v1")
+			};
+			if base.starts_with('$') {
+				findings.push((
+					path("api_base", "baseUrl"),
+					ImportStatus::Manual,
+					"LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API; make sure the referenced URL ends in /v1".to_string(),
+				));
+			} else if rewritten != trimmed {
+				*base_url = rewritten;
+				findings.push((
+					path("api_base", "baseUrl"),
+					ImportStatus::Approximate,
+					"LiteLLM calls Ollama's native API under api_base, but agentgateway uses Ollama's OpenAI-compatible API, so baseUrl was rewritten to end in /v1".to_string(),
+				));
+			}
+		}
+	}
+	// LiteLLM treats an empty or null api_key as unset.
+	let keyless = !is_set(params.get("apiKey")) && matches!(provider.as_str(), "openAI" | "ollama");
+	if keyless {
+		let api_key = path("api_key", "apiKey");
+		params.remove("apiKey");
+		findings.push(match (provider.as_str(), key_source) {
+			(_, Some(source)) => (
+				api_key,
+				ImportStatus::Manual,
+				format!(
+					"No api_key is set, so LiteLLM uses {source}; set params.apiKey manually; until then the client's Authorization header is removed and requests go upstream without one"
+				),
+			),
+			("ollama", None) => (
+				api_key,
+				ImportStatus::Approximate,
+				"No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests".to_string(),
+			),
+			(_, None) => {
+				params.insert("apiKey".to_string(), json!("$OPENAI_API_KEY"));
+				(
+					api_key,
+					ImportStatus::Approximate,
+					"No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts".to_string(),
+				)
+			},
+		});
+		if !params.contains_key("apiKey") {
+			// Model-level requestHeaders replace the provider's defaults, so carry those over.
+			if let Some(headers) = provider_headers
+				&& !model.request_headers_override_defaults
+			{
+				model.request_headers = headers;
+			}
+			// A fixed upstream Authorization header already replaces the client's.
+			if !model.request_headers.contains_key("authorization") {
+				model.request_headers_remove = vec!["authorization".to_string()];
+			}
+		}
+	}
+	for (source_path, status, message) in findings {
+		let finding = ImportFinding {
+			source_path,
+			status,
+			message,
+		};
+		// Models that share a credential would otherwise repeat its findings.
+		if !plan.findings.contains(&finding) {
+			plan.findings.push(finding);
+		}
+	}
+}
+
+// LiteLLM treats null and empty settings as unset.
+fn is_set(value: Option<&Value>) -> bool {
+	value.is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
 }
 
 fn split_provider(model: &str) -> (&str, &str) {
@@ -4626,6 +4973,372 @@ model_list:
 	#[test]
 	fn counts_unimported_fallback_targets_against_depth() {
 		assert_litellm_golden("default-fallbacks-unimported-depth");
+	}
+
+	#[test]
+	fn imports_unauthenticated_openai_compatible_endpoints() {
+		assert_litellm_golden("openai-unauthenticated");
+	}
+
+	#[test]
+	fn does_not_assume_environment_key_when_litellm_sets_a_global_openai_key() {
+		assert_litellm_golden("openai-global-key");
+	}
+
+	#[test]
+	fn resolves_missing_openai_api_key_from_environment() {
+		for api_key in ["", "    api_key: \"\"\n", "    api_key: null\n"] {
+			let result = import_config(
+				"litellm",
+				&format!(
+					r#"
+model_list:
+- model_name: local
+  litellm_params:
+    model: openai/local
+    api_base: http://127.0.0.1:8000/v1
+{api_key}"#
+				),
+			)
+			.expect("import litellm config");
+
+			assert_eq!(
+				imported_models(&result)[0]["params"]["apiKey"],
+				json!("$OPENAI_API_KEY"),
+				"api_key {api_key:?}"
+			);
+			assert_eq!(
+				find_status(&result, "model_list[0].litellm_params.api_key"),
+				ImportStatus::Approximate
+			);
+		}
+	}
+
+	#[test]
+	fn ignored_openai_api_version_does_not_override_credential() {
+		let result = import_config(
+			"litellm",
+			r#"
+credential_list:
+- credential_name: shared
+  credential_values:
+    api_key: os.environ/OPENAI_API_KEY
+    api_base: http://127.0.0.1:8000/v1
+model_list:
+- model_name: local
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: shared
+    api_version: "2024-02-01"
+"#,
+		)
+		.expect("import litellm config");
+
+		assert_eq!(
+			imported_models(&result)[0]["provider"]["reference"],
+			json!("imported/litellm/shared")
+		);
+		assert_eq!(
+			find_status(
+				&result,
+				"model_list[0].litellm_params.litellm_credential_name"
+			),
+			ImportStatus::Exact
+		);
+		assert_eq!(
+			find_status(&result, "model_list[0].litellm_params.api_version"),
+			ImportStatus::Exact
+		);
+	}
+
+	#[test]
+	fn does_not_assume_environment_key_when_litellm_sets_a_router_default_key() {
+		assert_litellm_golden("openai-router-default-key");
+	}
+
+	#[test]
+	fn omits_deployments_that_inherit_the_global_litellm_api_base() {
+		assert_litellm_golden("openai-global-api-base");
+	}
+
+	#[test]
+	fn removes_client_authorization_when_no_upstream_key_is_emitted() {
+		let result = import_config(
+			"litellm",
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+- model_name: local
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://127.0.0.1:11434
+- model_name: local-with-key
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://127.0.0.1:11434
+    api_key: os.environ/OLLAMA_API_KEY
+litellm_settings:
+  api_key: os.environ/SHARED_KEY
+"#,
+		)
+		.expect("import litellm config");
+
+		let models = imported_models(&result);
+		for (index, status) in [(0, ImportStatus::Manual), (1, ImportStatus::Approximate)] {
+			assert_eq!(models[index]["params"].get("apiKey"), None);
+			assert_eq!(
+				models[index]["requestHeaders"]["remove"],
+				json!(["authorization"])
+			);
+			assert_eq!(
+				find_status(
+					&result,
+					&format!("model_list[{index}].litellm_params.api_key")
+				),
+				status
+			);
+		}
+		assert_eq!(models[2].get("requestHeaders"), None);
+	}
+
+	#[test]
+	fn does_not_emit_a_deployment_that_inherits_litellm_settings_api_base() {
+		let result = import_config(
+			"litellm",
+			r#"
+credential_list:
+- credential_name: keyed
+  credential_values:
+    api_key: os.environ/VLLM_API_KEY
+    api_base: http://127.0.0.1:8000/v1
+model_list:
+- model_name: inherited
+  litellm_params:
+    model: openai/local
+- model_name: own
+  litellm_params:
+    model: openai/local
+    api_base: http://127.0.0.1:8000/v1
+    api_key: os.environ/VLLM_API_KEY
+- model_name: empty-over-credential
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: keyed
+    api_base: ""
+litellm_settings:
+  api_base: http://127.0.0.1:9000/v1
+"#,
+		)
+		.expect("import litellm config");
+
+		let models = imported_models(&result);
+		assert_eq!(models.len(), 1);
+		assert_eq!(models[0]["name"], json!("own"));
+		assert_eq!(
+			find_status(&result, "model_list[0].litellm_params.api_base"),
+			ImportStatus::Manual
+		);
+		assert_eq!(
+			find_status(&result, "model_list[2].litellm_params.api_base"),
+			ImportStatus::Manual
+		);
+		assert!(
+			result
+				.findings
+				.iter()
+				.all(|finding| finding.source_path != "model_list[0]")
+		);
+	}
+
+	#[test]
+	fn follows_litellm_endpoint_resolution_for_openai_compatible_deployments() {
+		let result = import_config(
+			"litellm",
+			r#"
+credential_list:
+- credential_name: keyed
+  credential_values:
+    api_key: os.environ/VLLM_API_KEY
+    api_base: http://127.0.0.1:8000/v1
+model_list:
+- model_name: null-key
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: keyed
+    api_key: null
+- model_name: generate
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://127.0.0.1:11434/team/api/generate
+- model_name: empty-base
+  litellm_params:
+    model: ollama/llama3
+    api_base: ""
+- model_name: router
+  litellm_params:
+    model: openrouter/auto
+    custom_llm_provider: openrouter
+    api_key: os.environ/OPENROUTER_API_KEY
+- model_name: identity
+  litellm_params:
+    model: openai/gpt-4o
+    openai_identity_provider_id: idp_123
+    openai_service_account_id: sa_123
+    openai_identity_token_file: /var/run/secrets/openai/token
+- model_name: router-nested
+  litellm_params:
+    model: openrouter/anthropic/claude-3.5-sonnet
+    custom_llm_provider: openrouter
+    api_key: os.environ/OPENROUTER_API_KEY
+- model_name: generate-under-v1
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://127.0.0.1:11434/v1/api/generate
+"#,
+		)
+		.expect("import litellm config");
+
+		let models = imported_models(&result);
+		assert_eq!(
+			models[0]["provider"]["reference"],
+			json!("imported/litellm/keyed")
+		);
+		assert_eq!(
+			models[1]["params"]["baseUrl"],
+			json!("http://127.0.0.1:11434/team/v1")
+		);
+		assert_eq!(models[2]["params"].get("baseUrl"), None);
+		assert_eq!(
+			find_status(&result, "model_list[2].litellm_params.api_base"),
+			ImportStatus::Manual
+		);
+		assert_eq!(models[3]["params"]["model"], json!("openrouter/auto"));
+		assert_eq!(models[4]["params"].get("apiKey"), None);
+		assert_eq!(
+			find_status(&result, "model_list[4].litellm_params.api_key"),
+			ImportStatus::Manual
+		);
+		assert_eq!(
+			models[5]["params"]["model"],
+			json!("anthropic/claude-3.5-sonnet")
+		);
+		assert_eq!(
+			models[6]["params"]["baseUrl"],
+			json!("http://127.0.0.1:11434/v1")
+		);
+	}
+
+	#[test]
+	fn does_not_emit_deployments_whose_key_litellm_replaces_with_the_router_default() {
+		let result = import_config(
+			"litellm",
+			r#"
+credential_list:
+- credential_name: keyed
+  credential_values:
+    api_key: os.environ/VLLM_API_KEY
+    api_base: http://127.0.0.1:8000/v1
+model_list:
+- model_name: own-key
+  litellm_params:
+    model: openai/local
+    api_base: http://127.0.0.1:8000/v1
+    api_key: os.environ/VLLM_API_KEY
+- model_name: credential-key
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: keyed
+- model_name: claude
+  litellm_params:
+    model: anthropic/claude-sonnet-4-5
+    api_key: os.environ/ANTHROPIC_API_KEY
+- model_name: no-key
+  litellm_params:
+    model: openai/gpt-4o
+router_settings:
+  default_litellm_params:
+    api_key: os.environ/ROUTER_DEFAULT_KEY
+"#,
+		)
+		.expect("import litellm config");
+
+		let models = imported_models(&result);
+		assert_eq!(models.len(), 1);
+		assert_eq!(models[0]["name"], json!("no-key"));
+		for index in 0..3 {
+			assert_eq!(
+				find_status(
+					&result,
+					&format!("model_list[{index}].litellm_params.api_key")
+				),
+				ImportStatus::Manual
+			);
+		}
+	}
+
+	#[test]
+	fn does_not_emit_openai_deployments_that_inherit_an_environment_variables_base() {
+		for variable in ["OPENAI_BASE_URL", "OPENAI_API_BASE"] {
+			let result = import_config(
+				"litellm",
+				&format!(
+					r#"
+model_list:
+- model_name: inherited
+  litellm_params:
+    model: openai/local
+    api_key: os.environ/VLLM_API_KEY
+- model_name: own
+  litellm_params:
+    model: openai/local
+    api_base: http://127.0.0.1:8000/v1
+    api_key: os.environ/VLLM_API_KEY
+environment_variables:
+  {variable}: http://127.0.0.1:9000/v1
+"#
+				),
+			)
+			.expect("import litellm config");
+
+			let models = imported_models(&result);
+			assert_eq!(models.len(), 1, "{variable}");
+			assert_eq!(models[0]["name"], json!("own"));
+			assert_eq!(
+				find_status(&result, "model_list[0].litellm_params.api_base"),
+				ImportStatus::Manual
+			);
+		}
+	}
+
+	#[test]
+	fn does_not_assume_environment_key_when_litellm_sets_workload_identity_variables() {
+		let result = import_config(
+			"litellm",
+			r#"
+model_list:
+- model_name: identity
+  litellm_params:
+    model: openai/gpt-4o
+environment_variables:
+  OPENAI_IDENTITY_PROVIDER_ID: idp_123
+  OPENAI_SERVICE_ACCOUNT_ID: sa_123
+  OPENAI_IDENTITY_TOKEN_FILE: /var/run/secrets/openai/token
+"#,
+		)
+		.expect("import litellm config");
+
+		let models = imported_models(&result);
+		assert_eq!(models[0]["params"].get("apiKey"), None);
+		assert_eq!(
+			models[0]["requestHeaders"]["remove"],
+			json!(["authorization"])
+		);
+		assert_eq!(
+			find_status(&result, "model_list[0].litellm_params.api_key"),
+			ImportStatus::Manual
+		);
 	}
 
 	#[test]

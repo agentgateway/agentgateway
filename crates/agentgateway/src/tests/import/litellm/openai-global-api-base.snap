@@ -1,0 +1,74 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/openai-global-api-base.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: own-base
+        provider: openAI
+        params:
+          model: local
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $VLLM_API_KEY
+      - name: credential-base
+        provider:
+          reference: imported/litellm/with-base
+        params:
+          model: local
+    providers:
+      - name: imported/litellm/with-base
+        provider: openAI
+        params:
+          baseUrl: "http://vllm.internal:8000/v1"
+          apiKey: $VLLM_API_KEY
+findings:
+  - sourcePath: "credential_list[0].credential_info.description"
+    status: manual
+    message: LiteLLM credential metadata requires manual review and was not emitted
+  - sourcePath: "credential_list[1].credential_info.description"
+    status: manual
+    message: LiteLLM credential metadata requires manual review and was not emitted
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM sends this deployment to litellm_settings.api_base, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM sends this deployment to litellm_settings.api_base, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for own-base
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for credential-base
+  - sourcePath: "credential_list[0]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"with-base\""
+  - sourcePath: "model_list[3].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"with-base\" to reusable agentgateway provider \"imported/litellm/with-base\""
+  - sourcePath: "model_list[4].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM sends this deployment to litellm_settings.api_base, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[5].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM sends this deployment to litellm_settings.api_base, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[6].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM sends this deployment to litellm_settings.api_base, which is not mapped; the model was not emitted"
+  - sourcePath: "credential_list[1]"
+    status: manual
+    message: "LiteLLM credential \"without-base\" is not referenced by an imported model and was not emitted"
+  - sourcePath: litellm_settings.api_base
+    status: unsupported
+    message: No automatic mapping is available

@@ -1,0 +1,46 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/openai-global-key.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: chat-with-key
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $TEAM_OPENAI_API_KEY
+findings:
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: "No api_key is set, so LiteLLM uses litellm_settings.openai_key; set params.apiKey manually; until then the client's Authorization header is removed and requests go upstream without one"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for chat-with-key
+  - sourcePath: litellm_settings.api_key
+    status: unsupported
+    message: No automatic mapping is available
+  - sourcePath: litellm_settings.openai_key
+    status: unsupported
+    message: No automatic mapping is available

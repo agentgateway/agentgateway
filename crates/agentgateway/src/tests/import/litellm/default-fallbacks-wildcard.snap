@@ -17,18 +17,26 @@ config:
     models:
       - name: "*"
         provider: openAI
-        params: {}
+        params:
+          apiKey: $OPENAI_API_KEY
       - name: fast
         provider: openAI
         params:
           model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
 findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for *
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for fast
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: router_settings.default_fallbacks
     status: manual
     message: "Default fallbacks cannot be attached to wildcard model \"*\": failover requires a virtual model and virtual model names match exactly; configure failover for requests served by this wildcard manually"

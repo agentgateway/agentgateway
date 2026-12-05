@@ -19,10 +19,14 @@ config:
         provider: openAI
         params:
           model: gpt-4o
+          apiKey: $OPENAI_API_KEY
 findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for solo
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: litellm_settings.default_fallbacks
     status: manual
     message: litellm_settings.default_fallbacks is shadowed by router_settings.default_fallbacks; the router_settings value was applied

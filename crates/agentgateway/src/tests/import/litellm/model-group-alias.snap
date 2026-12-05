@@ -19,11 +19,13 @@ config:
         provider: openAI
         params:
           model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
       - name: imported/litellm/weighted/1
         visibility: internal
         provider: openAI
         params:
           model: gpt-4o
+          apiKey: $OPENAI_API_KEY
       - name: imported/litellm/weighted/2
         visibility: internal
         provider: anthropic
@@ -34,6 +36,7 @@ config:
         provider: openAI
         params:
           model: gpt-4o
+          apiKey: $OPENAI_API_KEY
       - name: backup
         provider: anthropic
         params:
@@ -95,15 +98,24 @@ findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for single
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for weighted
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for weighted
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for primary
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for backup
