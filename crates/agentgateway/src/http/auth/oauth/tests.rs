@@ -2158,6 +2158,7 @@ fn private_key_jwt_serialization_omits_unset_optional_headers() {
 			}),
 			token_type: TOKEN_TYPE_ACCESS.to_string(),
 			enforce_may_act: true,
+			token: None,
 		}),
 		..Default::default()
 	},
@@ -2356,11 +2357,147 @@ fn actor_token_authorization_from_proto() {
 			}),
 			enforce_may_act: true,
 			token_type: TOKEN_TYPE_JWT.to_string(),
+			token: None,
 		}),
 		..Default::default()
 	};
 	let auth = OAuthTokenExchangeAuth::from_proto(proto, &mut Diagnostics::default()).unwrap();
 	assert!(auth.actor_token.unwrap().enforce_may_act);
+}
+
+fn inline_actor_token_proto(token: &str, enforce_may_act: bool) -> proto::OAuthTokenExchange {
+	proto::OAuthTokenExchange {
+		actor_token: Some(proto::o_auth_token_exchange::ActorToken {
+			token: Some(token.to_string()),
+			token_type: TOKEN_TYPE_JWT.to_string(),
+			enforce_may_act,
+			..Default::default()
+		}),
+		..Default::default()
+	}
+}
+
+#[test]
+fn inline_actor_token_from_proto() {
+	let auth = OAuthTokenExchangeAuth::from_proto(
+		inline_actor_token_proto(" actor-jwt\n", false),
+		&mut Diagnostics::default(),
+	)
+	.unwrap();
+	let spec = auth.actor_token.unwrap();
+	let ActorTokenSource::Inline { token } = &spec.source else {
+		panic!("expected an inline actor token source");
+	};
+	assert_eq!(token.expose_secret(), "actor-jwt");
+	assert_eq!(spec.token_type, OAuthTokenType::Jwt);
+}
+
+#[rstest]
+#[case::empty(
+	inline_actor_token_proto("  ", false),
+	"actor_token.token must not be empty"
+)]
+#[case::source_and_token(
+	proto::OAuthTokenExchange {
+		actor_token: Some(proto::o_auth_token_exchange::ActorToken {
+			source: Some(proto::AuthorizationLocation {
+				kind: Some(proto::authorization_location::Kind::Header(
+					proto::authorization_location::Header {
+						name: "x-actor-token".to_string(),
+						prefix: None,
+					},
+				)),
+			}),
+			token: Some("actor-jwt".to_string()),
+			..Default::default()
+		}),
+		..Default::default()
+	},
+	"mutually exclusive"
+)]
+#[case::jwt_bearer(
+	proto::OAuthTokenExchange {
+		grant_type: proto::o_auth_token_exchange::GrantType::JwtBearer as i32,
+		..inline_actor_token_proto("actor-jwt", false)
+	},
+	"actor_token"
+)]
+fn rejects_invalid_inline_actor_token_from_proto(
+	#[case] proto: proto::OAuthTokenExchange,
+	#[case] expected: &str,
+) {
+	assert_proto_err_contains(proto, expected);
+}
+
+#[test]
+fn inline_actor_token_is_redacted_when_serialized() {
+	const SECRET: &str = "inline-actor-secret";
+	let auth = OAuthTokenExchangeAuth::from_proto(
+		inline_actor_token_proto(SECRET, false),
+		&mut Diagnostics::default(),
+	)
+	.unwrap();
+	let spec = auth.actor_token.unwrap();
+	let dumped = serde_json::to_value(&spec).unwrap();
+	assert_eq!(dumped["source"], json!({"token": "<redacted>"}));
+	assert!(!dumped.to_string().contains(SECRET));
+	assert!(!format!("{spec:?}").contains(SECRET));
+}
+
+fn backend_auth_from_proto(
+	mock: &MockServer,
+	proto: proto::OAuthTokenExchange,
+) -> crate::http::auth::BackendAuth {
+	// Only the actor token comes from the proto; the endpoint points at the mock.
+	let actor_token = OAuthTokenExchangeAuth::from_proto(proto, &mut Diagnostics::default())
+		.unwrap()
+		.actor_token;
+	let a = OAuthTokenExchangeAuth {
+		actor_token,
+		..auth(endpoint(mock))
+	};
+	crate::http::auth::BackendAuth::new(crate::http::auth::BackendAuthKind::OAuthTokenExchange(
+		Box::new(a),
+	))
+}
+
+#[tokio::test]
+async fn dispatch_sends_inline_actor_token_and_leaves_request_untouched() {
+	let actor = jwt_with_claims(&json!({"sub": "spiffe://example.org/gateway"}));
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let backend_auth = backend_auth_from_proto(&mock, inline_actor_token_proto(&actor, true));
+	let subject = jwt_with_claims(&json!({"may_act": {"sub": "spiffe://example.org/gateway"}}));
+	let mut req = request_with_actor_header(&subject, "unrelated-header-value");
+
+	crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap();
+
+	let pairs = sent_form_params(&mock).await;
+	assert_eq!(pairs["actor_token"], actor);
+	assert_eq!(pairs["actor_token_type"], TOKEN_TYPE_JWT);
+	assert_eq!(
+		req.headers().get("x-actor-token").unwrap(),
+		"unrelated-header-value"
+	);
+}
+
+#[tokio::test]
+async fn inline_actor_token_not_allowed_by_may_act_is_refused_before_the_token_endpoint() {
+	let actor = jwt_with_claims(&json!({"sub": "spiffe://example.org/gateway"}));
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let backend_auth = backend_auth_from_proto(&mock, inline_actor_token_proto(&actor, true));
+	let subject = jwt_with_claims(&json!({"may_act": {"sub": "spiffe://example.org/other"}}));
+	let mut req = request_with_actor_header(&subject, "unrelated-header-value");
+
+	let err = crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(err, ProxyError::AuthorizationFailed),
+		"got: {err:?}"
+	);
+	assert!(mock.received_requests().await.unwrap().is_empty());
 }
 
 #[rstest]
@@ -2450,7 +2587,7 @@ fn actor_token_file_spec(path: &std::path::Path, max_age: Duration) -> ActorToke
 fn actor_file(spec: &ActorTokenSpec) -> &ActorTokenFile {
 	match &spec.source {
 		ActorTokenSource::File(file) => file,
-		ActorTokenSource::Request(_) => panic!("expected a file actor token source"),
+		_ => panic!("expected a file actor token source"),
 	}
 }
 
