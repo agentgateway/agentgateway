@@ -181,3 +181,181 @@ fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
 		.collect();
 	assert_eq!(sigs, ["sig1", "sig2"]);
 }
+
+fn translated_messages(input: Value) -> Vec<Value> {
+	let request: crate::types::responses::Request =
+		serde_json::from_value(json!({"model": "gpt-5.1", "input": input})).unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let request = serde_json::to_value(&translated.request).unwrap();
+	request["messages"].as_array().unwrap().clone()
+}
+
+#[rstest::rstest]
+#[case::typed_empty_array(json!({"type": "message", "role": "assistant", "content": []}))]
+#[case::easy_empty_array(json!({"role": "assistant", "content": []}))]
+#[case::easy_empty_text(json!({"role": "assistant", "content": ""}))]
+fn responses_to_completions_folds_an_empty_assistant_message_into_the_next_tool_call(
+	#[case] empty_assistant: Value,
+) {
+	let messages = translated_messages(json!([
+		{"role": "user", "content": "run it"},
+		empty_assistant,
+		{"type": "function_call", "call_id": "c1", "name": "shell", "arguments": "{}"},
+		{"type": "function_call_output", "call_id": "c1", "output": "ok"}
+	]));
+
+	let roles: Vec<_> = messages
+		.iter()
+		.map(|m| m["role"].as_str().unwrap())
+		.collect();
+	assert_eq!(roles, ["user", "assistant", "tool"], "{messages:?}");
+	assert_eq!(messages[1]["tool_calls"][0]["id"], "c1");
+	assert!(
+		messages[1]["content"].is_null() || messages[1]["content"] == json!(""),
+		"{messages:?}"
+	);
+}
+
+#[rstest::rstest]
+#[case::typed_empty_array(json!({"type": "message", "role": "assistant", "content": []}))]
+#[case::easy_empty_array(json!({"role": "assistant", "content": []}))]
+#[case::easy_empty_text(json!({"role": "assistant", "content": ""}))]
+fn responses_to_completions_drops_an_empty_assistant_message_without_tool_calls(
+	#[case] empty_assistant: Value,
+) {
+	let messages = translated_messages(json!([
+		{"role": "user", "content": "hello"},
+		empty_assistant,
+		{"role": "user", "content": "still there?"}
+	]));
+
+	let roles: Vec<_> = messages
+		.iter()
+		.map(|m| m["role"].as_str().unwrap())
+		.collect();
+	assert_eq!(roles, ["user", "user"], "{messages:?}");
+}
+
+#[rstest::rstest]
+#[case::easy_text(json!({"role": "assistant", "content": "Running it."}))]
+#[case::easy_parts(json!({"role": "assistant", "content": [{"type": "input_text", "text": "Running it."}]}))]
+#[case::typed_output(json!({
+	"type": "message", "role": "assistant", "id": "msg_1", "status": "completed",
+	"content": [{"type": "output_text", "text": "Running it.", "annotations": []}]
+}))]
+fn responses_to_completions_merges_assistant_text_after_a_tool_call(#[case] text_message: Value) {
+	let messages = translated_messages(json!([
+		{"role": "user", "content": "run it"},
+		{"type": "function_call", "call_id": "c1", "name": "shell", "arguments": "{}"},
+		text_message,
+		{"type": "function_call_output", "call_id": "c1", "output": "ok"}
+	]));
+
+	let roles: Vec<_> = messages
+		.iter()
+		.map(|m| m["role"].as_str().unwrap())
+		.collect();
+	assert_eq!(roles, ["user", "assistant", "tool"], "{messages:?}");
+	assert_eq!(messages[1]["tool_calls"][0]["id"], "c1");
+	assert!(
+		messages[1]["content"].to_string().contains("Running it."),
+		"{messages:?}"
+	);
+}
+
+#[rstest::rstest]
+fn completions_to_responses_omits_the_message_item_for_a_tool_call_only_reply(
+	#[values(json!(null), json!(""))] content: Value,
+) {
+	let body = json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 1772656915,
+		"model": "gpt-5.1",
+		"choices": [{
+			"index": 0,
+			"message": {
+				"role": "assistant",
+				"content": content,
+				"tool_calls": [{
+					"id": "c1",
+					"type": "function",
+					"function": {"name": "shell", "arguments": "{}"}
+				}]
+			},
+			"finish_reason": "tool_calls"
+		}]
+	});
+
+	let response = translate(body.to_string().as_bytes());
+	let types: Vec<_> = response["output"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|item| item["type"].as_str().unwrap())
+		.collect();
+	assert_eq!(types, ["function_call"]);
+}
+
+struct NoopReporter;
+
+impl crate::StreamingUsageReporter for NoopReporter {
+	fn update(&self, _: &mut dyn FnMut(&mut crate::LLMInfo)) {}
+	fn report_usage(&mut self) {}
+}
+
+fn chunk(delta: Value, finish_reason: Option<&str>) -> String {
+	let chunk = json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion.chunk",
+		"created": 1772656915,
+		"model": "gpt-5.1",
+		"choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+	});
+	format!("data: {chunk}\n\n")
+}
+
+/// The `response.output_item.done` items in the order a streaming client receives them.
+async fn streamed_done_items(chunks: &[String]) -> Vec<Value> {
+	use http_body_util::BodyExt;
+
+	let body = agent_http::Body::from(format!("{}data: [DONE]\n\n", chunks.concat()));
+	let translated = to_responses::translate_stream(
+		body,
+		1024 * 1024,
+		crate::StreamingUsageGuard::new(Box::new(NoopReporter)),
+		crate::LogContentFields {
+			completion: true,
+			tool_calls: true,
+		},
+		None,
+	);
+	let bytes = translated.collect().await.unwrap().to_bytes();
+	String::from_utf8(bytes.to_vec())
+		.unwrap()
+		.lines()
+		.filter_map(|line| line.strip_prefix("data: "))
+		.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+		.filter(|event| event["type"] == "response.output_item.done")
+		.collect()
+}
+
+#[tokio::test]
+async fn streamed_tool_call_only_reply_has_no_message_item() {
+	let chunks = [
+		chunk(json!({"role": "assistant", "content": ""}), None),
+		chunk(
+			json!({"tool_calls": [{"index": 0, "id": "c1", "type": "function",
+				"function": {"name": "shell", "arguments": "{}"}}]}),
+			None,
+		),
+		chunk(json!({}), Some("tool_calls")),
+	];
+
+	let done = streamed_done_items(&chunks).await;
+	let types: Vec<_> = done
+		.iter()
+		.map(|event| event["item"]["type"].as_str().unwrap())
+		.collect();
+	assert_eq!(types, ["function_call"]);
+}
