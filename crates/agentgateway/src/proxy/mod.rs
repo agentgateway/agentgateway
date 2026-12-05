@@ -136,6 +136,8 @@ pub enum ProxyResponseReason {
 	APIKeyAuth,
 	/// External Authorization failed
 	ExtAuth,
+	/// AAuth HTTP message signature verification failed
+	AAuth,
 	/// Authorization failed
 	Authorization,
 	/// Request timed out

@@ -124,6 +124,7 @@ impl ContextBuilder {
 			|| self.any_has(Attributes::Jwt)
 			|| self.any_has(Attributes::ApiKey)
 			|| self.any_has(Attributes::BasicAuth)
+			|| self.any_has(Attributes::AAuth)
 			|| self.any_has(Attributes::Extauthz)
 			|| self.any_has(Attributes::Extproc)
 			|| self.any_has(Attributes::McpGuardrails)
