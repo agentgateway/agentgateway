@@ -358,35 +358,42 @@ export function modelWarnings(model: LlmModel): string[] {
 	return warnings;
 }
 
+type ConfigWarning = { message: string; docsUrl?: string };
+
 export function configWarnings(
 	models: LlmModel[],
 	apiPolicy: LlmApiKeyPolicy | null | undefined,
 	mcpEndpoints: McpServerEndpoint[]
-): string[] {
-	const warnings: string[] = [];
+): ConfigWarning[] {
+	const warnings: ConfigWarning[] = [];
 	const duplicateNames = models
 		.filter(model => !model.id)
 		.map(model => model.name)
 		.filter((name, index, names) => names.indexOf(name) !== index);
-	if (duplicateNames.length > 0)
-		warnings.push(
-			`Duplicate model names may be ambiguous: ${Array.from(new Set(duplicateNames)).join(', ')}.`
-		);
+	if (duplicateNames.length > 0) {
+		warnings.push({
+			message: `Duplicate model names: ${Array.from(new Set(duplicateNames)).join(', ')}. List order breaks ties between matching entries that allow the request. Add a unique id to each entry in your configuration to clear this warning.`,
+			docsUrl:
+				'https://agentgateway.dev/docs/standalone/latest/documentation/llm/about/#combine-patterns'
+		});
+	}
 	const duplicateIds = models
 		.map(model => model.id)
 		.filter((id): id is string => Boolean(id))
 		.filter((id, index, ids) => ids.indexOf(id) !== index);
 	if (duplicateIds.length > 0) {
-		warnings.push(`Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`);
+		warnings.push({
+			message: `Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`
+		});
 	}
 	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
-		warnings.push(
-			`Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
-		);
+		warnings.push({
+			message: `Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
+		});
 	}
 	for (const model of models) {
 		for (const warning of modelWarnings(model)) {
-			warnings.push(`${model.name || 'Unnamed model'}: ${warning}`);
+			warnings.push({ message: `${model.name || 'Unnamed model'}: ${warning}` });
 		}
 	}
 	const duplicateMcpTargets = mcpEndpoints.flatMap(endpoint =>
@@ -395,10 +402,11 @@ export function configWarnings(
 			.filter((name, index, names) => names.indexOf(name) !== index)
 			.map(name => mcpResourceId(name, endpoint.path))
 	);
-	if (duplicateMcpTargets.length > 0)
-		warnings.push(
-			`Duplicate MCP server names: ${Array.from(new Set(duplicateMcpTargets)).join(', ')}.`
-		);
+	if (duplicateMcpTargets.length > 0) {
+		warnings.push({
+			message: `Duplicate MCP server names: ${Array.from(new Set(duplicateMcpTargets)).join(', ')}.`
+		});
+	}
 	return warnings;
 }
 

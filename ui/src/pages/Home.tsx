@@ -258,8 +258,15 @@ export function HomePage() {
 					title={`${warnings.length} warning${warnings.length === 1 ? '' : 's'}`}
 				>
 					<ul className="banner-warning-list">
-						{warnings.map(warning => (
-							<li key={warning}>{warning}</li>
+						{warnings.map(({ message, docsUrl }) => (
+							<li key={message}>
+								{message}{' '}
+								{docsUrl && (
+									<a href={docsUrl} target="_blank" rel="noreferrer">
+										Docs
+									</a>
+								)}
+							</li>
 						))}
 					</ul>
 				</StatusBanner>
