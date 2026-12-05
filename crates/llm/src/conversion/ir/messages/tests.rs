@@ -2,8 +2,10 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::conversion::ir::tests::{request_with, translate_request};
-use crate::conversion::ir::{self, DropReason, Effort, Reasoning, ReasoningField, ReasoningMode};
-use crate::{AIError, types};
+use crate::conversion::ir::{
+	self, DropReason, Effort, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode,
+};
+use crate::{AIError, json as json_util, types};
 
 const BUDGET: ReasoningField<ReasoningMode> = ReasoningField::new(
 	ReasoningMode::Budget {
@@ -41,14 +43,14 @@ fn requires_max_tokens() {
 	json!({"type": "thinking", "thinking": "hmm", "signature": "sig"})
 )]
 fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
-	let request = serde_json::from_value(json!({
+	let request: types::messages::typed::Request = serde_json::from_value(json!({
 		"model": "gpt-5.6-luna",
 		"max_tokens": 64,
 		"messages": [{"role": role, "content": [{"type": "text", "text": "hi"}, block]}],
 	}))
 	.expect("failed to parse request");
 	let mut dropped = ir::Drops::new(true);
-	let read = ir::messages::request::parse(&request, &mut dropped).expect("reads");
+	let read = request.into_ir(&mut dropped).expect("reads");
 	assert_eq!(read.history.len(), 1);
 	assert_eq!(
 		dropped
@@ -85,7 +87,8 @@ fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
 	}
 )]
 fn reads_reasoning(#[case] fields: Value, #[case] expected: Reasoning) {
-	let read =
-		ir::messages::request::parse(&request_with(fields), &mut ir::Drops::new(false)).expect("reads");
+	let typed = json_util::convert::<_, types::messages::typed::Request>(&request_with(fields))
+		.expect("decodes Messages request");
+	let read = typed.into_ir(&mut ir::Drops::new(false)).expect("reads");
 	assert_eq!(read.reasoning, expected);
 }

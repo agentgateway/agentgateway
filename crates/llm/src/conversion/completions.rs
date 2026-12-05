@@ -63,7 +63,8 @@ pub mod from_messages {
 	use types::completions::typed as completions;
 	use types::messages::typed as messages;
 
-	use crate::conversion::{ToolCallSource, ir};
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, logged_response_parsing, types};
@@ -77,8 +78,8 @@ pub mod from_messages {
 		req: &types::messages::Request,
 	) -> Result<types::completions::typed::Request, AIError> {
 		let mut dropped = ir::Drops::logged("messages request fields not sent to completions");
-		let request = ir::messages::request::parse(req, &mut dropped)?;
-		ir::completions::request::render(request, &mut dropped)
+		let request = req.into_ir(&mut dropped)?;
+		completions::Request::from_ir(request, &mut dropped)
 	}
 
 	pub fn translate_response(bytes: &Bytes, model: &str) -> Result<Box<dyn ResponseType>, AIError> {
@@ -141,8 +142,9 @@ pub mod from_messages {
 		resp: completions::Response,
 	) -> Result<messages::MessagesResponse, AIError> {
 		let mut dropped = ir::Drops::logged("completions reply fields not sent to messages");
-		let reply = ir::completions::reply::parse(resp, &mut dropped)?;
-		Ok(ir::messages::reply::render(reply))
+		let reply = resp.into_ir(&mut dropped)?;
+		let Ok(response) = messages::MessagesResponse::from_ir(reply, ());
+		Ok(response)
 	}
 
 	pub fn translate_stream(

@@ -4,7 +4,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::conversion::ir::tests::{completions_reply, translate_completions, user_content};
-use crate::conversion::ir::{self, DropReason, Drops};
+use crate::conversion::ir::{self, DropReason, Drops, ReadIntoIr, WriteFromIr};
 use crate::types::completions::typed as completions;
 use crate::{AIError, types};
 
@@ -52,7 +52,7 @@ fn records_completions_reply_drops() {
 		{"index": 1, "finish_reason": "stop", "message": {"role": "assistant", "content": "other"}},
 	]));
 	let mut dropped = ir::Drops::new(true);
-	ir::completions::reply::parse(reply, &mut dropped).expect("parses");
+	reply.into_ir(&mut dropped).expect("reads");
 	let dropped = dropped
 		.list
 		.iter()
@@ -69,7 +69,7 @@ fn records_completions_reply_drops() {
 
 #[test]
 fn records_completions_reader_drops() {
-	let request: types::completions::Request = serde_json::from_value(json!({
+	let request: completions::Request = serde_json::from_value(json!({
 		"model": "gpt-5.6-luna",
 		"messages": [
 			{"role": "user", "content": "hi"},
@@ -79,7 +79,7 @@ fn records_completions_reader_drops() {
 	}))
 	.expect("failed to parse request");
 	let mut dropped = Drops::new(true);
-	let request = ir::completions::request::parse(&request, &mut dropped).expect("reads");
+	let request = request.into_ir(&mut dropped).expect("reads");
 	// A legacy function message without content has nothing to send.
 	assert_eq!(request.history.len(), 2);
 	assert_eq!(
@@ -157,11 +157,11 @@ fn drops_completions_reasoning_effort(#[case] model: &str, #[case] fields: Value
 }
 
 fn messages_to_completions(request: Value) -> Result<(completions::Request, Drops), AIError> {
-	let request: types::messages::Request =
+	let request: types::messages::typed::Request =
 		serde_json::from_value(request).expect("failed to parse request");
 	let mut dropped = Drops::new(true);
-	let request = ir::messages::request::parse(&request, &mut dropped)?;
-	let request = ir::completions::request::render(request, &mut dropped)?;
+	let request = request.into_ir(&mut dropped)?;
+	let request = completions::Request::from_ir(request, &mut dropped)?;
 	Ok((request, dropped))
 }
 

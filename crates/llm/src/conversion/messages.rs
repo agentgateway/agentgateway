@@ -365,7 +365,8 @@ pub mod from_completions {
 	use agent_http::Body;
 	use bytes::Bytes;
 
-	use crate::conversion::{ToolCallSource, ir};
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
 	use crate::types::completions::typed::UsagePromptDetails;
@@ -379,8 +380,8 @@ pub mod from_completions {
 		catalog: crate::model_catalog::Catalog<'_>,
 	) -> Result<messages::Request, AIError> {
 		let mut dropped = ir::Drops::logged("completions request fields not sent to messages");
-		let request = ir::completions::request::parse(req, &mut dropped)?;
-		let mut xlated = ir::messages::request::render(request, catalog, &mut dropped)?;
+		let request = req.into_ir(&mut dropped)?;
+		let mut xlated = messages::Request::from_ir(request, (catalog, &mut dropped))?;
 		if let Some(caching) = prompt_caching {
 			apply_prompt_caching(&mut xlated, caching);
 		}
@@ -495,8 +496,8 @@ pub mod from_completions {
 		let finish_reasons =
 			types::finish_reasons([resp.stop_reason.as_ref().and_then(types::serialize_str)]);
 		let mut dropped = ir::Drops::logged("messages reply fields not sent to completions");
-		let reply = ir::messages::reply::parse(resp, &mut dropped);
-		let openai = ir::completions::reply::render(reply, &mut dropped);
+		let Ok(reply) = resp.into_ir(&mut dropped);
+		let Ok(openai) = completions::Response::from_ir(reply, &mut dropped);
 		let passthrough = json::convert::<_, types::completions::Response>(&openai)
 			.map_err(AIError::ResponseParsing)?;
 		Ok(Box::new(super::super::ProviderResponse {
@@ -615,8 +616,8 @@ pub mod from_completions {
 						messages::Role::System => completions::Role::System,
 					});
 					model = message.model.clone();
-					service_tier = ir::completions::reply::render_service_tier(
-						ir::messages::served_speed(message.usage.speed.as_ref()),
+					service_tier = ir::completions::reply::write_service_tier(
+						ir::messages::read_served_speed(message.usage.speed.as_ref()),
 						message.usage.service_tier.clone(),
 					);
 					log.update(|r| {
