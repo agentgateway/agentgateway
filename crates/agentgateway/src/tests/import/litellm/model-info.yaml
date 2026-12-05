@@ -122,6 +122,7 @@ model_list:
     api_key: os.environ/OPENAI_API_KEY
   model_info:
     id: .inf
+    mode: chat
 - model_name: null-id
   litellm_params:
     model: openai/gpt-4o
@@ -134,3 +135,4 @@ model_list:
     api_version: "2024-10-21"
   model_info:
     id: azure-no-endpoint-id
+    mode: chat

@@ -244,6 +244,9 @@ findings:
   - sourcePath: "model_list[19].model_info.id"
     status: unsupported
     message: LiteLLM deployment id reads as a float and this deployment was not emitted; LiteLLM rejects float ids but loads forms such as 1e3 as strings
+  - sourcePath: "model_list[19].model_info.mode"
+    status: manual
+    message: "LiteLLM mode \"chat\" was not evaluated because the deployment was not emitted"
   - sourcePath: "model_list[20].model_info.id"
     status: manual
     message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
@@ -253,6 +256,9 @@ findings:
   - sourcePath: "model_list[21].model_info.id"
     status: manual
     message: LiteLLM deployment id was not emitted because its deployment was not emitted
+  - sourcePath: "model_list[21].model_info.mode"
+    status: manual
+    message: "LiteLLM sends chat requests for provider azure to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API, but the model was not emitted"
   - sourcePath: "model_list[21].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"

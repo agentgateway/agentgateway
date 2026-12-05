@@ -645,6 +645,9 @@ findings:
   - sourcePath: "model_list[14].litellm_params.azure_password"
     status: unsupported
     message: agentgateway has no username and password Azure credential; the model was not emitted
+  - sourcePath: "model_list[14].model_info.mode"
+    status: manual
+    message: "LiteLLM mode \"chat\" was not evaluated because the deployment was not emitted"
   - sourcePath: "model_list[15].litellm_params.tenant_id"
     status: manual
     message: LiteLLM Azure credential parameters must be strings; the model was not emitted

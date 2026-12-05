@@ -132,6 +132,8 @@ model_list:
     client_id: userpass-client
     azure_username: user@example.com
     azure_password: os.environ/AZURE_PASSWORD
+  model_info:
+    mode: chat
 - model_name: non-string
   litellm_params:
     model: azure/gpt-4o

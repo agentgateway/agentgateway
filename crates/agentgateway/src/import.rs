@@ -635,9 +635,11 @@ impl ConfigImporter for LiteLlmImporter {
 						.findings
 						.retain(|finding| finding.source_path != source_path);
 					let params_path = format!("{source_path}.litellm_params.");
+					let mode_path = format!("{source_path}.model_info.mode");
 					for finding in &mut plan.findings[model_findings..] {
 						if (finding.status == ImportStatus::Exact
 							&& finding.source_path.starts_with(&params_path))
+							|| (finding.source_path == mode_path && finding.status != ImportStatus::Unsupported)
 							|| finding.message.starts_with(LITELLM_AZURE_AUTH_MAPPED)
 						{
 							finding.status = ImportStatus::Manual;
@@ -1696,10 +1698,11 @@ fn import_litellm_model(
 	let LiteLlmModel {
 		model_name: public_name,
 		litellm_params: mut params,
-		model_info,
+		mut model_info,
 		non_finite_id,
 		mut other,
 	} = model;
+	let mode = model_info.remove("mode");
 	let loaded = import_litellm_model_info(
 		&model_info,
 		non_finite_id,
@@ -1709,6 +1712,7 @@ fn import_litellm_model(
 	);
 	// A merge key on the deployment can bring in a whole model_info, gate included.
 	let inherits_model_info = model_info.is_empty()
+		&& mode.is_none()
 		&& other.get("<<").is_some_and(|merge| {
 			merge
 				.as_array()
@@ -1732,6 +1736,7 @@ fn import_litellm_model(
 		"Unrecognized LiteLLM model field was not emitted",
 	);
 	if !loaded || inherits_model_info {
+		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	}
 	let model_id = match params.remove("model") {
@@ -1742,6 +1747,7 @@ fn import_litellm_model(
 				status: ImportStatus::Unsupported,
 				message: "LiteLLM model must be a string and was not emitted".to_string(),
 			});
+			report_litellm_mode(findings, source_path, mode, None);
 			return None;
 		},
 		None => public_name.clone(),
@@ -1780,6 +1786,7 @@ fn import_litellm_model(
 					"LiteLLM model wildcard pattern {configured_pattern:?} must contain at most one wildcard, at the beginning or end; the model was not emitted"
 				),
 			});
+			report_litellm_mode(findings, source_path, mode, None);
 			return None;
 		}
 	}
@@ -1789,6 +1796,7 @@ fn import_litellm_model(
 			status: ImportStatus::Unsupported,
 			message: format!("LiteLLM provider {provider_prefix:?} is not supported by this importer"),
 		});
+		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	};
 	if upstream_model.contains('*') && upstream_model != "*" && upstream_model != public_name.as_str()
@@ -1800,6 +1808,7 @@ fn import_litellm_model(
 				"LiteLLM upstream wildcard rewrite from public model pattern {public_name:?} to upstream model pattern {model_id:?} cannot be represented safely and the model was not emitted"
 			),
 		});
+		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	}
 	if provider == "azure" && params.get("api_key").is_some_and(is_litellm_unset) {
@@ -1828,44 +1837,45 @@ fn import_litellm_model(
 			"LiteLLM credential value requires manual review and was not emitted",
 		);
 	}
-	let auth = match provider {
-		"azure" => take_litellm_azure_auth(
-			&mut params,
-			credential,
-			has_api_key,
-			azure_refresh,
-			provider_prefix.eq_ignore_ascii_case("azure_ai"),
-			source_path,
-			findings,
-		)
-		.ok()?,
-		"bedrock" => {
-			let uses_credential = |names: &HashSet<String>| {
-				credential_name
-					.as_ref()
-					.is_some_and(|name| names.contains(name))
-			};
-			// LiteLLM sends a bearer api_key instead of signing, taking the credential's only if the model has none.
-			let bearer = match params.get("api_key") {
-				Some(key) => key.as_str().is_some_and(|key| !key.is_empty()),
-				None => uses_credential(&bedrock.bearer_credentials),
-			};
-			// The credential's AWS values are not mapped, so the model would sign with the ambient identity.
-			if !bearer && uses_credential(&bedrock.aws_credentials) {
-				findings.push(ImportFinding {
+	let auth = (|| {
+		Some(match provider {
+			"azure" => take_litellm_azure_auth(
+				&mut params,
+				credential,
+				has_api_key,
+				azure_refresh,
+				provider_prefix.eq_ignore_ascii_case("azure_ai"),
+				source_path,
+				findings,
+			)
+			.ok()?,
+			"bedrock" => {
+				let uses_credential = |names: &HashSet<String>| {
+					credential_name
+						.as_ref()
+						.is_some_and(|name| names.contains(name))
+				};
+				// LiteLLM sends a bearer api_key instead of signing, taking the credential's only if the model has none.
+				let bearer = match params.get("api_key") {
+					Some(key) => key.as_str().is_some_and(|key| !key.is_empty()),
+					None => uses_credential(&bedrock.bearer_credentials),
+				};
+				// The credential's AWS values are not mapped, so the model would sign with the ambient identity.
+				if !bearer && uses_credential(&bedrock.aws_credentials) {
+					findings.push(ImportFinding {
 				source_path: format!("{source_path}.litellm_params.litellm_credential_name"),
 				status: ImportStatus::Manual,
 				message: "AWS credential values in LiteLLM credential_list are not mapped; the model was not emitted".to_string(),
 			});
-				return None;
-			}
-			let fallbacks = if bearer {
-				Vec::new()
-			} else {
-				bedrock.environment_fallbacks(&params)
-			};
-			if !fallbacks.is_empty() {
-				findings.push(ImportFinding {
+					return None;
+				}
+				let fallbacks = if bearer {
+					Vec::new()
+				} else {
+					bedrock.environment_fallbacks(&params)
+				};
+				if !fallbacks.is_empty() {
+					findings.push(ImportFinding {
 				source_path: source_path.to_string(),
 				status: ImportStatus::Manual,
 				message: format!(
@@ -1873,12 +1883,18 @@ fn import_litellm_model(
 					fallbacks.join(", ")
 				),
 			});
-				return None;
-			}
-			take_litellm_bedrock_auth(&mut params, source_path, bearer, findings).ok()?
-		},
-		_ => None,
+					return None;
+				}
+				take_litellm_bedrock_auth(&mut params, source_path, bearer, findings).ok()?
+			},
+			_ => None,
+		})
+	})();
+	let Some(auth) = auth else {
+		report_litellm_mode(findings, source_path, mode, None);
+		return None;
 	};
+	report_litellm_mode(findings, source_path, mode, Some(provider_prefix));
 
 	let mut output_params = Map::new();
 	if !upstream_model.contains('*') {
@@ -2215,6 +2231,135 @@ fn import_litellm_model_info(
 		});
 	}
 	loaded
+}
+
+/// Reports whether agentgateway serves the operation named by LiteLLM `model_info.mode` for the
+/// deployment's provider. LiteLLM does not restrict endpoints by mode, so the model is emitted either way.
+fn report_litellm_mode(
+	findings: &mut Vec<ImportFinding>,
+	source_path: &str,
+	mode: Option<Value>,
+	provider_prefix: Option<&str>,
+) {
+	let Some(mode) = mode else {
+		return;
+	};
+	let provider = provider_prefix.and_then(map_provider);
+	let (status, message) = match (mode.as_str(), provider) {
+		(None, _) => (
+			ImportStatus::Unsupported,
+			"LiteLLM mode must be a string and was not evaluated".to_string(),
+		),
+		(Some(mode), None) => (
+			ImportStatus::Manual,
+			format!("LiteLLM mode {mode:?} was not evaluated because the deployment was not emitted"),
+		),
+		(Some("chat"), Some("perplexity")) => (
+			ImportStatus::Unsupported,
+			"agentgateway serves provider perplexity only on /v1/responses; LiteLLM chat mode requests to /v1/chat/completions will fail"
+				.to_string(),
+		),
+		(Some("chat"), Some(_))
+			if provider_prefix.is_some_and(|prefix| prefix.eq_ignore_ascii_case("text-completion-openai")) =>
+		{
+			(
+				ImportStatus::Manual,
+				"LiteLLM sends chat requests for text-completion-openai models to the upstream /v1/completions API; agentgateway sends them to /v1/chat/completions"
+					.to_string(),
+			)
+		},
+		(Some("chat"), Some(provider @ ("openAI" | "azure" | "xai" | "vertex"))) => (
+			ImportStatus::Approximate,
+			format!(
+				"LiteLLM sends chat requests for provider {provider} to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API"
+			),
+		),
+		(Some("chat"), Some(_)) => (
+			ImportStatus::Exact,
+			"LiteLLM chat mode needs no agentgateway setting".to_string(),
+		),
+		(Some("responses"), Some("anthropic")) => (
+			ImportStatus::Unsupported,
+			"agentgateway cannot translate /v1/responses requests for provider anthropic; LiteLLM responses mode translates them to the Messages API"
+				.to_string(),
+		),
+		(
+			Some("responses"),
+			Some(
+				provider @ ("openAI" | "ollama" | "deepseek" | "groq" | "huggingface" | "openrouter" | "xai"
+				| "fireworks" | "perplexity"),
+			),
+		) => (
+			ImportStatus::Manual,
+			format!(
+				"LiteLLM responses mode routes chat requests through the Responses API; agentgateway does not pin this per model, so clients must call /v1/responses, which it sends to the upstream Responses API for provider {provider}"
+			),
+		),
+		(Some("responses"), Some(provider)) => (
+			ImportStatus::Manual,
+			format!(
+				"LiteLLM responses mode routes chat requests through the Responses API; agentgateway does not pin this per model, and for provider {provider} it forwards /v1/responses requests to the upstream Responses API, translates them to another upstream API, or rejects them, depending on the model"
+			),
+		),
+		(Some(mode @ ("embedding" | "rerank" | "decisions" | "evaluation")), Some(provider)) => {
+			let path = match mode {
+				"embedding" => "/v1/embeddings",
+				"rerank" => "/v1/rerank",
+				_ => "/v1/decisions",
+			};
+			// Exact only where a LiteLLM proxy and agentgateway were observed sending the same upstream request.
+			match (mode, provider) {
+				("embedding", "openAI" | "mistral" | "openrouter" | "togetherai" | "fireworks" | "nebius") => (
+					ImportStatus::Exact,
+					format!("agentgateway serves LiteLLM {mode} mode for provider {provider} on {path}"),
+				),
+				// LiteLLM picks Cohere's v1 rerank API for some api_base values and request parameters,
+				// and rewrites Fireworks' and Together's rerank responses; agentgateway always uses v2 and passes the response through.
+				("embedding", "azure" | "gemini" | "bedrock" | "vertex" | "cohere" | "ollama" | "deepinfra")
+				| (
+					"rerank",
+					"openAI" | "bedrock" | "vertex" | "openrouter" | "cohere" | "fireworks" | "togetherai",
+				)
+				| ("decisions" | "evaluation", "openAI" | "gemini" | "azure") => (
+					ImportStatus::Approximate,
+					format!(
+						"agentgateway serves LiteLLM {mode} mode for provider {provider} on {path}; the upstream request or the response can differ from LiteLLM's"
+					),
+				),
+				_ => (
+					ImportStatus::Unsupported,
+					format!(
+						"agentgateway does not serve {path} for provider {provider}; LiteLLM {mode} mode requests to this model will fail"
+					),
+				),
+			}
+		},
+		(
+			Some(
+				mode @ ("completion"
+				| "image_generation"
+				| "image_edit"
+				| "audio_transcription"
+				| "audio_speech"
+				| "ocr"),
+			),
+			Some(_),
+		) => (
+			ImportStatus::Manual,
+			format!(
+				"agentgateway forwards LiteLLM {mode} mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
+			),
+		),
+		(Some(mode), Some(_)) => (
+			ImportStatus::Unsupported,
+			format!("LiteLLM mode {mode:?} has no agentgateway model-serving endpoint"),
+		),
+	};
+	findings.push(ImportFinding {
+		source_path: format!("{source_path}.model_info.mode"),
+		status,
+		message,
+	});
 }
 
 fn split_provider(model: &str) -> (&str, &str) {
@@ -3604,6 +3749,11 @@ mod tests {
 	#[test]
 	fn imports_litellm_model_group_aliases() {
 		assert_litellm_golden("model-group-alias");
+	}
+
+	#[test]
+	fn reports_litellm_model_modes_against_served_endpoints() {
+		assert_litellm_golden("model-modes");
 	}
 
 	#[test]
