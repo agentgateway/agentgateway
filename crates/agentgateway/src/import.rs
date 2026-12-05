@@ -1267,7 +1267,7 @@ impl ConfigImporter for LiteLlmImporter {
 			("general_settings", &config.general_settings),
 			("environment_variables", &config.environment_variables),
 		] {
-			for setting in values.keys() {
+			for (setting, value) in values {
 				if setting == "database_url"
 					|| (section == "environment_variables" && setting == "DATABASE_URL")
 				{
@@ -1301,6 +1301,11 @@ impl ConfigImporter for LiteLlmImporter {
 					);
 					continue;
 				}
+				if let Some((status, message)) = litellm_observability_guidance(section, setting) {
+					let source_path = format!("{section}.{setting}");
+					report_litellm_cache_value(&mut plan.findings, &source_path, value, status, message);
+					continue;
+				}
 				plan.findings.push(ImportFinding {
 					source_path: format!("{section}.{setting}"),
 					status: ImportStatus::Manual,
@@ -1322,6 +1327,22 @@ impl ConfigImporter for LiteLlmImporter {
 			}
 			if setting == "database_url" {
 				report_litellm_database(&mut plan.findings, &format!("litellm_settings.{setting}"));
+				continue;
+			}
+			let source_path = format!("litellm_settings.{setting}");
+			if matches!(
+				setting.as_str(),
+				"callbacks" | "success_callback" | "failure_callback" | "service_callback"
+			) {
+				report_litellm_callbacks(&mut plan.findings, &source_path, value);
+				continue;
+			}
+			if setting == "callback_settings" {
+				report_litellm_callback_settings(&mut plan.findings, &source_path, value);
+				continue;
+			}
+			if let Some((status, message)) = litellm_observability_guidance("litellm_settings", setting) {
+				report_litellm_cache_value(&mut plan.findings, &source_path, value, status, message);
 				continue;
 			}
 			if setting == "enable_azure_ad_token_refresh" && value == &json!(true) {
@@ -1350,10 +1371,14 @@ impl ConfigImporter for LiteLlmImporter {
 				message: message.to_string(),
 			});
 		}
+		let mut other = config.other;
+		if let Some(value) = other.shift_remove("callback_settings") {
+			report_litellm_callback_settings(&mut plan.findings, "callback_settings", &value);
+		}
 		report_unmapped_fields(
 			&mut plan.findings,
 			"",
-			&config.other,
+			&other,
 			ImportStatus::Unsupported,
 			"Unrecognized LiteLLM top-level field was not emitted",
 		);
@@ -1490,6 +1515,151 @@ fn report_litellm_database(findings: &mut Vec<ImportFinding>, source_path: &str)
 		message: "LiteLLM database configuration was not reused; generated config uses a new agentgateway SQLite database. Configure PostgreSQL manually if desired"
 			.to_string(),
 	});
+}
+
+const OTEL_GUIDANCE: &str = "LiteLLM OpenTelemetry export was not emitted; configure frontendPolicies.tracing with the collector host, protocol, and path, put exporter credentials in its policies, and set randomSampling because unsampled requests are not traced. Span names and attributes differ from LiteLLM's";
+
+const PROMETHEUS_GUIDANCE: &str = "LiteLLM Prometheus settings were not emitted; agentgateway serves its own metrics without authentication at /metrics on config.statsAddr (port 15020 on all interfaces by default), so restrict who can reach that listener. Metric names and labels differ, so update scrape targets, dashboards, and alert rules manually";
+
+const METRICS_AUTH_GUIDANCE: &str = "LiteLLM require_auth_for_metrics_endpoint was not emitted; agentgateway serves /metrics on config.statsAddr (all interfaces by default) without authentication, so bind statsAddr to a private address; an authenticated proxy in front of it does not block direct connections to the listener";
+
+const OTEL_LOGS_GUIDANCE: &str = "LiteLLM OpenTelemetry log export was not emitted; agentgateway writes access logs to stdout, and frontendPolicies.accessLog.otlp exports them to a collector with its host, protocol, and path. Log records differ from LiteLLM's";
+
+const OTEL_METRICS_GUIDANCE: &str = "LiteLLM OpenTelemetry metrics export was not emitted; agentgateway does not push OTLP metrics, so scrape /metrics on config.statsAddr instead. Metric names and labels differ from LiteLLM's";
+
+const CALLBACK_GUIDANCE: &str = "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it";
+
+const CALLBACK_SETTINGS_GUIDANCE: &str = "LiteLLM per-callback settings were not emitted; apply the equivalent option where the replacement export is configured";
+
+const MESSAGE_LOGGING_GUIDANCE: &str = "LiteLLM message content logging was not emitted; agentgateway captures prompt and completion content when a logging or tracing CEL expression (including a filter) reads it, and stores captured content in the database payload table unless frontendPolicies.accessLog.database.llm is metadata. To keep content out, set it to metadata and keep content fields such as llm.prompt, llm.completion, llm.toolCalls, request.body, and response.body out of every logging, tracing, and database expression";
+
+const JSON_LOGS_GUIDANCE: &str =
+	"LiteLLM json_logs was not emitted; set config.logging.format to json or text manually";
+
+const ALERTING_GUIDANCE: &str = "agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system";
+
+fn litellm_observability_guidance(
+	section: &str,
+	setting: &str,
+) -> Option<(ImportStatus, &'static str)> {
+	Some(match (section, setting) {
+		("litellm_settings", "turn_off_message_logging") => {
+			(ImportStatus::Manual, MESSAGE_LOGGING_GUIDANCE)
+		},
+		("environment_variables", "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") => {
+			(ImportStatus::Manual, MESSAGE_LOGGING_GUIDANCE)
+		},
+		("litellm_settings", "require_auth_for_metrics_endpoint") => {
+			(ImportStatus::Manual, METRICS_AUTH_GUIDANCE)
+		},
+		("litellm_settings", "json_logs") | ("environment_variables", "JSON_LOGS") => {
+			(ImportStatus::Manual, JSON_LOGS_GUIDANCE)
+		},
+		(
+			"general_settings",
+			"alerting" | "alerting_threshold" | "alert_types" | "alert_to_webhook_url" | "alerting_args",
+		)
+		| ("environment_variables", "SLACK_WEBHOOK_URL" | "ALERTING_WEBHOOK_URL") => {
+			(ImportStatus::Unsupported, ALERTING_GUIDANCE)
+		},
+		("litellm_settings", name)
+			if name.starts_with("prometheus_")
+				|| name.starts_with("custom_prometheus_")
+				|| name == "enable_end_user_cost_tracking_prometheus_only" =>
+		{
+			(ImportStatus::Manual, PROMETHEUS_GUIDANCE)
+		},
+		("environment_variables", name) if name.starts_with("PROMETHEUS_") => {
+			(ImportStatus::Manual, PROMETHEUS_GUIDANCE)
+		},
+		("environment_variables", "LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS") => {
+			(ImportStatus::Manual, OTEL_LOGS_GUIDANCE)
+		},
+		("environment_variables", "LITELLM_OTEL_INTEGRATION_ENABLE_METRICS") => {
+			(ImportStatus::Manual, OTEL_METRICS_GUIDANCE)
+		},
+		("environment_variables", name) if name.starts_with("OTEL_") && name.contains("_LOGS_") => {
+			(ImportStatus::Manual, OTEL_LOGS_GUIDANCE)
+		},
+		("environment_variables", name) if name.starts_with("OTEL_") => {
+			(ImportStatus::Manual, OTEL_GUIDANCE)
+		},
+		("environment_variables", name)
+			if ["LANGFUSE_", "LANGSMITH_", "DD_", "LITELLM_DD_"]
+				.iter()
+				.any(|prefix| name.starts_with(prefix)) =>
+		{
+			(ImportStatus::Unsupported, CALLBACK_GUIDANCE)
+		},
+		_ => return None,
+	})
+}
+
+fn report_litellm_callback_settings(
+	findings: &mut Vec<ImportFinding>,
+	source_path: &str,
+	value: &Value,
+) {
+	let start = findings.len();
+	report_litellm_cache_value(
+		findings,
+		source_path,
+		value,
+		ImportStatus::Manual,
+		CALLBACK_SETTINGS_GUIDANCE,
+	);
+	for finding in &mut findings[start..] {
+		let path = &finding.source_path[source_path.len()..];
+		// LiteLLM drops message content from a callback whose `message_logging` is false.
+		if path.ends_with(".message_logging") && path.matches('.').count() == 2 {
+			finding.message = MESSAGE_LOGGING_GUIDANCE.to_string();
+		}
+	}
+}
+
+fn report_litellm_callbacks(findings: &mut Vec<ImportFinding>, source_path: &str, value: &Value) {
+	let callbacks = match value {
+		Value::Array(callbacks) if callbacks.is_empty() => {
+			return findings.push(ImportFinding {
+				source_path: source_path.to_string(),
+				status: ImportStatus::Exact,
+				message: "Callback list is empty; no callbacks configured".to_string(),
+			});
+		},
+		Value::Array(callbacks) => callbacks,
+		// LiteLLM loads a string in `callbacks` as one custom callback; the other keys need a list.
+		Value::String(_) if source_path == "litellm_settings.callbacks" => {
+			return findings.push(ImportFinding {
+				source_path: source_path.to_string(),
+				status: ImportStatus::Unsupported,
+				message: CALLBACK_GUIDANCE.to_string(),
+			});
+		},
+		_ => {
+			return findings.push(ImportFinding {
+				source_path: source_path.to_string(),
+				status: ImportStatus::Manual,
+				message: "Expected a list of callback names; the value was not resolved or emitted"
+					.to_string(),
+			});
+		},
+	};
+	for (index, callback) in callbacks.iter().enumerate() {
+		let (status, message) = match callback.as_str() {
+			Some("otel") => (ImportStatus::Manual, OTEL_GUIDANCE),
+			Some("prometheus" | "prometheus_system") => (ImportStatus::Manual, PROMETHEUS_GUIDANCE),
+			Some(_) => (ImportStatus::Unsupported, CALLBACK_GUIDANCE),
+			None => (
+				ImportStatus::Manual,
+				"Expected a callback name; the entry was not resolved or emitted",
+			),
+		};
+		findings.push(ImportFinding {
+			source_path: format!("{source_path}[{index}]"),
+			status,
+			message: message.to_string(),
+		});
+	}
 }
 
 /// Maps LiteLLM router-level cooldown settings onto an agentgateway health eviction policy.
@@ -5584,6 +5754,119 @@ model_list:
 	#[test]
 	fn maps_oidc_environment_references_and_omits_other_oidc_references() {
 		assert_litellm_golden("secret-manager-oidc-references");
+	}
+
+	#[test]
+	fn reports_litellm_observability_settings_with_migration_guidance() {
+		assert_litellm_golden("observability-settings");
+	}
+
+	#[test]
+	fn reports_each_litellm_callback_by_integration() {
+		let result = import_config(
+			"litellm",
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+litellm_settings:
+  callbacks: [otel, prometheus, custom_callbacks.handler, 7]
+  success_callback: langfuse
+  failure_callback: []
+"#,
+		)
+		.unwrap();
+		for (source_path, status, guidance) in [
+			(
+				"litellm_settings.callbacks[0]",
+				ImportStatus::Manual,
+				"frontendPolicies.tracing",
+			),
+			(
+				"litellm_settings.callbacks[1]",
+				ImportStatus::Manual,
+				"/metrics",
+			),
+			(
+				"litellm_settings.callbacks[2]",
+				ImportStatus::Unsupported,
+				"does not run LiteLLM callbacks",
+			),
+			(
+				"litellm_settings.callbacks[3]",
+				ImportStatus::Manual,
+				"callback name",
+			),
+			(
+				"litellm_settings.success_callback",
+				ImportStatus::Manual,
+				"list of callback names",
+			),
+			(
+				"litellm_settings.failure_callback",
+				ImportStatus::Exact,
+				"no callbacks configured",
+			),
+		] {
+			assert_eq!(find_status(&result, source_path), status, "{source_path}");
+			assert!(
+				result
+					.findings
+					.iter()
+					.any(|finding| finding.source_path == source_path && finding.message.contains(guidance)),
+				"{source_path} does not mention {guidance:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn reports_a_string_litellm_callbacks_value_as_a_custom_callback() {
+		let result = import_config(
+			"litellm",
+			"model_list:\n- model_name: chat\n  litellm_params:\n    model: openai/gpt-4o\nlitellm_settings:\n  callbacks: custom_callbacks.handler\n",
+		)
+		.unwrap();
+		assert_eq!(
+			find_status(&result, "litellm_settings.callbacks"),
+			ImportStatus::Unsupported
+		);
+	}
+
+	#[test]
+	fn reports_litellm_per_callback_message_logging_as_content_guidance() {
+		let result = import_config(
+			"litellm",
+			"model_list:\n- model_name: chat\n  litellm_params:\n    model: openai/gpt-4o\nlitellm_settings:\n  callback_settings:\n    otel:\n      message_logging: false\ncallback_settings:\n  otel:\n    message_logging: false\n    service_name: litellm\n",
+		)
+		.unwrap();
+		for (source_path, guidance) in [
+			(
+				"callback_settings.otel.message_logging",
+				"To keep content out",
+			),
+			(
+				"litellm_settings.callback_settings.otel.message_logging",
+				"To keep content out",
+			),
+			(
+				"callback_settings.otel.service_name",
+				"per-callback settings",
+			),
+		] {
+			assert_eq!(
+				find_status(&result, source_path),
+				ImportStatus::Manual,
+				"{source_path}"
+			);
+			assert!(
+				result
+					.findings
+					.iter()
+					.any(|finding| finding.source_path == source_path && finding.message.contains(guidance)),
+				"{source_path} does not mention {guidance:?}"
+			);
+		}
 	}
 
 	#[test]
