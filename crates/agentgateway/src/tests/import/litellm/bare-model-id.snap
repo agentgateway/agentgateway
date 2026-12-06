@@ -1,0 +1,56 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/bare-model-id.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: custom-provider
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
+findings:
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: manual
+    message: "LiteLLM model \"claude-3-haiku-20240307\" has no provider prefix; LiteLLM infers the provider from its model cost map and rejects unlisted names, so the model was not emitted. Add the intended provider prefix, such as openai/ or anthropic/"
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[0].model_info.mode"
+    status: manual
+    message: "LiteLLM mode \"chat\" was not evaluated because the deployment was not emitted"
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: manual
+    message: "LiteLLM model \"claude-sonnet-4-5\" has no provider prefix; LiteLLM infers the provider from its model cost map and rejects unlisted names, so the model was not emitted. Add the intended provider prefix, such as openai/ or anthropic/"
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: manual
+    message: "LiteLLM model \"gpt-4o\" has no provider prefix; LiteLLM infers the provider from its model cost map and rejects unlisted names, so the model was not emitted. Add the intended provider prefix, such as openai/ or anthropic/"
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: manual
+    message: "LiteLLM model \"*\" has no provider prefix; LiteLLM infers the provider for each requested model from its model cost map, which one agentgateway model cannot represent, so the model was not emitted. Add a prefixed wildcard per provider instead, such as model_name gpt-* with model openai/gpt-*"
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[4].litellm_params.custom_llm_provider"
+    status: exact
+    message: Used custom_llm_provider to select the openAI provider
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for custom-provider

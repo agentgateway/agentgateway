@@ -1012,7 +1012,7 @@ pub(crate) fn model_match_specificity(pattern: &str) -> usize {
 	pattern.chars().filter(|c| *c != '*').count()
 }
 
-fn model_name_matches(pattern: &str, model: &str) -> bool {
+pub(crate) fn model_name_matches(pattern: &str, model: &str) -> bool {
 	if pattern == "*" {
 		return true;
 	}
