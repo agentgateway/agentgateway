@@ -21,7 +21,9 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/atomic"
 	"golang.org/x/time/rate"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -213,13 +215,48 @@ var (
 			"for this time, we'll trigger a push.",
 	).Get()
 
-	SendTimeout = env.Register(
-		"KGW_XDS_SEND_TIMEOUT",
+	MaxConnectionAge = env.Register(
+		"KGW_XDS_MAX_CONNECTION_AGE",
+		30*time.Minute,
+		"The maximum time an xDS connection stays open before the server asks the client to reconnect. "+
+			"This bounds how long a client that stops reading can hold a push slot.",
+	).Get()
+
+	MaxConnectionAgeGrace = env.Register(
+		"KGW_XDS_MAX_CONNECTION_AGE_GRACE",
+		10*time.Second,
+		"The time allowed for in-flight xDS responses to finish after KGW_XDS_MAX_CONNECTION_AGE, "+
+			"before the connection is closed.",
+	).Get()
+
+	KeepaliveTime = env.Register(
+		"KGW_XDS_KEEPALIVE_TIME",
 		30*time.Second,
-		"The maximum time to wait for an xDS client to accept a response. A client that does not read "+
-			"within this time is disconnected so it cannot hold a push slot. Zero disables the timeout.",
+		"The interval between keepalive pings the xDS server sends to detect dead clients.",
+	).Get()
+
+	KeepaliveTimeout = env.Register(
+		"KGW_XDS_KEEPALIVE_TIMEOUT",
+		10*time.Second,
+		"The time the xDS server waits for a keepalive ping ack before closing the connection.",
 	).Get()
 )
+
+// KeepaliveServerOptions returns gRPC server options that close connections to dead clients and
+// cap connection age, so a stream blocked in Send cannot hold a push slot forever.
+func KeepaliveServerOptions() []grpc.ServerOption {
+	return []grpc.ServerOption{
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			Time:                  KeepaliveTime,
+			Timeout:               KeepaliveTimeout,
+			MaxConnectionAge:      MaxConnectionAge,
+			MaxConnectionAgeGrace: MaxConnectionAgeGrace,
+		}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime: KeepaliveTime / 2,
+		}),
+	}
+}
 
 // NewDiscoveryServer creates a DiscoveryServer for agentgateway that sources data from KRT collections via registered generators
 func NewDiscoveryServer(debugger *krt.DebugHandler, nackPublisher *nack.Publisher, reg ...Registration) *DiscoveryServer {
@@ -510,7 +547,7 @@ func (conn *Connection) sendDelta(res *discovery.DeltaDiscoveryResponse) error {
 		defer func() { xds.RecordSendTime(time.Since(start)) }()
 		return conn.deltaStream.Send(res)
 	}
-	err := sendWithTimeout(sendResonse, SendTimeout)
+	err := sendResonse()
 	if err == nil {
 		conn.proxy.UpdateWatchedResource(res.TypeUrl, func(wr *model.WatchedResource) *model.WatchedResource {
 			if wr == nil {
@@ -525,26 +562,6 @@ func (conn *Connection) sendDelta(res *discovery.DeltaDiscoveryResponse) error {
 		xds.ResponseWriteTimeouts.Increment()
 	}
 	return err
-}
-
-// sendWithTimeout runs send and returns DeadlineExceeded if it does not finish within timeout.
-// The caller must end the stream on that error, which unblocks the pending send.
-func sendWithTimeout(send func() error, timeout time.Duration) error {
-	if timeout <= 0 {
-		return send()
-	}
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- send()
-	}()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case err := <-errCh:
-		return err
-	case <-timer.C:
-		return status.Errorf(codes.DeadlineExceeded, "timeout sending xDS response after %v", timeout)
-	}
 }
 
 // processDeltaRequest is handling one request. This is currently called from the 'main' thread, which also

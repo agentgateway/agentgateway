@@ -20,6 +20,7 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/test"
 	"istio.io/istio/pkg/test/util/assert"
+	"istio.io/istio/pkg/test/util/retry"
 	"istio.io/istio/pkg/workloadapi"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -67,7 +68,7 @@ func NewFakeDiscoveryServerWith(t *testing.T, initialAddress []syncer.Address, i
 	buffer := 1024 * 1024
 	listener := bufconn.Listen(buffer)
 
-	grpcServer := grpc.NewServer()
+	grpcServer := grpc.NewServer(krtxds.KeepaliveServerOptions()...)
 	discovery.RegisterAggregatedDiscoveryServiceServer(grpcServer, s)
 	go func() {
 		if err := grpcServer.Serve(listener); err != nil && !(err == grpc.ErrServerStopped || err.Error() == "closed") {
@@ -227,10 +228,31 @@ func TestXDSDisconnect(t *testing.T) {
 	})
 }
 
-func TestXDSSendTimeoutFreesPushSlots(t *testing.T) {
+func TestXDSMaxConnectionAgeFreesPushSlots(t *testing.T) {
 	test.SetForTest(t, &features.PushThrottle, 3)
-	test.SetForTest(t, &krtxds.SendTimeout, 500*time.Millisecond)
+	test.SetForTest(t, &krtxds.MaxConnectionAge, time.Second)
+	test.SetForTest(t, &krtxds.MaxConnectionAgeGrace, 500*time.Millisecond)
 	s := NewFakeDiscoveryServer(t)
+
+	// One stalled client per push slot; they never read.
+	for i := range features.PushThrottle {
+		openDeltaStream(t, s, fmt.Sprintf("stalled-%d", i))
+	}
+	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, features.PushThrottle)
+
+	// Separate large pushes; the first fits through grpc's window adjustment, the next ones block.
+	for i := range 3 {
+		s.Addresses.UpdateObject(syncer.Address{
+			Workload: new(syncer.PrecomputeWorkload(model.WorkloadInfo{Workload: &workloadapi.Workload{
+				Uid:  "big",
+				Name: strings.Repeat(string(rune('a'+i)), 512*1024),
+			}})),
+		})
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	// The connection age limit closes the stalled streams, which frees their push slots.
+	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, 0, retry.Timeout(5*time.Second))
 
 	healthy := openDeltaStream(t, s, "healthy")
 	seen := make(chan string, 1024)
@@ -246,22 +268,7 @@ func TestXDSSendTimeoutFreesPushSlots(t *testing.T) {
 			_ = healthy.Send(&discovery.DeltaDiscoveryRequest{TypeUrl: resp.TypeUrl, ResponseNonce: resp.Nonce})
 		}
 	}()
-	// One stalled client per push slot; they never read.
-	for i := range features.PushThrottle {
-		openDeltaStream(t, s, fmt.Sprintf("stalled-%d", i))
-	}
-	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, features.PushThrottle+1)
-
-	// Separate large pushes; the first fits through grpc's window adjustment, the next ones block.
-	for i := range 3 {
-		s.Addresses.UpdateObject(syncer.Address{
-			Workload: new(syncer.PrecomputeWorkload(model.WorkloadInfo{Workload: &workloadapi.Workload{
-				Uid:  "big",
-				Name: strings.Repeat(string(rune('a'+i)), 512*1024),
-			}})),
-		})
-		time.Sleep(100 * time.Millisecond)
-	}
+	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, 1)
 
 	s.Addresses.UpdateObject(syncer.Address{
 		Workload: new(syncer.PrecomputeWorkload(model.WorkloadInfo{Workload: &workloadapi.Workload{Uid: "marker"}})),
@@ -271,11 +278,10 @@ func TestXDSSendTimeoutFreesPushSlots(t *testing.T) {
 		select {
 		case name := <-seen:
 			if strings.Contains(name, "marker") {
-				assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, 1)
 				return
 			}
 		case <-timeout:
-			t.Fatal("healthy client did not receive the update while stalled clients held the push slots")
+			t.Fatal("healthy client did not receive the update")
 		}
 	}
 }
