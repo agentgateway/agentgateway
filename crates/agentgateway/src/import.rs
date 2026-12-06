@@ -929,6 +929,67 @@ impl ConfigImporter for LiteLlmImporter {
 				);
 				continue;
 			}
+			if let ImportedModelProvider::Inline(provider) = &imported.provider
+				&& let Some((param, field, fallback)) = required_provider_param(provider)
+			{
+				// Checked before the credential is applied, so a dropped model leaves no provider behind.
+				let credential = credential_name
+					.as_ref()
+					.filter(|name| !credentials.ambiguous.contains(*name))
+					.and_then(|name| credentials.entries.get(name));
+				let value = imported
+					.params
+					.get(param)
+					.or_else(|| credential.and_then(|credential| credential.params.get(param)));
+				if !value
+					.and_then(Value::as_str)
+					.is_some_and(|value| !value.trim().is_empty())
+				{
+					let message = if value.is_none_or(|value| value.is_null() || value == "") {
+						format!(
+							"LiteLLM deployment sets no {field}, which agentgateway requires for {provider} models; LiteLLM falls back to {fallback}. Set {field} on the deployment or its credential; the model was not emitted"
+						)
+					} else {
+						format!(
+							"LiteLLM {field} must be a non-empty string, which agentgateway requires for {provider} models; the model was not emitted"
+						)
+					};
+					report_unemitted_model_info(
+						&mut plan.findings,
+						model_findings,
+						&source_path,
+						id.is_some(),
+					);
+					// Exact and approximate findings would claim parts of the dropped deployment were mapped.
+					let field_prefix = format!("{source_path}.");
+					plan.findings.retain(|finding| {
+						matches!(
+							finding.status,
+							ImportStatus::Manual | ImportStatus::Unsupported
+						) || (finding.source_path != source_path
+							&& !finding.source_path.starts_with(&field_prefix))
+					});
+					if credential.is_none()
+						&& let Some(credential_name) = credential_name
+					{
+						// Only reports why the credential reference cannot be resolved.
+						credentials.apply(
+							self.source(),
+							&source_path,
+							&credential_name,
+							&model_upstream_headers,
+							&mut imported,
+							&mut plan,
+						);
+					}
+					plan.findings.push(ImportFinding {
+						source_path,
+						status: ImportStatus::Manual,
+						message,
+					});
+					continue;
+				}
+			}
 			plan.findings.push(ImportFinding {
 				source_path: source_path.clone(),
 				status: ImportStatus::Exact,
@@ -3532,6 +3593,23 @@ fn map_provider(provider: &str) -> Option<&'static str> {
 	}
 }
 
+/// The parameter agentgateway requires for `provider`, the LiteLLM field it is imported from, and
+/// where LiteLLM looks when that field is unset.
+fn required_provider_param(provider: &str) -> Option<(&'static str, &'static str, &'static str)> {
+	match provider {
+		"vertex" => Some((
+			"vertexProject",
+			"vertex_project",
+			"litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials",
+		)),
+		"bedrock" => Some((
+			"awsRegion",
+			"aws_region_name",
+			"the region in a model ARN, AWS_REGION_NAME, AWS_REGION, the AWS profile or us-west-2",
+		)),
+		_ => None,
+	}
+}
 fn move_litellm_provider_params(source: &mut Map<String, Value>, target: &mut Map<String, Value>) {
 	move_string(source, "api_base", target, "baseUrl");
 	move_string(source, "base_url", target, "baseUrl");
@@ -6130,6 +6208,31 @@ litellm_settings:
 	#[test]
 	fn disables_explicit_fallbacks_when_max_fallbacks_is_zero_without_defaults() {
 		assert_litellm_golden("max-fallbacks-zero-without-defaults");
+	}
+
+	#[test]
+	fn reports_vertex_and_bedrock_models_missing_required_params() {
+		assert_litellm_golden("required-provider-params");
+	}
+
+	#[tokio::test]
+	async fn imported_vertex_and_bedrock_models_pass_native_normalization() {
+		let input = fs::read_to_string(fixture_path("required-provider-params")).expect("fixture");
+		let result = import_config("litellm", &input).expect("import");
+		let yaml = crate::yaml::to_string(&result.config).expect("yaml");
+		crate::types::local::NormalizedLocalConfig::from(
+			&crate::config::parse_config("{}".to_string(), None).expect("config"),
+			&crate::resource_manager::ResourceFetcher::files_only(),
+			crate::types::agent::ListenerTarget {
+				gateway_name: "name".into(),
+				gateway_namespace: "ns".into(),
+				listener_name: None,
+				port: None,
+			},
+			&yaml,
+		)
+		.await
+		.expect("generated Vertex and Bedrock models must load");
 	}
 
 	#[test]

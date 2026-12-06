@@ -1,0 +1,117 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/required-provider-params.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: vertex-project
+        provider: vertex
+        params:
+          model: gemini-2.5-flash
+          vertexProject: example-project
+      - name: bedrock-region
+        provider: bedrock
+        params:
+          model: "anthropic.claude-3-haiku-20240307-v1:0"
+          awsRegion: us-west-2
+      - name: vertex-credential
+        provider:
+          reference: imported/litellm/gcp
+        params:
+          model: gemini-2.5-flash
+      - name: bedrock-credential
+        provider:
+          reference: imported/litellm/aws
+        params:
+          model: "anthropic.claude-3-haiku-20240307-v1:0"
+    providers:
+      - name: imported/litellm/gcp
+        provider: vertex
+        params:
+          vertexProject: example-project
+          vertexRegion: us-central1
+      - name: imported/litellm/aws
+        provider: bedrock
+        params:
+          awsRegion: us-east-1
+findings:
+  - sourcePath: "model_list[0].model_info.id"
+    status: manual
+    message: LiteLLM deployment id was not emitted because its deployment was not emitted
+  - sourcePath: "model_list[0].model_info.mode"
+    status: manual
+    message: "LiteLLM sends chat requests for provider vertex to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API, but the model was not emitted"
+  - sourcePath: "model_list[0]"
+    status: manual
+    message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[1]"
+    status: manual
+    message: "LiteLLM deployment sets no aws_region_name, which agentgateway requires for bedrock models; LiteLLM falls back to the region in a model ARN, AWS_REGION_NAME, AWS_REGION, the AWS profile or us-west-2. Set aws_region_name on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[2]"
+    status: manual
+    message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[3]"
+    status: manual
+    message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for vertex-project
+  - sourcePath: "model_list[5]"
+    status: exact
+    message: Imported model deployment for bedrock-region
+  - sourcePath: "model_list[6]"
+    status: exact
+    message: Imported model deployment for vertex-credential
+  - sourcePath: "credential_list[0]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"gcp\""
+  - sourcePath: "model_list[6].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"gcp\" to reusable agentgateway provider \"imported/litellm/gcp\""
+  - sourcePath: "model_list[7]"
+    status: exact
+    message: Imported model deployment for bedrock-credential
+  - sourcePath: "credential_list[2]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"aws\""
+  - sourcePath: "model_list[7].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"aws\" to reusable agentgateway provider \"imported/litellm/aws\""
+  - sourcePath: "model_list[8]"
+    status: manual
+    message: "LiteLLM vertex_project must be a non-empty string, which agentgateway requires for vertex models; the model was not emitted"
+  - sourcePath: "model_list[9]"
+    status: manual
+    message: "LiteLLM vertex_project must be a non-empty string, which agentgateway requires for vertex models; the model was not emitted"
+  - sourcePath: "model_list[10]"
+    status: manual
+    message: "LiteLLM aws_region_name must be a non-empty string, which agentgateway requires for bedrock models; the model was not emitted"
+  - sourcePath: "model_list[11]"
+    status: manual
+    message: "LiteLLM deployment sets no aws_region_name, which agentgateway requires for bedrock models; LiteLLM falls back to the region in a model ARN, AWS_REGION_NAME, AWS_REGION, the AWS profile or us-west-2. Set aws_region_name on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[12].litellm_params.litellm_credential_name"
+    status: unsupported
+    message: "LiteLLM credential \"missing\" is not defined and was not applied"
+  - sourcePath: "model_list[12]"
+    status: manual
+    message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[13]"
+    status: manual
+    message: "LiteLLM vertex_project must be a non-empty string, which agentgateway requires for vertex models; the model was not emitted"
+  - sourcePath: "credential_list[1]"
+    status: manual
+    message: "LiteLLM credential \"gcp-location-only\" is not referenced by an imported model and was not emitted"
+  - sourcePath: "credential_list[3]"
+    status: manual
+    message: "LiteLLM credential \"aws-list-region\" is not referenced by an imported model and was not emitted"
