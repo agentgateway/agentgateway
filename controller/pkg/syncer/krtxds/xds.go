@@ -21,7 +21,9 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/atomic"
 	"golang.org/x/time/rate"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -212,7 +214,49 @@ var (
 		"The maximum amount of time to wait for events while debouncing. If events keep showing up with no breaks "+
 			"for this time, we'll trigger a push.",
 	).Get()
+
+	MaxConnectionAge = env.Register(
+		"KGW_XDS_MAX_CONNECTION_AGE",
+		30*time.Minute,
+		"The maximum time an xDS connection stays open before the server asks the client to reconnect. "+
+			"This bounds how long a client that stops reading can hold a push slot.",
+	).Get()
+
+	MaxConnectionAgeGrace = env.Register(
+		"KGW_XDS_MAX_CONNECTION_AGE_GRACE",
+		10*time.Second,
+		"The time allowed for in-flight xDS responses to finish after KGW_XDS_MAX_CONNECTION_AGE, "+
+			"before the connection is closed.",
+	).Get()
+
+	KeepaliveTime = env.Register(
+		"KGW_XDS_KEEPALIVE_TIME",
+		30*time.Second,
+		"The interval between keepalive pings the xDS server sends to detect dead clients.",
+	).Get()
+
+	KeepaliveTimeout = env.Register(
+		"KGW_XDS_KEEPALIVE_TIMEOUT",
+		10*time.Second,
+		"The time the xDS server waits for a keepalive ping ack before closing the connection.",
+	).Get()
 )
+
+// KeepaliveServerOptions returns gRPC server options that close connections to dead clients and
+// cap connection age, so a stream blocked in Send cannot hold a push slot forever.
+func KeepaliveServerOptions() []grpc.ServerOption {
+	return []grpc.ServerOption{
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			Time:                  KeepaliveTime,
+			Timeout:               KeepaliveTimeout,
+			MaxConnectionAge:      MaxConnectionAge,
+			MaxConnectionAgeGrace: MaxConnectionAgeGrace,
+		}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime: KeepaliveTime / 2,
+		}),
+	}
+}
 
 // NewDiscoveryServer creates a DiscoveryServer for agentgateway that sources data from KRT collections via registered generators
 func NewDiscoveryServer(debugger *krt.DebugHandler, nackPublisher *nack.Publisher, reg ...Registration) *DiscoveryServer {

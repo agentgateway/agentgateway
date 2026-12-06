@@ -2,8 +2,11 @@ package krtxds_test
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"strings"
 	"testing"
+	"time"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	discovery "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
@@ -11,12 +14,14 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/structpb"
+	"istio.io/istio/pilot/pkg/features"
 	"istio.io/istio/pilot/pkg/model"
 	istioxds "istio.io/istio/pilot/pkg/xds"
 	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/test"
 	"istio.io/istio/pkg/test/util/assert"
+	"istio.io/istio/pkg/test/util/retry"
 	"istio.io/istio/pkg/workloadapi"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -64,7 +69,7 @@ func NewFakeDiscoveryServerWith(t *testing.T, initialAddress []syncer.Address, i
 	buffer := 1024 * 1024
 	listener := bufconn.Listen(buffer)
 
-	grpcServer := grpc.NewServer()
+	grpcServer := grpc.NewServer(krtxds.KeepaliveServerOptions()...)
 	discovery.RegisterAggregatedDiscoveryServiceServer(grpcServer, s)
 	go func() {
 		if err := grpcServer.Serve(listener); err != nil && !(err == grpc.ErrServerStopped || err.Error() == "closed") {
@@ -263,4 +268,100 @@ func TestXDSDisconnect(t *testing.T) {
 		assert.Equal(t, len(resp.Resources), 1)
 		assert.Equal(t, len(resp.RemovedResources), 1)
 	})
+}
+
+func TestXDSMaxConnectionAgeFreesPushSlots(t *testing.T) {
+	test.SetForTest(t, &features.PushThrottle, 3)
+	test.SetForTest(t, &krtxds.MaxConnectionAge, 2*time.Second)
+	test.SetForTest(t, &krtxds.MaxConnectionAgeGrace, 500*time.Millisecond)
+	s := NewFakeDiscoveryServer(t)
+
+	// One stalled client per push slot; they never read.
+	for i := range features.PushThrottle {
+		openDeltaStream(t, s, fmt.Sprintf("stalled-%d", i))
+	}
+	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, features.PushThrottle)
+
+	// Separate large pushes; the first fits through grpc's window adjustment, the next ones block.
+	for i := range 3 {
+		s.Addresses.UpdateObject(syncer.Address{
+			Workload: new(syncer.PrecomputeWorkload(model.WorkloadInfo{Workload: &workloadapi.Workload{
+				Uid:  "big",
+				Name: strings.Repeat(string(rune('a'+i)), 512*1024),
+			}})),
+		})
+		time.Sleep(100 * time.Millisecond)
+	}
+	assert.EventuallyEqual(t, func() int { return krtxds.PushesInProgress(s.Server) }, features.PushThrottle)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, krtxds.PushesInProgress(s.Server), features.PushThrottle)
+
+	// The connection age limit closes the stalled streams, which frees their push slots.
+	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, 0, retry.Timeout(5*time.Second))
+	assert.EventuallyEqual(t, func() int { return krtxds.PushesInProgress(s.Server) }, 0)
+
+	healthy := openDeltaStream(t, s, "healthy")
+	initial := make(chan struct{})
+	seen := make(chan string, 1024)
+	go func() {
+		first := true
+		for {
+			resp, err := healthy.Recv()
+			if err != nil {
+				return
+			}
+			for _, r := range resp.Resources {
+				seen <- r.Name
+			}
+			_ = healthy.Send(&discovery.DeltaDiscoveryRequest{TypeUrl: resp.TypeUrl, ResponseNonce: resp.Nonce})
+			if first {
+				first = false
+				close(initial)
+			}
+		}
+	}()
+	select {
+	case <-initial:
+	case <-time.After(5 * time.Second):
+		t.Fatal("healthy client did not receive the initial response")
+	}
+
+	// The marker arrives through a push, which needs a free push slot.
+	s.Addresses.UpdateObject(syncer.Address{
+		Workload: new(syncer.PrecomputeWorkload(model.WorkloadInfo{Workload: &workloadapi.Workload{Uid: "marker"}})),
+	})
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case name := <-seen:
+			if strings.Contains(name, "marker") {
+				return
+			}
+		case <-timeout:
+			t.Fatal("healthy client did not receive the update")
+		}
+	}
+}
+
+// openDeltaStream opens an address stream with static 64KiB windows, so a client that does not read stops returning flow control.
+func openDeltaStream(t *testing.T, s Fake, id string) discovery.AggregatedDiscoveryService_DeltaAggregatedResourcesClient {
+	conn, err := grpc.NewClient("passthrough:///buffcon",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			return s.BufListener.Dial()
+		}),
+		grpc.WithInitialWindowSize(65535),
+		grpc.WithInitialConnWindowSize(65535),
+	)
+	assert.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	stream, err := discovery.NewAggregatedDiscoveryServiceClient(conn).DeltaAggregatedResources(ctx)
+	assert.NoError(t, err)
+	assert.NoError(t, stream.Send(&discovery.DeltaDiscoveryRequest{
+		Node:    &core.Node{Id: id},
+		TypeUrl: krtxds.TargetTypeAddressUrl,
+	}))
+	return stream
 }
