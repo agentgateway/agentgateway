@@ -1427,6 +1427,24 @@ impl Relay {
 			synthesize_listen_ack,
 		};
 		let id = r.id.clone();
+		let route_changes =
+			if ctx_downstream_modern(&ctx) && client_filter.tools_list_changed == Some(true) {
+				ctx
+					.extensions_mut()
+					.remove::<super::McpRoute>()
+					.map(|route| {
+						self
+							.policy_client
+							.inputs
+							.stores
+							.binds
+							.write()
+							.mcp_tool_lists
+							.subscribe(&route)
+					})
+			} else {
+				None
+			};
 		let has_global_filter = client_filter.tools_list_changed == Some(true)
 			|| client_filter.prompts_list_changed == Some(true)
 			|| client_filter.resources_list_changed == Some(true);
@@ -1476,6 +1494,7 @@ impl Relay {
 
 		let ack_filter =
 			client_filter_from_accepted(&client_filter, &resource_subs, &accepted_filter, &prepared);
+		let route_changes = route_changes.filter(|_| ack_filter.tools_list_changed == Some(true));
 		let ack = synthesize_listen_ack(id.clone(), ack_filter);
 		let pipelines = prepared
 			.into_iter()
@@ -1503,7 +1522,8 @@ impl Relay {
 
 		let merged =
 			mergestream::MergeStream::new_without_merge(pipelines, self.upstreams.failure_mode);
-		let body = futures::stream::once(async move { Ok(ack) }).chain(merged);
+		let messages = super::subscriptions::with_route_changes(merged, route_changes, id.clone());
+		let body = futures::stream::once(async move { Ok(ack) }).chain(messages);
 
 		respond_with_guardrails(
 			id,

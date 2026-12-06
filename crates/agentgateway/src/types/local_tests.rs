@@ -211,6 +211,31 @@ async fn normalize_test_config(yaml_str: &str) -> anyhow::Result<NormalizedLocal
 }
 
 #[tokio::test]
+async fn mcp_tool_list_notifications_require_a_stable_route_name() {
+	let yaml = "gateways: {default: {port: 3000}}\nroutes:\n- notifyOnMcpAuthorizationChange: true";
+	let err = normalize_test_yaml(yaml).await.unwrap_err();
+	assert!(
+		err.to_string().contains("requires an explicit route name"),
+		"{err:#}"
+	);
+	let unnamed = normalize_test_yaml(&yaml.replace("true", "false"))
+		.await
+		.unwrap();
+	assert!(unnamed.mcp_route_policies.is_empty());
+	let named = normalize_test_yaml(&format!("{yaml}\n  name: tools"))
+		.await
+		.unwrap();
+	assert!(named.mcp_route_policies["gateway/default/default/tools"].0);
+
+	let collision = "gateways: {default: {port: 3000}}\nroutes:\n- {}\n- name: route0\n  notifyOnMcpAuthorizationChange: true";
+	let err = normalize_test_yaml(collision).await.unwrap_err();
+	assert!(
+		err.to_string().contains("requires a unique route name"),
+		"{err:#}"
+	);
+}
+
+#[tokio::test]
 async fn tls_cert_and_key_can_share_pem_bundle() {
 	let mut bundle = tempfile::NamedTempFile::new().unwrap();
 	bundle

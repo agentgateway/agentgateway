@@ -124,6 +124,7 @@ pub struct Store {
 	listeners: HashMap<BindKey, Arc<ListenerSet>>,
 	http_routes: HbHashMap<RouteTarget, Arc<RouteSet>>,
 	tcp_routes: HbHashMap<RouteTarget, Arc<TCPRouteSet>>,
+	pub(crate) mcp_tool_lists: crate::mcp::RouteToolLists,
 	listener_change_tx: watch::Sender<u64>,
 	listener_change_rx: watch::Receiver<u64>,
 
@@ -697,6 +698,7 @@ impl Store {
 			listeners: Default::default(),
 			http_routes: Default::default(),
 			tcp_routes: Default::default(),
+			mcp_tool_lists: Default::default(),
 			listener_change_tx,
 			listener_change_rx,
 			tx,
@@ -2257,6 +2259,29 @@ impl StoreUpdater {
 		route_groups: Vec<(RouteGroupKey, Vec<Route>)>,
 		prev: PreviousState,
 	) -> anyhow::Result<PreviousState> {
+		self.sync_local_with_tool_lists(
+			binds,
+			listener_routes,
+			listener_tcp_routes,
+			policies,
+			backends,
+			route_groups,
+			Default::default(),
+			prev,
+		)
+	}
+	#[allow(clippy::too_many_arguments)]
+	pub(crate) fn sync_local_with_tool_lists(
+		&self,
+		binds: Vec<BindSnapshot>,
+		listener_routes: Vec<(ListenerKey, Vec<Route>)>,
+		listener_tcp_routes: Vec<(ListenerKey, Vec<TCPRoute>)>,
+		policies: Vec<TargetedPolicy>,
+		backends: Vec<BackendWithPolicies>,
+		route_groups: Vec<(RouteGroupKey, Vec<Route>)>,
+		mut mcp_route_policies: crate::mcp::RouteAuthorizationPolicies,
+		prev: PreviousState,
+	) -> anyhow::Result<PreviousState> {
 		let mut s = self.state.write().expect("mutex acquired");
 		let prev_bind_keys = prev.binds.clone();
 		let mut old_binds = prev.binds;
@@ -2310,6 +2335,8 @@ impl StoreUpdater {
 			for route in routes {
 				old_routes.remove(&route.key);
 				next_state.routes.insert(route.key.clone());
+				s.mcp_tool_lists
+					.route_applied(&route.key, mcp_route_policies.remove(&route.key));
 				s.insert_route(route, listener_key.clone());
 			}
 		}
@@ -2337,6 +2364,7 @@ impl StoreUpdater {
 			s.remove_bind(remaining_bind);
 		}
 		for remaining_route in old_routes {
+			s.mcp_tool_lists.route_applied(&remaining_route, None);
 			s.remove_route(remaining_route);
 		}
 		for remaining_route in old_tcp_routes {
