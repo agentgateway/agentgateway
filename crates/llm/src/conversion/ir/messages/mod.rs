@@ -4,8 +4,9 @@ pub mod request {
 	use serde_json::{Map, Value};
 
 	use crate::conversion::ir::{
-		CacheMark, Document, DropReason, Drops, Effort, Message, OutputFormat, Part, Reasoning,
-		ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultPart,
+		CacheMark, Document, Drops, Effort, Instructions, Message, OutputFormat, Part, Reasoning,
+		ReasoningField, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice,
+		ToolResultContent, ToolResultPart,
 	};
 	use crate::types::messages::typed as wire;
 	use crate::{AIError, InputFormat, json as json_util, types};
@@ -44,7 +45,7 @@ pub mod request {
 		Ok(Request {
 			model,
 			max_output_tokens: max_tokens,
-			instructions: read_system(system),
+			instructions: system.map(Instructions::from),
 			messages,
 			temperature,
 			top_p,
@@ -52,39 +53,13 @@ pub mod request {
 			stop_sequences,
 			stream,
 			reasoning: read_reasoning(thinking, effort),
-			output_format: format.map(|format| match format {
-				wire::OutputFormat::JsonSchema { schema } => OutputFormat::JsonSchema { schema },
-			}),
+			output_format: format.map(OutputFormat::from),
 			metadata: metadata.map_or_default(|metadata| metadata.fields.into_iter().collect()),
 			tools: tools.into_iter().flatten().map(read_tool).collect(),
 			tool_choice,
 			parallel_tool_calls: parallel_tool_calls.flatten(),
-			cache: cache_control.map(read_cache),
+			cache: cache_control.map(CacheMark::from),
 		})
-	}
-
-	fn read_system(system: Option<wire::SystemPrompt>) -> Vec<TextPart> {
-		match system {
-			None => Vec::new(),
-			Some(wire::SystemPrompt::Text(text)) => vec![TextPart {
-				text,
-				citations: None,
-				cache: None,
-			}],
-			Some(wire::SystemPrompt::Blocks(blocks)) => blocks
-				.into_iter()
-				.map(|block| match block {
-					wire::SystemContentBlock::Text {
-						text,
-						cache_control,
-					} => TextPart {
-						text,
-						citations: None,
-						cache: cache_control.map(read_cache),
-					},
-				})
-				.collect(),
-		}
 	}
 
 	fn read_reasoning(
@@ -93,35 +68,25 @@ pub mod request {
 	) -> Reasoning {
 		let (mode, display) = match thinking {
 			None => (None, None),
-			Some(wire::ThinkingInput::Disabled {}) => (Some(ReasoningMode::Off), None),
+			Some(wire::ThinkingInput::Disabled {} | wire::ThinkingInput::BetweenTools {}) => {
+				(Some(ReasoningMode::Off), None)
+			},
 			Some(wire::ThinkingInput::Adaptive { display }) => (Some(ReasoningMode::Adaptive), display),
 			Some(wire::ThinkingInput::Enabled {
 				budget_tokens,
 				display,
 			}) => (
 				Some(ReasoningMode::Budget {
-					tokens: budget_tokens,
-					fallback_effort: read_effort(crate::types::anthropic_effort_for_thinking_budget(
-						budget_tokens,
-					)),
+					tokens: ReasoningField::new(budget_tokens, "thinking.budget_tokens"),
+					fallback_effort: crate::types::anthropic_effort_for_thinking_budget(budget_tokens).into(),
 				}),
 				display,
 			),
 		};
 		Reasoning {
-			mode,
-			effort: effort.map(read_effort),
-			display,
-		}
-	}
-
-	const fn read_effort(effort: wire::ThinkingEffort) -> Effort {
-		match effort {
-			wire::ThinkingEffort::Low => Effort::Low,
-			wire::ThinkingEffort::Medium => Effort::Medium,
-			wire::ThinkingEffort::High => Effort::High,
-			wire::ThinkingEffort::Xhigh => Effort::Xhigh,
-			wire::ThinkingEffort::Max => Effort::Max,
+			mode: mode.map(|mode| ReasoningField::new(mode, "thinking")),
+			effort: effort.map(|effort| ReasoningField::new(effort.into(), "output_config.effort")),
+			display: display.map(|display| ReasoningField::new(display, "thinking.display")),
 		}
 	}
 
@@ -138,7 +103,7 @@ pub mod request {
 				description,
 				parameters: input_schema,
 				strict,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			wire::Tool::Server(wire::ServerTool {
 				tool_type,
@@ -148,7 +113,7 @@ pub mod request {
 			}) => Tool::Server {
 				kind: tool_type,
 				name,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 				config: extra,
 			},
 		}
@@ -170,12 +135,6 @@ pub mod request {
 			wire::ToolChoice::None {} => (ToolChoice::None, None),
 		};
 		(choice, disable_parallel_tool_use.map(|disable| !disable))
-	}
-
-	fn read_cache(cache: wire::CacheControlEphemeral) -> CacheMark {
-		match cache {
-			wire::CacheControlEphemeral::Ephemeral { ttl } => CacheMark { ttl },
-		}
 	}
 
 	fn read_message(index: usize, message: wire::Message, dropped: &mut Drops) -> Message {
@@ -205,7 +164,7 @@ pub mod request {
 				cache_control,
 			}) => Part::Image {
 				source: read_image_source(source),
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			wire::ContentBlock::Document(wire::ContentDocumentBlock {
 				source,
@@ -218,7 +177,7 @@ pub mod request {
 				title,
 				context,
 				citations,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			}),
 			wire::ContentBlock::Thinking {
 				thinking,
@@ -237,7 +196,7 @@ pub mod request {
 				id,
 				name,
 				arguments: input,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			wire::ContentBlock::ToolResult {
 				tool_use_id,
@@ -248,14 +207,14 @@ pub mod request {
 				call_id: tool_use_id,
 				content: read_tool_result_content(content, dropped, path),
 				is_error,
-				cache: cache_control.map(read_cache),
+				cache: cache_control.map(CacheMark::from),
 			},
 			// Server tool calls and results are modeled once both halves can be normalized together.
 			wire::ContentBlock::SearchResult(_)
 			| wire::ContentBlock::ServerToolUse { .. }
 			| wire::ContentBlock::WebSearchToolResult { .. }
 			| wire::ContentBlock::Unknown => {
-				dropped.record(DropReason::Unread, path);
+				dropped.unread(path);
 				Part::Unread
 			},
 		}
@@ -270,71 +229,130 @@ pub mod request {
 		TextPart {
 			text,
 			citations,
-			cache: cache_control.map(read_cache),
+			cache: cache_control.map(CacheMark::from),
 		}
 	}
 
-	/// A plain string reads as one text part; destinations render both shapes the same.
 	fn read_tool_result_content(
 		content: wire::ToolResultContent,
 		dropped: &mut Drops,
 		path: impl Fn() -> String,
-	) -> Vec<ToolResultPart> {
+	) -> ToolResultContent {
 		match content {
-			wire::ToolResultContent::Text(text) => vec![ToolResultPart::Text(TextPart {
-				text,
-				citations: None,
-				cache: None,
-			})],
-			wire::ToolResultContent::Array(parts) => parts
-				.into_iter()
-				.enumerate()
-				.map(|(index, part)| match part {
-					wire::ToolResultContentPart::Text {
-						text,
-						citations,
-						cache_control,
-					} => ToolResultPart::Text(TextPart {
-						text,
-						citations,
-						cache: cache_control.map(read_cache),
-					}),
-					wire::ToolResultContentPart::ToolReference {
-						tool_name,
-						cache_control,
-					} => ToolResultPart::ToolReference {
-						tool_name,
-						cache: cache_control.map(read_cache),
-					},
-					wire::ToolResultContentPart::Image {
-						source,
-						cache_control,
-					} => ToolResultPart::Image {
-						source: read_image_source(source),
-						cache: cache_control.map(read_cache),
-					},
-					wire::ToolResultContentPart::Document {
-						source,
-						cache_control,
-						citations,
-						context,
-						title,
-					} => ToolResultPart::Document(Document {
-						source: read_document_source(source),
-						title,
-						context,
-						citations,
-						cache: cache_control.map(read_cache),
-					}),
-					wire::ToolResultContentPart::SearchResult { .. }
-					| wire::ToolResultContentPart::Unknown => {
-						dropped.record(DropReason::Unread, || {
-							format!("{}.content[{index}]", path())
-						});
-						ToolResultPart::Unread
-					},
-				})
-				.collect(),
+			wire::ToolResultContent::Text(text) => ToolResultContent::Text(text),
+			wire::ToolResultContent::Array(parts) => {
+				ToolResultContent::Parts(read_tool_result_parts(parts, dropped, path))
+			},
+		}
+	}
+
+	fn read_tool_result_parts(
+		parts: Vec<wire::ToolResultContentPart>,
+		dropped: &mut Drops,
+		path: impl Fn() -> String,
+	) -> Vec<ToolResultPart> {
+		parts
+			.into_iter()
+			.enumerate()
+			.map(|(index, part)| match part {
+				wire::ToolResultContentPart::Text {
+					text,
+					citations,
+					cache_control,
+				} => ToolResultPart::Text(TextPart {
+					text,
+					citations,
+					cache: cache_control.map(CacheMark::from),
+				}),
+				wire::ToolResultContentPart::ToolReference {
+					tool_name,
+					cache_control,
+				} => ToolResultPart::ToolReference {
+					tool_name,
+					cache: cache_control.map(CacheMark::from),
+				},
+				wire::ToolResultContentPart::Image {
+					source,
+					cache_control,
+				} => ToolResultPart::Image {
+					source: read_image_source(source),
+					cache: cache_control.map(CacheMark::from),
+				},
+				wire::ToolResultContentPart::Document {
+					source,
+					cache_control,
+					citations,
+					context,
+					title,
+				} => ToolResultPart::Document(Document {
+					source: read_document_source(source),
+					title,
+					context,
+					citations,
+					cache: cache_control.map(CacheMark::from),
+				}),
+				wire::ToolResultContentPart::SearchResult { cache_control, .. } => {
+					dropped.unread(|| format!("{}.content[{index}]", path()));
+					ToolResultPart::Unread {
+						cache: cache_control.map(CacheMark::from),
+					}
+				},
+				wire::ToolResultContentPart::Unknown => {
+					dropped.unread(|| format!("{}.content[{index}]", path()));
+					ToolResultPart::Unread { cache: None }
+				},
+			})
+			.collect()
+	}
+
+	impl From<wire::SystemPrompt> for Instructions {
+		fn from(system: wire::SystemPrompt) -> Self {
+			match system {
+				wire::SystemPrompt::Text(text) => Self::Text(text),
+				wire::SystemPrompt::Blocks(blocks) => Self::Parts(
+					blocks
+						.into_iter()
+						.map(|block| match block {
+							wire::SystemContentBlock::Text {
+								text,
+								cache_control,
+							} => TextPart {
+								text,
+								citations: None,
+								cache: cache_control.map(CacheMark::from),
+							},
+						})
+						.collect(),
+				),
+			}
+		}
+	}
+
+	impl From<wire::OutputFormat> for OutputFormat {
+		fn from(format: wire::OutputFormat) -> Self {
+			match format {
+				wire::OutputFormat::JsonSchema { schema } => Self::JsonSchema { schema },
+			}
+		}
+	}
+
+	impl From<wire::ThinkingEffort> for Effort {
+		fn from(effort: wire::ThinkingEffort) -> Self {
+			match effort {
+				wire::ThinkingEffort::Low => Self::Low,
+				wire::ThinkingEffort::Medium => Self::Medium,
+				wire::ThinkingEffort::High => Self::High,
+				wire::ThinkingEffort::Xhigh => Self::Xhigh,
+				wire::ThinkingEffort::Max => Self::Max,
+			}
+		}
+	}
+
+	impl From<wire::CacheControlEphemeral> for CacheMark {
+		fn from(cache: wire::CacheControlEphemeral) -> Self {
+			match cache {
+				wire::CacheControlEphemeral::Ephemeral { ttl } => Self { ttl },
+			}
 		}
 	}
 
@@ -451,14 +469,20 @@ pub mod reply {
 			usage,
 			service_tier,
 		} = reply;
-		let stop_reason = render_stop_reason(stop_reason, &parts);
+		let (stop_reason, stop_sequence) = match stop_reason {
+			StopReason::StopSequence(sequence) => (wire::StopReason::StopSequence, Some(sequence)),
+			reason => (render_stop_reason(reason, &parts), None),
+		};
 		wire::MessagesResponse {
 			content: parts.into_iter().map(render_part).collect(),
 			stop_reason: Some(stop_reason),
+			stop_sequence,
 			usage: wire::Usage {
 				service_tier,
 				..usage.map_or_default(render_usage)
 			},
+			input_audio_tokens: usage.and_then(|usage| usage.input_audio_tokens.map(token_count)),
+			output_audio_tokens: usage.and_then(|usage| usage.output_audio_tokens.map(token_count)),
 			..wire::MessagesResponse::start(id, model)
 		}
 	}
@@ -481,6 +505,7 @@ pub mod reply {
 				wire::StopReason::Refusal
 			},
 			StopReason::Completed => wire::StopReason::EndTurn,
+			StopReason::StopSequence(_) => wire::StopReason::StopSequence,
 			StopReason::Length => wire::StopReason::MaxTokens,
 			StopReason::ContentFilter => wire::StopReason::Refusal,
 			StopReason::ContextWindow => wire::StopReason::ModelContextWindowExceeded,
@@ -495,6 +520,10 @@ pub mod reply {
 				cache_control: None,
 			}),
 			ReplyPart::Refusal(text) => wire::ContentBlock::text(text),
+			ReplyPart::Reasoning { text, signature } => wire::ContentBlock::Thinking {
+				thinking: text,
+				signature,
+			},
 			ReplyPart::ToolCall {
 				id,
 				name,
@@ -528,15 +557,17 @@ pub mod reply {
 		Some(Value::Array(citations))
 	}
 
-	/// Messages counts cache reads and writes apart from `input_tokens`.
+	/// Messages counts cache reads and writes apart from `input_tokens`. Audio counts are not part
+	/// of Messages usage; `render` reports them beside it.
 	pub fn render_usage(usage: Usage) -> wire::Usage {
 		let Usage {
 			input_tokens,
 			output_tokens,
 			cache_read_tokens,
 			cache_write_tokens,
+			input_audio_tokens: _,
+			output_audio_tokens: _,
 		} = usage;
-		let reported = |tokens: Option<u64>| tokens.filter(|tokens| *tokens > 0).map(token_count);
 		wire::Usage {
 			input_tokens: token_count(
 				input_tokens
@@ -544,8 +575,8 @@ pub mod reply {
 					.saturating_sub(cache_read_tokens.unwrap_or_default()),
 			),
 			output_tokens: token_count(output_tokens),
-			cache_creation_input_tokens: reported(cache_write_tokens),
-			cache_read_input_tokens: reported(cache_read_tokens),
+			cache_creation_input_tokens: cache_write_tokens.map(token_count),
+			cache_read_input_tokens: cache_read_tokens.map(token_count),
 			..Default::default()
 		}
 	}

@@ -127,15 +127,15 @@ fn test_extract_beta_headers_variants() {
 }
 
 // The betas Claude Code sends to a first-party gateway. Bedrock rejects the last three: the gateway
-// maps advanced-tool-use to Bedrock's betas and, with an allowlist, drops the other two.
+// maps advanced-tool-use to Bedrock's betas and drops the other two.
 const CLAUDE_CODE_BETAS: &str = "claude-code-20250219,context-1m-2025-08-07,\
 	interleaved-thinking-2025-05-14,advanced-tool-use-2025-11-20,extended-cache-ttl-2025-04-11,\
 	prompt-caching-scope-2026-01-05";
 
-fn native_beta_header(value: &str, allowlist: Option<&[String]>) -> Option<String> {
+fn native_beta_header(value: &str) -> Option<String> {
 	let mut headers = HeaderMap::new();
 	headers.insert("anthropic-beta", value.parse().unwrap());
-	helpers::filter_native_beta_header_with(&mut headers, allowlist).unwrap();
+	helpers::filter_native_beta_header(&mut headers).unwrap();
 	assert!(headers.get_all("anthropic-beta").iter().count() <= 1);
 	headers
 		.get("anthropic-beta")
@@ -144,12 +144,8 @@ fn native_beta_header(value: &str, allowlist: Option<&[String]>) -> Option<Strin
 
 #[test]
 fn test_native_beta_header_allowlist() {
-	let allowlist: Vec<String> = helpers::DEFAULT_ALLOWED_BETA_HEADERS
-		.iter()
-		.map(ToString::to_string)
-		.collect();
 	assert_eq!(
-		native_beta_header(CLAUDE_CODE_BETAS, Some(&allowlist)).as_deref(),
+		native_beta_header(CLAUDE_CODE_BETAS).as_deref(),
 		Some(
 			"claude-code-20250219,context-1m-2025-08-07,interleaved-thinking-2025-05-14,\
 			 tool-search-tool-2025-10-19,tool-examples-2025-10-29"
@@ -157,31 +153,12 @@ fn test_native_beta_header_allowlist() {
 	);
 	// The mapped betas collapse into the Bedrock ones the client also sent.
 	assert_eq!(
-		native_beta_header(
-			"tool-search-tool-2025-10-19,advanced-tool-use-2025-11-20",
-			Some(&allowlist)
-		)
-		.as_deref(),
+		native_beta_header("tool-search-tool-2025-10-19,advanced-tool-use-2025-11-20").as_deref(),
 		Some("tool-search-tool-2025-10-19,tool-examples-2025-10-29")
 	);
 	assert_eq!(
-		native_beta_header(
-			"oauth-2025-04-20,prompt-caching-scope-2026-01-05",
-			Some(&allowlist)
-		),
+		native_beta_header("oauth-2025-04-20,prompt-caching-scope-2026-01-05"),
 		None
-	);
-}
-
-#[test]
-fn test_native_beta_header_passthrough() {
-	assert_eq!(
-		native_beta_header(&format!("oauth-2025-04-20,{CLAUDE_CODE_BETAS}"), None).as_deref(),
-		Some(
-			"claude-code-20250219,context-1m-2025-08-07,interleaved-thinking-2025-05-14,\
-			 tool-search-tool-2025-10-19,tool-examples-2025-10-29,extended-cache-ttl-2025-04-11,\
-			 prompt-caching-scope-2026-01-05"
-		)
 	);
 }
 
@@ -447,6 +424,117 @@ fn test_thinking_and_output_config_are_both_passed_through() {
 			}))
 		);
 	}
+}
+
+fn thinking_fields(
+	model: &str,
+	tags: &[(&str, &[&str])],
+	thinking: messages::typed::ThinkingInput,
+) -> Option<serde_json::Value> {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req = messages::typed::Request {
+		model: model.to_string(),
+		messages: vec![messages::typed::Message {
+			role: messages::typed::Role::User,
+			content: vec![messages::typed::ContentBlock::Text(
+				messages::typed::ContentTextBlock {
+					text: "Hello".to_string(),
+					citations: None,
+					cache_control: None,
+				},
+			)],
+		}],
+		max_tokens: 64,
+		metadata: None,
+		system: None,
+		stop_sequences: vec![],
+		stream: false,
+		temperature: None,
+		top_k: None,
+		top_p: None,
+		tools: None,
+		tool_choice: None,
+		thinking: Some(thinking),
+		output_config: None,
+		cache_control: None,
+	};
+	let catalog = crate::model_catalog::TestCatalog::new(tags.iter().copied());
+	let (out, _) =
+		super::from_messages::translate_internal(req, &provider, None, Some(&catalog)).unwrap();
+	out.additional_model_request_fields
+}
+
+fn disabled_thinking_fields(model: &str, tags: &[(&str, &[&str])]) -> Option<serde_json::Value> {
+	thinking_fields(model, tags, messages::typed::ThinkingInput::Disabled {})
+}
+
+#[test]
+fn test_disabled_thinking_dropped_for_always_on_model() {
+	use crate::model_catalog::tags;
+	let model = "global.anthropic.claude-opus-5-5";
+	let fields = disabled_thinking_fields(
+		model,
+		&[(
+			model,
+			&[tags::ADAPTIVE_THINKING, tags::ALWAYS_ON_THINKING][..],
+		)],
+	);
+	assert_eq!(fields, None);
+}
+
+#[test]
+fn test_disabled_thinking_becomes_between_tools_for_tagged_model() {
+	use crate::model_catalog::tags;
+	let model = "global.anthropic.claude-sonnet-5-5";
+	let fields = disabled_thinking_fields(
+		model,
+		&[(
+			model,
+			&[tags::ADAPTIVE_THINKING, tags::BETWEEN_TOOLS_THINKING][..],
+		)],
+	);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "between_tools"}})));
+}
+
+#[test]
+fn test_disabled_thinking_kept_for_adaptive_model_without_always_on_tag() {
+	use crate::model_catalog::tags;
+	let model = "global.anthropic.claude-opus-4-7";
+	let fields = disabled_thinking_fields(model, &[(model, &[tags::ADAPTIVE_THINKING][..])]);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "disabled"}})));
+}
+
+#[test]
+fn test_disabled_thinking_kept_for_unknown_model() {
+	let fields = disabled_thinking_fields("anthropic.claude-unknown", &[]);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "disabled"}})));
+}
+
+#[test]
+fn test_between_tools_thinking_is_parsed_and_forwarded() {
+	let body = json!({
+		"model": "anthropic.claude-unknown",
+		"max_tokens": 64,
+		"messages": [{"role": "user", "content": "hi"}],
+		"thinking": {"type": "between_tools"}
+	});
+	let req: messages::typed::Request = serde_json::from_value(body).unwrap();
+	assert_eq!(
+		req.thinking,
+		Some(messages::typed::ThinkingInput::BetweenTools {})
+	);
+	let fields = thinking_fields(
+		"anthropic.claude-unknown",
+		&[],
+		messages::typed::ThinkingInput::BetweenTools {},
+	);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "between_tools"}})));
 }
 
 #[test]

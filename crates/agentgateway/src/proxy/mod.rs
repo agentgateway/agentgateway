@@ -90,6 +90,7 @@ impl ProxyError {
 			ProxyError::ExtProc(_) => ProxyResponseReason::ExtProc,
 			ProxyError::RateLimitFailed
 			| ProxyError::RateLimitExceeded { .. }
+			| ProxyError::ConcurrencyLimitExceeded { .. }
 			| ProxyError::RemoteRateLimitExceeded { .. }
 			| ProxyError::BudgetExceeded(_) => ProxyResponseReason::RateLimit,
 			ProxyError::GuardrailRejected { .. } => ProxyResponseReason::Guardrail,
@@ -275,6 +276,8 @@ pub enum ProxyError {
 		remaining: u64,
 		reset_seconds: u64,
 	},
+	#[error("concurrency limit exceeded")]
+	ConcurrencyLimitExceeded { limit: u32, in_flight: u32 },
 	// remote (RLS) denial; into_response_with_grpc builds the 429 body and headers
 	#[error("rate limit exceeded")]
 	RemoteRateLimitExceeded {
@@ -422,6 +425,7 @@ impl ProxyError {
 			ProxyError::UpstreamCallFailed(_) => true,
 			ProxyError::UpstreamCallTimeout => true,
 			ProxyError::DnsResolution { .. } => true,
+			ProxyError::MCP(mcp::Error::SendError(_, _, retryable)) => *retryable,
 			_ => false,
 		}
 	}
@@ -495,6 +499,7 @@ impl ProxyError {
 			ProxyError::ExtProc(_) => "external processing failed",
 			ProxyError::RateLimitExceeded { .. } => "rate limit exceeded",
 			ProxyError::RateLimitFailed => "rate limit failed",
+			ProxyError::ConcurrencyLimitExceeded { .. } => "concurrency limit exceeded",
 			ProxyError::InvalidRequest => "invalid request",
 			ProxyError::UpgradeFailed(_, _) => "request upgrade failed",
 			ProxyError::MethodNotAllowed => "method not allowed",
@@ -600,6 +605,7 @@ impl ProxyError {
 			ProxyError::SubstrateIngressFailed(status, _, _) => status,
 			ProxyError::SubstrateIngressCapacityExhausted => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::RateLimitExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,
+			ProxyError::ConcurrencyLimitExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,
 			ProxyError::RemoteRateLimitExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,
 			ProxyError::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
 			// Rate limit service communication failure is a server error (500), not a rate limit (429).
@@ -638,7 +644,7 @@ impl ProxyError {
 			ProxyError::MCP(mcp::Error::OpenAPI(_)) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::MCP(mcp::Error::NoBackends) => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::MCP(mcp::Error::UpstreamError(ref e)) => e.status(),
-			ProxyError::MCP(mcp::Error::SendError(_, _)) => StatusCode::INTERNAL_SERVER_ERROR,
+			ProxyError::MCP(mcp::Error::SendError(..)) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::MCP(mcp::Error::Unavailable(_, _)) => StatusCode::SERVICE_UNAVAILABLE,
 			// Note: we do not return a 401/403 here, as the obscure that it was rejected due to auth
 			ProxyError::MCP(mcp::Error::Authorization(_, _, _)) => StatusCode::BAD_REQUEST,
@@ -1309,10 +1315,15 @@ mod tests {
 					None,
 				),
 				ProxyError::SubstrateEgressDenied("secret backend detail".into()),
-				ProxyError::MCP(mcp::Error::SendError(None, "secret backend detail".into())),
+				ProxyError::MCP(mcp::Error::SendError(
+					None,
+					"secret backend detail".into(),
+					false,
+				)),
 				ProxyError::MCP(mcp::Error::SendError(
 					Some(RequestId::Number(7)),
 					"secret backend detail".into(),
+					false,
 				)),
 				ProxyError::MCP(mcp::Error::Unavailable(
 					Some(RequestId::Number(7)),

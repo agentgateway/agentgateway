@@ -16,7 +16,14 @@ const formats: ProviderFormat[] = [
 	'realtime',
 	'rerank',
 	'decisions',
-	'systemOne'
+	'systemOne',
+	'transcription',
+	'speech',
+	'audioTranslation',
+	'imageGeneration',
+	'imageEdit',
+	'imageVariation',
+	'ocr'
 ];
 
 const formatLabels: Record<ProviderFormat, string> = {
@@ -30,7 +37,14 @@ const formatLabels: Record<ProviderFormat, string> = {
 	realtime: 'Realtime (/realtime)',
 	rerank: 'Rerank (/rerank)',
 	decisions: 'Decisions (/decisions)',
-	systemOne: 'System One (/systemone)'
+	systemOne: 'System One (/systemone)',
+	transcription: 'Transcription (/audio/transcriptions)',
+	speech: 'Speech (/audio/speech)',
+	audioTranslation: 'Audio translation (/audio/translations)',
+	imageGeneration: 'Image generation (/images/generations)',
+	imageEdit: 'Image edit (/images/edits)',
+	imageVariation: 'Image variation (/images/variations)',
+	ocr: 'OCR (/ocr)'
 };
 
 export function CustomFormats(props: {

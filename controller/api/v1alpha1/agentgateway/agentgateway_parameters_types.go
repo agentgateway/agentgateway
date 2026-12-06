@@ -111,33 +111,8 @@ type AgentgatewayParametersConfigs struct {
 	// +optional
 	Logging *AgentgatewayParametersLogging `json:"logging,omitempty"`
 
-	// Raw agentgateway configuration to merge into the generated config file.
-	// This is merged with
-	// configuration derived from typed fields like `logging.format`, and those
-	// typed fields will take precedence.
-	//
-	// Example:
-	//
-	//	rawConfig:
-	//	  binds:
-	//	  - port: 3000
-	//	    listeners:
-	//	    - routes:
-	//	      - policies:
-	//	          cors:
-	//	            allowOrigins:
-	//	            - "*"
-	//	            allowHeaders:
-	//	            - mcp-protocol-version
-	//	            - content-type
-	//	            - cache-control
-	//	        backends:
-	//	        - mcp:
-	//	            targets:
-	//	            - name: everything
-	//	              stdio:
-	//	                cmd: npx
-	//	                args: ["@modelcontextprotocol/server-everything"]
+	// Raw agentgateway configuration merged into the generated config file. Typed fields such as
+	// `logging.format` take precedence.
 	//
 	// +optional
 	// +kubebuilder:validation:Type=object
@@ -158,18 +133,10 @@ type AgentgatewayParametersConfigs struct {
 	// +optional
 	Image *Image `json:"image,omitempty"`
 
-	// Container environment variables. These override any existing
-	// values. If you want to delete an environment variable entirely, use
-	// `$patch: delete` with an overlay instead. Note that
-	// [variable
-	// expansion](https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/)
-	// does apply, but is highly discouraged -- to set dependent environment
-	// variables, you can use `$(VAR_NAME)`, but it's highly discouraged.
-	// `$$(VAR_NAME)` avoids expansion and results in a literal
-	// `$(VAR_NAME)`.
-	//
-	// If `SESSION_KEY` is specified, it takes precedence over the
-	// controller-managed per-`Gateway` session key `Secret`.
+	// Container environment variables, overriding existing values; to delete one, use
+	// `$patch: delete` in an overlay. `$(VAR_NAME)` expansion applies but is discouraged;
+	// `$$(VAR_NAME)` yields a literal. `SESSION_KEY` takes precedence over the controller-managed per-`Gateway`
+	// session key `Secret`.
 	//
 	// +optional
 	Env []corev1.EnvVar `json:"env,omitempty"`

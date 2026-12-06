@@ -322,9 +322,11 @@ impl PromptGuard {
 	pub(crate) fn validate(&self) -> Result<(), String> {
 		for guard in &self.request {
 			guard.validate_scope()?;
+			guard.kind.validate()?;
 		}
 		for guard in &self.response {
 			guard.validate_scope()?;
+			guard.kind.validate()?;
 			if self.streaming.is_enabled()
 				&& guard
 					.scope
@@ -675,6 +677,7 @@ impl PromptGuard {
 		client: &crate::proxy::httpproxy::PolicyClient,
 		http_headers: &HeaderMap,
 		original: Option<Arc<cel::RequestSnapshot>>,
+		llm: Option<Arc<cel::LLMContext>>,
 		guardrail_log: GuardrailLog,
 	) -> Vec<Box<dyn StreamingEvaluator>> {
 		self
@@ -686,6 +689,7 @@ impl PromptGuard {
 					client.clone(),
 					http_headers.clone(),
 					original.clone(),
+					llm.clone(),
 					guardrail_log.clone(),
 				)
 			})
@@ -699,6 +703,7 @@ impl PromptGuard {
 		client: &crate::proxy::httpproxy::PolicyClient,
 		http_headers: &HeaderMap,
 		original: Option<&cel::RequestSnapshot>,
+		llm: Option<&cel::LLMContext>,
 		guardrail_log: Option<&GuardrailLog>,
 	) -> anyhow::Result<(Option<StreamingGuardrailOutcome>, GuardrailAction)> {
 		if window.is_empty() {
@@ -712,7 +717,7 @@ impl PromptGuard {
 			&mut resp,
 			http_headers,
 			client,
-			original,
+			webhook::EvaluationContext::response(original, llm),
 			guardrail_log,
 			true,
 		)
@@ -1123,7 +1128,7 @@ impl Policy {
 		guard_scope: &[ContentScope],
 	) -> anyhow::Result<(GuardrailOutcome<RequestGuardMutation>, Option<GuardDetail>)> {
 		let (content, _) = Self::scoped_request_texts(req, guard_scope);
-		if content.is_empty() {
+		if Self::is_blank(&content) {
 			return Ok((GuardrailOutcome::None, None));
 		}
 		let resp = moderation::send_request(content, claims, client, moderation).await?;
@@ -1183,7 +1188,7 @@ impl Policy {
 		guard_scope: &[ContentScope],
 	) -> anyhow::Result<(GuardrailOutcome<RequestGuardMutation>, Option<GuardDetail>)> {
 		let (content, in_scope) = Self::scoped_request_texts(req, guard_scope);
-		if content.is_empty() {
+		if Self::is_blank(&content) {
 			return Ok((GuardrailOutcome::None, None));
 		}
 		let sent_count = content.len();
@@ -1216,7 +1221,7 @@ impl Policy {
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		let (content, in_scope) = Self::scoped_response_texts(resp, guard_scope);
 
-		if content.is_empty() {
+		if Self::is_blank(&content) {
 			return Ok((GuardrailOutcome::None, None));
 		}
 		let sent_count = content.len();
@@ -1299,7 +1304,7 @@ impl Policy {
 		guard_scope: &[ContentScope],
 	) -> anyhow::Result<(GuardrailOutcome<RequestGuardMutation>, Option<GuardDetail>)> {
 		let (content, _) = Self::scoped_request_texts(req, guard_scope);
-		if content.is_empty() {
+		if Self::is_blank(&content) {
 			return Ok((GuardrailOutcome::None, None));
 		}
 		let resp = google_model_armor::send_request(content, claims, client, model_armor).await?;
@@ -1334,7 +1339,7 @@ impl Policy {
 		guard_scope: &[ContentScope],
 	) -> anyhow::Result<(GuardrailOutcome<RequestGuardMutation>, Option<GuardDetail>)> {
 		let (content, _) = Self::scoped_request_texts(req, guard_scope);
-		if content.is_empty() {
+		if Self::is_blank(&content) {
 			return Ok((GuardrailOutcome::None, None));
 		}
 		let content = content.join("\n");
@@ -1348,11 +1353,10 @@ impl Policy {
 				&content,
 			)
 			.await?;
-			let threshold = analyze_text.severity_threshold.unwrap_or(2);
-			if resp.is_blocked(threshold) {
+			if resp.is_blocked(analyze_text) {
 				return Ok((
 					reject_or_audit(audit, rejection),
-					Some(Self::azure_analyze_detail(&resp, threshold)),
+					Some(Self::azure_analyze_detail(&resp, analyze_text)),
 				));
 			}
 		}
@@ -1381,13 +1385,18 @@ impl Policy {
 	/// Severities and blocklist names only; matched text is never included.
 	fn azure_analyze_detail(
 		resp: &azure_content_safety::AnalyzeTextResponse,
-		threshold: i32,
+		config: &AnalyzeTextConfig,
 	) -> GuardDetail {
 		let categories: Vec<_> = resp
-			.categories_analysis
-			.iter()
-			.filter(|c| c.severity >= threshold)
-			.map(|c| serde_json::json!({"category": c.category, "severity": c.severity}))
+			.tripped_categories(config)
+			.into_iter()
+			.map(|(c, threshold)| {
+				serde_json::json!({
+					"category": c.category,
+					"severity": c.severity,
+					"threshold": threshold,
+				})
+			})
 			.collect();
 		let blocklists: Vec<_> = resp
 			.blocklists_match
@@ -1413,7 +1422,7 @@ impl Policy {
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		let (content, _) = Self::scoped_response_texts(resp, guard_scope);
 
-		if content.is_empty() {
+		if Self::is_blank(&content) {
 			return Ok((GuardrailOutcome::None, None));
 		}
 
@@ -1436,7 +1445,7 @@ impl Policy {
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		let (content, _) = Self::scoped_response_texts(resp, guard_scope);
 
-		if content.is_empty() {
+		if Self::is_blank(&content) {
 			return Ok((GuardrailOutcome::None, None));
 		}
 
@@ -1449,11 +1458,10 @@ impl Policy {
 				&content.join("\n"),
 			)
 			.await?;
-			let threshold = analyze_text.severity_threshold.unwrap_or(2);
-			if guardrail_resp.is_blocked(threshold) {
+			if guardrail_resp.is_blocked(analyze_text) {
 				return Ok((
 					reject_or_audit(config.action == RejectAuditAction::Audit, rejection),
-					Some(Self::azure_analyze_detail(&guardrail_resp, threshold)),
+					Some(Self::azure_analyze_detail(&guardrail_resp, analyze_text)),
 				));
 			}
 		}
@@ -1514,6 +1522,10 @@ impl Policy {
 			}
 		});
 		(texts, in_scope)
+	}
+
+	fn is_blank(texts: &[String]) -> bool {
+		texts.iter().all(|t| t.trim().is_empty())
 	}
 
 	#[cfg(test)]
@@ -1770,18 +1782,11 @@ impl Policy {
 		http_headers: &HeaderMap,
 		client: &PolicyClient,
 		webhook: &Webhook,
-		original: Option<&cel::RequestSnapshot>,
+		context: webhook::EvaluationContext<'_>,
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		let messages = resp.to_webhook_choices();
 		let headers = Self::get_webhook_forward_headers(http_headers, &webhook.forward_header_matches);
-		let whr = webhook::send_response(
-			client,
-			webhook,
-			webhook::EvaluationContext::new(original, None),
-			&headers,
-			messages,
-		)
-		.await?;
+		let whr = webhook::send_response(client, webhook, context, &headers, messages).await?;
 		if webhook.action == RejectAuditAction::Audit {
 			let (would_action, reason) = match whr.action {
 				ResponseAction::Mask(m) => ("mask", m.reason),
@@ -2007,15 +2012,17 @@ impl Policy {
 		http_headers: &HeaderMap,
 		guards: &Vec<ResponseGuard>,
 		original: Option<&cel::RequestSnapshot>,
+		llm: &cel::LLMContext,
 		guardrail_log: Option<&GuardrailLog>,
 	) -> anyhow::Result<Option<Response>> {
+		let context = webhook::EvaluationContext::response(original, Some(llm));
 		for g in guards {
 			let (action, rejection) = Self::apply_single_response_guard(
 				g,
 				resp,
 				http_headers,
 				client,
-				original,
+				context,
 				guardrail_log,
 				false,
 			)
@@ -2034,19 +2041,25 @@ impl Policy {
 		resp: &mut dyn ResponseType,
 		http_headers: &HeaderMap,
 		client: &PolicyClient,
-		original: Option<&cel::RequestSnapshot>,
+		context: webhook::EvaluationContext<'_>,
 		guardrail_log: Option<&GuardrailLog>,
 		streaming: bool,
 	) -> anyhow::Result<(GuardrailAction, Option<Response>)> {
-		let (outcome, detail) =
-			match Self::evaluate_single_response_guard(guard, resp, http_headers, client, original).await
-			{
-				Err(e) if !streaming && guard.failure_mode() == FailureMode::FailOpen => {
-					tracing::warn!("response guard error, failing open: {e}");
-					(GuardrailOutcome::FailOpen, None)
-				},
-				result => result?,
-			};
+		let (outcome, detail) = match Self::evaluate_single_response_guard(
+			guard,
+			resp,
+			http_headers,
+			client,
+			context,
+		)
+		.await
+		{
+			Err(e) if !streaming && guard.failure_mode() == FailureMode::FailOpen => {
+				tracing::warn!("response guard error, failing open: {e}");
+				(GuardrailOutcome::FailOpen, None)
+			},
+			result => result?,
+		};
 
 		if streaming && matches!(outcome, GuardrailOutcome::Masked(_)) {
 			// Streaming cannot apply masking; do not report this as a passed check.
@@ -2069,7 +2082,7 @@ impl Policy {
 		resp: &mut dyn ResponseType,
 		http_headers: &HeaderMap,
 		client: &PolicyClient,
-		original: Option<&cel::RequestSnapshot>,
+		context: webhook::EvaluationContext<'_>,
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		match &guard.kind {
 			ResponseGuardKind::Regex(rg) => Ok((
@@ -2077,7 +2090,7 @@ impl Policy {
 				None,
 			)),
 			ResponseGuardKind::Webhook(wh) => {
-				Self::evaluate_webhook_response(resp, http_headers, client, wh, original).await
+				Self::evaluate_webhook_response(resp, http_headers, client, wh, context).await
 			},
 			ResponseGuardKind::BedrockGuardrails(bg) => {
 				Self::evaluate_bedrock_guardrails_response(
@@ -2218,6 +2231,15 @@ impl RequestGuardKind {
 			RequestGuardKind::GoogleModelArmor(_) => "googleModelArmor",
 			RequestGuardKind::AzureContentSafety(_) => "azureContentSafety",
 		}
+	}
+
+	fn validate(&self) -> Result<(), String> {
+		if let RequestGuardKind::AzureContentSafety(acs) = self
+			&& let Some(at) = &acs.analyze_text
+		{
+			at.validate()?;
+		}
+		Ok(())
 	}
 }
 
@@ -2465,12 +2487,66 @@ pub struct AzureContentSafety {
 	pub detect_jailbreak: Option<DetectJailbreakConfig>,
 }
 
+/// Per-category severity thresholds. Only listed categories are checked;
+/// omitted categories are never blocked. Mutually exclusive with `severityThreshold`.
+#[apply(schema!)]
+#[derive(Default)]
+pub struct CategoryThresholds {
+	/// Hate category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hate: Option<i32>,
+	/// SelfHarm category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub self_harm: Option<i32>,
+	/// Sexual category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sexual: Option<i32>,
+	/// Violence category threshold. Content at or above this level is blocked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub violence: Option<i32>,
+}
+
+impl CategoryThresholds {
+	/// Threshold for an API category name ("Hate", "SelfHarm", "Sexual", "Violence"); None = off.
+	pub fn threshold_for(&self, category: &str) -> Option<i32> {
+		match category {
+			"Hate" => self.hate,
+			"SelfHarm" => self.self_harm,
+			"Sexual" => self.sexual,
+			"Violence" => self.violence,
+			_ => None,
+		}
+	}
+
+	/// Configured categories, for the analyze request `categories` field.
+	pub fn configured_categories(&self) -> Vec<azure_content_safety::TextCategory> {
+		let mut categories = Vec::new();
+		if self.hate.is_some() {
+			categories.push(azure_content_safety::TextCategory::Hate);
+		}
+		if self.self_harm.is_some() {
+			categories.push(azure_content_safety::TextCategory::SelfHarm);
+		}
+		if self.sexual.is_some() {
+			categories.push(azure_content_safety::TextCategory::Sexual);
+		}
+		if self.violence.is_some() {
+			categories.push(azure_content_safety::TextCategory::Violence);
+		}
+		categories
+	}
+}
+
 /// Configuration for the Analyze Text API.
 #[apply(schema!)]
 pub struct AnalyzeTextConfig {
 	/// Severity threshold (0-6 for FourSeverityLevels). Content at or above this level is blocked. Default: 2.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub severity_threshold: Option<i32>,
+	/// Per-category thresholds; omitted categories are never blocked.
+	/// Mutually exclusive with `severityThreshold`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub category_thresholds: Option<CategoryThresholds>,
 	/// API version to use (default: "2024-09-01")
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub api_version: Option<Strng>,
@@ -2480,6 +2556,15 @@ pub struct AnalyzeTextConfig {
 	/// When true, further analysis stops if a blocklist is hit
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub halt_on_blocklist_hit: Option<bool>,
+}
+
+impl AnalyzeTextConfig {
+	pub(crate) fn validate(&self) -> Result<(), String> {
+		if self.severity_threshold.is_some() && self.category_thresholds.is_some() {
+			return Err("'severityThreshold' and 'categoryThresholds' are mutually exclusive".into());
+		}
+		Ok(())
+	}
 }
 
 /// Configuration for the Detect Jailbreak API.
@@ -2629,6 +2714,15 @@ impl ResponseGuardKind {
 			ResponseGuardKind::GoogleModelArmor(_) => "googleModelArmor",
 			ResponseGuardKind::AzureContentSafety(_) => "azureContentSafety",
 		}
+	}
+
+	fn validate(&self) -> Result<(), String> {
+		if let ResponseGuardKind::AzureContentSafety(acs) = self
+			&& let Some(at) = &acs.analyze_text
+		{
+			at.validate()?;
+		}
+		Ok(())
 	}
 }
 

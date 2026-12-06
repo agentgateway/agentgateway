@@ -334,6 +334,16 @@ impl<'a> TryFrom<&'a Value<'a>> for KeyRef<'a> {
 			Value::UInt(v) => Ok(KeyRef::Uint(*v)),
 			Value::String(v) => Ok(KeyRef::String(v.as_ref().into())),
 			Value::Bool(v) => Ok(KeyRef::Bool(*v)),
+			// A double looks up the int (or uint) key it equals exactly.
+			Value::Float(d) => {
+				if *d > i64::MIN as f64 && *d < i64::MAX as f64 && (*d as i64) as f64 == *d {
+					Ok(KeyRef::Int(*d as i64))
+				} else if *d >= 0.0 && *d < u64::MAX as f64 && (*d as u64) as f64 == *d {
+					Ok(KeyRef::Uint(*d as u64))
+				} else {
+					Err(value.clone())
+				}
+			},
 			_ => Err(value.clone()),
 		}
 	}

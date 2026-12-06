@@ -249,12 +249,13 @@ pub struct Tool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FunctionDeclaration {
 	pub name: String,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub description: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub parameters: Option<serde_json::Value>,
+	pub parameters_json_schema: Option<serde_json::Value>,
 	#[serde(flatten, default)]
 	pub rest: serde_json::Value,
 }

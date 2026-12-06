@@ -859,13 +859,13 @@ pub mod from_completions {
 						}));
 					},
 					completions::MessageToolCalls::Custom(call) => {
-						let input = match serde_json::from_str::<serde_json::Value>(&call.custom_tool.input) {
+						let input = match serde_json::from_str::<serde_json::Value>(&call.custom.input) {
 							Ok(serde_json::Value::Object(input)) => serde_json::Value::Object(input),
 							_ => serde_json::json!({}),
 						};
 						content.push(bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
 							tool_use_id: call.id.clone(),
-							name: tool_name_map.register(&call.custom_tool.name),
+							name: tool_name_map.register(&call.custom.name),
 							input,
 						}));
 					},
@@ -965,7 +965,7 @@ pub mod from_completions {
 						tool_name_map.register(&call.function.name);
 					},
 					completions::MessageToolCalls::Custom(call) => {
-						tool_name_map.register(&call.custom_tool.name);
+						tool_name_map.register(&call.custom.name);
 					},
 				};
 			}
@@ -1348,6 +1348,7 @@ pub mod from_completions {
 									name: Some(name),
 									arguments: None,
 								}),
+								extra_content: None,
 							},
 						]);
 						let choice = completions::ChatChoiceStream::with_delta(d);
@@ -1419,6 +1420,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some(tu.input),
 										}),
+										extra_content: None,
 									}]);
 								}
 							},
@@ -1449,6 +1451,7 @@ pub mod from_completions {
 										name: None,
 										arguments: Some("{}".to_string()),
 									}),
+									extra_content: None,
 								},
 							]);
 							mk(vec![completions::ChatChoiceStream::with_delta(d)], None)
@@ -1603,6 +1606,15 @@ pub mod from_messages {
 				.get_or_insert_default()
 				.effort
 				.get_or_insert(messages::ThinkingEffort::High);
+		}
+		if matches!(req.thinking, Some(messages::ThinkingInput::Disabled {})) {
+			// Always-on models reject `disabled`; omitting `thinking` is the documented remedy.
+			if capabilities.always_on {
+				req.thinking = None;
+			// Between-tools models turn thinking off with `between_tools` instead of `disabled`.
+			} else if capabilities.between_tools {
+				req.thinking = Some(messages::ThinkingInput::BetweenTools {});
+			}
 		}
 		let mut tool_name_map = super::BedrockToolNameMap::default();
 		for tool in req.tools.iter().flatten() {
@@ -2099,6 +2111,12 @@ pub mod from_messages {
 						"type": "adaptive"
 					}),
 					display.as_deref(),
+				),
+				messages::ThinkingInput::BetweenTools {} => (
+					serde_json::json!({
+						"type": "between_tools"
+					}),
+					None,
 				),
 			};
 			if let Some(display) = display {
@@ -3966,48 +3984,6 @@ pub mod from_responses {
 	}
 }
 
-pub mod from_anthropic_token_count {
-	use crate::{AIError, types};
-
-	pub fn translate(
-		req: &types::count_tokens::Request,
-		headers: &http::HeaderMap,
-	) -> Result<Vec<u8>, AIError> {
-		use base64::Engine;
-		let anthropic_version = headers
-			.get("anthropic-version")
-			.and_then(|v| v.to_str().ok())
-			.unwrap_or(crate::anthropic::ANTHROPIC_VERSION);
-
-		let body = serde_json::to_vec(req).map_err(AIError::RequestMarshal)?;
-		let mut body: serde_json::Map<String, serde_json::Value> =
-			serde_json::from_slice(&body).map_err(AIError::RequestMarshal)?;
-
-		// Remove the model field because its in the URL path not the body
-		body.remove("model");
-
-		// AWS Bedrock's count-tokens endpoint wraps InvokeModel, which requires a valid
-		// Anthropic Messages API request. The `max_tokens` parameter is required by Anthropic's API.
-		// We set it to 1 (the minimum valid value) since token counting doesn't generate output.
-		body
-			.entry("max_tokens")
-			.or_insert(serde_json::Value::Number(1.into()));
-		body
-			.entry("anthropic_version")
-			.or_insert(serde_json::Value::String(anthropic_version.into()));
-
-		let body_json = serde_json::to_vec(&body).map_err(AIError::RequestMarshal)?;
-		let body_b64 = base64::engine::general_purpose::STANDARD.encode(&body_json);
-
-		let xlated = types::bedrock::CountTokensRequest {
-			input: types::bedrock::CountTokensInputInvokeModel {
-				invoke_model: types::bedrock::InvokeModelBody { body: body_b64 },
-			},
-		};
-		serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)
-	}
-}
-
 pub use helpers::filter_native_beta_header;
 
 mod helpers {
@@ -4020,9 +3996,9 @@ mod helpers {
 	use crate::types::responses::typed::PromptCacheBreakpointConfig;
 
 	// Betas Bedrock accepts (Runtime, Mantle, and Converse); it rejects any other value. Checked
-	// against Bedrock 2026-11-15. Native Anthropic Messages requests pass betas through unless
-	// AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS is set; Converse always filters.
-	pub(super) const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
+	// against Bedrock 2026-11-15. AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS replaces this list,
+	// and `default` in it expands to this list.
+	const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 		"afk-mode-2026-01-31",
 		"auto-mode-classifier-2026-07-16",
 		"claude-code-20250219",
@@ -4077,8 +4053,6 @@ mod helpers {
 	const ALLOWED_BETA_HEADERS_ENV: &str = "AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS";
 	const DEFAULT_SENTINEL: &str = "default";
 
-	static FILTER_NATIVE_BETA_HEADERS: LazyLock<bool> =
-		LazyLock::new(|| std::env::var_os(ALLOWED_BETA_HEADERS_ENV).is_some());
 	static ALLOWED_BETA_HEADERS: LazyLock<Vec<String>> = LazyLock::new(|| {
 		let default_allowed_beta_headers = || {
 			DEFAULT_ALLOWED_BETA_HEADERS
@@ -4434,24 +4408,10 @@ mod helpers {
 		))
 	}
 
-	/// Drops `anthropic-beta` values from a native Anthropic Messages request: `oauth-*` (Claude Code
-	/// OAuth logins), which Bedrock rejects, and, when the allowlist is explicitly configured, values
-	/// outside it.
+	/// Drops `anthropic-beta` values outside the allowlist from a native Anthropic Messages request,
+	/// since Bedrock rejects the whole request for any value it does not support.
 	pub fn filter_native_beta_header(headers: &mut http::HeaderMap) -> Result<(), AIError> {
-		let allowlist = FILTER_NATIVE_BETA_HEADERS.then(|| ALLOWED_BETA_HEADERS.as_slice());
-		filter_native_beta_header_with(headers, allowlist)
-	}
-
-	pub(super) fn filter_native_beta_header_with(
-		headers: &mut http::HeaderMap,
-		allowlist: Option<&[String]>,
-	) -> Result<(), AIError> {
-		let joined = beta_headers(headers, |f| {
-			!f.is_empty()
-				&& !f.starts_with("oauth-")
-				&& allowlist.is_none_or(|allowed| allowed.iter().any(|a| a == f))
-		})?
-		.join(",");
+		let joined = allowed_beta_headers(headers, |_| true)?.join(",");
 		headers.remove("anthropic-beta");
 		if !joined.is_empty() {
 			let value = http::HeaderValue::from_str(&joined)

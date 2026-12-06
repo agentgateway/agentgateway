@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/structpb"
 	"istio.io/istio/pilot/pkg/features"
 	"istio.io/istio/pilot/pkg/model"
 	istioxds "istio.io/istio/pilot/pkg/xds"
@@ -152,6 +153,47 @@ func TestXDSUpdate(t *testing.T) {
 	assert.Equal(t, len(resp.RemovedResources), 1)
 }
 
+func TestXDSPerGateway(t *testing.T) {
+	gwA := types.NamespacedName{Namespace: "default", Name: "gw-a"}
+	gwB := types.NamespacedName{Namespace: "default", Name: "gw-b"}
+	bind := func(gw types.NamespacedName, port uint32) agwir.AgwResource {
+		return agwir.AgwResource{
+			Gateway:  gw,
+			Resource: &api.Resource{Kind: &api.Resource_Bind{Bind: &api.Bind{Key: "shared", Port: port}}},
+		}
+	}
+	connect := func(s Fake, gw types.NamespacedName) *istioxds.DeltaAdsTest {
+		role := gw.Namespace + krtxds.KeyDelimiter + gw.Name
+		metadata, err := structpb.NewStruct(map[string]any{krtxds.RoleKey: role})
+		assert.NoError(t, err)
+		ads := s.ConnectDeltaADS().WithType(krtxds.TargetTypeResourceUrl)
+		resp := ads.RequestResponseAck(&discovery.DeltaDiscoveryRequest{
+			Node: &core.Node{Id: role, Metadata: metadata},
+		})
+		assert.Equal(t, len(resp.Resources), 1)
+		assert.Equal(t, resp.Resources[0].Name, "bind/shared")
+		return ads
+	}
+
+	// Both gateways have a resource of the same name.
+	s := NewFakeDiscoveryServerWith(t, nil, []agwir.AgwResource{bind(gwA, 80), bind(gwB, 80)})
+	a := connect(s, gwA)
+	b := connect(s, gwB)
+
+	s.Resources.UpdateObject(bind(gwA, 81))
+	resp := a.ExpectResponse()
+	assert.Equal(t, len(resp.Resources), 1)
+	assert.Equal(t, len(resp.RemovedResources), 0)
+
+	s.Resources.DeleteObject("default/gw-a/bind/shared")
+	resp = a.ExpectResponse()
+	assert.Equal(t, len(resp.Resources), 0)
+	assert.Equal(t, resp.RemovedResources, []string{"bind/shared"})
+
+	// Changes for another gateway are not pushed.
+	b.ExpectNoResponse()
+}
+
 func TestXDSDisconnect(t *testing.T) {
 	t.Run("addresses", func(t *testing.T) {
 		stable := syncer.Address{
@@ -174,7 +216,7 @@ func TestXDSDisconnect(t *testing.T) {
 		s.Addresses.UpdateObject(wl2)
 
 		assert.EventuallyEqual(t, func() bool {
-			col := s.Server.Collections[krtxds.TargetTypeAddressUrl].Col
+			col := s.Server.Collections[krtxds.TargetTypeAddressUrl].(krtxds.CollectionGenerator).Col
 			return col.GetKey("wl2") != nil && col.GetKey("wl1") == nil
 		}, true)
 		ads = s.ConnectDeltaADS().WithType(krtxds.TargetTypeAddressUrl)
@@ -210,7 +252,7 @@ func TestXDSDisconnect(t *testing.T) {
 		s.Resources.UpdateObject(bind2)
 
 		assert.EventuallyEqual(t, func() bool {
-			col := s.Server.Collections[krtxds.TargetTypeResourceUrl].Col
+			col := s.Server.Collections[krtxds.TargetTypeResourceUrl].(krtxds.CollectionGenerator).Col
 			return col.GetKey("//bind/bind2") != nil && col.GetKey("//bind/bind1") == nil
 		}, true)
 		ads = s.ConnectDeltaADS().WithType(krtxds.TargetTypeResourceUrl)

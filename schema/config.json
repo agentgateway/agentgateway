@@ -267,6 +267,17 @@
             "null"
           ]
         },
+        "eccCurve": {
+          "description": "Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf\ncertificates. Defaults to P256.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EccCurve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "serviceAccount": {
           "description": "Kubernetes service account for this gateway, used in its SPIFFE identity.",
           "type": [
@@ -1084,6 +1095,14 @@
         }
       },
       "additionalProperties": false
+    },
+    "EccCurve": {
+      "description": "Elliptic curve for workload keys and CSR signatures.",
+      "type": "string",
+      "enum": [
+        "P256",
+        "P384"
+      ]
     },
     "RawStandardAttributes": {
       "type": "object",
@@ -1903,6 +1922,16 @@
     },
     "LocalSpiffeConfig": {
       "type": "object",
+      "properties": {
+        "additionalTrustDomains": {
+          "description": "Federated trust domains (beyond the gateway's own) whose inbound client SVIDs are accepted;\nthe local trust domain is always implicit.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
       "additionalProperties": false
     },
     "TLSVersion": {
@@ -2359,7 +2388,18 @@
           "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/LocalRateLimitPolicy"
+              "$ref": "#/$defs/LocalPolicyList_RateLimitSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concurrencyLimit": {
+          "description": "Limits on in-flight requests, counted per key on this proxy instance.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalPolicyList_ConcurrencyLimit"
             },
             {
               "type": "null"
@@ -3513,7 +3553,7 @@
           "default": null
         },
         "spiffe": {
-          "description": "Get the gateway's client identity and trust roots from the SPIFFE Workload API.\nMutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.\nPin specific upstream SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`);\nIf `subjectAltNames` is omitted, any SVID chaining to the SPIFFE trust bundle is accepted",
+          "description": "Get the gateway's client identity and trust roots from the SPIFFE Workload API.\nMutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.\nVerify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).\nOnly SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.\nThe backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID\nfrom the gateway's local trust domain is accepted.",
           "anyOf": [
             {
               "$ref": "#/$defs/LocalSpiffeBackendTLS"
@@ -3532,7 +3572,8 @@
         "X25519",
         "P-256",
         "P-384",
-        "X25519_MLKEM768"
+        "X25519_MLKEM768",
+        "MLKEM1024"
       ]
     },
     "LocalSpiffeBackendTLS": {
@@ -4369,6 +4410,7 @@
       ]
     },
     "OAuthTokenExchangeAuth": {
+      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
       "type": "object",
       "properties": {
         "policies": {
@@ -4852,6 +4894,7 @@
       ]
     },
     "CrossAppAccessEndpoint": {
+      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
       "type": "object",
       "properties": {
         "policies": {
@@ -6361,6 +6404,17 @@
           ],
           "format": "int32"
         },
+        "categoryThresholds": {
+          "description": "Per-category thresholds; omitted categories are never blocked.\nMutually exclusive with `severityThreshold`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CategoryThresholds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "apiVersion": {
           "description": "API version to use (default: \"2024-09-01\")",
           "type": [
@@ -6384,6 +6438,45 @@
             "boolean",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CategoryThresholds": {
+      "description": "Per-category severity thresholds. Only listed categories are checked;\nomitted categories are never blocked. Mutually exclusive with `severityThreshold`.",
+      "type": "object",
+      "properties": {
+        "hate": {
+          "description": "Hate category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "selfHarm": {
+          "description": "SelfHarm category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "sexual": {
+          "description": "Sexual category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "violence": {
+          "description": "Violence category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
         }
       },
       "additionalProperties": false
@@ -6641,7 +6734,8 @@
         }
       ]
     },
-    "LocalRateLimitPolicy": {
+    "LocalPolicyList_RateLimitSpec": {
+      "description": "A list of rules, given either as the list itself or as conditional entries that each carry\none rule.",
       "anyOf": [
         {
           "$ref": "#/$defs/LocalConditionalPolicies_RateLimitSpec"
@@ -6779,6 +6873,101 @@
       "additionalProperties": false,
       "required": [
         "fillInterval"
+      ]
+    },
+    "LocalPolicyList_ConcurrencyLimit": {
+      "description": "A list of rules, given either as the list itself or as conditional entries that each carry\none rule.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalConditionalPolicies_ConcurrencyLimit"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConcurrencyLimit"
+          }
+        }
+      ]
+    },
+    "LocalConditionalPolicies_ConcurrencyLimit": {
+      "type": "object",
+      "properties": {
+        "conditional": {
+          "description": "conditional policy entries. An entry without a condition must be the final fallback.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalConditionalPolicy_ConcurrencyLimit"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditional"
+      ]
+    },
+    "LocalConditionalPolicy_ConcurrencyLimit": {
+      "description": "Limits how many requests may be in flight at once for a key.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "description": "condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "description": "Maximum number of in-flight requests allowed per key. Requests over the limit are rejected\nwith a 429.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "key": {
+          "description": "CEL expression selecting the counter, for example `jwt.sub` or\n`jwt.sub + \"/\" + llm.requestModel`. Each distinct value gets its own counter. Requests\nwithout a key, or whose key is empty or cannot be evaluated, share one counter.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "limit"
+      ]
+    },
+    "ConcurrencyLimit": {
+      "description": "Limits how many requests may be in flight at once for a key.",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "description": "Maximum number of in-flight requests allowed per key. Requests over the limit are rejected\nwith a 429.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "key": {
+          "description": "CEL expression selecting the counter, for example `jwt.sub` or\n`jwt.sub + \"/\" + llm.requestModel`. Each distinct value gets its own counter. Requests\nwithout a key, or whose key is empty or cannot be evaluated, share one counter.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "limit"
       ]
     },
     "LocalExplicitOrConditional_RemoteRateLimit": {
@@ -7540,7 +7729,7 @@
               "description": "Optional metadata attached to requests authenticated with this key."
             },
             "allowedModels": {
-              "description": "Model patterns this key is allowed to access.\nOmitted means no additional constraint; an empty list denies all models.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
+              "description": "Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.\nOmitted means no additional constraint; an empty list denies all models.\nOnly enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.\nFor a virtual model, the virtual model name is checked; the models it routes to are not.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
               "type": [
                 "array",
                 "null"
@@ -7574,7 +7763,7 @@
               "description": "Optional metadata attached to requests authenticated with this key."
             },
             "allowedModels": {
-              "description": "Model patterns this key is allowed to access.\nOmitted means no additional constraint; an empty list denies all models.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
+              "description": "Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.\nOmitted means no additional constraint; an empty list denies all models.\nOnly enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.\nFor a virtual model, the virtual model name is checked; the models it routes to are not.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
               "type": [
                 "array",
                 "null"
@@ -10266,7 +10455,7 @@
       ]
     },
     "ProviderFormat": {
-      "description": "A custom provider's advertised upstream wire format.\n\nUnlike `InputFormat`, this describes what the backend accepts, not what the\nclient sent. Unlike `RouteType`, it is only for LLM payload endpoints that\ncan be converted or passed through; generic routes such as models,\npassthrough, and detect do not have a `ProviderFormat`.",
+      "description": "A custom provider's advertised upstream wire format.\n\nUnlike `InputFormat`, this describes what the backend accepts, not what the\nclient sent. Unlike `RouteType`, it is only for LLM payload endpoints that\ncan be converted or passed through; generic routes such as models and\npassthrough do not have a `ProviderFormat`.",
       "type": "string",
       "enum": [
         "completions",
@@ -10279,7 +10468,14 @@
         "realtime",
         "rerank",
         "decisions",
-        "systemOne"
+        "systemOne",
+        "transcription",
+        "speech",
+        "audioTranslation",
+        "imageGeneration",
+        "imageEdit",
+        "imageVariation",
+        "ocr"
       ]
     },
     "LocalBackendPolicies": {
@@ -14032,6 +14228,14 @@
           },
           "default": []
         },
+        "concurrencyLimit": {
+          "description": "Limits on in-flight requests, counted per key on this proxy instance.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConcurrencyLimit"
+          },
+          "default": []
+        },
         "remoteRateLimit": {
           "description": "Remote rate limit checks for incoming requests.",
           "anyOf": [
@@ -14471,6 +14675,10 @@
           "title": "localRateLimit"
         },
         {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/concurrencyLimit",
+          "title": "concurrencyLimit"
+        },
+        {
           "$ref": "#/$defs/LocalLLMPolicy/properties/remoteRateLimit",
           "title": "remoteRateLimit"
         },
@@ -14558,6 +14766,10 @@
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/localRateLimit",
           "title": "localRateLimit"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/concurrencyLimit",
+          "title": "concurrencyLimit"
         },
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/remoteRateLimit",

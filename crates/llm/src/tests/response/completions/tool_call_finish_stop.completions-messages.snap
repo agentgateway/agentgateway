@@ -39,7 +39,7 @@ info:
       }
     ],
     "model": "gemini-3.8-flash",
-    "stop_reason": "end_turn",
+    "stop_reason": "tool_use",
     "stop_sequence": null,
     "usage": {
       "input_tokens": 25,
@@ -68,7 +68,7 @@ info:
             }
           }
         ],
-        "finish_reason": "end_turn"
+        "finish_reason": "tool_use"
       }
     ]
   }

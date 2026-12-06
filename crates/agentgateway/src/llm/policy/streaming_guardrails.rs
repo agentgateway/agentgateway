@@ -33,7 +33,7 @@ use tokio_util::codec::Decoder;
 use tracing::warn;
 
 use super::{FailureMode, ResponseGuard, StreamingEvaluator, StreamingGuardrailOutcome};
-use crate::cel::RequestSnapshot;
+use crate::cel::{LLMContext, RequestSnapshot};
 use crate::llm::policy::{Policy, PromptGuard};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::log::GuardrailLog;
@@ -109,6 +109,7 @@ pub fn make_evaluator(
 	client: PolicyClient,
 	http_headers: HeaderMap,
 	original: Option<Arc<RequestSnapshot>>,
+	llm: Option<Arc<LLMContext>>,
 	guardrail_log: GuardrailLog,
 ) -> Box<dyn StreamingEvaluator> {
 	Box::new(ResponseGuardEvaluator {
@@ -116,6 +117,7 @@ pub fn make_evaluator(
 		client,
 		http_headers,
 		original,
+		llm,
 		guardrail_log,
 		worst_action: GuardrailAction::Allow,
 	})
@@ -126,6 +128,7 @@ struct ResponseGuardEvaluator {
 	client: PolicyClient,
 	http_headers: HeaderMap,
 	original: Option<Arc<RequestSnapshot>>,
+	llm: Option<Arc<LLMContext>>,
 	guardrail_log: GuardrailLog,
 	// Fold window results into one metric for the stream.
 	worst_action: GuardrailAction,
@@ -162,6 +165,7 @@ impl StreamingEvaluator for ResponseGuardEvaluator {
 				&self.client,
 				&self.http_headers,
 				self.original.as_deref(),
+				self.llm.as_deref(),
 				Some(&window_log),
 			)
 			.await

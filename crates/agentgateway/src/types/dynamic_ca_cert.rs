@@ -15,16 +15,18 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::server::ResolvesServerCert;
 use rustls::sign::CertifiedKey;
 
+use crate::control::caclient::EccCurve;
 use crate::transport::tls;
 use crate::types::agent::{ServerTLSConfig, TLSVersion};
 
 struct DynamicCa {
 	cert_der: Vec<u8>,
 	issuer: Issuer<'static, KeyPair>,
+	ecc_curve: EccCurve,
 }
 
 impl DynamicCa {
-	fn from_pem(cert_pem: &[u8], key_pem: &[u8]) -> anyhow::Result<Self> {
+	fn from_pem(cert_pem: &[u8], key_pem: &[u8], ecc_curve: EccCurve) -> anyhow::Result<Self> {
 		let cert_pem_str = std::str::from_utf8(cert_pem)?;
 		let key_pem_str = std::str::from_utf8(key_pem)?;
 
@@ -37,7 +39,11 @@ impl DynamicCa {
 		let key_pair = KeyPair::from_pem(key_pem_str)?;
 		let issuer = Issuer::from_ca_cert_pem(cert_pem_str, key_pair)?;
 
-		Ok(Self { cert_der, issuer })
+		Ok(Self {
+			cert_der,
+			issuer,
+			ecc_curve,
+		})
 	}
 
 	fn generate_leaf_cert(&self, domain: &str) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
@@ -48,7 +54,11 @@ impl DynamicCa {
 		params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
 		params.use_authority_key_identifier_extension = true;
 
-		let leaf_key = KeyPair::generate()?;
+		let algorithm = match self.ecc_curve {
+			EccCurve::P256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+			EccCurve::P384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+		};
+		let leaf_key = KeyPair::generate_for(algorithm)?;
 		let leaf_cert = params.signed_by(&leaf_key, &self.issuer)?;
 
 		Ok((leaf_cert.der().to_vec(), leaf_key.serialize_der()))
@@ -164,7 +174,11 @@ pub(super) fn build_dynamic_ca_server_config(
 		.expect("server config must be valid")
 		.with_no_client_auth()
 		.with_cert_resolver(Arc::new(DynamicCaCertResolver {
-			ca: Arc::new(DynamicCa::from_pem(ca_cert_pem, ca_key_pem)?),
+			ca: Arc::new(DynamicCa::from_pem(
+				ca_cert_pem,
+				ca_key_pem,
+				cache_config.ecc_curve,
+			)?),
 			provider,
 			cache: Cache::new(cache_config.capacity),
 			cache_ttl: cache_config.ttl,
@@ -255,8 +269,12 @@ mod tests {
 
 		DynamicCaCertResolver {
 			ca: Arc::new(
-				DynamicCa::from_pem(ca_cert.pem().as_bytes(), ca_key.serialize_pem().as_bytes())
-					.expect("parse CA"),
+				DynamicCa::from_pem(
+					ca_cert.pem().as_bytes(),
+					ca_key.serialize_pem().as_bytes(),
+					EccCurve::default(),
+				)
+				.expect("parse CA"),
 			),
 			provider: tls::provider(),
 			cache: Cache::new(crate::DynamicCaCertCacheConfig::default().capacity),
@@ -301,9 +319,12 @@ mod tests {
 		let ca_cert = ca_params("dynamic CA")
 			.self_signed(&ca_key)
 			.expect("generate CA cert");
-		let dynamic_ca =
-			DynamicCa::from_pem(ca_cert.pem().as_bytes(), ca_key.serialize_pem().as_bytes())
-				.expect("parse CA");
+		let dynamic_ca = DynamicCa::from_pem(
+			ca_cert.pem().as_bytes(),
+			ca_key.serialize_pem().as_bytes(),
+			EccCurve::default(),
+		)
+		.expect("parse CA");
 
 		let (leaf_der, _) = dynamic_ca
 			.generate_leaf_cert("example.com")
@@ -334,6 +355,7 @@ mod tests {
 		let dynamic_ca = DynamicCa::from_pem(
 			intermediate_cert.pem().as_bytes(),
 			intermediate_key.serialize_pem().as_bytes(),
+			EccCurve::default(),
 		)
 		.expect("parse intermediate CA");
 		let resolver = DynamicCaCertResolver {

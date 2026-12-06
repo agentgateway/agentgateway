@@ -49,6 +49,20 @@ func translateCustomProviderFormat(format agentgateway.ProviderFormat) (api.AIBa
 		return api.AIBackend_DECISIONS, nil
 	case agentgateway.ProviderFormatSystemOne:
 		return api.AIBackend_SYSTEM_ONE, nil
+	case agentgateway.ProviderFormatTranscription:
+		return api.AIBackend_TRANSCRIPTION, nil
+	case agentgateway.ProviderFormatSpeech:
+		return api.AIBackend_SPEECH, nil
+	case agentgateway.ProviderFormatAudioTranslation:
+		return api.AIBackend_AUDIO_TRANSLATION, nil
+	case agentgateway.ProviderFormatImageGeneration:
+		return api.AIBackend_IMAGE_GENERATION, nil
+	case agentgateway.ProviderFormatImageEdit:
+		return api.AIBackend_IMAGE_EDIT, nil
+	case agentgateway.ProviderFormatImageVariation:
+		return api.AIBackend_IMAGE_VARIATION, nil
+	case agentgateway.ProviderFormatOCR:
+		return api.AIBackend_OCR, nil
 	default:
 		return api.AIBackend_PROVIDER_FORMAT_UNSPECIFIED, fmt.Errorf("unsupported custom provider format %q", format)
 	}

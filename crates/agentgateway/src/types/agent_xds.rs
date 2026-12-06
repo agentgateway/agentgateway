@@ -390,6 +390,7 @@ impl TryFrom<proto::agent::tls_config::KeyExchangeGroup>
 			proto::agent::tls_config::KeyExchangeGroup::P256 => Ok(Kx::P256),
 			proto::agent::tls_config::KeyExchangeGroup::P384 => Ok(Kx::P384),
 			proto::agent::tls_config::KeyExchangeGroup::X25519Mlkem768 => Ok(Kx::X25519_MLKEM768),
+			proto::agent::tls_config::KeyExchangeGroup::Mlkem1024 => Ok(Kx::MLKEM1024),
 		}
 	}
 }
@@ -447,7 +448,7 @@ fn server_tls_config_from_proto(
 					.to_string(),
 			);
 		}
-		return ServerTLSConfig::spiffe(default_alpns);
+		return ServerTLSConfig::spiffe(default_alpns, value.spiffe_additional_trust_domains.clone());
 	}
 
 	if certificate_source == proto::agent::tls_config::CertificateSource::DynamicCa {
@@ -891,6 +892,13 @@ fn convert_provider_format(
 		Ok(ProtoFormat::Rerank) => Ok(llm::custom::ProviderFormat::Rerank),
 		Ok(ProtoFormat::Decisions) => Ok(llm::custom::ProviderFormat::Decisions),
 		Ok(ProtoFormat::SystemOne) => Ok(llm::custom::ProviderFormat::SystemOne),
+		Ok(ProtoFormat::Transcription) => Ok(llm::custom::ProviderFormat::Transcription),
+		Ok(ProtoFormat::Speech) => Ok(llm::custom::ProviderFormat::Speech),
+		Ok(ProtoFormat::AudioTranslation) => Ok(llm::custom::ProviderFormat::AudioTranslation),
+		Ok(ProtoFormat::ImageGeneration) => Ok(llm::custom::ProviderFormat::ImageGeneration),
+		Ok(ProtoFormat::ImageEdit) => Ok(llm::custom::ProviderFormat::ImageEdit),
+		Ok(ProtoFormat::ImageVariation) => Ok(llm::custom::ProviderFormat::ImageVariation),
+		Ok(ProtoFormat::Ocr) => Ok(llm::custom::ProviderFormat::Ocr),
 		Err(_) => Err(ProtoError::Generic(format!(
 			"AI backend custom provider at index {provider_idx} has unknown supported format value {proto_format}"
 		))),
@@ -1037,7 +1045,7 @@ fn convert_backend_ai_policy(
 						llm::policy::RequestGuardKind::Regex(convert_regex_rules(rr, diagnostics))
 					},
 					Kind::Webhook(wh) => {
-						llm::policy::RequestGuardKind::Webhook(convert_webhook(wh, diagnostics)?)
+						llm::policy::RequestGuardKind::Webhook(convert_webhook(wh, diagnostics, false)?)
 					},
 					Kind::OpenaiModeration(m) => {
 						let pols =
@@ -1111,7 +1119,7 @@ fn convert_backend_ai_policy(
 					llm::policy::ResponseGuardKind::Regex(convert_regex_rules(rr, diagnostics))
 				},
 				response_guard::Kind::Webhook(wh) => {
-					llm::policy::ResponseGuardKind::Webhook(convert_webhook(wh, diagnostics).ok()?)
+					llm::policy::ResponseGuardKind::Webhook(convert_webhook(wh, diagnostics, true).ok()?)
 				},
 				response_guard::Kind::GoogleModelArmor(gma) => {
 					let pols =
@@ -1809,6 +1817,7 @@ impl ModelRoute {
 						.collect::<Result<Vec<_>, _>>()?,
 				};
 				ModelRouteKind::Concrete(llm::model_router::ModelRoute {
+					route_key: Some(strng::new(&s.key)),
 					discovery: concrete.discovery_provider.as_ref().and_then(|provider| {
 						// Invalid providers are reported by the backend carrying the same config.
 						let provider_config = concrete
@@ -1860,6 +1869,7 @@ impl ModelRoute {
 									model: target.model.clone(),
 									weight: target.weight as usize,
 									invalid: target.invalid,
+									route: target.route.as_deref().map(strng::new),
 								})
 								.collect(),
 						)
@@ -1888,6 +1898,7 @@ impl ModelRoute {
 									)
 								}),
 								invalid: target.invalid,
+								route: target.route.as_deref().map(strng::new),
 							});
 						}
 						llm::model_router::VirtualModelRouting::Conditional(targets)
@@ -1967,6 +1978,7 @@ impl ModelRoute {
 								},
 								None => llm::router_callout::VirtualModelCalloutFailureMode::FailClosed,
 							},
+							fallback_route: callout.fallback_route.as_deref().map(strng::new),
 							cache,
 							cache_store: None,
 						};
@@ -2871,6 +2883,30 @@ fn traffic_policy_from_proto(
 			TrafficPolicy::LocalRateLimit(RequestPolicy::single(http::localratelimit::RateLimits(
 				rules,
 			)))
+		},
+		Some(tps::Kind::ConcurrencyLimit(cl)) => {
+			let rules = cl
+				.rules
+				.iter()
+				.enumerate()
+				.map(|(i, rule)| {
+					let key = rule
+						.key
+						.as_deref()
+						.filter(|k| !k.trim().is_empty())
+						.map(|k| {
+							permissive_cel_expression_arc(
+								diagnostics,
+								format!("concurrencyLimit.rules[{i}].key"),
+								k,
+							)
+						});
+					http::concurrencylimit::ConcurrencyLimit::new(rule.limit, key)
+				})
+				.collect::<Vec<_>>();
+			TrafficPolicy::ConcurrencyLimit(RequestPolicy::single(
+				http::concurrencylimit::ConcurrencyLimits(rules),
+			))
 		},
 		Some(tps::Kind::ExtAuthz(ea)) => TrafficPolicy::ExtAuthz(RequestPolicy::single(
 			external_auth_from_proto(ea, diagnostics)?,
@@ -4215,6 +4251,7 @@ fn conditional_traffic_policy_to_policy(
 		TrafficPolicy::ExtAuthz(_) => build!(ExtAuthz),
 		TrafficPolicy::ExtProc(_) => build!(ExtProc),
 		TrafficPolicy::LocalRateLimit(_) => build!(LocalRateLimit),
+		TrafficPolicy::ConcurrencyLimit(_) => build!(ConcurrencyLimit),
 		TrafficPolicy::RemoteRateLimit(_) => build!(RemoteRateLimit),
 		TrafficPolicy::JwtAuth(_) => build!(JwtAuth),
 		TrafficPolicy::Oidc(_) => build!(Oidc),
@@ -4245,6 +4282,7 @@ fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 		TrafficPolicy::AI(_) => "ai",
 		TrafficPolicy::Authorization(_) => "authorization",
 		TrafficPolicy::LocalRateLimit(_) => "localRateLimit",
+		TrafficPolicy::ConcurrencyLimit(_) => "concurrencyLimit",
 		TrafficPolicy::RemoteRateLimit(_) => "remoteRateLimit",
 		TrafficPolicy::ExtAuthz(_) => "extAuthz",
 		TrafficPolicy::SubstrateEgress(_) => "substrateEgress",
@@ -4408,6 +4446,14 @@ fn convert_azure_content_safety(
 			.as_ref()
 			.map(|at| llm::policy::AnalyzeTextConfig {
 				severity_threshold: at.severity_threshold,
+				category_thresholds: at.category_thresholds.as_ref().map(|ct| {
+					llm::policy::CategoryThresholds {
+						hate: ct.hate,
+						self_harm: ct.self_harm,
+						sexual: ct.sexual,
+						violence: ct.violence,
+					}
+				}),
 				api_version: at.api_version.as_ref().map(strng::new),
 				blocklist_names: if at.blocklist_names.is_empty() {
 					None
@@ -4425,17 +4471,21 @@ fn convert_azure_content_safety(
 	}
 }
 
+/// Converts a webhook guard. With `skip_invalid_policies`, an inline policy that fails to convert
+/// is dropped instead of failing the whole webhook.
 fn convert_webhook(
 	w: &proto::agent::backend_policy_spec::ai::Webhook,
 	diagnostics: &mut Diagnostics,
+	skip_invalid_policies: bool,
 ) -> Result<llm::policy::Webhook, ProtoError> {
-	// The xDS Webhook message carries no inline backend policies yet; a
-	// named Backend reference still brings its own policies with it.
-	let target: RetryableBackend = SimpleBackendReferenceWithPolicies {
+	let target = RetryableBackend {
 		target: Arc::new(resolve_simple_reference(w.backend.as_ref())),
-		policies: vec![],
-	}
-	.into();
+		policies: retryable_backend_policies_from_proto(
+			&w.inline_policies,
+			diagnostics,
+			skip_invalid_policies,
+		)?,
+	};
 
 	let forward_header_matches = convert_header_match(
 		diagnostics,
@@ -4749,6 +4799,7 @@ mod tests {
 				api_version: Some("2024-09-01".to_string()),
 				blocklist_names: vec!["list-a".to_string()],
 				halt_on_blocklist_hit: Some(true),
+				category_thresholds: None,
 			}),
 			detect_jailbreak: Some(DetectJailbreak {
 				api_version: Some("2024-02-15-preview".to_string()),
@@ -4787,6 +4838,7 @@ mod tests {
 		assert_eq!(at.api_version.as_deref(), Some("2024-09-01"));
 		assert_eq!(at.blocklist_names, Some(vec!["list-a".to_string()]));
 		assert_eq!(at.halt_on_blocklist_hit, Some(true));
+		assert!(at.category_thresholds.is_none());
 		assert_eq!(
 			req
 				.detect_jailbreak
@@ -4806,6 +4858,85 @@ mod tests {
 			resp.detect_jailbreak.is_none(),
 			"jailbreak detection is request-only"
 		);
+	}
+
+	#[test]
+	fn azure_category_thresholds_from_proto() {
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::AnalyzeText;
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::analyze_text::CategoryThresholds;
+		use proto::agent::backend_policy_spec::ai::{AzureContentSafety, PromptGuard, RequestGuard};
+
+		let acs = AzureContentSafety {
+			endpoint: "test.cognitiveservices.azure.com".to_string(),
+			analyze_text: Some(AnalyzeText {
+				category_thresholds: Some(CategoryThresholds {
+					hate: Some(4),
+					self_harm: Some(2),
+					sexual: Some(4),
+					violence: Some(6),
+				}),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let ai = Ai {
+			prompt_guard: Some(PromptGuard {
+				request: vec![RequestGuard {
+					rejection: None,
+					kind: Some(Kind::AzureContentSafety(acs)),
+					scope: vec![],
+				}],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let pg = convert_backend_ai_policy(&ai, &mut Diagnostics::default())
+			.unwrap()
+			.prompt_guard
+			.unwrap();
+		let llm::policy::RequestGuardKind::AzureContentSafety(req) = &pg.request[0].kind else {
+			panic!("expected azure content safety request guard");
+		};
+		let at = req.analyze_text.as_ref().unwrap();
+		assert_eq!(at.severity_threshold, None);
+		let ct = at.category_thresholds.as_ref().unwrap();
+		assert_eq!(ct.hate, Some(4));
+		assert_eq!(ct.self_harm, Some(2));
+		assert_eq!(ct.sexual, Some(4));
+		assert_eq!(ct.violence, Some(6));
+	}
+
+	#[test]
+	fn azure_thresholds_mutually_exclusive_from_proto() {
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::AnalyzeText;
+		use proto::agent::backend_policy_spec::ai::azure_content_safety::analyze_text::CategoryThresholds;
+		use proto::agent::backend_policy_spec::ai::{AzureContentSafety, PromptGuard, RequestGuard};
+
+		let acs = AzureContentSafety {
+			endpoint: "test.cognitiveservices.azure.com".to_string(),
+			analyze_text: Some(AnalyzeText {
+				severity_threshold: Some(2),
+				category_thresholds: Some(CategoryThresholds {
+					hate: Some(4),
+					..Default::default()
+				}),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let ai = Ai {
+			prompt_guard: Some(PromptGuard {
+				request: vec![RequestGuard {
+					rejection: None,
+					kind: Some(Kind::AzureContentSafety(acs)),
+					scope: vec![],
+				}],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let err = convert_backend_ai_policy(&ai, &mut Diagnostics::default()).unwrap_err();
+		assert!(err.to_string().contains("mutually exclusive"), "{err}");
 	}
 
 	#[test]
@@ -6205,11 +6336,13 @@ mod tests {
 				routing: Some(Routing::Weighted(Weighted {
 					targets: vec![
 						weighted::Target {
+							route: None,
 							model: "openai/gpt-5-mini".to_string(),
 							weight: 40,
 							invalid: true,
 						},
 						weighted::Target {
+							route: None,
 							model: "anthropic/claude-haiku-4-5".to_string(),
 							weight: 60,
 							invalid: false,
@@ -6259,11 +6392,13 @@ mod tests {
 				routing: Some(Routing::Conditional(Conditional {
 					targets: vec![
 						conditional::Target {
+							route: None,
 							model: "gpt-5-large".to_string(),
 							when: Some(r#"request.headers["x-tier"] == "premium""#.to_string()),
 							invalid: true,
 						},
 						conditional::Target {
+							route: None,
 							model: "gpt-5-mini".to_string(),
 							when: None,
 							invalid: false,
@@ -6310,11 +6445,13 @@ mod tests {
 				routing: Some(Routing::Conditional(Conditional {
 					targets: vec![
 						conditional::Target {
+							route: None,
 							model: "gpt-5-mini".to_string(),
 							when: None,
 							invalid: false,
 						},
 						conditional::Target {
+							route: None,
 							model: "gpt-5-large".to_string(),
 							when: Some("true".to_string()),
 							invalid: false,
@@ -6879,9 +7016,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert!(
 			result.headers.is_empty(),
 			"empty headers map should produce empty vec"
@@ -6904,9 +7042,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert_eq!(result.headers.len(), 2, "both headers should be parsed");
 		// Verify header names are valid
 		let names: std::collections::HashSet<_> =
@@ -6933,9 +7072,10 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
-		let result = convert_webhook(&wh, &mut diag)?;
+		let result = convert_webhook(&wh, &mut diag, false)?;
 		assert_eq!(result.headers.len(), 1);
 		// :path is a valid pseudo-header
 		let p = &result.headers[0];
@@ -6959,10 +7099,11 @@ mod tests {
 			forward_header_matches: vec![],
 			failure_mode: 0,
 			action: 0,
+			inline_policies: vec![],
 		};
 		let mut diag = Diagnostics::default();
 		// convert_webhook returns Result, but invalid header names produce warnings not errors
-		let result = convert_webhook(&wh, &mut diag)
+		let result = convert_webhook(&wh, &mut diag, false)
 			.expect("invalid header names should produce warnings, not errors");
 		assert_eq!(
 			result.headers.len(),

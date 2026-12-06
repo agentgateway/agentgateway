@@ -70,73 +70,20 @@ spec:
                       annotations:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Annotations is an unstructured key value map stored with a resource that may be
-                          set by external tools to store and retrieve arbitrary metadata. They are not
-                          queryable and should be preserved when modifying objects.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations
+                        description: Annotations to add to the generated resource.
                         type: object
                       labels:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Map of string keys and values that can be used to organize and categorize
-                          (scope and select) objects. May match selectors of replication controllers
-                          and services.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels
+                        description: Labels to add to the generated resource.
                         type: object
                     type: object
                   spec:
-                    description: "`spec` provides an opaque mechanism to configure
-                      the resource spec.\nThis field accepts a complete or partial
-                      Kubernetes resource spec, such\nas `PodSpec` or `ServiceSpec`,
-                      and will be merged with the generated\nconfiguration using **Strategic
-                      Merge Patch** semantics.\n\n# Application Order\n\nOverlays
-                      are applied after all typed configuration fields from both levels.\nThe
-                      full merge order is:\n\n 1. `GatewayClass` typed configuration
-                      fields\n 2. `Gateway` typed configuration fields\n 3. `GatewayClass`
-                      overlays\n 4. `Gateway` overlays (can override all previous
-                      values)\n\n# Strategic Merge Patch & Deletion Guide\n\nThis
-                      merge strategy allows you to override individual fields, merge
-                      lists, or delete items\nwithout needing to provide the entire
-                      resource definition.\n\n**1. Replacing Values (Scalars):**\nSimple
-                      fields (strings, integers, booleans) in your config will overwrite
-                      the generated defaults.\n\n**2. Merging Lists (Append/Merge):**\nLists
-                      with \"merge keys\", like `containers` which merges on `name`,
-                      or\n`tolerations` which merges on `key`,\nwill append your items
-                      to the generated list, or update existing items if keys match.\n\n**3.
-                      Deleting Fields or List Items ($patch: delete):**\nTo remove
-                      a field or list item from the generated resource, use the\n`$patch:
-                      delete` directive. This works for both map fields and list items,\nand
-                      is the recommended approach because it works with both client-side\nand
-                      server-side apply.\n\n\tspec:\n\t  template:\n\t    spec:\n\t
-                      \     # Delete pod-level securityContext\n\t      securityContext:\n\t
-                      \       $patch: delete\n\t      # Delete nodeSelector\n\t      nodeSelector:\n\t
-                      \       $patch: delete\n\t      containers:\n\t      # Be sure
-                      to use the correct proxy name here or you will add a\n\t      #
-                      container instead of modifying a container.\n\t      - name:
-                      proxy-name\n\t        # Delete container-level securityContext\n\t
-                      \       securityContext:\n\t          $patch: delete\n\n**4.
-                      Null Values (server-side apply only):**\nSetting a field to
-                      `null` can also remove it, but this ONLY works with\n`kubectl
-                      apply --server-side` or equivalent. With regular client-side\n`kubectl
-                      apply`, null values are stripped by kubectl before reaching\nthe
-                      API server, so the deletion won't occur. Prefer `$patch: delete`\nfor
-                      consistent behavior across both apply modes.\n\n\tspec:\n\t
-                      \ template:\n\t    spec:\n\t      nodeSelector: null  # Removes
-                      nodeSelector (server-side apply only!)\n\n**5. Replacing Maps
-                      Entirely ($patch: replace):**\nTo replace an entire map with
-                      your values (instead of merging), use `$patch: replace`.\nThis
-                      removes all existing keys and replaces them with only your specified
-                      keys.\n\n\tspec:\n\t  template:\n\t    spec:\n\t      nodeSelector:\n\t
-                      \       $patch: replace\n\t        custom-key: custom-value\n\n**6.
-                      Replacing Lists Entirely ($patch: replace):**\nIf you want to
-                      strictly define a list and ignore all generated defaults, use
-                      `$patch: replace`.\n\n\tservice:\n\t  spec:\n\t    ports:\n\t
-                      \   - $patch: replace\n\t    - name: http\n\t      port: 80\n\t
-                      \     targetPort: 8080\n\t      protocol: TCP\n\t    - name:
-                      https\n\t      port: 443\n\t      targetPort: 8443\n\t      protocol:
-                      TCP"
+                    description: |-
+                      Partial resource spec merged using strategic merge patch. For a Deployment, put pod fields
+                      under `template.spec`. GatewayClass overlays apply after typed fields, followed by Gateway
+                      overlays. Use `$patch: delete` to remove a field or list item and `$patch: replace` to replace
+                      a whole map or list.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                 type: object
@@ -155,90 +102,29 @@ spec:
                       annotations:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Annotations is an unstructured key value map stored with a resource that may be
-                          set by external tools to store and retrieve arbitrary metadata. They are not
-                          queryable and should be preserved when modifying objects.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations
+                        description: Annotations to add to the generated resource.
                         type: object
                       labels:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Map of string keys and values that can be used to organize and categorize
-                          (scope and select) objects. May match selectors of replication controllers
-                          and services.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels
+                        description: Labels to add to the generated resource.
                         type: object
                     type: object
                   spec:
-                    description: "`spec` provides an opaque mechanism to configure
-                      the resource spec.\nThis field accepts a complete or partial
-                      Kubernetes resource spec, such\nas `PodSpec` or `ServiceSpec`,
-                      and will be merged with the generated\nconfiguration using **Strategic
-                      Merge Patch** semantics.\n\n# Application Order\n\nOverlays
-                      are applied after all typed configuration fields from both levels.\nThe
-                      full merge order is:\n\n 1. `GatewayClass` typed configuration
-                      fields\n 2. `Gateway` typed configuration fields\n 3. `GatewayClass`
-                      overlays\n 4. `Gateway` overlays (can override all previous
-                      values)\n\n# Strategic Merge Patch & Deletion Guide\n\nThis
-                      merge strategy allows you to override individual fields, merge
-                      lists, or delete items\nwithout needing to provide the entire
-                      resource definition.\n\n**1. Replacing Values (Scalars):**\nSimple
-                      fields (strings, integers, booleans) in your config will overwrite
-                      the generated defaults.\n\n**2. Merging Lists (Append/Merge):**\nLists
-                      with \"merge keys\", like `containers` which merges on `name`,
-                      or\n`tolerations` which merges on `key`,\nwill append your items
-                      to the generated list, or update existing items if keys match.\n\n**3.
-                      Deleting Fields or List Items ($patch: delete):**\nTo remove
-                      a field or list item from the generated resource, use the\n`$patch:
-                      delete` directive. This works for both map fields and list items,\nand
-                      is the recommended approach because it works with both client-side\nand
-                      server-side apply.\n\n\tspec:\n\t  template:\n\t    spec:\n\t
-                      \     # Delete pod-level securityContext\n\t      securityContext:\n\t
-                      \       $patch: delete\n\t      # Delete nodeSelector\n\t      nodeSelector:\n\t
-                      \       $patch: delete\n\t      containers:\n\t      # Be sure
-                      to use the correct proxy name here or you will add a\n\t      #
-                      container instead of modifying a container.\n\t      - name:
-                      proxy-name\n\t        # Delete container-level securityContext\n\t
-                      \       securityContext:\n\t          $patch: delete\n\n**4.
-                      Null Values (server-side apply only):**\nSetting a field to
-                      `null` can also remove it, but this ONLY works with\n`kubectl
-                      apply --server-side` or equivalent. With regular client-side\n`kubectl
-                      apply`, null values are stripped by kubectl before reaching\nthe
-                      API server, so the deletion won't occur. Prefer `$patch: delete`\nfor
-                      consistent behavior across both apply modes.\n\n\tspec:\n\t
-                      \ template:\n\t    spec:\n\t      nodeSelector: null  # Removes
-                      nodeSelector (server-side apply only!)\n\n**5. Replacing Maps
-                      Entirely ($patch: replace):**\nTo replace an entire map with
-                      your values (instead of merging), use `$patch: replace`.\nThis
-                      removes all existing keys and replaces them with only your specified
-                      keys.\n\n\tspec:\n\t  template:\n\t    spec:\n\t      nodeSelector:\n\t
-                      \       $patch: replace\n\t        custom-key: custom-value\n\n**6.
-                      Replacing Lists Entirely ($patch: replace):**\nIf you want to
-                      strictly define a list and ignore all generated defaults, use
-                      `$patch: replace`.\n\n\tservice:\n\t  spec:\n\t    ports:\n\t
-                      \   - $patch: replace\n\t    - name: http\n\t      port: 80\n\t
-                      \     targetPort: 8080\n\t      protocol: TCP\n\t    - name:
-                      https\n\t      port: 443\n\t      targetPort: 8443\n\t      protocol:
-                      TCP"
+                    description: |-
+                      Partial resource spec merged using strategic merge patch. For a Deployment, put pod fields
+                      under `template.spec`. GatewayClass overlays apply after typed fields, followed by Gateway
+                      overlays. Use `$patch: delete` to remove a field or list item and `$patch: replace` to replace
+                      a whole map or list.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                 type: object
               env:
                 description: |-
-                  Container environment variables. These override any existing
-                  values. If you want to delete an environment variable entirely, use
-                  `$patch: delete` with an overlay instead. Note that
-                  [variable
-                  expansion](https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/)
-                  does apply, but is highly discouraged -- to set dependent environment
-                  variables, you can use `$(VAR_NAME)`, but it's highly discouraged.
-                  `$$(VAR_NAME)` avoids expansion and results in a literal
-                  `$(VAR_NAME)`.
-
-                  If `SESSION_KEY` is specified, it takes precedence over the
-                  controller-managed per-`Gateway` session key `Secret`.
+                  Container environment variables, overriding existing values; to delete one, use
+                  `$patch: delete` in an overlay. `$(VAR_NAME)` expansion applies but is discouraged;
+                  `$$(VAR_NAME)` yields a literal. `SESSION_KEY` takes precedence over the controller-managed per-`Gateway`
+                  session key `Secret`.
                 items:
                   description: EnvVar represents an environment variable present in
                     a Container.
@@ -249,16 +135,9 @@ spec:
                         May consist of any printable ASCII characters except '='.
                       type: string
                     value:
-                      description: |-
-                        Variable references $(VAR_NAME) are expanded
-                        using the previously defined environment variables in the container and
-                        any service environment variables. If a variable cannot be resolved,
-                        the reference in the input string will be unchanged. Double $$ are reduced
-                        to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
-                        "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
-                        Escaped references will never be expanded, regardless of whether the variable
-                        exists or not.
-                        Defaults to "".
+                      description: Variable value. `$(VAR_NAME)` references to previously
+                        defined variables are expanded; `$$` escapes them. Defaults
+                        to ""
                       type: string
                     valueFrom:
                       description: Source for the environment variable's value. Cannot
@@ -404,73 +283,20 @@ spec:
                       annotations:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Annotations is an unstructured key value map stored with a resource that may be
-                          set by external tools to store and retrieve arbitrary metadata. They are not
-                          queryable and should be preserved when modifying objects.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations
+                        description: Annotations to add to the generated resource.
                         type: object
                       labels:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Map of string keys and values that can be used to organize and categorize
-                          (scope and select) objects. May match selectors of replication controllers
-                          and services.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels
+                        description: Labels to add to the generated resource.
                         type: object
                     type: object
                   spec:
-                    description: "`spec` provides an opaque mechanism to configure
-                      the resource spec.\nThis field accepts a complete or partial
-                      Kubernetes resource spec, such\nas `PodSpec` or `ServiceSpec`,
-                      and will be merged with the generated\nconfiguration using **Strategic
-                      Merge Patch** semantics.\n\n# Application Order\n\nOverlays
-                      are applied after all typed configuration fields from both levels.\nThe
-                      full merge order is:\n\n 1. `GatewayClass` typed configuration
-                      fields\n 2. `Gateway` typed configuration fields\n 3. `GatewayClass`
-                      overlays\n 4. `Gateway` overlays (can override all previous
-                      values)\n\n# Strategic Merge Patch & Deletion Guide\n\nThis
-                      merge strategy allows you to override individual fields, merge
-                      lists, or delete items\nwithout needing to provide the entire
-                      resource definition.\n\n**1. Replacing Values (Scalars):**\nSimple
-                      fields (strings, integers, booleans) in your config will overwrite
-                      the generated defaults.\n\n**2. Merging Lists (Append/Merge):**\nLists
-                      with \"merge keys\", like `containers` which merges on `name`,
-                      or\n`tolerations` which merges on `key`,\nwill append your items
-                      to the generated list, or update existing items if keys match.\n\n**3.
-                      Deleting Fields or List Items ($patch: delete):**\nTo remove
-                      a field or list item from the generated resource, use the\n`$patch:
-                      delete` directive. This works for both map fields and list items,\nand
-                      is the recommended approach because it works with both client-side\nand
-                      server-side apply.\n\n\tspec:\n\t  template:\n\t    spec:\n\t
-                      \     # Delete pod-level securityContext\n\t      securityContext:\n\t
-                      \       $patch: delete\n\t      # Delete nodeSelector\n\t      nodeSelector:\n\t
-                      \       $patch: delete\n\t      containers:\n\t      # Be sure
-                      to use the correct proxy name here or you will add a\n\t      #
-                      container instead of modifying a container.\n\t      - name:
-                      proxy-name\n\t        # Delete container-level securityContext\n\t
-                      \       securityContext:\n\t          $patch: delete\n\n**4.
-                      Null Values (server-side apply only):**\nSetting a field to
-                      `null` can also remove it, but this ONLY works with\n`kubectl
-                      apply --server-side` or equivalent. With regular client-side\n`kubectl
-                      apply`, null values are stripped by kubectl before reaching\nthe
-                      API server, so the deletion won't occur. Prefer `$patch: delete`\nfor
-                      consistent behavior across both apply modes.\n\n\tspec:\n\t
-                      \ template:\n\t    spec:\n\t      nodeSelector: null  # Removes
-                      nodeSelector (server-side apply only!)\n\n**5. Replacing Maps
-                      Entirely ($patch: replace):**\nTo replace an entire map with
-                      your values (instead of merging), use `$patch: replace`.\nThis
-                      removes all existing keys and replaces them with only your specified
-                      keys.\n\n\tspec:\n\t  template:\n\t    spec:\n\t      nodeSelector:\n\t
-                      \       $patch: replace\n\t        custom-key: custom-value\n\n**6.
-                      Replacing Lists Entirely ($patch: replace):**\nIf you want to
-                      strictly define a list and ignore all generated defaults, use
-                      `$patch: replace`.\n\n\tservice:\n\t  spec:\n\t    ports:\n\t
-                      \   - $patch: replace\n\t    - name: http\n\t      port: 80\n\t
-                      \     targetPort: 8080\n\t      protocol: TCP\n\t    - name:
-                      https\n\t      port: 443\n\t      targetPort: 8443\n\t      protocol:
-                      TCP"
+                    description: |-
+                      Partial resource spec merged using strategic merge patch. For a Deployment, put pod fields
+                      under `template.spec`. GatewayClass overlays apply after typed fields, followed by Gateway
+                      overlays. Use `$patch: delete` to remove a field or list item and `$patch: replace` to replace
+                      a whole map or list.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                 type: object
@@ -598,88 +424,27 @@ spec:
                       annotations:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Annotations is an unstructured key value map stored with a resource that may be
-                          set by external tools to store and retrieve arbitrary metadata. They are not
-                          queryable and should be preserved when modifying objects.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations
+                        description: Annotations to add to the generated resource.
                         type: object
                       labels:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Map of string keys and values that can be used to organize and categorize
-                          (scope and select) objects. May match selectors of replication controllers
-                          and services.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels
+                        description: Labels to add to the generated resource.
                         type: object
                     type: object
                   spec:
-                    description: "`spec` provides an opaque mechanism to configure
-                      the resource spec.\nThis field accepts a complete or partial
-                      Kubernetes resource spec, such\nas `PodSpec` or `ServiceSpec`,
-                      and will be merged with the generated\nconfiguration using **Strategic
-                      Merge Patch** semantics.\n\n# Application Order\n\nOverlays
-                      are applied after all typed configuration fields from both levels.\nThe
-                      full merge order is:\n\n 1. `GatewayClass` typed configuration
-                      fields\n 2. `Gateway` typed configuration fields\n 3. `GatewayClass`
-                      overlays\n 4. `Gateway` overlays (can override all previous
-                      values)\n\n# Strategic Merge Patch & Deletion Guide\n\nThis
-                      merge strategy allows you to override individual fields, merge
-                      lists, or delete items\nwithout needing to provide the entire
-                      resource definition.\n\n**1. Replacing Values (Scalars):**\nSimple
-                      fields (strings, integers, booleans) in your config will overwrite
-                      the generated defaults.\n\n**2. Merging Lists (Append/Merge):**\nLists
-                      with \"merge keys\", like `containers` which merges on `name`,
-                      or\n`tolerations` which merges on `key`,\nwill append your items
-                      to the generated list, or update existing items if keys match.\n\n**3.
-                      Deleting Fields or List Items ($patch: delete):**\nTo remove
-                      a field or list item from the generated resource, use the\n`$patch:
-                      delete` directive. This works for both map fields and list items,\nand
-                      is the recommended approach because it works with both client-side\nand
-                      server-side apply.\n\n\tspec:\n\t  template:\n\t    spec:\n\t
-                      \     # Delete pod-level securityContext\n\t      securityContext:\n\t
-                      \       $patch: delete\n\t      # Delete nodeSelector\n\t      nodeSelector:\n\t
-                      \       $patch: delete\n\t      containers:\n\t      # Be sure
-                      to use the correct proxy name here or you will add a\n\t      #
-                      container instead of modifying a container.\n\t      - name:
-                      proxy-name\n\t        # Delete container-level securityContext\n\t
-                      \       securityContext:\n\t          $patch: delete\n\n**4.
-                      Null Values (server-side apply only):**\nSetting a field to
-                      `null` can also remove it, but this ONLY works with\n`kubectl
-                      apply --server-side` or equivalent. With regular client-side\n`kubectl
-                      apply`, null values are stripped by kubectl before reaching\nthe
-                      API server, so the deletion won't occur. Prefer `$patch: delete`\nfor
-                      consistent behavior across both apply modes.\n\n\tspec:\n\t
-                      \ template:\n\t    spec:\n\t      nodeSelector: null  # Removes
-                      nodeSelector (server-side apply only!)\n\n**5. Replacing Maps
-                      Entirely ($patch: replace):**\nTo replace an entire map with
-                      your values (instead of merging), use `$patch: replace`.\nThis
-                      removes all existing keys and replaces them with only your specified
-                      keys.\n\n\tspec:\n\t  template:\n\t    spec:\n\t      nodeSelector:\n\t
-                      \       $patch: replace\n\t        custom-key: custom-value\n\n**6.
-                      Replacing Lists Entirely ($patch: replace):**\nIf you want to
-                      strictly define a list and ignore all generated defaults, use
-                      `$patch: replace`.\n\n\tservice:\n\t  spec:\n\t    ports:\n\t
-                      \   - $patch: replace\n\t    - name: http\n\t      port: 80\n\t
-                      \     targetPort: 8080\n\t      protocol: TCP\n\t    - name:
-                      https\n\t      port: 443\n\t      targetPort: 8443\n\t      protocol:
-                      TCP"
+                    description: |-
+                      Partial resource spec merged using strategic merge patch. For a Deployment, put pod fields
+                      under `template.spec`. GatewayClass overlays apply after typed fields, followed by Gateway
+                      overlays. Use `$patch: delete` to remove a field or list item and `$patch: replace` to replace
+                      a whole map or list.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                 type: object
               rawConfig:
-                description: "Raw agentgateway configuration to merge into the generated
-                  config file.\nThis is merged with\nconfiguration derived from typed
-                  fields like `logging.format`, and those\ntyped fields will take
-                  precedence.\n\nExample:\n\n\trawConfig:\n\t  binds:\n\t  - port:
-                  3000\n\t    listeners:\n\t    - routes:\n\t      - policies:\n\t
-                  \         cors:\n\t            allowOrigins:\n\t            - \"*\"\n\t
-                  \           allowHeaders:\n\t            - mcp-protocol-version\n\t
-                  \           - content-type\n\t            - cache-control\n\t        backends:\n\t
-                  \       - mcp:\n\t            targets:\n\t            - name: everything\n\t
-                  \             stdio:\n\t                cmd: npx\n\t                args:
-                  [\"@modelcontextprotocol/server-everything\"]"
+                description: |-
+                  Raw agentgateway configuration merged into the generated config file. Typed fields such as
+                  `logging.format` take precedence.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
               resources:
@@ -759,73 +524,20 @@ spec:
                       annotations:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Annotations is an unstructured key value map stored with a resource that may be
-                          set by external tools to store and retrieve arbitrary metadata. They are not
-                          queryable and should be preserved when modifying objects.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations
+                        description: Annotations to add to the generated resource.
                         type: object
                       labels:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Map of string keys and values that can be used to organize and categorize
-                          (scope and select) objects. May match selectors of replication controllers
-                          and services.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels
+                        description: Labels to add to the generated resource.
                         type: object
                     type: object
                   spec:
-                    description: "`spec` provides an opaque mechanism to configure
-                      the resource spec.\nThis field accepts a complete or partial
-                      Kubernetes resource spec, such\nas `PodSpec` or `ServiceSpec`,
-                      and will be merged with the generated\nconfiguration using **Strategic
-                      Merge Patch** semantics.\n\n# Application Order\n\nOverlays
-                      are applied after all typed configuration fields from both levels.\nThe
-                      full merge order is:\n\n 1. `GatewayClass` typed configuration
-                      fields\n 2. `Gateway` typed configuration fields\n 3. `GatewayClass`
-                      overlays\n 4. `Gateway` overlays (can override all previous
-                      values)\n\n# Strategic Merge Patch & Deletion Guide\n\nThis
-                      merge strategy allows you to override individual fields, merge
-                      lists, or delete items\nwithout needing to provide the entire
-                      resource definition.\n\n**1. Replacing Values (Scalars):**\nSimple
-                      fields (strings, integers, booleans) in your config will overwrite
-                      the generated defaults.\n\n**2. Merging Lists (Append/Merge):**\nLists
-                      with \"merge keys\", like `containers` which merges on `name`,
-                      or\n`tolerations` which merges on `key`,\nwill append your items
-                      to the generated list, or update existing items if keys match.\n\n**3.
-                      Deleting Fields or List Items ($patch: delete):**\nTo remove
-                      a field or list item from the generated resource, use the\n`$patch:
-                      delete` directive. This works for both map fields and list items,\nand
-                      is the recommended approach because it works with both client-side\nand
-                      server-side apply.\n\n\tspec:\n\t  template:\n\t    spec:\n\t
-                      \     # Delete pod-level securityContext\n\t      securityContext:\n\t
-                      \       $patch: delete\n\t      # Delete nodeSelector\n\t      nodeSelector:\n\t
-                      \       $patch: delete\n\t      containers:\n\t      # Be sure
-                      to use the correct proxy name here or you will add a\n\t      #
-                      container instead of modifying a container.\n\t      - name:
-                      proxy-name\n\t        # Delete container-level securityContext\n\t
-                      \       securityContext:\n\t          $patch: delete\n\n**4.
-                      Null Values (server-side apply only):**\nSetting a field to
-                      `null` can also remove it, but this ONLY works with\n`kubectl
-                      apply --server-side` or equivalent. With regular client-side\n`kubectl
-                      apply`, null values are stripped by kubectl before reaching\nthe
-                      API server, so the deletion won't occur. Prefer `$patch: delete`\nfor
-                      consistent behavior across both apply modes.\n\n\tspec:\n\t
-                      \ template:\n\t    spec:\n\t      nodeSelector: null  # Removes
-                      nodeSelector (server-side apply only!)\n\n**5. Replacing Maps
-                      Entirely ($patch: replace):**\nTo replace an entire map with
-                      your values (instead of merging), use `$patch: replace`.\nThis
-                      removes all existing keys and replaces them with only your specified
-                      keys.\n\n\tspec:\n\t  template:\n\t    spec:\n\t      nodeSelector:\n\t
-                      \       $patch: replace\n\t        custom-key: custom-value\n\n**6.
-                      Replacing Lists Entirely ($patch: replace):**\nIf you want to
-                      strictly define a list and ignore all generated defaults, use
-                      `$patch: replace`.\n\n\tservice:\n\t  spec:\n\t    ports:\n\t
-                      \   - $patch: replace\n\t    - name: http\n\t      port: 80\n\t
-                      \     targetPort: 8080\n\t      protocol: TCP\n\t    - name:
-                      https\n\t      port: 443\n\t      targetPort: 8443\n\t      protocol:
-                      TCP"
+                    description: |-
+                      Partial resource spec merged using strategic merge patch. For a Deployment, put pod fields
+                      under `template.spec`. GatewayClass overlays apply after typed fields, followed by Gateway
+                      overlays. Use `$patch: delete` to remove a field or list item and `$patch: replace` to replace
+                      a whole map or list.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                 type: object
@@ -844,73 +556,20 @@ spec:
                       annotations:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Annotations is an unstructured key value map stored with a resource that may be
-                          set by external tools to store and retrieve arbitrary metadata. They are not
-                          queryable and should be preserved when modifying objects.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations
+                        description: Annotations to add to the generated resource.
                         type: object
                       labels:
                         additionalProperties:
                           type: string
-                        description: |-
-                          Map of string keys and values that can be used to organize and categorize
-                          (scope and select) objects. May match selectors of replication controllers
-                          and services.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels
+                        description: Labels to add to the generated resource.
                         type: object
                     type: object
                   spec:
-                    description: "`spec` provides an opaque mechanism to configure
-                      the resource spec.\nThis field accepts a complete or partial
-                      Kubernetes resource spec, such\nas `PodSpec` or `ServiceSpec`,
-                      and will be merged with the generated\nconfiguration using **Strategic
-                      Merge Patch** semantics.\n\n# Application Order\n\nOverlays
-                      are applied after all typed configuration fields from both levels.\nThe
-                      full merge order is:\n\n 1. `GatewayClass` typed configuration
-                      fields\n 2. `Gateway` typed configuration fields\n 3. `GatewayClass`
-                      overlays\n 4. `Gateway` overlays (can override all previous
-                      values)\n\n# Strategic Merge Patch & Deletion Guide\n\nThis
-                      merge strategy allows you to override individual fields, merge
-                      lists, or delete items\nwithout needing to provide the entire
-                      resource definition.\n\n**1. Replacing Values (Scalars):**\nSimple
-                      fields (strings, integers, booleans) in your config will overwrite
-                      the generated defaults.\n\n**2. Merging Lists (Append/Merge):**\nLists
-                      with \"merge keys\", like `containers` which merges on `name`,
-                      or\n`tolerations` which merges on `key`,\nwill append your items
-                      to the generated list, or update existing items if keys match.\n\n**3.
-                      Deleting Fields or List Items ($patch: delete):**\nTo remove
-                      a field or list item from the generated resource, use the\n`$patch:
-                      delete` directive. This works for both map fields and list items,\nand
-                      is the recommended approach because it works with both client-side\nand
-                      server-side apply.\n\n\tspec:\n\t  template:\n\t    spec:\n\t
-                      \     # Delete pod-level securityContext\n\t      securityContext:\n\t
-                      \       $patch: delete\n\t      # Delete nodeSelector\n\t      nodeSelector:\n\t
-                      \       $patch: delete\n\t      containers:\n\t      # Be sure
-                      to use the correct proxy name here or you will add a\n\t      #
-                      container instead of modifying a container.\n\t      - name:
-                      proxy-name\n\t        # Delete container-level securityContext\n\t
-                      \       securityContext:\n\t          $patch: delete\n\n**4.
-                      Null Values (server-side apply only):**\nSetting a field to
-                      `null` can also remove it, but this ONLY works with\n`kubectl
-                      apply --server-side` or equivalent. With regular client-side\n`kubectl
-                      apply`, null values are stripped by kubectl before reaching\nthe
-                      API server, so the deletion won't occur. Prefer `$patch: delete`\nfor
-                      consistent behavior across both apply modes.\n\n\tspec:\n\t
-                      \ template:\n\t    spec:\n\t      nodeSelector: null  # Removes
-                      nodeSelector (server-side apply only!)\n\n**5. Replacing Maps
-                      Entirely ($patch: replace):**\nTo replace an entire map with
-                      your values (instead of merging), use `$patch: replace`.\nThis
-                      removes all existing keys and replaces them with only your specified
-                      keys.\n\n\tspec:\n\t  template:\n\t    spec:\n\t      nodeSelector:\n\t
-                      \       $patch: replace\n\t        custom-key: custom-value\n\n**6.
-                      Replacing Lists Entirely ($patch: replace):**\nIf you want to
-                      strictly define a list and ignore all generated defaults, use
-                      `$patch: replace`.\n\n\tservice:\n\t  spec:\n\t    ports:\n\t
-                      \   - $patch: replace\n\t    - name: http\n\t      port: 80\n\t
-                      \     targetPort: 8080\n\t      protocol: TCP\n\t    - name:
-                      https\n\t      port: 443\n\t      targetPort: 8443\n\t      protocol:
-                      TCP"
+                    description: |-
+                      Partial resource spec merged using strategic merge patch. For a Deployment, put pod fields
+                      under `template.spec`. GatewayClass overlays apply after typed fields, followed by Gateway
+                      overlays. Use `$patch: delete` to remove a field or list item and `$patch: replace` to replace
+                      a whole map or list.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                 type: object

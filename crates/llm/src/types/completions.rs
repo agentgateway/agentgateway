@@ -10,7 +10,7 @@ use crate::types::{
 use crate::webhook::{Message, ResponseChoice};
 use crate::{AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse, json};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Request {
 	pub messages: Vec<RequestMessage>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -845,8 +845,7 @@ pub mod typed {
 	#[allow(deprecated_in_future)]
 	pub use async_openai::types::chat::{
 		ChatCompletionAudio, ChatCompletionFunctionCall, ChatCompletionFunctions,
-		ChatCompletionMessageCustomToolCall, ChatCompletionMessageToolCallChunk,
-		ChatCompletionNamedToolChoice as NamedToolChoice,
+		ChatCompletionMessageCustomToolCall, ChatCompletionNamedToolChoice as NamedToolChoice,
 		ChatCompletionRequestAssistantMessageAudio as RequestAssistantMessageAudio,
 		ChatCompletionRequestAssistantMessageContent as RequestAssistantMessageContent,
 		ChatCompletionRequestAssistantMessageContentPart as RequestAssistantMessageContentPart,
@@ -913,6 +912,33 @@ pub mod typed {
 					thought_signature: Some(signature),
 				}),
 			});
+		}
+	}
+
+	/// A tool call delta of a streamed response. Gemini's OpenAI-compatible endpoint sends the
+	/// thought signature in `extra_content` on the call's first delta.
+	#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+	pub struct ChatCompletionMessageToolCallChunk {
+		pub index: u32,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub id: Option<String>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub r#type: Option<FunctionType>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub function: Option<FunctionCallStream>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub extra_content: Option<ExtraContent>,
+	}
+
+	impl ChatCompletionMessageToolCallChunk {
+		pub fn thought_signature(&self) -> Option<&str> {
+			self
+				.extra_content
+				.as_ref()?
+				.google
+				.as_ref()?
+				.thought_signature
+				.as_deref()
 		}
 	}
 
@@ -1276,7 +1302,7 @@ pub mod typed {
 		pub extra: Option<serde_json::Value>,
 	}
 
-	#[derive(Clone, Debug, Serialize, Deserialize)]
+	#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 	pub struct Request {
 		/// A list of messages comprising the conversation so far. Depending on the [model](https://platform.openai.com/docs/models) you use, different message types (modalities) are supported, like [text](https://platform.openai.com/docs/guides/text-generation), [images](https://platform.openai.com/docs/guides/vision), and [audio](https://platform.openai.com/docs/guides/audio).
 		pub messages: Vec<RequestMessage>, // min: 1

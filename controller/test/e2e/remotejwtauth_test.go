@@ -24,6 +24,9 @@ func TestRemoteJwtAuth(tt *testing.T) {
 	t.Run("RoutePolicySvcCACert", func(t base.Test) {
 		testRemoteJwtAuthRoutePolicySvc(t, "secured-route-with-svc-ca-cert.yaml")
 	})
+	t.Run("RoutePolicySvcClusterTrustBundle", func(t base.Test) {
+		testRemoteJwtAuthRoutePolicySvc(t, "secured-route-with-svc-cluster-trust-bundle.yaml")
+	})
 	t.Run("RoutePolicySvc", func(t base.Test) {
 		testRemoteJwtAuthRoutePolicySvc(t, "secured-route-with-svc.yaml")
 	})

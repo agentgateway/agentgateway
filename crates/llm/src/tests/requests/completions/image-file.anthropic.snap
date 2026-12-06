@@ -1,0 +1,52 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/image-file.json
+info:
+  model: gemini-2.5-pro
+  messages:
+    - role: user
+      content:
+        - type: text
+          text: Describe this image.
+        - type: image_url
+          image_url:
+            url: "gs://my-bucket/photo.png"
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Describe this image."
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "url",
+              "url": "gs://my-bucket/photo.png"
+            }
+          }
+        ]
+      }
+    ],
+    "model": "gemini-2.5-pro",
+    "max_tokens": 4096
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gemini-2.5-pro",
+    "provider": "anthropic",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Describe this image."
+      }
+    ]
+  }
+}

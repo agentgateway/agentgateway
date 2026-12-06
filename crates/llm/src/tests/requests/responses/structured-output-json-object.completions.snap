@@ -1,0 +1,48 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/structured-output-json-object.json
+info:
+  model: gpt-4o
+  max_output_tokens: 64
+  input: Return the city name as a JSON object.
+  text:
+    format:
+      type: json_object
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Return the city name as a JSON object."
+          }
+        ]
+      }
+    ],
+    "model": "gpt-4o",
+    "max_completion_tokens": 64,
+    "response_format": {
+      "type": "json_object"
+    },
+    "stream": false
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "openai",
+    "streaming": false,
+    "params": {
+      "max_tokens": 64
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Return the city name as a JSON object."
+      }
+    ]
+  }
+}

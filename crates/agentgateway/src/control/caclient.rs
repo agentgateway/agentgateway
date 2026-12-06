@@ -70,6 +70,28 @@ pub struct Config {
 	pub ca_headers: Vec<(String, String)>,
 	pub allowed_trust_domains: Arc<[Strng]>,
 	pub skip_validate_trust_domain: bool,
+	pub ecc_curve: EccCurve,
+}
+
+/// Elliptic curve for workload keys and CSR signatures.
+#[derive(serde::Serialize, serde::Deserialize, Default, Copy, Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "schema", derive(crate::JsonSchema))]
+pub enum EccCurve {
+	#[default]
+	P256,
+	P384,
+}
+
+impl FromStr for EccCurve {
+	type Err = anyhow::Error;
+
+	fn from_str(value: &str) -> Result<Self, Self::Err> {
+		match value {
+			"P256" => Ok(Self::P256),
+			"P384" => Ok(Self::P384),
+			_ => anyhow::bail!("expected P256 or P384"),
+		}
+	}
 }
 
 #[derive(Clone, Debug)]
@@ -197,6 +219,7 @@ impl WorkloadCertificate {
 				identities: identity,
 			}),
 			peer_identity_mode: transport::tls::PeerIdentityMode::Istio,
+			client_certificate: None,
 		}
 	}
 	pub fn hbone_termination(&self) -> Result<ServerConfig, Error> {
@@ -505,7 +528,7 @@ impl CaClient {
 			san: config.identity.to_string(),
 		};
 		let csr = csr_options
-			.generate()
+			.generate(config.ecc_curve)
 			.map_err(|e| Error::Csr(Arc::new(e)))?;
 		let private_key = csr.private_key;
 
@@ -583,9 +606,13 @@ mod csr {
 	}
 
 	impl CsrOptions {
-		pub fn generate(&self) -> anyhow::Result<CertSign> {
+		pub fn generate(&self, curve: super::EccCurve) -> anyhow::Result<CertSign> {
 			use rcgen::{CertificateParams, DistinguishedName, SanType};
-			let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+			let algorithm = match curve {
+				super::EccCurve::P256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+				super::EccCurve::P384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+			};
+			let kp = rcgen::KeyPair::generate_for(algorithm)?;
 			let private_key = kp.serialize_pem();
 			let mut params = CertificateParams::default();
 			params.subject_alt_names = vec![SanType::URI(self.san.clone().try_into()?)];

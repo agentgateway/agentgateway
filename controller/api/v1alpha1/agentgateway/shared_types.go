@@ -156,11 +156,11 @@ type LocalSecretObjectRef struct {
 	// +required
 	Name gwv1.ObjectName `json:"name"`
 
-	// API group of the referenced credential; empty selects the core API group
+	// API group of the credential; empty is the core group
 	// +optional
 	Group string `json:"group,omitempty"`
 
-	// Kind of the referenced credential; empty defaults to `Secret`
+	// Kind of the credential; defaults to `Secret`
 	// +optional
 	Kind string `json:"kind,omitempty"`
 }
@@ -176,15 +176,15 @@ type LocalSecretKeyRef struct {
 	// +required
 	Name gwv1.ObjectName `json:"name"`
 
-	// API group of the referenced credential; empty selects the core API group
+	// API group of the credential; empty is the core group
 	// +optional
 	Group string `json:"group,omitempty"`
 
-	// Kind of the referenced credential; empty defaults to `Secret`
+	// Kind of the credential; defaults to `Secret`
 	// +optional
 	Kind string `json:"kind,omitempty"`
 
-	// Key in the referenced Secret. If omitted, a location-specific default is used
+	// Key within the credential; the default depends on the field
 	//
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253

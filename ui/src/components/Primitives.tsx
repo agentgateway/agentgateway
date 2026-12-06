@@ -51,6 +51,7 @@ import {
 	configValueErrors,
 	schemaRequires
 } from '@/configValidation';
+import { contentKeys } from '@/contentKeys';
 import { useSchemaHelp } from '@/schemaHelp';
 
 // antd marks select search inputs autocomplete="new-password", which opens browser and
@@ -77,6 +78,9 @@ export type DrawerRaw = {
 	// The value of a blank form. Clearing the raw text loads it, so the form can
 	// start over.
 	empty?: unknown;
+	// The value checked against `schemaPath`, for a saved value that may omit
+	// fields the schema requires.
+	validationValue?: (value: unknown) => unknown;
 };
 
 // Provided by a drawer with raw mode; pins it to raw with a reason.
@@ -354,13 +358,12 @@ export function Tooltip(props: {
 function formatTooltipContent(content: ReactNode) {
 	if (typeof content !== 'string') return content;
 	const parts = content.split(/(`[^`]+`)/g);
+	const keys = contentKeys(parts);
 	return parts.map((part, index) => {
 		if (part.startsWith('`') && part.endsWith('`') && part.length > 1) {
-			// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-			return <code key={index}>{part.slice(1, -1)}</code>;
+			return <code key={keys[index]}>{part.slice(1, -1)}</code>;
 		}
-		// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-		return <span key={index}>{part}</span>;
+		return <span key={keys[index]}>{part}</span>;
 	});
 }
 
@@ -368,7 +371,10 @@ function checkRaw(text: string, raw: DrawerRaw): { value?: unknown; error: strin
 	if (!text.trim() && 'empty' in raw) return { value: raw.empty, error: null };
 	try {
 		const value = parseSchemaYamlEditorValue(text);
-		return { value, error: configValueError(raw.schemaPath, value) || null };
+		return {
+			value,
+			error: configValueError(raw.schemaPath, raw.validationValue?.(value) ?? value) || null
+		};
 	} catch (err) {
 		return { error: err instanceof Error ? err.message : 'Invalid YAML' };
 	}
@@ -431,9 +437,11 @@ export function Drawer(props: {
 		if (lastErrors.current?.value !== value) {
 			lastErrors.current = {
 				value,
-				errors: configValueErrors(raw.schemaPath, withoutEmptyStrings(value), [
-					...fieldPaths.current.keys()
-				])
+				errors: configValueErrors(
+					raw.schemaPath,
+					withoutEmptyStrings(raw.validationValue?.(value) ?? value),
+					[...fieldPaths.current.keys()]
+				)
 			};
 		}
 		return lastErrors.current.errors;
@@ -890,6 +898,7 @@ export function YamlBlock(props: { value: unknown }) {
 export function YamlTextBlock(props: { value: string; className?: string }) {
 	const text = props.value.replace(/\n$/, '');
 	const lines = text.split('\n');
+	const keys = contentKeys(lines);
 	return (
 		<pre
 			className={
@@ -897,13 +906,7 @@ export function YamlTextBlock(props: { value: string; className?: string }) {
 			}
 		>
 			{lines.map((line, index) => (
-				<span
-					className="yaml-line"
-					key={`${
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						index
-					}-${line}`}
-				>
+				<span className="yaml-line" key={keys[index]}>
 					{highlightYamlLine(line)}
 					{index < lines.length - 1 ? '\n' : null}
 				</span>

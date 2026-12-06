@@ -23,9 +23,14 @@ info:
     "id": "[id]",
     "type": "message",
     "role": "assistant",
-    "content": [],
+    "content": [
+      {
+        "type": "text",
+        "text": "I can't help with that."
+      }
+    ],
     "model": "gpt-5.6-luna",
-    "stop_reason": "end_turn",
+    "stop_reason": "refusal",
     "stop_sequence": null,
     "usage": {
       "input_tokens": 14,

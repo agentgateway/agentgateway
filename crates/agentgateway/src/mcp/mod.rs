@@ -195,8 +195,9 @@ pub enum Error {
 	Stdio(io::Error),
 	#[error("upstream error: {}", .0.status())]
 	UpstreamError(Box<SyncResponse>),
+	/// The `bool` is whether the underlying upstream failure is retryable.
 	#[error("failed to send message: {1}")]
-	SendError(Option<RequestId>, String),
+	SendError(Option<RequestId>, String, bool),
 	/// Server-side availability/capability condition (no upstreams reachable, method unsupported by
 	/// the selected transport). Maps to a JSON-RPC internal error, not invalid-params: the client's
 	/// request was well-formed.
@@ -285,7 +286,7 @@ impl Error {
 			Error::RateLimited { .. } => "rate limit exceeded",
 			Error::StartSession(_) => "failed to create session",
 			Error::Stdio(_) => "failed to start stdio server",
-			Error::SendError(_, _) => "failed to send message",
+			Error::SendError(..) => "failed to send message",
 			Error::EstablishGetStream(_) => "failed to establish stream",
 			Error::ForwardLegacySse(_) => "failed to forward message",
 			Error::CreateSseUrl(_) => "failed to create sse url",
@@ -375,7 +376,7 @@ impl Error {
 			),
 			_ => {
 				let (id, code) = match self {
-					Error::SendError(Some(id), _) | Error::Unavailable(Some(id), _) => {
+					Error::SendError(Some(id), ..) | Error::Unavailable(Some(id), _) => {
 						(id.clone(), ErrorCode::INTERNAL_ERROR)
 					},
 					Error::Authorization(id, _, _) => (id.clone(), ErrorCode::INVALID_PARAMS),
@@ -418,7 +419,9 @@ pub(crate) async fn maybe_convert_mcp_error<T>(
 	};
 	if !matches!(
 		err,
-		ProxyError::RateLimitExceeded { .. } | ProxyError::RemoteRateLimitExceeded { .. }
+		ProxyError::RateLimitExceeded { .. }
+			| ProxyError::ConcurrencyLimitExceeded { .. }
+			| ProxyError::RemoteRateLimitExceeded { .. }
 	) {
 		return Err(err);
 	}
@@ -475,6 +478,17 @@ pub(crate) async fn maybe_convert_mcp_error<T>(
 			status,
 			message: (!raw_body.is_empty()).then(|| String::from_utf8_lossy(&raw_body).into_owned()),
 			headers: response_headers,
+			was_tool_call,
+			downstream_modern,
+		}
+		.into(),
+		ProxyError::ConcurrencyLimitExceeded { limit, in_flight } => Error::RateLimited {
+			request_id,
+			status: None,
+			message: Some(format!(
+				"concurrency limit exceeded: {in_flight} of {limit} requests in flight"
+			)),
+			headers: Box::new(crate::http::HeaderMap::new()),
 			was_tool_call,
 			downstream_modern,
 		}
