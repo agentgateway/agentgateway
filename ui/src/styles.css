@@ -5327,6 +5327,35 @@ textarea {
 	gap: 12px;
 }
 
+.analytics-token-bar {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.analytics-token-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 16px;
+	margin: 0;
+	padding: 0;
+	color: var(--muted);
+	font-size: 12px;
+	list-style: none;
+}
+
+.analytics-token-legend li {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.analytics-token-legend li > span {
+	width: 9px;
+	height: 9px;
+	border-radius: 999px;
+}
+
 .monitoring-card-header h3 {
 	margin: 0;
 	font-size: 15px;
