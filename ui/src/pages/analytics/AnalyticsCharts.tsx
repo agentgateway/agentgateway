@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 
 import { formatNumber } from '@/components/Primitives';
+import { type AnalyticsTokenUsage, sumAnalyticsTokenUsage } from '@/pages/analytics/tokenUsage';
 import type { AnalyticsGroup, AnalyticsTimeBucket, LogFilters, TimeRange } from '@/types';
 
 export type AnalyticsDimension = 'model' | 'user' | 'group' | 'provider' | 'userAgent';
@@ -548,6 +549,39 @@ export function analyticsBreakdownData(
 			id: `breakdown_${stableSeriesKey(item.name)}`,
 			color: analyticsGroupColor(item.name, dimensions, index)
 		}))
+		.slice(0, 30);
+}
+
+/**
+ * Token usage per group, merged by display name like the breakdown chart and sorted by the
+ * number of tokens. Groups with no tokens are left out.
+ */
+export function analyticsTokenUsageRows(
+	usage: AnalyticsGroup[],
+	dimensions: AnalyticsDimension[]
+): Array<{ name: string; usage: AnalyticsTokenUsage }> {
+	const merged = new Map<string, AnalyticsGroup[]>();
+	for (const item of usage) {
+		const values = Object.fromEntries(
+			dimensions.map(dimension => [dimension, analyticsGroupValue(item.group, dimension)])
+		);
+		if (dimensions.length > 0 && !Object.values(values).some(Boolean)) continue;
+		const name = analyticsDisplayName(values);
+		merged.set(name, [...(merged.get(name) ?? []), item]);
+	}
+	return [...merged]
+		.map(([name, items]) => ({
+			name,
+			usage: sumAnalyticsTokenUsage(
+				items.map(item => ({ ...item, cost: analyticsUsageCost(item) }))
+			)
+		}))
+		.filter(row => row.usage.input + row.usage.output > 0)
+		.sort(
+			(a, b) =>
+				b.usage.input + b.usage.output - (a.usage.input + a.usage.output) ||
+				a.name.localeCompare(b.name)
+		)
 		.slice(0, 30);
 }
 
