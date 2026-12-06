@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -468,11 +468,14 @@ impl ConfigImporter for LiteLlmImporter {
 	fn import(&self, input: &str) -> anyhow::Result<ImportPlan> {
 		let mut config: LiteLlmConfig =
 			crate::yaml::from_str(input).context("invalid LiteLLM configuration")?;
-		if config.model_list.is_empty() {
-			bail!("LiteLLM configuration does not contain any model_list entries");
-		}
-
 		let mut plan = ImportPlan::default();
+		if config.model_list.is_empty() {
+			plan.findings.push(ImportFinding {
+				source_path: "model_list".to_string(),
+				status: ImportStatus::Manual,
+				message: "LiteLLM configuration has no model_list entries, so no models were emitted; add models that LiteLLM loads from its database or defines elsewhere to llm.models manually".to_string(),
+			});
+		}
 		let credential_names = |set: &dyn Fn(&Value) -> bool| {
 			config
 				.credential_list
@@ -645,6 +648,7 @@ impl ConfigImporter for LiteLlmImporter {
 				secret_manager.as_ref(),
 				&mut plan.findings,
 			);
+			let source_keys = model.litellm_params.keys().cloned().collect::<Vec<_>>();
 			let model_id = model
 				.litellm_params
 				.get("model")
@@ -747,13 +751,21 @@ impl ConfigImporter for LiteLlmImporter {
 					status: ImportStatus::Manual,
 					message,
 				});
-				report_unemitted_model_info(
+				report_unemitted_deployment(
 					&mut plan.findings,
 					model_findings,
 					&source_path,
+					&source_keys,
 					id.is_some(),
 				);
-				let mode = model.model_info.get("mode").cloned();
+				let (mode, _) = report_litellm_deployment_metadata(
+					&mut model.model_info,
+					&mut model.other,
+					model.non_finite_id,
+					&source_path,
+					environment,
+					&mut plan.findings,
+				);
 				report_litellm_mode(&mut plan.findings, &source_path, mode, None);
 				continue;
 			}
@@ -846,20 +858,17 @@ impl ConfigImporter for LiteLlmImporter {
 						.any(|finding| finding.message.ends_with(LITELLM_AZURE_TOKEN_UNUSED));
 				let environment_key = azure_environment_key.filter(|_| mapped && imported.auth.is_some());
 				if rejected || environment_key.is_some() || !mapped {
-					let params_path = format!("{source_path}.litellm_params.");
 					for finding in &mut plan.findings[model_findings..] {
-						if (finding.status == ImportStatus::Exact
-							&& finding.source_path.starts_with(&params_path))
-							|| finding.message.starts_with(LITELLM_AZURE_AUTH_MAPPED)
-						{
+						if finding.message.starts_with(LITELLM_AZURE_AUTH_MAPPED) {
 							finding.status = ImportStatus::Manual;
 							finding.message.push_str(", but the model was not emitted");
 						}
 					}
-					report_unemitted_model_info(
+					report_unemitted_deployment(
 						&mut plan.findings,
 						model_findings,
 						&source_path,
+						&source_keys,
 						id.is_some(),
 					);
 					let (source_path, message) = if rejected {
@@ -920,10 +929,11 @@ impl ConfigImporter for LiteLlmImporter {
 						"LiteLLM sends this deployment to {fallback_base}, which is not mapped; the model was not emitted"
 					),
 				});
-				report_unemitted_model_info(
+				report_unemitted_deployment(
 					&mut plan.findings,
 					model_findings,
 					&source_path,
+					&source_keys,
 					id.is_some(),
 				);
 				continue;
@@ -952,10 +962,11 @@ impl ConfigImporter for LiteLlmImporter {
 					status: ImportStatus::Manual,
 					message,
 				});
-				report_unemitted_model_info(
+				report_unemitted_deployment(
 					&mut plan.findings,
 					model_findings,
 					&source_path,
+					&source_keys,
 					id.is_some(),
 				);
 				continue;
@@ -985,21 +996,6 @@ impl ConfigImporter for LiteLlmImporter {
 							"LiteLLM {field} must be a non-empty string, which agentgateway requires for {provider} models; the model was not emitted"
 						)
 					};
-					report_unemitted_model_info(
-						&mut plan.findings,
-						model_findings,
-						&source_path,
-						id.is_some(),
-					);
-					// Exact and approximate findings would claim parts of the dropped deployment were mapped.
-					let field_prefix = format!("{source_path}.");
-					plan.findings.retain(|finding| {
-						matches!(
-							finding.status,
-							ImportStatus::Manual | ImportStatus::Unsupported
-						) || (finding.source_path != source_path
-							&& !finding.source_path.starts_with(&field_prefix))
-					});
 					if credential.is_none()
 						&& let Some(credential_name) = credential_name
 					{
@@ -1013,6 +1009,13 @@ impl ConfigImporter for LiteLlmImporter {
 							&mut plan,
 						);
 					}
+					report_unemitted_deployment(
+						&mut plan.findings,
+						model_findings,
+						&source_path,
+						&source_keys,
+						id.is_some(),
+					);
 					plan.findings.push(ImportFinding {
 						source_path,
 						status: ImportStatus::Manual,
@@ -1509,6 +1512,7 @@ impl ConfigImporter for LiteLlmImporter {
 			ImportStatus::Unsupported,
 			"Unrecognized LiteLLM top-level field was not emitted",
 		);
+		drop_shadowed_litellm_params(&mut plan.findings);
 		Ok(plan)
 	}
 }
@@ -2452,50 +2456,15 @@ fn import_litellm_model(
 		non_finite_id,
 		mut other,
 	} = model;
-	let mode = model_info.remove("mode");
-	let tokenizer = model_info.remove("custom_tokenizer");
-	if let Some(tokenizer) = &tokenizer {
-		report_litellm_cache_value(
-			findings,
-			&format!("{source_path}.model_info.custom_tokenizer"),
-			tokenizer,
-			ImportStatus::Unsupported,
-			"LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model",
-		);
-	}
-	let loaded = import_litellm_model_info(
-		&model_info,
+	let (mode, loaded) = report_litellm_deployment_metadata(
+		&mut model_info,
+		&mut other,
 		non_finite_id,
 		source_path,
 		environment,
 		findings,
 	);
-	// A merge key on the deployment can bring in a whole model_info, gate included.
-	let inherits_model_info = model_info.is_empty()
-		&& mode.is_none()
-		&& tokenizer.is_none()
-		&& other.get("<<").is_some_and(|merge| {
-			merge
-				.as_array()
-				.map_or(std::slice::from_ref(merge), Vec::as_slice)
-				.iter()
-				.any(|merged| merged.get("model_info").is_some() || merged.get("<<").is_some())
-		});
-	if inherits_model_info {
-		other.remove("<<");
-		findings.push(ImportFinding {
-			source_path: format!("{source_path}.<<"),
-			status: ImportStatus::Manual,
-			message: "YAML merge keys are not expanded, so the model_info this deployment inherits, such as supported_environments, is unknown; the deployment was not emitted".to_string(),
-		});
-	}
-	report_unmapped_fields(
-		findings,
-		source_path,
-		&other,
-		ImportStatus::Unsupported,
-		"Unrecognized LiteLLM model field was not emitted",
-	);
+	let source_keys = params.keys().cloned().collect::<Vec<_>>();
 	for key in PROMPT_TEMPLATE_KEYS {
 		if let Some(value) = params.remove(key) {
 			report_litellm_cache_value(
@@ -2507,7 +2476,8 @@ fn import_litellm_model(
 			);
 		}
 	}
-	if !loaded || inherits_model_info {
+	if !loaded {
+		report_rejected_litellm_fields(findings, source_path, &source_keys);
 		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	}
@@ -2539,6 +2509,7 @@ fn import_litellm_model(
 				ImportStatus::Manual,
 				"LiteLLM parameter was not emitted because its deployment was not imported",
 			);
+			report_rejected_litellm_fields(findings, source_path, &source_keys);
 			report_litellm_mode(findings, source_path, mode, None);
 			return None;
 		},
@@ -2549,6 +2520,7 @@ fn import_litellm_model(
 				status: ImportStatus::Unsupported,
 				message: "LiteLLM model must be a string and was not emitted".to_string(),
 			});
+			report_rejected_litellm_fields(findings, source_path, &source_keys);
 			report_litellm_mode(findings, source_path, mode, None);
 			return None;
 		},
@@ -2598,6 +2570,7 @@ fn import_litellm_model(
 			ImportStatus::Manual,
 			"LiteLLM parameter was not emitted because its deployment was not imported",
 		);
+		report_rejected_litellm_fields(findings, source_path, &source_keys);
 		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	}
@@ -2649,6 +2622,7 @@ fn import_litellm_model(
 					"LiteLLM model wildcard pattern {configured_pattern:?} must contain at most one wildcard, at the beginning or end; the model was not emitted"
 				),
 			});
+			report_rejected_litellm_fields(findings, source_path, &source_keys);
 			report_litellm_mode(findings, source_path, mode, None);
 			return None;
 		}
@@ -2664,6 +2638,7 @@ fn import_litellm_model(
 			status: ImportStatus::Unsupported,
 			message: format!("LiteLLM provider {provider_prefix:?} is not supported by this importer"),
 		});
+		report_rejected_litellm_fields(findings, source_path, &source_keys);
 		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	};
@@ -2676,6 +2651,40 @@ fn import_litellm_model(
 				"LiteLLM upstream wildcard rewrite from public model pattern {public_name:?} to upstream model pattern {model_id:?} cannot be represented safely and the model was not emitted"
 			),
 		});
+		report_rejected_litellm_fields(findings, source_path, &source_keys);
+		report_litellm_mode(findings, source_path, mode, None);
+		return None;
+	}
+	// A credential fills in whichever alias the deployment leaves unset; Azure prefers its base_url.
+	let credential_alias = credential
+		.filter(|_| provider != "azure")
+		.and_then(|credential| {
+			let other = match credential.base_key {
+				"base_url" => "api_base",
+				_ => "base_url",
+			};
+			params
+				.get(other)
+				.filter(|value| !value.is_null())
+				.zip(credential.params.get("baseUrl"))
+		});
+	if params
+		.get("api_base")
+		.zip(params.get("base_url"))
+		.or(credential_alias)
+		.is_some_and(|(api_base, base_url)| api_base != base_url)
+	{
+		let field = if params.get("base_url").is_some_and(|value| !value.is_null()) {
+			"base_url"
+		} else {
+			"api_base"
+		};
+		findings.push(ImportFinding {
+			source_path: format!("{source_path}.litellm_params.{field}"),
+			status: ImportStatus::Manual,
+			message: "LiteLLM sends chat completions to base_url but embeddings and responses to api_base, and agentgateway has one base URL per model, so the model was not emitted".to_string(),
+		});
+		report_rejected_litellm_fields(findings, source_path, &source_keys);
 		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	}
@@ -2759,16 +2768,40 @@ fn import_litellm_model(
 		})
 	})();
 	let Some(auth) = auth else {
+		report_rejected_litellm_fields(findings, source_path, &source_keys);
 		report_litellm_mode(findings, source_path, mode, None);
 		return None;
 	};
 	report_litellm_mode(findings, source_path, mode, Some(provider_prefix));
+	findings.push(mapped_litellm_field(
+		format!("{source_path}.model_name"),
+		&public_name,
+		"Mapped to the public agentgateway model name",
+	));
+	if source_keys.iter().any(|key| key == "model") {
+		findings.push(mapped_litellm_field(
+			format!("{source_path}.litellm_params.model"),
+			&model_id,
+			&format!("Mapped to agentgateway provider {provider:?}"),
+		));
+	}
 
 	let mut output_params = Map::new();
 	if !upstream_model.contains('*') {
 		output_params.insert("model".to_string(), json!(upstream_model));
 	}
+	let unmoved_params = params.clone();
 	move_litellm_provider_params(&mut params, &mut output_params);
+	for (key, value) in unmoved_params
+		.iter()
+		.filter(|(key, _)| !params.contains_key(*key))
+	{
+		findings.push(mapped_litellm_field(
+			format!("{source_path}.litellm_params.{key}"),
+			value.as_str().unwrap_or_default(),
+			LITELLM_MAPPED_PARAM,
+		));
+	}
 	if custom_provider.is_some() {
 		params.remove("custom_llm_provider");
 		findings.push(ImportFinding {
@@ -3022,6 +3055,63 @@ fn litellm_secret_manager_reads_environment(general_settings: &Map<String, Value
 	}
 }
 
+/// Reports a deployment's `model_info` and unrecognized fields. Returns its mode, and `false` when
+/// those fields rule out the deployment.
+fn report_litellm_deployment_metadata(
+	model_info: &mut Map<String, Value>,
+	other: &mut Map<String, Value>,
+	non_finite_id: bool,
+	source_path: &str,
+	environment: Option<&Value>,
+	findings: &mut Vec<ImportFinding>,
+) -> (Option<Value>, bool) {
+	let mode = model_info.remove("mode");
+	let tokenizer = model_info.remove("custom_tokenizer");
+	if let Some(tokenizer) = &tokenizer {
+		report_litellm_cache_value(
+			findings,
+			&format!("{source_path}.model_info.custom_tokenizer"),
+			tokenizer,
+			ImportStatus::Unsupported,
+			"LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model",
+		);
+	}
+	let loaded = import_litellm_model_info(
+		model_info,
+		non_finite_id,
+		source_path,
+		environment,
+		findings,
+	);
+	// A merge key on the deployment can bring in a whole model_info, gate included.
+	let inherits_model_info = model_info.is_empty()
+		&& mode.is_none()
+		&& tokenizer.is_none()
+		&& other.get("<<").is_some_and(|merge| {
+			merge
+				.as_array()
+				.map_or(std::slice::from_ref(merge), Vec::as_slice)
+				.iter()
+				.any(|merged| merged.get("model_info").is_some() || merged.get("<<").is_some())
+		});
+	if inherits_model_info {
+		other.remove("<<");
+		findings.push(ImportFinding {
+			source_path: format!("{source_path}.<<"),
+			status: ImportStatus::Manual,
+			message: "YAML merge keys are not expanded, so the model_info this deployment inherits, such as supported_environments, is unknown; the deployment was not emitted".to_string(),
+		});
+	}
+	report_unmapped_fields(
+		findings,
+		source_path,
+		other,
+		ImportStatus::Unsupported,
+		"Unrecognized LiteLLM model field was not emitted",
+	);
+	(mode, loaded && !inherits_model_info)
+}
+
 /// Returns the `supported_environments` list, or `None` when LiteLLM rejects it.
 fn litellm_supported_environments(value: &Value) -> Option<&Vec<Value>> {
 	value.as_array().filter(|supported| {
@@ -3161,21 +3251,32 @@ fn import_litellm_model_info(
 	loaded
 }
 
-/// Reports the `model_info` of a deployment dropped after `import_litellm_model` accepted it: the
-/// id as not emitted, and the evaluated mode as not applying.
-fn report_unemitted_model_info(
+/// Reports a deployment dropped after `import_litellm_model` accepted it: findings that claim its
+/// fields are mapped or its mode is served become manual, its other fields and its id not emitted.
+fn report_unemitted_deployment(
 	findings: &mut Vec<ImportFinding>,
 	first_finding: usize,
 	source_path: &str,
+	source_keys: &[String],
 	has_id: bool,
 ) {
-	let mode_path = format!("{source_path}.model_info.mode");
+	let model_name = format!("{source_path}.model_name");
+	let params = format!("{source_path}.litellm_params.");
+	let mode = format!("{source_path}.model_info.mode");
 	for finding in &mut findings[first_finding..] {
-		if finding.source_path == mode_path && finding.status != ImportStatus::Unsupported {
+		let field = finding.source_path == model_name || finding.source_path.starts_with(&params);
+		if (field
+			&& matches!(
+				finding.status,
+				ImportStatus::Exact | ImportStatus::Approximate
+			))
+			|| (finding.source_path == mode && finding.status != ImportStatus::Unsupported)
+		{
 			finding.status = ImportStatus::Manual;
 			finding.message.push_str(", but the model was not emitted");
 		}
 	}
+	report_rejected_litellm_fields(findings, source_path, source_keys);
 	if has_id {
 		findings.insert(
 			first_finding,
@@ -3773,6 +3874,71 @@ fn litellm_environment_keys(provider: &str) -> Option<&'static [&'static str]> {
 		_ => return None,
 	};
 	Some(keys)
+}
+
+/// Reports a LiteLLM field whose value is emitted as written.
+fn mapped_litellm_field(source_path: String, value: &str, message: &str) -> ImportFinding {
+	let (status, message) = if value.contains('$') {
+		(ImportStatus::Manual, LITELLM_DOLLAR_VALUE)
+	} else {
+		(ImportStatus::Exact, message)
+	};
+	ImportFinding {
+		source_path,
+		status,
+		message: message.to_string(),
+	}
+}
+
+const LITELLM_MAPPED_PARAM: &str = "Mapped to agentgateway model params";
+const LITELLM_DOLLAR_VALUE: &str = "LiteLLM uses this value as written, but agentgateway expands `$` in it as an environment reference when loading the config; review the emitted value";
+
+/// Removes the generic finding on a moved provider parameter that another finding reports in detail.
+fn drop_shadowed_litellm_params(findings: &mut Vec<ImportFinding>) {
+	let generic = |finding: &ImportFinding| {
+		finding
+			.message
+			.strip_prefix(LITELLM_MAPPED_PARAM)
+			.is_some_and(|rest| rest.is_empty() || rest == ", but the model was not emitted")
+	};
+	let detailed = findings
+		.iter()
+		.filter(|finding| !generic(finding))
+		.map(|finding| finding.source_path.clone())
+		.collect::<HashSet<_>>();
+	findings.retain(|finding| !generic(finding) || !detailed.contains(&finding.source_path));
+	// The value is not there to review once another finding says it was not emitted.
+	let unemitted = findings
+		.iter()
+		.filter(|finding| finding.message.contains("was not emitted"))
+		.map(|finding| finding.source_path.clone())
+		.collect::<HashSet<_>>();
+	findings.retain(|finding| {
+		finding.message != LITELLM_DOLLAR_VALUE || !unemitted.contains(&finding.source_path)
+	});
+}
+
+/// Reports the fields of a LiteLLM deployment that was not imported and that have no finding yet.
+fn report_rejected_litellm_fields(
+	findings: &mut Vec<ImportFinding>,
+	source_path: &str,
+	litellm_params: &[String],
+) {
+	let paths = std::iter::once(format!("{source_path}.model_name")).chain(
+		litellm_params
+			.iter()
+			.map(|key| format!("{source_path}.litellm_params.{key}")),
+	);
+	for path in paths {
+		if !findings.iter().any(|finding| finding.source_path == path) {
+			findings.push(ImportFinding {
+				source_path: path,
+				status: ImportStatus::Manual,
+				message: "LiteLLM field was not emitted because its deployment was not imported"
+					.to_string(),
+			});
+		}
+	}
 }
 
 fn split_provider(model: &str) -> (&str, &str) {
@@ -5705,10 +5871,9 @@ mod tests {
 			"model_list[4].litellm_params.api_key",
 		] {
 			assert!(
-				result
-					.findings
-					.iter()
-					.all(|finding| finding.source_path != source_path),
+				result.findings.iter().all(
+					|finding| finding.source_path != source_path || finding.message == LITELLM_MAPPED_PARAM
+				),
 				"LiteLLM sends {source_path} as a bearer token"
 			);
 		}
@@ -6452,6 +6617,16 @@ litellm_settings:
 			assert!(litellm_operational_guidance("environment_variables", setting).is_some());
 			assert!(litellm_operational_guidance("general_settings", setting).is_none());
 		}
+	}
+
+	#[test]
+	fn reports_every_field_of_imported_and_rejected_deployments() {
+		assert_litellm_golden("deployment-fields");
+	}
+
+	#[test]
+	fn reports_settings_when_model_list_is_empty() {
+		assert_litellm_golden("empty-model-list");
 	}
 
 	#[test]

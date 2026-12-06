@@ -52,24 +52,78 @@ findings:
   - sourcePath: "model_list[0].model_info.mode"
     status: manual
     message: "LiteLLM sends chat requests for provider vertex to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API, but the model was not emitted"
+  - sourcePath: "model_list[0].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"vertex\", but the model was not emitted"
   - sourcePath: "model_list[0]"
     status: manual
     message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[1].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"bedrock\", but the model was not emitted"
   - sourcePath: "model_list[1]"
     status: manual
     message: "LiteLLM deployment sets no aws_region_name, which agentgateway requires for bedrock models; LiteLLM falls back to the region in a model ARN, AWS_REGION_NAME, AWS_REGION, the AWS profile or us-west-2. Set aws_region_name on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[2].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"vertex\", but the model was not emitted"
+  - sourcePath: "model_list[2].litellm_params.vertex_project"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[2]"
     status: manual
     message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[3].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"vertex\", but the model was not emitted"
+  - sourcePath: "model_list[3].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[3]"
     status: manual
     message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"vertex\""
+  - sourcePath: "model_list[4].litellm_params.vertex_project"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for vertex-project
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"bedrock\""
+  - sourcePath: "model_list[5].litellm_params.aws_region_name"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[5]"
     status: exact
     message: Imported model deployment for bedrock-region
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"vertex\""
   - sourcePath: "model_list[6]"
     status: exact
     message: Imported model deployment for vertex-credential
@@ -79,6 +133,12 @@ findings:
   - sourcePath: "model_list[6].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"gcp\" to reusable agentgateway provider \"imported/litellm/gcp\""
+  - sourcePath: "model_list[7].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"bedrock\""
   - sourcePath: "model_list[7]"
     status: exact
     message: Imported model deployment for bedrock-credential
@@ -88,24 +148,81 @@ findings:
   - sourcePath: "model_list[7].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"aws\" to reusable agentgateway provider \"imported/litellm/aws\""
+  - sourcePath: "model_list[8].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"vertex\", but the model was not emitted"
+  - sourcePath: "model_list[8].litellm_params.vertex_project"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[8]"
     status: manual
     message: "LiteLLM vertex_project must be a non-empty string, which agentgateway requires for vertex models; the model was not emitted"
+  - sourcePath: "model_list[9].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"vertex\", but the model was not emitted"
+  - sourcePath: "model_list[9].litellm_params.vertex_project"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[9]"
     status: manual
     message: "LiteLLM vertex_project must be a non-empty string, which agentgateway requires for vertex models; the model was not emitted"
+  - sourcePath: "model_list[10].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"bedrock\", but the model was not emitted"
+  - sourcePath: "model_list[10].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[10]"
     status: manual
     message: "LiteLLM aws_region_name must be a non-empty string, which agentgateway requires for bedrock models; the model was not emitted"
+  - sourcePath: "model_list[11].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[11].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"bedrock\", but the model was not emitted"
+  - sourcePath: "model_list[11].litellm_params.extra_headers.X-Team"
+    status: manual
+    message: "Mapped fixed upstream header \"x-team\", but the model was not emitted"
+  - sourcePath: "model_list[11].litellm_params.rpm"
+    status: manual
+    message: "Used RPM as the relative weight for generated weighted routes, but the model was not emitted"
+  - sourcePath: "model_list[11].litellm_params.extra_headers"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[11]"
     status: manual
     message: "LiteLLM deployment sets no aws_region_name, which agentgateway requires for bedrock models; LiteLLM falls back to the region in a model ARN, AWS_REGION_NAME, AWS_REGION, the AWS profile or us-west-2. Set aws_region_name on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[12].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[12].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"vertex\", but the model was not emitted"
   - sourcePath: "model_list[12].litellm_params.litellm_credential_name"
     status: unsupported
     message: "LiteLLM credential \"missing\" is not defined and was not applied"
   - sourcePath: "model_list[12]"
     status: manual
     message: "LiteLLM deployment sets no vertex_project, which agentgateway requires for vertex models; LiteLLM falls back to litellm_settings.vertex_project, VERTEXAI_PROJECT or the project of its Google credentials. Set vertex_project on the deployment or its credential; the model was not emitted"
+  - sourcePath: "model_list[13].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[13].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"vertex\", but the model was not emitted"
+  - sourcePath: "model_list[13].litellm_params.vertex_project"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[13]"
     status: manual
     message: "LiteLLM vertex_project must be a non-empty string, which agentgateway requires for vertex models; the model was not emitted"

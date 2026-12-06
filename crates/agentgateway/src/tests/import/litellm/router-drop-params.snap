@@ -34,9 +34,27 @@ findings:
   - sourcePath: router_settings.default_litellm_params.additional_drop_params
     status: manual
     message: "LiteLLM parameter dropping has no agentgateway equivalent and was not emitted; agentgateway does not check request parameters, including emitted defaults, against what the upstream model supports"
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[1].litellm_params.temperature"
     status: manual
     message: "Listed in additional_drop_params, so LiteLLM removes it from requests; it was not emitted"

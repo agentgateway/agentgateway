@@ -1,0 +1,30 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/empty-model-list.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models: []
+findings:
+  - sourcePath: model_list
+    status: manual
+    message: "LiteLLM configuration has no model_list entries, so no models were emitted; add models that LiteLLM loads from its database or defines elsewhere to llm.models manually"
+  - sourcePath: router_settings.num_retries
+    status: manual
+    message: No automatic mapping is available; review this router setting
+  - sourcePath: general_settings.store_model_in_db
+    status: manual
+    message: LiteLLM database-stored configuration settings were not emitted; models and other objects LiteLLM loads from its database when store_model_in_db is enabled are not in this file and were not imported
+  - sourcePath: litellm_settings.drop_params
+    status: manual
+    message: "LiteLLM parameter dropping has no agentgateway equivalent and was not emitted; agentgateway does not check request parameters, including emitted defaults, against what the upstream model supports"

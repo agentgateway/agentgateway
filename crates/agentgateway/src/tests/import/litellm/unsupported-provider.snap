@@ -19,3 +19,6 @@ findings:
   - sourcePath: "model_list[0].litellm_params.model"
     status: unsupported
     message: "LiteLLM provider \"unknown\" is not supported by this importer"
+  - sourcePath: "model_list[0].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported

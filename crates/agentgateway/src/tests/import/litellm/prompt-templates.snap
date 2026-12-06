@@ -73,6 +73,12 @@ findings:
   - sourcePath: "model_list[0].litellm_params.eos_token"
     status: unsupported
     message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"ollama\""
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for templated
@@ -82,6 +88,12 @@ findings:
   - sourcePath: "model_list[0].litellm_params.api_key"
     status: approximate
     message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"ollama\""
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for registered
@@ -106,6 +118,15 @@ findings:
   - sourcePath: "model_list[2].model_info.base_model"
     status: manual
     message: LiteLLM model metadata requires manual review and was not emitted
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for counted
@@ -115,6 +136,12 @@ findings:
   - sourcePath: "model_list[3].litellm_params.model"
     status: unsupported
     message: "LiteLLM provider \"replicate\" is not supported by this importer"
+  - sourcePath: "model_list[3].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: litellm_settings.custom_prompt_dict
     status: unsupported
     message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it

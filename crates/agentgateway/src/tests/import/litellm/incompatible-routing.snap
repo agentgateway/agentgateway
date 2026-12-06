@@ -37,6 +37,12 @@ config:
               - model: imported/litellm/chat/2
                 weight: 1
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[0].litellm_params.rpm"
     status: manual
     message: RPM capacity was not converted because the routing strategy is not simple-shuffle
@@ -46,6 +52,12 @@ findings:
   - sourcePath: "model_list[0].litellm_params.api_key"
     status: approximate
     message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[1].litellm_params.tpm"
     status: manual
     message: TPM capacity is not mapped automatically

@@ -1,0 +1,79 @@
+credential_list:
+- credential_name: shared-base-url
+  credential_info: {}
+  credential_values:
+    base_url: https://base-url.example.com/v1
+- credential_name: shared-api-base
+  credential_info: {}
+  credential_values:
+    api_base: https://api-base.example.com/v1
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_base: os.environ/CHAT_API_BASE
+    api_key: os.environ/CHAT_API_KEY
+- model_name: templated
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_base: https://llm.example.com/${TEMPLATE_PATH}
+    api_key: os.environ/CHAT_API_KEY
+- model_name: oci-chat
+  litellm_params:
+    model: oci/cohere.command-r-plus
+    api_base: https://inference.example.com
+    api_key: os.environ/OCI_API_KEY
+    oci_region: us-ashburn-1
+    tags:
+    - team-a
+- model_name: team/*/chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/CHAT_API_KEY
+- model_name: chat-$TENANT
+  litellm_params:
+    model: openai/gpt-$SUFFIX
+    api_key: os.environ/CHAT_API_KEY
+- model_name: split-urls
+  litellm_params:
+    model: openai/gpt-4o
+    api_base: https://api-base.example.com/v1
+    base_url: https://base-url.example.com/v1
+    api_key: os.environ/CHAT_API_KEY
+- model_name: split-urls-credential-base-url
+  litellm_params:
+    model: openai/gpt-4o
+    api_base: https://api-base.example.com/v1
+    litellm_credential_name: shared-base-url
+    api_key: os.environ/CHAT_API_KEY
+- model_name: split-urls-credential-api-base
+  litellm_params:
+    model: openai/gpt-4o
+    base_url: https://base-url.example.com/v1
+    litellm_credential_name: shared-api-base
+    api_key: os.environ/CHAT_API_KEY
+- model_name: unreferenceable-endpoint
+  litellm_params:
+    model: openai/gpt-4o
+    api_base: os.environ/prod/api-base
+    api_key: os.environ/CHAT_API_KEY
+  model_info:
+    id: unreferenceable-endpoint-id
+    access_groups: [beta]
+    base_model: gpt-4o
+    custom_tokenizer:
+      identifier: example/tokenizer
+      revision: main
+  extra_field: 1
+- model_name: unreferenceable-endpoint-unusable-id
+  litellm_params:
+    model: openai/gpt-4o
+    api_base: os.environ/prod/api-base
+    api_key: os.environ/CHAT_API_KEY
+  model_info:
+    id: "a$b"
+- model_name: dollar-version
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/CHAT_API_KEY
+    api_version: "$VERSION"

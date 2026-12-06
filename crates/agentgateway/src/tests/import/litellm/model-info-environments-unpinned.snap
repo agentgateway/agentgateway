@@ -45,30 +45,69 @@ findings:
   - sourcePath: "model_list[0].model_info.supported_environments"
     status: manual
     message: "LiteLLM loads this deployment only when LITELLM_ENVIRONMENT is one of [\"production\"]; this file alone does not fix its value, so agentgateway does not gate the deployment by environment"
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
   - sourcePath: "model_list[1].model_info.supported_environments"
     status: manual
     message: "LiteLLM loads this deployment only when LITELLM_ENVIRONMENT is one of [\"staging\"]; this file alone does not fix its value, so agentgateway does not gate the deployment by environment"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for chat
   - sourcePath: "model_list[2].model_info.supported_environments"
     status: exact
     message: "LiteLLM supported_environments is null, which does not restrict the deployment"
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for open
   - sourcePath: "model_list[3].model_info.supported_environments"
     status: unsupported
     message: "LiteLLM supported_environments is not a list of development, staging or production; LiteLLM does not load this deployment and it was not emitted"
+  - sourcePath: "model_list[3].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[4].model_info.supported_environments"
     status: manual
     message: "LiteLLM loads this deployment only when LITELLM_ENVIRONMENT is one of [\"production\"]; this file alone does not fix its value, so agentgateway does not gate the deployment by environment"
   - sourcePath: "model_list[4].litellm_params.model"
     status: unsupported
     message: LiteLLM model must be a string and was not emitted
+  - sourcePath: "model_list[4].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: environment_variables.LITELLM_ENVIRONMENT
     status: manual
     message: Requires manual review and was not emitted

@@ -27,12 +27,33 @@ findings:
   - sourcePath: router_settings.default_litellm_params.api_key
     status: manual
     message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[0].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"groq\", but the model was not emitted"
   - sourcePath: "model_list[0].litellm_params.api_key"
     status: manual
     message: "LiteLLM replaces this deployment's key with router_settings.default_litellm_params.api_key, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[1].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"mistral\", but the model was not emitted"
   - sourcePath: "model_list[1].litellm_params.api_key"
     status: manual
     message: "LiteLLM replaces this deployment's key with router_settings.default_litellm_params.api_key, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"gemini\""
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for gemini

@@ -63,6 +63,15 @@ findings:
   - sourcePath: router_settings.default_litellm_params.user
     status: manual
     message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0].litellm_params.temperature"
     status: manual
     message: "Shadowed by router_settings.default_litellm_params.temperature, which LiteLLM applies ahead of deployment values; the deployment value was not emitted"
@@ -75,9 +84,27 @@ findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for plain
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2].litellm_params.additional_drop_params[0]"
     status: manual
     message: "LiteLLM removes router_settings.default_litellm_params.temperature from this deployment's requests, so it was not emitted for this model"
@@ -87,6 +114,15 @@ findings:
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for dropped
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"gemini\""
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for gemini

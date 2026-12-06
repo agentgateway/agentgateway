@@ -26,6 +26,15 @@ findings:
   - sourcePath: router_settings.default_litellm_params
     status: exact
     message: An empty default_litellm_params sets nothing
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0].litellm_params.temperature"
     status: exact
     message: Mapped to a request default

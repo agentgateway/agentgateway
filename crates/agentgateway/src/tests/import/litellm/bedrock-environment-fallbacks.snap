@@ -42,12 +42,36 @@ config:
               sessionName: litellm-import
               externalId: import-external-id
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"bedrock\""
+  - sourcePath: "model_list[0].litellm_params.aws_region_name"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for bedrock-ambient
   - sourcePath: "model_list[1]"
     status: manual
     message: "LiteLLM environment_variables AWS_SESSION_TOKEN set AWS credentials this deployment uses, which are not mapped; the model was not emitted"
+  - sourcePath: "model_list[1].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.aws_region_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.aws_access_key_id"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.aws_secret_access_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[2].litellm_params.aws_access_key_id"
     status: exact
     message: Mapped to AWS backend auth accessKeyId
@@ -57,12 +81,33 @@ findings:
   - sourcePath: "model_list[2].litellm_params.aws_session_token"
     status: exact
     message: Mapped to AWS backend auth sessionToken
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"bedrock\""
+  - sourcePath: "model_list[2].litellm_params.aws_region_name"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for bedrock-session-credentials
   - sourcePath: "model_list[3]"
     status: manual
     message: "LiteLLM environment_variables AWS_SESSION_NAME, AWS_EXTERNAL_ID set AWS credentials this deployment uses, which are not mapped; the model was not emitted"
+  - sourcePath: "model_list[3].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.aws_region_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.aws_role_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[4].litellm_params.aws_role_name"
     status: approximate
     message: Mapped to AWS backend auth roleArn; LiteLLM skips AssumeRole when it already runs as this role
@@ -72,6 +117,15 @@ findings:
   - sourcePath: "model_list[4].litellm_params.aws_external_id"
     status: exact
     message: Mapped to AWS backend auth externalId
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"bedrock\""
+  - sourcePath: "model_list[4].litellm_params.aws_region_name"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for bedrock-role-options

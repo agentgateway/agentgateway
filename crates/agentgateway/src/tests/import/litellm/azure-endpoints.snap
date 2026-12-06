@@ -312,24 +312,54 @@ config:
             remove:
               - api-key
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[0].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for dated
   - sourcePath: "model_list[0].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for v1-base
   - sourcePath: "model_list[1].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[2].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for preview
   - sourcePath: "model_list[2].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for default-version
@@ -339,6 +369,12 @@ findings:
   - sourcePath: "model_list[3].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for shared
@@ -351,42 +387,108 @@ findings:
   - sourcePath: "credential_list[0].credential_values.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[5]"
     status: exact
     message: Imported model deployment for foundry
   - sourcePath: "model_list[5].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[6]"
     status: exact
     message: Imported model deployment for foundry-v1
   - sourcePath: "model_list[6].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[7].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
   - sourcePath: "model_list[7].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure_ai/Phi-4\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[8].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
   - sourcePath: "model_list[8].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure_ai/claude-sonnet-4-5\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[9].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[9].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[9]"
     status: exact
     message: Imported model deployment for v1-base-dated
   - sourcePath: "model_list[9].litellm_params.api_base"
     status: approximate
     message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[10].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[10].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[10]"
     status: exact
     message: Imported model deployment for custom-host
   - sourcePath: "model_list[10].litellm_params.api_base"
     status: approximate
     message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[11].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[11].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[11].litellm_params.api_version"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[11].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[12].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[12].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[12].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[12].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[13].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[13].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[13]"
     status: exact
     message: Imported model deployment for shared-foundry
@@ -399,12 +501,36 @@ findings:
   - sourcePath: "credential_list[2].credential_values.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[14].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[14].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[14].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "credential_list[2].credential_values.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure_ai/agents/asst_123\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[15].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[15].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[15].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "credential_list[3].credential_values.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure_ai/agents/asst_123\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[16].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[16].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[16]"
     status: exact
     message: Imported model deployment for chat-second
@@ -417,36 +543,102 @@ findings:
   - sourcePath: "credential_list[3].credential_values.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[17].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[17].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[17].litellm_params.api_version"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[17].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[18].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[18].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[18].litellm_params.api_version"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[18].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[19].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[19].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[19].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[19]"
     status: exact
     message: Imported model deployment for none-version
   - sourcePath: "model_list[19].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[20].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[20].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[20].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[20]"
     status: exact
     message: Imported model deployment for custom-host-v1
   - sourcePath: "model_list[20].litellm_params.api_base"
     status: approximate
     message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[21].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[21].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[21].litellm_params.api_version"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[21].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[22].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[22].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
   - sourcePath: "model_list[22].litellm_params.api_base"
     status: manual
     message: "LiteLLM endpoint for \"azure_ai/*\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"
+  - sourcePath: "model_list[23].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[23].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[23].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[23]"
     status: exact
     message: Imported model deployment for base-url
   - sourcePath: "model_list[23].litellm_params.base_url"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[24].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[24].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[24]"
     status: exact
     message: Imported model deployment for shared-base-url
@@ -459,6 +651,12 @@ findings:
   - sourcePath: "credential_list[4].credential_values.base_url"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"west\""
+  - sourcePath: "model_list[25].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[25].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[25]"
     status: exact
     message: Imported model deployment for mixed-foundry
@@ -471,6 +669,12 @@ findings:
   - sourcePath: "credential_list[5].credential_values.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"hub\""
+  - sourcePath: "model_list[26].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[26].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[26]"
     status: exact
     message: Imported model deployment for mixed-azure
@@ -480,6 +684,12 @@ findings:
   - sourcePath: "credential_list[5].credential_values.api_base"
     status: approximate
     message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[27].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[27].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[27]"
     status: exact
     message: Imported model deployment for shadowed-api-base
@@ -489,24 +699,54 @@ findings:
   - sourcePath: "model_list[27].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"azure-alias\" to reusable agentgateway provider \"imported/litellm/azure-alias\""
+  - sourcePath: "model_list[28].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[28].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[28].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[28]"
     status: exact
     message: Imported model deployment for none-upper
   - sourcePath: "model_list[28].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[29].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[29].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[29]"
     status: exact
     message: Imported model deployment for custom-v1-path
   - sourcePath: "model_list[29].litellm_params.api_base"
     status: approximate
     message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[30].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[30].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[30].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[30]"
     status: exact
     message: Imported model deployment for custom-prefix-v1-path
   - sourcePath: "model_list[30].litellm_params.api_base"
     status: approximate
     message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[31].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[31].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[31]"
     status: exact
     message: Imported model deployment for reversed-azure
@@ -519,6 +759,12 @@ findings:
   - sourcePath: "credential_list[6].credential_values.api_base"
     status: approximate
     message: "Kept api_base as baseUrl with a placeholder azureResourceName, which agentgateway ignores while baseUrl is set; the upstream URL matches LiteLLM only when api_base is an Azure OpenAI endpoint without a deployment path"
+  - sourcePath: "model_list[32].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[32].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[32]"
     status: exact
     message: Imported model deployment for reversed-foundry

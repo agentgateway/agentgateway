@@ -25,6 +25,12 @@ config:
             consecutiveFailures: 4
             duration: 60s
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for gpt-4o

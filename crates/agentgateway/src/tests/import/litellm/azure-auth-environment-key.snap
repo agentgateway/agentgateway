@@ -42,15 +42,48 @@ findings:
   - sourcePath: "model_list[0].litellm_params.client_secret"
     status: manual
     message: "Mapped to the model's backend auth, but the model was not emitted"
+  - sourcePath: "model_list[0].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[0].litellm_params.api_version"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[0]"
     status: manual
     message: LiteLLM authenticates with environment_variables.AZURE_API_KEY in preference to the Entra ID values; the model was not emitted
   - sourcePath: "model_list[1].litellm_params.azure_ad_token"
     status: manual
     message: "Mapped to the model's backend auth; LiteLLM authenticates with AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET instead when its environment sets all three, but the model was not emitted"
+  - sourcePath: "model_list[1].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.api_version"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.api_base"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
   - sourcePath: "model_list[1]"
     status: manual
     message: LiteLLM authenticates with environment_variables.AZURE_API_KEY in preference to the Entra ID values; the model was not emitted
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[2].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for key-dated

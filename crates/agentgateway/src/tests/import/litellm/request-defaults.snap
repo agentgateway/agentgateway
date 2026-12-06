@@ -75,6 +75,15 @@ config:
         defaults:
           temperature: 0.2
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0].litellm_params.temperature"
     status: approximate
     message: "Mapped to a request default; with drop_params set, LiteLLM removes it for models that do not support it, such as OpenAI o1, while agentgateway always sends it"
@@ -102,6 +111,15 @@ findings:
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[1].litellm_params.temperature"
     status: manual
     message: "agentgateway would reject or alter this request default, so it was not emitted"
@@ -126,6 +144,15 @@ findings:
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for mistyped
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2].litellm_params.max_tokens"
     status: manual
     message: "agentgateway would reject or alter this request default, so it was not emitted"
@@ -141,6 +168,15 @@ findings:
   - sourcePath: "model_list[3].litellm_params.seed"
     status: manual
     message: "LiteLLM secret reference \"DEFAULT-SEED\" is not an environment variable name agentgateway can reference and was not emitted"
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[3].litellm_params.temperature"
     status: approximate
     message: "Mapped to a request default; LiteLLM sends the environment value as a string, while agentgateway substitutes it into the configuration where it takes its YAML type"
@@ -150,6 +186,15 @@ findings:
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for environment
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[4].litellm_params.temperature"
     status: approximate
     message: "Mapped to a request default; LiteLLM sends the environment value as a string, while agentgateway substitutes it into the configuration where it takes its YAML type"
@@ -159,6 +204,15 @@ findings:
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for scalar-environment
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[5].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[5].litellm_params.top_p"
     status: manual
     message: "Listed in additional_drop_params, so LiteLLM removes it from requests; it was not emitted"
@@ -174,6 +228,15 @@ findings:
   - sourcePath: "model_list[5]"
     status: exact
     message: Imported model deployment for dropping
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"gemini\""
+  - sourcePath: "model_list[6].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[6].litellm_params.temperature"
     status: approximate
     message: "Mapped to a request default; agentgateway also adds it as a top-level field to native Gemini generateContent requests, where LiteLLM leaves it out"

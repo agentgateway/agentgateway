@@ -134,6 +134,12 @@ findings:
   - sourcePath: "model_list[0].model_info.mode"
     status: approximate
     message: "LiteLLM sends chat requests for provider openAI to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API"
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
@@ -143,6 +149,12 @@ findings:
   - sourcePath: "model_list[1].model_info.mode"
     status: unsupported
     message: agentgateway serves provider perplexity only on /v1/responses; LiteLLM chat mode requests to /v1/chat/completions will fail
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"perplexity\""
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for chat-unserved
@@ -152,6 +164,12 @@ findings:
   - sourcePath: "model_list[2].model_info.mode"
     status: exact
     message: agentgateway serves LiteLLM embedding mode for provider openAI on /v1/embeddings
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for embed
@@ -161,6 +179,12 @@ findings:
   - sourcePath: "model_list[3].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM embedding mode for provider cohere on /v1/embeddings; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"cohere\""
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for embed-differs
@@ -170,6 +194,12 @@ findings:
   - sourcePath: "model_list[4].model_info.mode"
     status: unsupported
     message: agentgateway does not serve /v1/embeddings for provider groq; LiteLLM embedding mode requests to this model will fail
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"groq\""
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for embed-unserved
@@ -179,6 +209,12 @@ findings:
   - sourcePath: "model_list[5].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM rerank mode for provider cohere on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"cohere\""
   - sourcePath: "model_list[5]"
     status: exact
     message: Imported model deployment for rerank
@@ -188,6 +224,12 @@ findings:
   - sourcePath: "model_list[6].model_info.mode"
     status: manual
     message: "agentgateway forwards LiteLLM completion mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[6]"
     status: exact
     message: Imported model deployment for instruct
@@ -197,12 +239,27 @@ findings:
   - sourcePath: "model_list[7].model_info.mode"
     status: manual
     message: "agentgateway forwards LiteLLM image_generation mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
+  - sourcePath: "model_list[7].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"bedrock\""
+  - sourcePath: "model_list[7].litellm_params.aws_region_name"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[7]"
     status: exact
     message: Imported model deployment for images
   - sourcePath: "model_list[8].model_info.mode"
     status: manual
     message: "LiteLLM responses mode routes chat requests through the Responses API; agentgateway does not pin this per model, so clients must call /v1/responses, which it sends to the upstream Responses API for provider openAI"
+  - sourcePath: "model_list[8].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[8]"
     status: exact
     message: Imported model deployment for pinned-responses
@@ -212,6 +269,12 @@ findings:
   - sourcePath: "model_list[9].model_info.mode"
     status: unsupported
     message: "LiteLLM mode \"moderation\" has no agentgateway model-serving endpoint"
+  - sourcePath: "model_list[9].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[9]"
     status: exact
     message: Imported model deployment for moderation
@@ -221,6 +284,12 @@ findings:
   - sourcePath: "model_list[10].model_info.mode"
     status: unsupported
     message: LiteLLM mode must be a string and was not evaluated
+  - sourcePath: "model_list[10].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[10]"
     status: exact
     message: Imported model deployment for not-a-string
@@ -230,12 +299,21 @@ findings:
   - sourcePath: "model_list[11].litellm_params.model"
     status: unsupported
     message: "LiteLLM provider \"replicate\" is not supported by this importer"
+  - sourcePath: "model_list[11].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[11].model_info.mode"
     status: manual
     message: "LiteLLM mode \"embedding\" was not evaluated because the deployment was not emitted"
   - sourcePath: "model_list[12].model_info.mode"
     status: manual
     message: "agentgateway forwards LiteLLM image_edit mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
+  - sourcePath: "model_list[12].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[12].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[12]"
     status: exact
     message: Imported model deployment for image-edit
@@ -245,6 +323,12 @@ findings:
   - sourcePath: "model_list[13].model_info.mode"
     status: manual
     message: LiteLLM sends chat requests for text-completion-openai models to the upstream /v1/completions API; agentgateway sends them to /v1/chat/completions
+  - sourcePath: "model_list[13].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[13].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[13]"
     status: exact
     message: Imported model deployment for chat-as-text-completion
@@ -254,6 +338,12 @@ findings:
   - sourcePath: "model_list[14].model_info.mode"
     status: manual
     message: "LiteLLM responses mode routes chat requests through the Responses API; agentgateway does not pin this per model, and for provider mistral it forwards /v1/responses requests to the upstream Responses API, translates them to another upstream API, or rejects them, depending on the model"
+  - sourcePath: "model_list[14].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[14].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
   - sourcePath: "model_list[14]"
     status: exact
     message: Imported model deployment for responses-translated
@@ -263,6 +353,12 @@ findings:
   - sourcePath: "model_list[15].model_info.mode"
     status: unsupported
     message: agentgateway cannot translate /v1/responses requests for provider anthropic; LiteLLM responses mode translates them to the Messages API
+  - sourcePath: "model_list[15].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[15].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
   - sourcePath: "model_list[15]"
     status: exact
     message: Imported model deployment for responses-unserved
@@ -272,6 +368,12 @@ findings:
   - sourcePath: "model_list[16].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM rerank mode for provider fireworks on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[16].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[16].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"fireworks\""
   - sourcePath: "model_list[16]"
     status: exact
     message: Imported model deployment for rerank-response-differs
@@ -281,6 +383,12 @@ findings:
   - sourcePath: "model_list[17].model_info.mode"
     status: unsupported
     message: agentgateway does not serve /v1/rerank for provider azure; LiteLLM rerank mode requests to this model will fail
+  - sourcePath: "model_list[17].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[17].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[17]"
     status: exact
     message: Imported model deployment for rerank-unserved
@@ -293,12 +401,21 @@ findings:
   - sourcePath: "model_list[18].litellm_params.model"
     status: unsupported
     message: "LiteLLM model wildcard pattern \"openai/gpt-*-*\" must contain at most one wildcard, at the beginning or end; the model was not emitted"
+  - sourcePath: "model_list[18].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[18].model_info.mode"
     status: manual
     message: "LiteLLM mode \"embedding\" was not evaluated because the deployment was not emitted"
   - sourcePath: "model_list[19].model_info.mode"
     status: approximate
     message: "LiteLLM sends chat requests for provider openAI to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API"
+  - sourcePath: "model_list[19].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[19].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[19]"
     status: exact
     message: Imported model deployment for chat-responses-only
@@ -308,6 +425,12 @@ findings:
   - sourcePath: "model_list[20].model_info.mode"
     status: exact
     message: LiteLLM chat mode needs no agentgateway setting
+  - sourcePath: "model_list[20].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[20].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
   - sourcePath: "model_list[20]"
     status: exact
     message: Imported model deployment for chat-exact
@@ -317,6 +440,12 @@ findings:
   - sourcePath: "model_list[21].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM rerank mode for provider togetherai on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[21].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[21].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"togetherai\""
   - sourcePath: "model_list[21]"
     status: exact
     message: Imported model deployment for rerank-together
@@ -326,6 +455,12 @@ findings:
   - sourcePath: "model_list[22].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM decisions mode for provider gemini on /v1/decisions; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[22].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[22].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"gemini\""
   - sourcePath: "model_list[22]"
     status: exact
     message: Imported model deployment for decisions
@@ -335,6 +470,12 @@ findings:
   - sourcePath: "model_list[23].model_info.mode"
     status: unsupported
     message: agentgateway does not serve /v1/decisions for provider cohere; LiteLLM evaluation mode requests to this model will fail
+  - sourcePath: "model_list[23].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[23].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"cohere\""
   - sourcePath: "model_list[23]"
     status: exact
     message: Imported model deployment for evaluation-unserved

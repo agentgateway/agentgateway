@@ -33,12 +33,27 @@ findings:
   - sourcePath: "model_list[0].litellm_params.api_key"
     status: manual
     message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[0].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[0].model_info.mode"
     status: manual
     message: "LiteLLM mode \"chat\" was not evaluated because the deployment was not emitted"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for plain
   - sourcePath: "model_list[2].litellm_params.model"
     status: unsupported
     message: "LiteLLM model reference names no environment variable and LiteLLM fails to start with it, so the deployment was not emitted"
+  - sourcePath: "model_list[2].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported

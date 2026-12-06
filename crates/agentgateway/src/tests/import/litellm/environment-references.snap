@@ -90,6 +90,12 @@ config:
           remove:
             - api-key
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[0].litellm_params.temperature"
     status: approximate
     message: "Mapped to a request default; LiteLLM sends the environment value as a string, while agentgateway substitutes it into the configuration where it takes its YAML type"
@@ -108,6 +114,12 @@ findings:
   - sourcePath: "model_list[0].litellm_params.api_key"
     status: approximate
     message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for env-version-model
@@ -126,6 +138,12 @@ findings:
   - sourcePath: "credential_list[0].credential_values.api_key"
     status: approximate
     message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for env-version-credential
@@ -141,12 +159,33 @@ findings:
   - sourcePath: "credential_list[1].credential_values.api_version"
     status: manual
     message: "LiteLLM api_version is an environment reference; the upstream URL matches LiteLLM only when it resolves to a dated version, because LiteLLM sends v1, preview, latest and none to the v1 API; set azureApiVersion to v1 for those"
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[3].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for v1-key
   - sourcePath: "model_list[3].litellm_params.api_base"
     status: exact
     message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for foundry-key
