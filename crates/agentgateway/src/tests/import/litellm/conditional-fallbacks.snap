@@ -24,6 +24,7 @@ config:
         provider: anthropic
         params:
           model: claude-haiku-4
+          apiKey: $ANTHROPIC_API_KEY
 findings:
   - sourcePath: "model_list[0]"
     status: exact
@@ -34,6 +35,9 @@ findings:
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for backup
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN; apiKey was set to $ANTHROPIC_API_KEY, which must be set when agentgateway starts"
   - sourcePath: router_settings.context_window_fallbacks
     status: manual
     message: "LiteLLM context_window_fallbacks is conditional on specific error types and cannot be represented by agentgateway's unconditional priority failover; configure equivalent behavior manually"

@@ -606,6 +606,10 @@ impl ConfigImporter for LiteLlmImporter {
 		if global_drop_params {
 			router_defaults.insert("drop_params".to_string(), Value::Bool(true));
 		}
+		// LiteLLM prefers these over the provider's environment variable for some or all providers.
+		let global_api_key = router_key.or_else(|| {
+			is_set(config.litellm_settings.get("api_key")).then_some("litellm_settings.api_key")
+		});
 		let mut counts = HashMap::<String, usize>::new();
 		for (index, mut model) in config.model_list.into_iter().enumerate() {
 			let source_path = format!("model_list[{index}]");
@@ -1062,6 +1066,15 @@ impl ConfigImporter for LiteLlmImporter {
 				credential_name
 					.as_ref()
 					.and_then(|name| credentials.entries.get(name)),
+				&mut imported,
+				&mut plan,
+			);
+			apply_litellm_environment_key(
+				&source_path,
+				credential_name
+					.and_then(|name| credentials.entries.get(&name))
+					.map(|credential| credential.source_path.as_str()),
+				global_api_key,
 				&mut imported,
 				&mut plan,
 			);
@@ -3321,16 +3334,7 @@ fn apply_litellm_endpoint_params(
 			},
 		});
 		if !params.contains_key("apiKey") {
-			// Model-level requestHeaders replace the provider's defaults, so carry those over.
-			if let Some(headers) = provider_headers
-				&& !model.request_headers_override_defaults
-			{
-				model.request_headers = headers;
-			}
-			// A fixed upstream Authorization header already replaces the client's.
-			if !model.request_headers.contains_key("authorization") {
-				model.request_headers_remove = vec!["authorization".to_string()];
-			}
+			remove_client_authorization(model, provider_headers);
 		}
 	}
 	for (source_path, status, message) in findings {
@@ -3343,6 +3347,23 @@ fn apply_litellm_endpoint_params(
 		if !plan.findings.contains(&finding) {
 			plan.findings.push(finding);
 		}
+	}
+}
+
+/// Stops agentgateway forwarding the client's Authorization header to a model without an `apiKey`.
+fn remove_client_authorization(
+	model: &mut ImportedModel,
+	provider_headers: Option<IndexMap<String, String>>,
+) {
+	// Model-level requestHeaders replace the provider's defaults, so carry those over.
+	if let Some(headers) = provider_headers
+		&& !model.request_headers_override_defaults
+	{
+		model.request_headers = headers;
+	}
+	// A fixed upstream Authorization header already replaces the client's.
+	if !model.request_headers.contains_key("authorization") {
+		model.request_headers_remove = vec!["authorization".to_string()];
 	}
 }
 
@@ -3548,6 +3569,110 @@ fn litellm_router_defaults(
 		});
 	}
 	defaults
+}
+
+/// LiteLLM reads a missing api_key from the provider's environment and never forwards the caller's
+/// key, while agentgateway forwards the client's Authorization header when a model has no `apiKey`.
+fn apply_litellm_environment_key(
+	model_path: &str,
+	credential_path: Option<&str>,
+	global_api_key: Option<&str>,
+	model: &mut ImportedModel,
+	plan: &mut ImportPlan,
+) {
+	let (provider, params, source_path, provider_headers) = match &model.provider {
+		ImportedModelProvider::Inline(provider) => (
+			provider.as_str(),
+			&mut model.params,
+			format!("{model_path}.litellm_params.api_key"),
+			None,
+		),
+		ImportedModelProvider::Reference(name) => {
+			let Some(provider) = plan.providers.iter_mut().find(|p| p.name == *name) else {
+				return;
+			};
+			(
+				provider.provider.as_str(),
+				&mut provider.params,
+				format!(
+					"{}.credential_values.api_key",
+					credential_path.unwrap_or(model_path)
+				),
+				Some(provider.request_headers.clone()),
+			)
+		},
+	};
+	let Some(env_keys) = litellm_environment_keys(provider) else {
+		return;
+	};
+	let lookup = env_keys.join(", then ");
+	let (status, message) = match global_api_key {
+		_ if is_set(params.get("apiKey")) => return,
+		Some(global_api_key) => (
+			ImportStatus::Manual,
+			format!(
+				"No api_key is set, so LiteLLM uses {global_api_key} or reads {lookup}, depending on the provider; set params.apiKey to the key LiteLLM uses; until then the client's Authorization header is removed and requests go upstream without one"
+			),
+		),
+		None => {
+			// LiteLLM checks MISTRAL_AZURE_API_KEY first, but only Azure-hosted Mistral sets it.
+			let env_key = match provider {
+				"mistral" => "$MISTRAL_API_KEY".to_string(),
+				_ => format!("${}", env_keys[0]),
+			};
+			params.insert("apiKey".to_string(), json!(env_key));
+			(
+				ImportStatus::Approximate,
+				format!(
+					"No api_key is set, so LiteLLM reads {lookup}; apiKey was set to {env_key}, which must be set when agentgateway starts"
+				),
+			)
+		},
+	};
+	if status == ImportStatus::Manual {
+		remove_client_authorization(model, provider_headers);
+	}
+	let finding = ImportFinding {
+		source_path,
+		status,
+		message,
+	};
+	// Models that share a credential would otherwise repeat its finding.
+	if !plan.findings.contains(&finding) {
+		plan.findings.push(finding);
+	}
+}
+
+/// Environment variables LiteLLM 1.112 reads, in order, for a deployment without an api_key.
+fn litellm_environment_keys(provider: &str) -> Option<&'static [&'static str]> {
+	let keys: &'static [&'static str] = match provider {
+		"anthropic" => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+		"gemini" => &["GOOGLE_API_KEY", "GEMINI_API_KEY", "PALM_API_KEY"],
+		"cohere" => &["COHERE_API_KEY", "CO_API_KEY"],
+		"huggingface" => &["HF_TOKEN", "HUGGINGFACE_API_KEY"],
+		"groq" => &["GROQ_API_KEY"],
+		"mistral" => &["MISTRAL_AZURE_API_KEY", "MISTRAL_API_KEY"],
+		"openrouter" => &["OPENROUTER_API_KEY", "OR_API_KEY"],
+		"togetherai" => &[
+			"TOGETHER_API_KEY",
+			"TOGETHER_AI_API_KEY",
+			"TOGETHERAI_API_KEY",
+		],
+		"xai" => &["XAI_API_KEY"],
+		"deepinfra" => &["DEEPINFRA_API_KEY"],
+		"deepseek" => &["DEEPSEEK_API_KEY"],
+		"fireworks" => &[
+			"FIREWORKS_API_KEY",
+			"FIREWORKS_AI_API_KEY",
+			"FIREWORKSAI_API_KEY",
+			"FIREWORKS_AI_TOKEN",
+		],
+		"perplexity" => &["PERPLEXITYAI_API_KEY", "PERPLEXITY_API_KEY"],
+		"nebius" => &["NEBIUS_API_KEY"],
+		"coreweave" => &["WANDB_API_KEY"],
+		_ => return None,
+	};
+	Some(keys)
 }
 
 fn split_provider(model: &str) -> (&str, &str) {
@@ -6795,6 +6920,52 @@ model_list:
 				find_status(&result, "model_list[0].litellm_params.temperature"),
 				status,
 				"{settings}"
+			);
+		}
+	}
+
+	#[test]
+	fn imports_keyless_provider_deployments_with_environment_keys() {
+		assert_litellm_golden("keyless-providers");
+	}
+
+	#[test]
+	fn does_not_assume_environment_key_when_litellm_sets_a_global_key() {
+		assert_litellm_golden("keyless-providers-global-key");
+	}
+
+	#[test]
+	fn reports_explicit_provider_keys_overridden_by_router_default_key() {
+		assert_litellm_golden("keyless-providers-router-key");
+	}
+
+	#[test]
+	fn resolves_missing_provider_api_key_from_environment() {
+		for (model, env_key) in [
+			("mistral/mistral-small-latest", "$MISTRAL_API_KEY"),
+			("gemini/gemini-2.0-flash", "$GOOGLE_API_KEY"),
+		] {
+			let result = import_config(
+				"litellm",
+				&format!(
+					r#"
+model_list:
+- model_name: keyless
+  litellm_params:
+    model: {model}
+"#
+				),
+			)
+			.expect("import litellm config");
+
+			assert_eq!(
+				imported_models(&result)[0]["params"]["apiKey"],
+				json!(env_key),
+				"{model}"
+			);
+			assert_eq!(
+				find_status(&result, "model_list[0].litellm_params.api_key"),
+				ImportStatus::Approximate
 			);
 		}
 	}

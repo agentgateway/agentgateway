@@ -1,0 +1,58 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/keyless-providers-global-key.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: mistral
+        provider: mistral
+        params:
+          model: mistral-small-latest
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: gemini
+        provider: gemini
+        params:
+          model: gemini-2.0-flash
+          apiKey: $TEAM_GEMINI_KEY
+      - name: groq
+        provider: groq
+        params:
+          model: llama-3.1-8b-instant
+          apiKey: ""
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+findings:
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for mistral
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: "No api_key is set, so LiteLLM uses litellm_settings.api_key or reads MISTRAL_AZURE_API_KEY, then MISTRAL_API_KEY, depending on the provider; set params.apiKey to the key LiteLLM uses; until then the client's Authorization header is removed and requests go upstream without one"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for gemini
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for groq
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: manual
+    message: "No api_key is set, so LiteLLM uses litellm_settings.api_key or reads GROQ_API_KEY, depending on the provider; set params.apiKey to the key LiteLLM uses; until then the client's Authorization header is removed and requests go upstream without one"
+  - sourcePath: litellm_settings.api_key
+    status: unsupported
+    message: No automatic mapping is available

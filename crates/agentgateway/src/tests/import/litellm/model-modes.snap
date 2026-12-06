@@ -24,6 +24,7 @@ config:
         provider: perplexity
         params:
           model: sonar
+          apiKey: $PERPLEXITYAI_API_KEY
       - name: embed
         provider: openAI
         params:
@@ -33,14 +34,17 @@ config:
         provider: cohere
         params:
           model: embed-english-v3.0
+          apiKey: $COHERE_API_KEY
       - name: embed-unserved
         provider: groq
         params:
           model: nomic-embed-text-v1.5
+          apiKey: $GROQ_API_KEY
       - name: rerank
         provider: cohere
         params:
           model: rerank-v3.5
+          apiKey: $COHERE_API_KEY
       - name: instruct
         provider: openAI
         params:
@@ -80,14 +84,17 @@ config:
         provider: mistral
         params:
           model: mistral-small-latest
+          apiKey: $MISTRAL_API_KEY
       - name: responses-unserved
         provider: anthropic
         params:
           model: claude-haiku-4
+          apiKey: $ANTHROPIC_API_KEY
       - name: rerank-response-differs
         provider: fireworks
         params:
           model: fireworks/qwen3-reranker-8b
+          apiKey: $FIREWORKS_API_KEY
       - name: rerank-unserved
         provider: azure
         params:
@@ -107,18 +114,22 @@ config:
         provider: mistral
         params:
           model: mistral-small-latest
+          apiKey: $MISTRAL_API_KEY
       - name: rerank-together
         provider: togetherai
         params:
           model: Salesforce/Llama-Rank-V1
+          apiKey: $TOGETHER_API_KEY
       - name: decisions
         provider: gemini
         params:
           model: gemini-decision-1
+          apiKey: $GOOGLE_API_KEY
       - name: evaluation-unserved
         provider: cohere
         params:
           model: command-r
+          apiKey: $COHERE_API_KEY
 findings:
   - sourcePath: "model_list[0].model_info.mode"
     status: approximate
@@ -135,6 +146,9 @@ findings:
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for chat-unserved
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads PERPLEXITYAI_API_KEY, then PERPLEXITY_API_KEY; apiKey was set to $PERPLEXITYAI_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[2].model_info.mode"
     status: exact
     message: agentgateway serves LiteLLM embedding mode for provider openAI on /v1/embeddings
@@ -150,18 +164,27 @@ findings:
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for embed-differs
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads COHERE_API_KEY, then CO_API_KEY; apiKey was set to $COHERE_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[4].model_info.mode"
     status: unsupported
     message: agentgateway does not serve /v1/embeddings for provider groq; LiteLLM embedding mode requests to this model will fail
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for embed-unserved
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads GROQ_API_KEY; apiKey was set to $GROQ_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[5].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM rerank mode for provider cohere on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
   - sourcePath: "model_list[5]"
     status: exact
     message: Imported model deployment for rerank
+  - sourcePath: "model_list[5].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads COHERE_API_KEY, then CO_API_KEY; apiKey was set to $COHERE_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[6].model_info.mode"
     status: manual
     message: "agentgateway forwards LiteLLM completion mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
@@ -234,18 +257,27 @@ findings:
   - sourcePath: "model_list[14]"
     status: exact
     message: Imported model deployment for responses-translated
+  - sourcePath: "model_list[14].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads MISTRAL_AZURE_API_KEY, then MISTRAL_API_KEY; apiKey was set to $MISTRAL_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[15].model_info.mode"
     status: unsupported
     message: agentgateway cannot translate /v1/responses requests for provider anthropic; LiteLLM responses mode translates them to the Messages API
   - sourcePath: "model_list[15]"
     status: exact
     message: Imported model deployment for responses-unserved
+  - sourcePath: "model_list[15].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN; apiKey was set to $ANTHROPIC_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[16].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM rerank mode for provider fireworks on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
   - sourcePath: "model_list[16]"
     status: exact
     message: Imported model deployment for rerank-response-differs
+  - sourcePath: "model_list[16].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads FIREWORKS_API_KEY, then FIREWORKS_AI_API_KEY, then FIREWORKSAI_API_KEY, then FIREWORKS_AI_TOKEN; apiKey was set to $FIREWORKS_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[17].model_info.mode"
     status: unsupported
     message: agentgateway does not serve /v1/rerank for provider azure; LiteLLM rerank mode requests to this model will fail
@@ -279,21 +311,33 @@ findings:
   - sourcePath: "model_list[20]"
     status: exact
     message: Imported model deployment for chat-exact
+  - sourcePath: "model_list[20].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads MISTRAL_AZURE_API_KEY, then MISTRAL_API_KEY; apiKey was set to $MISTRAL_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[21].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM rerank mode for provider togetherai on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
   - sourcePath: "model_list[21]"
     status: exact
     message: Imported model deployment for rerank-together
+  - sourcePath: "model_list[21].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads TOGETHER_API_KEY, then TOGETHER_AI_API_KEY, then TOGETHERAI_API_KEY; apiKey was set to $TOGETHER_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[22].model_info.mode"
     status: approximate
     message: "agentgateway serves LiteLLM decisions mode for provider gemini on /v1/decisions; the upstream request or the response can differ from LiteLLM's"
   - sourcePath: "model_list[22]"
     status: exact
     message: Imported model deployment for decisions
+  - sourcePath: "model_list[22].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads GOOGLE_API_KEY, then GEMINI_API_KEY, then PALM_API_KEY; apiKey was set to $GOOGLE_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[23].model_info.mode"
     status: unsupported
     message: agentgateway does not serve /v1/decisions for provider cohere; LiteLLM evaluation mode requests to this model will fail
   - sourcePath: "model_list[23]"
     status: exact
     message: Imported model deployment for evaluation-unserved
+  - sourcePath: "model_list[23].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads COHERE_API_KEY, then CO_API_KEY; apiKey was set to $COHERE_API_KEY, which must be set when agentgateway starts"

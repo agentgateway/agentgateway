@@ -1,0 +1,20 @@
+credential_list:
+- credential_name: team
+  credential_info: {}
+  credential_values:
+    api_key: os.environ/TEAM_MISTRAL_KEY
+model_list:
+- model_name: groq
+  litellm_params:
+    model: groq/llama-3.1-8b-instant
+    api_key: os.environ/TEAM_GROQ_KEY
+- model_name: mistral
+  litellm_params:
+    model: mistral/mistral-small-latest
+    litellm_credential_name: team
+- model_name: gemini
+  litellm_params:
+    model: gemini/gemini-2.0-flash
+router_settings:
+  default_litellm_params:
+    api_key: os.environ/ROUTER_API_KEY

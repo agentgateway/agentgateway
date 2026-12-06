@@ -31,6 +31,7 @@ config:
         provider: anthropic
         params:
           model: claude-sonnet-4
+          apiKey: $ANTHROPIC_API_KEY
       - name: imported/litellm/primary/1
         visibility: internal
         provider: openAI
@@ -41,6 +42,7 @@ config:
         provider: anthropic
         params:
           model: claude-haiku-4
+          apiKey: $ANTHROPIC_API_KEY
     virtualModels:
       - name: weighted
         routing:
@@ -110,6 +112,9 @@ findings:
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for weighted
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN; apiKey was set to $ANTHROPIC_API_KEY, which must be set when agentgateway starts"
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for primary
@@ -119,6 +124,9 @@ findings:
   - sourcePath: "model_list[4]"
     status: exact
     message: Imported model deployment for backup
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN; apiKey was set to $ANTHROPIC_API_KEY, which must be set when agentgateway starts"
   - sourcePath: router_settings.fallbacks
     status: approximate
     message: Mapped ordinary LiteLLM fallbacks to agentgateway priority-based failover

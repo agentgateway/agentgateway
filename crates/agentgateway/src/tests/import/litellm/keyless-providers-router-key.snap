@@ -1,0 +1,44 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/keyless-providers-router-key.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: gemini
+        provider: gemini
+        params:
+          model: gemini-2.0-flash
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+findings:
+  - sourcePath: router_settings.default_litellm_params.api_key
+    status: manual
+    message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: "LiteLLM replaces this deployment's key with router_settings.default_litellm_params.api_key, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: manual
+    message: "LiteLLM replaces this deployment's key with router_settings.default_litellm_params.api_key, which is not mapped; the model was not emitted"
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for gemini
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: manual
+    message: "No api_key is set, so LiteLLM uses router_settings.default_litellm_params.api_key or reads GOOGLE_API_KEY, then GEMINI_API_KEY, then PALM_API_KEY, depending on the provider; set params.apiKey to the key LiteLLM uses; until then the client's Authorization header is removed and requests go upstream without one"
+  - sourcePath: "credential_list[0]"
+    status: manual
+    message: "LiteLLM credential \"team\" is not referenced by an imported model and was not emitted"
