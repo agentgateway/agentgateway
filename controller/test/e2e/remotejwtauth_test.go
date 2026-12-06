@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/requestutils/curl"
@@ -63,8 +64,11 @@ func TestRemoteJwtAuth(tt *testing.T) {
 func servesClusterTrustBundles(t base.Test) bool {
 	gvr := wellknown.ClusterTrustBundleGVR
 	resources, err := t.E2EClusterContext().Client.Kube().Discovery().ServerResourcesForGroupVersion(gvr.GroupVersion().String())
-	if err != nil {
+	if apierrors.IsNotFound(err) {
 		return false
+	}
+	if err != nil {
+		t.Fatalf("failed to discover %s: %v", gvr.GroupVersion(), err)
 	}
 	return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool {
 		return r.Name == gvr.Resource
