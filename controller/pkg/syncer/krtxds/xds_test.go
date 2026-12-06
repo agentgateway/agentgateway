@@ -272,7 +272,7 @@ func TestXDSDisconnect(t *testing.T) {
 
 func TestXDSMaxConnectionAgeFreesPushSlots(t *testing.T) {
 	test.SetForTest(t, &features.PushThrottle, 3)
-	test.SetForTest(t, &krtxds.MaxConnectionAge, time.Second)
+	test.SetForTest(t, &krtxds.MaxConnectionAge, 2*time.Second)
 	test.SetForTest(t, &krtxds.MaxConnectionAgeGrace, 500*time.Millisecond)
 	s := NewFakeDiscoveryServer(t)
 
@@ -292,13 +292,19 @@ func TestXDSMaxConnectionAgeFreesPushSlots(t *testing.T) {
 		})
 		time.Sleep(100 * time.Millisecond)
 	}
+	assert.EventuallyEqual(t, func() int { return krtxds.PushesInProgress(s.Server) }, features.PushThrottle)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, krtxds.PushesInProgress(s.Server), features.PushThrottle)
 
 	// The connection age limit closes the stalled streams, which frees their push slots.
 	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, 0, retry.Timeout(5*time.Second))
+	assert.EventuallyEqual(t, func() int { return krtxds.PushesInProgress(s.Server) }, 0)
 
 	healthy := openDeltaStream(t, s, "healthy")
+	initial := make(chan struct{})
 	seen := make(chan string, 1024)
 	go func() {
+		first := true
 		for {
 			resp, err := healthy.Recv()
 			if err != nil {
@@ -308,10 +314,19 @@ func TestXDSMaxConnectionAgeFreesPushSlots(t *testing.T) {
 				seen <- r.Name
 			}
 			_ = healthy.Send(&discovery.DeltaDiscoveryRequest{TypeUrl: resp.TypeUrl, ResponseNonce: resp.Nonce})
+			if first {
+				first = false
+				close(initial)
+			}
 		}
 	}()
-	assert.EventuallyEqual(t, func() int { return len(s.Server.AllClients()) }, 1)
+	select {
+	case <-initial:
+	case <-time.After(5 * time.Second):
+		t.Fatal("healthy client did not receive the initial response")
+	}
 
+	// The marker arrives through a push, which needs a free push slot.
 	s.Addresses.UpdateObject(syncer.Address{
 		Workload: new(syncer.PrecomputeWorkload(model.WorkloadInfo{Workload: &workloadapi.Workload{Uid: "marker"}})),
 	})
