@@ -2484,6 +2484,36 @@ fn import_litellm_model(
 		return None;
 	}
 	let model_id = match params.remove("model") {
+		// Cannot become `$NAME` like other parameters: the resolved value also selects the provider.
+		Some(Value::String(model)) if model.starts_with("os.environ/") => {
+			let (status, message) = if model == "os.environ/" {
+				(
+					ImportStatus::Unsupported,
+					"LiteLLM model reference names no environment variable and LiteLLM fails to start with it, so the deployment was not emitted".to_string(),
+				)
+			} else {
+				(
+					ImportStatus::Manual,
+					format!(
+						"LiteLLM resolves {model:?} to the model and provider at startup, so the deployment was not emitted; replace the reference with its value and import again"
+					),
+				)
+			};
+			findings.push(ImportFinding {
+				source_path: format!("{source_path}.litellm_params.model"),
+				status,
+				message,
+			});
+			report_unmapped_fields(
+				findings,
+				&format!("{source_path}.litellm_params"),
+				&params,
+				ImportStatus::Manual,
+				"LiteLLM parameter was not emitted because its deployment was not imported",
+			);
+			report_litellm_mode(findings, source_path, mode, None);
+			return None;
+		},
 		Some(Value::String(model)) => model,
 		Some(_) => {
 			findings.push(ImportFinding {
@@ -4633,8 +4663,8 @@ fn review_litellm_secret_references(
 				}
 				return true;
 			},
-			// A credential name reference is reported where its model is imported.
-			Value::String(reference) if key != "litellm_credential_name" => reference,
+			// A credential name or model reference is reported where its model is imported.
+			Value::String(reference) if key != "litellm_credential_name" && key != "model" => reference,
 			_ => return true,
 		};
 		let Some(name) = reference.strip_prefix("os.environ/") else {
@@ -5251,6 +5281,15 @@ mod tests {
 	#[test]
 	fn normalizes_environment_references_in_all_mapped_values() {
 		assert_litellm_golden("environment-references");
+	}
+
+	#[test]
+	fn reports_environment_model_reference_without_emitting_deployment() {
+		// The importer must not resolve the reference from its own environment.
+		let _env = crate::config::lock_env_for_tests();
+		unsafe { std::env::set_var("CHAT_MODEL", "openai/gpt-4o") };
+		assert_litellm_golden("environment-model");
+		unsafe { std::env::remove_var("CHAT_MODEL") };
 	}
 
 	#[test]

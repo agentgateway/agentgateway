@@ -1,0 +1,44 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/environment-model.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: plain
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+findings:
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: manual
+    message: "LiteLLM resolves \"os.environ/CHAT_MODEL\" to the model and provider at startup, so the deployment was not emitted; replace the reference with its value and import again"
+  - sourcePath: "model_list[0].litellm_params.max_tokens"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[0].model_info.mode"
+    status: manual
+    message: "LiteLLM mode \"chat\" was not evaluated because the deployment was not emitted"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for plain
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: unsupported
+    message: "LiteLLM model reference names no environment variable and LiteLLM fails to start with it, so the deployment was not emitted"
