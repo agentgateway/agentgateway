@@ -228,7 +228,14 @@ export function PlaygroundPage() {
 	const needsCors =
 		applyCors.isPending ||
 		applyCors.isError ||
-		(llmPolicyQuery.data && !llmEndpoint.sameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
+		(llmPolicyQuery.data && !llmEndpoint.sameOrigin
+			? corsNeedsUpdate(
+					llmCors,
+					'llm',
+					currentOrigin(),
+					Object.keys(selectedModelConfig ? modelMatchHeaders(selectedModelConfig) : {})
+				)
+			: false);
 	const needsMcpCors =
 		mcpEnabled && mcpCors && !mcpEndpoint.sameOrigin
 			? corsNeedsUpdate(mcpCors.policy, 'mcp')

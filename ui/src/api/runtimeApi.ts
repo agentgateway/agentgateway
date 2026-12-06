@@ -22,6 +22,8 @@ export interface RuntimeInfo {
 	ui: {
 		gatewayMode: 'standalone' | 'xds';
 		configStoreMode: 'file' | 'hybrid' | 'readOnly';
+		/** True when the page came from the admin listener, which serves no gateway routes. */
+		servedByAdmin?: boolean;
 	};
 	/** Which sections the effective config sets. Absent when the config cannot be read. */
 	config?: {
@@ -37,6 +39,8 @@ export interface RuntimeInfo {
 		endpoints: {
 			llm?: RuntimeEndpoint;
 			mcp?: RuntimeEndpoint;
+			/** The gateway listener the UI is attached to. */
+			ui?: RuntimeEndpoint;
 		};
 	};
 	/** Standalone config reload state; mirrors the config_synchronized metric. */
