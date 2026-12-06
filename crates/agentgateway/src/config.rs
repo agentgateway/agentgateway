@@ -464,7 +464,8 @@ pub fn parse_config(
 		database.as_ref(),
 	)?;
 
-	let mut storage_mode = raw.storage.clone().unwrap_or_default().mode;
+	let raw_storage = raw.storage.clone().unwrap_or_default();
+	let mut storage_mode = raw_storage.mode;
 	if parse::<bool>("UI_READ_ONLY")?.unwrap_or(false) {
 		storage_mode = ConfigStoreMode::ReadOnly;
 	};
