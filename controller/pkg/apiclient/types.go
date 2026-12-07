@@ -2,13 +2,17 @@ package apiclient
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"istio.io/istio/pkg/config/schema/kubeclient"
+	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/kubetypes"
 	certificatesv1 "k8s.io/api/certificates/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -98,3 +102,17 @@ var RegisterTypes = sync.OnceFunc(func() {
 		},
 	)
 })
+
+// ServesResource reports whether the cluster serves the given API resource.
+func ServesResource(client kube.Client, gvr schema.GroupVersionResource) (bool, error) {
+	resources, err := client.Kube().Discovery().ServerResourcesForGroupVersion(gvr.GroupVersion().String())
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool {
+		return r.Name == gvr.Resource
+	}), nil
+}
