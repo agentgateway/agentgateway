@@ -277,11 +277,7 @@ impl SubstrateEgress {
 					self.credential(client, identity, provider, uri).await?
 				},
 				("", Some(source), None) => self.actor_jwt(client, identity, source, binding).await?,
-				("", None, Some(source)) => {
-					self
-						.token_exchange(client, identity, source, binding)
-						.await?
-				},
+				("", None, Some(source)) => self.token_exchange(client, identity, source).await?,
 				_ => {
 					return Err(ProxyError::SubstrateEgressDenied(
 						"credential effect must specify exactly one credential source".to_owned(),
@@ -379,7 +375,6 @@ impl SubstrateEgress {
 		client: &PolicyClient,
 		identity: &ActorIdentity,
 		source: &protos::ateapi::TokenExchangeSource,
-		binding: Option<[u8; 32]>,
 	) -> Result<Vec<u8>, ProxyError> {
 		let endpoint = token_exchange_url(source)?;
 		let subject_source = source.subject_actor_jwt.as_ref().ok_or_else(|| {
@@ -388,7 +383,7 @@ impl SubstrateEgress {
 			)
 		})?;
 		let subject = self
-			.actor_jwt(client, identity, subject_source, binding)
+			.actor_jwt(client, identity, subject_source, None)
 			.await?;
 		let subject = String::from_utf8(subject).map_err(|error| {
 			ProxyError::SubstrateEgressUnavailable(format!("actor JWT is invalid: {error}"))

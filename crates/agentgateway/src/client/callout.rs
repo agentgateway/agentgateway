@@ -187,7 +187,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn dynamic_callout_uses_proxy() {
+	async fn dynamic_callout_defers_destination_resolution_to_proxy() {
 		use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -214,7 +214,7 @@ mod tests {
 			})
 			.unwrap();
 		let mut request = ::http::Request::builder()
-			.uri("https://1.1.1.1/token")
+			.uri("https://localhost/token")
 			.body(crate::http::Body::empty())
 			.unwrap();
 		request
@@ -228,7 +228,7 @@ mod tests {
 			.await
 			.expect("callout proxy should receive the request")
 			.unwrap();
-		assert!(request.starts_with("CONNECT 1.1.1.1:443 HTTP/1.1\r\n"));
+		assert!(request.starts_with("CONNECT localhost:443 HTTP/1.1\r\n"));
 		proxy.await.unwrap();
 	}
 }
