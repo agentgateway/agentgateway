@@ -1,4 +1,5 @@
 use std::fmt::{Debug, Display, Error, Write};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::mem;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -276,19 +277,66 @@ impl<T: Debug> From<Option<T>> for DefaultedUnknown<EncodeDebug<T>> {
 	}
 }
 
-#[derive(Default, Hash, PartialEq, Eq, Clone, Debug)]
-// EncodeArc is a wrapper around a type to make Arc<T> encodable if T is
-pub struct EncodeArc<T>(pub Arc<T>);
+/// A label set whose hash is computed once, so repeated metric lookups with the same labels hash a
+/// single u64 instead of every label value.
+#[derive(Clone, Debug)]
+pub struct Prehashed<T> {
+	value: T,
+	hash: u64,
+}
 
-impl<T: EncodeLabelSet> EncodeLabelSet for EncodeArc<T> {
-	fn encode(&self, encoder: &mut LabelSetEncoder) -> Result<(), Error> {
-		self.0.encode(encoder)
+impl<T: Hash> Prehashed<T> {
+	pub fn new(value: T) -> Self {
+		let hash = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(&value);
+		Self { value, hash }
 	}
 }
 
-impl<T: EncodeLabelSet> From<Arc<T>> for EncodeArc<T> {
+impl<T> Prehashed<T> {
+	pub fn into_inner(self) -> T {
+		self.value
+	}
+}
+
+impl<T> Hash for Prehashed<T> {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		state.write_u64(self.hash)
+	}
+}
+
+impl<T: PartialEq> PartialEq for Prehashed<T> {
+	fn eq(&self, other: &Self) -> bool {
+		self.hash == other.hash && self.value == other.value
+	}
+}
+
+impl<T: Eq> Eq for Prehashed<T> {}
+
+impl<T: EncodeLabelSet> EncodeLabelSet for Prehashed<T> {
+	fn encode(&self, encoder: &mut LabelSetEncoder) -> Result<(), Error> {
+		self.value.encode(encoder)
+	}
+}
+
+/// EncodeArc makes a shared `Arc<T>` label set encodable, with its hash computed once.
+#[derive(Hash, PartialEq, Eq, Clone, Debug)]
+pub struct EncodeArc<T>(Prehashed<Arc<T>>);
+
+impl<T: Hash + Default> Default for EncodeArc<T> {
+	fn default() -> Self {
+		Arc::new(T::default()).into()
+	}
+}
+
+impl<T: EncodeLabelSet> EncodeLabelSet for EncodeArc<T> {
+	fn encode(&self, encoder: &mut LabelSetEncoder) -> Result<(), Error> {
+		self.0.value.encode(encoder)
+	}
+}
+
+impl<T: Hash> From<Arc<T>> for EncodeArc<T> {
 	fn from(value: Arc<T>) -> Self {
-		EncodeArc(value)
+		EncodeArc(Prehashed::new(value))
 	}
 }
 

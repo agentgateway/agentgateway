@@ -334,11 +334,11 @@ pub struct Metrics {
 	pub mcp_requests: Family<MCPCall, counter::Counter>,
 
 	pub gen_ai_token_usage: Histogram<GenAILabelsTokenUsage>,
-	pub gen_ai_cost: Family<GenAILabels, counter::Counter<f64>>,
+	pub gen_ai_cost: Family<EncodeArc<GenAILabels>, counter::Counter<f64>>,
 	pub gen_ai_request_duration: Histogram<GenAIRequestDurationLabels>,
-	pub gen_ai_time_per_output_token: Histogram<GenAILabels>,
-	pub gen_ai_time_to_first_token: Histogram<GenAILabels>,
-	pub gen_ai_inter_chunk_latency: Histogram<GenAILabels>,
+	pub gen_ai_time_per_output_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_time_to_first_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_inter_chunk_latency: Histogram<EncodeArc<GenAILabels>>,
 
 	pub tls_handshake_duration: Histogram<TCPLabels>,
 
@@ -559,7 +559,7 @@ impl Metrics {
 			gen_ai_token_usage.clone(),
 		);
 
-		let gen_ai_cost = Family::<GenAILabels, _>::default();
+		let gen_ai_cost = Family::<EncodeArc<GenAILabels>, _>::default();
 		registry.register_with_unit(
 			"gen_ai_client_cost",
 			"Cumulative USD cost of generative AI requests",

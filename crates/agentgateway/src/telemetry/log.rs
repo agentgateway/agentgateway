@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_core::metrics::CustomField;
+use agent_core::metrics::{CustomField, EncodeArc};
 use agent_core::strng::{RichStrng, Strng};
 use agent_core::telemetry::{
 	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted, untrusted,
@@ -947,7 +947,7 @@ impl DropOnLog {
 					.is_some()
 			});
 		let limits = &log.metrics.label_limits;
-		let gen_ai_labels = Arc::new(GenAILabels {
+		let gen_ai_labels: EncodeArc<GenAILabels> = Arc::new(GenAILabels {
 			gen_ai_operation_name: request
 				.map(|request| gen_ai_operation_name(request.input_format))
 				.map(RichStrng::from)
@@ -966,13 +966,14 @@ impl DropOnLog {
 				.into(),
 			custom: custom_metric_fields.clone(),
 			route: route_identifier.clone(),
-		});
+		})
+		.into();
 
 		log
 			.metrics
 			.gen_ai_request_duration
 			.get_or_create(&GenAIRequestDurationLabels {
-				common: gen_ai_labels.clone().into(),
+				common: gen_ai_labels.clone(),
 				error: gen_ai_operation_failed(log)
 					.then_some(ErrorTypeLabel {
 						error_type: GenAIErrorType::Other,
@@ -988,7 +989,7 @@ impl DropOnLog {
 					.cost_catalog_lookups
 					.get_or_create(&CostCatalogLookupLabels {
 						status,
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.inc();
 				// Pair the lookup metric with a debug line so an operator can see *why* a
@@ -1027,7 +1028,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(it as f64)
 			}
@@ -1037,7 +1038,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("output").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(ot as f64)
 			}
@@ -1047,7 +1048,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input_cache_read").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(crt as f64)
 			}
@@ -1057,7 +1058,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input_cache_write").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(cwt as f64)
 			}
