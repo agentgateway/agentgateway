@@ -396,6 +396,29 @@ impl LoggingPolicy {
 }
 
 #[apply(schema!)]
+pub struct OtlpRetryConfig {
+	/// Maximum retry attempts after the initial export attempt. Defaults to 3.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_retries: Option<u32>,
+	/// Delay before the first retry attempt. Defaults to 100ms.
+	#[serde(
+		default,
+		skip_serializing_if = "Option::is_none",
+		with = "serde_dur_option"
+	)]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	pub initial_delay: Option<Duration>,
+	/// Maximum delay between retry attempts. Defaults to 1.6s.
+	#[serde(
+		default,
+		skip_serializing_if = "Option::is_none",
+		with = "serde_dur_option"
+	)]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	pub max_delay: Option<Duration>,
+}
+
+#[apply(schema!)]
 pub struct OtlpLoggingConfig {
 	/// Backend that receives OTLP logs and policies used when connecting to it.
 	#[serde(flatten)]
@@ -415,6 +438,20 @@ pub struct OtlpLoggingConfig {
 		skip_serializing_if = "is_default_logs_path"
 	)]
 	pub path: String,
+	/// Retry policy for export attempts. Unset keeps defaults (3 retries, 100ms-1.6s backoff).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub retry: Option<OtlpRetryConfig>,
+	/// Timeout per export attempt. Defaults to 10s; overrides OTEL_EXPORTER_OTLP_LOGS_TIMEOUT when set.
+	#[serde(
+		default,
+		skip_serializing_if = "Option::is_none",
+		with = "serde_dur_option"
+	)]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	pub timeout: Option<Duration>,
+	/// Maximum log records queued for export. Defaults to 2048.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_queue_size: Option<usize>,
 }
 
 fn default_logs_path() -> String {

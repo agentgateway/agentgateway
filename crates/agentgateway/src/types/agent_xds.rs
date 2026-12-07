@@ -3870,6 +3870,13 @@ fn frontend_policy_from_proto(
 							})
 						})
 						.transpose()?;
+					let retry = oal.retry.as_ref().map(|r| frontend::OtlpRetryConfig {
+						max_retries: r.max_retries,
+						initial_delay: r.initial_delay.map(convert_duration),
+						max_delay: r.max_delay.map(convert_duration),
+					});
+					let timeout = oal.timeout.map(convert_duration);
+					let max_queue_size = oal.max_queue_size.map(|n| n as usize);
 					Ok(frontend::OtlpLoggingConfig {
 						target: SimpleBackendReferenceWithPolicies {
 							target: Arc::new(provider_backend),
@@ -3881,6 +3888,9 @@ fn frontend_policy_from_proto(
 						fields,
 						protocol,
 						path,
+						retry,
+						timeout,
+						max_queue_size,
 					})
 				})
 				.transpose()?;
@@ -7308,6 +7318,69 @@ mod tests {
 		let mut diagnostics = Diagnostics::default();
 		frontend_policy_from_proto(&spec, &mut diagnostics).expect("valid frontend TLS policy");
 		assert!(diagnostics.into_warnings().is_empty());
+	}
+
+	#[test]
+	fn frontend_policy_from_proto_otlp_retry_settings() {
+		use crate::types::proto::agent::frontend_policy_spec as fps;
+
+		let spec = proto::agent::FrontendPolicySpec {
+			kind: Some(fps::Kind::Logging(fps::Logging {
+				otlp_access_log: Some(fps::logging::OtlpAccessLog {
+					retry: Some(fps::logging::otlp_access_log::Retry {
+						max_retries: Some(10),
+						initial_delay: Some(prost_types::Duration {
+							seconds: 1,
+							nanos: 0,
+						}),
+						max_delay: Some(prost_types::Duration {
+							seconds: 30,
+							nanos: 0,
+						}),
+					}),
+					timeout: Some(prost_types::Duration {
+						seconds: 300,
+						nanos: 0,
+					}),
+					max_queue_size: Some(4096),
+					..Default::default()
+				}),
+				..Default::default()
+			})),
+		};
+		let mut diagnostics = Diagnostics::default();
+		let policy = frontend_policy_from_proto(&spec, &mut diagnostics).expect("valid logging policy");
+		let FrontendPolicy::AccessLog(logging) = policy else {
+			panic!("expected access log policy");
+		};
+		let otlp = logging.otlp.expect("otlp config");
+		assert_eq!(otlp.timeout, Some(Duration::from_secs(300)));
+		assert_eq!(otlp.max_queue_size, Some(4096));
+		let retry = otlp.retry.expect("retry config");
+		assert_eq!(retry.max_retries, Some(10));
+		assert_eq!(retry.initial_delay, Some(Duration::from_secs(1)));
+		assert_eq!(retry.max_delay, Some(Duration::from_secs(30)));
+	}
+
+	#[test]
+	fn frontend_policy_from_proto_otlp_retry_defaults_unset() {
+		use crate::types::proto::agent::frontend_policy_spec as fps;
+
+		let spec = proto::agent::FrontendPolicySpec {
+			kind: Some(fps::Kind::Logging(fps::Logging {
+				otlp_access_log: Some(fps::logging::OtlpAccessLog::default()),
+				..Default::default()
+			})),
+		};
+		let mut diagnostics = Diagnostics::default();
+		let policy = frontend_policy_from_proto(&spec, &mut diagnostics).expect("valid logging policy");
+		let FrontendPolicy::AccessLog(logging) = policy else {
+			panic!("expected access log policy");
+		};
+		let otlp = logging.otlp.expect("otlp config");
+		assert!(otlp.retry.is_none());
+		assert_eq!(otlp.timeout, None);
+		assert_eq!(otlp.max_queue_size, None);
 	}
 
 	#[test]

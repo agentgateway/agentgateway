@@ -2962,8 +2962,7 @@ impl AccessLogPolicy {
 				policy_client,
 				target.target.as_ref().clone(),
 				target.policies.clone(),
-				self.config.protocol,
-				self.config.path.clone(),
+				&self.config,
 			)?;
 			Ok(Arc::new(logger))
 		})

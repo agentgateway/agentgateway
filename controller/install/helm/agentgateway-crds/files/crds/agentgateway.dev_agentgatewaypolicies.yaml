@@ -8942,6 +8942,13 @@ spec:
                             maxLength: 16384
                             minLength: 1
                             type: string
+                          maxQueueSize:
+                            description: |-
+                              Maximum number of log records queued for export. Defaults to `2048`.
+                              Records are dropped when the queue is full.
+                            format: int32
+                            minimum: 1
+                            type: integer
                           path:
                             description: |-
                               OTLP/HTTP path to use. This is only applicable
@@ -8955,6 +8962,42 @@ spec:
                             enum:
                             - GRPC
                             - HTTP
+                            type: string
+                          retry:
+                            description: |-
+                              Retry policy for OTLP export attempts.
+                              If unset, defaults to 3 retries with 100ms initial and 1.6s maximum backoff.
+                            properties:
+                              initialDelay:
+                                description: Delay before the first retry attempt.
+                                  Defaults to `100ms`.
+                                maxLength: 32
+                                pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                type: string
+                              maxDelay:
+                                description: Maximum delay between retry attempts.
+                                  Defaults to `1.6s`.
+                                maxLength: 32
+                                pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                type: string
+                              maxRetries:
+                                description: |-
+                                  Maximum number of retry attempts after the initial export attempt.
+                                  Defaults to `3`.
+                                format: int32
+                                minimum: 0
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: maxDelay must be greater than or equal to initialDelay
+                              rule: '!has(self.maxDelay) || !has(self.initialDelay)
+                                || duration(self.maxDelay) >= duration(self.initialDelay)'
+                          timeout:
+                            description: |-
+                              Timeout for each export attempt. Defaults to `10s`.
+                              When set, overrides the OTEL_EXPORTER_OTLP_LOGS_TIMEOUT environment variable.
+                            maxLength: 32
+                            pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
                             type: string
                           url:
                             description: |-

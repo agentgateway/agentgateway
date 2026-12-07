@@ -867,6 +867,23 @@ message FrontendPolicySpec {
       // Fields applied to OTLP logs. If unset, inherits Logging.fields.
       Fields fields = 6;
 
+      // Retry policy for export attempts.
+      message Retry {
+        // Maximum retry attempts after the initial export attempt. Default 3.
+        optional uint32 max_retries = 1;
+        // Delay before the first retry attempt. Default 100ms.
+        optional google.protobuf.Duration initial_delay = 2;
+        // Maximum delay between retry attempts. Default 1.6s.
+        optional google.protobuf.Duration max_delay = 3;
+      }
+
+      // Retry policy for export attempts. Unset keeps defaults (3 retries, 100ms-1.6s backoff).
+      Retry retry = 7;
+      // Timeout per export attempt. Default 10s. Overrides OTEL_EXPORTER_OTLP_LOGS_TIMEOUT when set.
+      google.protobuf.Duration timeout = 8;
+      // Maximum log records queued for export. Default 2048.
+      optional uint32 max_queue_size = 9;
+
       enum Protocol {
         HTTP = 0;
         GRPC = 1;

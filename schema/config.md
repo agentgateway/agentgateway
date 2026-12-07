@@ -1699,6 +1699,12 @@
 |`frontendPolicies.accessLog.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
 |`frontendPolicies.accessLog.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
 |`frontendPolicies.accessLog.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`frontendPolicies.accessLog.otlp.retry`|object|Retry policy for export attempts. Unset keeps defaults (3 retries, 100ms-1.6s backoff).|
+|`frontendPolicies.accessLog.otlp.retry.maxRetries`|integer|Maximum retry attempts after the initial export attempt. Defaults to 3.|
+|`frontendPolicies.accessLog.otlp.retry.initialDelay`|string|Delay before the first retry attempt. Defaults to 100ms.|
+|`frontendPolicies.accessLog.otlp.retry.maxDelay`|string|Maximum delay between retry attempts. Defaults to 1.6s.|
+|`frontendPolicies.accessLog.otlp.timeout`|string|Timeout per export attempt. Defaults to 10s; overrides OTEL_EXPORTER_OTLP_LOGS_TIMEOUT when set.|
+|`frontendPolicies.accessLog.otlp.maxQueueSize`|integer|Maximum log records queued for export. Defaults to 2048.|
 |`frontendPolicies.accessLog.database`|object|Database-specific access log settings.|
 |`frontendPolicies.accessLog.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
 |`frontendPolicies.accessLog.database.add`|object|Database-only fields to add, computed from CEL expressions.|
@@ -1720,6 +1726,12 @@
 |`frontendPolicies.logging.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
 |`frontendPolicies.logging.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
 |`frontendPolicies.logging.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`frontendPolicies.logging.otlp.retry`|object|Retry policy for export attempts. Unset keeps defaults (3 retries, 100ms-1.6s backoff).|
+|`frontendPolicies.logging.otlp.retry.maxRetries`|integer|Maximum retry attempts after the initial export attempt. Defaults to 3.|
+|`frontendPolicies.logging.otlp.retry.initialDelay`|string|Delay before the first retry attempt. Defaults to 100ms.|
+|`frontendPolicies.logging.otlp.retry.maxDelay`|string|Maximum delay between retry attempts. Defaults to 1.6s.|
+|`frontendPolicies.logging.otlp.timeout`|string|Timeout per export attempt. Defaults to 10s; overrides OTEL_EXPORTER_OTLP_LOGS_TIMEOUT when set.|
+|`frontendPolicies.logging.otlp.maxQueueSize`|integer|Maximum log records queued for export. Defaults to 2048.|
 |`frontendPolicies.logging.database`|object|Database-specific access log settings.|
 |`frontendPolicies.logging.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
 |`frontendPolicies.logging.database.add`|object|Database-only fields to add, computed from CEL expressions.|

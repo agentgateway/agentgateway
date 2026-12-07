@@ -11899,6 +11899,33 @@
         "path": {
           "description": "OTLP HTTP path used to export logs.",
           "type": "string"
+        },
+        "retry": {
+          "description": "Retry policy for export attempts. Unset keeps defaults (3 retries, 100ms-1.6s backoff).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpRetryConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout": {
+          "description": "Timeout per export attempt. Defaults to 10s; overrides OTEL_EXPORTER_OTLP_LOGS_TIMEOUT when set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxQueueSize": {
+          "description": "Maximum log records queued for export. Defaults to 2048.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
         }
       },
       "unevaluatedProperties": false,
@@ -11994,6 +12021,35 @@
           "const": "http"
         }
       ]
+    },
+    "OtlpRetryConfig": {
+      "type": "object",
+      "properties": {
+        "maxRetries": {
+          "description": "Maximum retry attempts after the initial export attempt. Defaults to 3.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "initialDelay": {
+          "description": "Delay before the first retry attempt. Defaults to 100ms.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxDelay": {
+          "description": "Maximum delay between retry attempts. Defaults to 1.6s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "DatabaseLoggingConfig": {
       "type": "object",

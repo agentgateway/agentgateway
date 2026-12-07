@@ -286,6 +286,21 @@ func translateFrontendAccessLog(ctx PolicyCtx, policy *agentgateway.Agentgateway
 			}
 		}
 
+		var retry *api.FrontendPolicySpec_Logging_OtlpAccessLog_Retry
+		if r := otlp.Retry; r != nil {
+			retry = &api.FrontendPolicySpec_Logging_OtlpAccessLog_Retry{
+				InitialDelay: durationToProto(r.InitialDelay),
+				MaxDelay:     durationToProto(r.MaxDelay),
+			}
+			if r.MaxRetries != nil {
+				retry.MaxRetries = new(uint32(*r.MaxRetries)) //nolint:gosec // G115: kubebuilder validation ensures safe for uint32
+			}
+		}
+		var maxQueueSize *uint32
+		if otlp.MaxQueueSize != nil {
+			maxQueueSize = new(uint32(*otlp.MaxQueueSize)) //nolint:gosec // G115: kubebuilder validation ensures safe for uint32
+		}
+
 		spec.OtlpAccessLog = &api.FrontendPolicySpec_Logging_OtlpAccessLog{
 			ProviderBackend: provider,
 			InlinePolicies:  inlinePolicies,
@@ -293,6 +308,9 @@ func translateFrontendAccessLog(ctx PolicyCtx, policy *agentgateway.Agentgateway
 			Path:            path,
 			Filter:          filter,
 			Fields:          fields,
+			Retry:           retry,
+			Timeout:         durationToProto(otlp.Timeout),
+			MaxQueueSize:    maxQueueSize,
 		}
 	}
 

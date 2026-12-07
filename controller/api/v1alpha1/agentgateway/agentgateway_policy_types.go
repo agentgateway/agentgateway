@@ -3582,6 +3582,40 @@ type OtlpAccessLog struct {
 	// when `protocol` is `HTTP`. If unset, this defaults to `/v1/logs`.
 	// +optional
 	Path *LongString `json:"path,omitempty"`
+
+	// Retry policy for OTLP export attempts.
+	// If unset, defaults to 3 retries with 100ms initial and 1.6s maximum backoff.
+	// +optional
+	Retry *OTLPRetry `json:"retry,omitempty"`
+
+	// Timeout for each export attempt. Defaults to `10s`.
+	// When set, overrides the OTEL_EXPORTER_OTLP_LOGS_TIMEOUT environment variable.
+	// +optional
+	Timeout *Duration `json:"timeout,omitempty"`
+
+	// Maximum number of log records queued for export. Defaults to `2048`.
+	// Records are dropped when the queue is full.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxQueueSize *int32 `json:"maxQueueSize,omitempty"`
+}
+
+// Retry policy for OTLP export attempts.
+// +kubebuilder:validation:XValidation:rule="!has(self.maxDelay) || !has(self.initialDelay) || duration(self.maxDelay) >= duration(self.initialDelay)",message="maxDelay must be greater than or equal to initialDelay"
+type OTLPRetry struct {
+	// Maximum number of retry attempts after the initial export attempt.
+	// Defaults to `3`.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MaxRetries *int32 `json:"maxRetries,omitempty"`
+
+	// Delay before the first retry attempt. Defaults to `100ms`.
+	// +optional
+	InitialDelay *Duration `json:"initialDelay,omitempty"`
+
+	// Maximum delay between retry attempts. Defaults to `1.6s`.
+	// +optional
+	MaxDelay *Duration `json:"maxDelay,omitempty"`
 }
 
 // +kubebuilder:validation:AtLeastOneFieldSet

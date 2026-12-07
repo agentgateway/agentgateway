@@ -1,0 +1,89 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: accesslog-otlp-retry-policy
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  frontend:
+    accessLog:
+      otlp:
+        backendRef:
+          name: otel-collector
+          port: 4318
+        protocol: HTTP
+        retry:
+          maxRetries: 10
+          initialDelay: 1s
+          maxDelay: 30s
+        timeout: 5m
+        maxQueueSize: 4096
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: default
+spec:
+  ports:
+    - port: 4318
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      frontend:
+        logging:
+          otlpAccessLog:
+            maxQueueSize: 4096
+            providerBackend:
+              port: 4318
+              service:
+                hostname: otel-collector.default.svc.cluster.local
+                namespace: default
+            retry:
+              initialDelay: 1s
+              maxDelay: 30s
+              maxRetries: 10
+            timeout: 300s
+      key: frontend/default/accesslog-otlp-retry-policy:frontend-logging:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: accesslog-otlp-retry-policy
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: accesslog-otlp-retry-policy
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

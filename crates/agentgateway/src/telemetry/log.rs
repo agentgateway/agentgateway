@@ -2597,6 +2597,7 @@ struct PolicyGrpcLogExporter {
 	is_shutdown: Arc<bool>,
 	resource: Resource,
 	runtime: tokio::runtime::Handle,
+	settings: super::otlp_retry::ExportRetrySettings,
 }
 
 impl std::fmt::Debug for PolicyGrpcLogExporter {
@@ -2611,6 +2612,7 @@ impl PolicyGrpcLogExporter {
 		target: Arc<crate::types::agent::SimpleBackendReference>,
 		policies: Vec<crate::types::agent::BackendTrafficPolicy>,
 		runtime: tokio::runtime::Handle,
+		settings: super::otlp_retry::ExportRetrySettings,
 	) -> Self {
 		use crate::http::ext_proc::GrpcReferenceChannel;
 		let channel = GrpcReferenceChannel {
@@ -2627,6 +2629,7 @@ impl PolicyGrpcLogExporter {
 			is_shutdown: Arc::new(false),
 			resource: Resource::builder().build(),
 			runtime,
+			settings,
 		}
 	}
 }
@@ -2640,27 +2643,37 @@ impl opentelemetry_sdk::logs::LogExporter for PolicyGrpcLogExporter {
 		use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 
 		let is_shutdown = self.is_shutdown.clone();
-		let mut client = self.tonic_client.clone();
+		let client = self.tonic_client.clone();
 		let resource: opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema =
 			(&self.resource).into();
 		let resource_logs = group_logs_by_resource_and_scope(&batch, &resource);
 		let handle = self.runtime.clone();
+		let settings = self.settings;
 
 		async move {
 			if *is_shutdown {
 				return Err(OTelSdkError::AlreadyShutdown);
 			}
-			let req =
-				opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest { resource_logs };
-			// Drop tonic Response inside the spawned task so guard is released on the Tokio runtime, not on
-			// the BatchProcessor OS thread which has no Tokio context.
+			// Run on the Tokio runtime: retry sleeps and the tonic response guard need it, and the
+			// BatchProcessor OS thread has no Tokio context.
 			handle
 				.spawn(async move {
-					client
-						.export(req)
-						.await
-						.map(|_| ())
-						.map_err(|e| e.message().to_string())
+					super::otlp_retry::retry_export(&settings, || {
+						let mut client = client.clone();
+						let req = opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest {
+							resource_logs: resource_logs.clone(),
+						};
+						async move {
+							match tokio::time::timeout(settings.timeout, client.export(req)).await {
+								Ok(Ok(_)) => Ok(()),
+								Ok(Err(status)) => Err(super::otlp_retry::classify_grpc_status(&status)),
+								Err(_) => Err(super::otlp_retry::AttemptFailure::Retryable(
+									"export deadline exceeded".to_string(),
+								)),
+							}
+						}
+					})
+					.await
 				})
 				.await
 				.map_err(|e| OTelSdkError::InternalFailure(e.to_string()))?
@@ -2696,16 +2709,39 @@ fn build_resource(defaults: Option<&trc::GlobalResourceDefaults>) -> Resource {
 	resource_builder.build()
 }
 
+/// Builds the logger provider, applying a custom batch queue size when configured.
+fn build_provider<E: opentelemetry_sdk::logs::LogExporter + 'static>(
+	resource: Resource,
+	exporter: E,
+	max_queue_size: Option<usize>,
+) -> SdkLoggerProvider {
+	let builder = SdkLoggerProvider::builder().with_resource(resource);
+	match max_queue_size {
+		Some(max_queue_size) => {
+			let batch = opentelemetry_sdk::logs::BatchLogProcessor::builder(exporter)
+				.with_batch_config(
+					opentelemetry_sdk::logs::BatchConfigBuilder::default()
+						.with_max_queue_size(max_queue_size)
+						.build(),
+				)
+				.build();
+			builder.with_log_processor(batch).build()
+		},
+		None => builder.with_batch_exporter(exporter).build(),
+	}
+}
+
 impl OtelAccessLogger {
 	pub fn new(
 		policy_client: crate::proxy::httpproxy::PolicyClient,
 		backend_ref: crate::types::agent::SimpleBackendReference,
 		policies: Vec<crate::types::agent::BackendTrafficPolicy>,
-		protocol: crate::types::agent::TracingProtocol,
-		path: String,
+		config: &crate::types::frontend::OtlpLoggingConfig,
 	) -> anyhow::Result<Self> {
 		let defaults = trc::global_resource_defaults();
 		let resource = build_resource(defaults);
+		let settings =
+			super::otlp_retry::ExportRetrySettings::from_config(config.retry.as_ref(), config.timeout);
 
 		let exporter_runtime = policy_client
 			.inputs
@@ -2714,17 +2750,15 @@ impl OtelAccessLogger {
 			.clone()
 			.unwrap_or_else(tokio::runtime::Handle::current);
 
-		let provider = if protocol == crate::types::agent::TracingProtocol::Grpc {
+		let provider = if config.protocol == crate::types::agent::TracingProtocol::Grpc {
 			let exporter = PolicyGrpcLogExporter::new(
 				policy_client.inputs.clone(),
 				Arc::new(backend_ref),
 				policies,
 				exporter_runtime,
+				settings,
 			);
-			SdkLoggerProvider::builder()
-				.with_resource(resource)
-				.with_batch_exporter(exporter)
-				.build()
+			build_provider(resource, exporter, config.max_queue_size)
 		} else {
 			let http_client = trc::PolicyOtelHttpClient {
 				policy_client,
@@ -2732,15 +2766,16 @@ impl OtelAccessLogger {
 				policies,
 				runtime: exporter_runtime,
 			};
-			let exporter = opentelemetry_otlp::LogExporter::builder()
+			let mut builder = opentelemetry_otlp::LogExporter::builder()
 				.with_http()
 				.with_http_client(http_client)
-				.with_endpoint(path)
-				.build()?;
-			SdkLoggerProvider::builder()
-				.with_resource(resource)
-				.with_batch_exporter(exporter)
-				.build()
+				.with_endpoint(config.path.clone())
+				.with_retry_policy(settings.to_otlp_retry_policy());
+			if let Some(timeout) = config.timeout {
+				builder = builder.with_timeout(timeout);
+			}
+			let exporter = builder.build()?;
+			build_provider(resource, exporter, config.max_queue_size)
 		};
 
 		Ok(Self::from_provider(provider))
