@@ -102,12 +102,17 @@ impl App {
 					let target_policies = binds.sub_backend_policies(sub_backend_target, inline_pols);
 					let backend_policies = backend_policies.clone().merge(target_policies);
 					tracing::trace!("merged policies {:?}", backend_policies);
+					let list_cache = mcp::ListCache::allowed_by(&backend_policies).then(|| mcp::ListCache {
+						fallback: t.list_cache.clone(),
+						responses: t.list_responses.clone(),
+					});
 					Ok::<_, ProxyError>(Arc::new(McpTarget {
 						name: t.name.clone(),
 						condition: t.condition.clone(),
 						spec: t.spec.clone(),
 						backend: be.map(|b| b.backend),
 						backend_policies,
+						list_cache,
 					}))
 				})
 				.collect::<Result<Vec<_>, _>>()?;
@@ -134,6 +139,14 @@ impl App {
 		for target in &backends.targets {
 			if let Some(condition) = target.condition.as_deref() {
 				log.cel.ctx().register_expression(condition);
+			}
+			if let Some(key) = target
+				.list_cache
+				.as_ref()
+				.and_then(|c| c.fallback.as_ref())
+				.map(|f| f.key.as_ref())
+			{
+				log.cel.ctx().register_expression(key);
 			}
 		}
 
@@ -282,4 +295,6 @@ pub struct McpTarget {
 	pub spec: crate::types::agent::McpTargetSpec,
 	pub backend_policies: BackendPolicies,
 	pub backend: Option<SimpleBackend>,
+	/// `None` when the target's backend policies require every list request to reach the upstream.
+	pub list_cache: Option<mcp::ListCache>,
 }

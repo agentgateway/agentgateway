@@ -2201,6 +2201,15 @@ message MCPTarget {
   Protocol protocol = 4;
   // CEL expression; when it evaluates to false, the target is excluded from the request.
   optional string condition = 5;
+  optional MCPListCache list_cache = 6;
+}
+
+// Caching for list pages that the server does not mark as cacheable for everyone.
+message MCPListCache {
+  google.protobuf.Duration ttl = 1;
+  // CEL expression identifying who may share a cached page. Use a constant string such as
+  // "'all'" to share across all requests.
+  string key = 2;
 }
 
 message BackendReference {

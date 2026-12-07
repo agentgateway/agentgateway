@@ -29,9 +29,9 @@ use crate::types::agent::{
 	A2aPolicy, Authorization, Backend, BackendKey, BackendReference, BackendTrafficPolicy,
 	BackendWithPolicies, Bind, BindMode, BindProtocol, BindSnapshot, FrontendPolicy, HeaderMatch,
 	JwtAuthentication, Listener, ListenerKey, ListenerName, ListenerProtocol, ListenerSet,
-	ListenerTarget, LocalMcpAuthentication, McpAuthentication, McpBackend, McpPrefixMode,
-	McpServerOverrides, McpTarget, McpTargetName, McpTargetSpec, OpenAPITarget, PathMatch,
-	PolicyPhase, PolicyTarget, PolicyType, ResourceName, Route, RouteBackendReference,
+	ListenerTarget, LocalMcpAuthentication, McpAuthentication, McpBackend, McpListCache,
+	McpPrefixMode, McpServerOverrides, McpTarget, McpTargetName, McpTargetSpec, OpenAPITarget,
+	PathMatch, PolicyPhase, PolicyTarget, PolicyType, ResourceName, Route, RouteBackendReference,
 	RouteBackendTarget, RouteGroupKey, RouteMatch, RouteName, ServerTLSConfig, SimpleBackend,
 	SimpleBackendReference, SimpleBackendReferenceWithPolicies, SimpleBackendWithPolicies,
 	SseTargetSpec, StreamableHTTPTargetSpec, TCPRoute, TCPRouteBackendReference, Target,
@@ -1951,10 +1951,15 @@ impl LocalBackend {
 							})
 						},
 					};
+					if t.list_cache.as_ref().is_some_and(|lc| lc.ttl.is_zero()) {
+						anyhow::bail!("MCP target '{}': listCache ttl must be positive", t.name);
+					}
 					let t = McpTarget {
 						name: t.name.clone(),
 						condition: t.condition.clone(),
 						spec,
+						list_cache: t.list_cache.clone(),
+						list_responses: Default::default(),
 					};
 					targets.push(Arc::new(t));
 				}
@@ -2075,6 +2080,9 @@ pub struct LocalMcpTarget {
 	/// the full target set and belong on the route or `mcp.policies`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub policies: Option<SimpleLocalBackendPolicies>,
+	/// Caching for list responses that the server does not mark as cacheable for everyone.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub list_cache: Option<McpListCache>,
 }
 
 #[derive(Debug, Clone)]
