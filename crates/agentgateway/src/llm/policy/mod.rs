@@ -3011,6 +3011,14 @@ fn test_apply_prompt_guard_regex_mask(
 	vec![RegexRule::Builtin { builtin: Builtin::CaSin }],
 	"value 1.046454286",
 )]
+#[case::phone_date(
+	vec![RegexRule::Builtin { builtin: Builtin::PhoneNumber }],
+	"Report due on 2028-05-05.",
+)]
+#[case::phone_date_in_filename(
+	vec![RegexRule::Builtin { builtin: Builtin::PhoneNumber }],
+	"backup-2028-05-05-full.tar",
+)]
 fn test_apply_prompt_guard_regex_no_match(#[case] rules: Vec<RegexRule>, #[case] input: &str) {
 	let result = Policy::apply_prompt_guard_regex(
 		input,

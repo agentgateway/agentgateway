@@ -108,12 +108,17 @@ fn split_numbers(
 	const MAX_NUMBER_WORDS: usize = 6;
 
 	let words: Vec<_> = WORD_RE.find_iter(run.as_str()).collect();
+	let excluded: Vec<bool> = words.iter().map(|w| contains_date(w.as_str())).collect();
+	let decimal: Vec<bool> = words.iter().map(|w| is_decimal(w.as_str())).collect();
 	// maximize digits covered, prefer fewer matches (implying each match is longer)
 	let mut score_from = vec![(0, Reverse(0)); words.len() + 1];
 	let mut first_number_from: Vec<Option<(usize, RecognizerResult)>> = vec![None; words.len() + 1];
 	for first in (0..words.len()).rev() {
 		score_from[first] = score_from[first + 1];
 		for last in first..words.len().min(first + MAX_NUMBER_WORDS) {
+			if excluded[last] {
+				break;
+			}
 			let span = &run.as_str()[words[first].start()..words[last].end()];
 			if span.len() > MAX_NUMBER_LEN {
 				break;
@@ -123,7 +128,8 @@ fn split_numbers(
 			if span_digits > 15 {
 				break;
 			}
-			if span_digits < 7 {
+			// a span made only of decimals is coordinates or measurements
+			if span_digits < 7 || decimal[first..=last].iter().all(|&d| d) {
 				continue;
 			}
 			let Some(number) = parse_span(span, run.start() + words[first].start()) else {
@@ -155,4 +161,51 @@ fn split_numbers(
 		}
 	}
 	numbers
+}
+
+/// True when the word holds a `YYYY-M-D` or `D-M-YYYY` date in 19xx or 20xx.
+pub(super) fn contains_date(word: &str) -> bool {
+	static DATE_RE: Lazy<Regex> = Lazy::new(|| {
+		Regex::new(
+			r"(?x)
+			(?:^|[^0-9])
+			(?:
+				(?:19|20)[0-9]{2} (?: -([0-9]{1,2})- | \.([0-9]{1,2})\. ) ([0-9]{1,2})
+				|
+				([0-9]{1,2}) (?: -([0-9]{1,2})- | \.([0-9]{1,2})\. ) (?:19|20)[0-9]{2}
+			)
+			(?:[^0-9]|$)",
+		)
+		.unwrap()
+	});
+	let plausible = |month: u32, day: u32| (1..=12).contains(&month) && (1..=31).contains(&day);
+
+	let mut at = 0;
+	while let Some(caps) = DATE_RE.captures_at(word, at) {
+		let number = |group: usize| caps.get(group).and_then(|m| m.as_str().parse::<u32>().ok());
+		let is_date = match (number(1).or(number(2)), number(3)) {
+			(Some(month), Some(day)) => plausible(month, day),
+			// year last: either order of day and month
+			_ => match (number(4), number(5).or(number(6))) {
+				(Some(a), Some(b)) => plausible(a, b) || plausible(b, a),
+				_ => false,
+			},
+		};
+		if is_date {
+			return true;
+		}
+		let hit = caps.get(0).unwrap().start();
+		at = hit + word[hit..].chars().next().map_or(1, char::len_utf8);
+	}
+	false
+}
+
+/// A leading zero (`089.1234567`) makes it a phone, not a decimal.
+fn is_decimal(word: &str) -> bool {
+	static DECIMAL_RE: Lazy<Regex> =
+		Lazy::new(|| Regex::new(r"^(?:0|[1-9][0-9]*)\.[0-9]+$").unwrap());
+	let number = word
+		.trim_start_matches(['(', '-'])
+		.trim_end_matches(|c: char| !c.is_ascii_digit());
+	DECIMAL_RE.is_match(number)
 }

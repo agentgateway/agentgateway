@@ -1,6 +1,6 @@
 use crate::llm::policy::pii::email_recognizer::EmailRecognizer;
 use crate::llm::policy::pii::pattern_recognizer::{Boundary, PatternOptions, PatternRecognizer};
-use crate::llm::policy::pii::phone_recognizer::PhoneRecognizer;
+use crate::llm::policy::pii::phone_recognizer::{PhoneRecognizer, contains_date};
 use crate::llm::policy::pii::recognizer::Recognizer;
 use crate::llm::policy::pii::url_recognizer::UrlRecognizer;
 use crate::llm::policy::pii::{recognizer_result, *};
@@ -674,4 +674,98 @@ fn test_ssn_recognizer_validates() {
 			("x536904413", &[]),
 		],
 	);
+}
+
+#[test]
+fn test_phone_recognizer_skips_dates() {
+	let recognizer = PhoneRecognizer::new();
+	assert_spans(
+		&recognizer,
+		&[
+			("2028-05-05", &[]),
+			("Report due on 2028-05-05.", &[]),
+			("Maturity 2028-11-15", &[]),
+			("1999-12-31", &[]),
+			("due (2028-05-05)", &[]),
+			("due (2028-05-05", &[]),
+			("2028.05.05", &[]),
+			("05.11.2028", &[]),
+			("15-11-2028", &[]),
+			("11-15-2028", &[]),
+			("2028-5-5", &[]),
+			("backup-2028-05-05-full.tar", &[]),
+			("2028-05-05(UTC)", &[]),
+			("app-2028-05-05-12.log", &[]),
+			("id 2028-05-05-1234567", &[]),
+			("2028-05-05T10:30:00Z", &[]),
+			("2028-05-05 10:30:00", &[]),
+			// Dusseldorf numbers, the year is not 19xx or 20xx
+			("0211-12-12", &["0211-12-12"]),
+			("0211-12-1234", &["0211-12-1234"]),
+			("2028-05-05 415 555 2671", &["415 555 2671"]),
+			("415 555 2671 2028-05-05", &["415 555 2671"]),
+		],
+	);
+}
+
+#[test]
+fn test_phone_recognizer_skips_decimals() {
+	let recognizer = PhoneRecognizer::new();
+	assert_spans(
+		&recognizer,
+		&[
+			("40.7128 -74.0060", &[]),
+			("-33.8688 151.2093", &[]),
+			("37.774929 -122.419416", &[]),
+			("(40.7128, -74.0060)", &[]),
+			("3.4155552671", &[]),
+			("0.4155552671", &[]),
+			("1.5 2.5 3.5 4.5 5.5", &[]),
+			("089.1234567", &["089.1234567"]),
+			("030.12345678", &["030.12345678"]),
+			("020.79460958", &["020.79460958"]),
+			(".4155552671", &["4155552671"]),
+			("4155552671.", &["4155552671"]),
+			("212.555.0100", &["212.555.0100"]),
+			("+1.4155552671", &["+1.4155552671"]),
+			("(415) 555.1234", &["(415) 555.1234"]),
+			("415 555.1234", &["415 555.1234"]),
+		],
+	);
+}
+
+#[test]
+fn test_contains_date() {
+	for word in [
+		"2028-05-05",
+		"2028.05.05",
+		"05.11.2028",
+		"15-11-2028",
+		"11-15-2028",
+		"(2028-05-05)",
+		"2028-05-05.",
+		"2028-05-05-",
+		"2028-05-05(",
+		"2028-05-05-12.",
+		"12-2028-05-05",
+		"1999-1-1",
+	] {
+		assert!(contains_date(word), "{word:?} should be a date");
+	}
+	for word in [
+		"2028-13-05",
+		"2028-05-32",
+		"31-31-2028",
+		"415-555-2671",
+		"0211-12-12",
+		"2128-05-05",
+		"2028-05.05",
+		"12028-05-05",
+		"2028-05-051",
+		"20280505",
+		// Arabic-Indic digits
+		"٢٠٢٨-٠٥-٠٥",
+	] {
+		assert!(!contains_date(word), "{word:?} should not be a date");
+	}
 }
