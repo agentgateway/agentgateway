@@ -2529,7 +2529,7 @@ async fn substrate_egress_presents_selected_client_certificate(
 	let source = actor_minted.map(|actor_minted| {
 		if actor_minted {
 			Source::ActorCertificate(api::ActorClientCertificateSource {
-				key_type: api::ActorCertificateKeyType::EcdsaP256.into(),
+				key_type: api::ActorCertificateKeyType::EcdsaP384.into(),
 			})
 		} else {
 			Source::CredentialProviderBundle(protos::ateapi::ClientCertificateProviderBundle {
