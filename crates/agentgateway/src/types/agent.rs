@@ -2515,9 +2515,9 @@ impl HostnameMatch {
 	}
 }
 
-#[derive(Debug, Clone, Hash, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone)]
 pub struct SingleRouteMatch {
-	key: RouteKey,
+	route: Arc<Route>,
 	index: usize,
 }
 
@@ -2555,12 +2555,12 @@ impl RouteSet {
 	pub fn get_hostname(
 		&self,
 		hnm: &HostnameMatchRef,
-	) -> impl Iterator<Item = (Arc<Route>, &RouteMatch)> {
-		self.inner.get(hnm).into_iter().flatten().flat_map(|rl| {
-			self
-				.all
-				.get(&rl.key)
-				.map(|r| (r.clone(), r.matches.get(rl.index).expect("corrupted state")))
+	) -> impl Iterator<Item = (&Arc<Route>, &RouteMatch)> {
+		self.inner.get(hnm).into_iter().flatten().map(|rl| {
+			(
+				&rl.route,
+				rl.route.matches.get(rl.index).expect("corrupted state"),
+			)
 		})
 	}
 
@@ -2573,26 +2573,28 @@ impl RouteSet {
 			self.remove(&r.key);
 		}
 		let r = Arc::new(r);
-		// Insert the route into all HashMap first so it's available during binary search
 		self.all.insert(r.key.clone(), r.clone());
 
 		for hostname_match in Self::hostname_matchers(&r) {
 			let v = self.inner.entry(hostname_match).or_default();
 			for (idx, m) in r.matches.iter().enumerate() {
 				let to_insert = v.binary_search_by(|existing| {
-					let have = self.all.get(&existing.key).expect("corrupted state");
-					let have_match = have.matches.get(existing.index).expect("corrupted state");
+					let have_match = existing
+						.route
+						.matches
+						.get(existing.index)
+						.expect("corrupted state");
 
 					cmp::Ordering::reverse(Self::compare_route(
 						(m, &r.key),
-						(have_match, &existing.key),
+						(have_match, &existing.route.key),
 					))
 				});
 				let insert_idx = to_insert.unwrap_or_else(|pos| pos);
 				v.insert(
 					insert_idx,
 					SingleRouteMatch {
-						key: r.key.clone(),
+						route: r.clone(),
 						index: idx,
 					},
 				);
@@ -2651,7 +2653,7 @@ impl RouteSet {
 			let entry = self
 				.inner
 				.entry(hostname_match)
-				.and_modify(|v| v.retain(|r| &r.key != key));
+				.and_modify(|v| v.retain(|r| &r.route.key != key));
 			match entry {
 				hashbrown::hash_map::Entry::Occupied(v) => {
 					if v.get().is_empty() {
