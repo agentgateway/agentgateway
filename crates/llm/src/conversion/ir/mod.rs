@@ -19,6 +19,7 @@ pub struct Request {
 	/// `None` when the client left the model to the gateway or provider.
 	pub model: Option<String>,
 	pub max_output_tokens: Option<usize>,
+	pub speed: Option<Speed>,
 	/// The leading system prompt; later system turns stay in `history`.
 	pub instructions: Option<Instructions>,
 	pub history: Vec<Item>,
@@ -32,13 +33,16 @@ pub struct Request {
 	pub metadata: BTreeMap<String, String>,
 	pub tools: Vec<Tool>,
 	pub tool_choice: Option<ToolChoice>,
-	/// `None` keeps the destination's default.
 	pub parallel_tool_calls: Option<bool>,
 	/// Request-wide automatic cache mark.
 	pub cache: Option<CacheMark>,
-	/// Faster, pricier processing: Chat Completions `service_tier: "priority"`, Messages
-	/// `speed: "fast"`.
-	pub fast: bool,
+}
+
+/// Faster, pricier processing than the destination's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speed {
+	Fast,
+	Ultrafast,
 }
 
 /// The leading system prompt in the shape the client sent it.
@@ -386,6 +390,8 @@ pub struct Reply {
 	pub stop_reason: StopReason,
 	/// `None` when the provider reported no usage.
 	pub usage: Option<Usage>,
+	pub speed: Option<Speed>,
+	/// The capacity tier the reply was served from.
 	pub service_tier: Option<String>,
 }
 

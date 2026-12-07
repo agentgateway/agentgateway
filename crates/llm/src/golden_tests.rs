@@ -368,6 +368,7 @@ mod requests {
 				match *provider {
 					ANTHROPIC => test_request(ANTHROPIC, &path, |i| {
 						conversion::messages::from_completions::translate(i, None, Some(&catalog))
+							.and_then(|r| serde_json::to_vec(&r).map_err(AIError::RequestMarshal))
 					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
 						conversion::bedrock::from_completions::translate(
@@ -1930,6 +1931,35 @@ data: [DONE]
 	}
 
 	#[tokio::test]
+	async fn completions_to_messages_stream_starts_with_served_speed() {
+		let input = r#"data: {"id":"chunk","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"stop"}],"model":"gpt-5","service_tier":"priority","usage":null}
+
+data: [DONE]
+
+"#;
+		let output = conversion::completions::from_messages::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+		let start = String::from_utf8(output.to_vec())
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+			.find(|event| event["type"] == "message_start")
+			.unwrap();
+
+		assert_eq!(start["message"]["usage"]["speed"], "fast");
+		assert!(start["message"]["usage"].get("service_tier").is_none());
+	}
+
+	#[tokio::test]
 	async fn completions_to_messages_stream_reports_matched_stop_sequence() {
 		let input = r#"data: {"id":"chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop","matched_stop":"STOPPROBE"}],"model":"gpt-5","usage":null}
 
@@ -2013,6 +2043,67 @@ data: {"type":"message_stop"}
 			"streamed tool arguments must concatenate to a JSON object, got {arguments:?}"
 		);
 		assert_eq!(arguments, "{}");
+	}
+
+	#[rstest::rstest]
+	#[case::completions("response/completions/basic.json", |b: Bytes| {
+		conversion::completions::from_messages::translate_response(&b, "input-model")
+	})]
+	#[case::responses("response/responses/basic.json", |b: Bytes| {
+		conversion::responses::from_messages::translate_response(&b)
+	})]
+	fn openai_ultrafast_reply_to_messages_is_priced_as_ultrafast(
+		#[case] path: &str,
+		#[case] xlate: fn(Bytes) -> Result<Box<dyn ResponseType>, AIError>,
+	) {
+		let mut reply: Value = serde_json::from_slice(&fs::read(fixture_path(path)).unwrap()).unwrap();
+		reply["service_tier"] = json!("ultrafast");
+		let resp = xlate(Bytes::from(reply.to_string())).expect("translates");
+
+		let body: Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+		assert_eq!(body["usage"]["speed"], "fast");
+		let llm = resp.to_llm_response(LogContentFields::default());
+		assert_eq!(llm.service_tier.as_deref(), Some("ultrafast"));
+	}
+
+	#[tokio::test]
+	async fn messages_to_completions_stream_reports_served_fast_tier() {
+		let input = r#"event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-4-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1,"service_tier":"standard","speed":"fast"}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+"#;
+		let output = conversion::messages::from_completions::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+
+		let tiers: Vec<Value> = String::from_utf8(output.to_vec())
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+			.map(|chunk| chunk["service_tier"].clone())
+			.collect();
+		assert!(!tiers.is_empty());
+		assert!(tiers.iter().all(|tier| tier == "priority"), "{tiers:?}");
 	}
 
 	#[test]

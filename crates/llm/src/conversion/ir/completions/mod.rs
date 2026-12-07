@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::conversion::ir::{StopReason, Usage};
+use crate::conversion::ir::{Speed, StopReason, Usage};
 use crate::types::completions::typed as wire;
 
 pub mod request {
@@ -21,7 +21,7 @@ pub mod request {
 	use crate::conversion::ir::{
 		CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind, Location,
 		OutputFormat, Part, Reasoning, ReasoningField, ReasoningMode, Request, Role, Side, Source,
-		TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart,
+		Speed, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart,
 	};
 	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::types::completions::typed as wire;
@@ -92,12 +92,6 @@ pub mod request {
 				("audio", audio.is_some()),
 				("presence_penalty", presence_penalty.is_some()),
 				("seed", seed.is_some()),
-				(
-					"service_tier",
-					service_tier
-						.as_deref()
-						.is_some_and(|tier| tier != "priority"),
-				),
 				("stream_options", stream_options.is_some()),
 				("web_search_options", web_search_options.is_some()),
 				("function_call", function_call.is_some()),
@@ -169,8 +163,16 @@ pub mod request {
 			tool_choice: tool_choice.and_then(|choice| read_tool_choice(choice, dropped)),
 			parallel_tool_calls,
 			cache: None,
-			fast: service_tier.as_deref() == Some("priority"),
+			speed: read_speed(service_tier, dropped),
 		})
+	}
+
+	fn read_speed(service_tier: Option<wire::ServiceTier>, dropped: &mut Drops) -> Option<Speed> {
+		let speed = super::read_speed(&service_tier?);
+		if speed.is_none() {
+			dropped.unread(|| "service_tier".to_string());
+		}
+		speed
 	}
 
 	fn read_message(
@@ -597,7 +599,7 @@ pub mod request {
 				parallel_tool_calls,
 				top_k,
 				cache,
-				fast,
+				speed,
 			} = req;
 
 			let request_messages = self.messages(instructions, history)?;
@@ -668,7 +670,7 @@ pub mod request {
 				tools: (!tools.is_empty()).then_some(tools),
 				tool_choice: tool_choice.map(Into::into),
 				parallel_tool_calls,
-				service_tier: fast.then(|| "priority".to_string()),
+				service_tier: speed.map(wire::ServiceTier::from),
 				..Default::default()
 			})
 		}
@@ -1247,7 +1249,7 @@ pub mod reply {
 	use super::{parse_usage, stop_reason};
 	use crate::AIError;
 	use crate::conversion::GeminiThoughtSignature;
-	use crate::conversion::ir::{Drops, Reply, ReplyPart, StopReason, Usage};
+	use crate::conversion::ir::{Drops, Reply, ReplyPart, Speed, StopReason, Usage};
 	use crate::types::completions::typed as wire;
 
 	/// Reads the first choice of a buffered reply; Messages has room for only one.
@@ -1261,6 +1263,7 @@ pub mod reply {
 			..
 		} = resp;
 
+		let (speed, service_tier) = parse_service_tier(service_tier);
 		for index in 1..choices.len() {
 			dropped.unread(|| format!("choices[{index}]"));
 		}
@@ -1327,6 +1330,7 @@ pub mod reply {
 			model,
 			parts,
 			stop_reason: stop_reason(choice.finish_reason, &choice.rest),
+			speed,
 			service_tier,
 			usage: usage.as_ref().map(parse_usage),
 		})
@@ -1352,6 +1356,7 @@ pub mod reply {
 			parts,
 			stop_reason,
 			usage,
+			speed,
 			service_tier,
 		} = reply;
 		let finish_reason = render_finish_reason(stop_reason, &parts, dropped);
@@ -1443,11 +1448,31 @@ pub mod reply {
 			// The reply carries no creation time, so it is the time of translation.
 			created: u32::try_from(chrono::Utc::now().timestamp()).unwrap_or(u32::MAX),
 			model,
-			service_tier,
+			service_tier: render_service_tier(speed, service_tier),
 			system_fingerprint: None,
 			object: "chat.completion".to_string(),
 			usage: usage.map(render_usage),
 		}
+	}
+
+	/// A faster tier is the speed the reply was served with; any other is its capacity tier.
+	fn parse_service_tier(tier: Option<wire::ServiceTier>) -> (Option<Speed>, Option<String>) {
+		let Some(tier) = tier else {
+			return (None, None);
+		};
+		match super::read_speed(&tier) {
+			Some(speed) => (Some(speed), None),
+			None => (None, Some(tier.into())),
+		}
+	}
+
+	pub fn render_service_tier(
+		speed: Option<Speed>,
+		service_tier: Option<String>,
+	) -> Option<wire::ServiceTier> {
+		speed
+			.map(wire::ServiceTier::from)
+			.or_else(|| service_tier.map(wire::ServiceTier::from))
 	}
 
 	/// A completed turn with a tool call has its own finish reason. Chat Completions has no place
@@ -1555,5 +1580,26 @@ fn parse_usage(usage: &wire::Usage) -> Usage {
 			.completion_tokens_details
 			.as_ref()
 			.and_then(|details| details.audio_tokens),
+	}
+}
+
+impl From<Speed> for wire::ServiceTier {
+	fn from(speed: Speed) -> Self {
+		match speed {
+			Speed::Fast => wire::ServiceTier::Priority,
+			Speed::Ultrafast => wire::ServiceTier::Ultrafast,
+		}
+	}
+}
+
+pub fn read_speed(tier: &wire::ServiceTier) -> Option<Speed> {
+	match tier {
+		wire::ServiceTier::Priority | wire::ServiceTier::Fast => Some(Speed::Fast),
+		wire::ServiceTier::Ultrafast => Some(Speed::Ultrafast),
+		wire::ServiceTier::Auto
+		| wire::ServiceTier::Default
+		| wire::ServiceTier::Flex
+		| wire::ServiceTier::Scale
+		| wire::ServiceTier::Unknown(_) => None,
 	}
 }

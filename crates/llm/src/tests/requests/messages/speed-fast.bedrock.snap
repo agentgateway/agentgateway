@@ -25,7 +25,10 @@ info:
       "maxTokens": 1024
     },
     "additionalModelRequestFields": {
-      "speed": "fast"
+      "speed": "fast",
+      "anthropic_beta": [
+        "fast-mode-2026-02-01"
+      ]
     }
   },
   "parsed": {

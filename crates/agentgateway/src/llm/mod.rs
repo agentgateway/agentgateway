@@ -53,46 +53,6 @@ use crate::store;
 pub const LOCAL_LISTENER_NAME: &str = "llm";
 pub const LOCAL_ROUTE_NAME: &str = "llm:request";
 
-fn set_default_anthropic_version(headers: &mut HeaderMap) {
-	headers
-		.entry("anthropic-version")
-		.or_insert(HeaderValue::from_static(anthropic::ANTHROPIC_VERSION));
-}
-
-/// Merge `betas` into the outgoing `anthropic-beta` header, keeping any
-/// features the client already requested and skipping duplicates.
-fn append_anthropic_beta(headers: &mut HeaderMap, betas: &[&'static str]) {
-	if betas.is_empty() {
-		return;
-	}
-	let existing = headers
-		.get("anthropic-beta")
-		.and_then(|value| value.to_str().ok())
-		.unwrap_or_default();
-	let mut merged: Vec<String> = existing
-		.split(',')
-		.map(str::trim)
-		.filter(|feature| !feature.is_empty())
-		.map(str::to_string)
-		.collect();
-	for beta in betas {
-		if !merged.iter().any(|feature| feature == beta) {
-			merged.push((*beta).to_string());
-		}
-	}
-	if let Ok(value) = HeaderValue::from_str(&merged.join(",")) {
-		headers.insert("anthropic-beta", value);
-	}
-}
-
-#[cfg(test)]
-mod anthropic_tests;
-#[cfg(test)]
-mod gemini_tests;
-
-#[cfg(test)]
-mod tests;
-
 fn normalize_sse_response_headers(mut resp: Response) -> Response {
 	resp.headers_mut().insert(
 		header::CONTENT_TYPE,
@@ -338,13 +298,12 @@ struct ChatTranslation {
 ///
 /// `body` is the upstream request payload. `provider_state` carries any
 /// conversion state needed to translate the later response/stream back to the
-/// original `InputFormat`; most providers do not need it. `append_beta` lists
-/// `anthropic-beta` features the rendered body requires (e.g. fast mode), which
-/// the caller merges into the outgoing headers.
+/// original `InputFormat`; most providers do not need it.
 struct RenderedChatRequest {
 	body: Vec<u8>,
 	provider_state: Option<ProviderState>,
-	append_beta: Vec<&'static str>,
+	/// Adds `FAST_MODE_BETA`; `setup_request` drops it where the destination does not allow it.
+	needs_fast_mode_beta: bool,
 }
 
 // Context provider to each request translation
@@ -469,7 +428,7 @@ fn render_openai_completions(
 	Ok(RenderedChatRequest {
 		body,
 		provider_state,
-		append_beta: Vec::new(),
+		needs_fast_mode_beta: false,
 	})
 }
 
@@ -528,14 +487,11 @@ fn render_anthropic_messages(
 ) -> Result<RenderedChatRequest, AIError> {
 	let (body, fast) = match req {
 		types::ChatRequest::Completions(req) => {
-			// OpenAI `service_tier: "priority"` maps to Anthropic `speed: "fast"`.
-			let fast = req
-				.rest
-				.get("service_tier")
-				.and_then(serde_json::Value::as_str)
-				== Some("priority");
+			let xlated =
+				conversion::messages::from_completions::translate(&req, ctx.prompt_caching, ctx.catalog)?;
+			let fast = xlated.speed == Some(types::messages::typed::Speed::Fast);
 			(
-				conversion::messages::from_completions::translate(&req, ctx.prompt_caching, ctx.catalog)?,
+				serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)?,
 				fast,
 			)
 		},
@@ -565,11 +521,7 @@ fn render_anthropic_messages(
 	Ok(RenderedChatRequest {
 		body,
 		provider_state: None,
-		append_beta: if fast {
-			vec!["fast-mode-2026-02-01"]
-		} else {
-			Vec::new()
-		},
+		needs_fast_mode_beta: fast,
 	})
 }
 
@@ -628,7 +580,7 @@ fn render_bedrock_converse(
 			tool_names: Arc::new(bedrock.tool_name_map),
 			namespaces: Arc::new(bedrock.namespaces),
 		}),
-		append_beta: Vec::new(),
+		needs_fast_mode_beta: false,
 	})
 }
 
@@ -671,7 +623,7 @@ impl ChatTranslation {
 				render_openai_responses(req, ctx).map(|body| RenderedChatRequest {
 					body,
 					provider_state: None,
-					append_beta: Vec::new(),
+					needs_fast_mode_beta: false,
 				})
 			},
 			ChatFormat::AnthropicMessages if matches!(ctx.provider, AIProvider::Vertex(_)) => {
@@ -679,7 +631,7 @@ impl ChatTranslation {
 				vertex::prepare_anthropic_message_body(rendered.body).map(|body| RenderedChatRequest {
 					body,
 					provider_state: rendered.provider_state,
-					append_beta: rendered.append_beta,
+					needs_fast_mode_beta: rendered.needs_fast_mode_beta,
 				})
 			},
 			ChatFormat::AnthropicMessages => render_anthropic_messages(req, ctx),
@@ -688,7 +640,7 @@ impl ChatTranslation {
 				return Ok(RenderedChatRequest {
 					body: render_vertex_gemini(req)?,
 					provider_state: Some(ProviderState::VertexGemini),
-					append_beta: Vec::new(),
+					needs_fast_mode_beta: false,
 				});
 			},
 		}?;
@@ -1739,7 +1691,7 @@ impl AIProvider {
 						}
 					}
 					// https://docs.anthropic.com/en/api/versioning
-					set_default_anthropic_version(&mut req.headers);
+					anthropic::set_version_header(&mut req.headers);
 					Ok(())
 				})
 			},
@@ -1753,7 +1705,7 @@ impl AIProvider {
 						RouteType::Messages | RouteType::AnthropicTokenCount
 					) {
 					http::modify_req(req, |req| {
-						set_default_anthropic_version(&mut req.headers);
+						anthropic::set_version_header(&mut req.headers);
 						Ok(())
 					})
 				} else {
@@ -1826,7 +1778,7 @@ impl AIProvider {
 					_ => false,
 				};
 				if anthropic_native {
-					set_default_anthropic_version(&mut req.headers);
+					anthropic::set_version_header(&mut req.headers);
 					conversion::bedrock::filter_native_beta_header(&mut req.headers)?;
 				}
 				// Converse carries the guardrail in the body; the native APIs take it as headers.
@@ -2674,7 +2626,9 @@ impl AIProvider {
 			Some(p) => p.apply_final_transformations(rendered.body, log)?,
 			None => rendered.body,
 		};
-		append_anthropic_beta(&mut parts.headers, &rendered.append_beta);
+		if rendered.needs_fast_mode_beta {
+			anthropic::append_beta_header(&mut parts.headers, anthropic::FAST_MODE_BETA);
+		}
 		parts.headers.remove(header::CONTENT_LENGTH);
 		managed_body.replace_bytes(body.into());
 		parts.headers.remove(header::TRANSFER_ENCODING);
@@ -3982,3 +3936,11 @@ impl Drop for AmendOnDrop {
 		self.report_usage();
 	}
 }
+
+#[cfg(test)]
+mod anthropic_tests;
+#[cfg(test)]
+mod gemini_tests;
+
+#[cfg(test)]
+mod tests;

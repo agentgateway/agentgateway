@@ -191,8 +191,8 @@ mod tests {
 			"tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}]
 		}))
 		.unwrap();
-		let completions: serde_json::Value = serde_json::from_slice(
-			&from_completions::translate(&completions, Some(&caching), None).unwrap(),
+		let completions = serde_json::to_value(
+			from_completions::translate(&completions, Some(&caching), None).unwrap(),
 		)
 		.unwrap();
 		let mark = serde_json::json!({"type": "ephemeral"});
@@ -377,14 +377,14 @@ pub mod from_completions {
 		req: &types::completions::Request,
 		prompt_caching: Option<&crate::PromptCachingConfig>,
 		catalog: crate::model_catalog::Catalog<'_>,
-	) -> Result<Vec<u8>, AIError> {
+	) -> Result<messages::Request, AIError> {
 		let mut dropped = ir::Drops::logged("completions request fields not sent to messages");
 		let request = ir::completions::request::parse(req, &mut dropped)?;
 		let mut xlated = ir::messages::request::render(request, catalog, &mut dropped)?;
 		if let Some(caching) = prompt_caching {
 			apply_prompt_caching(&mut xlated, caching);
 		}
-		serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)
+		Ok(xlated)
 	}
 
 	fn apply_prompt_caching(req: &mut messages::Request, caching: &crate::PromptCachingConfig) {
@@ -486,7 +486,7 @@ pub mod from_completions {
 			cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
 			service_tier: crate::types::messages::served_tier(
 				resp.usage.service_tier.as_deref(),
-				resp.usage.speed.as_deref(),
+				resp.usage.speed.as_ref(),
 			),
 			usage_lines: crate::types::messages::usage_lines(&resp.usage.iterations),
 			..Default::default()
@@ -615,12 +615,15 @@ pub mod from_completions {
 						messages::Role::System => completions::Role::System,
 					});
 					model = message.model.clone();
-					service_tier = message.usage.service_tier.clone();
+					service_tier = ir::completions::reply::render_service_tier(
+						ir::messages::served_speed(message.usage.speed.as_ref()),
+						message.usage.service_tier.clone(),
+					);
 					log.update(|r| {
 						usage_acc.apply(&mut r.response);
 						r.response.service_tier = crate::types::messages::served_tier(
 							message.usage.service_tier.as_deref(),
-							message.usage.speed.as_deref(),
+							message.usage.speed.as_ref(),
 						);
 						r.response.provider_model = Some(strng::new(&message.model));
 						r.response.response_id = message_id.as_deref().map(strng::new);
@@ -959,7 +962,7 @@ pub fn passthrough_stream(
 					usage_acc.apply(&mut r.response);
 					r.response.service_tier = crate::types::messages::served_tier(
 						message.usage.service_tier.as_deref(),
-						message.usage.speed.as_deref(),
+						message.usage.speed.as_ref(),
 					);
 					r.response.provider_model = Some(strng::new(&message.model));
 					r.response.response_id = Some(strng::new(&message.id));

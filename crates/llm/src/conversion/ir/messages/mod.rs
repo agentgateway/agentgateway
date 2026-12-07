@@ -1,5 +1,8 @@
 //! Anthropic Messages: reads and writes requests and replies.
 
+use crate::conversion::ir::Speed;
+use crate::types::messages::typed as wire;
+
 pub mod request {
 	use std::collections::{BTreeMap, HashMap};
 
@@ -9,7 +12,7 @@ pub mod request {
 	use crate::conversion::ir::{
 		CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind, Location,
 		OutputFormat, Part, Reasoning, ReasoningField, ReasoningMode, Request, Role, Side, Source,
-		TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart,
+		Speed, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart,
 	};
 	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::model_catalog::{self, Catalog};
@@ -64,17 +67,17 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls: parallel_tool_calls.flatten(),
 			cache: cache_control.map(CacheMark::from),
-			fast: read_speed(speed, dropped),
+			speed: read_speed(speed, dropped),
 		})
 	}
 
-	fn read_speed(speed: Option<String>, dropped: &mut Drops) -> bool {
-		match speed.as_deref() {
-			None | Some("standard") => false,
-			Some("fast") => true,
-			Some(_) => {
+	fn read_speed(speed: Option<wire::Speed>, dropped: &mut Drops) -> Option<Speed> {
+		match speed? {
+			wire::Speed::Standard => None,
+			wire::Speed::Fast => Some(Speed::Fast),
+			wire::Speed::Unknown(_) => {
 				dropped.unread(|| "speed".to_string());
-				false
+				None
 			},
 		}
 	}
@@ -566,7 +569,7 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls,
 			cache,
-			fast,
+			speed,
 		} = req;
 		let model = model.unwrap_or_default();
 		let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
@@ -604,7 +607,7 @@ pub mod request {
 			output_config: (effort.is_some() || format.is_some())
 				.then_some(wire::OutputConfig { effort, format }),
 			cache_control,
-			speed: fast.then(|| "fast".to_string()),
+			speed: speed.map(wire::Speed::from),
 		})
 	}
 
@@ -1334,6 +1337,7 @@ pub mod reply {
 			parts,
 			stop_reason,
 			usage: Some(parse_usage(&usage, input_audio_tokens, output_audio_tokens)),
+			speed: super::served_speed(usage.speed.as_ref()),
 			service_tier: usage.service_tier,
 		}
 	}
@@ -1393,6 +1397,7 @@ pub mod reply {
 			parts,
 			stop_reason,
 			usage,
+			speed,
 			service_tier,
 		} = reply;
 		let (stop_reason, stop_sequence) = match stop_reason {
@@ -1405,6 +1410,7 @@ pub mod reply {
 			stop_sequence,
 			usage: wire::Usage {
 				service_tier,
+				speed: speed.map(wire::Speed::from),
 				..usage.map_or_default(render_usage)
 			},
 			input_audio_tokens: usage.and_then(|usage| usage.input_audio_tokens.map(token_count)),
@@ -1510,5 +1516,21 @@ pub mod reply {
 	/// Messages counts tokens as `usize`; a count past its range saturates.
 	fn token_count(tokens: u64) -> usize {
 		usize::try_from(tokens).unwrap_or(usize::MAX)
+	}
+}
+
+/// Fast is the only Messages speed above standard, so ultrafast is sent as fast.
+impl From<Speed> for wire::Speed {
+	fn from(speed: Speed) -> Self {
+		match speed {
+			Speed::Fast | Speed::Ultrafast => wire::Speed::Fast,
+		}
+	}
+}
+
+pub fn served_speed(speed: Option<&wire::Speed>) -> Option<Speed> {
+	match speed? {
+		wire::Speed::Fast => Some(Speed::Fast),
+		wire::Speed::Standard | wire::Speed::Unknown(_) => None,
 	}
 }

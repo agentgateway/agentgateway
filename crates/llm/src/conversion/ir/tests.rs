@@ -614,10 +614,11 @@ fn refuses_forced_custom_tool_for_messages(#[case] tool_choice: Value) {
 	);
 }
 
-/// Only the priority tier has a Messages equivalent.
 #[rstest]
 #[case::unset(None, None, &[])]
 #[case::priority(Some("priority"), Some("fast"), &[])]
+#[case::fast(Some("fast"), Some("fast"), &[])]
+#[case::ultrafast(Some("ultrafast"), Some("fast"), &[])]
 #[case::flex(Some("flex"), None, &["service_tier"])]
 fn sends_completions_service_tier_as_speed(
 	#[case] service_tier: Option<&str>,
@@ -632,7 +633,7 @@ fn sends_completions_service_tier_as_speed(
 		request["service_tier"] = json!(service_tier);
 	}
 	let (request, drops) = completions_to_messages(request).expect("translates");
-	assert_eq!(request.speed.as_deref(), speed);
+	assert_eq!(request.speed.map(String::from).as_deref(), speed);
 	assert_eq!(
 		drops
 			.iter()
@@ -654,7 +655,10 @@ fn sends_messages_speed_as_service_tier(
 ) {
 	let fields = speed.map_or_else(|| json!({}), |speed| json!({"speed": speed}));
 	let (request, drops) = translate_completions(&request_with(fields)).expect("translates");
-	assert_eq!(request.service_tier.as_deref(), service_tier);
+	assert_eq!(
+		request.service_tier.map(String::from).as_deref(),
+		service_tier
+	);
 	assert_eq!(
 		drops
 			.iter()
@@ -974,6 +978,31 @@ fn sends_messages_stop_reason_as_finish_reason(#[case] stop_reason: &str, #[case
 		messages_to_completions(json!([{"type": "text", "text": "Hi"}]), stop_reason, None);
 	let wire = serde_json::to_value(reply).expect("completions reply serializes");
 	assert_eq!(wire["choices"][0]["finish_reason"], expected);
+}
+
+#[rstest]
+#[case::fast(Some("fast"), Some("priority"))]
+#[case::standard(Some("standard"), Some("standard"))]
+#[case::unset(None, Some("standard"))]
+fn sends_messages_served_speed_as_service_tier(
+	#[case] speed: Option<&str>,
+	#[case] expected: Option<&str>,
+) {
+	let reply = serde_json::from_value(json!({
+		"id": "msg_1",
+		"type": "message",
+		"role": "assistant",
+		"model": "claude-opus-4-6",
+		"content": [{"type": "text", "text": "Hi"}],
+		"stop_reason": "end_turn",
+		"stop_sequence": null,
+		"usage": {"input_tokens": 1, "output_tokens": 1, "service_tier": "standard", "speed": speed},
+	}))
+	.expect("failed to parse reply");
+	let mut dropped = ir::Drops::new(true);
+	let reply = ir::messages::reply::parse(reply, &mut dropped);
+	let reply = ir::completions::reply::render(reply, &mut dropped);
+	assert_eq!(reply.service_tier.map(String::from).as_deref(), expected);
 }
 
 /// The Chat Completions reply for a buffered Messages reply, and what was left out of it.

@@ -54,15 +54,15 @@ async fn test_append_done_on_success_does_not_repoll_after_eof() {
 }
 
 #[test]
-fn test_extract_beta_headers_variants() {
+fn test_converse_betas_variants() {
 	let headers = HeaderMap::new();
-	assert!(helpers::extract_beta_headers(&headers).unwrap().is_none());
+	assert!(helpers::converse_betas(Some(&headers), None).is_empty());
 
 	let mut headers = HeaderMap::new();
 	headers.insert("anthropic-beta", "computer-use-2025-01-24".parse().unwrap());
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
-		vec![json!("computer-use-2025-01-24")]
+		helpers::converse_betas(Some(&headers), None),
+		vec!["computer-use-2025-01-24"]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -73,11 +73,8 @@ fn test_extract_beta_headers_variants() {
 			.unwrap(),
 	);
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
-		vec![
-			json!("computer-use-2025-01-24"),
-			json!("tool-examples-2025-10-29"),
-		]
+		helpers::converse_betas(Some(&headers), None),
+		vec!["computer-use-2025-01-24", "tool-examples-2025-10-29",]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -88,8 +85,8 @@ fn test_extract_beta_headers_variants() {
 			.unwrap(),
 	);
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
-		vec![json!("computer-use-2025-01-24"),]
+		helpers::converse_betas(Some(&headers), None),
+		vec!["computer-use-2025-01-24",]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -105,17 +102,10 @@ fn test_extract_beta_headers_variants() {
 		"anthropic-beta",
 		"tool-search-tool-2025-10-19".parse().unwrap(),
 	);
-	let mut beta_features = helpers::extract_beta_headers(&headers)
-		.unwrap()
-		.unwrap()
-		.into_iter()
-		.map(|v| v.as_str().unwrap().to_string())
-		.collect::<Vec<_>>();
-	beta_features.sort();
 	// Converse rejects tool search, so it is dropped even though Bedrock otherwise accepts it.
 	assert_eq!(
-		beta_features,
-		vec!["interleaved-thinking-2025-05-14".to_string()]
+		helpers::converse_betas(Some(&headers), None),
+		["interleaved-thinking-2025-05-14"]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -123,7 +113,7 @@ fn test_extract_beta_headers_variants() {
 		"anthropic-beta",
 		"prompt-caching-2024-07-31".parse().unwrap(),
 	);
-	assert!(helpers::extract_beta_headers(&headers).unwrap().is_none());
+	assert!(helpers::converse_betas(Some(&headers), None).is_empty());
 }
 
 // The betas Claude Code sends to a first-party gateway. Bedrock rejects the last three: the gateway
@@ -162,6 +152,20 @@ fn test_native_beta_header_allowlist() {
 	);
 }
 
+#[rstest::rstest]
+#[case::not_sent(None, &["fast-mode-2026-02-01"])]
+#[case::sent(Some("fast-mode-2026-02-01"), &["fast-mode-2026-02-01"])]
+fn test_converse_adds_required_beta_once(#[case] sent: Option<&str>, #[case] expected: &[&str]) {
+	let mut headers = HeaderMap::new();
+	if let Some(sent) = sent {
+		headers.insert("anthropic-beta", sent.parse().unwrap());
+	}
+	assert_eq!(
+		helpers::converse_betas(Some(&headers), Some(crate::anthropic::FAST_MODE_BETA)),
+		expected
+	);
+}
+
 #[test]
 fn test_converse_drops_betas_it_rejects() {
 	let mut headers = HeaderMap::new();
@@ -172,13 +176,13 @@ fn test_converse_drops_betas_it_rejects() {
 			.unwrap(),
 	);
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
+		helpers::converse_betas(Some(&headers), None),
 		vec![
-			json!("claude-code-20250219"),
-			json!("context-1m-2025-08-07"),
-			json!("interleaved-thinking-2025-05-14"),
-			json!("tool-examples-2025-10-29"),
-			json!("thinking-display-updates-2026-08-18"),
+			"claude-code-20250219",
+			"context-1m-2025-08-07",
+			"interleaved-thinking-2025-05-14",
+			"tool-examples-2025-10-29",
+			"thinking-display-updates-2026-08-18",
 		]
 	);
 }

@@ -3,6 +3,8 @@
 use agent_core::strng;
 
 use crate::AIError;
+use crate::conversion::ir::Speed;
+use crate::types::responses::typed::ServiceTierResponses;
 
 pub mod request {
 	use agent_core::strng;
@@ -37,7 +39,7 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls,
 			cache,
-			fast,
+			speed,
 		} = req;
 		let model_name = model.as_deref().unwrap_or_default();
 		let mut writer = RequestWriter {
@@ -90,10 +92,10 @@ pub mod request {
 				Value::Bool(parallel_tool_calls),
 			);
 		}
-		if fast {
+		if let Some(speed) = speed {
 			rest.insert(
 				"service_tier".to_string(),
-				Value::String("priority".to_string()),
+				json!(wire::ServiceTierResponses::from(speed)),
 			);
 		}
 
@@ -665,13 +667,14 @@ pub mod reply {
 	use agent_core::strng;
 	use serde::Deserialize;
 
-	use super::unsupported;
-	use crate::conversion::ir::{Citation, Drops, Reply, ReplyPart, StopReason, Usage};
+	use super::{ServiceTierResponses, unsupported};
+	use crate::conversion::ir::{Citation, Drops, Reply, ReplyPart, Speed, StopReason, Usage};
 	use crate::types::responses::typed as wire;
 	use crate::{AIError, conversion, types};
 
 	/// Refuses a failed or unfinished reply rather than pass it on as finished.
 	pub fn parse(reply: wire::Response, dropped: &mut Drops) -> Result<Reply, AIError> {
+		let (speed, service_tier) = parse_service_tier(reply.service_tier.as_ref());
 		if reply.error.is_some() {
 			return unsupported("responses failed body cannot be represented by messages");
 		}
@@ -742,12 +745,23 @@ pub mod reply {
 			parts,
 			stop_reason,
 			usage: reply.usage.as_ref().map(parse_usage),
-			service_tier: reply
-				.service_tier
-				.as_ref()
-				.and_then(types::serialize_str)
-				.map(|tier| tier.to_string()),
+			speed,
+			service_tier,
 		})
+	}
+
+	/// A faster tier is the speed the reply was served with; any other is its capacity tier.
+	fn parse_service_tier(tier: Option<&ServiceTierResponses>) -> (Option<Speed>, Option<String>) {
+		let Some(tier) = tier else {
+			return (None, None);
+		};
+		match super::read_speed(tier) {
+			Some(speed) => (Some(speed), None),
+			None => (
+				None,
+				types::serialize_str(tier).map(|tier| tier.to_string()),
+			),
+		}
 	}
 
 	/// Providers word incomplete reasons differently, so these match loosely.
@@ -813,4 +827,24 @@ pub mod reply {
 
 fn unsupported<T>(reason: &'static str) -> Result<T, AIError> {
 	Err(AIError::UnsupportedConversion(strng::new(reason)))
+}
+
+impl From<Speed> for ServiceTierResponses {
+	fn from(speed: Speed) -> Self {
+		match speed {
+			Speed::Fast => ServiceTierResponses::Priority,
+			Speed::Ultrafast => ServiceTierResponses::Ultrafast,
+		}
+	}
+}
+
+fn read_speed(tier: &ServiceTierResponses) -> Option<Speed> {
+	match tier {
+		ServiceTierResponses::Priority | ServiceTierResponses::Fast => Some(Speed::Fast),
+		ServiceTierResponses::Ultrafast => Some(Speed::Ultrafast),
+		ServiceTierResponses::Auto
+		| ServiceTierResponses::Default
+		| ServiceTierResponses::Flex
+		| ServiceTierResponses::Scale => None,
+	}
 }
