@@ -224,7 +224,7 @@ fn test_ca_sin_recognizer() {
 	let recognizer = ca_sin_recognizer::CaSinRecognizer::new();
 
 	// Test formatted SINs with hyphens (using test numbers)
-	let text = "SIN: 123-456-789 or 987-654-321";
+	let text = "SIN: 046-454-286 or 130-692-544";
 	let results = recognizer.recognize(text);
 
 	// Should find formatted SIN patterns
@@ -247,7 +247,7 @@ fn test_ca_sin_recognizer_formatted_with_spaces() {
 	let recognizer = ca_sin_recognizer::CaSinRecognizer::new();
 
 	// Test formatted SINs with spaces
-	let text = "SIN: 123 456 789 or 987 654 321";
+	let text = "SIN: 046 454 286 or 987 654 324";
 	let results = recognizer.recognize(text);
 
 	// Should find formatted SIN patterns
@@ -269,7 +269,7 @@ fn test_ca_sin_recognizer_unformatted() {
 	let recognizer = ca_sin_recognizer::CaSinRecognizer::new();
 
 	// Test unformatted SINs (using test numbers)
-	let text = "SIN: 123456789 or 987654321";
+	let text = "SIN: 046454286 or 456789015";
 	let results = recognizer.recognize(text);
 
 	// Should find unformatted SIN patterns (lower confidence)
@@ -287,7 +287,7 @@ fn test_ca_sin_recognizer_mixed_formats() {
 	let recognizer = ca_sin_recognizer::CaSinRecognizer::new();
 
 	// Test mixed formats
-	let text = "SINs: 123-456-789, 987 654 321, and 456789012";
+	let text = "SINs: 046-454-286, 987 654 324, and 456789015";
 	let results = recognizer.recognize(text);
 
 	// Should find all three formats
@@ -296,11 +296,11 @@ fn test_ca_sin_recognizer_mixed_formats() {
 	let matched_texts: Vec<&str> = results.iter().map(|r| r.matched.as_str()).collect();
 
 	// Check for formatted with hyphens
-	assert!(matched_texts.contains(&"123-456-789"));
+	assert!(matched_texts.contains(&"046-454-286"));
 	// Check for formatted with spaces
-	assert!(matched_texts.contains(&"987 654 321"));
+	assert!(matched_texts.contains(&"987 654 324"));
 	// Check for unformatted
-	assert!(matched_texts.contains(&"456789012"));
+	assert!(matched_texts.contains(&"456789015"));
 
 	// Verify scores: formatted should have higher confidence
 	for result in results {
@@ -397,6 +397,11 @@ fn test_luhn() {
 	assert!(!checksum::luhn("12a4"));
 	assert!(!checksum::luhn("4111.1111"));
 	assert!(checksum::luhn("000000000"));
+}
+
+#[test]
+fn test_digits() {
+	assert_eq!(checksum::digits("12-3 4"), vec![1, 2, 3, 4]);
 }
 
 const GROUP: &str = r"\b\d{3}\b";
@@ -570,4 +575,59 @@ fn test_credit_card_recognizer_skips_decimals() {
 		let results = recognizer.recognize(text);
 		assert!(results.is_empty(), "{text:?}: got {results:?}");
 	}
+}
+
+fn assert_spans(recognizer: &dyn Recognizer, cases: &[(&str, &[&str])]) {
+	let failures: Vec<_> = cases
+		.iter()
+		.filter_map(|(text, want)| {
+			let mut results = recognizer.recognize(text);
+			results.sort_by_key(|r| r.start);
+			let spans: Vec<&str> = results.iter().map(|r| &text[r.start..r.end]).collect();
+			let matched: Vec<&str> = results.iter().map(|r| r.matched.as_str()).collect();
+			(spans != *want || matched != *want)
+				.then(|| format!("{text:?}: got {spans:?} (matched {matched:?}), want {want:?}"))
+		})
+		.collect();
+	assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn test_ca_sin_recognizer_validates() {
+	let recognizer = ca_sin_recognizer::CaSinRecognizer::new();
+	assert_spans(
+		&recognizer,
+		&[
+			("046 454 286", &["046 454 286"]),
+			("046-454-286", &["046-454-286"]),
+			("046454286", &["046454286"]),
+			(
+				"SIN: 046-454-286 or 130-692-544",
+				&["046-454-286", "130-692-544"],
+			),
+			("987 654 324", &["987 654 324"]),
+			("456789015", &["456789015"]),
+			("900 000 001", &["900 000 001"]),
+			("My SIN is 046 454 286.", &["046 454 286"]),
+			("046-454-286,130-692-544", &["046-454-286", "130-692-544"]),
+			("ref 123 046 454 286", &["046 454 286"]),
+			("000000000", &[]),
+			("000 000 000", &[]),
+			("000-000-000", &[]),
+			("046-454 286", &[]),
+			("046 454-286", &[]),
+			// 8 series
+			("846454288", &[]),
+			("846 454 288", &[]),
+			("123 456 789", &[]),
+			("123456789", &[]),
+			("046 454 287", &[]),
+			("-0.000088782", &[]),
+			("The coefficient is -0.000088782.", &[]),
+			("1.046454286", &[]),
+			("046454286.5", &[]),
+			("046 454 286.5", &[]),
+			("1046454286", &[]),
+		],
+	);
 }

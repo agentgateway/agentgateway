@@ -2973,6 +2973,11 @@ fn test_unmarshal_request_with_transformation_policy() {
 	"Card number: 4111-1111-1111-1111 or id:12-34",
 	"Card number: <CREDIT_CARD> or id:<masked>-<masked>",
 )]
+#[case::ca_sin_trailing_period(
+  vec![RegexRule::Builtin { builtin: Builtin::CaSin }],
+	"My SIN is 046 454 286.",
+	"My SIN is <CA_SIN>.",
+)]
 fn test_apply_prompt_guard_regex_mask(
 	#[case] rules: Vec<RegexRule>,
 	#[case] input: &str,
@@ -2990,6 +2995,28 @@ fn test_apply_prompt_guard_regex_mask(
 		Some(RegexResult::Mask(masked)) => assert_eq!(masked, expected),
 		_ => panic!("expected masked result"),
 	}
+}
+
+#[cfg(test)]
+#[rstest::rstest]
+#[case::ca_sin_decimal(
+	vec![RegexRule::Builtin { builtin: Builtin::CaSin }],
+	"The coefficient is -0.000088782.",
+)]
+#[case::ca_sin_decimal_luhn_valid(
+	vec![RegexRule::Builtin { builtin: Builtin::CaSin }],
+	"value 1.046454286",
+)]
+fn test_apply_prompt_guard_regex_no_match(#[case] rules: Vec<RegexRule>, #[case] input: &str) {
+	let result = Policy::apply_prompt_guard_regex(
+		input,
+		&RegexRules {
+			action: Action::Mask,
+			rules,
+		},
+		GuardrailPhase::Request,
+	);
+	assert!(result.is_none());
 }
 
 #[cfg(test)]

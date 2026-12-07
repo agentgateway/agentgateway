@@ -1,4 +1,5 @@
-use crate::llm::policy::pii::pattern_recognizer::PatternRecognizer;
+use crate::llm::policy::pii::checksum;
+use crate::llm::policy::pii::pattern_recognizer::{Boundary, PatternOptions, PatternRecognizer};
 use crate::llm::policy::pii::recognizer::Recognizer;
 
 pub struct CaSinRecognizer {
@@ -11,14 +12,17 @@ impl CaSinRecognizer {
 			"CA_SIN",
 			vec!["sin".to_string(), "social insurance number".to_string()],
 		);
-		// Match formatted SINs with hyphens or spaces (higher confidence)
-		recognizer.add_pattern(
+		let options = PatternOptions {
+			validator: Some(is_valid_sin),
+			boundary: Boundary::Number,
+		};
+		recognizer.add_pattern_with(
 			"CA_SIN_FORMATTED",
-			r"\b([0-9]{3})[- ]([0-9]{3})[- ]([0-9]{3})\b",
+			r"\b[0-9]{3}(?:-[0-9]{3}-| [0-9]{3} )[0-9]{3}\b",
 			0.7,
+			options,
 		);
-		// Match unformatted SINs (lower confidence as it could be other 9-digit numbers)
-		recognizer.add_pattern("CA_SIN_UNFORMATTED", r"\b[0-9]{9}\b", 0.3);
+		recognizer.add_pattern_with("CA_SIN_UNFORMATTED", r"\b[0-9]{9}\b", 0.3, options);
 
 		Self { recognizer }
 	}
@@ -31,4 +35,10 @@ impl Recognizer for CaSinRecognizer {
 	fn name(&self) -> &str {
 		self.recognizer.name()
 	}
+}
+
+/// 8 is reserved for business numbers. 0 is kept, the CRA assigns it to individuals.
+fn is_valid_sin(value: &str) -> bool {
+	let digits = checksum::digits(value);
+	checksum::luhn(value) && digits.first() != Some(&8) && digits.iter().any(|&d| d != 0)
 }
