@@ -314,7 +314,7 @@ dependencies = [
  "insta",
  "ipnet",
  "itertools 0.15.0",
- "jsonwebtoken 12.0.0",
+ "jsonwebtoken",
  "lazy_static",
  "libc",
  "mediatype",
@@ -3117,7 +3117,7 @@ dependencies = [
  "hmac 0.13.0",
  "http",
  "jiff 0.2.38",
- "jsonwebtoken 11.1.0",
+ "jsonwebtoken",
  "p256",
  "reqwest 0.13.5",
  "rustc_version",
@@ -4081,29 +4081,14 @@ version = "11.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e75fe14a82d81e5f5af639997db37d8b96045938a7ac6ab18cdbe1c7467e05e1"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.22.1",
  "getrandom 0.2.17",
  "js-sys",
+ "pem 3.0.6",
  "serde",
  "serde_json",
  "signature 2.2.0",
- "zeroize",
-]
-
-[[package]]
-name = "jsonwebtoken"
-version = "12.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f347a975eb5fa8f5c4eadce6c1152c11c326cf32cf839fb64ff12d5cb8f4ce8b"
-dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
- "getrandom 0.4.3",
- "js-sys",
- "pem 4.0.0",
- "serde",
- "serde_json",
- "signature 3.0.0",
  "simple_asn1",
  "zeroize",
 ]
