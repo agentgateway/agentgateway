@@ -1846,7 +1846,8 @@ impl Drop for DropOnLog {
 				return;
 			}
 			let passes_log_filter = (maybe_enable_log || log_store_enabled) && cel_exec.eval_filter();
-			if !passes_log_filter && !enable_trace && !otlp_log_enabled {
+			let passes_otlp_filter = otlp_log_enabled && cel_exec.eval_otlp_filter();
+			if !passes_log_filter && !enable_trace && !passes_otlp_filter {
 				return;
 			}
 
@@ -2310,7 +2311,7 @@ impl Drop for DropOnLog {
 					.as_ref()
 					.is_some_and(|span| span.is_sampled());
 
-			let needs_otel = trace_needs_otel || otlp_log_enabled || use_otel_stdout;
+			let needs_otel = trace_needs_otel || passes_otlp_filter || use_otel_stdout;
 			let http_semconv = (needs_otel && !is_tcp).then(|| HttpSemconvAttributes::new(&log));
 
 			let mut otel_kv = needs_otel.then(|| {
@@ -2355,7 +2356,7 @@ impl Drop for DropOnLog {
 				}
 			};
 			if let Some(otel) = &log.otel_logger
-				&& cel_exec.eval_otlp_filter()
+				&& passes_otlp_filter
 			{
 				let mut otlp_kv = otel_kv
 					.as_ref()
