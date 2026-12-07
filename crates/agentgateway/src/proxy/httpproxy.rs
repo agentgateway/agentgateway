@@ -1403,19 +1403,7 @@ impl HTTPProxy {
 		response_policies: &mut ResponsePolicies,
 		req: &mut Request,
 	) -> Result<Response, ProxyError> {
-		let substrate_selection =
-			handle_substrate_backend_selection(req, &selected_backend.backend.backend).await;
-		if let Some(state) = req
-			.extensions()
-			.get::<http::substrate::SubstrateRequestState>()
-		{
-			log.ate_router_resume = Some(state.resume());
-			log.ate_actor_uid = state.actor_uid();
-			log.ate_router_route_duration = Some(state.route_duration());
-			log.ate_router_outcome = state.route_outcome();
-		}
-		substrate_selection?;
-		let mut backend_call = build_connect_backend_call(
+		let backend_call = build_connect_backend_call(
 			self.inputs.as_ref(),
 			&selected_backend.backend.backend,
 			backend_policies,
@@ -1444,13 +1432,7 @@ impl HTTPProxy {
 			)
 			.await?;
 		}
-		configure_tunnel_backend_call(&self.inputs, req, &mut backend_call)?;
 		log.endpoint = Some(backend_call.target.clone());
-		set_backend_cel_context(
-			req,
-			Some(&log),
-			backend_call.static_target.then_some(&backend_call.target),
-		);
 		log.request_snapshot = snapshot_connect_request(log, req).map(Arc::new);
 
 		// CONNECT establishes a raw byte tunnel after any configured backend transport
@@ -3664,7 +3646,6 @@ fn connect_authority_target(req: &Request) -> Result<Target, ProxyError> {
 	Ok(Target::from((authority.host(), port)))
 }
 
-#[allow(clippy::result_large_err)]
 fn build_connect_backend_call(
 	inputs: &ProxyInputs,
 	backend: &Backend,
