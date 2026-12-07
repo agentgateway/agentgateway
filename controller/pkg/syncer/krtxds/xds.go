@@ -201,49 +201,48 @@ func Collection[T IntoProto[TT], TT proto.Message](collection krt.Collection[T],
 
 var (
 	DebounceAfter = env.Register(
-		"KGW_DEBOUNCE_AFTER",
+		"AGW_DEBOUNCE_AFTER",
 		10*time.Millisecond,
 		"The delay added to config/registry events for debouncing. This will delay the push by "+
 			"at least this interval. If no change is detected within this period, the push will happen, "+
-			" otherwise we'll keep delaying until things settle, up to a max of KGW_DEBOUNCE_MAX.",
+			" otherwise we'll keep delaying until things settle, up to a max of AGW_DEBOUNCE_MAX.",
 	).Get()
 
 	DebounceMax = env.Register(
-		"KGW_DEBOUNCE_MAX",
+		"AGW_DEBOUNCE_MAX",
 		1*time.Second,
 		"The maximum amount of time to wait for events while debouncing. If events keep showing up with no breaks "+
 			"for this time, we'll trigger a push.",
 	).Get()
 
 	MaxConnectionAge = env.Register(
-		"KGW_XDS_MAX_CONNECTION_AGE",
-		30*time.Minute,
+		"AGW_XDS_MAX_CONNECTION_AGE",
+		time.Duration(0),
 		"The maximum time an xDS connection stays open before the server asks the client to reconnect. "+
-			"This bounds how long a client that stops reading can hold a push slot.",
+			"A value of zero allows connections of any age.",
 	).Get()
 
 	MaxConnectionAgeGrace = env.Register(
-		"KGW_XDS_MAX_CONNECTION_AGE_GRACE",
+		"AGW_XDS_MAX_CONNECTION_AGE_GRACE",
 		10*time.Second,
-		"The time allowed for in-flight xDS responses to finish after KGW_XDS_MAX_CONNECTION_AGE, "+
+		"The time allowed for in-flight xDS responses to finish after AGW_XDS_MAX_CONNECTION_AGE, "+
 			"before the connection is closed.",
 	).Get()
 
 	KeepaliveTime = env.Register(
-		"KGW_XDS_KEEPALIVE_TIME",
+		"AGW_XDS_KEEPALIVE_TIME",
 		30*time.Second,
 		"The interval between keepalive pings the xDS server sends to detect dead clients.",
 	).Get()
 
 	KeepaliveTimeout = env.Register(
-		"KGW_XDS_KEEPALIVE_TIMEOUT",
+		"AGW_XDS_KEEPALIVE_TIMEOUT",
 		10*time.Second,
 		"The time the xDS server waits for a keepalive ping ack before closing the connection.",
 	).Get()
 )
 
-// KeepaliveServerOptions returns gRPC server options that close connections to dead clients and
-// cap connection age, so a stream blocked in Send cannot hold a push slot forever.
+// KeepaliveServerOptions configures gRPC keepalive and the optional connection age limit.
 func KeepaliveServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.KeepaliveParams(keepalive.ServerParameters{
