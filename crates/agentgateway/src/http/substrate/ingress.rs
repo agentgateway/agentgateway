@@ -744,8 +744,7 @@ impl RequestPolicyTrait for SubstrateIngress {
 			.extensions()
 			.get::<crate::transport::stream::ConnectAuthority>()
 			.map(|authority| authority.0.as_str());
-		let from_connect_tunnel =
-			connect_authority.is_some() || req.method() == ::http::Method::CONNECT;
+		let from_connect_tunnel = connect_authority.is_some();
 		// The application request authority is forwarded unchanged. Its port only
 		// selects an actor port for CONNECT traffic; regular HTTP addresses port 80.
 		let authority = connect_authority

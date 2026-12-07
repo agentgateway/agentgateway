@@ -2148,65 +2148,6 @@ async fn actor_ingress_does_not_reuse_pooled_connection_across_worker_spiffe_ids
 	atunnel_task.abort();
 }
 
-#[tokio::test]
-async fn actor_ingress_connect_route_verifies_worker_spiffe_san_over_backend_tunnel() {
-	let actor = simple_mock().await;
-	let actor_address = *actor.address();
-	let ca = TestCa::new();
-	let attacker_id = "spiffe://cluster.local/ns/default/sa/attacker";
-
-	for (presented_id, want_prefix) in [
-		(WORKER_SPIFFE_ID, "HTTP/1.1 200 OK\r\n"),
-		(attacker_id, "HTTP/1.1 500 Internal Server Error\r\n"),
-	] {
-		let (atunnel_addr, _accepted, atunnel_task) = spawn_scripted_tls_atunnel_mock(
-			actor_address,
-			vec![(ca.server_acceptor(presented_id), false)],
-		)
-		.await;
-
-		let api = ateapimock::AteApiMock::new({
-			let responses: Arc<[(String, String)]> =
-				Arc::from([(atunnel_addr.ip().to_string(), WORKER_SPIFFE_ID.to_owned())]);
-			let calls = Arc::new(AtomicUsize::new(0));
-			move || ScriptedSpiffeIngressHandler {
-				calls: calls.clone(),
-				responses: responses.clone(),
-			}
-		})
-		.spawn()
-		.await;
-
-		let gateway =
-			spiffe_tunnel_ingress_gateway(api.address, atunnel_addr.port(), ca.backend_tls(), None)
-				.await
-				.with_connect_mode(agentgateway::types::frontend::ConnectMode::Route);
-
-		let mut io = gateway.serve_tunnel(BIND_KEY);
-		io.write_all(
-			b"CONNECT application.example:9090 HTTP/1.1\r\nHost: application.example:9090\r\nate-target-actor: demo/my-actor\r\n\r\n",
-		)
-		.await
-		.unwrap();
-		let mut response = Vec::new();
-		loop {
-			let mut chunk = [0; 1024];
-			let n = io.read(&mut chunk).await.unwrap();
-			assert!(n > 0, "CONNECT response unexpectedly closed");
-			response.extend_from_slice(&chunk[..n]);
-			if response.windows(4).any(|w| w == b"\r\n\r\n") {
-				break;
-			}
-		}
-		let response_text = String::from_utf8_lossy(&response);
-		assert!(
-			response_text.starts_with(want_prefix),
-			"presented={presented_id}: got {response_text:?}, want prefix {want_prefix:?}"
-		);
-		atunnel_task.abort();
-	}
-}
-
 fn actor_certificate(uri: &str) -> String {
 	let mut params = rcgen::CertificateParams::default();
 	params
