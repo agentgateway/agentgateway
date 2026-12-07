@@ -1929,6 +1929,7 @@ impl Policy {
 						Builtin::PhoneNumber => &*pii::PHONE,
 						Builtin::Email => &*pii::EMAIL,
 						Builtin::CaSin => &*pii::CA_SIN,
+						Builtin::Url => &*pii::URL,
 					};
 					let results = pii::recognizer(rec, original_content);
 					if results.is_empty() {
@@ -2330,6 +2331,8 @@ pub enum Builtin {
 	Email,
 	/// Canadian Social Insurance Number pattern.
 	CaSin,
+	/// URL pattern, with a scheme or a www prefix.
+	Url,
 }
 
 #[apply(schema!)]
@@ -3075,6 +3078,49 @@ fn test_unmarshal_request_with_transformation_policy() {
   vec![RegexRule::Builtin { builtin: Builtin::PhoneNumber }],
 	"Call (415-555-2671)",
 	"Call (<PHONE_NUMBER>)",
+)]
+#[case::url_with_query(
+  vec![RegexRule::Builtin { builtin: Builtin::Url }],
+	"https://example.com?token=abc",
+	"<URL>",
+)]
+#[case::url_with_credentials(
+  vec![RegexRule::Builtin { builtin: Builtin::Url }],
+	"https://user:pass@example.com/x",
+	"<URL>",
+)]
+#[case::url_localhost(
+  vec![RegexRule::Builtin { builtin: Builtin::Url }],
+	"http://localhost:8080/admin",
+	"<URL>",
+)]
+#[case::url_in_json(
+  vec![RegexRule::Builtin { builtin: Builtin::Url }],
+	r#"{"url": "https://example.com/a"}"#,
+	r#"{"url": "<URL>"}"#,
+)]
+#[case::url_markdown(
+  vec![RegexRule::Builtin { builtin: Builtin::Url }],
+	"`https://example.com/a` and **https://example.com/b**",
+	"`<URL>` and **<URL>**",
+)]
+#[case::url_trailing_period(
+  vec![RegexRule::Builtin { builtin: Builtin::Url }],
+	"See https://example.com/docs.",
+	"See <URL>.",
+)]
+#[case::url_in_parens(
+  vec![RegexRule::Builtin { builtin: Builtin::Url }],
+	"(see https://example.com/a)",
+	"(see <URL>)",
+)]
+#[case::phone_inside_url(
+  vec![
+    RegexRule::Builtin { builtin: Builtin::PhoneNumber },
+    RegexRule::Builtin { builtin: Builtin::Url },
+  ],
+	"see https://example.com/u/4155552671/profile ok",
+	"see <URL> ok",
 )]
 fn test_apply_prompt_guard_regex_mask(
 	#[case] rules: Vec<RegexRule>,

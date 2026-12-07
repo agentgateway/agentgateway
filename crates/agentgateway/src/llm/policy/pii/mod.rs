@@ -33,6 +33,9 @@ pub static SSN: Lazy<Box<dyn Recognizer + Sync + Send + 'static>> =
 pub static CA_SIN: Lazy<Box<dyn Recognizer + Sync + Send + 'static>> =
 	Lazy::new(|| Box::new(ca_sin_recognizer::CaSinRecognizer::new()));
 
+pub static URL: Lazy<Box<dyn Recognizer + Sync + Send + 'static>> =
+	Lazy::new(|| Box::new(url_recognizer::UrlRecognizer::new()));
+
 #[allow(clippy::borrowed_box)]
 pub fn recognizer(
 	r: &Box<dyn Recognizer + Sync + Send + 'static>,

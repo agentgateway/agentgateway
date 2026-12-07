@@ -166,29 +166,6 @@ fn test_phone_recognizer_adjacent_numbers() {
 }
 
 #[test]
-fn test_url_recognizer() {
-	let recognizer = UrlRecognizer::new();
-
-	// Test various URL formats
-	let text = "Visit https://example.com or http://another-site.org or www.test.com";
-	let results = recognizer.recognize(text);
-
-	assert!(results.len() >= 2);
-	// Check that we found URLs
-	let matched_urls: Vec<&str> = results.iter().map(|r| r.matched.as_str()).collect();
-	assert!(
-		matched_urls
-			.iter()
-			.any(|&s| s.contains("https://example.com"))
-	);
-	assert!(
-		matched_urls
-			.iter()
-			.any(|&s| s.contains("http://another-site.org"))
-	);
-}
-
-#[test]
 fn test_credit_card_recognizer() {
 	let recognizer = credit_card_recognizer::CreditCardRecognizer::new();
 
@@ -806,4 +783,118 @@ fn test_phone_recognizer_trims_span_edges() {
 			("x 12 -415 555 2671", &["415 555 2671"]),
 		],
 	);
+}
+
+#[test]
+fn test_url_recognizer() {
+	let recognizer = UrlRecognizer::new();
+	let whole = [
+		"https://example.com?token=abc",
+		"https://example.com#frag",
+		"https://example.com:8443/secret/path",
+		"http://localhost:8080/admin",
+		"http://10.0.0.1/admin",
+		"http://[::1]:8080/a",
+		"http://example.com:99999999/a",
+		"www.example.com:8080/a?b=c",
+		"HTTPS://EXAMPLE.COM/A",
+		"https://www.test.com/a",
+		"https://user:pass@example.com/x",
+		"postgres://admin:hunter2@db.internal:5432/app",
+		"https://example.community/secret",
+		"http://my-svc.default.svc.cluster.local:8080/admin",
+		"https://münchen.de/a",
+		"https://example.com/a?q[]=1",
+		"https://example.com/a*b",
+	];
+	let cases: Vec<(&str, &[&str])> = whole
+		.iter()
+		.map(|url| (*url, std::slice::from_ref(url)))
+		.collect();
+	assert_spans(&recognizer, &cases);
+
+	assert_spans(
+		&recognizer,
+		&[
+			(
+				"See https://example.com/docs.",
+				&["https://example.com/docs"],
+			),
+			("Is it https://example.com/a?!", &["https://example.com/a"]),
+			("(see https://example.com/a)", &["https://example.com/a"]),
+			(
+				"https://en.wikipedia.org/wiki/Rust_(language), ok",
+				&["https://en.wikipedia.org/wiki/Rust_(language)"],
+			),
+			(
+				"see [docs](https://example.com/a_(b)) now",
+				&["https://example.com/a_(b)"],
+			),
+			("see `https://example.com/a` ok", &["https://example.com/a"]),
+			("**https://example.com/a**", &["https://example.com/a"]),
+			("[https://example.com/a]", &["https://example.com/a"]),
+			("<https://example.com/a>", &["https://example.com/a"]),
+			(
+				r#"{"url": "https://example.com/a"}"#,
+				&["https://example.com/a"],
+			),
+			(
+				"['https://a.com','https://b.com']",
+				&["https://a.com", "https://b.com"],
+			),
+			(
+				"Visit https://example.com or http://another-site.org or www.test.com",
+				&[
+					"https://example.com",
+					"http://another-site.org",
+					"www.test.com",
+				],
+			),
+			(
+				"see www.example.com, www2.example.org; ok",
+				&["www.example.com", "www2.example.org"],
+			),
+			(
+				"详见https://example.com/a。然后",
+				&["https://example.com/a"],
+			),
+			(
+				"https://example.com/users/{id}",
+				&["https://example.com/users/"],
+			),
+		],
+	);
+}
+
+#[test]
+fn test_url_recognizer_negatives() {
+	let recognizer = UrlRecognizer::new();
+	for text in [
+		"main.py",
+		"lib.rs",
+		"script.sh",
+		"README.md",
+		"e.g.in",
+		"example.com",
+		"localhost:8080/admin",
+		"10.0.0.1/admin",
+		"std::vector",
+		"http://",
+		"https://.",
+		"C://Users/x",
+		"ratio 3://4",
+		"mailto:a@b.com",
+		"awww.cute.com",
+		"www. test",
+	] {
+		let results = recognizer.recognize(text);
+		assert!(results.is_empty(), "{text:?}: got {results:?}");
+	}
+}
+
+#[test]
+fn test_url_recognizer_trims_long_tail() {
+	let recognizer = UrlRecognizer::new();
+	let text = format!("https://example.com/{}", ")".repeat(200_000));
+	assert_spans(&recognizer, &[(&text, &["https://example.com/"])]);
 }

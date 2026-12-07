@@ -5920,6 +5920,11 @@
           "description": "Canadian Social Insurance Number pattern.",
           "type": "string",
           "const": "caSin"
+        },
+        {
+          "description": "URL pattern, with a scheme or a www prefix.",
+          "type": "string",
+          "const": "url"
         }
       ]
     },
