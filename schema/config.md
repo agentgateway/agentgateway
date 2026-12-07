@@ -85,7 +85,7 @@
 |`config.trustDomain`|string|SPIFFE trust domain for this gateway.|
 |`config.additionalTrustDomains`|string|Comma-separated list of additional SPIFFE trust domains accepted on inbound HBONE<br>connections. The local trust_domain is always implicitly included.|
 |`config.skipValidateTrustDomain`|boolean|When true, skip SPIFFE trust-domain verification on inbound HBONE connections.|
-|`config.eccCurve`|enum|Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf<br>certificates. Defaults to P256.<br>Possible values: `P256`, `P384`.|
+|`config.eccCurve`|enum|Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf<br>certificates. Defaults to P384.<br>Possible values: `P256`, `P384`.|
 |`config.serviceAccount`|string|Kubernetes service account for this gateway, used in its SPIFFE identity.|
 |`config.clusterId`|string|Identifier for the cluster this gateway runs in. Defaults to "Kubernetes".|
 |`config.network`|string|Network name for this gateway, used for locality-aware routing.|
