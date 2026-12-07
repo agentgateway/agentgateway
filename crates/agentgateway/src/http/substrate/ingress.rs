@@ -993,6 +993,66 @@ mod tests {
 		}
 	}
 
+	async fn spawn_spiffe_tls_forwarder(
+		upstream_addr: std::net::SocketAddr,
+		uri_san: &str,
+	) -> (
+		std::net::SocketAddr,
+		crate::http::backendtls::BackendTLS,
+		tokio::task::JoinHandle<()>,
+	) {
+		let ca_key = rcgen::KeyPair::generate().unwrap();
+		let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+		ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+		let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+		let ca_pem = ca_cert.pem().into_bytes();
+		let issuer = rcgen::Issuer::new(ca_params, ca_key);
+
+		let leaf_key = rcgen::KeyPair::generate().unwrap();
+		let mut leaf_params = rcgen::CertificateParams::default();
+		leaf_params.is_ca = rcgen::IsCa::NoCa;
+		leaf_params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+		leaf_params
+			.subject_alt_names
+			.push(rcgen::SanType::URI(uri_san.try_into().unwrap()));
+		let leaf_cert = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
+
+		let server_cfg = Arc::new(
+			rustls::ServerConfig::builder_with_provider(crate::transport::tls::provider())
+				.with_protocol_versions(crate::transport::tls::ALL_TLS_VERSIONS)
+				.unwrap()
+				.with_no_client_auth()
+				.with_single_cert(
+					vec![leaf_cert.der().clone()],
+					crate::types::agent::parse_key(leaf_key.serialize_pem().as_bytes()).unwrap(),
+				)
+				.unwrap(),
+		);
+		let acceptor = tokio_rustls::TlsAcceptor::from(server_cfg);
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		let task = tokio::spawn(async move {
+			while let Ok((stream, _)) = listener.accept().await {
+				let acceptor = acceptor.clone();
+				tokio::spawn(async move {
+					let Ok(mut tls) = acceptor.accept(stream).await else {
+						return;
+					};
+					if let Ok(mut upstream) = tokio::net::TcpStream::connect(upstream_addr).await {
+						let _ = tokio::io::copy_bidirectional(&mut tls, &mut upstream).await;
+					}
+				});
+			}
+		});
+		let backend_tls = crate::http::backendtls::ResolvedBackendTLS {
+			root: Some(ca_pem),
+			..Default::default()
+		}
+		.try_into()
+		.unwrap();
+		(addr, backend_tls, task)
+	}
+
 	#[tokio::test]
 	async fn stale_assignment_retries_wait_for_assignment_convergence() {
 		let actor = MockServer::start().await;
@@ -1009,26 +1069,33 @@ mod tests {
 			})
 			.mount(&actor)
 			.await;
+		let (tls_addr, backend_tls, _tls_task) =
+			spawn_spiffe_tls_forwarder(*actor.address(), TEST_WORKER_SPIFFE_ID).await;
 		let control_calls = Arc::new(AtomicUsize::new(0));
 		let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
-			pod_ips: vec![actor.address().ip().to_string(), "not-an-ip".to_owned()],
+			pod_ips: vec![tls_addr.ip().to_string(), "not-an-ip".to_owned()],
 			worker_spiffe_id: TEST_WORKER_SPIFFE_ID.to_owned(),
 			calls: control_calls.clone(),
 			resumed: true,
 		}))
 		.await;
 
-		let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+		let dynamic = crate::types::agent::BackendWithPolicies {
+			backend: Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None),
+			inline_policies: vec![crate::types::agent::BackendTrafficPolicy::BackendTLS(
+				backend_tls,
+			)],
+		};
 		let mut proxy = setup_proxy_test("{}")
 			.unwrap()
-			.with_raw_backend(dynamic.into())
+			.with_raw_backend(dynamic)
 			.with_bind(simple_bind())
 			.with_route(basic_named_route(strng::literal!("/dynamic")));
 		proxy
 			.attach_route_policy(serde_json::json!({
 				"substrateIngress": {
 					"host": control.address.to_string(),
-					"connectTargetPort": actor.address().port(),
+					"connectTargetPort": tls_addr.port(),
 					"cacheTtl": "5s"
 				}
 			}))
@@ -1062,25 +1129,32 @@ mod tests {
 			.respond_with(ResponseTemplate::new(421).insert_header(STALE_ASSIGNMENT_HEADER, "true"))
 			.mount(&actor)
 			.await;
+		let (tls_addr, backend_tls, _tls_task) =
+			spawn_spiffe_tls_forwarder(*actor.address(), TEST_WORKER_SPIFFE_ID).await;
 		let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
-			pod_ips: vec![actor.address().ip().to_string()],
+			pod_ips: vec![tls_addr.ip().to_string()],
 			worker_spiffe_id: TEST_WORKER_SPIFFE_ID.to_owned(),
 			calls: Arc::new(AtomicUsize::new(0)),
 			resumed: true,
 		}))
 		.await;
 
-		let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+		let dynamic = crate::types::agent::BackendWithPolicies {
+			backend: Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None),
+			inline_policies: vec![crate::types::agent::BackendTrafficPolicy::BackendTLS(
+				backend_tls,
+			)],
+		};
 		let mut proxy = setup_proxy_test("{}")
 			.unwrap()
-			.with_raw_backend(dynamic.into())
+			.with_raw_backend(dynamic)
 			.with_bind(simple_bind())
 			.with_route(basic_named_route(strng::literal!("/dynamic")));
 		proxy
 			.attach_route_policy(serde_json::json!({
 				"substrateIngress": {
 					"host": control.address.to_string(),
-					"connectTargetPort": actor.address().port(),
+					"connectTargetPort": tls_addr.port(),
 				}
 			}))
 			.await;
