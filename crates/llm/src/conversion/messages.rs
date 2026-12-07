@@ -365,8 +365,7 @@ pub mod from_completions {
 	use agent_http::Body;
 	use bytes::Bytes;
 
-	use crate::conversion::ToolCallSource;
-	use crate::conversion::ir;
+	use crate::conversion::{ToolCallSource, ir};
 	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
 	use crate::types::completions::typed::UsagePromptDetails;
