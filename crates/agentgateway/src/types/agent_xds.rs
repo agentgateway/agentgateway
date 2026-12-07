@@ -2400,13 +2400,11 @@ fn mcp_target_from_proto(
 		},
 		list_cache: s.list_cache.as_ref().map(|lc| McpListCache {
 			ttl: lc.ttl.map(convert_duration).unwrap_or_default(),
-			key: lc.key.as_ref().map(|k| {
-				permissive_cel_expression_arc(
-					diagnostics,
-					format!("mcp target {} list cache key", s.name),
-					k,
-				)
-			}),
+			key: permissive_cel_expression_arc(
+				diagnostics,
+				format!("mcp target {} list cache key", s.name),
+				&lc.key,
+			),
 		}),
 		list_responses: Default::default(),
 	})

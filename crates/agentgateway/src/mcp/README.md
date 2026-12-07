@@ -141,7 +141,8 @@ to decide what to list.
 
 * Key on verified identity, such as `jwt.sub`. A client-controlled value, such as `request.headers["x-user"]`, lets
   any client read the list cached for another user by sending their value.
-* Omit `key` only when the upstream returns the same list to everyone; every request then shares one entry.
+* Use a constant string such as `"'all'"` only when the upstream returns the same list to everyone; every request then
+  shares one entry.
 * Requests where the key does not evaluate to a string are not cached.
 
 #### Invalidation

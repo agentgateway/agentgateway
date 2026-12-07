@@ -9892,20 +9892,14 @@
           "type": "string"
         },
         "key": {
-          "description": "CEL expression identifying who may share a cached response. Requests that evaluate to the\nsame string share entries; responses are not cached for requests where it does not\nevaluate to a string. When unset, entries are shared across all requests.\nUse verified identity such as `jwt.sub`: a client-controlled value such as a request header\nlets any client read another user's cached list.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expression"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "CEL expression identifying who may share a cached response. Requests that evaluate to the\nsame string share entries; responses are not cached for requests where it does not\nevaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value\nsuch as a request header lets any client read another user's cached list. To share entries\nacross all requests, use a constant string such as `\"'all'\"`.",
+          "$ref": "#/$defs/Expression"
         }
       },
       "additionalProperties": false,
       "required": [
-        "ttl"
+        "ttl",
+        "key"
       ]
     },
     "McpStatefulMode": {

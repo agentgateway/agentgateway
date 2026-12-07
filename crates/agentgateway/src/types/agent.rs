@@ -2243,11 +2243,10 @@ pub struct McpListCache {
 	pub ttl: Duration,
 	/// CEL expression identifying who may share a cached response. Requests that evaluate to the
 	/// same string share entries; responses are not cached for requests where it does not
-	/// evaluate to a string. When unset, entries are shared across all requests.
-	/// Use verified identity such as `jwt.sub`: a client-controlled value such as a request header
-	/// lets any client read another user's cached list.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub key: Option<Arc<crate::cel::Expression>>,
+	/// evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value
+	/// such as a request header lets any client read another user's cached list. To share entries
+	/// across all requests, use a constant string such as `"'all'"`.
+	pub key: Arc<crate::cel::Expression>,
 }
 
 pub type McpTargetName = Strng;

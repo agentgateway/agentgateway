@@ -2207,9 +2207,9 @@ message MCPTarget {
 // Caching for list pages that the server does not mark as cacheable for everyone.
 message MCPListCache {
   google.protobuf.Duration ttl = 1;
-  // CEL expression identifying who may share a cached page. When unset, pages are shared
-  // across all requests.
-  optional string key = 2;
+  // CEL expression identifying who may share a cached page. Use a constant string such as
+  // "'all'" to share across all requests.
+  string key = 2;
 }
 
 message BackendReference {

@@ -144,7 +144,7 @@ impl App {
 				.list_cache
 				.as_ref()
 				.and_then(|c| c.fallback.as_ref())
-				.and_then(|f| f.key.as_deref())
+				.map(|f| f.key.as_ref())
 			{
 				log.cel.ctx().register_expression(key);
 			}

@@ -728,12 +728,12 @@ type McpListCache struct {
 
 	// CEL expression identifying who may share a cached response. Requests
 	// that evaluate to the same string share entries; responses are not
-	// cached for requests where it does not evaluate to a string. When unset,
-	// entries are shared across all requests. Use verified identity such as
-	// `jwt.sub`: a client-controlled value such as a request header lets any
-	// client read another user's cached list.
-	// +optional
-	Key *CELExpression `json:"key,omitempty"`
+	// cached for requests where it does not evaluate to a string. Use verified
+	// identity such as `jwt.sub`: a client-controlled value such as a request
+	// header lets any client read another user's cached list. To share entries
+	// across all requests, use a constant string such as `"'all'"`.
+	// +required
+	Key CELExpression `json:"key"`
 }
 
 const (

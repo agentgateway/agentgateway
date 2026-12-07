@@ -36,6 +36,7 @@ spec:
           port: 8080
         listCache:
           ttl: 30s
+          key: "'all'"
       - name: uncached
         static:
           host: uncached.example.com
@@ -65,6 +66,7 @@ output:
         - backend:
             backend: default/mcp-backend/shared
           listCache:
+            key: '''all'''
             ttl: 30s
           name: shared
         - backend:

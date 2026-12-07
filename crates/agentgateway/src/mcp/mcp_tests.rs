@@ -813,7 +813,7 @@ async fn list_cache_follows_server_hints_and_fallback() {
 				None,
 				Some(crate::types::agent::McpListCache {
 					ttl: std::time::Duration::from_secs(60),
-					key: None,
+					key: Arc::new(crate::cel::Expression::new_strict("'all'").unwrap()),
 				}),
 			],
 		)

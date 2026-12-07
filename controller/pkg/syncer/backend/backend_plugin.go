@@ -300,17 +300,15 @@ func applyMCPTargetSettings(targets []*api.MCPTarget, target agentgateway.McpTar
 		if lc := target.ListCache; lc != nil {
 			t.ListCache = &api.MCPListCache{
 				Ttl: durationpb.New(lc.TTL.Duration),
-			}
-			if lc.Key != nil {
-				t.ListCache.Key = new(string(*lc.Key))
+				Key: string(lc.Key),
 			}
 		}
 	}
 	if target.Condition != nil && !plugins.IsValidCELExpression(*target.Condition) {
 		return fmt.Errorf("MCP target condition is not a valid CEL expression: %s", *target.Condition)
 	}
-	if lc := target.ListCache; lc != nil && lc.Key != nil && !plugins.IsValidCELExpression(*lc.Key) {
-		return fmt.Errorf("MCP target listCache key is not a valid CEL expression: %s", *lc.Key)
+	if lc := target.ListCache; lc != nil && !plugins.IsValidCELExpression(lc.Key) {
+		return fmt.Errorf("MCP target listCache key is not a valid CEL expression: %s", lc.Key)
 	}
 	return nil
 }

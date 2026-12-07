@@ -9424,9 +9424,9 @@ func (x *MCPTarget) GetListCache() *MCPListCache {
 type MCPListCache struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Ttl   *durationpb.Duration   `protobuf:"bytes,1,opt,name=ttl,proto3" json:"ttl,omitempty"`
-	// CEL expression identifying who may share a cached page. When unset, pages are shared
-	// across all requests.
-	Key           *string `protobuf:"bytes,2,opt,name=key,proto3,oneof" json:"key,omitempty"`
+	// CEL expression identifying who may share a cached page. Use a constant string such as
+	// "'all'" to share across all requests.
+	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9469,8 +9469,8 @@ func (x *MCPListCache) GetTtl() *durationpb.Duration {
 }
 
 func (x *MCPListCache) GetKey() string {
-	if x != nil && x.Key != nil {
-		return *x.Key
+	if x != nil {
+		return x.Key
 	}
 	return ""
 }
@@ -20963,11 +20963,10 @@ const file_resource_proto_rawDesc = "" +
 	"\x0fSTREAMABLE_HTTP\x10\x02B\f\n" +
 	"\n" +
 	"_conditionB\r\n" +
-	"\v_list_cache\"Z\n" +
+	"\v_list_cache\"M\n" +
 	"\fMCPListCache\x12+\n" +
-	"\x03ttl\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x15\n" +
-	"\x03key\x18\x02 \x01(\tH\x00R\x03key\x88\x01\x01B\x06\n" +
-	"\x04_key\"\xe8\x02\n" +
+	"\x03ttl\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\xe8\x02\n" +
 	"\x10BackendReference\x12O\n" +
 	"\aservice\x18\x01 \x01(\v23.agentgateway.dev.resource.BackendReference.ServiceH\x00R\aservice\x12\x1a\n" +
 	"\abackend\x18\x02 \x01(\tH\x00R\abackend\x12L\n" +
@@ -22115,7 +22114,6 @@ func file_resource_proto_init() {
 	file_resource_proto_msgTypes[62].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[64].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[65].OneofWrappers = []any{}
-	file_resource_proto_msgTypes[66].OneofWrappers = []any{}
 	file_resource_proto_msgTypes[67].OneofWrappers = []any{
 		(*BackendReference_Service_)(nil),
 		(*BackendReference_Backend)(nil),

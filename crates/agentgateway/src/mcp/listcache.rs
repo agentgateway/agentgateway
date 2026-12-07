@@ -128,12 +128,9 @@ impl ListCache {
 		};
 		let cursor = params.as_ref().and_then(|p| p.cursor.clone());
 		let partition = self.fallback.as_ref().and_then(|f| {
-			let Some(expr) = &f.key else {
-				return Some(String::new());
-			};
 			let ctx = ctx.clone().with_mcp_target(target_name);
 			let exec = ctx.executor();
-			let value = exec.eval(expr);
+			let value = exec.eval(&f.key);
 			let key = value.as_ref().ok().and_then(|v| v.as_str().ok());
 			if key.is_none() {
 				debug!("no list cache key for this request");
