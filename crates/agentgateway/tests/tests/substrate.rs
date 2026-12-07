@@ -2034,6 +2034,48 @@ async fn actor_ingress_verifies_worker_spiffe_san_over_backend_tunnel() {
 		}
 		atunnel_task.abort();
 	}
+
+	// SPIFFE-sourced backendTLS rejects per-connection expected SANs before dialing.
+	let (atunnel_addr, connections, atunnel_task) = spawn_scripted_tls_atunnel_mock(
+		actor_address,
+		vec![(ca.server_acceptor(WORKER_SPIFFE_ID), false)],
+	)
+	.await;
+	let api = ateapimock::AteApiMock::new({
+		let responses: Arc<[(String, String)]> =
+			Arc::from([(atunnel_addr.ip().to_string(), WORKER_SPIFFE_ID.to_owned())]);
+		let calls = Arc::new(AtomicUsize::new(0));
+		move || ScriptedSpiffeIngressHandler {
+			calls: calls.clone(),
+			responses: responses.clone(),
+		}
+	})
+	.spawn()
+	.await;
+	let gateway = spiffe_tunnel_ingress_gateway(
+		api.address,
+		atunnel_addr.port(),
+		agentgateway::http::backendtls::ResolvedBackendTLS {
+			spiffe: true,
+			..Default::default()
+		},
+		None,
+	)
+	.await;
+	let response = send_request_headers(
+		gateway.serve_http("bind".into()),
+		Method::GET,
+		"http://application.example/",
+		&[("ate-target-actor", "demo/my-actor")],
+	)
+	.await;
+	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(
+		connections.load(Ordering::Relaxed),
+		0,
+		"SPIFFE backendTLS with expected SANs must fail before dialing atunnel"
+	);
+	atunnel_task.abort();
 }
 
 #[tokio::test]

@@ -2005,28 +2005,23 @@ fn resolve_backend_tls(
 			})
 		},
 		BackendTLSSource::Spiffe(spiffe_tls) => {
+			if expected_sans.is_some() {
+				return Err(ProxyError::Processing(anyhow!(
+					"expected peer SAN verification is not supported with SPIFFE backend TLS"
+				)));
+			}
 			let spiffe = inputs.spiffe.as_ref().ok_or_else(|| {
 				ProxyError::Processing(anyhow!(
 					"backend TLS is configured for SPIFFE, but SPIFFE is not enabled; set config.spiffe.endpoint"
 				))
 			})?;
-			let verify_sans = match expected_sans {
-				Some(sans) => {
-					if sans.is_empty() {
-						return Err(ProxyError::Processing(anyhow!(
-							"expected peer SAN verification requires at least one SAN"
-						)));
-					}
-					if let Some(allowed) = &backend_tls.metadata.subject_alt_names {
-						ensure_expected_sans_allowed(sans, allowed)?;
-					}
-					sans.iter().map(|s| s.as_str().into_owned()).collect()
-				},
-				None => spiffe_tls.verify_sans.clone(),
-			};
 			let alpns = spiffe_backend_alpns(spiffe_tls, http_version_override);
 			let config = spiffe
-				.client_config(alpns, verify_sans, spiffe_tls.trust_domains.clone())
+				.client_config(
+					alpns,
+					spiffe_tls.verify_sans.clone(),
+					spiffe_tls.trust_domains.clone(),
+				)
 				.map_err(|e| ProxyError::Processing(anyhow!("SPIFFE backend TLS: {e}")))?;
 			Ok(VersionedBackendTLS {
 				hostname_override: backend_tls.hostname_override.clone(),
