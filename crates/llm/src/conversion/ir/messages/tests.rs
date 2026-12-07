@@ -1,11 +1,10 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use crate::conversion::ir::tests::{request_with, translate_request};
 use crate::conversion::ir::{
-	self, DropReason, Effort, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode,
+	DropReason, Drops, Effort, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode,
 };
-use crate::{AIError, json as json_util, types};
+use crate::{AIError, InputFormat, types};
 
 const BUDGET: ReasoningField<ReasoningMode> = ReasoningField::new(
 	ReasoningMode::Budget {
@@ -23,8 +22,8 @@ fn requires_max_tokens() {
 	}))
 	.expect("failed to parse request");
 	assert!(matches!(
-		translate_request(&request),
-		Err(AIError::RequestParsing(..))
+		(&request).into_ir(&mut Drops::new(false)),
+		Err(AIError::RequestParsing(InputFormat::Messages, _))
 	));
 }
 
@@ -49,7 +48,7 @@ fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
 		"messages": [{"role": role, "content": [{"type": "text", "text": "hi"}, block]}],
 	}))
 	.expect("failed to parse request");
-	let mut dropped = ir::Drops::new(true);
+	let mut dropped = Drops::new(true);
 	let read = request.into_ir(&mut dropped).expect("reads");
 	assert_eq!(read.history.len(), 1);
 	assert_eq!(
@@ -87,8 +86,20 @@ fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
 	}
 )]
 fn reads_reasoning(#[case] fields: Value, #[case] expected: Reasoning) {
-	let typed = json_util::convert::<_, types::messages::typed::Request>(&request_with(fields))
-		.expect("decodes Messages request");
-	let read = typed.into_ir(&mut ir::Drops::new(false)).expect("reads");
+	let mut request = json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 1024,
+		"messages": [{"role": "user", "content": [{"type": "text", "text": "hello"}]}],
+	});
+	let Value::Object(fields) = fields else {
+		panic!("fields are an object");
+	};
+	request
+		.as_object_mut()
+		.expect("request is an object")
+		.extend(fields);
+	let request: types::messages::typed::Request =
+		serde_json::from_value(request).expect("failed to parse request");
+	let read = request.into_ir(&mut Drops::new(false)).expect("reads");
 	assert_eq!(read.reasoning, expected);
 }

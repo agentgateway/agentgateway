@@ -1,19 +1,20 @@
-use std::fs;
+use std::collections::HashMap;
 
-use rstest::rstest;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::conversion::ir::tests::{completions_reply, translate_completions, user_content};
-use crate::conversion::ir::{self, DropReason, Drops, ReadIntoIr, WriteFromIr};
+use crate::AIError;
+use crate::conversion::ir::{
+	DropReason, Drops, ReadIntoIr, Request, Tool, ToolChoice, WriteFromIr,
+};
 use crate::types::completions::typed as completions;
-use crate::{AIError, types};
 
 #[test]
 fn refuses_completions_max_tokens_over_u32() {
-	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
-	request["max_tokens"] = json!(u64::from(u32::MAX) + 1);
-	let request = serde_json::from_value(request).expect("failed to parse request");
-	match translate_completions(&request) {
+	let request = Request {
+		max_output_tokens: Some(u32::MAX as usize + 1),
+		..Request::default()
+	};
+	match completions::Request::from_ir(request, &mut Drops::new(false)) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
 			"max output tokens exceed completions max_completion_tokens range"
@@ -24,12 +25,26 @@ fn refuses_completions_max_tokens_over_u32() {
 
 #[test]
 fn refuses_completions_choice_of_dropped_tool() {
-	let fixture = fs::read_to_string("src/tests/requests/messages/server_tools.json")
-		.expect("failed to read fixture");
-	let mut request: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
-	request["tool_choice"] = json!({"type": "tool", "name": "web_search"});
-	let request = serde_json::from_value(request).expect("failed to parse request");
-	match translate_completions(&request) {
+	let request = Request {
+		tools: vec![
+			Tool::Server {
+				kind: "web_search_20250305".into(),
+				name: "web_search".into(),
+				cache: None,
+				config: HashMap::default(),
+			},
+			Tool::Function {
+				name: "get_weather".into(),
+				description: None,
+				parameters: Some(json!({"type": "object"})),
+				strict: None,
+				cache: None,
+			},
+		],
+		tool_choice: Some(ToolChoice::Tool("web_search".into())),
+		..Request::default()
+	};
+	match completions::Request::from_ir(request, &mut Drops::new(false)) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
 			"tool_choice requires a tool that completions cannot send"
@@ -40,26 +55,28 @@ fn refuses_completions_choice_of_dropped_tool() {
 
 #[test]
 fn records_completions_reply_drops() {
-	let reply = completions_reply(&json!([
-		{"index": 0, "finish_reason": "tool_calls", "message": {
-			"role": "assistant",
-			"content": null,
-			"tool_calls": [
-				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": "{\"q\":\"docs\"}"}},
-				{"type": "custom", "id": "call_2", "custom": {"name": "grep", "input": "docs"}},
-			],
-		}},
-		{"index": 1, "finish_reason": "stop", "message": {"role": "assistant", "content": "other"}},
-	]));
-	let mut dropped = ir::Drops::new(true);
+	let reply: completions::Response = serde_json::from_value(json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 0,
+		"model": "gpt-5",
+		"choices": [
+			{"index": 0, "finish_reason": "tool_calls", "message": {
+				"role": "assistant",
+				"content": null,
+				"tool_calls": [
+					{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": "{\"q\":\"docs\"}"}},
+					{"type": "custom", "id": "call_2", "custom": {"name": "grep", "input": "docs"}},
+				],
+			}},
+			{"index": 1, "finish_reason": "stop", "message": {"role": "assistant", "content": "other"}},
+		],
+	}))
+	.expect("failed to parse reply");
+	let mut dropped = Drops::new(true);
 	reply.into_ir(&mut dropped).expect("reads");
-	let dropped = dropped
-		.list
-		.iter()
-		.map(|dropped| (dropped.path.as_str(), dropped.reason))
-		.collect::<Vec<_>>();
 	assert_eq!(
-		dropped,
+		drops(&dropped),
 		vec![
 			("choices[1]", DropReason::Unread),
 			("choices[0].message.tool_calls[1]", DropReason::Unread),
@@ -86,83 +103,6 @@ fn records_completions_reader_drops() {
 		drops(&dropped),
 		vec![("messages[1].name", DropReason::Unread)]
 	);
-}
-
-/// Chat Completions takes cache breakpoints only on text, so marks elsewhere are dropped even for
-/// a model that supports them.
-#[test]
-fn records_completions_cache_drops() {
-	let (request, dropped) = messages_to_completions(json!({
-		"model": "gpt-5.6-luna",
-		"max_tokens": 64,
-		"tools": [{
-			"name": "lookup",
-			"input_schema": {"type": "object"},
-			"cache_control": {"type": "ephemeral"},
-		}],
-		"messages": [
-			{"role": "user", "content": [
-				{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="},
-					"cache_control": {"type": "ephemeral"}},
-			]},
-			{"role": "assistant", "content": [
-				{"type": "tool_use", "id": "call_1", "name": "lookup", "input": {},
-					"cache_control": {"type": "ephemeral"}},
-			]},
-			{"role": "user", "content": [
-				{"type": "tool_result", "tool_use_id": "call_1", "content": "ok"},
-			]},
-		],
-	}))
-	.expect("translates");
-	assert_eq!(
-		drops(&dropped),
-		vec![
-			(
-				"messages[0].content[0].cache_control",
-				DropReason::Unsupported
-			),
-			(
-				"messages[1].content[0].cache_control",
-				DropReason::Unsupported
-			),
-			("tools[0].cache_control", DropReason::Unsupported),
-		]
-	);
-	let wire = serde_json::to_value(request).expect("completions request serializes");
-	assert_eq!(wire["messages"][0]["content"][0]["type"], "image_url");
-	assert_eq!(wire["messages"][1]["tool_calls"][0]["id"], "call_1");
-}
-
-#[rstest]
-#[case::thinking_off("gpt-5.6-luna", json!({"thinking": {"type": "disabled"}}))]
-#[case::model_without_effort("gpt-4o", json!({}))]
-fn drops_completions_reasoning_effort(#[case] model: &str, #[case] fields: Value) {
-	let mut request = json!({
-		"model": model,
-		"max_tokens": 64,
-		"output_config": {"effort": "high"},
-		"messages": [{"role": "user", "content": "hi"}],
-	});
-	request
-		.as_object_mut()
-		.expect("request is an object")
-		.extend(fields.as_object().expect("fields are an object").clone());
-	let (request, dropped) = messages_to_completions(request).expect("translates");
-	assert_eq!(request.reasoning_effort, None);
-	assert_eq!(
-		drops(&dropped),
-		vec![("output_config.effort", DropReason::Unsupported)]
-	);
-}
-
-fn messages_to_completions(request: Value) -> Result<(completions::Request, Drops), AIError> {
-	let request: types::messages::typed::Request =
-		serde_json::from_value(request).expect("failed to parse request");
-	let mut dropped = Drops::new(true);
-	let request = request.into_ir(&mut dropped)?;
-	let request = completions::Request::from_ir(request, &mut dropped)?;
-	Ok((request, dropped))
 }
 
 fn drops(dropped: &Drops) -> Vec<(&str, DropReason)> {
