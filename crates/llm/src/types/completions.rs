@@ -517,11 +517,7 @@ fn extract_output_messages(choices: &[Choice]) -> Option<Vec<OutputMessage>> {
 						let arguments = function
 							.get("arguments")
 							.and_then(|v| v.as_str())
-							.map(|s| match serde_json::from_str(s) {
-								Ok(arguments) => arguments,
-								Err(_) if s.trim().is_empty() => serde_json::Value::Object(Default::default()),
-								Err(_) => serde_json::Value::String(s.to_owned()),
-							})
+							.map(super::logged_tool_arguments)
 							.unwrap_or(serde_json::Value::Object(Default::default()));
 
 						content.push(OutputMessagePart::ToolCall {
@@ -548,6 +544,28 @@ fn extract_output_messages(choices: &[Choice]) -> Option<Vec<OutputMessage>> {
 		.collect();
 
 	(!messages.is_empty()).then_some(messages)
+}
+
+/// The tool calls of the first choice, the only one a translated reply carries.
+pub fn typed_tool_calls(resp: &typed::Response) -> Vec<OutputMessagePart> {
+	let Some(choice) = resp.choices.first() else {
+		return Vec::new();
+	};
+	choice
+		.message
+		.tool_calls
+		.iter()
+		.flatten()
+		.filter_map(|call| match call {
+			typed::MessageToolCalls::Function(call) => Some(OutputMessagePart::ToolCall {
+				id: strng::new(&call.id),
+				name: strng::new(&call.function.name),
+				arguments: super::logged_tool_arguments(&call.function.arguments),
+			}),
+			// A real custom call does not parse yet: providers send it under `custom`, not `custom_tool`.
+			typed::MessageToolCalls::Custom(_) => None,
+		})
+		.collect()
 }
 
 /// `rest` keys preserved when a masked text run collapses; see `scan_text_runs`.

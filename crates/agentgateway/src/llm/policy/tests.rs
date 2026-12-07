@@ -4135,6 +4135,100 @@ fn test_apply_regex_response_tool_input_scope(
 	assert_eq!(actual.pointer(pointer), Some(&masked));
 }
 
+#[rstest::rstest]
+#[case::unguarded_tool_input(
+	default_response_scope(),
+	"select 1",
+	serde_json::json!({"location": "Berlin"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "Berlin"}},
+		{"type": "tool_call", "id": "call_sql", "name": "run_sql", "arguments": ["select 1"]},
+	])
+)]
+#[case::guarded_tool_input(
+	vec![ContentScope::Messages, ContentScope::ToolInput],
+	"select 1",
+	serde_json::json!({"location": "Berlin"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "Berlin"}},
+	])
+)]
+#[case::masked_tool_input(
+	vec![ContentScope::Messages, ContentScope::ToolInput],
+	"Berlin",
+	serde_json::json!({"location": "<masked>"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "<masked>"}},
+	])
+)]
+#[tokio::test]
+async fn test_translated_tool_calls_logged_after_response_guard(
+	#[case] scope: Vec<ContentScope>,
+	#[case] pattern: &str,
+	#[case] expected_input: serde_json::Value,
+	#[case] expected_logged: serde_json::Value,
+) {
+	let provider = serde_json::json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 1,
+		"model": "gpt-5",
+		"choices": [{
+			"index": 0,
+			"message": {
+				"role": "assistant",
+				"content": null,
+				"tool_calls": [
+					{"id": "call_fn", "type": "function", "function": {"name": "get_weather", "arguments": "{\"location\":\"Berlin\"}"}},
+					{"id": "call_sql", "type": "function", "function": {"name": "run_sql", "arguments": "[\"select 1\"]"}},
+				],
+			},
+			"finish_reason": "tool_calls",
+		}],
+	});
+	let bytes = bytes::Bytes::from(serde_json::to_vec(&provider).unwrap());
+	let mut resp =
+		agent_llm::conversion::completions::from_messages::translate_response(&bytes, "gpt-5").unwrap();
+	let guard = ResponseGuard {
+		rejection: Default::default(),
+		scope,
+		kind: ResponseGuardKind::Regex(RegexRules {
+			action: Action::Mask,
+			rules: vec![RegexRule::Regex {
+				pattern: regex::Regex::new(pattern).unwrap(),
+			}],
+		}),
+	};
+
+	let rejection = Policy::apply_response_prompt_guard(
+		&crate::test_helpers::policy_client(),
+		resp.as_mut(),
+		&::http::HeaderMap::new(),
+		&vec![guard],
+		None,
+		&crate::cel::LLMContext::from_llm_info(
+			agent_llm::LLMInfo::new(Default::default(), Default::default()),
+			None,
+		),
+		None,
+	)
+	.await
+	.unwrap();
+
+	assert!(rejection.is_none());
+	let body: serde_json::Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+	assert_eq!(body["content"][0]["input"], expected_input);
+	assert_eq!(body["content"].as_array().unwrap().len(), 1);
+	let logged = resp.to_llm_response(agent_llm::LogContentFields {
+		completion: false,
+		tool_calls: true,
+	});
+	assert_eq!(
+		serde_json::to_value(logged.output_messages).unwrap()[0]["content"],
+		expected_logged
+	);
+}
+
 #[cfg(test)]
 #[rstest::rstest]
 #[case::completions_reject_across_blocks(

@@ -619,6 +619,62 @@ fn drops_completions_legacy_function_call() {
 	);
 }
 
+#[rstest]
+#[case::object("tool_calls", "{\"location\": \"Paris\"}", Some(json!({"location": "Paris"})), "tool_use")]
+#[case::empty("tool_calls", "", Some(json!({})), "tool_use")]
+#[case::null("tool_calls", "null", Some(json!({})), "tool_use")]
+#[case::not_an_object("tool_calls", "[\"Paris\"]", None, "end_turn")]
+#[case::not_json("tool_calls", "Paris", None, "end_turn")]
+#[case::broken_in_a_finished_reply(
+	"tool_calls",
+	"{\"path\": \"/tmp\", \"recursive\": tru",
+	None,
+	"end_turn"
+)]
+#[case::cut_in_first_value("length", "{\"location\": \"Par", None, "max_tokens")]
+#[case::cut_after_a_member(
+	"length",
+	"{\"path\": \"/data\", \"recursive\": true, \"dry_run\": tr",
+	None,
+	"max_tokens"
+)]
+#[case::object_at_token_limit("length", "{\"location\": \"Paris\"}", Some(json!({"location": "Paris"})), "max_tokens")]
+fn reads_tool_arguments(
+	#[case] finish_reason: &str,
+	#[case] arguments: &str,
+	#[case] expected: Option<Value>,
+	#[case] expected_stop_reason: &str,
+) {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": finish_reason, "message": {
+			"role": "assistant",
+			"content": null,
+			"tool_calls": [
+				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": arguments}},
+			],
+		}},
+	]));
+	let mut dropped = ir::Drops::new(true);
+	let reply = ir::completions::reply::parse(reply, &mut dropped).expect("parses");
+	let wire = serde_json::to_value(ir::messages::reply::render(reply)).expect("serializes");
+	let dropped = dropped
+		.list
+		.iter()
+		.map(|dropped| dropped.path.as_str())
+		.collect::<Vec<_>>();
+	match expected {
+		Some(input) => {
+			assert_eq!(wire["content"][0]["input"], input);
+			assert!(dropped.is_empty());
+		},
+		None => {
+			assert_eq!(wire["content"], json!([]));
+			assert_eq!(dropped, ["choices[0].message.tool_calls[0]"]);
+		},
+	}
+	assert_eq!(wire["stop_reason"], expected_stop_reason);
+}
+
 #[test]
 fn skips_empty_completions_text_and_refusal() {
 	let reply = completions_reply(&json!([

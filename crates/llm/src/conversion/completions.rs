@@ -63,7 +63,7 @@ pub mod from_messages {
 	use types::completions::typed as completions;
 	use types::messages::typed as messages;
 
-	use crate::conversion::ir;
+	use crate::conversion::{ToolCallSource, ir};
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, logged_response_parsing, types};
@@ -98,12 +98,21 @@ pub mod from_messages {
 		});
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons = resp.finish_reasons();
+		let tool_calls = types::completions::typed_tool_calls(&resp);
 		let anthropic = translate_response_internal(resp)?;
+		let finish_reason = anthropic
+			.stop_reason
+			.as_ref()
+			.and_then(crate::types::serialize_str);
 		Ok(Box::new(super::super::ProviderResponse {
 			response: anthropic,
 			usage: provider_usage,
 			id,
 			finish_reasons,
+			tool_calls: ToolCallSource::Provider {
+				tool_calls,
+				finish_reason,
+			},
 		}))
 	}
 
