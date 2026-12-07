@@ -4,14 +4,10 @@ package e2e_test
 
 import (
 	"net/http"
-	"slices"
 	"testing"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
+	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/requestutils/curl"
-	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 	"github.com/agentgateway/agentgateway/controller/test/e2e/base"
 	"github.com/agentgateway/agentgateway/controller/test/testutils/testjwt"
 )
@@ -30,7 +26,11 @@ func TestRemoteJwtAuth(tt *testing.T) {
 		testRemoteJwtAuthRoutePolicySvc(t, "secured-route-with-svc-ca-cert.yaml")
 	})
 	t.Run("RoutePolicySvcClusterTrustBundle", func(t base.Test) {
-		if !servesClusterTrustBundles(t) {
+		served, err := apiclient.ServesClusterTrustBundles(t.E2EClusterContext().Client)
+		if err != nil {
+			t.Fatalf("failed to discover the ClusterTrustBundle API: %v", err)
+		}
+		if !served {
 			t.Skip("cluster does not serve the ClusterTrustBundle API")
 		}
 		testRemoteJwtAuthRoutePolicySvc(t, "secured-route-with-svc-cluster-trust-bundle.yaml")
@@ -58,20 +58,6 @@ func TestRemoteJwtAuth(tt *testing.T) {
 	})
 	t.Run("GatewayPolicyWithRBAC", func(t base.Test) {
 		testRemoteJwtAuthGatewayPolicyWithRbac(t)
-	})
-}
-
-func servesClusterTrustBundles(t base.Test) bool {
-	gvr := wellknown.ClusterTrustBundleGVR
-	resources, err := t.E2EClusterContext().Client.Kube().Discovery().ServerResourcesForGroupVersion(gvr.GroupVersion().String())
-	if apierrors.IsNotFound(err) {
-		return false
-	}
-	if err != nil {
-		t.Fatalf("failed to discover %s: %v", gvr.GroupVersion(), err)
-	}
-	return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool {
-		return r.Name == gvr.Resource
 	})
 }
 

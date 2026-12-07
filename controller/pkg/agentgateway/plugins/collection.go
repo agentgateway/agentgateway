@@ -13,8 +13,6 @@ import (
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -107,21 +105,6 @@ type AgwCollections struct {
 	IstioCaAddress string
 }
 
-// servesClusterTrustBundles checks, once at startup, whether the cluster serves the ClusterTrustBundle API.
-func servesClusterTrustBundles(client apiclient.Client) bool {
-	gv := wellknown.ClusterTrustBundleGVR.GroupVersion().String()
-	resources, err := client.Kube().Discovery().ServerResourcesForGroupVersion(gv)
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			logger.Warn("failed to discover ClusterTrustBundle API, disabling ClusterTrustBundle support", "err", err)
-		}
-		return false
-	}
-	return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool {
-		return r.Name == wellknown.ClusterTrustBundleGVR.Resource
-	})
-}
-
 // NewAgwCollections initializes the core krt collections.
 // Collections that rely on plugins aren't initialized here,
 // and InitPlugins must be called.
@@ -165,7 +148,11 @@ func NewAgwCollections(
 		krtOptions.ToOptions("informer/ConfigMaps")...,
 	)
 	var clusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle]
-	if servesClusterTrustBundles(client) {
+	servesCTB, err := apiclient.ServesClusterTrustBundles(client)
+	if err != nil {
+		logger.Warn("failed to discover ClusterTrustBundle API, disabling ClusterTrustBundle support", "err", err)
+	}
+	if servesCTB {
 		clusterTrustBundles = krt.NewInformer[*certificatesv1.ClusterTrustBundle](client, krtOptions.ToOptions("informer/ClusterTrustBundles")...)
 	}
 	meshConfig := meshconfig.NewSingleton(
