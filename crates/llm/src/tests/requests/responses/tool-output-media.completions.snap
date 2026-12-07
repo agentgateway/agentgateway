@@ -1,0 +1,168 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/tool-output-media.json
+info:
+  model: gpt-4o
+  input:
+    - role: user
+      content: Take screenshots of both windows and read the report.
+    - type: function_call
+      call_id: call_1
+      name: screenshot
+      arguments: "{\"window\":\"left\"}"
+    - type: function_call
+      call_id: call_2
+      name: screenshot
+      arguments: "{\"window\":\"right\"}"
+    - type: function_call_output
+      call_id: call_1
+      output:
+        - type: input_text
+          text: left window attached
+        - type: input_image
+          image_url: "data:image/png;base64,iVBORw0KGgo="
+          detail: high
+        - type: input_file
+          file_data: "data:application/pdf;base64,JVBERi0="
+          filename: report.pdf
+    - type: function_call_output
+      call_id: call_2
+      output:
+        - type: input_image
+          image_url: "data:image/png;base64,iVBORw0KGgp="
+    - type: custom_tool_call
+      id: ctc_1
+      call_id: call_3
+      name: render
+      input: chart.svg
+    - type: custom_tool_call_output
+      call_id: call_3
+      output:
+        - type: input_text
+          text: rendered
+        - type: input_image
+          image_url: "data:image/png;base64,iVBORw0KGgq="
+    - role: user
+      content: Which window shows the chart?
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "Take screenshots of both windows and read the report."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_1",
+            "function": {
+              "name": "screenshot",
+              "arguments": "{\"window\":\"left\"}"
+            }
+          },
+          {
+            "type": "function",
+            "id": "call_2",
+            "function": {
+              "name": "screenshot",
+              "arguments": "{\"window\":\"right\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "left window attached",
+        "tool_call_id": "call_1"
+      },
+      {
+        "role": "tool",
+        "content": "",
+        "tool_call_id": "call_2"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "image_url",
+            "image_url": {
+              "url": "data:image/png;base64,iVBORw0KGgo=",
+              "detail": "high"
+            }
+          },
+          {
+            "type": "file",
+            "file": {
+              "file_data": "data:application/pdf;base64,JVBERi0=",
+              "filename": "report.pdf"
+            }
+          },
+          {
+            "type": "image_url",
+            "image_url": {
+              "url": "data:image/png;base64,iVBORw0KGgp=",
+              "detail": "auto"
+            }
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_3",
+            "function": {
+              "name": "render",
+              "arguments": "\"chart.svg\""
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "rendered",
+        "tool_call_id": "call_3"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "image_url",
+            "image_url": {
+              "url": "data:image/png;base64,iVBORw0KGgq=",
+              "detail": "auto"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "Which window shows the chart?"
+      }
+    ],
+    "model": "gpt-4o",
+    "stream": false
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "openai",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Take screenshots of both windows and read the report."
+      },
+      {
+        "role": "user",
+        "content": "Which window shows the chart?"
+      }
+    ]
+  }
+}

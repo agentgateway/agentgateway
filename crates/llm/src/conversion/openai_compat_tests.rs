@@ -84,6 +84,110 @@ fn responses_to_completions_rejects_media_outside_user_messages(
 	);
 }
 
+fn translate_request(input: Value) -> Value {
+	let request = serde_json::from_value(json!({"model": "gpt-4o", "input": input})).unwrap();
+	let body = from_responses::translate(&request).expect("request should translate");
+	let translated: Value = serde_json::from_slice(&body).unwrap();
+	translated["messages"].clone()
+}
+
+fn tool_call(kind: &str, call_id: &str) -> Value {
+	json!({
+		"type": kind, "id": format!("item_{call_id}"), "call_id": call_id,
+		"name": "screenshot", "arguments": "{}", "input": "{}"
+	})
+}
+
+const IMAGE: &str = "data:image/png;base64,AAAA";
+const PDF: &str = "data:application/pdf;base64,JVBERi0=";
+
+#[rstest::rstest]
+#[case::function("function_call", "function_call_output")]
+#[case::custom("custom_tool_call", "custom_tool_call_output")]
+fn responses_to_completions_moves_tool_output_media_to_a_user_message(
+	#[case] call_kind: &str,
+	#[case] output_kind: &str,
+) {
+	let messages = translate_request(json!([
+		{"role": "user", "content": "What is on the screen?"},
+		tool_call(call_kind, "call_1"),
+		{"type": output_kind, "call_id": "call_1", "output": [
+			{"type": "input_text", "text": "screenshot attached"},
+			{"type": "input_image", "image_url": IMAGE},
+			{"type": "input_file", "filename": "a.pdf", "file_data": PDF}
+		]}
+	]));
+
+	assert_eq!(messages.as_array().map(Vec::len), Some(4), "{messages}");
+	assert_eq!(
+		messages[2],
+		json!({"role": "tool", "tool_call_id": "call_1", "content": "screenshot attached"})
+	);
+	assert_eq!(messages[3]["role"], "user");
+	assert_eq!(messages[3]["content"][0]["type"], "image_url");
+	assert_eq!(messages[3]["content"][0]["image_url"]["url"], IMAGE);
+	assert_eq!(messages[3]["content"][1]["type"], "file");
+	assert_eq!(messages[3]["content"][1]["file"]["file_data"], PDF);
+}
+
+#[test]
+fn responses_to_completions_keeps_parallel_tool_messages_together() {
+	let messages = translate_request(json!([
+		{"role": "user", "content": "Take two screenshots."},
+		tool_call("function_call", "call_1"),
+		tool_call("function_call", "call_2"),
+		{"type": "function_call_output", "call_id": "call_1", "output": [
+			{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
+		]},
+		{"type": "function_call_output", "call_id": "call_2", "output": [
+			{"type": "input_image", "image_url": "data:image/png;base64,BBBB"}
+		]},
+		{"role": "user", "content": "Compare them."}
+	]));
+
+	let roles: Vec<&Value> = messages
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|m| &m["role"])
+		.collect();
+	assert_eq!(
+		roles,
+		["user", "assistant", "tool", "tool", "user", "user"],
+		"{messages}"
+	);
+	assert_eq!(messages[2]["content"], "");
+	assert_eq!(messages[3]["content"], "");
+	let images: Vec<&Value> = messages[4]["content"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|p| &p["image_url"]["url"])
+		.collect();
+	assert_eq!(
+		images,
+		["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]
+	);
+	assert_eq!(messages[5]["content"], "Compare them.");
+}
+
+#[test]
+fn responses_to_completions_rejects_tool_output_images_without_a_url() {
+	let request = serde_json::from_value(json!({"model": "gpt-4o", "input": [
+		tool_call("function_call", "call_1"),
+		{"type": "function_call_output", "call_id": "call_1", "output": [
+			{"type": "input_image", "file_id": "file-image"}
+		]}
+	]}))
+	.unwrap();
+
+	let result = from_responses::translate(&request);
+	assert!(
+		matches!(&result, Err(crate::AIError::UnsupportedConversion(reason)) if reason.contains("image_url")),
+		"{result:?}"
+	);
+}
+
 fn translate(input: &[u8]) -> Value {
 	let response =
 		to_responses::translate_response(&Bytes::copy_from_slice(input), "input-model", None)

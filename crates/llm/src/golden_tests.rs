@@ -299,6 +299,7 @@ mod requests {
 		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
 		("history-edge-cases", &[BEDROCK]),
 		("empty-tools", &[COMPLETIONS]),
+		("tool-output-media", &[COMPLETIONS]),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, VERTEX]),
