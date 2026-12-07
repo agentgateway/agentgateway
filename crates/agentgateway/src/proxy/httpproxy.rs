@@ -2045,6 +2045,11 @@ pub async fn build_transport(
 	backend_tunnel: Option<&backend::Tunnel>,
 	backend_http_version_override: Option<::http::Version>,
 ) -> Result<Transport, ProxyError> {
+	if backend_call.expected_sans.is_some() && backend_tls.is_none() {
+		return Err(ProxyError::Processing(anyhow!(
+			"expected peer SAN verification requires backend TLS"
+		)));
+	}
 	let backend_tls = backend_tls
 		.map(|btls| {
 			resolve_backend_tls(
