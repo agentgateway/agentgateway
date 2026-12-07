@@ -334,3 +334,49 @@ func TestTranslatePresetProviderBaseURL(t *testing.T) {
 		t.Errorf("base URL = %q, want %q", provider.GetBaseUrl(), baseURL)
 	}
 }
+
+func TestModelCustomProviderModelOverride(t *testing.T) {
+	providerType := agentgateway.ModelProviderCustom
+	override := "qwen3-8b"
+	providerOverride := agentgateway.ShortString("vllm")
+	modelOverride := agentgateway.ShortString(override)
+	baseURL := agentgateway.LongString("http://router.default.svc.cluster.local:8000/v1")
+	owner := &agentgateway.AgentgatewayModel{Namespace: "default", Spec: agentgateway.AgentgatewayModelSpec{
+		Provider: &providerType,
+		BaseURL:  &baseURL,
+		Custom: &agentgateway.CustomProvider{
+			CustomProviderSettings: agentgateway.CustomProviderSettings{
+				Formats:          []agentgateway.ProviderFormatConfig{{Type: agentgateway.ProviderFormatCompletions}},
+				ProviderOverride: &providerOverride,
+			},
+			Model: &modelOverride,
+		},
+	}}
+
+	// selectedModel is the concrete model's match.model (for example `qwen--a`).
+	// Without an explicit override it is forwarded upstream as the model name,
+	// so this asserts the override wins.
+	selectedModel := "qwen--a"
+	provider, err := translateModelLLMProvider(RouteContext{}, owner, "vllm", &selectedModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := provider.GetCustom()
+	if custom == nil {
+		t.Fatal("expected custom provider")
+	}
+	if got := custom.GetModel(); got != override {
+		t.Fatalf("custom model = %q, want %q (selected model must not leak upstream)", got, override)
+	}
+
+	// Without the override the existing behaviour is unchanged: the upstream
+	// model name comes from selectedModel.
+	owner.Spec.Custom.Model = nil
+	provider, err = translateModelLLMProvider(RouteContext{}, owner, "vllm", &selectedModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := provider.GetCustom().GetModel(); got != selectedModel {
+		t.Fatalf("custom model = %q, want selected model %q", got, selectedModel)
+	}
+}

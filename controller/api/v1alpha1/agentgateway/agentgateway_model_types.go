@@ -95,9 +95,15 @@ type AgentgatewayModelSpec struct {
 	// +optional
 	Bedrock *BedrockSettings `json:"bedrock,omitempty"`
 
-	// Provider-specific settings for a custom provider.
+	// Provider-specific settings for a custom provider. This mirrors the custom
+	// provider on AgentgatewayBackend, including the optional `model` override
+	// which is the name sent to the upstream provider.
+	//
+	// `model` matters for virtual models: each concrete target is addressed by a
+	// synthetic match.model (for example `qwen--a`), and without an explicit
+	// override that synthetic name would be forwarded upstream.
 	// +optional
-	Custom *CustomProviderSettings `json:"custom,omitempty"`
+	Custom *CustomProvider `json:"custom,omitempty"`
 
 	// BaseURL overrides the provider address and base path prefix. It must use the
 	// http or https scheme. Backend policies may override the default TLS
