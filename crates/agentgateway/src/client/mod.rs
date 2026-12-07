@@ -43,6 +43,9 @@ impl Debug for Client {
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectTimeout(pub Duration);
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DynamicBackendAddressValidation;
+
 pub struct Call {
 	pub req: http::Request,
 	pub target: Target,
@@ -596,6 +599,7 @@ fn check_dynamic_backend_resolution(
 ) -> Result<(), ProxyError> {
 	match resolution {
 		TargetResolution::Resolved(address) => check_dynamic_backend_address(address, blocked_cidrs),
+		// The next hop owns resolution and authorization for deferred targets; local DNS cannot constrain its destination.
 		TargetResolution::Deferred => Ok(()),
 	}
 }
@@ -659,6 +663,10 @@ impl Client {
 	}
 
 	pub async fn simple_call(&self, req: http::Request) -> Result<http::Response, ProxyError> {
+		let dynamic_backend = req
+			.extensions()
+			.get::<DynamicBackendAddressValidation>()
+			.is_some();
 		let host = req
 			.uri()
 			.host()
@@ -696,7 +704,7 @@ impl Client {
 					max_connection_duration: None,
 					backend: None,
 				},
-				dynamic_backend: false,
+				dynamic_backend,
 			})
 			.await
 	}

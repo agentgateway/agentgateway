@@ -51,6 +51,14 @@ fn substrate_control_api_wire_tags() {
 		prost::Message::encode_to_vec(&request),
 		b"\x0a\x06\x0a\x01a\x12\x01b\x12\x05uid-1\x1a\x03\x01\x02\x03",
 	);
+	let header = protos::ateapi::CredentialHeader {
+		token_exchange: Some(protos::ateapi::TokenExchangeSource {
+			token_url: "x".to_owned(),
+			..Default::default()
+		}),
+		..Default::default()
+	};
+	assert_eq!(prost::Message::encode_to_vec(&header), b"\x2a\x03\x0a\x01x");
 }
 
 async fn send_request(io: MemoryClient, method: Method, url: &str) -> Response {
@@ -1967,6 +1975,7 @@ async fn substrate_egress_replaces_only_requested_credentials(
 				audiences: vec!["https://api.example.com".to_owned()],
 				expiration_seconds: jwt_expiration_seconds,
 			}),
+			token_exchange: None,
 		}],
 	});
 	let ports = Some(protos::ateapi::Ports {
@@ -3497,6 +3506,7 @@ async fn substrate_egress_propagates_trace_context_to_policy_and_credential_call
 						prefix: "Bearer ".to_owned(),
 						credential_uri: "ate-secret://kubernetes.io/default/upstream-token".to_owned(),
 						actor_jwt: None,
+						token_exchange: None,
 					}],
 				}),
 			}),

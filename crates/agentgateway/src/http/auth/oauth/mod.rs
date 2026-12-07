@@ -35,7 +35,7 @@ use cache::InMemoryTokenCache;
 use client_auth::sign_client_assertion;
 pub use client_auth::{OAuthClientAuth, OAuthClientAuthMethod, PrivateKeyJwt};
 pub use cross_app_access::CrossAppAccessAuth;
-pub(super) use transport::FetchError;
+pub(crate) use transport::FetchError;
 
 #[apply(schema!)]
 pub struct OAuthTokenExchangeAuth {
@@ -409,6 +409,7 @@ impl OAuthTokenExchangeAuth {
 			actor,
 			extra_params,
 			chained_extra_params,
+			cache_context: vec![],
 		})
 	}
 
@@ -750,6 +751,7 @@ struct ExchangeRequest {
 	actor: Option<(SecretString, OAuthTokenType)>,
 	extra_params: Vec<(String, String)>,
 	chained_extra_params: Vec<(String, String)>,
+	cache_context: Vec<String>,
 }
 
 impl ExchangeRequest {
@@ -759,6 +761,86 @@ impl ExchangeRequest {
 			extra_params,
 			..Default::default()
 		}
+	}
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TokenExchangeClient {
+	cache: InMemoryTokenCache,
+	timeout: Duration,
+	response_limit: usize,
+}
+
+pub(crate) struct TokenExchangeRequest<'a> {
+	pub endpoint: &'a str,
+	pub subject_token: SecretString,
+	pub audiences: &'a [String],
+	pub scopes: &'a [String],
+	pub resources: &'a [String],
+	pub requested_token_type: Option<&'a str>,
+	pub additional_parameters: &'a [(String, String)],
+}
+
+impl TokenExchangeClient {
+	pub(crate) fn new(default_ttl: Duration, timeout: Duration, response_limit: usize) -> Self {
+		Self {
+			cache: InMemoryTokenCache::new(cache::DEFAULT_CACHE_CAPACITY, default_ttl),
+			timeout,
+			response_limit,
+		}
+	}
+
+	pub(crate) async fn exchange(
+		&self,
+		client: &PolicyClient,
+		request: TokenExchangeRequest<'_>,
+	) -> Result<SecretString, FetchError> {
+		let mut audiences = request.audiences.to_vec();
+		audiences.sort_unstable();
+		let mut scopes = request.scopes.to_vec();
+		scopes.sort_unstable();
+		let mut resources = request.resources.to_vec();
+		resources.sort_unstable();
+		let requested_token_type = request
+			.requested_token_type
+			.map(|token_type| {
+				OAuthTokenType::from_urn(token_type).ok_or_else(|| {
+					BackendAuthError::local(anyhow::anyhow!(
+						"invalid requested token type {token_type:?}"
+					))
+				})
+			})
+			.transpose()?;
+		let cache_context = std::iter::once(request.endpoint.to_owned())
+			.chain(audiences.iter().map(|value| format!("audience:{value}")))
+			.chain(scopes.iter().map(|value| format!("scope:{value}")))
+			.chain(resources.iter().map(|value| format!("resource:{value}")))
+			.chain(
+				requested_token_type
+					.iter()
+					.map(|value| format!("requested_token_type:{}", value.as_str())),
+			)
+			.collect();
+		let exchange = ExchangeRequest {
+			subject_token: request.subject_token,
+			subject_token_type: OAuthTokenType::Jwt,
+			extra_params: request.additional_parameters.to_vec(),
+			cache_context,
+			..Default::default()
+		};
+		let spec = transport::TokenRequestSpec::at_uri(
+			request.endpoint,
+			&audiences,
+			&scopes,
+			&resources,
+			requested_token_type,
+		);
+		self
+			.cache
+			.get_or_insert_with(&exchange, || {
+				transport::request_token_at_uri(client, &spec, &exchange, self.timeout, self.response_limit)
+			})
+			.await
 	}
 }
 
@@ -921,16 +1003,20 @@ async fn fetch_token_uncached(
 	auth: &OAuthTokenExchangeAuth,
 	req: &ExchangeRequest,
 ) -> Result<transport::TokenEndpointResponse, FetchError> {
-	let first =
-		transport::request_token(client, &transport::TokenRequestSpec::from(auth), req).await?;
+	let first = transport::request_token_via_backend(
+		client,
+		&transport::ConfiguredTokenEndpoint::from(auth),
+		req,
+	)
+	.await?;
 	let Some(chained_exchange) = &auth.chained_exchange else {
 		return Ok(first);
 	};
 	let chained_req =
 		ExchangeRequest::jwt_bearer_assertion(first.access_token, req.chained_extra_params.clone());
-	transport::request_token(
+	transport::request_token_via_backend(
 		client,
-		&transport::TokenRequestSpec::from(chained_exchange),
+		&transport::ConfiguredTokenEndpoint::from(chained_exchange),
 		&chained_req,
 	)
 	.await
