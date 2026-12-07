@@ -2978,6 +2978,14 @@ fn test_unmarshal_request_with_transformation_policy() {
 	"My SIN is 046 454 286.",
 	"My SIN is <CA_SIN>.",
 )]
+#[case::card_not_phone(
+  vec![
+    RegexRule::Builtin { builtin: Builtin::PhoneNumber },
+    RegexRule::Builtin { builtin: Builtin::CreditCard },
+  ],
+	"card 4111 1111 1111 1111 ok",
+	"card <CREDIT_CARD> ok",
+)]
 fn test_apply_prompt_guard_regex_mask(
 	#[case] rules: Vec<RegexRule>,
 	#[case] input: &str,
@@ -3018,6 +3026,10 @@ fn test_apply_prompt_guard_regex_mask(
 #[case::phone_date_in_filename(
 	vec![RegexRule::Builtin { builtin: Builtin::PhoneNumber }],
 	"backup-2028-05-05-full.tar",
+)]
+#[case::phone_card_shaped(
+	vec![RegexRule::Builtin { builtin: Builtin::PhoneNumber }],
+	"ref 4111 1111 1111 1112",
 )]
 fn test_apply_prompt_guard_regex_no_match(#[case] rules: Vec<RegexRule>, #[case] input: &str) {
 	let result = Policy::apply_prompt_guard_regex(

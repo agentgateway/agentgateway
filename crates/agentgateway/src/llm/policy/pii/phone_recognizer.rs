@@ -4,6 +4,7 @@ use once_cell::sync::Lazy;
 use phonenumber::{country, parse};
 use regex::Regex;
 
+use super::checksum;
 use super::recognizer::Recognizer;
 use super::recognizer_result::RecognizerResult;
 
@@ -108,8 +109,13 @@ fn split_numbers(
 	const MAX_NUMBER_WORDS: usize = 6;
 
 	let words: Vec<_> = WORD_RE.find_iter(run.as_str()).collect();
-	let excluded: Vec<bool> = words.iter().map(|w| contains_date(w.as_str())).collect();
-	let decimal: Vec<bool> = words.iter().map(|w| is_decimal(w.as_str())).collect();
+	let texts: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
+	let excluded: Vec<bool> = card_words(&texts)
+		.into_iter()
+		.zip(&texts)
+		.map(|(card, word)| card || contains_date(word))
+		.collect();
+	let decimal: Vec<bool> = texts.iter().map(|w| is_decimal(w)).collect();
 	// maximize digits covered, prefer fewer matches (implying each match is longer)
 	let mut score_from = vec![(0, Reverse(0)); words.len() + 1];
 	let mut first_number_from: Vec<Option<(usize, RecognizerResult)>> = vec![None; words.len() + 1];
@@ -161,6 +167,47 @@ fn split_numbers(
 		}
 	}
 	numbers
+}
+
+/// Marks spaced card layouts, Luhn-valid or not: a mistyped card is still not a phone.
+fn card_words(words: &[&str]) -> Vec<bool> {
+	const LAYOUTS: [&[usize]; 2] = [&[4, 4, 4, 4], &[4, 6, 5]];
+
+	let groups: Vec<&str> = words
+		.iter()
+		.map(|word| word.trim_matches(|c: char| !c.is_ascii_digit()))
+		.map(|group| {
+			if group.bytes().all(|b| b.is_ascii_digit()) {
+				group
+			} else {
+				""
+			}
+		})
+		.collect();
+	let mut card = vec![false; words.len()];
+	for luhn_only in [true, false] {
+		for layout in LAYOUTS {
+			// Luhn-valid cards of different layouts may share a word
+			let mut taken = if luhn_only {
+				vec![false; words.len()]
+			} else {
+				card.clone()
+			};
+			for (start, window) in groups.windows(layout.len()).enumerate().rev() {
+				let range = start..start + layout.len();
+				let fits = window.iter().zip(layout).all(|(g, &len)| g.len() == len);
+				if taken[range.clone()].contains(&true)
+					|| !fits
+					|| (luhn_only && !checksum::luhn(&window.concat()))
+				{
+					continue;
+				}
+				taken[range.clone()].fill(true);
+				card[range].fill(true);
+			}
+		}
+	}
+	card
 }
 
 /// True when the word holds a `YYYY-M-D` or `D-M-YYYY` date in 19xx or 20xx.
