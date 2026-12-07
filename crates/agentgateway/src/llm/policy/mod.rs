@@ -2,7 +2,6 @@ use ::http::HeaderMap;
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use http_body_util::BodyExt as _;
-use itertools::Itertools;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -1913,11 +1912,13 @@ impl Policy {
 		rgx: &RegexRules,
 		phase: GuardrailPhase,
 	) -> Option<RegexResult> {
-		let mut working: Option<String> = None;
 		let direction = match phase {
 			GuardrailPhase::Request => "request",
 			GuardrailPhase::Response => "response",
 		};
+		// Rules match the original text so one cannot break up another's match.
+		let mut matches: Vec<MaskMatch> = Vec::new();
+		let mut replacements: Vec<String> = Vec::new();
 
 		for r in &rgx.rules {
 			match r {
@@ -1929,7 +1930,7 @@ impl Policy {
 						Builtin::Email => &*pii::EMAIL,
 						Builtin::CaSin => &*pii::CA_SIN,
 					};
-					let results = pii::recognizer(rec, working.as_deref().unwrap_or(original_content));
+					let results = pii::recognizer(rec, original_content);
 					if results.is_empty() {
 						continue;
 					}
@@ -1943,29 +1944,18 @@ impl Policy {
 						Action::Audit => return Some(RegexResult::Audit),
 						Action::Reject => return Some(RegexResult::Reject),
 						Action::Mask => {
-							let replacement = format!("<{}>", results[0].entity_type);
-							let buf = working.get_or_insert_with(|| original_content.to_string());
-							// Replace in reverse order to avoid index shifting, coalescing overlaps
-							for range in results
-								.into_iter()
-								.map(|r| r.start..r.end)
-								.sorted_unstable_by(|a, b| b.start.cmp(&a.start).then_with(|| a.end.cmp(&b.end)))
-								.coalesce(|a, b| {
-									if b.end > a.start {
-										Ok(b.start..std::cmp::max(a.end, b.end))
-									} else {
-										Err((a, b))
-									}
-								}) {
-								buf.replace_range(range, &replacement);
-							}
+							let rule = replacements.len();
+							replacements.push(format!("<{}>", results[0].entity_type));
+							matches.extend(results.into_iter().map(|r| MaskMatch {
+								range: r.start..r.end,
+								rule,
+							}));
 						},
 					}
 				},
 				RegexRule::Regex { pattern } => {
-					let content = working.as_deref().unwrap_or(original_content);
 					if matches!(rgx.action, Action::Reject | Action::Audit) {
-						if pattern.is_match(content) {
+						if pattern.is_match(original_content) {
 							debug!(
 								pattern = pattern.as_str(),
 								action = ?rgx.action,
@@ -1982,7 +1972,7 @@ impl Policy {
 					}
 					// zero-width matches (e.g. `a*`) mask nothing; replacing them inserts placeholders
 					let ranges: Vec<std::ops::Range<usize>> = pattern
-						.find_iter(content)
+						.find_iter(original_content)
 						.map(|m| m.range())
 						.filter(|r| !r.is_empty())
 						.collect();
@@ -1995,15 +1985,20 @@ impl Policy {
 						direction,
 						"prompt guard pattern matched"
 					);
-					let buf = working.get_or_insert_with(|| original_content.to_string());
-					// Reverse order to avoid index shifting
-					for range in ranges.into_iter().rev() {
-						buf.replace_range(range, "<masked>");
-					}
+					let rule = replacements.len();
+					replacements.push("<masked>".to_string());
+					matches.extend(ranges.into_iter().map(|range| MaskMatch { range, rule }));
 				},
 			}
 		}
-		working.map(RegexResult::Mask)
+		if matches.is_empty() {
+			return None;
+		}
+		Some(RegexResult::Mask(mask_matches(
+			original_content,
+			matches,
+			&replacements,
+		)))
 	}
 
 	pub async fn apply_response_prompt_guard(
@@ -2140,6 +2135,34 @@ enum RegexResult {
 	Mask(String),
 	Reject,
 	Audit,
+}
+
+struct MaskMatch {
+	range: std::ops::Range<usize>,
+	rule: usize,
+}
+
+/// Overlapping matches become one placeholder named after the longest, so nothing matched leaks.
+fn mask_matches(content: &str, mut matches: Vec<MaskMatch>, replacements: &[String]) -> String {
+	matches.sort_unstable_by_key(|m| (m.range.start, m.rule));
+	let mut masked = String::with_capacity(content.len());
+	let mut copied = 0;
+	let mut matches = matches.into_iter().peekable();
+	while let Some(mut longest) = matches.next() {
+		let start = longest.range.start;
+		let mut end = longest.range.end;
+		while let Some(next) = matches.next_if(|next| next.range.start < end) {
+			end = end.max(next.range.end);
+			if next.range.len() > longest.range.len() {
+				longest = next;
+			}
+		}
+		masked.push_str(&content[copied..start]);
+		masked.push_str(&replacements[longest.rule]);
+		copied = end;
+	}
+	masked.push_str(&content[copied..]);
+	masked
 }
 
 #[apply(schema!)]
@@ -2985,6 +3008,68 @@ fn test_unmarshal_request_with_transformation_policy() {
   ],
 	"card 4111 1111 1111 1111 ok",
 	"card <CREDIT_CARD> ok",
+)]
+#[case::earlier_rule_inside_later_match(
+  vec![
+    RegexRule::Builtin { builtin: Builtin::PhoneNumber },
+    RegexRule::Builtin { builtin: Builtin::Email },
+  ],
+	"mail john.4155552671@example.com now",
+	"mail <EMAIL_ADDRESS> now",
+)]
+#[case::earlier_regex_inside_later_match(
+  vec![
+    RegexRule::Regex { pattern: regex::Regex::new(r"\d{4}").unwrap() },
+    RegexRule::Builtin { builtin: Builtin::CreditCard },
+  ],
+	"card 4111-1111-1111-1111 ok",
+	"card <CREDIT_CARD> ok",
+)]
+#[case::later_regex_does_not_match_placeholder(
+  vec![
+    RegexRule::Builtin { builtin: Builtin::Email },
+    RegexRule::Regex { pattern: regex::Regex::new("ADDRESS").unwrap() },
+  ],
+	"mail john@example.com now",
+	"mail <EMAIL_ADDRESS> now",
+)]
+#[case::partial_overlap_masked_as_longest(
+  vec![
+    RegexRule::Regex { pattern: regex::Regex::new(r"example\.com/secret").unwrap() },
+    RegexRule::Builtin { builtin: Builtin::Email },
+  ],
+	"mail john@example.com/secret now",
+	"mail <masked> now",
+)]
+#[case::same_span_first_rule_wins(
+  vec![
+    RegexRule::Builtin { builtin: Builtin::CaSin },
+    RegexRule::Builtin { builtin: Builtin::Ssn },
+  ],
+	"id 046454286 ok",
+	"id <CA_SIN> ok",
+)]
+#[case::adjacent_matches_stay_separate(
+  vec![RegexRule::Regex { pattern: regex::Regex::new(r"\d{2}").unwrap() }],
+	"id:1234",
+	"id:<masked><masked>",
+)]
+#[case::multibyte_text(
+  vec![
+    RegexRule::Builtin { builtin: Builtin::PhoneNumber },
+    RegexRule::Builtin { builtin: Builtin::Email },
+  ],
+	"mail jöhn.4155552671@example.com ñow",
+	"mail jö<EMAIL_ADDRESS> ñow",
+)]
+#[case::chained_overlaps_masked_as_one(
+  vec![
+    RegexRule::Regex { pattern: regex::Regex::new("abc").unwrap() },
+    RegexRule::Regex { pattern: regex::Regex::new("cdef").unwrap() },
+    RegexRule::Regex { pattern: regex::Regex::new("fgh").unwrap() },
+  ],
+	"é abcdefgh é",
+	"é <masked> é",
 )]
 #[case::phone_in_parens(
   vec![RegexRule::Builtin { builtin: Builtin::PhoneNumber }],
