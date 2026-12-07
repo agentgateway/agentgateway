@@ -135,7 +135,14 @@ impl<T: 'static> OptionExt<T> for Option<T> {
 }
 
 pub fn display<T: Display + 'static>(value: &T) -> ValueBag {
-	ValueBag::capture_display(value)
+	let any: &dyn std::any::Any = value;
+	if let Some(s) = any.downcast_ref::<crate::strng::Strng>() {
+		ValueBag::from(s.as_str())
+	} else if let Some(s) = any.downcast_ref::<String>() {
+		ValueBag::from(s.as_str())
+	} else {
+		ValueBag::capture_display(value)
+	}
 }
 
 pub fn debug<T: Debug + 'static>(value: &T) -> ValueBag {
@@ -224,6 +231,8 @@ pub fn log(level: &str, target: &str, kv: &[(&str, Option<ValueBag>)]) {
 					push_untrusted(buf, &v.0);
 				} else if let Some(v) = v.downcast_ref::<Untrusted<String>>() {
 					push_untrusted(buf, &v.0);
+				} else if let Some(v) = v.to_borrowed_str() {
+					buf.push_str(v);
 				} else {
 					write!(buf, "{v}")?;
 				}
@@ -306,7 +315,9 @@ fn write_json_log(
 			None => {},
 			Some(i) => {
 				s.serialize_key(k)?;
-				if i.to_i64().is_none()
+				if let Some(v) = i.to_borrowed_str() {
+					s.serialize_value(v)?;
+				} else if i.to_i64().is_none()
 					&& i.to_u64().is_none()
 					&& let Some(f) = i.to_f64()
 					&& f.is_finite()

@@ -433,7 +433,7 @@ pub struct MetricFields {
 
 #[derive(Clone, Debug)]
 pub struct OrderedStringMap<V> {
-	map: std::collections::HashMap<Box<str>, V>,
+	map: hashbrown::HashMap<Box<str>, V>,
 	order: Box<[Box<str>]>,
 }
 
@@ -510,7 +510,7 @@ where
 	fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
 		let items = iter.into_iter().collect_vec();
 		let order: Box<[Box<str>]> = items.iter().map(|(k, _)| k.as_ref().into()).collect();
-		let map: std::collections::HashMap<Box<str>, V> = items
+		let map: hashbrown::HashMap<Box<str>, V> = items
 			.into_iter()
 			.map(|(k, v)| (k.as_ref().into(), v))
 			.collect();
@@ -520,7 +520,7 @@ where
 
 impl LoggingFields {
 	pub fn has(&self, k: &str) -> bool {
-		self.remove.contains(k) || self.add.contains_key(k)
+		(!self.remove.is_empty() && self.remove.contains(k)) || self.add.contains_key(k)
 	}
 }
 
@@ -1843,6 +1843,10 @@ impl Drop for DropOnLog {
 			if !maybe_enable_log && !enable_trace && !log_store_enabled && !otlp_log_enabled {
 				return;
 			}
+			let passes_log_filter = (maybe_enable_log || log_store_enabled) && cel_exec.eval_filter();
+			if !passes_log_filter && !enable_trace && !otlp_log_enabled {
+				return;
+			}
 
 			let dur = format!("{}ms", duration.as_millis());
 			let route_duration = log
@@ -2274,7 +2278,7 @@ impl Drop for DropOnLog {
 
 			let mut extra_kv_capacity =
 				standard_raws.len() + trace_cost_fields.as_ref().map_or(0, |fields| fields.len());
-			if maybe_enable_log || log_store_enabled {
+			if passes_log_filter {
 				extra_kv_capacity += fields.add.len();
 			}
 			kv.reserve_exact(extra_kv_capacity);
@@ -2291,7 +2295,8 @@ impl Drop for DropOnLog {
 					crate::http::is_grpc_content_type(&request.headers)
 						.then(|| strng::new(request.path.path().trim_start_matches('/')))
 				});
-			let use_otel_stdout = maybe_enable_log
+			let use_otel_stdout = passes_log_filter
+				&& maybe_enable_log
 				&& matches!(
 					log.access_log_preset.as_ref(),
 					Some(crate::types::frontend::AccessLogPreset::Otel)
@@ -2368,11 +2373,7 @@ impl Drop for DropOnLog {
 				otel.emit(level, "request", &otlp_kv);
 			}
 
-			if maybe_enable_log || log_store_enabled {
-				let passes_log_filter = cel_exec.eval_filter();
-				if !passes_log_filter {
-					return;
-				}
+			if passes_log_filter {
 				kv.reserve(fields.add.len());
 				for (k, v) in &mut kv {
 					// Remove filtered lines, or things we are about to add
