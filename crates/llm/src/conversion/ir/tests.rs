@@ -487,6 +487,40 @@ fn refuses_forced_custom_tool_for_messages(#[case] tool_choice: Value) {
 	);
 }
 
+/// Messages takes `parallel_tool_calls` only inside a tool choice that allows tools.
+#[rstest]
+#[case::auto(json!("auto"), json!({"type": "auto", "disable_parallel_tool_use": true}), &[])]
+#[case::required(json!("required"), json!({"type": "any", "disable_parallel_tool_use": true}), &[])]
+#[case::none(json!("none"), json!({"type": "none"}), &["parallel_tool_calls"])]
+#[case::allowed_tools(
+	json!({"type": "allowed_tools", "allowed_tools": [{"mode": "auto", "tools": [{"type": "function", "function": {"name": "lookup"}}]}]}),
+	json!({"type": "auto", "disable_parallel_tool_use": true}),
+	&["tool_choice"]
+)]
+fn sends_completions_tool_choice(
+	#[case] tool_choice: Value,
+	#[case] expected: Value,
+	#[case] dropped: &[&str],
+) {
+	let (request, drops) = completions_to_messages(json!({
+		"model": "claude-sonnet-4-5",
+		"messages": [{"role": "user", "content": "hi"}],
+		"tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+		"tool_choice": tool_choice,
+		"parallel_tool_calls": false,
+	}))
+	.expect("translates");
+	let wire = serde_json::to_value(request).expect("messages request serializes");
+	assert_eq!(wire["tool_choice"], expected);
+	assert_eq!(
+		drops
+			.iter()
+			.map(|dropped| dropped.path.as_str())
+			.collect::<Vec<_>>(),
+		dropped
+	);
+}
+
 #[rstest]
 #[case::unset(None, None, &[])]
 #[case::priority(Some("priority"), Some("fast"), &[])]
@@ -771,6 +805,47 @@ fn splits_cache_from_input() {
 			"service_tier": "default",
 		})
 	);
+}
+
+/// A Messages reply is always finished, so a reply it cannot show as finished is refused.
+#[rstest]
+#[case::failed("failed", json!([]), "responses failed body cannot be represented by messages")]
+#[case::in_progress(
+	"in_progress",
+	json!([]),
+	"non-final responses body cannot be represented by messages"
+)]
+#[case::in_progress_message(
+	"completed",
+	json!([{"type": "message", "id": "msg_1", "role": "assistant", "status": "in_progress", "content": []}]),
+	"in-progress responses message cannot be represented by messages"
+)]
+#[case::namespaced_call(
+	"completed",
+	json!([{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}", "namespace": "docs", "status": "completed"}]),
+	"responses namespaced/caller function calls cannot be represented by messages"
+)]
+#[case::in_progress_call(
+	"completed",
+	json!([{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}", "status": "in_progress"}]),
+	"in-progress responses function call cannot be represented by messages"
+)]
+#[case::other_item(
+	"completed",
+	json!([{"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search", "query": "docs"}}]),
+	"responses output item cannot be represented by messages"
+)]
+fn refuses_reply_messages_cannot_show(
+	#[case] status: &str,
+	#[case] output: Value,
+	#[case] expected: &str,
+) {
+	let mut reply = reply(output, Value::Null);
+	reply.status = serde_json::from_value(json!(status)).expect("failed to parse status");
+	match ir::responses::reply::parse(reply, &mut ir::Drops::new(false)) {
+		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(reason.as_str(), expected),
+		other => panic!("expected a refusal, got {other:?}"),
+	}
 }
 
 /// The client's reply and what was left out of it.
