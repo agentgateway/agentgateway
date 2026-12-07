@@ -43,7 +43,16 @@ impl Recognizer for PhoneRecognizer {
 		}
 
 		let best_match = |span: &str, start: usize| -> Option<RecognizerResult> {
-			let candidate = span.trim_end_matches(|c: char| !c.is_ascii_digit());
+			let leading = span.trim_start_matches(['-', '.', ')']);
+			let mut start = start + (span.len() - leading.len());
+			let mut candidate = leading.trim_end_matches(|c: char| !c.is_ascii_digit());
+			// `(415-555-2671)` lost its closing paren above, `(415) 555-2671` keeps both
+			if let Some(rest) = candidate.strip_prefix('(')
+				&& !rest.contains(')')
+			{
+				candidate = rest;
+				start += 1;
+			}
 			let mut best: Option<RecognizerResult> = None;
 
 			for &region in &self.regions {

@@ -2986,6 +2986,11 @@ fn test_unmarshal_request_with_transformation_policy() {
 	"card 4111 1111 1111 1111 ok",
 	"card <CREDIT_CARD> ok",
 )]
+#[case::phone_in_parens(
+  vec![RegexRule::Builtin { builtin: Builtin::PhoneNumber }],
+	"Call (415-555-2671)",
+	"Call (<PHONE_NUMBER>)",
+)]
 fn test_apply_prompt_guard_regex_mask(
 	#[case] rules: Vec<RegexRule>,
 	#[case] input: &str,

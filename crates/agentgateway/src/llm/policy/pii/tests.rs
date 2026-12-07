@@ -794,3 +794,16 @@ fn test_phone_recognizer_skips_card_shaped_runs() {
 		],
 	);
 }
+
+#[test]
+fn test_phone_recognizer_trims_span_edges() {
+	let recognizer = PhoneRecognizer::new();
+	assert_spans(
+		&recognizer,
+		&[
+			("Call (415-555-2671)", &["415-555-2671"]),
+			("(415) 555-2671", &["(415) 555-2671"]),
+			("x 12 -415 555 2671", &["415 555 2671"]),
+		],
+	);
+}
