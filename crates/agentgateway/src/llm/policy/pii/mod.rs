@@ -7,6 +7,7 @@ use crate::llm::policy::pii::phone_recognizer::PhoneRecognizer;
 use crate::llm::policy::pii::recognizer::Recognizer;
 
 mod ca_sin_recognizer;
+mod checksum;
 mod credit_card_recognizer;
 mod email_recognizer;
 mod pattern_recognizer;

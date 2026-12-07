@@ -386,3 +386,14 @@ fn test_multiple_recognizers() {
 		"Expected at least 5 total matches, got {total_results}"
 	);
 }
+
+#[test]
+fn test_luhn() {
+	assert!(checksum::luhn("4111 1111 1111 1111"));
+	assert!(checksum::luhn("046-454-286"));
+	assert!(!checksum::luhn("4111111111111112"));
+	assert!(!checksum::luhn(""));
+	assert!(!checksum::luhn("12a4"));
+	assert!(!checksum::luhn("4111.1111"));
+	assert!(checksum::luhn("000000000"));
+}
