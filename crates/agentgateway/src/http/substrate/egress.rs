@@ -527,9 +527,7 @@ impl SubstrateEgress {
 				atespace: identity.atespace.clone(),
 				name: identity.actor_name.clone(),
 			}),
-			options: Some(protos::ateapi::mint_actor_certificate_request::Options {
-				uid: actor_uid.clone(),
-			}),
+			actor_uid: actor_uid.clone(),
 			certificate_signing_request: csr.der().to_vec(),
 		});
 		// TODO: Remove the opt-in when Substrate graduates EgressClientCertificates.

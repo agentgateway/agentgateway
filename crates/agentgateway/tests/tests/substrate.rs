@@ -44,14 +44,12 @@ fn substrate_control_api_wire_tags() {
 			atespace: "a".into(),
 			name: "b".into(),
 		}),
-		options: Some(protos::ateapi::mint_actor_certificate_request::Options {
-			uid: "uid-1".into(),
-		}),
+		actor_uid: "uid-1".into(),
 		certificate_signing_request: vec![1, 2, 3],
 	};
 	assert_eq!(
 		prost::Message::encode_to_vec(&request),
-		b"\x0a\x06\x0a\x01a\x12\x01b\x12\x03\x01\x02\x03\x1a\x07\x0a\x05uid-1",
+		b"\x0a\x06\x0a\x01a\x12\x01b\x12\x05uid-1\x1a\x03\x01\x02\x03",
 	);
 }
 

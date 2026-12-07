@@ -182,15 +182,10 @@ message MintActorJwtResponse {
 message MintActorCertificateRequest {
   // The actor's atespace and name are required.
   ObjectRef actor = 1;
-  bytes certificate_signing_request = 2;
-  // Optional preconditions for issuing the certificate.
-  Options options = 3;
-
-  message Options {
-    // UID of the actor referenced by MintActorCertificateRequest.actor.
-    // If unset, no UID precondition is applied.
-    string uid = 1;
-  }
+  // UID of the actor. Substrate fails the request with ABORTED if it does not
+  // match the current actor named by actor.
+  string actor_uid = 2;
+  bytes certificate_signing_request = 3;
 }
 
 message MintActorCertificateResponse {
