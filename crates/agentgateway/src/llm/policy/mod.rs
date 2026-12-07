@@ -2999,6 +2999,10 @@ fn test_apply_prompt_guard_regex_mask(
 
 #[cfg(test)]
 #[rstest::rstest]
+#[case::ssn_decimal(
+	vec![RegexRule::Builtin { builtin: Builtin::Ssn }],
+	"x 1.536904413",
+)]
 #[case::ca_sin_decimal(
 	vec![RegexRule::Builtin { builtin: Builtin::CaSin }],
 	"The coefficient is -0.000088782.",
