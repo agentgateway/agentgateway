@@ -904,9 +904,6 @@ pub struct RouteName {
 }
 
 impl RouteName {
-	pub fn as_route_name(&self) -> Strng {
-		strng::format!("{}/{}", self.namespace, self.name)
-	}
 	pub fn as_route_target_ref(&self) -> PolicyTargetRef {
 		PolicyTargetRef::Route {
 			name: self.name.as_ref(),
@@ -3592,12 +3589,11 @@ impl TryFrom<&str> for Target {
 
 impl Display for Target {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let str = match self {
-			Target::Address(addr) => addr.to_string(),
-			Target::Hostname(hostname, port) => format!("{hostname}:{port}"),
-			Target::UnixSocket(path) => format!("unix:{}", path.display()),
-		};
-		write!(f, "{str}")
+		match self {
+			Target::Address(addr) => write!(f, "{addr}"),
+			Target::Hostname(hostname, port) => write!(f, "{hostname}:{port}"),
+			Target::UnixSocket(path) => write!(f, "unix:{}", path.display()),
+		}
 	}
 }
 

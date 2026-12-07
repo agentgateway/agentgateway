@@ -1639,7 +1639,7 @@ impl HTTPProxy {
 				.extensions_mut()
 				.insert(BackendRequestTimeout(backend_timeout));
 		}
-		let upgrade_req_headers = req.headers().clone();
+		let upgrade_req_headers = req_upgrade.is_some().then(|| req.headers().clone());
 		let mut req_opt = Some(req);
 		let timeout = response_policies
 			.timeout
@@ -1714,7 +1714,7 @@ impl HTTPProxy {
 				resp.extensions_mut().insert(RealtimeGuardContext {
 					prompt_guard,
 					policy_client,
-					req_headers: upgrade_req_headers,
+					req_headers: upgrade_req_headers.unwrap_or_default(),
 					request_snapshot: log.request_snapshot.clone(),
 				});
 			}
@@ -3634,7 +3634,7 @@ pub fn build_service_call(
 		return Ok(BackendCall {
 			static_target: false,
 			target: destination.clone(),
-			span_target: Some(strng::format!("{}:{port}", svc.hostname)),
+			span_target: Some(Target::Hostname(svc.hostname.clone(), port)),
 			http_version_override,
 			transport_override: None,
 			hbone_port: agent_hbone::DEFAULT_HBONE_PORT,
@@ -3819,7 +3819,7 @@ pub fn build_service_call(
 	Ok(BackendCall {
 		static_target: false,
 		target,
-		span_target: Some(strng::format!("{}:{port}", svc.hostname)),
+		span_target: Some(Target::Hostname(svc.hostname.clone(), port)),
 		http_version_override,
 		transport_override,
 		hbone_port,
@@ -5015,16 +5015,21 @@ fn set_destination_hostname(req: &mut Request) {
 		.uri()
 		.authority()
 		.map(|authority| authority.host())
-		.and_then(normalize_hostname)
-		.map(strng::new);
+		.and_then(normalize_hostname);
 	if let Some(destination) = req.extensions_mut().get_mut::<cel::DestinationContext>() {
 		destination.hostname = hostname;
 	}
 }
 
-fn normalize_hostname(hostname: &str) -> Option<String> {
+fn normalize_hostname(hostname: &str) -> Option<Strng> {
 	let hostname = hostname.strip_suffix('.').unwrap_or(hostname);
-	(!hostname.is_empty()).then(|| hostname.to_ascii_lowercase())
+	if hostname.is_empty() {
+		None
+	} else if hostname.bytes().any(|b| b.is_ascii_uppercase()) {
+		Some(strng::new(hostname.to_ascii_lowercase()))
+	} else {
+		Some(strng::new(hostname))
+	}
 }
 
 #[cfg(test)]
@@ -5126,7 +5131,7 @@ fn apply_internal_path(req: &mut Request, internal: &InternalBackend) -> Result<
 pub struct BackendCall {
 	static_target: bool,
 	pub target: Target,
-	pub span_target: Option<Strng>,
+	pub span_target: Option<Target>,
 	pub http_version_override: Option<::http::Version>,
 	pub transport_override: Option<(InboundProtocol, Vec<Identity>)>,
 	pub hbone_port: u16,
@@ -5143,7 +5148,7 @@ impl BackendCall {
 
 	pub fn from_shared(target: Target, backend_policies: Arc<BackendPolicies>) -> Self {
 		let span_target = match &target {
-			Target::Hostname(hostname, port) => Some(strng::format!("{hostname}:{port}")),
+			Target::Hostname(..) => Some(target.clone()),
 			Target::Address(_) | Target::UnixSocket(_) => None,
 		};
 		Self {
