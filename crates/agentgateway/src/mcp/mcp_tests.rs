@@ -739,6 +739,61 @@ async fn multiplex_never_prefix_drops_ambiguous_names() {
 }
 
 #[tokio::test]
+async fn multiplex_list_skips_targets_without_method() {
+	let full = mock_streamable_http_server(true).await;
+	let tools_only = mock_tools_only_streamable_http_server(rmcp::ErrorData::new(
+		rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+		"Method not found",
+		None,
+	))
+	.await;
+	let t = never_prefix_proxy(
+		vec![
+			("full", full.addr, false),
+			("tools", tools_only.addr, false),
+		],
+		true,
+	);
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = mcp_streamable_client(io).await;
+
+	let resources = client.list_resources(None).await.unwrap();
+	assert!(
+		resources
+			.resources
+			.iter()
+			.any(|r| r.uri.ends_with("memo://insights")),
+		"{resources:?}"
+	);
+	let prompts = client.list_prompts(None).await.unwrap();
+	assert!(
+		prompts.prompts.iter().any(|p| p.name == "example_prompt"),
+		"{prompts:?}"
+	);
+	client.list_resource_templates(None).await.unwrap();
+	let tools = client.list_tools(None).await.unwrap();
+	let names = tools.tools.iter().map(|t| t.name.to_string()).collect_vec();
+	assert!(names.contains(&"tools_only".to_string()), "{names:?}");
+	assert!(names.contains(&"echo".to_string()), "{names:?}");
+}
+
+#[tokio::test]
+async fn multiplex_list_fails_closed_on_other_target_errors() {
+	let full = mock_streamable_http_server(true).await;
+	let broken =
+		mock_tools_only_streamable_http_server(rmcp::ErrorData::internal_error("boom", None)).await;
+	let t = never_prefix_proxy(
+		vec![("full", full.addr, false), ("broken", broken.addr, false)],
+		true,
+	);
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = mcp_streamable_client(io).await;
+
+	assert!(client.list_resources(None).await.is_err());
+	assert!(client.list_prompts(None).await.is_err());
+}
+
+#[tokio::test]
 async fn list_tools_follows_gateway_cursor() {
 	let paging = mock_paging_streamable_http_server().await;
 	let other = mock_streamable_http_server(true).await;
@@ -6360,6 +6415,44 @@ async fn serve_mock_handler<S: rmcp::ServerHandler + Clone + Send + Sync + 'stat
 	}
 }
 
+async fn mock_tools_only_streamable_http_server(list_error: rmcp::ErrorData) -> MockServer {
+	use mockserver::ToolsOnlyServer;
+	use rmcp::transport::streamable_http_server::StreamableHttpService;
+	use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+	agent_core::telemetry::testing::setup_test_logging();
+
+	let service = StreamableHttpService::new(
+		move || {
+			Ok(ToolsOnlyServer {
+				list_error: list_error.clone(),
+			})
+		},
+		LocalSessionManager::default().into(),
+		StreamableHttpServerConfig::default()
+			.with_sse_retry(None)
+			.with_sse_keep_alive(None)
+			.with_legacy_session_mode(true)
+			.with_json_response(false),
+	);
+
+	let (tx, rx) = tokio::sync::oneshot::channel();
+	let router = axum::Router::new().nest_service("/mcp", service);
+	let tcp_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = tcp_listener.local_addr().unwrap();
+	tokio::spawn(async move {
+		let _ = axum::serve(tcp_listener, router)
+			.with_graceful_shutdown(async {
+				let _ = rx.await;
+			})
+			.await;
+	});
+	MockServer {
+		addr,
+		init_counter: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
+		_cancel: tx,
+	}
+}
+
 async fn mock_apps_streamable_http_server() -> MockServer {
 	mock_apps_streamable_http_server_with_init_capture().await.0
 }
@@ -6996,6 +7089,53 @@ mod mockserver {
 				Some((ttl, scope)) => result.with_ttl_ms(ttl).with_cache_scope(scope),
 				None => result,
 			})
+		}
+	}
+
+	#[derive(Clone)]
+	pub struct ToolsOnlyServer {
+		pub list_error: McpError,
+	}
+
+	impl ServerHandler for ToolsOnlyServer {
+		fn get_info(&self) -> ServerConfig {
+			ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+		}
+
+		async fn list_tools(
+			&self,
+			_: Option<PaginatedRequestParams>,
+			_: RequestContext<RoleServer>,
+		) -> Result<ListToolsResult, McpError> {
+			let schema = Arc::new(json!({"type": "object"}).as_object().cloned().unwrap());
+			Ok(ListToolsResult {
+				tools: vec![Tool::new("tools_only", "tools-only target", schema)],
+				..Default::default()
+			})
+		}
+
+		async fn list_prompts(
+			&self,
+			_: Option<PaginatedRequestParams>,
+			_: RequestContext<RoleServer>,
+		) -> Result<ListPromptsResult, McpError> {
+			Err(self.list_error.clone())
+		}
+
+		async fn list_resources(
+			&self,
+			_: Option<PaginatedRequestParams>,
+			_: RequestContext<RoleServer>,
+		) -> Result<ListResourcesResult, McpError> {
+			Err(self.list_error.clone())
+		}
+
+		async fn list_resource_templates(
+			&self,
+			_: Option<PaginatedRequestParams>,
+			_: RequestContext<RoleServer>,
+		) -> Result<ListResourceTemplatesResult, McpError> {
+			Err(self.list_error.clone())
 		}
 	}
 }
