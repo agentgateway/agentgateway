@@ -1603,3 +1603,6 @@ pub fn read_speed(tier: &wire::ServiceTier) -> Option<Speed> {
 		| wire::ServiceTier::Unknown(_) => None,
 	}
 }
+
+#[cfg(test)]
+mod tests;

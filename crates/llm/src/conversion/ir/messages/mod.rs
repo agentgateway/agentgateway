@@ -1534,3 +1534,6 @@ pub fn served_speed(speed: Option<&wire::Speed>) -> Option<Speed> {
 		wire::Speed::Standard | wire::Speed::Unknown(_) => None,
 	}
 }
+
+#[cfg(test)]
+mod tests;

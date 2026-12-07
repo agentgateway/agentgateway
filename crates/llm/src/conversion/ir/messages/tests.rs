@@ -1,0 +1,91 @@
+use rstest::rstest;
+use serde_json::{Value, json};
+
+use crate::conversion::ir::tests::{request_with, translate_request};
+use crate::conversion::ir::{self, DropReason, Effort, Reasoning, ReasoningField, ReasoningMode};
+use crate::{AIError, types};
+
+const BUDGET: ReasoningField<ReasoningMode> = ReasoningField::new(
+	ReasoningMode::Budget {
+		tokens: ReasoningField::new(1024, "thinking.budget_tokens"),
+		fallback_effort: Effort::Low,
+	},
+	"thinking",
+);
+
+#[test]
+fn requires_max_tokens() {
+	let request: types::messages::Request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"messages": [{"role": "user", "content": "hello"}],
+	}))
+	.expect("failed to parse request");
+	assert!(matches!(
+		translate_request(&request),
+		Err(AIError::RequestParsing(..))
+	));
+}
+
+/// A block on the wrong side of the conversation is left unread rather than moved to another turn.
+#[rstest]
+#[case::call_in_user_turn(
+	"user",
+	json!({"type": "tool_use", "id": "call_1", "name": "lookup", "input": {}})
+)]
+#[case::result_in_assistant_turn(
+	"assistant",
+	json!({"type": "tool_result", "tool_use_id": "call_1", "content": "ok"})
+)]
+#[case::reasoning_in_user_turn(
+	"user",
+	json!({"type": "thinking", "thinking": "hmm", "signature": "sig"})
+)]
+fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 64,
+		"messages": [{"role": role, "content": [{"type": "text", "text": "hi"}, block]}],
+	}))
+	.expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let read = ir::messages::request::parse(&request, &mut dropped).expect("reads");
+	assert_eq!(read.history.len(), 1);
+	assert_eq!(
+		dropped
+			.list
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![("messages[0].content[1]", DropReason::Unread)]
+	);
+}
+
+#[rstest]
+#[case::budget(
+	json!({"thinking": {"type": "enabled", "budget_tokens": 1024}}),
+	Reasoning { mode: Some(BUDGET), effort: None, display: None }
+)]
+#[case::budget_with_effort(
+	json!({
+		"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"},
+		"output_config": {"effort": "max"},
+	}),
+	Reasoning {
+		mode: Some(BUDGET),
+		effort: Some(ReasoningField::new(Effort::Max, "output_config.effort")),
+		display: Some(ReasoningField::new("summarized".to_string(), "thinking.display")),
+	}
+)]
+#[case::effort_only(
+	json!({"output_config": {"effort": "medium"}}),
+	Reasoning {
+		mode: None,
+		effort: Some(ReasoningField::new(Effort::Medium, "output_config.effort")),
+		display: None,
+	}
+)]
+fn reads_reasoning(#[case] fields: Value, #[case] expected: Reasoning) {
+	let read =
+		ir::messages::request::parse(&request_with(fields), &mut ir::Drops::new(false)).expect("reads");
+	assert_eq!(read.reasoning, expected);
+}

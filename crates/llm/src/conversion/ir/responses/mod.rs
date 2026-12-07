@@ -848,3 +848,6 @@ fn read_speed(tier: &ServiceTierResponses) -> Option<Speed> {
 		| ServiceTierResponses::Scale => None,
 	}
 }
+
+#[cfg(test)]
+mod tests;

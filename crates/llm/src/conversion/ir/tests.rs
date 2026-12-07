@@ -6,9 +6,7 @@ use std::fs;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use crate::conversion::ir::{
-	self, DropReason, Dropped, Effort, Reasoning, ReasoningField, ReasoningMode,
-};
+use crate::conversion::ir::{self, DropReason, Dropped};
 use crate::conversion::responses::from_messages;
 use crate::types::messages::typed::MessagesResponse;
 use crate::types::responses::typed as responses;
@@ -122,40 +120,6 @@ fn joins_consecutive_assistant_messages_for_completions() {
 	assert_eq!(wire["messages"].as_array().map(Vec::len), Some(2));
 }
 
-/// A block on the wrong side of the conversation is left unread rather than moved to another turn.
-#[rstest]
-#[case::call_in_user_turn(
-	"user",
-	json!({"type": "tool_use", "id": "call_1", "name": "lookup", "input": {}})
-)]
-#[case::result_in_assistant_turn(
-	"assistant",
-	json!({"type": "tool_result", "tool_use_id": "call_1", "content": "ok"})
-)]
-#[case::reasoning_in_user_turn(
-	"user",
-	json!({"type": "thinking", "thinking": "hmm", "signature": "sig"})
-)]
-fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
-	let request = serde_json::from_value(json!({
-		"model": "gpt-5.6-luna",
-		"max_tokens": 64,
-		"messages": [{"role": role, "content": [{"type": "text", "text": "hi"}, block]}],
-	}))
-	.expect("failed to parse request");
-	let mut dropped = ir::Drops::new(true);
-	let read = ir::messages::request::parse(&request, &mut dropped).expect("reads");
-	assert_eq!(read.history.len(), 1);
-	assert_eq!(
-		dropped
-			.list
-			.iter()
-			.map(|dropped| (dropped.path.as_str(), dropped.reason))
-			.collect::<Vec<_>>(),
-		vec![("messages[0].content[1]", DropReason::Unread)]
-	);
-}
-
 fn drop_request() -> types::messages::Request {
 	serde_json::from_value(json!({
 		"model": "gpt-5.6-terra",
@@ -244,46 +208,6 @@ fn refuses_document(
 	assert_eq!(refusal(user_content(&part)), error);
 }
 
-#[test]
-fn refuses_max_tokens_over_u32() {
-	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
-	request["max_tokens"] = json!(u64::from(u32::MAX) + 1);
-	assert_eq!(
-		refusal(request),
-		"max output tokens exceed responses max_output_tokens range"
-	);
-}
-
-#[test]
-fn refuses_completions_max_tokens_over_u32() {
-	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
-	request["max_tokens"] = json!(u64::from(u32::MAX) + 1);
-	let request = serde_json::from_value(request).expect("failed to parse request");
-	match translate_completions(&request) {
-		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
-			reason.as_str(),
-			"max output tokens exceed completions max_completion_tokens range"
-		),
-		other => panic!("expected a refusal, got {other:?}"),
-	}
-}
-
-#[test]
-fn refuses_completions_choice_of_dropped_tool() {
-	let fixture = fs::read_to_string("src/tests/requests/messages/server_tools.json")
-		.expect("failed to read fixture");
-	let mut request: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
-	request["tool_choice"] = json!({"type": "tool", "name": "web_search"});
-	let request = serde_json::from_value(request).expect("failed to parse request");
-	match translate_completions(&request) {
-		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
-			reason.as_str(),
-			"tool_choice requires a tool that completions cannot send"
-		),
-		other => panic!("expected a refusal, got {other:?}"),
-	}
-}
-
 /// Chat Completions cannot send a search result, so its cache mark moves to the text before it.
 #[test]
 fn keeps_completions_cache_mark_of_dropped_search_result() {
@@ -323,19 +247,6 @@ fn keeps_completions_choice_of_undeclared_tool() {
 		serde_json::to_value(request.tool_choice).expect("tool choice serializes"),
 		json!({"type": "function", "function": {"name": "missing"}})
 	);
-}
-
-#[test]
-fn requires_max_tokens() {
-	let request: types::messages::Request = serde_json::from_value(json!({
-		"model": "gpt-5.6-luna",
-		"messages": [{"role": "user", "content": "hello"}],
-	}))
-	.expect("failed to parse request");
-	assert!(matches!(
-		translate_request(&request),
-		Err(AIError::RequestParsing(..))
-	));
 }
 
 /// Responses has no media in assistant turns, so their sources go unchecked.
@@ -391,44 +302,6 @@ fn parallel_tool_calls(#[case] disable: Option<bool>, #[case] expected: Option<b
 		expected.map(Value::Bool)
 	);
 }
-
-#[rstest]
-#[case::budget(
-	json!({"thinking": {"type": "enabled", "budget_tokens": 1024}}),
-	Reasoning { mode: Some(BUDGET), effort: None, display: None }
-)]
-#[case::budget_with_effort(
-	json!({
-		"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"},
-		"output_config": {"effort": "max"},
-	}),
-	Reasoning {
-		mode: Some(BUDGET),
-		effort: Some(ReasoningField::new(Effort::Max, "output_config.effort")),
-		display: Some(ReasoningField::new("summarized".to_string(), "thinking.display")),
-	}
-)]
-#[case::effort_only(
-	json!({"output_config": {"effort": "medium"}}),
-	Reasoning {
-		mode: None,
-		effort: Some(ReasoningField::new(Effort::Medium, "output_config.effort")),
-		display: None,
-	}
-)]
-fn reads_reasoning(#[case] fields: Value, #[case] expected: Reasoning) {
-	let read =
-		ir::messages::request::parse(&request_with(fields), &mut ir::Drops::new(false)).expect("reads");
-	assert_eq!(read.reasoning, expected);
-}
-
-const BUDGET: ReasoningField<ReasoningMode> = ReasoningField::new(
-	ReasoningMode::Budget {
-		tokens: ReasoningField::new(1024, "thinking.budget_tokens"),
-		fallback_effort: Effort::Low,
-	},
-	"thinking",
-);
 
 #[rstest]
 #[case::effort_only(json!({"output_config": {"effort": "medium"}}), json!({"effort": "medium"}), &[])]
@@ -680,7 +553,7 @@ fn completions_to_messages(
 }
 
 /// The request sent upstream and what was left out of it.
-fn translate_request(
+pub(super) fn translate_request(
 	request: &types::messages::Request,
 ) -> Result<(types::responses::Request, Vec<Dropped>), AIError> {
 	let mut dropped = ir::Drops::new(true);
@@ -689,7 +562,7 @@ fn translate_request(
 	Ok((request, dropped.list))
 }
 
-fn translate_completions(
+pub(super) fn translate_completions(
 	request: &types::messages::Request,
 ) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
 	let mut dropped = ir::Drops::new(true);
@@ -698,7 +571,7 @@ fn translate_completions(
 	Ok((request, dropped.list))
 }
 
-fn refusal(request: Value) -> String {
+pub(super) fn refusal(request: Value) -> String {
 	let request: types::messages::Request =
 		serde_json::from_value(request).expect("failed to parse request");
 	match translate_request(&request) {
@@ -708,7 +581,7 @@ fn refusal(request: Value) -> String {
 }
 
 /// A one-message request with `fields` added at the top level.
-fn request_with(fields: Value) -> types::messages::Request {
+pub(super) fn request_with(fields: Value) -> types::messages::Request {
 	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
 	let Value::Object(fields) = fields else {
 		panic!("fields are an object");
@@ -719,7 +592,7 @@ fn request_with(fields: Value) -> types::messages::Request {
 	serde_json::from_value(request).expect("failed to parse request")
 }
 
-fn user_content(part: &Value) -> Value {
+pub(super) fn user_content(part: &Value) -> Value {
 	json!({
 		"model": "gpt-5.6-luna",
 		"max_tokens": 1024,
@@ -773,35 +646,6 @@ fn records_reply_drops() {
 		])
 	);
 	assert_eq!(wire["stop_reason"], "tool_use");
-}
-
-#[test]
-fn records_completions_reply_drops() {
-	let reply = completions_reply(&json!([
-		{"index": 0, "finish_reason": "tool_calls", "message": {
-			"role": "assistant",
-			"content": null,
-			"tool_calls": [
-				{"type": "function", "id": "call_1", "function": {"name": "lookup", "arguments": "{\"q\":\"docs\"}"}},
-				{"type": "custom", "id": "call_2", "custom": {"name": "grep", "input": "docs"}},
-			],
-		}},
-		{"index": 1, "finish_reason": "stop", "message": {"role": "assistant", "content": "other"}},
-	]));
-	let mut dropped = ir::Drops::new(true);
-	ir::completions::reply::parse(reply, &mut dropped).expect("parses");
-	let dropped = dropped
-		.list
-		.iter()
-		.map(|dropped| (dropped.path.as_str(), dropped.reason))
-		.collect::<Vec<_>>();
-	assert_eq!(
-		dropped,
-		vec![
-			("choices[1]", DropReason::Unread),
-			("choices[0].message.tool_calls[1]", DropReason::Unread),
-		]
-	);
 }
 
 /// A legacy `function_call` is not read, so the reply has no call to run and ends the turn.
@@ -1029,7 +873,7 @@ fn messages_to_completions(
 }
 
 /// A buffered Chat Completions reply with `choices` and no usage.
-fn completions_reply(choices: &Value) -> types::completions::typed::Response {
+pub(super) fn completions_reply(choices: &Value) -> types::completions::typed::Response {
 	serde_json::from_value(json!({
 		"id": "chatcmpl-1",
 		"object": "chat.completion",
