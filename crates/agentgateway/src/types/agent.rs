@@ -904,9 +904,6 @@ pub struct RouteName {
 }
 
 impl RouteName {
-	pub fn as_route_name(&self) -> Strng {
-		strng::format!("{}/{}", self.namespace, self.name)
-	}
 	pub fn as_route_target_ref(&self) -> PolicyTargetRef {
 		PolicyTargetRef::Route {
 			name: self.name.as_ref(),

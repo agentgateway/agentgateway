@@ -40,7 +40,7 @@ use crate::proxy::{ProxyResponseReason, dtrace};
 use crate::telemetry::metrics::{
 	CostCatalogLookupLabels, ErrorTypeLabel, GenAIErrorType, GenAILabels, GenAILabelsTokenUsage,
 	GenAIRequestDurationLabels, HTTPLabels, MCPCall, MCPOutcome, Metrics, OutboundCallKind,
-	OutboundCallLabels, RouteIdentifier, SubstrateRouteLabels, http_method_label,
+	NamespacedName, OutboundCallLabels, RouteIdentifier, SubstrateRouteLabels, http_method_label,
 };
 use crate::telemetry::trc::TraceParent;
 use crate::telemetry::{log_store, semconv, trc};
@@ -1586,10 +1586,20 @@ impl Drop for DropOnLog {
 				gateway: log
 					.listener_name
 					.as_ref()
-					.map(|l| l.as_gateway_name())
+					.map(|l| NamespacedName {
+						namespace: l.gateway_namespace.clone(),
+						name: l.gateway_name.clone(),
+					})
 					.into(),
 				listener: log.listener_name.as_ref().map(|l| &l.listener_name).into(),
-				route: log.route_name.as_ref().map(|l| l.as_route_name()).into(),
+				route: log
+					.route_name
+					.as_ref()
+					.map(|l| NamespacedName {
+						namespace: l.namespace.clone(),
+						name: l.name.clone(),
+					})
+					.into(),
 				route_rule: log
 					.route_name
 					.as_ref()
@@ -1953,7 +1963,7 @@ impl Drop for DropOnLog {
 					"request.id",
 					emit_ids.then_some(log.request_id).flatten().map(Into::into),
 				),
-				("gateway", route_identifier.gateway.as_deref().map(display)),
+				("gateway", route_identifier.gateway.as_ref().map(display)),
 				(
 					"listener",
 					route_identifier.listener.as_deref().map(display),
@@ -1962,7 +1972,7 @@ impl Drop for DropOnLog {
 					"route_rule",
 					route_identifier.route_rule.as_deref().map(display),
 				),
-				("route", route_identifier.route.as_deref().map(display)),
+				("route", route_identifier.route.as_ref().map(display)),
 				("endpoint", log.endpoint.display()),
 				("src.addr", Some(display(&log.tcp_info.peer_addr))),
 				(
