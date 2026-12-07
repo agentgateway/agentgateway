@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_core::metrics::{CustomField, EncodeArc};
+use agent_core::metrics::{CustomField, EncodeArc, Prehashed};
 use agent_core::strng::{RichStrng, Strng};
 use agent_core::telemetry::{
 	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted, untrusted,
@@ -1718,6 +1718,7 @@ impl Drop for DropOnLog {
 					}),
 			);
 			http_labels.custom = custom_metric_fields.clone();
+			let http_labels = Prehashed::new(http_labels);
 			if !is_tcp {
 				log.metrics.requests.get_or_create(&http_labels).inc();
 			}
@@ -1755,7 +1756,7 @@ impl Drop for DropOnLog {
 					.inc_by(retry_count as u64);
 			}
 			if !is_tcp {
-				let labels = http_labels.into();
+				let labels = http_labels.into_inner().into();
 				if let Some(duration) = log.request_processing_duration {
 					log
 						.metrics
