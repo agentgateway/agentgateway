@@ -486,7 +486,7 @@ impl SubstrateEgress {
 	) -> Result<ClientCertificate, ProxyError> {
 		use protos::ateapi::ActorCertificateKeyType;
 		let algorithm = match key_type {
-			ActorCertificateKeyType::EcdsaP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+			ActorCertificateKeyType::EcdsaP384 => &rcgen::PKCS_ECDSA_P384_SHA384,
 			ActorCertificateKeyType::Unspecified => {
 				return Err(ProxyError::SubstrateEgressDenied(
 					"unsupported actor client certificate key type".to_owned(),
@@ -1012,7 +1012,7 @@ mod tests {
 				policy.actor_client_certificate(
 					&client,
 					&identity,
-					protos::ateapi::ActorCertificateKeyType::EcdsaP256
+					protos::ateapi::ActorCertificateKeyType::EcdsaP384
 				),
 			)
 		})
@@ -1229,7 +1229,7 @@ mod tests {
 		actor_name: &str,
 		client_auth: bool,
 	) -> (Vec<CertificateDer<'static>>, rcgen::KeyPair) {
-		let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+		let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
 		let certificate = actor_certificate_params(actor_name, client_auth)
 			.self_signed(&key)
 			.unwrap();
@@ -1290,7 +1290,7 @@ mod tests {
 			policy.actor_client_certificate(
 				&client,
 				identity,
-				protos::ateapi::ActorCertificateKeyType::EcdsaP256,
+				protos::ateapi::ActorCertificateKeyType::EcdsaP384,
 			)
 		};
 		let first = fetch(&identity).await.unwrap().leaf_sha256();

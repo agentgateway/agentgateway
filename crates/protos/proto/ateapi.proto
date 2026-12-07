@@ -129,7 +129,7 @@ message ActorClientCertificateSource {
 
 enum ActorCertificateKeyType {
   ACTOR_CERTIFICATE_KEY_TYPE_UNSPECIFIED = 0;
-  ACTOR_CERTIFICATE_KEY_TYPE_ECDSA_P256 = 1;
+  ACTOR_CERTIFICATE_KEY_TYPE_ECDSA_P384 = 1;
 }
 
 message TLSPassthroughRule {
