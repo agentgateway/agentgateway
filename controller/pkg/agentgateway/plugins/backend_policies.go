@@ -278,7 +278,7 @@ func translateBackendMCPGuardrails(ctx PolicyCtx, policy *agentgateway.Agentgate
 		case p.Remote != nil:
 			be, inlinePolicies, _, err := buildPolicyBackendEndpoint(ctx, p.Remote.PolicyBackendEndpoint, policy.Namespace)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("failed to build mcpGuardrails: %v", err))
+				errs = append(errs, fmt.Errorf("failed to build mcpGuardrails: %w", err))
 			}
 			metadata := castCELMap(p.Remote.Metadata, func(key string, expr agentgateway.CELExpression) {
 				errs = append(errs, fmt.Errorf("mcpGuardrails metadata %q is not a valid CEL expression: %s", key, expr))

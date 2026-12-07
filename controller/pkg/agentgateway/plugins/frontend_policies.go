@@ -90,7 +90,7 @@ func translateFrontendTracing(ctx PolicyCtx, policy *agentgateway.AgentgatewayPo
 	var errs []error
 	provider, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, tracing.PolicyBackendEndpoint, policy.Namespace)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("failed to translate tracing backend: %v", err))
+		errs = append(errs, fmt.Errorf("failed to translate tracing backend: %w", err))
 	}
 
 	var addAttributes []*api.FrontendPolicySpec_TracingAttribute
@@ -237,7 +237,7 @@ func translateFrontendAccessLog(ctx PolicyCtx, policy *agentgateway.Agentgateway
 	if otlp := logging.Otlp; otlp != nil {
 		provider, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, otlp.PolicyBackendEndpoint, policy.Namespace)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("failed to translate access log OTLP backend: %v", err))
+			errs = append(errs, fmt.Errorf("failed to translate access log OTLP backend: %w", err))
 		}
 
 		var protocol api.FrontendPolicySpec_Logging_OtlpAccessLog_Protocol

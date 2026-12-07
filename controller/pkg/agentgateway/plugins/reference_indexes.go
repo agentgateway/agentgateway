@@ -273,7 +273,7 @@ func DefaultReferenceTypes(agw *AgwCollections) ReferenceTypes {
 			default:
 				return nil, &BackendReferenceError{
 					Reason:  BackendReferenceErrorReasonInvalidKind,
-					Message: fmt.Sprintf("unsupported backend %v", gk),
+					Message: fmt.Sprintf("unsupported backend kind %q in group %q; kinds are case-sensitive (for example Service or AgentgatewayBackend)", gk.Kind, gk.Group),
 				}
 			}
 		},
