@@ -10,6 +10,7 @@ mod ca_sin_recognizer;
 mod checksum;
 mod credit_card_recognizer;
 mod email_recognizer;
+mod numeric;
 mod pattern_recognizer;
 mod phone_recognizer;
 mod recognizer;

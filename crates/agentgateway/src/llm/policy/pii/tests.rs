@@ -1,4 +1,5 @@
 use crate::llm::policy::pii::email_recognizer::EmailRecognizer;
+use crate::llm::policy::pii::pattern_recognizer::{Boundary, PatternOptions, PatternRecognizer};
 use crate::llm::policy::pii::phone_recognizer::PhoneRecognizer;
 use crate::llm::policy::pii::recognizer::Recognizer;
 use crate::llm::policy::pii::url_recognizer::UrlRecognizer;
@@ -321,7 +322,7 @@ fn test_ca_sin_recognizer_mixed_formats() {
 
 #[test]
 fn test_pattern_recognizer() {
-	let mut recognizer = pattern_recognizer::PatternRecognizer::new("TEST", vec!["test".to_string()]);
+	let mut recognizer = PatternRecognizer::new("TEST", vec!["test".to_string()]);
 	recognizer.add_pattern("test", r"\btest\b", 1.0);
 	let results = recognizer.recognize("this is a test string");
 	assert_eq!(
@@ -396,4 +397,168 @@ fn test_luhn() {
 	assert!(!checksum::luhn("12a4"));
 	assert!(!checksum::luhn("4111.1111"));
 	assert!(checksum::luhn("000000000"));
+}
+
+const GROUP: &str = r"\b\d{3}\b";
+const GROUP_PAIR: &str = r"\b\d{3} \d{3}\b";
+
+fn pattern_matches(regex: &str, options: PatternOptions, text: &str) -> Vec<String> {
+	let mut recognizer = PatternRecognizer::new("TEST", vec![]);
+	recognizer.add_pattern_with("test", regex, 1.0, options);
+	let results = recognizer.recognize(text);
+	for result in &results {
+		assert_eq!(result.matched, &text[result.start..result.end]);
+	}
+	results.into_iter().map(|r| r.matched).collect()
+}
+
+fn with_validator(validator: fn(&str) -> bool) -> PatternOptions {
+	PatternOptions {
+		validator: Some(validator),
+		..Default::default()
+	}
+}
+
+fn with_boundary(boundary: Boundary) -> PatternOptions {
+	PatternOptions {
+		boundary,
+		..Default::default()
+	}
+}
+
+#[test]
+fn test_pattern_options() {
+	let cases: &[(&str, PatternOptions, &str, &[&str])] = &[
+		(
+			GROUP,
+			PatternOptions::default(),
+			"111 1.222",
+			&["111", "222"],
+		),
+		(
+			GROUP,
+			with_validator(|m| m != "000"),
+			"111 000 1.222",
+			&["111", "222"],
+		),
+		(
+			GROUP,
+			with_boundary(Boundary::Number),
+			"111 000 1.222 333. 444.5 5,666",
+			&["111", "000", "333", "666"],
+		),
+		(
+			GROUP_PAIR,
+			with_boundary(Boundary::Number),
+			"9 111 222 9",
+			&["111 222"],
+		),
+		(
+			GROUP_PAIR,
+			with_boundary(Boundary::NumberGroup),
+			"9 111 222",
+			&[],
+		),
+		(
+			GROUP_PAIR,
+			with_boundary(Boundary::NumberGroup),
+			"111 222 9",
+			&[],
+		),
+		(
+			GROUP_PAIR,
+			with_boundary(Boundary::NumberGroup),
+			"a 111 222, 9",
+			&["111 222"],
+		),
+		(
+			GROUP,
+			with_boundary(Boundary::NumberGroup),
+			"9 111 9",
+			&["111"],
+		),
+		(
+			GROUP_PAIR,
+			PatternOptions::default(),
+			"111 222 333 444",
+			&["111 222", "333 444"],
+		),
+	];
+	for (regex, options, text, want) in cases {
+		assert_eq!(
+			pattern_matches(regex, *options, text),
+			*want,
+			"{regex} {options:?} on {text:?}"
+		);
+	}
+}
+
+#[test]
+fn test_pattern_retries_after_rejected_match() {
+	assert_eq!(
+		pattern_matches(
+			GROUP_PAIR,
+			with_validator(|m| m == "222 333"),
+			"111 222 333"
+		),
+		vec!["222 333"]
+	);
+	assert_eq!(
+		pattern_matches(
+			GROUP_PAIR,
+			with_validator(|m| m.ends_with('3')),
+			"111 222 333 444 555"
+		),
+		vec!["222 333"]
+	);
+}
+
+#[test]
+fn test_pattern_skips_long_rejected_match() {
+	let text = "1".repeat(2_000_000);
+	assert!(pattern_matches(r"\d+", with_validator(|_| false), &text).is_empty());
+}
+
+#[test]
+fn test_pattern_drops_empty_matches() {
+	assert_eq!(
+		pattern_matches(r"\d*", PatternOptions::default(), "aé12b"),
+		vec!["12"]
+	);
+}
+
+#[test]
+fn test_continues_number() {
+	let continues = |text: &str, matched: &str| {
+		let start = text.find(matched).unwrap();
+		numeric::continues_number(text, start, start + matched.len())
+	};
+	assert!(continues("x -0.000088782 y", "000088782"));
+	assert!(numeric::continues_number("12345", 1, 5));
+	assert!(numeric::continues_number("12345", 0, 4));
+	assert!(numeric::continues_number("123.4", 0, 3));
+	assert!(!continues("SIN 046454286.", "046454286"));
+	assert!(!continues("a 1,234", "234"));
+	assert!(!numeric::continues_number("123,456", 0, 3));
+	assert!(!continues("é123 x", "123"));
+	assert!(!numeric::continues_number("123", 0, 3));
+	assert!(!continues("x 1.", "1"));
+}
+
+#[test]
+fn test_credit_card_recognizer_retries_overlapping_candidate() {
+	let recognizer = credit_card_recognizer::CreditCardRecognizer::new();
+	let matched = |text: &str| -> Vec<String> {
+		recognizer
+			.recognize(text)
+			.into_iter()
+			.map(|r| r.matched)
+			.collect()
+	};
+	assert_eq!(
+		matched("x 4000 4111 1111 1111 1111"),
+		vec!["4111 1111 1111 1111"]
+	);
+	assert_eq!(matched("378282246310005"), vec!["378282246310005"]);
+	assert_eq!(matched("4111 1111 1111 1111."), vec!["4111 1111 1111 1111"]);
 }
