@@ -330,13 +330,16 @@ impl VersionedBackendTLS {
 					roots: expected.roots.clone(),
 					identity: identities.clone(),
 				}),
-				ExpectedPeerIdentities::SubjectAltNames(sans) => Arc::new(
-					tls::insecure::AltHostnameVerifier::new(expected.roots.clone(), sans.clone()),
-				),
+				ExpectedPeerIdentities::SubjectAltNames(sans) => {
+					// Disable TLS session resumption so a session cached under a shared
+					// IP or hostname cannot skip per-connection SAN verification.
+					cc.resumption = rustls::client::Resumption::disabled();
+					Arc::new(tls::insecure::AltHostnameVerifier::new(
+						expected.roots.clone(),
+						sans.clone(),
+					))
+				},
 			};
-			// Disable TLS session resumption so a session cached under a shared
-			// IP or hostname cannot skip per-connection identity verification.
-			cc.resumption = rustls::client::Resumption::disabled();
 			cc.dangerous().set_certificate_verifier(verifier);
 		}
 		if let Some(client_certificate) = &self.client_certificate {
