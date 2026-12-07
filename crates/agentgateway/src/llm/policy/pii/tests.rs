@@ -562,3 +562,12 @@ fn test_credit_card_recognizer_retries_overlapping_candidate() {
 	assert_eq!(matched("378282246310005"), vec!["378282246310005"]);
 	assert_eq!(matched("4111 1111 1111 1111."), vec!["4111 1111 1111 1111"]);
 }
+
+#[test]
+fn test_credit_card_recognizer_skips_decimals() {
+	let recognizer = credit_card_recognizer::CreditCardRecognizer::new();
+	for text in ["0.4111111111111111", "4111111111111111.5"] {
+		let results = recognizer.recognize(text);
+		assert!(results.is_empty(), "{text:?}: got {results:?}");
+	}
+}

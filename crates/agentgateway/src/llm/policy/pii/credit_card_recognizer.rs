@@ -1,5 +1,5 @@
 use crate::llm::policy::pii::checksum;
-use crate::llm::policy::pii::pattern_recognizer::{PatternOptions, PatternRecognizer};
+use crate::llm::policy::pii::pattern_recognizer::{Boundary, PatternOptions, PatternRecognizer};
 use crate::llm::policy::pii::recognizer::Recognizer;
 
 pub struct CreditCardRecognizer {
@@ -27,7 +27,8 @@ impl CreditCardRecognizer {
 
 		let options = PatternOptions {
 			validator: Some(checksum::luhn),
-			..Default::default()
+			// 16-digit float fractions often pass Luhn
+			boundary: Boundary::Number,
 		};
 
 		recognizer.add_pattern_with(
