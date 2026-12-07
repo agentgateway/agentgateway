@@ -287,7 +287,8 @@ pub struct Prehashed<T> {
 
 impl<T: Hash> Prehashed<T> {
 	pub fn new(value: T) -> Self {
-		let hash = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(&value);
+		let hash =
+			std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(&value);
 		Self { value, hash }
 	}
 }
