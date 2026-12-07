@@ -1001,6 +1001,7 @@ func (s *Syncer) Start(ctx context.Context) error {
 
 	s.ready.Store(true)
 	<-ctx.Done()
+	s.NackPublisher.Shutdown()
 	return nil
 }
 

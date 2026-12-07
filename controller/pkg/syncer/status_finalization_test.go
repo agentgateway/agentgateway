@@ -116,7 +116,9 @@ func TestFinalStatusCollectionsLifecycle(t *testing.T) {
 	var initial, final krt.StatusCollection[*unstructured.Unstructured, finalizationTestStatus]
 	var inputs syncer.FinalStatusCollectionsConfig
 	var order []string
-	s := syncer.NewAgwSyncer(wellknown.DefaultAgwControllerName, fake.NewClient(t), ctx.Collections,
+	fc := fake.NewClient(t)
+	fc.RunAndWait(stop)
+	s := syncer.NewAgwSyncer(wellknown.DefaultAgwControllerName, fc, ctx.Collections,
 		plugins.AgwPlugin{AddResourceExtension: &plugins.AddResourcesPlugin{ParentResolvers: []plugins.ParentResolver{resolver}}},
 		nil, opts, nil,
 		syncer.WithExtraListenerSets(func(*plugins.AgwCollections, krtutil.KrtOptions) krt.Collection[*translator.ListenerSet] {
@@ -165,6 +167,7 @@ func TestFinalStatusCollectionsLifecycle(t *testing.T) {
 			require.Equal(t, inputs.RouteAttachments, cfg.RouteAttachments)
 		}),
 	)
+	t.Cleanup(s.NackPublisher.Shutdown)
 	require.Equal(t, []string{"early", "final", "second"}, order)
 	require.True(t, final.WaitUntilSynced(stop))
 	queue := &finalizationTestQueue{writes: map[status.Resource][]any{}}
