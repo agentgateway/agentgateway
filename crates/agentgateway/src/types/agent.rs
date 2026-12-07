@@ -7,6 +7,7 @@ use std::num::NonZeroU16;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ::spiffe::TrustDomain;
 use anyhow::anyhow;
 use hashbrown::Equivalent;
 use heck::ToSnakeCase;
@@ -23,7 +24,7 @@ use serde::{Serialize, Serializer};
 use serde_json::Value;
 
 use crate::control::caclient::CaClient;
-use crate::control::spiffe::SpiffeClient;
+use crate::control::spiffe::{SpiffeClient, normalize_trust_domains};
 use crate::http::auth::{BackendAuth, BackendAuthCredential, BackendAuthKind};
 use crate::http::authorization::RuleSet;
 use crate::http::backendtls::ResolvedBackendTLS;
@@ -249,8 +250,16 @@ pub struct ServerTLSConfig {
 enum ServerTlsCertificateSource {
 	Static,
 	DynamicCa,
-	IstioWorkload { mtls: bool, default_alpns: Alpns },
-	Spiffe { default_alpns: Alpns },
+	IstioWorkload {
+		mtls: bool,
+		default_alpns: Alpns,
+	},
+	Spiffe {
+		default_alpns: Alpns,
+		/// Federated trust domains (beyond the gateway's own) whose client SVIDs this listener
+		/// accepts; the local trust domain is always implicit.
+		additional_trust_domains: Vec<TrustDomain>,
+	},
 }
 
 impl Eq for ServerTLSConfig {}
@@ -408,9 +417,12 @@ impl ServerTLSConfig {
 	}
 
 	/// Serving identity sourced from the SPIFFE Workload API
-	pub fn spiffe(default_alpns: Alpns) -> Self {
+	pub fn spiffe(default_alpns: Alpns, additional_trust_domains: Vec<String>) -> Self {
 		Self {
-			source: ServerTlsCertificateSource::Spiffe { default_alpns },
+			source: ServerTlsCertificateSource::Spiffe {
+				default_alpns,
+				additional_trust_domains: normalize_trust_domains(&additional_trust_domains),
+			},
 			base_config: None,
 			inputs: None,
 			insecure_fallback_verifier: None,
@@ -439,12 +451,16 @@ impl ServerTLSConfig {
 			return Ok(Arc::new(cert.server_config(alpns, *mtls)?));
 		}
 
-		if let ServerTlsCertificateSource::Spiffe { default_alpns } = &self.source {
+		if let ServerTlsCertificateSource::Spiffe {
+			default_alpns,
+			additional_trust_domains,
+		} = &self.source
+		{
 			let spiffe = spiffe.ok_or_else(|| anyhow!("SPIFFE source is required for spiffe TLS"))?;
 			let alpns = tls
 				.and_then(|t| t.alpn.clone())
 				.unwrap_or_else(|| default_alpns.clone());
-			return Ok(spiffe.server_config(alpns)?);
+			return Ok(spiffe.server_config(alpns, additional_trust_domains.clone())?);
 		}
 
 		let inputs = match self.inputs.as_ref() {
@@ -888,9 +904,6 @@ pub struct RouteName {
 }
 
 impl RouteName {
-	pub fn as_route_name(&self) -> Strng {
-		strng::format!("{}/{}", self.namespace, self.name)
-	}
 	pub fn as_route_target_ref(&self) -> PolicyTargetRef {
 		PolicyTargetRef::Route {
 			name: self.name.as_ref(),
@@ -2209,6 +2222,28 @@ pub struct McpTarget {
 	pub condition: Option<Arc<crate::cel::Expression>>,
 	#[serde(flatten)]
 	pub spec: McpTargetSpec,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub list_cache: Option<McpListCache>,
+	#[serde(skip)]
+	pub list_responses: crate::mcp::ListResponses,
+}
+
+/// Caching for list pages (`tools/list`, `prompts/list`, ...) that the server does not mark as
+/// cacheable for everyone: responses with `private` cache scope, `ttlMs: 0`, or no `ttlMs`.
+/// `ttlMs: 0` is what most SDKs send by default, so it is treated like a missing hint.
+/// Pages the server marks `public` with a positive `ttlMs` are always cached for that TTL.
+#[apply(schema!)]
+pub struct McpListCache {
+	/// How long to cache a response. Capped by the server's `ttlMs` when it is positive.
+	#[serde(with = "serde_dur")]
+	#[cfg_attr(feature = "schema", schemars(with = "String"))]
+	pub ttl: Duration,
+	/// CEL expression identifying who may share a cached response. Requests that evaluate to the
+	/// same string share entries; responses are not cached for requests where it does not
+	/// evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value
+	/// such as a request header lets any client read another user's cached list. To share entries
+	/// across all requests, use a constant string such as `"'all'"`.
+	pub key: Arc<crate::cel::Expression>,
 }
 
 pub type McpTargetName = Strng;
@@ -3152,6 +3187,7 @@ pub enum TrafficPolicy {
 	AI(Arc<llm::Policy>),
 	Authorization(Authorization),
 	LocalRateLimit(RequestPolicy<crate::http::localratelimit::RateLimits>),
+	ConcurrencyLimit(RequestPolicy<crate::http::concurrencylimit::ConcurrencyLimits>),
 	RemoteRateLimit(RequestPolicy<remoteratelimit::RemoteRateLimit>),
 	ExtAuthz(RequestPolicy<ext_authz::ExtAuthz>),
 	SubstrateEgress(RequestPolicy<crate::http::substrate::SubstrateEgress>),
@@ -3553,12 +3589,11 @@ impl TryFrom<&str> for Target {
 
 impl Display for Target {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let str = match self {
-			Target::Address(addr) => addr.to_string(),
-			Target::Hostname(hostname, port) => format!("{hostname}:{port}"),
-			Target::UnixSocket(path) => format!("unix:{}", path.display()),
-		};
-		write!(f, "{str}")
+		match self {
+			Target::Address(addr) => write!(f, "{addr}"),
+			Target::Hostname(hostname, port) => write!(f, "{hostname}:{port}"),
+			Target::UnixSocket(path) => write!(f, "unix:{}", path.display()),
+		}
 	}
 }
 
@@ -3628,6 +3663,30 @@ pub mod defaults {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn spiffe_listener_normalizes_trust_domains_at_config_load() {
+		let config = ServerTLSConfig::spiffe(
+			vec![],
+			["Z.example", "bad domain", "", "a_example", "z.EXAMPLE"]
+				.map(String::from)
+				.to_vec(),
+		);
+		let ServerTlsCertificateSource::Spiffe {
+			additional_trust_domains,
+			..
+		} = config.source
+		else {
+			panic!("expected SPIFFE listener TLS");
+		};
+		assert_eq!(
+			additional_trust_domains,
+			[
+				TrustDomain::new("a_example").unwrap(),
+				TrustDomain::new("z.example").unwrap(),
+			]
+		);
+	}
 
 	#[cfg(feature = "fips")]
 	fn fips_test_certificate() -> (Vec<u8>, Vec<u8>) {

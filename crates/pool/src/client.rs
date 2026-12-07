@@ -38,6 +38,11 @@ type BoxSendFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// `Client` is cheap to clone and cloning is the recommended way to share a `Client`. The
 /// underlying connection pool will be reused.
 pub struct Client<C, PK: Key> {
+	inner: Arc<ClientInner<C, PK>>,
+}
+
+#[doc(hidden)]
+pub struct ClientInner<C, PK: Key> {
 	connector: C,
 	exec: Exec,
 	h1_builder: hyper::client::conn::http1::Builder,
@@ -579,17 +584,19 @@ where
 	}
 }
 
-impl<C: Clone, PK: pool::Key> Clone for Client<C, PK> {
+impl<C, PK: pool::Key> Clone for Client<C, PK> {
 	fn clone(&self) -> Client<C, PK> {
 		Client {
-			exec: self.exec.clone(),
-			h1_builder: self.h1_builder.clone(),
-			h2_builder: self.h2_builder.clone(),
-			connector: self.connector.clone(),
-			pool: self.pool.clone(),
-			connect_timeout: self.connect_timeout,
-			timer: self.timer.clone(),
+			inner: self.inner.clone(),
 		}
+	}
+}
+
+impl<C, PK: Key> std::ops::Deref for Client<C, PK> {
+	type Target = ClientInner<C, PK>;
+
+	fn deref(&self) -> &Self::Target {
+		&self.inner
 	}
 }
 
@@ -1099,13 +1106,15 @@ impl Builder {
 		let exec = self.exec.clone();
 		let timer = self.pool_timer.clone().expect("pool_timer must be set");
 		Client {
-			exec: exec.clone(),
-			h1_builder: self.h1_builder.clone(),
-			h2_builder: self.h2_builder.clone(),
-			connector,
-			pool: pool::Pool::<PK>::new(self.pool_config, exec, timer.clone()),
-			connect_timeout: self.connect_timeout,
-			timer,
+			inner: Arc::new(ClientInner {
+				exec: exec.clone(),
+				h1_builder: self.h1_builder.clone(),
+				h2_builder: self.h2_builder.clone(),
+				connector,
+				pool: pool::Pool::<PK>::new(self.pool_config, exec, timer.clone()),
+				connect_timeout: self.connect_timeout,
+				timer,
+			}),
 		}
 	}
 }

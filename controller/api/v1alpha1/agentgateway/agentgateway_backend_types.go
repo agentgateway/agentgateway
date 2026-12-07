@@ -153,30 +153,8 @@ type AIBackend struct {
 	// +optional
 	LLM *LLMProvider `json:"provider,omitempty"`
 
-	// Groups in priority order, where each group
-	// defines a set of LLM providers. The priority determines the priority of
-	// the backend endpoints chosen.
-	// Note: provider names must be unique across all providers in all priority
-	// groups. Backend policies may target a specific provider by name using
-	// `targetRefs[].sectionName`.
-	//
-	// Example configuration with two priority groups:
-	//
-	//	groups:
-	//	- providers:
-	//	  - azureopenai:
-	//	      deploymentName: gpt-4o-mini
-	//	      apiVersion: 2024-02-15-preview
-	//	      endpoint: ai-gateway.openai.azure.com
-	//	- providers:
-	//	  - azureopenai:
-	//	      deploymentName: gpt-4o-mini-2
-	//	      apiVersion: 2024-02-15-preview
-	//	      endpoint: ai-gateway-2.openai.azure.com
-	//	     policies:
-	//	       auth:
-	//	         secretRef:
-	//	           name: azure-secret
+	// LLM provider groups in priority order. Provider names must be unique across all groups;
+	// backend policies can target a provider by name with `targetRefs[].sectionName`.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	// +optional
@@ -397,6 +375,27 @@ const (
 
 	// ProviderFormatSystemOne is the TypeSafe SystemOne API.
 	ProviderFormatSystemOne ProviderFormat = "SystemOne"
+
+	// ProviderFormatTranscription is the OpenAI-compatible audio transcriptions API.
+	ProviderFormatTranscription ProviderFormat = "Transcription"
+
+	// ProviderFormatSpeech is the Speech API.
+	ProviderFormatSpeech ProviderFormat = "Speech"
+
+	// ProviderFormatAudioTranslation is the Audio translation API.
+	ProviderFormatAudioTranslation ProviderFormat = "AudioTranslation"
+
+	// ProviderFormatImageGeneration is the Image generation API.
+	ProviderFormatImageGeneration ProviderFormat = "ImageGeneration"
+
+	// ProviderFormatImageEdit is the Image edit API.
+	ProviderFormatImageEdit ProviderFormat = "ImageEdit"
+
+	// ProviderFormatImageVariation is the Image variation API.
+	ProviderFormatImageVariation ProviderFormat = "ImageVariation"
+
+	// ProviderFormatOCR is the OCR API.
+	ProviderFormatOCR ProviderFormat = "OCR"
 )
 
 // Settings for the [OpenAI](https://developers.openai.com/api/docs/guides/streaming-responses) LLM provider.
@@ -486,13 +485,9 @@ const (
 // Settings for Azure AI backends, supporting both Azure OpenAI and Azure AI Foundry.
 // +kubebuilder:validation:XValidation:message="projectName is required when resourceType is Foundry",rule="self.resourceType != 'Foundry' || has(self.projectName)"
 type AzureSettings struct {
-	// The Azure resource name used to construct the endpoint host.
-	// For OpenAI: {resourceName}.openai.azure.com
-	// For Foundry: {resourceName}.services.ai.azure.com
-	// Note: when the Azure portal "Foundry legacy" template was used, the
-	// generated resource name may end in "-resource" (e.g. "myproject-resource");
-	// that suffix is part of the resource name as the user configured it, not
-	// part of the hostname suffix agentgateway should append.
+	// Azure resource name used in the endpoint host: `{resourceName}.openai.azure.com` for OpenAI,
+	// `{resourceName}.services.ai.azure.com` for Foundry. Include any `-resource` suffix from the
+	// Foundry legacy template.
 	// +required
 	ResourceName ShortString `json:"resourceName"`
 
@@ -713,6 +708,32 @@ type McpTargetSelector struct {
 	// With `selector`, the condition applies to each selected target.
 	// +optional
 	Condition *CELExpression `json:"condition,omitempty"`
+
+	// Caching for list responses (`tools/list`, `prompts/list`, ...) that the
+	// server does not mark as cacheable for everyone: responses with `private`
+	// cache scope, `ttlMs: 0`, or no `ttlMs`. `ttlMs: 0` is what most SDKs send
+	// by default, so it is treated like a missing hint. Responses the server
+	// marks `public` with a positive `ttlMs` are always cached for that TTL.
+	// With `selector`, the cache applies to each selected target.
+	// +optional
+	ListCache *McpListCache `json:"listCache,omitempty"`
+}
+
+type McpListCache struct {
+	// How long to cache a response. Capped by the server's `ttlMs` when it
+	// is positive.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="ttl must be positive"
+	// +required
+	TTL Duration `json:"ttl"`
+
+	// CEL expression identifying who may share a cached response. Requests
+	// that evaluate to the same string share entries; responses are not
+	// cached for requests where it does not evaluate to a string. Use verified
+	// identity such as `jwt.sub`: a client-controlled value such as a request
+	// header lets any client read another user's cached list. To share entries
+	// across all requests, use a constant string such as `"'all'"`.
+	// +required
+	Key CELExpression `json:"key"`
 }
 
 const (

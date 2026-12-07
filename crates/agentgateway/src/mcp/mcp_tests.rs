@@ -793,6 +793,55 @@ async fn list_tools_follows_gateway_cursor() {
 }
 
 #[tokio::test]
+async fn list_cache_follows_server_hints_and_fallback() {
+	use std::sync::atomic::Ordering;
+	let (public, public_lists) =
+		mock_caching_streamable_http_server(Some((60_000, rmcp::model::CacheScope::Public))).await;
+	let (fallback, fallback_lists) =
+		mock_caching_streamable_http_server(Some((0, rmcp::model::CacheScope::Private))).await;
+	let (plain, plain_lists) = mock_caching_streamable_http_server(None).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_list_caches(
+			"mcp",
+			vec![
+				("public", public.addr, false),
+				("fallback", fallback.addr, false),
+				("plain", plain.addr, false),
+			],
+			vec![
+				None,
+				Some(crate::types::agent::McpListCache {
+					ttl: std::time::Duration::from_secs(60),
+					key: Arc::new(crate::cel::Expression::new_strict("'all'").unwrap()),
+				}),
+			],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = mcp_streamable_client(io).await;
+
+	for _ in 0..2 {
+		let first = client.list_tools(None).await.unwrap();
+		let cursor = first.next_cursor.expect("gateway must preserve pagination");
+		let second = client
+			.list_tools(Some(
+				rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)),
+			))
+			.await
+			.unwrap();
+		assert!(second.next_cursor.is_none());
+		assert_eq!(first.tools.len() + second.tools.len(), 6);
+	}
+	// One fetch per page for the cached targets; the uncached target is listed on every walk.
+	assert_eq!(public_lists.load(Ordering::SeqCst), 2);
+	assert_eq!(fallback_lists.load(Ordering::SeqCst), 2);
+	assert_eq!(plain_lists.load(Ordering::SeqCst), 4);
+	client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn multiplex_never_prefix_resolves_names_on_later_pages() {
 	let paging = mock_paging_streamable_http_server().await;
 	let other = mock_streamable_http_server(true).await;
@@ -1361,6 +1410,90 @@ async fn stateless_vnext_tools_list_reaches_upstream() {
 	assert!(
 		text.contains("echo"),
 		"expected the upstream tools, got {text}"
+	);
+}
+
+fn modern_tools_list(client: &reqwest::Client, io: SocketAddr) -> reqwest::RequestBuilder {
+	let body = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "tools/list",
+		"params": {
+			"_meta": {
+				"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+				"io.modelcontextprotocol/clientInfo": {"name": "probe-client", "version": "0"},
+				"io.modelcontextprotocol/clientCapabilities": {}
+			}
+		}
+	});
+	mcp_json_post(client, &format!("http://{io}/mcp"), &body)
+		.header("mcp-protocol-version", "2026-07-28")
+		.header("mcp-method", "tools/list")
+}
+
+#[tokio::test]
+async fn retry_policy_retries_mcp_transport_failure() {
+	let mock = mock_streamable_http_server(false).await;
+	// Closes the first upstream connection, relays the rest to the mock.
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let mock_addr = mock.addr;
+	tokio::spawn(async move {
+		drop(listener.accept().await.unwrap());
+		loop {
+			let (mut inbound, _) = listener.accept().await.unwrap();
+			tokio::spawn(async move {
+				let mut upstream = tokio::net::TcpStream::connect(mock_addr).await.unwrap();
+				let _ = tokio::io::copy_bidirectional(&mut inbound, &mut upstream).await;
+			});
+		}
+	});
+
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_mcp_backend(addr, false, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+	t.attach_route_policy(serde_json::json!({"retry": {"attempts": 1}}))
+		.await;
+	let io = t.serve_real_listener(BIND_KEY).await;
+
+	let resp = modern_tools_list(&reqwest::Client::new(), io)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::OK);
+	let text = resp.text().await.unwrap();
+	assert!(
+		text.contains("echo"),
+		"expected the upstream tools, got {text}"
+	);
+}
+
+#[tokio::test]
+async fn mcp_transport_failure_without_retry_is_jsonrpc_error() {
+	let down = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = down.local_addr().unwrap();
+	drop(down);
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_mcp_backend(addr, false, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+	let io = t.serve_real_listener(BIND_KEY).await;
+
+	let resp = modern_tools_list(&reqwest::Client::new(), io)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+	let json: serde_json::Value = resp.json().await.unwrap();
+	assert!(
+		is_json_subset(
+			&serde_json::json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32603}}),
+			&json
+		),
+		"unexpected body: {json}"
 	);
 }
 
@@ -2131,6 +2264,52 @@ fn mcp_initialize_body() -> serde_json::Value {
 			"clientInfo": {"name": "test-client", "version": "0.0.1"}
 		}
 	})
+}
+
+#[tokio::test]
+async fn oauth_paths_do_not_fall_through_to_mcp() {
+	let mock = mock_streamable_http_server(true).await;
+	let (mut bind, io) = setup_proxy(&mock, true, false).await;
+	let client = reqwest::Client::new();
+
+	let response = mcp_json_post(
+		&client,
+		&format!("http://{io}/mcp/client-registration"),
+		&mcp_initialize_body(),
+	)
+	.send()
+	.await
+	.unwrap();
+	assert_eq!(response.status(), reqwest::StatusCode::OK);
+
+	for path in [
+		"/.well-known/oauth-authorization-server/mcp/client-registration",
+		"/.well-known/oauth-protected-resource/mcp",
+		"/.well-known/oauth-authorization-server/mcp",
+	] {
+		let response = mcp_json_post(
+			&client,
+			&format!("http://{io}{path}"),
+			&serde_json::json!({}),
+		)
+		.send()
+		.await
+		.unwrap();
+		assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND, "{path}");
+	}
+
+	bind
+		.attach_route_policy(serde_json::json!({"urlRewrite": {"path": {"full": "/mcp"}}}))
+		.await;
+	let response = mcp_json_post(
+		&client,
+		&format!("http://{io}/.well-known/oauth-protected-resource/mcp"),
+		&serde_json::json!({}),
+	)
+	.send()
+	.await
+	.unwrap();
+	assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -6131,13 +6310,30 @@ async fn mock_streamable_http_server_inner(
 }
 
 async fn mock_paging_streamable_http_server() -> MockServer {
-	use mockserver::PagingServer;
+	serve_mock_handler(mockserver::PagingServer).await
+}
+
+async fn mock_caching_streamable_http_server(
+	hint: Option<(u64, rmcp::model::CacheScope)>,
+) -> (MockServer, Arc<std::sync::atomic::AtomicUsize>) {
+	let lists = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+	let server = serve_mock_handler(mockserver::CachingServer {
+		hint,
+		lists: lists.clone(),
+	})
+	.await;
+	(server, lists)
+}
+
+async fn serve_mock_handler<S: rmcp::ServerHandler + Clone + Send + Sync + 'static>(
+	handler: S,
+) -> MockServer {
 	use rmcp::transport::streamable_http_server::StreamableHttpService;
 	use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 	agent_core::telemetry::testing::setup_test_logging();
 
 	let service = StreamableHttpService::new(
-		|| Ok(PagingServer),
+		move || Ok(handler.clone()),
 		LocalSessionManager::default().into(),
 		StreamableHttpServerConfig::default()
 			.with_sse_retry(None)
@@ -6764,6 +6960,44 @@ mod mockserver {
 			}
 		}
 	}
+
+	/// Serves two pages of tools with an optional cache hint, counting `tools/list` calls.
+	#[derive(Clone)]
+	pub struct CachingServer {
+		pub hint: Option<(u64, CacheScope)>,
+		pub lists: Arc<std::sync::atomic::AtomicUsize>,
+	}
+
+	impl ServerHandler for CachingServer {
+		fn get_info(&self) -> ServerConfig {
+			ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+		}
+
+		async fn list_tools(
+			&self,
+			request: Option<PaginatedRequestParams>,
+			_: RequestContext<RoleServer>,
+		) -> Result<ListToolsResult, McpError> {
+			self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+			let schema = Arc::new(json!({"type": "object"}).as_object().cloned().unwrap());
+			let result = match request.and_then(|p| p.cursor).as_deref() {
+				None => ListToolsResult {
+					tools: vec![Tool::new("one", "page 1", schema)],
+					next_cursor: Some("page2".to_string()),
+					..Default::default()
+				},
+				Some("page2") => ListToolsResult {
+					tools: vec![Tool::new("two", "page 2", schema)],
+					..Default::default()
+				},
+				Some(_) => return Err(McpError::invalid_params("bad cursor", None)),
+			};
+			Ok(match self.hint {
+				Some((ttl, scope)) => result.with_ttl_ms(ttl).with_cache_scope(scope),
+				None => result,
+			})
+		}
+	}
 }
 
 mod legacymockserver {
@@ -7058,6 +7292,7 @@ async fn test_setup_partial_success_fail_open() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 			Arc::new(McpTarget {
@@ -7070,6 +7305,7 @@ async fn test_setup_partial_success_fail_open() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 		],
@@ -7098,6 +7334,7 @@ async fn test_all_targets_fail_open_still_errors() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 			Arc::new(McpTarget {
@@ -7110,6 +7347,7 @@ async fn test_all_targets_fail_open_still_errors() {
 					clear_env: false,
 				},
 				backend_policies: Default::default(),
+				list_cache: Default::default(),
 				backend: None,
 			}),
 		],
@@ -7135,6 +7373,7 @@ fn fake_streamable_target(name: &str, addr: SocketAddr) -> Arc<McpTarget> {
 			path: "/mcp".to_string(),
 		}),
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: Some(crate::types::agent::SimpleBackend::Opaque(
 			crate::types::agent::ResourceName::new(strng::format!("backend-{name}"), "".into()),
 			crate::types::agent::Target::Address(addr),
@@ -7153,6 +7392,7 @@ fn fake_sse_target(name: &str, addr: SocketAddr) -> Arc<McpTarget> {
 			path: "/sse".to_string(),
 		}),
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: Some(crate::types::agent::SimpleBackend::Opaque(
 			crate::types::agent::ResourceName::new(strng::format!("backend-{name}"), "".into()),
 			crate::types::agent::Target::Address(addr),
@@ -7172,6 +7412,7 @@ fn fake_openapi_target(name: &str, addr: SocketAddr) -> Arc<McpTarget> {
 			prefix: String::new(),
 		}),
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: Some(crate::types::agent::SimpleBackend::Opaque(
 			crate::types::agent::ResourceName::new(strng::format!("backend-{name}"), "".into()),
 			crate::types::agent::Target::Address(addr),
@@ -7190,6 +7431,7 @@ fn fake_stdio_target(name: &str) -> Arc<McpTarget> {
 			clear_env: false,
 		},
 		backend_policies: Default::default(),
+		list_cache: Default::default(),
 		backend: None,
 	})
 }
@@ -8073,6 +8315,50 @@ async fn test_runtime_fanout_fail_open_skips_jsonrpc_error_frames() {
 		res.is_ok(),
 		"expected merged success with FailOpen when one upstream returns a JSON-RPC error frame: {:?}",
 		res.err()
+	);
+}
+
+#[tokio::test]
+async fn test_runtime_fanout_fail_open_surfaces_invalid_params_discovery_rejection() {
+	use futures_util::StreamExt;
+	use rmcp::model::{ErrorData, ListToolsResult, RequestId, ServerJsonRpcMessage};
+
+	use crate::mcp::mergestream::{MergeStream, Messages};
+
+	let ok_msg = ServerJsonRpcMessage::response(
+		rmcp::model::ServerResult::ListToolsResult(ListToolsResult::default()),
+		RequestId::Number(1),
+	);
+	// Python SDK servers reject unknown methods such as `server/discover` with -32602.
+	let err_stream = Messages::from(Ok(ServerJsonRpcMessage::error(
+		ErrorData::invalid_params("Invalid request parameters", None),
+		Some(RequestId::Number(1)),
+	)));
+
+	let streams = vec![
+		("ok".into(), Messages::from(ok_msg)),
+		("python".into(), err_stream),
+	];
+
+	let merge = Box::new(
+		|results: Vec<(Strng, rmcp::model::ServerResult)>, _cel: &_| {
+			Ok(results.into_iter().next().unwrap().1)
+		},
+	);
+
+	let mut ms = MergeStream::new(
+		streams,
+		RequestId::Number(1),
+		merge,
+		empty_cel(),
+		FailureMode::FailOpen,
+		true,
+	);
+
+	let res = ms.next().await.unwrap();
+	assert!(
+		matches!(&res, Ok(ServerJsonRpcMessage::Error(e)) if e.error.code == rmcp::model::ErrorCode::INVALID_PARAMS),
+		"expected the discovery rejection to surface under FailOpen, got {res:?}"
 	);
 }
 
@@ -10337,9 +10623,10 @@ async fn upstream_calls_proxy_token_exchange_and_cache() {
 
 #[tokio::test]
 async fn upstream_calls_proxy_failed_mcp_transport() {
-	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-	let addr = listener.local_addr().unwrap();
-	drop(listener);
+	// Reserve the port without listening so upstream connections are refused.
+	let socket = tokio::net::TcpSocket::new_v4().unwrap();
+	socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+	let addr = socket.local_addr().unwrap();
 	let mut t = setup_proxy_test("{}")
 		.unwrap()
 		.with_mcp_backend_and_target_policies(addr, false, false, vec![], vec![], false)

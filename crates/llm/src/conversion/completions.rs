@@ -59,18 +59,15 @@ pub mod from_messages {
 	use agent_core::strng;
 	use agent_http::Body;
 	use bytes::Bytes;
-	use itertools::Itertools;
-	use messages::{ToolResultContent, ToolResultContentPart};
 	use serde_json::Value;
 	use types::completions::typed as completions;
 	use types::messages::typed as messages;
 
-	use crate::conversion::GeminiThoughtSignature;
+	use crate::conversion::{ToolCallSource, ir};
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
-	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, types};
+	use crate::{AIError, StreamingUsageGuard, logged_response_parsing, types};
 
-	/// translate an Anthropic messages to an OpenAI completions request
 	pub fn translate(req: &types::messages::Request) -> Result<Vec<u8>, AIError> {
 		let xlated = translate_request(req)?;
 		serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)
@@ -79,9 +76,9 @@ pub mod from_messages {
 	pub fn translate_request(
 		req: &types::messages::Request,
 	) -> Result<types::completions::typed::Request, AIError> {
-		let typed = json::convert::<_, messages::Request>(req)
-			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Messages, err))?;
-		Ok(translate_internal(typed))
+		let mut dropped = ir::Drops::logged("messages request fields not sent to completions");
+		let request = ir::messages::request::parse(req, &mut dropped)?;
+		ir::completions::request::render(request, &mut dropped)
 	}
 
 	pub fn translate_response(bytes: &Bytes, model: &str) -> Result<Box<dyn ResponseType>, AIError> {
@@ -101,12 +98,21 @@ pub mod from_messages {
 		});
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons = resp.finish_reasons();
+		let tool_calls = types::completions::typed_tool_calls(&resp);
 		let anthropic = translate_response_internal(resp)?;
+		let finish_reason = anthropic
+			.stop_reason
+			.as_ref()
+			.and_then(crate::types::serialize_str);
 		Ok(Box::new(super::super::ProviderResponse {
 			response: anthropic,
 			usage: provider_usage,
 			id,
 			finish_reasons,
+			tool_calls: ToolCallSource::Provider {
+				tool_calls,
+				finish_reason,
+			},
 		}))
 	}
 
@@ -132,133 +138,9 @@ pub mod from_messages {
 	pub(crate) fn translate_response_internal(
 		resp: completions::Response,
 	) -> Result<messages::MessagesResponse, AIError> {
-		let completions::Response {
-			id,
-			choices,
-			model,
-			usage,
-			service_tier,
-			..
-		} = resp;
-		// Anthropic only supports one choice
-		let choice = choices
-			.into_iter()
-			.next()
-			.ok_or_else(|| AIError::InvalidResponse(strng::literal!("chat response missing choices")))?;
-
-		let mut content: Vec<messages::ContentBlock> = Vec::new();
-		// Engines report reasoning beside the text; the Messages contract puts it first. A turn whose
-		// reasoning text is withheld carries the signature alone, so the signature is enough to send
-		// the block: it is what the next turn has to replay.
-		let thinking = choice.message.reasoning().unwrap_or_default().to_string();
-		let signature = choice.message.reasoning_signature.unwrap_or_default();
-		if !thinking.is_empty() || !signature.is_empty() {
-			content.push(messages::ContentBlock::Thinking {
-				thinking,
-				signature,
-			});
-		}
-		if let Some(text) = choice.message.content {
-			content.push(messages::ContentBlock::text(text));
-		}
-		content.extend(
-			choice
-				.message
-				.tool_calls
-				.into_iter()
-				.flatten()
-				.filter_map(|tc| match tc {
-					completions::MessageToolCalls::Function(call) => Some(call),
-					completions::MessageToolCalls::Custom(_) => None,
-				})
-				.flat_map(tool_call_blocks),
-		);
-
-		let (mut stop_reason, may_have_stop_sequence) = match choice.finish_reason {
-			Some(completions::FinishReason::Stop) => (messages::StopReason::EndTurn, true),
-			Some(completions::FinishReason::Length) => (messages::StopReason::MaxTokens, false),
-			Some(completions::FinishReason::ToolCalls) => (messages::StopReason::ToolUse, false),
-			Some(completions::FinishReason::ContentFilter) => (messages::StopReason::Refusal, false),
-			Some(completions::FinishReason::FunctionCall) => (messages::StopReason::ToolUse, false),
-			None => (messages::StopReason::EndTurn, false),
-		};
-		// When the engine names the stop sequence that ended generation, the
-		// Messages contract is `stop_reason: "stop_sequence"` plus the matched
-		// string — not `end_turn`, which clients read as "the model finished".
-		let stop_sequence = may_have_stop_sequence
-			.then(|| choice_stop_sequence(&choice.rest))
-			.flatten();
-		if stop_sequence.is_some() {
-			stop_reason = messages::StopReason::StopSequence;
-		}
-
-		let cache_creation_input_tokens = usage.as_ref().and_then(|u| {
-			u.prompt_tokens_details
-				.as_ref()
-				.and_then(|d| d.cache_write_tokens)
-				.or(u.cache_creation_input_tokens)
-				.map(|tokens| tokens as usize)
-		});
-		let cache_read_input_tokens = usage.as_ref().and_then(|u| {
-			u.prompt_tokens_details
-				.as_ref()
-				.and_then(|d| d.cached_tokens)
-				.or(u.cache_read_input_tokens)
-				.map(|tokens| tokens as usize)
-		});
-		Ok(messages::MessagesResponse {
-			content,
-			stop_reason: Some(stop_reason),
-			stop_sequence,
-			usage: messages::Usage {
-				input_tokens: usage
-					.as_ref()
-					.map(|u| u.prompt_tokens as usize)
-					.unwrap_or(0)
-					.saturating_sub(cache_creation_input_tokens.unwrap_or(0))
-					.saturating_sub(cache_read_input_tokens.unwrap_or(0)),
-				output_tokens: usage
-					.as_ref()
-					.map(|u| u.output_tokens() as usize)
-					.unwrap_or(0),
-				cache_creation_input_tokens,
-				cache_read_input_tokens,
-				service_tier,
-				..Default::default()
-			},
-			input_audio_tokens: usage.as_ref().and_then(|u| {
-				u.prompt_tokens_details
-					.as_ref()
-					.and_then(|d| d.audio_tokens)
-					.map(|t| t as usize)
-			}),
-			output_audio_tokens: usage.as_ref().and_then(|u| {
-				u.completion_tokens_details
-					.as_ref()
-					.and_then(|d| d.audio_tokens)
-					.map(|t| t as usize)
-			}),
-			..messages::MessagesResponse::start(id, model)
-		})
-	}
-
-	/// A Gemini thought signature rides in a `Thinking` block placed before the tool call it belongs to.
-	fn tool_call_blocks(
-		call: completions::MessageToolCall,
-	) -> impl Iterator<Item = messages::ContentBlock> {
-		let thinking = call
-			.thought_signature()
-			.map(|signature| messages::ContentBlock::Thinking {
-				thinking: String::new(),
-				signature: GeminiThoughtSignature::encode(&call.id, signature),
-			});
-		let tool_use = messages::ContentBlock::ToolUse {
-			input: crate::conversion::tool_arguments_to_input(&call.function.arguments),
-			id: call.id,
-			name: call.function.name,
-			cache_control: None,
-		};
-		thinking.into_iter().chain(std::iter::once(tool_use))
+		let mut dropped = ir::Drops::logged("completions reply fields not sent to messages");
+		let reply = ir::completions::reply::parse(resp, &mut dropped)?;
+		Ok(ir::messages::reply::render(reply))
 	}
 
 	pub fn translate_stream(
@@ -790,508 +672,6 @@ pub mod from_messages {
 			serde_json::to_vec(&m).map_err(AIError::ResponseMarshal)?,
 		))
 	}
-
-	/// Convert an Anthropic image source JSON value into an OpenAI-compatible URL string.
-	/// Base64 sources become `data:` URIs; URL sources pass through directly.
-	fn anthropic_source_to_url(source: &serde_json::Value) -> Option<String> {
-		let source_type = source.get("type")?.as_str()?;
-		match source_type {
-			"base64" => {
-				let media_type = source.get("media_type")?.as_str()?;
-				let data = source.get("data")?.as_str()?;
-				Some(format!("data:{media_type};base64,{data}"))
-			},
-			"url" => {
-				let url = source.get("url")?.as_str()?;
-				Some(url.to_string())
-			},
-			_ => None,
-		}
-	}
-
-	#[allow(deprecated)]
-	fn translate_internal(req: messages::Request) -> completions::Request {
-		let messages::Request {
-			messages,
-			system,
-			model,
-			max_tokens,
-			stop_sequences,
-			stream,
-			temperature,
-			top_p,
-			top_k: _,
-			tools,
-			tool_choice,
-			metadata,
-			thinking,
-			output_config,
-			cache_control: _,
-		} = req;
-
-		// Explicit prompt-cache breakpoints are accepted only by GPT 5.6 and newer models.
-		let supports_prompt_cache_breakpoint =
-			crate::conversion::supports_prompt_cache_breakpoint(&model);
-		let cache_breakpoint = |cache_control: Option<messages::CacheControlEphemeral>| {
-			cache_control
-				.filter(|_| supports_prompt_cache_breakpoint)
-				.map(Into::into)
-		};
-
-		let output_effort = output_config
-			.as_ref()
-			.and_then(|cfg| cfg.effort)
-			.or_else(|| {
-				if let Some(messages::ThinkingInput::Enabled { budget_tokens, .. }) = &thinking {
-					Some(crate::types::anthropic_effort_for_thinking_budget(
-						*budget_tokens,
-					))
-				} else {
-					None
-				}
-			});
-		let reasoning_requested = match thinking {
-			Some(messages::ThinkingInput::Disabled {}) => false,
-			Some(messages::ThinkingInput::Adaptive { .. }) => true,
-			_ => output_effort.is_some(),
-		};
-		let reasoning_effort =
-			if reasoning_requested && crate::conversion::supports_reasoning_effort(&model) {
-				Some(match output_effort {
-					Some(messages::ThinkingEffort::Low) => completions::ReasoningEffort::Low,
-					Some(messages::ThinkingEffort::Medium) => completions::ReasoningEffort::Medium,
-					Some(messages::ThinkingEffort::High) => completions::ReasoningEffort::High,
-					Some(messages::ThinkingEffort::Xhigh) => completions::ReasoningEffort::Xhigh,
-					Some(messages::ThinkingEffort::Max) => completions::ReasoningEffort::Max,
-					// Anthropic adaptive thinking defaults to high effort when omitted.
-					None => completions::ReasoningEffort::High,
-				})
-			} else {
-				None
-			};
-		let response_format = output_config
-			.as_ref()
-			.and_then(|cfg| cfg.format.as_ref())
-			.map(|format| match format {
-				messages::OutputFormat::JsonSchema { schema } => completions::ResponseFormat::JsonSchema {
-					json_schema: completions::ResponseFormatJsonSchema {
-						description: None,
-						name: "structured_output".to_string(),
-						schema: schema.clone(),
-						strict: None,
-					},
-				},
-			});
-
-		let mut msgs: Vec<completions::RequestMessage> = Vec::new();
-
-		// Preserve system block boundaries regardless of caching metadata.
-		if let Some(system) = system {
-			let content = match system {
-				messages::SystemPrompt::Text(text) => completions::RequestSystemMessageContent::Text(text),
-				messages::SystemPrompt::Blocks(blocks) => completions::RequestSystemMessageContent::Array(
-					blocks
-						.into_iter()
-						.map(|block| match block {
-							messages::SystemContentBlock::Text {
-								text,
-								cache_control,
-							} => completions::RequestSystemMessageContentPart::Text(
-								completions::RequestMessageContentPartText {
-									text,
-									prompt_cache_breakpoint: cache_breakpoint(cache_control),
-								},
-							),
-						})
-						.collect(),
-				),
-			};
-			msgs.push(completions::RequestMessage::System(
-				completions::RequestSystemMessage {
-					content,
-					name: None,
-				},
-			));
-		}
-
-		// Convert messages from Anthropic to universal format
-		for msg in messages {
-			match msg.role {
-				messages::Role::User => {
-					let mut parts: Vec<completions::RequestUserMessageContentPart> = Vec::new();
-
-					for block in msg.content {
-						match block {
-							messages::ContentBlock::Text(messages::ContentTextBlock {
-								text,
-								cache_control,
-								..
-							}) => {
-								parts.push(completions::RequestUserMessageContentPart::Text(
-									completions::RequestMessageContentPartText {
-										text,
-										prompt_cache_breakpoint: cache_breakpoint(cache_control),
-									},
-								));
-							},
-							messages::ContentBlock::Image(messages::ContentImageBlock { source, .. }) => {
-								if let Some(url) = anthropic_source_to_url(&source) {
-									parts.push(completions::RequestUserMessageContentPart::ImageUrl(
-										completions::RequestMessageContentPartImage {
-											image_url: completions::ImageUrl { url, detail: None },
-											// OpenAI rejects cache breakpoints on image parts even though the
-											// Chat Completions schema exposes this field.
-											prompt_cache_breakpoint: None,
-										},
-									));
-								}
-							},
-							messages::ContentBlock::ToolResult {
-								tool_use_id,
-								content,
-								cache_control,
-								..
-							} => {
-								let tool_content = match content {
-									ToolResultContent::Text(t) => match cache_breakpoint(cache_control) {
-										Some(breakpoint) => completions::RequestToolMessageContent::Array(vec![
-											completions::RequestToolMessageContentPart::Text(
-												completions::RequestMessageContentPartText {
-													text: t,
-													prompt_cache_breakpoint: Some(breakpoint),
-												},
-											),
-										]),
-										None => completions::RequestToolMessageContent::Text(t),
-									},
-									ToolResultContent::Array(arr) => {
-										let mut tool_parts = Vec::new();
-										let mut trailing_cache_control =
-											cache_control.filter(|_| supports_prompt_cache_breakpoint);
-										for part in arr {
-											match part {
-												ToolResultContentPart::Text {
-													text,
-													cache_control,
-													..
-												}
-												| ToolResultContentPart::ToolReference {
-													tool_name: text,
-													cache_control,
-												} => tool_parts.push(completions::RequestToolMessageContentPart::Text(
-													completions::RequestMessageContentPartText {
-														text,
-														prompt_cache_breakpoint: cache_breakpoint(cache_control),
-													},
-												)),
-												ToolResultContentPart::Image { cache_control, .. }
-												| ToolResultContentPart::Document { cache_control, .. }
-												| ToolResultContentPart::SearchResult { cache_control, .. } => {
-													if supports_prompt_cache_breakpoint {
-														trailing_cache_control = trailing_cache_control.or(cache_control);
-													}
-												},
-												ToolResultContentPart::Unknown => {},
-											}
-										}
-										if let Some(cache_control) = trailing_cache_control {
-											let breakpoint = Some(cache_control.into());
-											if let Some(completions::RequestToolMessageContentPart::Text(part)) =
-												tool_parts.last_mut()
-											{
-												part.prompt_cache_breakpoint = breakpoint;
-											} else {
-												tool_parts.push(completions::RequestToolMessageContentPart::Text(
-													completions::RequestMessageContentPartText {
-														text: String::new(),
-														prompt_cache_breakpoint: breakpoint,
-													},
-												));
-											}
-										}
-										completions::RequestToolMessageContent::Array(tool_parts)
-									},
-								};
-								msgs.push(completions::RequestMessage::Tool(
-									completions::RequestToolMessage {
-										content: tool_content,
-										tool_call_id: tool_use_id,
-									},
-								));
-							},
-							messages::ContentBlock::ServerToolUse { .. }
-							| messages::ContentBlock::ToolUse { .. } => {},
-							_ => {},
-						}
-					}
-
-					if !parts.is_empty() {
-						msgs.push(completions::RequestMessage::User(
-							completions::RequestUserMessage {
-								content: completions::RequestUserMessageContent::Array(parts),
-								name: None,
-							},
-						));
-					}
-				},
-				messages::Role::Assistant => {
-					let mut gemini_signatures: HashMap<_, _> = msg
-						.content
-						.iter()
-						.filter_map(|block| match block {
-							messages::ContentBlock::Thinking { signature, .. } => {
-								crate::conversion::GeminiThoughtSignature::decode(signature)
-							},
-							_ => None,
-						})
-						.map(|value| (value.call_id, value.signature))
-						.collect();
-					let mut assistant_parts = Vec::new();
-					let mut tool_calls: Vec<completions::MessageToolCalls> = Vec::new();
-					let mut reasoning_content: Option<String> = None;
-					let mut reasoning_signatures = Vec::new();
-					for block in msg.content {
-						match block {
-							messages::ContentBlock::Text(messages::ContentTextBlock {
-								text,
-								cache_control,
-								..
-							}) => assistant_parts.push(completions::RequestAssistantMessageContentPart::Text(
-								completions::RequestMessageContentPartText {
-									text,
-									prompt_cache_breakpoint: cache_breakpoint(cache_control),
-								},
-							)),
-							messages::ContentBlock::ToolUse {
-								id, name, input, ..
-							} => {
-								let signature = gemini_signatures.remove(&id);
-								let mut call = completions::MessageToolCall {
-									id,
-									function: completions::FunctionCall {
-										name,
-										arguments: serde_json::to_string(&input).unwrap_or_default(),
-									},
-									extra_content: None,
-								};
-								if let Some(signature) = signature {
-									call.set_thought_signature(signature);
-								}
-								tool_calls.push(completions::MessageToolCalls::Function(call));
-							},
-							// Chat Completions carries one reasoning text per turn, so the blocks are joined.
-							messages::ContentBlock::Thinking {
-								thinking,
-								signature,
-							} => {
-								if GeminiThoughtSignature::decode(&signature).is_some() {
-									continue;
-								}
-								match reasoning_content.as_mut() {
-									Some(text) => {
-										text.push_str("\n\n");
-										text.push_str(&thinking);
-									},
-									None => reasoning_content = Some(thinking),
-								}
-								reasoning_signatures.push(signature);
-							},
-							// A redacted block holds nothing an OpenAI-compatible engine could replay.
-							messages::ContentBlock::RedactedThinking { .. } => {},
-							_ => {},
-						}
-					}
-					// A signature attests to one block, so it only survives a turn with exactly one.
-					let reasoning_signature = match reasoning_signatures.as_slice() {
-						[signature] if !signature.is_empty() => Some(signature.clone()),
-						_ => None,
-					};
-					if !assistant_parts.is_empty() || !tool_calls.is_empty() || reasoning_content.is_some() {
-						msgs.push(completions::RequestMessage::Assistant(
-							completions::RequestAssistantMessage {
-								content: if assistant_parts.is_empty() {
-									None
-								} else {
-									Some(completions::RequestAssistantMessageContent::Array(
-										assistant_parts,
-									))
-								},
-								name: None,
-								tool_calls: if tool_calls.is_empty() {
-									None
-								} else {
-									Some(tool_calls)
-								},
-								refusal: None,
-								audio: None,
-								function_call: None,
-								reasoning_content,
-								reasoning_signature,
-							},
-						));
-					}
-				},
-				messages::Role::System => {
-					let parts = msg
-						.content
-						.into_iter()
-						.filter_map(|block| match block {
-							messages::ContentBlock::Text(messages::ContentTextBlock {
-								text,
-								cache_control,
-								..
-							}) => Some(completions::RequestSystemMessageContentPart::Text(
-								completions::RequestMessageContentPartText {
-									text,
-									prompt_cache_breakpoint: cache_breakpoint(cache_control),
-								},
-							)),
-							_ => None,
-						})
-						.collect::<Vec<_>>();
-					if !parts.is_empty() {
-						msgs.push(completions::RequestMessage::System(
-							completions::RequestSystemMessage {
-								content: completions::RequestSystemMessageContent::Array(parts),
-								name: None,
-							},
-						));
-					}
-				},
-			}
-		}
-
-		let tools: Vec<completions::Tool> = tools
-			.into_iter()
-			.flat_map(|tools| tools.into_iter())
-			.filter_map(|tool| match tool {
-				messages::Tool::Custom(tool) => {
-					Some(completions::Tool::Function(completions::FunctionTool {
-						function: completions::FunctionObject {
-							name: tool.name,
-							description: tool.description,
-							parameters: Some(tool.input_schema),
-							strict: tool.strict,
-						},
-					}))
-				},
-				// OpenAI completions has no equivalent of an Anthropic server-executed tool
-				// (e.g. web_search_20250305); drop it rather than fail the whole request.
-				messages::Tool::Server(tool) => {
-					tracing::warn!(
-						"Unsupported server tool in completions conversion: {:?}",
-						tool
-					);
-					None
-				},
-			})
-			.collect_vec();
-
-		// OpenAI rejects reasoning+tools+modern models+chat completions API combination.
-		// TODO: Move Messages requests with reasoning and function tools to the Responses API.
-		// Disable reasoning for GPT-5 tool requests except the allowed GPT-5/5.1/5.2 models.
-		// Leave other models unchanged; gpt-4o rejects reasoning_effort.
-		let supports_reasoning_with_tools = !model.starts_with("gpt-5")
-			|| model == "gpt-5"
-			|| model.starts_with("gpt-5-")
-			|| model.starts_with("gpt-5.1")
-			|| model.starts_with("gpt-5.2");
-		let reasoning_effort = if !tools.is_empty() && !supports_reasoning_with_tools {
-			Some(completions::ReasoningEffort::None)
-		} else {
-			reasoning_effort
-		};
-
-		let mut parallel_tool_calls = None;
-		let tool_choice = tool_choice.map(|choice| match choice {
-			messages::ToolChoice::Auto {
-				disable_parallel_tool_use,
-			} => {
-				parallel_tool_calls = disable_parallel_tool_use.map(|d| !d);
-				completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Auto)
-			},
-			messages::ToolChoice::Any {
-				disable_parallel_tool_use,
-			} => {
-				parallel_tool_calls = disable_parallel_tool_use.map(|d| !d);
-				completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Required)
-			},
-			messages::ToolChoice::Tool {
-				name,
-				disable_parallel_tool_use,
-			} => {
-				parallel_tool_calls = disable_parallel_tool_use.map(|d| !d);
-				completions::ToolChoiceOption::Function(completions::NamedToolChoice {
-					function: completions::FunctionName { name },
-				})
-			},
-			messages::ToolChoice::None {} => {
-				completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::None)
-			},
-		});
-
-		// Preserve the common `user_id` field when mapping Messages -> OpenAI chat completions.
-		// The rest of `messages.metadata` is handled only on provider-native Messages paths.
-		// Forwarding it here breaks OpenAI-compatible backends because `metadata` requires `store=true`,
-		// which agentgateway does not set on this path.
-		let user_id = metadata
-			.as_ref()
-			.and_then(|m| m.fields.get("user_id").cloned());
-
-		let stop = if stop_sequences.is_empty() {
-			None
-		} else {
-			Some(completions::Stop::StringArray(stop_sequences))
-		};
-
-		completions::Request {
-			model: Some(model),
-			moderation: None,
-			messages: msgs,
-			stream: Some(stream),
-			temperature,
-			top_p,
-			max_completion_tokens: Some(max_tokens as u32),
-			max_tokens: None,
-			stop,
-			tools: if tools.is_empty() { None } else { Some(tools) },
-			tool_choice,
-			user: user_id,
-			// Internal vendor extensions are only for completions-originated requests.
-			// messages -> completions should emit OpenAI-compatible payloads only.
-			vendor_extensions: completions::RequestVendorExtensions::default(),
-			stream_options: if stream {
-				Some(completions::StreamOptions {
-					include_usage: Some(true),
-					include_obfuscation: None,
-				})
-			} else {
-				None
-			},
-			frequency_penalty: None,
-			presence_penalty: None,
-			seed: None,
-			// Fields not applicable from Anthropic Messages
-			store: None,
-			reasoning_effort,
-			metadata: None,
-			logit_bias: None,
-			logprobs: None,
-			top_logprobs: None,
-			n: None,
-			modalities: None,
-			prediction: None,
-			audio: None,
-			response_format,
-			#[allow(deprecated)]
-			function_call: None,
-			#[allow(deprecated)]
-			functions: None,
-			service_tier: None,
-			parallel_tool_calls,
-			web_search_options: None,
-		}
-	}
 }
 
 /// Build the observability tool-call content parts from accumulated streaming deltas,
@@ -1362,8 +742,6 @@ pub fn passthrough_stream(
 		log_content.tool_calls.then(std::collections::HashMap::new);
 	let buffer_limit = agent_http::response_buffer_limit(&resp);
 	resp.map(|b| {
-		let mut seen_provider = false;
-		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
 		parse::sse::json_passthrough::<types::completions::typed::StreamResponse>(
 			b,
@@ -1414,24 +792,26 @@ pub fn passthrough_stream(
 							}
 						}
 						let now = Instant::now();
-						if !saw_token {
-							saw_token = true;
-							last_token_at = Some(now);
-							log.update(|r| {
-								r.response.first_token = Some(now);
-							});
-						} else if let Some(prev) = last_token_at.replace(now) {
-							let gap = now.duration_since(prev);
-							log.update(|r| r.response.inter_chunk_latencies.record(gap));
-						}
-						if !seen_provider {
-							seen_provider = true;
-							log.update(|r| {
+						let gap = last_token_at
+							.replace(now)
+							.map(|prev| now.duration_since(prev));
+						log.update(|r| {
+							match gap {
+								None => r.response.first_token = Some(now),
+								Some(gap) => r.response.inter_chunk_latencies.record(gap),
+							}
+							if r.response.provider_model.is_none() && !f.model.is_empty() {
 								r.response.provider_model = Some(strng::new(&f.model));
+							}
+							if r.response.response_id.is_none() && !f.id.is_empty() {
 								r.response.response_id = Some(strng::new(&f.id));
-								r.response.service_tier = f.service_tier.as_deref().map(Into::into);
-							});
-						}
+							}
+							if r.response.service_tier.is_none()
+								&& let Some(tier) = f.service_tier.as_deref()
+							{
+								r.response.service_tier = Some(tier.into());
+							}
+						});
 						if let Some(u) = f.usage {
 							log.update(|r| {
 								r.response.input_tokens = Some(u.prompt_tokens as u64);

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pilot/pkg/model/kstatus"
 	"istio.io/istio/pkg/config"
 	"istio.io/istio/pkg/kube/controllers"
@@ -291,15 +292,23 @@ func TranslateAgwBackend(
 	}, results
 }
 
-func applyMCPTargetCondition(targets []*api.MCPTarget, condition *agentgateway.CELExpression) error {
-	if condition == nil {
-		return nil
-	}
+func applyMCPTargetSettings(targets []*api.MCPTarget, target agentgateway.McpTargetSelector) error {
 	for _, t := range targets {
-		t.Condition = new(string(*condition))
+		if target.Condition != nil {
+			t.Condition = new(string(*target.Condition))
+		}
+		if lc := target.ListCache; lc != nil {
+			t.ListCache = &api.MCPListCache{
+				Ttl: durationpb.New(lc.TTL.Duration),
+				Key: string(lc.Key),
+			}
+		}
 	}
-	if !plugins.IsValidCELExpression(*condition) {
-		return fmt.Errorf("MCP target condition is not a valid CEL expression: %s", *condition)
+	if target.Condition != nil && !plugins.IsValidCELExpression(*target.Condition) {
+		return fmt.Errorf("MCP target condition is not a valid CEL expression: %s", *target.Condition)
+	}
+	if lc := target.ListCache; lc != nil && !plugins.IsValidCELExpression(lc.Key) {
+		return fmt.Errorf("MCP target listCache key is not a valid CEL expression: %s", lc.Key)
 	}
 	return nil
 }
@@ -340,7 +349,7 @@ func TranslateMCPBackends(ctx plugins.PolicyCtx, be *agentgateway.AgentgatewayBa
 				}
 
 				mcpTargets = append(mcpTargets, mcpTarget)
-				if err := applyMCPTargetCondition(mcpTargets[start:], target.Condition); err != nil {
+				if err := applyMCPTargetSettings(mcpTargets[start:], target); err != nil {
 					errs = append(errs, err)
 				}
 				continue
@@ -399,7 +408,7 @@ func TranslateMCPBackends(ctx plugins.PolicyCtx, be *agentgateway.AgentgatewayBa
 				mcpTargets = append(mcpTargets, t.target)
 			}
 		}
-		if err := applyMCPTargetCondition(mcpTargets[start:], target.Condition); err != nil {
+		if err := applyMCPTargetSettings(mcpTargets[start:], target); err != nil {
 			errs = append(errs, err)
 		}
 	}

@@ -150,6 +150,18 @@ spec:
     tls:
       sni: ""
 ---
+_err: 'unknown fields'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-tls-spiffe-removed-additional-domains
+spec:
+  backend:
+    tls:
+      certificateSource: SPIFFE
+      additionalTrustDomains:
+        - partner.example
+---
 _err: "randomSampling in body must be of type string"
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
@@ -737,7 +749,22 @@ spec:
               - requests: 1
                 unit: Minutes
 ---
-_err: 'at least one of the fields in [global local] must be set'
+_err: 'should be greater than or equal to 1'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: traffic-ratelimit-concurrency-zero-limit
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  traffic:
+    rateLimit:
+      concurrency:
+        - limit: 0
+---
+_err: 'at least one of the fields in [concurrency global local] must be set'
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
@@ -1976,7 +2003,7 @@ spec:
             auth:
               gcp: {}
 ---
-_err: policies is not supported for regex or webhook guards
+_err: policies is not supported for regex guards
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
@@ -2296,3 +2323,44 @@ spec:
           policies:
             auth:
               azure: {}
+---
+_err: severityThreshold and categoryThresholds are mutually exclusive
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: azure-content-safety-thresholds-conflict
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  backend:
+    ai:
+      promptGuard:
+        request:
+        - azureContentSafety:
+            endpoint: my-resource.cognitiveservices.azure.com
+            analyzeText:
+              severityThreshold: 2
+              categoryThresholds:
+                selfHarm: 2
+---
+_err: should be less than or equal to 6
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: azure-content-safety-category-threshold-too-high
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  backend:
+    ai:
+      promptGuard:
+        request:
+        - azureContentSafety:
+            endpoint: my-resource.cognitiveservices.azure.com
+            analyzeText:
+              categoryThresholds:
+                hate: 7

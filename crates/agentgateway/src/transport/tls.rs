@@ -8,6 +8,8 @@ use agent_core::strng;
 use agent_core::strng::Strng;
 use futures_util::TryFutureExt;
 use rustls::crypto::SupportedKxGroup;
+#[cfg(feature = "crypto-aws-lc")]
+use rustls::crypto::aws_lc_rs::kx_group;
 use rustls::server::ParsedCertificate;
 use rustls::{ServerConfig, SupportedCipherSuite};
 use rustls_pki_types::{CertificateDer, InvalidDnsNameError, ServerName};
@@ -80,19 +82,19 @@ pub static DEFAULT_CIPHER_SUITES: &[SupportedCipherSuite] = &[
 
 #[cfg(all(feature = "crypto-aws-lc", not(feature = "fips")))]
 pub static DEFAULT_KEY_EXCHANGE_GROUPS: &[&'static dyn SupportedKxGroup] = &[
-	KeyExchangeGroup::X25519.to_supported_kx_group(),
-	KeyExchangeGroup::P256.to_supported_kx_group(),
-	KeyExchangeGroup::P384.to_supported_kx_group(),
-	KeyExchangeGroup::X25519_MLKEM768.to_supported_kx_group(),
+	kx_group::X25519MLKEM768,
+	kx_group::X25519,
+	kx_group::SECP256R1,
+	kx_group::SECP384R1,
 ];
 
 // Bare X25519 is not an approved group; the AWS-LC FIPS module does report
 // X25519MLKEM768 as approved, so the hybrid PQC group stays.
 #[cfg(feature = "fips")]
 pub static DEFAULT_KEY_EXCHANGE_GROUPS: &[&'static dyn SupportedKxGroup] = &[
-	KeyExchangeGroup::P256.to_supported_kx_group(),
-	KeyExchangeGroup::P384.to_supported_kx_group(),
-	KeyExchangeGroup::X25519_MLKEM768.to_supported_kx_group(),
+	kx_group::X25519MLKEM768,
+	kx_group::SECP256R1,
+	kx_group::SECP384R1,
 ];
 
 // SymCrypt has no MLKEM/PQC group; offer the classical groups only.
@@ -233,6 +235,7 @@ pub enum KeyExchangeGroup {
 	#[serde(rename = "P-384")]
 	P384,
 	X25519_MLKEM768,
+	MLKEM1024,
 }
 
 impl KeyExchangeGroup {
@@ -242,28 +245,34 @@ impl KeyExchangeGroup {
 			KeyExchangeGroup::P256 => "P-256",
 			KeyExchangeGroup::P384 => "P-384",
 			KeyExchangeGroup::X25519_MLKEM768 => "X25519_MLKEM768",
+			KeyExchangeGroup::MLKEM1024 => "MLKEM1024",
 		}
 	}
 
 	#[cfg(feature = "crypto-aws-lc")]
-	pub const fn to_supported_kx_group(&self) -> &'static dyn SupportedKxGroup {
-		match self {
-			KeyExchangeGroup::X25519 => rustls::crypto::aws_lc_rs::kx_group::X25519,
-			KeyExchangeGroup::P256 => rustls::crypto::aws_lc_rs::kx_group::SECP256R1,
-			KeyExchangeGroup::P384 => rustls::crypto::aws_lc_rs::kx_group::SECP384R1,
-			KeyExchangeGroup::X25519_MLKEM768 => rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768,
-		}
+	pub(crate) fn supported_kx_group(&self) -> anyhow::Result<&'static dyn SupportedKxGroup> {
+		Ok(match self {
+			KeyExchangeGroup::X25519 => kx_group::X25519,
+			KeyExchangeGroup::P256 => kx_group::SECP256R1,
+			KeyExchangeGroup::P384 => kx_group::SECP384R1,
+			KeyExchangeGroup::X25519_MLKEM768 => kx_group::X25519MLKEM768,
+			KeyExchangeGroup::MLKEM1024 => kx_group::MLKEM1024,
+		})
 	}
 
 	#[cfg(feature = "crypto-symcrypt")]
-	pub fn to_supported_kx_group(&self) -> &'static dyn SupportedKxGroup {
-		match self {
+	pub(crate) fn supported_kx_group(&self) -> anyhow::Result<&'static dyn SupportedKxGroup> {
+		Ok(match self {
 			KeyExchangeGroup::X25519 => rustls_symcrypt::X25519,
 			KeyExchangeGroup::P256 => rustls_symcrypt::SECP256R1,
 			KeyExchangeGroup::P384 => rustls_symcrypt::SECP384R1,
-			// SymCrypt has no MLKEM; fall back to X25519.
-			KeyExchangeGroup::X25519_MLKEM768 => rustls_symcrypt::X25519,
-		}
+			KeyExchangeGroup::X25519_MLKEM768 | KeyExchangeGroup::MLKEM1024 => {
+				anyhow::bail!(
+					"TLS key exchange group {} is unsupported by SymCrypt",
+					self.as_str_name()
+				);
+			},
+		})
 	}
 }
 

@@ -340,6 +340,7 @@ pub mod from_completions {
 	use agent_http::Body;
 	use bytes::Bytes;
 
+	use crate::conversion::ToolCallSource;
 	use crate::conversion::completions::parse_data_url;
 	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
@@ -489,10 +490,10 @@ pub mod from_completions {
 						});
 					},
 					completions::MessageToolCalls::Custom(call) => {
-						let input = crate::conversion::tool_arguments_to_input(&call.custom_tool.input);
+						let input = crate::conversion::tool_arguments_to_input(&call.custom.input);
 						out.push(messages::ContentBlock::ToolUse {
 							id: call.id.clone(),
-							name: call.custom_tool.name.clone(),
+							name: call.custom.name.clone(),
 							input,
 							cache_control: None,
 						});
@@ -911,6 +912,7 @@ pub mod from_completions {
 			usage: provider_usage,
 			id,
 			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
 		}))
 	}
 
@@ -1183,6 +1185,7 @@ pub mod from_completions {
 										name: Some(name),
 										arguments: None,
 									}),
+									extra_content: None,
 								},
 							]),
 						);
@@ -1228,6 +1231,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some(partial_json),
 										}),
+										extra_content: None,
 									}]);
 								},
 								None => emit_chunk = false,
@@ -1310,6 +1314,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some("{}".to_string()),
 										}),
+										extra_content: None,
 									},
 								]),
 							);

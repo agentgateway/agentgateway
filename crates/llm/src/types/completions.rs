@@ -10,7 +10,7 @@ use crate::types::{
 use crate::webhook::{Message, ResponseChoice};
 use crate::{AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse, json};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Request {
 	pub messages: Vec<RequestMessage>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -517,11 +517,7 @@ fn extract_output_messages(choices: &[Choice]) -> Option<Vec<OutputMessage>> {
 						let arguments = function
 							.get("arguments")
 							.and_then(|v| v.as_str())
-							.map(|s| match serde_json::from_str(s) {
-								Ok(arguments) => arguments,
-								Err(_) if s.trim().is_empty() => serde_json::Value::Object(Default::default()),
-								Err(_) => serde_json::Value::String(s.to_owned()),
-							})
+							.map(super::logged_tool_arguments)
 							.unwrap_or(serde_json::Value::Object(Default::default()));
 
 						content.push(OutputMessagePart::ToolCall {
@@ -548,6 +544,28 @@ fn extract_output_messages(choices: &[Choice]) -> Option<Vec<OutputMessage>> {
 		.collect();
 
 	(!messages.is_empty()).then_some(messages)
+}
+
+/// The tool calls of the first choice, the only one a translated reply carries.
+pub fn typed_tool_calls(resp: &typed::Response) -> Vec<OutputMessagePart> {
+	let Some(choice) = resp.choices.first() else {
+		return Vec::new();
+	};
+	choice
+		.message
+		.tool_calls
+		.iter()
+		.flatten()
+		.filter_map(|call| match call {
+			typed::MessageToolCalls::Function(call) => Some(OutputMessagePart::ToolCall {
+				id: strng::new(&call.id),
+				name: strng::new(&call.function.name),
+				arguments: super::logged_tool_arguments(&call.function.arguments),
+			}),
+			// A real custom call does not parse yet: providers send it under `custom`, not `custom_tool`.
+			typed::MessageToolCalls::Custom(_) => None,
+		})
+		.collect()
 }
 
 /// `rest` keys preserved when a masked text run collapses; see `scan_text_runs`.
@@ -845,8 +863,7 @@ pub mod typed {
 	#[allow(deprecated_in_future)]
 	pub use async_openai::types::chat::{
 		ChatCompletionAudio, ChatCompletionFunctionCall, ChatCompletionFunctions,
-		ChatCompletionMessageCustomToolCall, ChatCompletionMessageToolCallChunk,
-		ChatCompletionNamedToolChoice as NamedToolChoice,
+		ChatCompletionMessageCustomToolCall, ChatCompletionNamedToolChoice as NamedToolChoice,
 		ChatCompletionRequestAssistantMessageAudio as RequestAssistantMessageAudio,
 		ChatCompletionRequestAssistantMessageContent as RequestAssistantMessageContent,
 		ChatCompletionRequestAssistantMessageContentPart as RequestAssistantMessageContentPart,
@@ -913,6 +930,33 @@ pub mod typed {
 					thought_signature: Some(signature),
 				}),
 			});
+		}
+	}
+
+	/// A tool call delta of a streamed response. Gemini's OpenAI-compatible endpoint sends the
+	/// thought signature in `extra_content` on the call's first delta.
+	#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+	pub struct ChatCompletionMessageToolCallChunk {
+		pub index: u32,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub id: Option<String>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub r#type: Option<FunctionType>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub function: Option<FunctionCallStream>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub extra_content: Option<ExtraContent>,
+	}
+
+	impl ChatCompletionMessageToolCallChunk {
+		pub fn thought_signature(&self) -> Option<&str> {
+			self
+				.extra_content
+				.as_ref()?
+				.google
+				.as_ref()?
+				.thought_signature
+				.as_deref()
 		}
 	}
 
@@ -1276,7 +1320,7 @@ pub mod typed {
 		pub extra: Option<serde_json::Value>,
 	}
 
-	#[derive(Clone, Debug, Serialize, Deserialize)]
+	#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 	pub struct Request {
 		/// A list of messages comprising the conversation so far. Depending on the [model](https://platform.openai.com/docs/models) you use, different message types (modalities) are supported, like [text](https://platform.openai.com/docs/guides/text-generation), [images](https://platform.openai.com/docs/guides/vision), and [audio](https://platform.openai.com/docs/guides/audio).
 		pub messages: Vec<RequestMessage>, // min: 1

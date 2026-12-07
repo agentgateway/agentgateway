@@ -1,0 +1,61 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/namespace-tools-long.json
+info:
+  model: gpt-4o
+  input:
+    - role: user
+      content: Continue using the kernel.
+    - type: function_call
+      call_id: call_1
+      namespace: mcp.long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_
+      name: js
+      arguments: "{}"
+    - type: function_call_output
+      call_id: call_1
+      output: "2"
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "Continue using the kernel."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_1",
+            "function": {
+              "name": "mcp.long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace___js",
+              "arguments": "{}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "2",
+        "tool_call_id": "call_1"
+      }
+    ],
+    "model": "gpt-4o",
+    "stream": false
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "openai",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Continue using the kernel."
+      }
+    ]
+  }
+}

@@ -1,0 +1,89 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-gemini_tool_signature.json
+---
+event: event
+data: {"type":"response.created","sequence_number":1,"response":{"created_at":123,"id":"","model":"google/gemini-3.8-flash","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.in_progress","sequence_number":2,"response":{"created_at":123,"id":"","model":"google/gemini-3.8-flash","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":3,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":4,"output_index":1,"item":{"type":"reasoning","id":"rs_xxx","summary":[],"encrypted_content":"agentgateway.gemini.thought-signature.v1:{\"call_id\":\"call_xxx\",\"signature\":\"CsQBAb4+9vsig-paris\"}","status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":5,"output_index":1,"item":{"type":"reasoning","id":"rs_xxx","summary":[],"encrypted_content":"agentgateway.gemini.thought-signature.v1:{\"call_id\":\"call_xxx\",\"signature\":\"CsQBAb4+9vsig-paris\"}","status":"completed"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":6,"output_index":2,"item":{"type":"function_call","arguments":"","call_id":"call_xxx","name":"get_weather","id":"","status":"in_progress"}}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":7,"item_id":"","output_index":2,"delta":"{\"city\":\"Paris\"}"}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":8,"output_index":3,"item":{"type":"function_call","arguments":"","call_id":"call_xxx","name":"get_weather","id":"","status":"in_progress"}}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":9,"item_id":"","output_index":3,"delta":"{\"city\":\"Lyon\"}"}
+
+event: event
+data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":10,"item_id":"","output_index":2,"arguments":"{\"city\":\"Paris\"}"}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":11,"output_index":2,"item":{"type":"function_call","arguments":"{\"city\":\"Paris\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
+
+event: event
+data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":12,"item_id":"","output_index":3,"arguments":"{\"city\":\"Lyon\"}"}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":13,"output_index":3,"item":{"type":"function_call","arguments":"{\"city\":\"Lyon\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":14,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
+
+event: event
+data: {"type":"response.completed","sequence_number":15,"response":{"created_at":123,"id":"","model":"google/gemini-3.8-flash","object":"response","output":[{"type":"message","content":[],"id":"","role":"assistant","status":"completed"},{"type":"reasoning","id":"rs_xxx","summary":[],"encrypted_content":"agentgateway.gemini.thought-signature.v1:{\"call_id\":\"call_xxx\",\"signature\":\"CsQBAb4+9vsig-paris\"}","status":"completed"},{"type":"function_call","arguments":"{\"city\":\"Paris\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"},{"type":"function_call","arguments":"{\"city\":\"Lyon\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}],"status":"completed","usage":{"input_tokens":40,"input_tokens_details":{"cached_tokens":0},"output_tokens":36,"output_tokens_details":{"reasoning_tokens":12},"total_tokens":76}}}
+
+
+
+{
+  "input_tokens": 40,
+  "output_tokens": 36,
+  "total_tokens": 76,
+  "reasoning_tokens": 12,
+  "provider_model": "google/gemini-3.8-flash",
+  "response_id": "9W7VaabzK7KPjMcPnYGiuAU",
+  "finish_reasons": [
+    "tool_calls"
+  ],
+  "completion": [
+    ""
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "function-call-1",
+          "name": "get_weather",
+          "arguments": {
+            "city": "Paris"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "function-call-2",
+          "name": "get_weather",
+          "arguments": {
+            "city": "Lyon"
+          }
+        }
+      ],
+      "finish_reason": "completed"
+    }
+  ]
+}

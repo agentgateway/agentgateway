@@ -26,10 +26,35 @@ use crate::types::agent::TransportProtocol;
 #[derive(Clone, Hash, Default, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct RouteIdentifier {
 	pub bind: DefaultedUnknown<RichStrng>,
-	pub gateway: DefaultedUnknown<RichStrng>,
+	pub gateway: DefaultedUnknown<NamespacedName>,
 	pub listener: DefaultedUnknown<RichStrng>,
-	pub route: DefaultedUnknown<RichStrng>,
+	pub route: DefaultedUnknown<NamespacedName>,
 	pub route_rule: DefaultedUnknown<RichStrng>,
+}
+
+/// A `namespace/name` label value, joined only when encoded.
+#[derive(Clone, Hash, Debug, PartialEq, Eq)]
+pub struct NamespacedName {
+	pub namespace: Strng,
+	pub name: Strng,
+}
+
+impl std::fmt::Display for NamespacedName {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{}/{}", self.namespace, self.name)
+	}
+}
+
+impl prometheus_client::encoding::EncodeLabelValue for NamespacedName {
+	fn encode(
+		&self,
+		encoder: &mut prometheus_client::encoding::LabelValueEncoder,
+	) -> Result<(), std::fmt::Error> {
+		use std::fmt::Write;
+		encoder.write_str(&self.namespace)?;
+		encoder.write_str("/")?;
+		encoder.write_str(&self.name)
+	}
 }
 
 #[derive(

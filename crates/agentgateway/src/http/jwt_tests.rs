@@ -323,26 +323,46 @@ pub fn test_rsa_1024_signature_rejected() {
 }
 
 #[test]
-pub fn test_okp_non_ed25519_curve_rejected() {
-	let jwks = json!({
-		"keys": [
-			{
-				"use": "sig",
-				"kty": "OKP",
-				"kid": "okp-p256-kid",
-				"crv": "P-256",
-				"x": "2-Jj2UvNCvQiUPNYRgSi0cJSPiJI6Rs6D0UTeEpQVj8"
-			}
-		]
+pub fn test_unusable_jwks_skipped() {
+	let unusable = json!([
+		{
+			"use": "sig",
+			"kty": "OKP",
+			"kid": "okp-p256-kid",
+			"crv": "P-256",
+			"x": "2-Jj2UvNCvQiUPNYRgSi0cJSPiJI6Rs6D0UTeEpQVj8"
+		},
+		{
+			"kty": "AKP",
+			"kid": "pq-kid",
+			"alg": "ML-DSA-65",
+			"pub": "AAAA"
+		}
+	]);
+	let rsa = json!({
+		"use": "sig",
+		"kty": "RSA",
+		"kid": "rsa1024",
+		"alg": "RS256",
+		"e": "AQAB",
+		"n": "wehkfEkAGfXNrM6yzcCdToPi6ocUKxSOidNJtZrqy6heBI_Euf3XtN_6r0zvJMHW-YN8wxS68c8jTF1r3BwZf258uOpzI2YFElSUPrYiImi1lErxh42hrw_bkzyqByyRgvNwZHz5qtGlk4lq-sqEWFJ80xZsk0yLsbNYUrBpNk8"
 	});
-	let jwks = serde_json::from_value(jwks).unwrap();
-	let result = Provider::from_jwks(
-		jwks,
-		"https://example.com".to_string(),
-		Some(vec!["test-aud".to_string()]),
-		JWTValidationOptions::default(),
-	);
-	assert!(matches!(result, Err(JwkError::UnsupportedCurve { .. })));
+	let build = |keys: Vec<serde_json::Value>| {
+		Provider::from_jwks(
+			serde_json::from_value(json!({ "keys": keys })).unwrap(),
+			"https://example.com".to_string(),
+			None,
+			JWTValidationOptions::default(),
+		)
+	};
+	let mut mixed = unusable.as_array().unwrap().clone();
+	mixed.push(rsa);
+	let p = build(mixed).unwrap();
+	assert_eq!(p.keys.keys().collect_vec(), vec!["rsa1024"]);
+	assert!(matches!(
+		build(unusable.as_array().unwrap().clone()),
+		Err(JwkError::NoUsableKeys)
+	));
 }
 
 fn setup_test_jwt() -> (Jwt, &'static str, &'static str, &'static str) {

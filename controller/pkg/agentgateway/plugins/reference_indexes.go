@@ -19,7 +19,6 @@ import (
 	"github.com/agentgateway/agentgateway/api"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
-	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
@@ -429,8 +428,8 @@ func (r *RouteAttachment) Equals(other *RouteAttachment) bool {
 // BuildReferenceIndex builds a set of indexes that can lookup objects through various means.
 // For example, lookup associated Gateways for a Backend.
 func BuildReferenceIndex(
-	ancestors krt.IndexCollection[utils.TypedNamespacedName, *utils.AncestorBackend],
-	attachments krt.IndexCollection[utils.TypedNamespacedName, *RouteAttachment],
+	ancestors krt.Index[utils.TypedNamespacedName, *utils.AncestorBackend],
+	attachments krt.Index[utils.TypedNamespacedName, *RouteAttachment],
 	referenceTypes ReferenceTypes,
 ) ReferenceIndex {
 	return ReferenceIndex{
@@ -456,13 +455,13 @@ func (a PolicyAttachment) ResourceName() string {
 
 type ReferenceIndex struct {
 	// Backend --> Gateway via Route
-	Ancestors krt.IndexCollection[utils.TypedNamespacedName, *utils.AncestorBackend]
+	Ancestors krt.Index[utils.TypedNamespacedName, *utils.AncestorBackend]
 	// Backend --> Target via Policy
-	PolicyAttachments krt.IndexCollection[utils.TypedNamespacedName, *PolicyAttachment]
+	PolicyAttachments krt.Index[utils.TypedNamespacedName, *PolicyAttachment]
 	// Route --> Gateway
-	attachments krt.IndexCollection[utils.TypedNamespacedName, *RouteAttachment]
+	attachments krt.Index[utils.TypedNamespacedName, *RouteAttachment]
 	// ListenerSet --> Gateway
-	listenerSetAttachments krt.IndexCollection[utils.TypedNamespacedName, *RouteAttachment]
+	listenerSetAttachments krt.Index[utils.TypedNamespacedName, *RouteAttachment]
 	// Gateway --> Gateway: trivial, no collection needed
 
 	explicitReferences ReferenceTypes
@@ -475,7 +474,7 @@ func (p ReferenceIndex) LookupGatewaysForTarget(ctx krt.HandlerContext, object u
 		return sets.New(object.NamespacedName)
 	case wellknown.HTTPRouteGVK.Kind, wellknown.GRPCRouteGVK.Kind, wellknown.TCPRouteGVK.Kind, wellknown.TLSRouteGVK.Kind:
 		gateways := sets.New[types.NamespacedName]()
-		for _, ancestor := range krtutil.FetchIndexObjects(ctx, p.attachments, object) {
+		for _, ancestor := range p.attachments.Fetch(ctx, object) {
 			gateways.Insert(ancestor.Gateway)
 		}
 		return gateways
@@ -484,13 +483,13 @@ func (p ReferenceIndex) LookupGatewaysForTarget(ctx krt.HandlerContext, object u
 			return sets.New[types.NamespacedName]()
 		}
 		gateways := sets.New[types.NamespacedName]()
-		for _, attachment := range krtutil.FetchIndexObjects(ctx, p.listenerSetAttachments, object) {
+		for _, attachment := range p.listenerSetAttachments.Fetch(ctx, object) {
 			gateways.Insert(attachment.Gateway)
 		}
 		return gateways
 	default:
 		gateways := sets.New[types.NamespacedName]()
-		for _, ancestor := range krtutil.FetchIndexObjects(ctx, p.Ancestors, object) {
+		for _, ancestor := range p.Ancestors.Fetch(ctx, object) {
 			gateways.Insert(ancestor.Gateway)
 		}
 		return gateways
@@ -510,7 +509,7 @@ func (p ReferenceIndex) lookupGatewaysForBackend(ctx krt.HandlerContext, object 
 	if p.PolicyAttachments == nil {
 		return base
 	}
-	for _, pref := range krtutil.FetchIndexObjects(ctx, p.PolicyAttachments, object) {
+	for _, pref := range p.PolicyAttachments.Fetch(ctx, object) {
 		base = base.Union(p.lookupGatewaysForBackend(ctx, pref.Target, seen))
 	}
 	return base
@@ -531,12 +530,12 @@ func (p ReferenceIndex) LookupGatewaysForPolicyTarget(ctx krt.HandlerContext, ob
 	return p.LookupGatewaysForTarget(ctx, object)
 }
 
-func (p ReferenceIndex) WithPolicyAttachments(references krt.IndexCollection[utils.TypedNamespacedName, *PolicyAttachment]) ReferenceIndex {
+func (p ReferenceIndex) WithPolicyAttachments(references krt.Index[utils.TypedNamespacedName, *PolicyAttachment]) ReferenceIndex {
 	p.PolicyAttachments = references
 	return p
 }
 
-func (p ReferenceIndex) WithListenerSetAttachments(references krt.IndexCollection[utils.TypedNamespacedName, *RouteAttachment]) ReferenceIndex {
+func (p ReferenceIndex) WithListenerSetAttachments(references krt.Index[utils.TypedNamespacedName, *RouteAttachment]) ReferenceIndex {
 	p.listenerSetAttachments = references
 	return p
 }

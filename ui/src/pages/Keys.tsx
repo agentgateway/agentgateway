@@ -8,18 +8,17 @@ import {
 	KeyRound,
 	Pencil,
 	Plus,
-	RefreshCw,
 	SlidersHorizontal,
 	Tags,
 	Trash2,
 	X
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { BudgetStatus, BudgetStatusResponse } from '@/api/budgetsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
-import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
+import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
 import {
 	ConfirmDialog,
@@ -36,14 +35,17 @@ import {
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
-import { getApiKeyPolicy, isDatabaseConfigResource, upsertVirtualKey } from '@/config';
+import { getApiKeyPolicy, upsertVirtualKey } from '@/config';
+import { contentKeys } from '@/contentKeys';
 import { hasKeyValue, keyDisplay, keyHintMetadata, keyValue } from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import {
 	useBudgetStatus,
+	useConfigResourcesByKind,
 	useDeleteConfigResource,
-	useLlmConfigData,
 	useLoadedRow,
+	useRawGatewayConfig,
+	useRuntimeInfo,
 	useUpsertConfigResource,
 	useUpsertPolicyResource
 } from '@/hooks';
@@ -65,16 +67,25 @@ const apiKeyIdMetadata = 'agentgateway.dev/id';
 const keyHashSupported = Boolean(globalThis.crypto?.subtle);
 
 export function KeysPage() {
-	const {
-		config,
-		rawConfig,
-		hybrid,
-		resources,
-		policies,
-		apiKeys: keys,
-		isLoading,
-		error
-	} = useLlmConfigData();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const keyQuery = useConfigResourcesByKind('llm.apiKey');
+	const policyQuery = useConfigResourcesByKind('llm.policy');
+	const modelQuery = useConfigResourcesByKind('llm.model');
+	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel');
+	const keyResources = useMemo(() => keyQuery.data?.resources ?? [], [keyQuery.data]);
+	const keys = useMemo(() => keyResources.map(resource => resource.value), [keyResources]);
+	const modelSuggestions = useMemo(
+		() =>
+			[...(modelQuery.data?.resources ?? []), ...(virtualModelQuery.data?.resources ?? [])]
+				.map(resource => resource.value.name)
+				.filter((name): name is string => typeof name === 'string'),
+		[modelQuery.data, virtualModelQuery.data]
+	);
+	const policyResource = policyQuery.data?.resources.find(resource => resource.id === 'apiKey');
+	const isLoading = runtime.isLoading || keyQuery.isLoading || policyQuery.isLoading;
+	const error = runtime.error ?? keyQuery.error ?? policyQuery.error;
+	const forbidden = keyQuery.forbidden || policyQuery.forbidden;
 	const upsertResource = useUpsertConfigResource();
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
@@ -82,10 +93,8 @@ export function KeysPage() {
 		enabled: keys.some(key => key.budgets?.length)
 	});
 	const help = useSchemaHelp();
-	const policy = (policies.apiKey ?? null) as LlmApiKeyPolicy | null;
-	const filePolicyOwned = Boolean(
-		rawConfig.data?.llm?.policies && Object.hasOwn(rawConfig.data.llm.policies, 'apiKey')
-	);
+	const policy = (policyResource?.value ?? null) as LlmApiKeyPolicy | null;
+	const filePolicyOwned = policyResource?.source === 'file';
 	const policyReadOnly = hybrid && filePolicyOwned;
 	const [editing, setEditing] = useState<{
 		previousKey?: string;
@@ -110,28 +119,36 @@ export function KeysPage() {
 		upsertPolicy.error?.message ??
 		deleteResource.error?.message ??
 		null;
-	const unavailable = isLoading || Boolean(error);
+	const unavailable = isLoading || Boolean(error) || forbidden;
+	const keyEditorOpen = Boolean(activeEditing) || advancedOpen;
+	const fileOwnedEditing = activeEditing
+		? !hybrid || (Boolean(activeEditing.previousKey) && !databaseKeyId(activeEditing.key))
+		: advancedOpen && !(hybrid && !filePolicyOwned);
+	const diffConfig = useRawGatewayConfig({ enabled: keyEditorOpen && fileOwnedEditing });
+
+	function keyResource(key: VirtualApiKey) {
+		return keyResources.find(resource => keyValue(resource.value) === keyValue(key));
+	}
 
 	function databaseKeyId(key: VirtualApiKey) {
-		const id = keyId(key);
-		return hybrid && id && isDatabaseConfigResource(resources, 'llm.apiKey', id) ? id : undefined;
+		const resource = keyResource(key);
+		return hybrid && resource?.source === 'database' ? resource.id : undefined;
 	}
 
-	function resourceId(key: VirtualApiKey | null | undefined) {
-		if (!key) return undefined;
-		const index = keys.indexOf(key);
-		return keyId(key) || (index >= 0 ? `@index:${index}` : undefined);
-	}
 	const editingRow = useLoadedRow(
-		resources,
+		keyResources,
 		'llm.apiKey',
-		resourceId(keys.find(item => keyValue(item) === activeEditing?.previousKey))
+		keyResources.find(resource => keyValue(resource.value) === activeEditing?.previousKey)?.id
 	);
-	const deletingRow = useLoadedRow(resources, 'llm.apiKey', resourceId(deleteKey));
+	const deletingRow = useLoadedRow(
+		keyResources,
+		'llm.apiKey',
+		deleteKey ? keyResource(deleteKey)?.id : undefined
+	);
 
 	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
 		const previous = previousKey ? keys.find(item => keyValue(item) === previousKey) : undefined;
-		const previousId = resourceId(previous);
+		const previousId = previous ? keyResource(previous)?.id : undefined;
 		const value = structuredClone(key);
 		if (value.metadata && typeof value.metadata === 'object') {
 			value.metadata = withoutServerMetadata(metadataObject(value.metadata));
@@ -139,16 +156,21 @@ export function KeysPage() {
 		upsertResource.mutate(
 			{ kind: 'llm.apiKey', value, previousId, row: editingRow },
 			{
-				onSuccess: () => {
+				onSuccess: response => {
 					closeKeyDrawer();
-					if (createdRawKey) setCreatedKey(createdRawKey);
+					// A key generated by the gateway is returned once, alongside its hash.
+					const saved = response.resources[0]?.value as VirtualApiKey | undefined;
+					const generated =
+						saved && hasKeyValue(saved) && 'keyHash' in saved ? saved.key : undefined;
+					const created = createdRawKey ?? generated;
+					if (created) setCreatedKey(created);
 				}
 			}
 		);
 	}
 
 	function removeKey(key: VirtualApiKey) {
-		const id = resourceId(key);
+		const id = keyResource(key)?.id;
 		if (!id) return;
 		deleteResource.mutate(
 			{ kind: 'llm.apiKey', id, row: deletingRow },
@@ -238,6 +260,10 @@ export function KeysPage() {
 				) : error ? (
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
+					</StatusBanner>
+				) : forbidden ? (
+					<StatusBanner state="warn" title="Keys are hidden">
+						Your access does not include viewing virtual API keys and their policy.
 					</StatusBanner>
 				) : !policy ? (
 					<EmptyState
@@ -378,7 +404,9 @@ export function KeysPage() {
 				<KeyEditor
 					key={activeEditing.previousKey ?? 'new'}
 					initial={activeEditing.key}
-					config={config.data}
+					config={diffConfig.data}
+					databaseConfigured={Boolean(runtime.data?.config?.database)}
+					modelSuggestions={modelSuggestions}
 					previousKey={activeEditing.previousKey}
 					help={help}
 					existingKeys={keys}
@@ -436,7 +464,7 @@ export function KeysPage() {
 			) : null}
 			{advancedOpen && !unavailable ? (
 				<AdvancedSettingsDrawer
-					config={config.data}
+					config={diffConfig.data}
 					policy={policy}
 					databaseBacked={hybrid && !filePolicyOwned}
 					readOnly={policyReadOnly}
@@ -628,6 +656,8 @@ function KeyEditor(props: {
 	previousKey?: string;
 	help: SchemaHelp;
 	existingKeys: VirtualApiKey[];
+	databaseConfigured: boolean;
+	modelSuggestions: string[];
 	databaseBacked: boolean;
 	saving: boolean;
 	saveError?: string | null;
@@ -642,15 +672,15 @@ function KeyEditor(props: {
 	const [key, setKey] = useState(isNew || !hasKeyValue(props.initial) ? '' : props.initial.key);
 	const [replaceKey, setReplaceKey] = useState(false);
 	const [storeRaw, setStoreRaw] = useState(!keyHashSupported);
-	const [generatedKey] = useState(newGeneratedKey);
 	const [hashed, setHashed] = useState<{ key: string; hash: string } | null>(null);
 	const [submitted, setSubmitted] = useState(false);
 	const replacing = isNew || replaceKey;
-	const generatedFormat = !isNew && keyDisplay(props.initial).startsWith('agw_sk_');
-	const rawKey = isNew && keyMode === 'auto' ? generatedKey : key;
-	const hashPending = replacing && !storeRaw && hashed?.key !== rawKey;
+	// The gateway generates the key when a new one is saved without a value.
+	const generate = isNew && keyMode === 'auto';
+	const rawKey = key;
+	const hashPending = replacing && !generate && !storeRaw && hashed?.key !== rawKey;
 	useEffect(() => {
-		if (storeRaw || !rawKey) return;
+		if (generate || storeRaw || !rawKey) return;
 		let current = true;
 		void sha256KeyHash(rawKey).then(hash => {
 			if (current) setHashed({ key: rawKey, hash });
@@ -658,7 +688,7 @@ function KeyEditor(props: {
 		return () => {
 			current = false;
 		};
-	}, [storeRaw, rawKey]);
+	}, [generate, storeRaw, rawKey]);
 	const draft = JSON.stringify({
 		name,
 		keyMode,
@@ -703,10 +733,6 @@ function KeyEditor(props: {
 				budget.limit.amount < 0 ||
 				(budget.limit.unit === 'Tokens' && !Number.isInteger(budget.limit.amount))
 		) || new Set(budgetNames).size !== budgetNames.length;
-	const modelSuggestions = [
-		...(props.config?.llm?.models ?? []).map(model => model.name),
-		...(props.config?.llm?.virtualModels ?? []).map(model => model.name)
-	].filter((name): name is string => typeof name === 'string');
 	const merged = useMergedEdits(props.previousKey ? props.initial : undefined, virtualKey(), [
 		'$defs',
 		'LocalAPIKey'
@@ -723,6 +749,8 @@ function KeyEditor(props: {
 				metadata[keyHintMetadata] = initialMetadata[keyHintMetadata];
 			}
 			value = { ...props.initial, metadata };
+		} else if (generate) {
+			value = { metadata } as VirtualApiKey;
 		} else if (storeRaw) {
 			value = { key: rawKey, metadata };
 		} else {
@@ -756,7 +784,11 @@ function KeyEditor(props: {
 		// Only a key whose hash was saved unchanged (e.g. not edited as raw YAML)
 		// is shown to the user.
 		const created =
-			replacing && !storeRaw && 'keyHash' in virtualKey && virtualKey.keyHash === hashed?.hash
+			replacing &&
+			!generate &&
+			!storeRaw &&
+			'keyHash' in virtualKey &&
+			virtualKey.keyHash === hashed?.hash
 				? rawKey
 				: undefined;
 		props.onSave(virtualKey, props.previousKey, created);
@@ -789,6 +821,11 @@ function KeyEditor(props: {
 			raw={{
 				schemaPath: ['$defs', 'LocalAPIKey'],
 				value: () => merged.value,
+				// The gateway generates a key when neither `key` nor `keyHash` is set.
+				validationValue: value =>
+					hasKeyValue(value as VirtualApiKey) || 'keyHash' in (value as object)
+						? value
+						: { ...(value as object), keyHash: `sha256:${'0'.repeat(64)}` },
 				// The key or its hash stays as edited here: the form only replaces
 				// it when asked to.
 				onChange: value => {
@@ -873,32 +910,14 @@ function KeyEditor(props: {
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'key')}
 				>
 					<div className="key-editor-value-row">
-						{generatedFormat ? (
-							<>
-								<VirtualKeyValue apiKey={replaceKey ? { key } : props.initial} />
-								<Button
-									className="table-action"
-									icon={<RefreshCw size={14} />}
-									onClick={() => {
-										setKey(newGeneratedKey());
-										setReplaceKey(true);
-									}}
-								>
-									Regenerate
-								</Button>
-							</>
-						) : (
-							<>
-								{replaceKey ? keyInput : <VirtualKeyValue apiKey={props.initial} />}
-								<Button
-									className="table-action"
-									icon={replaceKey ? <X size={14} /> : <Pencil size={14} />}
-									onClick={() => setReplaceKey(current => !current)}
-								>
-									{replaceKey ? 'Keep existing' : 'Edit'}
-								</Button>
-							</>
-						)}
+						{replaceKey ? keyInput : <VirtualKeyValue apiKey={props.initial} />}
+						<Button
+							className="table-action"
+							icon={replaceKey ? <X size={14} /> : <Pencil size={14} />}
+							onClick={() => setReplaceKey(current => !current)}
+						>
+							{replaceKey ? 'Keep existing' : 'Edit'}
+						</Button>
 					</div>
 				</FieldGroup>
 			)}
@@ -911,7 +930,7 @@ function KeyEditor(props: {
 					{keyInput}
 				</Field>
 			) : null}
-			{replacing ? (
+			{replacing && !generate ? (
 				<Checkbox
 					className="config-option-row"
 					checked={storeRaw}
@@ -940,7 +959,7 @@ function KeyEditor(props: {
 					)
 				}
 			>
-				{!props.config?.config?.database ? (
+				{!props.databaseConfigured ? (
 					<StatusBanner state="warn" title="Database required">
 						API key budgets require <code>config.database</code> to be configured.
 					</StatusBanner>
@@ -1002,7 +1021,7 @@ function KeyEditor(props: {
 						onChange={value => update({ allowedModels: value })}
 						placeholder="gpt-5.5 or openai/*"
 						emptyText="No model patterns configured."
-						suggestions={modelSuggestions}
+						suggestions={props.modelSuggestions}
 					/>
 				) : null}
 				{submitted && modelError ? (
@@ -1043,6 +1062,7 @@ function BudgetEditor(props: {
 }) {
 	const [editingIndex, setEditingIndex] = useState<number | null>(null);
 	const status = useBudgetStatus({ enabled: props.budgets.length > 0 });
+	const rows = useRowKeys(props.budgets.length);
 
 	function addBudget() {
 		props.onChange([
@@ -1064,6 +1084,7 @@ function BudgetEditor(props: {
 	}
 
 	function removeBudget(index: number) {
+		rows.remove(index);
 		props.onChange(props.budgets.filter((_, budgetIndex) => budgetIndex !== index));
 		setEditingIndex(current =>
 			current === null || current === index ? null : current > index ? current - 1 : current
@@ -1082,8 +1103,7 @@ function BudgetEditor(props: {
 							item => item.apiKeyName === props.apiKeyName && item.name === budget.name.trim()
 						);
 						return (
-							// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-							<article className="api-key-budget-card" key={index}>
+							<article className="api-key-budget-card" key={rows.keys[index]}>
 								<header className="api-key-budget-card-header">
 									<div className="api-key-budget-card-title">
 										<strong>{budget.name.trim() || 'Untitled budget'}</strong>
@@ -1272,17 +1292,6 @@ async function sha256KeyHash(value: string) {
 	return `sha256:${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
-function newGeneratedKey() {
-	return `agw_sk_${randomKey(32)}`;
-}
-
-function randomKey(length: number) {
-	const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-	const bytes = new Uint8Array(length);
-	crypto.getRandomValues(bytes);
-	return Array.from(bytes, byte => alphabet[byte % alphabet.length]).join('');
-}
-
 function modeLabel(mode: string) {
 	const labels: Record<string, string> = {
 		strict: 'Strict',
@@ -1399,6 +1408,7 @@ function BudgetSummary(props: {
 }) {
 	const budgets = props.value ?? [];
 	if (!budgets.length) return <span className="muted">—</span>;
+	const keys = contentKeys(budgets.map(budget => budget.name));
 	return (
 		<div className="key-budget-summary">
 			{budgets.map((budget, index) => {
@@ -1408,10 +1418,7 @@ function BudgetSummary(props: {
 				const { used, fraction, level } = budgetProgress(budget, live);
 				return (
 					<Tooltip
-						key={`${budget.name}:${
-							// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-							index
-						}`}
+						key={keys[index]}
 						content={`${budgetAmountLabel(used, budget.limit.unit)} of ${budgetAmountLabel(
 							budget.limit.amount,
 							budget.limit.unit

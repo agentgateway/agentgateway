@@ -31,6 +31,7 @@ use crate::proxy::{ProxyError, WaypointService, dtrace};
 use crate::store::{BindEvent, BindListeners, FrontendPolices};
 use crate::telemetry::metrics::{AdmissionLabels, TCPLabels};
 use crate::transport::BufferLimit;
+use crate::transport::linger::{LingeringClose, TrackBodyEof};
 use crate::transport::stream::{
 	ConnectAuthority, ConnectHeaders, Extension, LoggingMode, Socket, TCPConnectionInfo,
 	TLSConnectionInfo,
@@ -988,15 +989,20 @@ impl Gateway {
 		// Set once max_connection_duration is reached, asking HTTP/1 clients to close.
 		let close_connection = Arc::new(AtomicBool::new(false));
 		let service_close_connection = close_connection.clone();
+		// Set while an HTTP/1 request body has not been read to completion.
+		let body_pending = Arc::new(AtomicBool::new(false));
+		let service_body_pending = body_pending.clone();
 
 		let serve = server.serve_connection_with_upgrades(
-			TokioIo::new(stream),
+			TokioIo::new(LingeringClose::new(stream, body_pending)),
 			hyper::service::service_fn(move |mut req| {
 				let proxy = proxy.clone();
 				let connection = connection.clone();
 				let drain_observer = drain_observer.clone();
 				let close_connection = service_close_connection.clone();
 				let is_http1 = matches!(req.version(), Version::HTTP_10 | Version::HTTP_11);
+				let pending = is_http1 && !hyper::body::Body::is_end_stream(req.body());
+				service_body_pending.store(pending, Ordering::Relaxed);
 
 				// Ensure we have capacity before we allocate the large proxy future.
 				let Some(request_permit) = request_admission.requests.try_acquire(max_requests) else {
@@ -1016,7 +1022,12 @@ impl Gateway {
 				if let Some(buffer) = buffer {
 					req.extensions_mut().insert(BufferLimit::new(buffer));
 				}
-				let req = req.map(crate::http::Body::new);
+				let req = if pending {
+					let body_pending = service_body_pending.clone();
+					req.map(|b| crate::http::Body::new(TrackBodyEof::new(b, body_pending)))
+				} else {
+					req.map(crate::http::Body::new)
+				};
 
 				Either::Right(async move {
 					let mut response = telemetry::request_scope(

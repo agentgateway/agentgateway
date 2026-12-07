@@ -600,6 +600,11 @@ impl ChatTranslation {
 		let mut req = req;
 		if let AIProvider::Bedrock(p) = ctx.provider {
 			p.sanitize_runtime_request(&mut req, ctx.catalog);
+			if matches!(self.output, ChatFormat::AnthropicMessages)
+				&& let types::ChatRequest::Messages(r) = &mut req
+			{
+				bedrock::rewrite_native_thinking(r, ctx.catalog);
+			}
 		}
 		let body = match self.output {
 			ChatFormat::OpenAICompletions => return render_openai_completions(req, ctx),
@@ -1345,6 +1350,18 @@ impl AIProvider {
 		bedrock_endpoint: Option<bedrock::BedrockEndpoint>,
 	) -> anyhow::Result<()> {
 		if matches!(route_type, RouteType::Passthrough | RouteType::Detect) {
+			if route_type == RouteType::Detect
+				&& let AIProvider::Custom(provider) = self
+				&& let Some(path) = provider.formats.iter().find_map(|f| {
+					let path = f.path.as_deref()?;
+					req
+						.uri()
+						.path()
+						.ends_with(f.format.detect_path()?)
+						.then_some(path)
+				}) {
+				return http::modify_req_uri(req, |uri| Self::set_path_and_query(uri, path));
+			}
 			if let Some(prefix) = path_prefix {
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
@@ -2114,24 +2131,18 @@ impl AIProvider {
 		// `/v1/messages/count_tokens`. For providers/models without a native
 		// count-tokens endpoint, we must still answer this route, so we fall
 		// back to local token estimation using the normalized messages payload.
-		let use_local = !self.supports_format(
-			custom::ProviderFormat::AnthropicTokenCount,
-			req
-				.model
-				.as_deref()
-				.ok_or_else(|| AIError::MissingField("model not specified".into()))?,
-		);
+		// Bedrock Runtime's CountTokens API only covers Claude 4.6 and older, so Runtime always
+		// counts locally; Mantle serves Anthropic's native count_tokens for current models.
+		let model = req
+			.model
+			.as_deref()
+			.ok_or_else(|| AIError::MissingField("model not specified".into()))?;
+		let use_local = !self.supports_format(custom::ProviderFormat::AnthropicTokenCount, model)
+			|| matches!(self, AIProvider::Bedrock(p)
+				if p.resolve_endpoint(RouteType::AnthropicTokenCount, Some(model), catalog)
+					== bedrock::BedrockEndpoint::Runtime);
 		if use_local {
-			let count = num_tokens(
-				req.model.as_deref().unwrap_or_default(),
-				&req.get_messages_v2(),
-				req
-					.rest
-					.get("tools")
-					.and_then(serde_json::Value::as_array)
-					.into_iter()
-					.flatten(),
-			);
+			let count = local_token_count(&req);
 			let body = serde_json::to_vec(&types::count_tokens::Response {
 				input_tokens: count,
 			})
@@ -2154,8 +2165,8 @@ impl AIProvider {
 				managed_body,
 				false,
 				log,
-				move |provider, req, parts, llm| {
-					provider.render_count_tokens_request(req, &parts.headers, &llm.request_model, catalog)
+				move |provider, req, _parts, llm| {
+					provider.render_count_tokens_request(req, &llm.request_model)
 				},
 			)
 			.await
@@ -2258,34 +2269,30 @@ impl AIProvider {
 		let path_model = Self::mutate_path_model(policies, &mut parts, log)?;
 
 		let mut req = if is_json {
-			// Body mutations may rewrite the model, so record the client's first. A path model takes
-			// precedence over the body's and was recorded by mutate_path_model.
-			let mut record_body_model = |value: &serde_json::Value| {
+			match cached {
+				Some(json::ParsedJson(value)) => Ok(value),
+				None => serde_json::from_slice(bytes.as_ref())
+					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err)),
+			}
+			.and_then(|mut value| {
+				// The provider model and body mutations may rewrite the model, so record the client's
+				// first. A path model takes precedence over the body's and was recorded by
+				// mutate_path_model.
 				if !path_model && let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
 					model_router::OriginalModel::record(&mut parts.extensions, model.to_string());
 				}
-			};
-			if let Some(json::ParsedJson(value)) = cached {
-				match policies {
-					Some(p) => {
-						record_body_model(&value);
-						p.unmarshal_request_value(value, log)
-					},
-					None => Ok(types::detect::Request::Json(value)),
+				// Replace only a model the client sent, and before body mutations so they still win.
+				if let Some(provider_model) = self.override_model()
+					&& let Some(model) = value.get_mut("model")
+				{
+					*model = provider_model.as_str().into();
 				}
-			} else if let Some(p) = policies
-				&& p.has_request_body_mutations()
-			{
-				serde_json::from_slice::<serde_json::Value>(bytes.as_ref())
-					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err))
-					.and_then(|value| {
-						record_body_model(&value);
-						p.unmarshal_request_value(value, log)
-					})
-			} else {
-				serde_json::from_slice(bytes.as_ref())
-					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err))
-			}
+				match policies {
+					Some(p) => p.apply_request_body_mutations(value, log),
+					None => Ok(value),
+				}
+			})
+			.map(types::detect::Request::Json)
 			.unwrap_or_else(|_| types::detect::Request::new_raw(bytes))
 		} else if let Some(boundary) = multipart_boundary {
 			// Multipart bodies (e.g. audio transcriptions, image edits) are forwarded as-is, but we still
@@ -2353,26 +2360,12 @@ impl AIProvider {
 	fn render_count_tokens_request(
 		&self,
 		req: &types::count_tokens::Request,
-		headers: &HeaderMap,
 		request_model: &str,
-		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<Vec<u8>, AIError> {
 		match self {
-			AIProvider::Anthropic(_) | AIProvider::Custom(_) => {
+			// Bedrock reaches here only for Mantle, which serves Anthropic's native count_tokens.
+			AIProvider::Anthropic(_) | AIProvider::Custom(_) | AIProvider::Bedrock(_) => {
 				serde_json::to_vec(req).map_err(AIError::RequestMarshal)
-			},
-			// Mantle serves Anthropic's native count_tokens (passthrough); Runtime uses the Bedrock
-			// CountTokens API. This must match the endpoint `get_path_for_route` resolves for the path.
-			AIProvider::Bedrock(p)
-				if matches!(
-					p.resolve_endpoint(RouteType::AnthropicTokenCount, Some(request_model), catalog),
-					bedrock::BedrockEndpoint::Mantle
-				) =>
-			{
-				serde_json::to_vec(req).map_err(AIError::RequestMarshal)
-			},
-			AIProvider::Bedrock(_) => {
-				conversion::bedrock::from_anthropic_token_count::translate(req, headers)
 			},
 			AIProvider::Vertex(provider) => {
 				let body = serde_json::to_vec(req).map_err(AIError::RequestMarshal)?;
@@ -2868,13 +2861,21 @@ impl AIProvider {
 				response_prompt_guard_headers(&parts.headers, rate_limit.request_traceparent.as_ref());
 
 			// Apply response prompt guard
-			if req.input_format.supports_prompt_guard()
-				&& let Some(dr) = Policy::apply_response_prompt_guard(
+			if req.input_format.supports_prompt_guard() && !rate_limit.prompt_guard.is_empty() {
+				let llm = Box::new(LLMContext::from_llm_info(
+					LLMInfo::new(
+						req.clone(),
+						resp.to_llm_response(LogContentFields::default()),
+					),
+					model_catalog,
+				));
+				if let Some(dr) = Policy::apply_response_prompt_guard(
 					&client,
 					resp.as_mut(),
 					&prompt_guard_headers,
 					&rate_limit.prompt_guard,
 					req_snapshot.as_deref(),
+					&llm,
 					Some(&guardrail_log),
 				)
 				.await
@@ -2882,10 +2883,11 @@ impl AIProvider {
 					warn!("failed to apply response prompt guard: {e}");
 					AIError::PromptWebhookError
 				})? {
-				return Ok(dr.map(|replacement| {
-					managed_body.replace_content(replacement.into_boxed().into());
-					managed_body
-				}));
+					return Ok(dr.map(|replacement| {
+						managed_body.replace_content(replacement.into_boxed().into());
+						managed_body
+					}));
+				}
 			}
 
 			let mut llm_resp = resp.to_llm_response(log_content);
@@ -3385,6 +3387,7 @@ impl AIProvider {
 				&client,
 				&prompt_guard_headers,
 				req_snapshot.clone(),
+				resp.extensions().get::<LLMContext>().cloned().map(Arc::new),
 				guardrail_log,
 			)
 		} else {
@@ -3771,6 +3774,19 @@ fn namespace_tool_map(
 		) => Some(namespaces),
 		_ => None,
 	}
+}
+
+fn local_token_count(req: &types::count_tokens::Request) -> u64 {
+	num_tokens(
+		req.model.as_deref().unwrap_or_default(),
+		&req.get_messages_v2(),
+		req
+			.rest
+			.get("tools")
+			.and_then(serde_json::Value::as_array)
+			.into_iter()
+			.flatten(),
+	)
 }
 
 fn unsupported_encoding(headers: &::http::HeaderMap) -> AIError {

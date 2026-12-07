@@ -1,0 +1,425 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/history-edge-cases.json
+info:
+  model: gemini-2.5-pro
+  messages:
+    - role: system
+      content: "case: system string"
+    - role: system
+      content:
+        - type: text
+          text: "case: system parts"
+        - type: text
+          text: " "
+          prompt_cache_breakpoint:
+            mode: explicit
+    - role: developer
+      content: "case: developer string"
+    - role: developer
+      content:
+        - type: text
+          text: "case: developer parts"
+        - type: text
+          text: " "
+          prompt_cache_breakpoint:
+            mode: explicit
+    - role: user
+      content: "  "
+    - role: user
+      content:
+        - type: text
+          text: "case: duplicate file names"
+        - type: file
+          file:
+            filename: report.pdf
+            file_data: "data:application/pdf;base64,JVBERi0xLjQK"
+        - type: file
+          file:
+            filename: report.pdf
+            file_data: "data:application/pdf;base64,JVBERi0xLjUK"
+    - role: assistant
+      content:
+        - type: text
+          text: "case: assistant refusal part"
+        - type: refusal
+          refusal: "I can't share that."
+    - role: user
+      content: "case: assistant refusal field"
+    - role: assistant
+      content: "  "
+      refusal: "I won't do that."
+    - role: user
+      content: "case: parallel calls answered out of order"
+    - role: assistant
+      content: ~
+      tool_calls:
+        - id: call_a
+          type: function
+          function:
+            name: get_weather
+            arguments: "{\"location\":\"Columbus\"}"
+        - id: call_b
+          type: function
+          function:
+            name: get_time
+            arguments: "{\"zone\":\"Europe/Berlin\"}"
+    - role: tool
+      tool_call_id: call_b
+      content: "12:00"
+    - role: tool
+      tool_call_id: call_a
+      content: []
+    - role: user
+      content: "case: custom tool call with plain text input"
+    - role: assistant
+      content: ~
+      tool_calls:
+        - id: call_c
+          type: custom
+          custom_tool:
+            name: run_sql
+            input: select 1
+    - role: tool
+      tool_call_id: call_c
+      content: "1"
+    - role: user
+      content: "case: tool result without a matching call"
+    - role: tool
+      tool_call_id: call_unknown
+      name: lookup
+      content: orphan
+    - role: function
+      name: lookup
+      content: "case: function role"
+    - role: user
+      content: Summarize.
+  tools:
+    - type: function
+      function:
+        name: get_weather
+        parameters:
+          type: object
+          properties:
+            location:
+              type: string
+    - type: function
+      function:
+        name: get_time
+        parameters:
+          type: object
+          properties:
+            zone:
+              type: string
+    - type: custom
+      custom:
+        name: run_sql
+        description: Run a SQL query
+        format:
+          type: text
+  stop: END
+  response_format:
+    type: text
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "  "
+          },
+          {
+            "text": "case: duplicate file names"
+          },
+          {
+            "inlineData": {
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQK"
+            }
+          },
+          {
+            "inlineData": {
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjUK"
+            }
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "case: assistant refusal part"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "case: assistant refusal field"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "  "
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "case: parallel calls answered out of order"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "get_weather",
+              "args": {
+                "location": "Columbus"
+              }
+            }
+          },
+          {
+            "functionCall": {
+              "name": "get_time",
+              "args": {
+                "zone": "Europe/Berlin"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "get_weather",
+              "response": {
+                "content": ""
+              }
+            }
+          },
+          {
+            "functionResponse": {
+              "name": "get_time",
+              "response": {
+                "content": "12:00"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "case: custom tool call with plain text input"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "",
+              "args": {}
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "",
+              "response": {
+                "content": "1"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "case: tool result without a matching call"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "lookup",
+              "response": {
+                "content": "orphan"
+              }
+            }
+          },
+          {
+            "functionResponse": {
+              "name": "lookup",
+              "response": {
+                "content": "case: function role"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Summarize."
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "case: system string\ncase: system parts \ncase: developer string\ncase: developer parts "
+        }
+      ]
+    },
+    "tools": [
+      {
+        "functionDeclarations": [
+          {
+            "name": "get_weather",
+            "parametersJsonSchema": {
+              "type": "object",
+              "properties": {
+                "location": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "name": "get_time",
+            "parametersJsonSchema": {
+              "type": "object",
+              "properties": {
+                "zone": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "generationConfig": {
+      "stopSequences": [
+        "END"
+      ]
+    }
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gemini-2.5-pro",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "system",
+        "content": "case: system string"
+      },
+      {
+        "role": "system",
+        "content": "case: system parts  "
+      },
+      {
+        "role": "developer",
+        "content": "case: developer string"
+      },
+      {
+        "role": "developer",
+        "content": "case: developer parts  "
+      },
+      {
+        "role": "user",
+        "content": "  "
+      },
+      {
+        "role": "user",
+        "content": "case: duplicate file names"
+      },
+      {
+        "role": "assistant",
+        "content": "case: assistant refusal part"
+      },
+      {
+        "role": "user",
+        "content": "case: assistant refusal field"
+      },
+      {
+        "role": "assistant",
+        "content": "  "
+      },
+      {
+        "role": "user",
+        "content": "case: parallel calls answered out of order"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "tool",
+        "content": "12:00"
+      },
+      {
+        "role": "tool",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": "case: custom tool call with plain text input"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "tool",
+        "content": "1"
+      },
+      {
+        "role": "user",
+        "content": "case: tool result without a matching call"
+      },
+      {
+        "role": "tool",
+        "content": "orphan"
+      },
+      {
+        "role": "function",
+        "content": "case: function role"
+      },
+      {
+        "role": "user",
+        "content": "Summarize."
+      }
+    ]
+  }
+}

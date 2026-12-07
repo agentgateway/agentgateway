@@ -11,10 +11,11 @@ pub mod request {
 
 	use super::unsupported;
 	use crate::conversion::ir::{
-		CacheMark, Document, DropReason, Drops, Effort, Message, OutputFormat, Part, Reasoning,
-		ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultPart,
+		CacheMark, Document, Drops, Effort, Instructions, Message, OutputFormat, Part, Reasoning,
+		ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultContent,
+		ToolResultPart,
 	};
-	use crate::types::responses::{RawInputItem, RequestInput, RequestReasoning};
+	use crate::types::responses::{RawInputItem, RequestInput, RequestReasoning, typed as wire};
 	use crate::{AIError, conversion, types};
 
 	/// Writes a Responses request. Refuses parts the destination would misread.
@@ -57,18 +58,12 @@ pub mod request {
 		let reasoning = writer.reasoning(&model, reasoning);
 
 		let mut rest = Map::new();
-		if let Some(OutputFormat::JsonSchema { schema }) = output_format {
-			rest.insert(
-				"text".to_string(),
-				json!({
-					"format": {
-						"type": "json_schema",
-						"name": "structured_output",
-						"schema": schema,
-						"strict": false,
-					}
-				}),
-			);
+		if let Some(format) = output_format {
+			let text = wire::ResponseTextParam {
+				format: format.into(),
+				verbosity: None,
+			};
+			rest.insert("text".to_string(), json!(text));
 		}
 		if !metadata.is_empty() {
 			let metadata = metadata
@@ -82,7 +77,10 @@ pub mod request {
 			rest.insert("tools".to_string(), Value::Array(tools));
 		}
 		if let Some(choice) = tool_choice {
-			rest.insert("tool_choice".to_string(), write_tool_choice(choice));
+			rest.insert(
+				"tool_choice".to_string(),
+				json!(wire::ToolChoiceParam::from(choice)),
+			);
 		}
 		if let Some(parallel_tool_calls) = parallel_tool_calls {
 			rest.insert(
@@ -124,12 +122,20 @@ pub mod request {
 
 	impl RequestWriter<'_> {
 		fn drop(&mut self, path: impl FnOnce() -> String) {
-			self.dropped.record(DropReason::Unsupported, path);
+			self.dropped.unsupported(path);
 		}
 
 		/// With a usable cache mark, blocks go in a system message so each keeps its breakpoint;
 		/// otherwise they join `instructions`.
-		fn instructions(&mut self, parts: Vec<TextPart>) -> (Option<String>, Vec<RawInputItem>) {
+		fn instructions(
+			&mut self,
+			instructions: Option<Instructions>,
+		) -> (Option<String>, Vec<RawInputItem>) {
+			let parts = match instructions {
+				None => return (None, Vec::new()),
+				Some(Instructions::Text(text)) => return ((!text.is_empty()).then_some(text), Vec::new()),
+				Some(Instructions::Parts(parts)) => parts,
+			};
 			let has_cache = parts.iter().any(|part| part.cache.is_some());
 			if self.supports_cache && has_cache {
 				let content = parts
@@ -164,37 +170,39 @@ pub mod request {
 			} = reasoning;
 			if !conversion::supports_reasoning_effort(model) {
 				// Dropping the mode covers its display.
-				if mode.is_some_and(|mode| mode != ReasoningMode::Off) {
-					self.drop(|| "thinking".to_string());
+				if let Some(mode) = mode.filter(|mode| mode.value != ReasoningMode::Off) {
+					self.drop(|| mode.path.to_string());
 				}
-				if effort.is_some() {
-					self.drop(|| "output_config.effort".to_string());
+				if let Some(effort) = effort {
+					self.drop(|| effort.path.to_string());
 				}
 				return None;
 			}
-			if display.is_some() {
-				self.drop(|| "thinking.display".to_string());
+			if let Some(display) = display {
+				self.drop(|| display.path.to_string());
 			}
-			let rendered = match mode {
-				None => effort,
+			let effort_value = effort.map(|effort| effort.value);
+			let rendered = match mode.map(|mode| mode.value) {
+				None => effort_value,
 				Some(ReasoningMode::Off) => {
-					if effort.is_some() {
-						self.drop(|| "output_config.effort".to_string());
+					if let Some(effort) = effort {
+						self.drop(|| effort.path.to_string());
 					}
 					return None;
 				},
-				Some(ReasoningMode::Adaptive) => Some(effort.unwrap_or(Effort::High)),
+				Some(ReasoningMode::Adaptive) => Some(effort_value.unwrap_or(Effort::High)),
 				Some(ReasoningMode::Budget {
-					fallback_effort, ..
+					tokens,
+					fallback_effort,
 				}) => {
 					if effort.is_some() {
-						self.drop(|| "thinking.budget_tokens".to_string());
+						self.drop(|| tokens.path.to_string());
 					}
-					Some(effort.unwrap_or(fallback_effort))
+					Some(effort_value.unwrap_or(fallback_effort))
 				},
 			};
 			rendered.map(|effort| RequestReasoning {
-				effort: Some(effort_name(effort).to_string()),
+				effort: Some(<&str>::from(effort).to_owned()),
 				rest: Value::Object(Map::new()),
 			})
 		}
@@ -447,17 +455,26 @@ pub mod request {
 		/// A plain string when the result is only unmarked text, otherwise an array of parts.
 		fn tool_result_output(
 			&mut self,
-			content: Vec<ToolResultPart>,
+			content: ToolResultContent,
 			cache: Option<CacheMark>,
 			path: impl Fn() -> String,
 		) -> Result<Value, AIError> {
+			// Responses sends a lone unmarked text as a string either way.
+			let content = match content {
+				ToolResultContent::Text(text) => vec![ToolResultPart::Text(TextPart {
+					text,
+					citations: None,
+					cache: None,
+				})],
+				ToolResultContent::Parts(parts) => parts,
+			};
 			let mark_last = self.keep_cache(cache, &path);
 			let requires_array = mark_last
 				|| content.iter().any(|part| match part {
 					ToolResultPart::Text(TextPart { cache, .. })
 					| ToolResultPart::ToolReference { cache, .. } => self.supports_cache && cache.is_some(),
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => true,
-					ToolResultPart::Unread => false,
+					ToolResultPart::Unread { .. } => false,
 				});
 			if !requires_array {
 				return Ok(Value::String(self.tool_result_text(content, &path)));
@@ -478,7 +495,7 @@ pub mod request {
 						values.push(value);
 					},
 					ToolResultPart::Document(document) => values.push(self.document(document, part_path)?),
-					ToolResultPart::Unread => {},
+					ToolResultPart::Unread { .. } => {},
 				}
 			}
 			if mark_last {
@@ -511,7 +528,7 @@ pub mod request {
 						(text, cache)
 					},
 					ToolResultPart::ToolReference { tool_name, cache } => (tool_name, cache),
-					ToolResultPart::Unread => continue,
+					ToolResultPart::Unread { .. } => continue,
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => {
 						unreachable!("media needs the array form")
 					},
@@ -548,25 +565,27 @@ pub mod request {
 		}
 	}
 
-	fn write_tool_choice(choice: ToolChoice) -> Value {
-		match choice {
-			ToolChoice::Auto => Value::String("auto".to_string()),
-			ToolChoice::Required => Value::String("required".to_string()),
-			ToolChoice::None => Value::String("none".to_string()),
-			ToolChoice::Tool(name) => json!({
-				"type": "function",
-				"name": name,
-			}),
+	impl From<OutputFormat> for wire::TextResponseFormatConfiguration {
+		fn from(value: OutputFormat) -> Self {
+			match value {
+				OutputFormat::JsonSchema { schema } => Self::JsonSchema(wire::ResponseFormatJsonSchema {
+					description: None,
+					name: "structured_output".to_string(),
+					schema,
+					strict: Some(false),
+				}),
+			}
 		}
 	}
 
-	const fn effort_name(effort: Effort) -> &'static str {
-		match effort {
-			Effort::Low => "low",
-			Effort::Medium => "medium",
-			Effort::High => "high",
-			Effort::Xhigh => "xhigh",
-			Effort::Max => "max",
+	impl From<ToolChoice> for wire::ToolChoiceParam {
+		fn from(choice: ToolChoice) -> Self {
+			match choice {
+				ToolChoice::Auto => Self::Option(wire::ToolChoiceOptions::Auto),
+				ToolChoice::Required => Self::Option(wire::ToolChoiceOptions::Required),
+				ToolChoice::None => Self::Option(wire::ToolChoiceOptions::None),
+				ToolChoice::Tool(name) => Self::Function(wire::ToolChoiceFunction { name }),
+			}
 		}
 	}
 
@@ -641,7 +660,7 @@ pub mod reply {
 	use serde::Deserialize;
 
 	use super::unsupported;
-	use crate::conversion::ir::{Citation, DropReason, Drops, Reply, ReplyPart, StopReason, Usage};
+	use crate::conversion::ir::{Citation, Drops, Reply, ReplyPart, StopReason, Usage};
 	use crate::types::responses::typed as wire;
 	use crate::{AIError, conversion, types};
 
@@ -705,7 +724,7 @@ pub mod reply {
 				},
 				// TODO: Carry reasoning summaries and encrypted reasoning, matching the request side.
 				wire::OutputItem::Reasoning(_) => {
-					dropped.record(DropReason::Unread, || format!("output[{index}]"));
+					dropped.unread(|| format!("output[{index}]"));
 				},
 				_ => return unsupported("responses output item cannot be represented by messages"),
 			}
@@ -761,24 +780,27 @@ pub mod reply {
 						.expect("a URL citation round-trips through JSON");
 					citations.push(Citation { url, title });
 				},
-				_ => dropped.record(DropReason::Unread, || {
-					format!("{}.annotations[{index}]", path())
-				}),
+				_ => dropped.unread(|| format!("{}.annotations[{index}]", path())),
 			}
 		}
 		citations
 	}
 
-	/// Token usage, with cached tokens still counted in `input_tokens`.
+	/// Token usage, with cached tokens still counted in `input_tokens`. Responses always sends a
+	/// cached count, so zero says nothing and reads as unreported.
 	pub fn parse_usage(usage: &wire::ResponseUsage) -> Usage {
+		let reported = |tokens: u64| (tokens > 0).then_some(tokens);
 		Usage {
 			input_tokens: u64::from(usage.input_tokens),
 			output_tokens: u64::from(usage.output_tokens),
-			cache_read_tokens: Some(u64::from(usage.input_tokens_details.cached_tokens)),
+			cache_read_tokens: reported(u64::from(usage.input_tokens_details.cached_tokens)),
 			cache_write_tokens: usage
 				.input_tokens_details
 				.cache_write_tokens
-				.and_then(|tokens| u64::try_from(tokens).ok()),
+				.and_then(|tokens| u64::try_from(tokens).ok())
+				.and_then(reported),
+			input_audio_tokens: None,
+			output_audio_tokens: None,
 		}
 	}
 }

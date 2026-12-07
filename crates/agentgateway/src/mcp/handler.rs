@@ -52,7 +52,9 @@ struct ListCursor {
 	cursor: String,
 }
 
-fn list_params_mut(request: &mut ClientRequest) -> Option<&mut Option<PaginatedRequestParams>> {
+pub(super) fn list_params_mut(
+	request: &mut ClientRequest,
+) -> Option<&mut Option<PaginatedRequestParams>> {
 	match request {
 		ClientRequest::ListToolsRequest(r) => Some(&mut r.params),
 		ClientRequest::ListSkillsRequest(r) => Some(&mut r.params),
@@ -426,7 +428,11 @@ impl Relay {
 		let target = target.to_string();
 		let default_target_name = self.upstreams.default_target_name.clone();
 		let policies = self.policies.clone();
+		let list_cache = self.upstreams.list_cache(&target).cloned();
 		stream.map_server_messages(move |message| {
+			if let Some(list_cache) = &list_cache {
+				list_cache.observe(&message);
+			}
 			let message = rewrite_resource_messages(default_target_name.as_ref(), &target, message);
 			let mut message = rewrite_task_messages(default_target_name.as_ref(), &target, message);
 			if let ServerJsonRpcMessage::Response(resp) = &mut message
@@ -516,8 +522,6 @@ impl Relay {
 
 	/// Find the single target serving the unprefixed `name` by listing every
 	/// target at call time.
-	/// TODO cache list results so every tool call/prompt get doesn't require making
-	/// tons of extra list calls to every upstream.
 	async fn resolve_unprefixed(
 		&self,
 		kind: ResolveKind,
@@ -529,7 +533,16 @@ impl Relay {
 			.upstreams
 			.iter_named()
 			.map(|(target, con)| async move {
-				let res = Self::serves_name(target.as_str(), &con, kind, name, ctx, meta).await;
+				let res = Self::serves_name(
+					&self.upstreams,
+					target.as_str(),
+					&con,
+					kind,
+					name,
+					ctx,
+					meta,
+				)
+				.await;
 				(target, res)
 			})
 			.collect();
@@ -568,6 +581,7 @@ impl Relay {
 	/// Page through one target's `kind` list until `name` is found or the pages
 	/// run out. `Ok(false)` includes targets that don't support the list method.
 	async fn serves_name(
+		upstreams: &upstream::UpstreamGroup,
 		target_name: &str,
 		con: &upstream::Upstream,
 		kind: ResolveKind,
@@ -588,7 +602,7 @@ impl Relay {
 				kind.list_request(cursor, meta),
 			);
 			let Some(result) =
-				Self::first_response(con.generic_stream(target_name, req, ctx).await?).await?
+				Self::first_response(upstreams.stream(target_name, con, req, ctx).await?).await?
 			else {
 				return Ok(false);
 			};
@@ -1318,7 +1332,7 @@ impl Relay {
 				let ctx = &*ctx;
 				async move {
 					let id = r.id.clone();
-					let mut result = con.generic_stream(name.as_str(), r, ctx).await;
+					let mut result = self.upstreams.stream(name.as_str(), &con, r, ctx).await;
 					if skip_unsupported_skills {
 						// A non-skills target contributes an empty page. Preserve unrelated
 						// HTTP 404s, including a legacy upstream losing its session.
@@ -1455,6 +1469,13 @@ impl Relay {
 			.into_iter()
 			.map(|(name, stream)| {
 				let filter = listen_filter_for_target(&client_filter, &resource_subs, name.as_str());
+				let stream = match self.upstreams.list_cache(name.as_str()).cloned() {
+					Some(list_cache) => stream.map_server_messages(move |message| {
+						list_cache.observe(&message);
+						message
+					}),
+					None => stream,
+				};
 				(name, stream, filter)
 			})
 			.collect();

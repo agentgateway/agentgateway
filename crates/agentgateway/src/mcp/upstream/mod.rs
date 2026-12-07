@@ -652,6 +652,29 @@ impl UpstreamGroup {
 		Ok(())
 	}
 
+	pub(crate) fn list_cache(&self, target_name: &str) -> Option<&crate::mcp::ListCache> {
+		self
+			.backend
+			.targets
+			.iter()
+			.find(|t| t.name.as_str() == target_name)
+			.and_then(|t| t.list_cache.as_ref())
+	}
+
+	/// Sends `request` to `target_name`, serving list requests from the target's list cache.
+	pub(crate) async fn stream(
+		&self,
+		target_name: &str,
+		con: &upstream::Upstream,
+		request: JsonRpcRequest<ClientRequest>,
+		ctx: &IncomingRequestContext,
+	) -> Result<mergestream::Messages, UpstreamError> {
+		match self.list_cache(target_name) {
+			Some(cache) => cache.stream(target_name, con, request, ctx).await,
+			None => con.generic_stream(target_name, request, ctx).await,
+		}
+	}
+
 	pub(crate) fn iter_named(&self) -> impl Iterator<Item = (Strng, Arc<upstream::Upstream>)> {
 		self.by_name.iter().map(|(k, v)| (k.clone(), v.clone()))
 	}
@@ -731,7 +754,9 @@ impl UpstreamGroup {
 					self.backend.stateful,
 					target.name.to_string(),
 				);
-				let client = sse::Client::new(upstream_client, path.into());
+				let client = sse::Client::new(upstream_client, path.into()).map_err(|e| {
+					mcp::Error::Unavailable(None, format!("invalid URI for target {}: {e}", target.name))
+				})?;
 
 				upstream::Upstream::McpSSE(client)
 			},

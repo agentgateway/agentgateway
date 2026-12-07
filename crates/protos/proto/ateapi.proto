@@ -9,6 +9,8 @@ service Control {
   rpc ResumeActor(ResumeActorRequest) returns (ResumeActorResponse) {}
   rpc GetActorEgressPolicy(GetActorEgressPolicyRequest) returns (EgressPolicy) {}
   rpc MintActorJwt(MintActorJwtRequest) returns (MintActorJwtResponse) {}
+  // Signs a gateway-generated CSR for an actor client certificate.
+  rpc MintActorCertificate(MintActorCertificateRequest) returns (MintActorCertificateResponse) {}
 }
 
 message Actor {
@@ -88,6 +90,46 @@ message HTTPSRule {
   // Defaults to port 443 when absent.
   Ports ports = 2;
   HttpRuleEffects effects = 3;
+  HttpsUpstreamTlsEffects tls_effects = 4;
+}
+
+message HttpsUpstreamTlsEffects {
+  // Required by Substrate when tls_effects is set.
+  ClientCertificateSource client_certificate = 1;
+}
+
+message ClientCertificateSource {
+  oneof source {
+    ActorClientCertificateSource actor_certificate = 1;
+    ClientCertificateProviderBundle credential_provider_bundle = 2;
+  }
+}
+
+message ClientCertificateProviderBundle {
+  // Resolves a PEM bundle from a credential provider using
+  // `ate-secret://<provider-class>/<provider-name>/<provider-specific-tail>`.
+  // The bundle contains a private key and a certificate chain with the leaf
+  // before any intermediates. For example:
+  //
+  // ```text
+  // -----BEGIN PRIVATE KEY-----
+  // xxx
+  // -----END PRIVATE KEY-----
+  // -----BEGIN CERTIFICATE-----
+  // xxx
+  // -----END CERTIFICATE-----
+  // ```
+  string credential_uri = 1;
+}
+
+// Reserved for the Substrate egress gateway's actor certificate issuer.
+message ActorClientCertificateSource {
+  ActorCertificateKeyType key_type = 1;
+}
+
+enum ActorCertificateKeyType {
+  ACTOR_CERTIFICATE_KEY_TYPE_UNSPECIFIED = 0;
+  ACTOR_CERTIFICATE_KEY_TYPE_ECDSA_P384 = 1;
 }
 
 message TLSPassthroughRule {
@@ -112,7 +154,22 @@ message CredentialHeader {
   string prefix = 2;
   string credential_uri = 3;
   ActorJwtSource actor_jwt = 4;
-  string path_prefix = 5;
+  TokenExchangeSource token_exchange = 5;
+}
+
+message TokenExchangeSource {
+  string token_url = 1;
+  ActorJwtSource subject_actor_jwt = 2;
+  repeated string resources = 3;
+  repeated string audiences = 4;
+  repeated string scopes = 5;
+  string requested_token_type = 6;
+  repeated FormEntry additional_parameters = 7;
+}
+
+message FormEntry {
+  string key = 1;
+  string value = 2;
 }
 
 message ActorJwtSource {
@@ -129,8 +186,28 @@ message MintActorJwtRequest {
   ObjectRef actor = 1;
   repeated string audiences = 2;
   int64 expiration_seconds = 3;
+  // Raw SHA-256 digest of the DER leaf client certificate. When present it
+  // must be exactly 32 bytes and binds the JWT through `cnf.x5t#S256`.
+  bytes client_certificate_sha256 = 4;
 }
 
 message MintActorJwtResponse {
   string actor_jwt = 1;
+}
+
+message MintActorCertificateRequest {
+  // The actor's atespace and name are required.
+  ObjectRef actor = 1;
+  // UID of the actor. Substrate fails the request with ABORTED if it does not
+  // match the current actor named by actor.
+  string actor_uid = 2;
+  bytes certificate_signing_request = 3;
+}
+
+message MintActorCertificateResponse {
+  // DER certificates in leaf-to-root order, starting with the leaf.
+  // The leaf expires one hour after issuance and allows only client authentication.
+  // It carries `spiffe://<trust-domain>/actor/<atespace>/<name>` as its URI SAN
+  // and the EgressActorIdentity extension with the actor's atespace, name, and UID.
+  repeated bytes actor_certificates = 1;
 }

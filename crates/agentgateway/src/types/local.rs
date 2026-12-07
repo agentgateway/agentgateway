@@ -29,9 +29,9 @@ use crate::types::agent::{
 	A2aPolicy, Authorization, Backend, BackendKey, BackendReference, BackendTrafficPolicy,
 	BackendWithPolicies, Bind, BindMode, BindProtocol, BindSnapshot, FrontendPolicy, HeaderMatch,
 	JwtAuthentication, Listener, ListenerKey, ListenerName, ListenerProtocol, ListenerSet,
-	ListenerTarget, LocalMcpAuthentication, McpAuthentication, McpBackend, McpPrefixMode,
-	McpServerOverrides, McpTarget, McpTargetName, McpTargetSpec, OpenAPITarget, PathMatch,
-	PolicyPhase, PolicyTarget, PolicyType, ResourceName, Route, RouteBackendReference,
+	ListenerTarget, LocalMcpAuthentication, McpAuthentication, McpBackend, McpListCache,
+	McpPrefixMode, McpServerOverrides, McpTarget, McpTargetName, McpTargetSpec, OpenAPITarget,
+	PathMatch, PolicyPhase, PolicyTarget, PolicyType, ResourceName, Route, RouteBackendReference,
 	RouteBackendTarget, RouteGroupKey, RouteMatch, RouteName, ServerTLSConfig, SimpleBackend,
 	SimpleBackendReference, SimpleBackendReferenceWithPolicies, SimpleBackendWithPolicies,
 	SseTargetSpec, StreamableHTTPTargetSpec, TCPRoute, TCPRouteBackendReference, Target,
@@ -821,39 +821,42 @@ impl LocalExplicitOrConditional<Transformation> {
 	}
 }
 
+/// A list of rules, given either as the list itself or as conditional entries that each carry
+/// one rule.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(untagged)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(untagged, deny_unknown_fields))]
-enum LocalRateLimitPolicy {
-	Conditional(LocalConditionalPolicies<crate::http::localratelimit::RateLimit>),
-	Explicit(Vec<crate::http::localratelimit::RateLimit>),
+#[cfg_attr(
+	feature = "schema",
+	schemars(untagged, deny_unknown_fields, rename = "LocalPolicyList_{T}")
+)]
+enum LocalPolicyList<T> {
+	Conditional(LocalConditionalPolicies<T>),
+	Explicit(Vec<T>),
 }
 
-impl LocalRateLimitPolicy {
+type LocalRateLimitPolicy = LocalPolicyList<crate::http::localratelimit::RateLimit>;
+type LocalConcurrencyLimitPolicy = LocalPolicyList<crate::http::concurrencylimit::ConcurrencyLimit>;
+
+impl<T> LocalPolicyList<T> {
 	fn is_empty(&self) -> bool {
 		match self {
-			LocalRateLimitPolicy::Conditional(policies) => policies.conditional.is_empty(),
-			LocalRateLimitPolicy::Explicit(policies) => policies.is_empty(),
+			LocalPolicyList::Conditional(policies) => policies.conditional.is_empty(),
+			LocalPolicyList::Explicit(policies) => policies.is_empty(),
 		}
 	}
 
-	fn into_request_policy(
-		self,
-	) -> anyhow::Result<RequestPolicy<crate::http::localratelimit::RateLimits>> {
+	/// The rules as a request policy, each set of them turned into the policy type by `wrap`.
+	fn into_request_policy<P>(self, wrap: impl Fn(Vec<T>) -> P) -> anyhow::Result<RequestPolicy<P>> {
 		match self {
-			LocalRateLimitPolicy::Explicit(policies) => Ok(RequestPolicy::single(
-				crate::http::localratelimit::RateLimits(policies),
-			)),
-			LocalRateLimitPolicy::Conditional(policies) => {
+			LocalPolicyList::Explicit(policies) => Ok(RequestPolicy::single(wrap(policies))),
+			LocalPolicyList::Conditional(policies) => {
 				validate_local_conditional_policies(&policies)?;
 				Ok(RequestPolicy::from_policies(
-					policies.conditional.into_iter().map(|entry| {
-						(
-							crate::http::localratelimit::RateLimits(vec![entry.policy]),
-							entry.condition,
-						)
-					}),
+					policies
+						.conditional
+						.into_iter()
+						.map(|entry| (wrap(vec![entry.policy]), entry.condition)),
 				))
 			},
 		}
@@ -1471,7 +1474,12 @@ pub enum LocalTLSServerMode {
 }
 
 #[apply(schema_de!)]
-pub struct LocalSpiffeConfig {}
+pub struct LocalSpiffeConfig {
+	/// Federated trust domains (beyond the gateway's own) whose inbound client SVIDs are accepted;
+	/// the local trust domain is always implicit.
+	#[serde(default)]
+	pub additional_trust_domains: Vec<String>,
+}
 
 #[apply(schema_de!)]
 pub struct LocalRouteName {
@@ -1943,10 +1951,15 @@ impl LocalBackend {
 							})
 						},
 					};
+					if t.list_cache.as_ref().is_some_and(|lc| lc.ttl.is_zero()) {
+						anyhow::bail!("MCP target '{}': listCache ttl must be positive", t.name);
+					}
 					let t = McpTarget {
 						name: t.name.clone(),
 						condition: t.condition.clone(),
 						spec,
+						list_cache: t.list_cache.clone(),
+						list_responses: Default::default(),
 					};
 					targets.push(Arc::new(t));
 				}
@@ -2067,6 +2080,9 @@ pub struct LocalMcpTarget {
 	/// the full target set and belong on the route or `mcp.policies`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub policies: Option<SimpleLocalBackendPolicies>,
+	/// Caching for list responses that the server does not mark as cacheable for everyone.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub list_cache: Option<McpListCache>,
 }
 
 #[derive(Debug, Clone)]
@@ -2728,6 +2744,9 @@ struct LocalLLMPolicy {
 	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Vec<crate::http::localratelimit::RateLimit>,
+	/// Limits on in-flight requests, counted per key on this proxy instance.
+	#[serde(default)]
+	concurrency_limit: Vec<crate::http::concurrencylimit::ConcurrencyLimit>,
 	/// Remote rate limit checks for incoming requests.
 	#[serde(default)]
 	remote_rate_limit: Option<crate::http::remoteratelimit::RemoteRateLimit>,
@@ -2926,6 +2945,8 @@ pub struct LocalBackendPolicies {
 	#[serde(default)]
 	pub ext_authz: Option<crate::http::ext_authz::ExtAuthz>,
 	/// Authorize incoming requests after this backend is selected.
+	/// Runs before backend authentication and before backend request modifications,
+	/// such as URL rewrites, header modifiers, and transformations.
 	#[serde(default)]
 	pub authorization: Option<Authorization>,
 
@@ -3235,6 +3256,9 @@ pub struct FilterOrPolicy {
 	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Option<LocalRateLimitPolicy>,
+	/// Limits on in-flight requests, counted per key on this proxy instance.
+	#[serde(default)]
+	concurrency_limit: Option<LocalConcurrencyLimitPolicy>,
 	/// Remote rate limit checks for incoming requests.
 	#[serde(default)]
 	remote_rate_limit: Option<LocalRemoteRateLimitPolicy>,
@@ -4897,6 +4921,7 @@ async fn convert_llm_config(
 			gateway,
 			guardrails,
 			local_rate_limit,
+			concurrency_limit,
 			remote_rate_limit,
 			timeout,
 			retry,
@@ -4911,6 +4936,8 @@ async fn convert_llm_config(
 			FilterOrPolicy {
 				local_rate_limit: (!local_rate_limit.is_empty())
 					.then_some(LocalRateLimitPolicy::Explicit(local_rate_limit)),
+				concurrency_limit: (!concurrency_limit.is_empty())
+					.then_some(LocalConcurrencyLimitPolicy::Explicit(concurrency_limit)),
 				remote_rate_limit: remote_rate_limit.map(LocalExplicitOrConditional::Explicit),
 				timeout,
 				retry,
@@ -5172,6 +5199,7 @@ async fn convert_llm_config(
 		router_models.push(llm::model_router::ModelRoute {
 			discovery,
 			id: model_config.id.clone(),
+			route_key: None,
 			name: model_config.name.clone(),
 			created: startup_timestamp,
 			visibility: model_config.visibility,
@@ -5211,6 +5239,7 @@ async fn convert_llm_config(
 							model: target.model.clone(),
 							when: target.when.clone(),
 							invalid: false,
+							route: None,
 						})
 						.collect(),
 				)
@@ -5224,6 +5253,7 @@ async fn convert_llm_config(
 							model: target.model.clone(),
 							weight: target.weight,
 							invalid: false,
+							route: None,
 						})
 						.collect(),
 				)
@@ -5926,6 +5956,7 @@ pub(crate) async fn split_policies_for_target(
 		backend_auth,
 		authorization,
 		local_rate_limit,
+		concurrency_limit,
 		remote_rate_limit,
 		jwt_auth,
 		oidc: oidc_config,
@@ -6132,7 +6163,16 @@ pub(crate) async fn split_policies_for_target(
 	if let Some(p) = local_rate_limit
 		&& !p.is_empty()
 	{
-		route_policies.push(TrafficPolicy::LocalRateLimit(p.into_request_policy()?))
+		route_policies.push(TrafficPolicy::LocalRateLimit(
+			p.into_request_policy(crate::http::localratelimit::RateLimits)?,
+		))
+	}
+	if let Some(p) = concurrency_limit
+		&& !p.is_empty()
+	{
+		route_policies.push(TrafficPolicy::ConcurrencyLimit(
+			p.into_request_policy(crate::http::concurrencylimit::ConcurrencyLimits)?,
+		))
 	}
 	if let Some(p) = remote_rate_limit {
 		route_policies.push(TrafficPolicy::RemoteRateLimit(p.into_policy()?))
@@ -6259,7 +6299,7 @@ impl LocalTLSServerConfig {
 	) -> anyhow::Result<ServerTLSConfig> {
 		// SPIFFE sources its identity from the Workload API, so it carries no cert/key/root files
 		// and is selected by the `spiffe` field rather than `mode`.
-		if self.spiffe.is_some() {
+		if let Some(spiffe) = self.spiffe.as_ref() {
 			if self.cert.is_some() || self.key.is_some() || self.root.is_some() {
 				anyhow::bail!("'spiffe' is mutually exclusive with 'cert'/'key'/'root'");
 			}
@@ -6279,10 +6319,10 @@ impl LocalTLSServerConfig {
 					"'spiffe' cannot be combined with tls cipherSuites/minTLSVersion/maxTLSVersion/keyExchangeGroups"
 				);
 			}
-			return Ok(ServerTLSConfig::spiffe(vec![
-				b"h2".to_vec(),
-				b"http/1.1".to_vec(),
-			]));
+			return Ok(ServerTLSConfig::spiffe(
+				vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+				spiffe.additional_trust_domains.clone(),
+			));
 		}
 		let cert_pem = resources
 			.fetch(crate::resource_manager::ResourceRef::File(

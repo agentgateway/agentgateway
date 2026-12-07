@@ -11,7 +11,9 @@ use super::{
 	token_cache_from_proto,
 };
 use crate::http::auth::AuthorizationLocation;
-use crate::types::agent::SimpleBackendReferenceWithPolicies;
+use crate::types::agent::{
+	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
+};
 use crate::types::agent_xds::{Diagnostics, authorization_location, resolve_simple_reference};
 use crate::types::proto::{ProtoError, agent};
 use crate::{apply, schema};
@@ -322,8 +324,9 @@ impl CrossAppAccessAuth {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub(super) struct CrossAppAccessEndpoint {
 	/// Token endpoint backend and policies used when connecting to it.
+	/// A `host` URL may include the token endpoint path, such as `https://auth.example.com/oauth/token`.
 	#[serde(flatten)]
-	pub(super) target: SimpleBackendReferenceWithPolicies,
+	pub(super) target: SimpleBackendReferenceWithPoliciesAndPath,
 	/// Token endpoint path on the backend; defaults to "/".
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	pub(super) path: String,
@@ -348,9 +351,12 @@ impl CrossAppAccessEndpoint {
 		let policies =
 			crate::types::agent_xds::backend_policies_from_proto(&t.inline_policies, diagnostics)?;
 		Ok(Self {
-			target: SimpleBackendReferenceWithPolicies {
-				target: std::sync::Arc::new(resolve_simple_reference(Some(token_endpoint))),
-				policies,
+			target: SimpleBackendReferenceWithPoliciesAndPath {
+				target: SimpleBackendReferenceWithPolicies {
+					target: std::sync::Arc::new(resolve_simple_reference(Some(token_endpoint))),
+					policies,
+				},
+				path: None,
 			},
 			path: t.token_endpoint_path.unwrap_or_default(),
 			client_auth,

@@ -57,6 +57,8 @@ fn eval_non_static(expr: &str, f: impl FnOnce(Value<'_>)) -> anyhow::Result<()> 
 fn with() {
 	let expr = r#"[1,2].with(a, a + a)"#;
 	assert(json!([1, 2, 1, 2]), expr);
+	let expr = r#"cel.bind(a, [1,2], a + a)"#;
+	assert(json!([1, 2, 1, 2]), expr);
 
 	// with() should not materialize
 	eval_non_static("vars.with(v, v)", |r| {
@@ -632,6 +634,21 @@ fn merge_maps() {
 }
 
 #[test]
+fn lists() {
+	assert(json!([2, 3]), "[1, 2, 3, 4].slice(1, 3)");
+	assert(json!([]), "[1, 2, 3, 4].slice(4, 4)");
+	assert_fails("[1, 2, 3, 4].slice(1, 5)");
+	assert(json!([1, 2]), "[1, 2, 1, 2].distinct()");
+	assert(json!([3, 2, 1]), "[1, 2, 3].reverse()");
+	assert(json!(["a", "b", "c"]), "['c', 'a', 'b'].sort()");
+	assert_fails("[1, 1u].sort()");
+	assert(
+		json!(["b", "a", "c"]),
+		"[{'n': 'a', 'k': 2}, {'n': 'b', 'k': 1}, {'n': 'c', 'k': 2}].sortBy(e, e.k).map(e, e.n)",
+	);
+}
+
+#[test]
 fn json_merge_preserves_key_order() {
 	let body = r#"{
 		"model": "random",
@@ -695,11 +712,11 @@ fn ip() {
 	let expr = r#"isIP('192.168.0.1.0')"#;
 	assert(json!(false), expr);
 
-	// let expr = r#"ip.isCanonical("127.0.0.1")"#;
-	// assert(json!(true), expr);
-	//
-	// let expr = r#"ip.isCanonical("127.0.0.1.0")"#;
-	// assert_fails(expr);
+	let expr = r#"ip.isCanonical("127.0.0.1")"#;
+	assert(json!(true), expr);
+
+	let expr = r#"ip.isCanonical("127.0.0.1.0")"#;
+	assert_fails(expr);
 
 	let expr = r#"ip("192.168.0.1").family()"#;
 	assert(json!(4), expr);
@@ -744,14 +761,14 @@ fn ip() {
 	let expr = r#"isIP("2001:db8:::68")"#;
 	assert(json!(false), expr);
 
-	// let expr = r#"ip.isCanonical("2001:db8::68")"#;
-	// assert(json!(true), expr);
-	//
-	// let expr = r#"ip.isCanonical("2001:DB8::68")"#;
-	// assert(json!(false), expr);
-	//
-	// let expr = r#"ip.isCanonical("2001:db8:::68")"#;
-	// assert_fails(expr);
+	let expr = r#"ip.isCanonical("2001:db8::68")"#;
+	assert(json!(true), expr);
+
+	let expr = r#"ip.isCanonical("2001:DB8::68")"#;
+	assert(json!(false), expr);
+
+	let expr = r#"ip.isCanonical("2001:db8:::68")"#;
+	assert_fails(expr);
 
 	let expr = r#"ip("2001:db8::68").family()"#;
 	assert(json!(6), expr);
@@ -786,9 +803,13 @@ fn ip() {
 	let expr = r#"ip("ff00::1").isGlobalUnicast()"#;
 	assert(json!(false), expr);
 
-	// Type conversion test. TODO
-	// let expr = r#"string(ip("192.168.0.1"))"#;
-	// assert(json!("192.168.0.1"), expr);
+	let expr = r#"ip("fd00::1").isGlobalUnicast()"#;
+	assert(json!(true), expr);
+
+	let expr = r#"string(ip("192.168.0.1"))"#;
+	assert(json!("192.168.0.1"), expr);
+	let expr = r#"string(cidr("192.168.0.0/24"))"#;
+	assert(json!("192.168.0.0/24"), expr);
 
 	let expr = r#"isIP(cidr("192.168.0.0/24"))"#;
 	assert_fails(expr);
@@ -798,6 +819,11 @@ fn ip() {
 fn cidr() {
 	let expr = r#"cidr('127.0.0.1/8')"#;
 	assert(json!("127.0.0.1/8"), expr);
+
+	let expr = r#"isCIDR('127.0.0.1/8')"#;
+	assert(json!(true), expr);
+	let expr = r#"isCIDR('127.0.0.1')"#;
+	assert(json!(false), expr);
 
 	let expr = r#"cidr('127.0.0.1/8').containsIP(ip('127.0.0.1'))"#;
 	assert(json!(true), expr);
@@ -822,6 +848,8 @@ fn cidr() {
 	assert(json!(128), expr);
 
 	let expr = r#"cidr('127.0.0.1/8').containsIP('127.0.0.1')"#;
+	assert(json!(true), expr);
+	let expr = r#"cidr('127.0.0.1/8').containsCIDR('127.0.0.1/27')"#;
 	assert(json!(true), expr);
 }
 

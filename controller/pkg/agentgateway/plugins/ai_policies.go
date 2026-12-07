@@ -18,7 +18,7 @@ func processRequestGuard(ctx PolicyCtx, namespace string, reqs []agentgateway.Pr
 	for _, req := range reqs {
 		pgReq := &api.BackendPolicySpec_Ai_RequestGuard{}
 		if req.Webhook != nil {
-			wh, err := processWebhook(ctx, namespace, req.Webhook)
+			wh, err := processWebhook(ctx, namespace, req.Webhook, req.Policies)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -84,7 +84,7 @@ func processResponseGuard(ctx PolicyCtx, namespace string, resps []agentgateway.
 	for _, resp := range resps {
 		pgResp := &api.BackendPolicySpec_Ai_ResponseGuard{}
 		if resp.Webhook != nil {
-			wh, err := processWebhook(ctx, namespace, resp.Webhook)
+			wh, err := processWebhook(ctx, namespace, resp.Webhook, resp.Policies)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -158,7 +158,7 @@ func processPromptEnrichment(enrichment *agentgateway.AIPromptEnrichment) *api.B
 	return pgPromptEnrichment
 }
 
-func processWebhook(ctx PolicyCtx, namespace string, webhook *agentgateway.Webhook) (*api.BackendPolicySpec_Ai_Webhook, error) {
+func processWebhook(ctx PolicyCtx, namespace string, webhook *agentgateway.Webhook, policies *agentgateway.PromptGuardPolicy) (*api.BackendPolicySpec_Ai_Webhook, error) {
 	if webhook == nil {
 		return nil, nil
 	}
@@ -175,6 +175,13 @@ func processWebhook(ctx PolicyCtx, namespace string, webhook *agentgateway.Webho
 		Backend:     be,
 		FailureMode: guardrailFailureMode(webhook.FailureMode),
 		Action:      mapRejectAuditAction(webhook.Action),
+	}
+
+	pols, err := translateGuardPolicies(ctx, namespace, policies, nil)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("failed to translate webhook policies: %v", err))
+	} else {
+		w.InlinePolicies = pols
 	}
 
 	w.Headers = castCELMap(webhook.Headers, func(key string, expr agentgateway.CELExpression) {
@@ -373,6 +380,14 @@ func processAzureContentSafety(ctx PolicyCtx, namespace string, acs *agentgatewa
 			ApiVersion:         at.APIVersion,
 			BlocklistNames:     at.BlocklistNames,
 			HaltOnBlocklistHit: at.HaltOnBlocklistHit,
+		}
+		if ct := at.CategoryThresholds; ct != nil {
+			pgACS.AnalyzeText.CategoryThresholds = &api.BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText_CategoryThresholds{
+				Hate:     ct.Hate,
+				SelfHarm: ct.SelfHarm,
+				Sexual:   ct.Sexual,
+				Violence: ct.Violence,
+			}
 		}
 	}
 	if dj := acs.DetectJailbreak; dj != nil {

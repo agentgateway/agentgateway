@@ -78,6 +78,9 @@ fn matches_request(m: &RouteMatch, request: &Request) -> bool {
 			return false;
 		}
 	}
+	if m.query.is_empty() {
+		return true;
+	}
 	// TODO: this re-parses the query string on every call; hoist to caller if this becomes a hot path.
 	let query = request
 		.uri()
