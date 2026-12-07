@@ -148,7 +148,7 @@ func NewAgwCollections(
 		krtOptions.ToOptions("informer/ConfigMaps")...,
 	)
 	var clusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle]
-	servesCTB, err := apiclient.ServesClusterTrustBundles(client)
+	servesCTB, err := apiclient.ServesResource(client, wellknown.ClusterTrustBundleGVR)
 	if err != nil {
 		logger.Warn("failed to discover ClusterTrustBundle API, disabling ClusterTrustBundle support", "err", err)
 	}
