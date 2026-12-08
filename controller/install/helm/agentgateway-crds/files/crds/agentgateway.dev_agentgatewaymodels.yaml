@@ -353,6 +353,55 @@ spec:
                     description: Credentials used to authenticate requests to this
                       model provider.
                     properties:
+                      anthropicWorkloadIdentity:
+                        description: |-
+                          Exchanges the gateway's own workload identity token for a short-lived
+                          Anthropic access token (Anthropic Workload Identity Federation).
+                        properties:
+                          federationRuleId:
+                            description: ID of the federation rule (`fdrl_...`) the
+                              identity token is matched against.
+                            maxLength: 64
+                            minLength: 1
+                            type: string
+                          identityTokenFile:
+                            description: |-
+                              Absolute path, inside the proxy pod, of a file holding the identity token
+                              (a JWT), for example a projected service-account token with audience
+                              `https://api.anthropic.com`. The file is read on every exchange and must be
+                              allowed by the proxy's `fileAccess` settings. Anthropic rejects an identity
+                              token with a `jti` claim that was already exchanged, so the file must be
+                              rotated more often than the access token lifetime.
+                            maxLength: 1024
+                            minLength: 1
+                            type: string
+                            x-kubernetes-validations:
+                            - message: identityTokenFile must be an absolute path
+                              rule: self.startsWith('/')
+                          organizationId:
+                            description: ID of the Anthropic organization.
+                            maxLength: 64
+                            minLength: 1
+                            type: string
+                          serviceAccountId:
+                            description: ID of the service account (`svac_...`) the
+                              access token acts as.
+                            maxLength: 64
+                            minLength: 1
+                            type: string
+                          workspaceId:
+                            description: |-
+                              ID of the workspace (`wrkspc_...`) the access token is scoped to. Required
+                              when the federation rule applies to more than one workspace.
+                            maxLength: 64
+                            minLength: 1
+                            type: string
+                        required:
+                        - federationRuleId
+                        - identityTokenFile
+                        - organizationId
+                        - serviceAccountId
+                        type: object
                       aws:
                         description: |-
                           Explicit AWS authentication method for the model provider. When omitted,
@@ -1388,18 +1437,19 @@ spec:
                             (has(self.kind) && size(self.kind) > 0)'
                     type: object
                     x-kubernetes-validations:
-                    - message: must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange
+                    - message: must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/anthropicWorkloadIdentity
                         (credentials may be combined with a primary auth kind)
                       rule: has(self.credentials) || has(self.key) || has(self.secretRef)
                         || has(self.passthrough) || has(self.aws) || has(self.azure)
-                        || has(self.gcp) || has(self.oauthTokenExchange)
+                        || has(self.gcp) || has(self.oauthTokenExchange) || has(self.anthropicWorkloadIdentity)
                     - message: location may only be set for key, secretRef, or passthrough
                         auth
                       rule: 'has(self.location) ? has(self.key) || has(self.secretRef)
                         || has(self.passthrough) : true'
                     - message: at most one of the fields in [key secretRef passthrough
-                        aws azure gcp oauthTokenExchange] may be set
-                      rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)
+                        aws azure gcp oauthTokenExchange anthropicWorkloadIdentity]
+                        may be set
+                      rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)+(has(self.anthropicWorkloadIdentity)?1:0)
                         <= 1
                   authorization:
                     description: Authorization rules that clients must satisfy to

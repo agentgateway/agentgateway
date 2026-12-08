@@ -229,3 +229,20 @@ spec:
     guardrail:
       identifier: test-guardrail
       version: "1"
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: anthropic-workload-identity
+spec:
+  parentRefs:
+  - name: ai-gateway
+  provider: Anthropic
+  policies:
+    auth:
+      anthropicWorkloadIdentity:
+        identityTokenFile: /var/run/secrets/anthropic.com/token
+        federationRuleId: fdrl_test
+        organizationId: 00000000-0000-0000-0000-000000000000
+        serviceAccountId: svac_test
+        workspaceId: wrkspc_test
