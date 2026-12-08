@@ -2476,3 +2476,28 @@ spec:
       redirectURI: https://app.example.com/oauth/callback
       login:
         path: /oauth/callback
+---
+_err: 'spec.traffic.oidc.client.method: Unsupported value: "PrivateKeyJwt"'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-private-key-jwt
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+        method: PrivateKeyJwt
+      redirectURI: https://app.example.com/oauth/callback

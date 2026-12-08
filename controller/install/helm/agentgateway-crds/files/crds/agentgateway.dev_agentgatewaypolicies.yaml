@@ -12198,7 +12198,6 @@ spec:
                             enum:
                             - ClientSecretBasic
                             - ClientSecretPost
-                            - PrivateKeyJwt
                             type: string
                           secretRef:
                             description: |-

@@ -1467,10 +1467,17 @@ type OIDCClient struct {
 	SecretRef LocalSecretKeyRef `json:"secretRef"`
 
 	// Token endpoint client authentication method. Defaults to `ClientSecretBasic`.
-	// +kubebuilder:validation:Enum=ClientSecretBasic;ClientSecretPost
 	// +optional
-	Method *OAuthClientAuthMethod `json:"method,omitempty"`
+	Method *OIDCClientAuthMethod `json:"method,omitempty"`
 }
+
+// +k8s:enum
+type OIDCClientAuthMethod string
+
+const (
+	OIDCClientAuthMethodClientSecretBasic OIDCClientAuthMethod = "ClientSecretBasic"
+	OIDCClientAuthMethodClientSecretPost  OIDCClientAuthMethod = "ClientSecretPost"
+)
 
 // +k8s:enum
 type OIDCCredentials string

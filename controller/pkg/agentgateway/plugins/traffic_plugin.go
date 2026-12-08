@@ -994,7 +994,7 @@ func processOIDCPolicy(
 		}
 	}
 
-	if m := oidc.Client.Method; m != nil && *m == agentgateway.OAuthClientAuthMethodClientSecretPost {
+	if m := oidc.Client.Method; m != nil && *m == agentgateway.OIDCClientAuthMethodClientSecretPost {
 		p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
 	}
 	data, key, err := ctx.ResolveCredentialKeyRef(oidc.Client.SecretRef, policy.Namespace, "clientSecret")

@@ -5141,7 +5141,7 @@ func (in *OIDCClient) DeepCopyInto(out *OIDCClient) {
 	in.SecretRef.DeepCopyInto(&out.SecretRef)
 	if in.Method != nil {
 		in, out := &in.Method, &out.Method
-		*out = new(OAuthClientAuthMethod)
+		*out = new(OIDCClientAuthMethod)
 		**out = **in
 	}
 }

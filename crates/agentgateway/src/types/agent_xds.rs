@@ -5626,29 +5626,52 @@ mod tests {
 	}
 
 	#[test]
-	fn invalid_oidc_policy_rejects_requests() -> Result<(), ProtoError> {
+	fn oidc_policy_from_proto() -> Result<(), ProtoError> {
 		use proto::agent::traffic_policy_spec as tps;
 
-		let spec = proto::agent::TrafficPolicySpec {
-			kind: Some(tps::Kind::Oidc(tps::Oidc {
-				policy_id: "default/oidc".to_string(),
-				client_id: "client".to_string(),
-				..Default::default()
-			})),
+		let encoder = http::sessionpersistence::Encoder::aes(&"ab".repeat(32)).unwrap();
+		let valid = tps::Oidc {
+			policy_id: "default/oidc".to_string(),
+			issuer: "https://issuer.example.com".to_string(),
+			authorization_endpoint: "https://issuer.example.com/authorize".to_string(),
+			token_endpoint: "https://issuer.example.com/token".to_string(),
+			jwks_inline: r#"{"keys":[]}"#.to_string(),
+			client_id: "client".to_string(),
+			client_secret: "secret".to_string(),
+			redirect_uri: "https://app.example.com/oauth/callback".to_string(),
 			..Default::default()
 		};
-
-		let mut diagnostics = Diagnostics::default();
-		let policy = traffic_policy_from_proto(&spec, None, &mut diagnostics)?;
-		assert_eq!(diagnostics.into_warnings().len(), 1);
-		let TrafficPolicy::Oidc(policy) = policy else {
-			panic!("expected OIDC policy");
-		};
-		let entry = policy.iter().next().expect("expected single OIDC policy");
-		assert!(matches!(
-			entry.pol.as_ref(),
-			http::oidc::OidcAuthentication::Invalid { .. }
-		));
+		let cases = [
+			("valid", valid.clone(), Some(&encoder), true),
+			("no cookie encoder", valid.clone(), None, false),
+			(
+				"malformed token endpoint",
+				tps::Oidc {
+					token_endpoint: "not a url".to_string(),
+					..valid.clone()
+				},
+				Some(&encoder),
+				false,
+			),
+		];
+		for (name, oidc, encoder, want_valid) in cases {
+			let spec = proto::agent::TrafficPolicySpec {
+				kind: Some(tps::Kind::Oidc(oidc)),
+				..Default::default()
+			};
+			let mut diagnostics = Diagnostics::default();
+			let policy = traffic_policy_from_proto(&spec, encoder, &mut diagnostics)?;
+			assert_eq!(diagnostics.into_warnings().is_empty(), want_valid, "{name}");
+			let TrafficPolicy::Oidc(policy) = policy else {
+				panic!("{name}: expected OIDC policy");
+			};
+			let entry = policy.iter().next().expect("expected single OIDC policy");
+			assert_eq!(
+				matches!(entry.pol.as_ref(), http::oidc::OidcAuthentication::Valid(_)),
+				want_valid,
+				"{name}"
+			);
+		}
 		Ok(())
 	}
 
