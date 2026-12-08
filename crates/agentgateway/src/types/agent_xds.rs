@@ -2847,6 +2847,8 @@ fn oidc_from_proto(
 	};
 	for (field, value) in [
 		("policy_id", &oidc.policy_id),
+		("issuer", &oidc.issuer),
+		("jwks_inline", &oidc.jwks_inline),
 		("client_id", &oidc.client_id),
 		("client_secret", &oidc.client_secret),
 	] {

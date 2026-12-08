@@ -45,8 +45,8 @@ var (
 	// ErrNoValidPorts is returned when no valid ports are found for the Gateway
 	ErrNoValidPorts        = errors.New("no valid ports")
 	ErrResourceUnavailable = errors.New("required resource unavailable")
-	// ErrSessionKey is returned when the Gateway's managed session key Secret cannot be read or created
-	ErrSessionKey = fmt.Errorf("%w: session key unavailable", ErrResourceUnavailable)
+	// ErrManagedKey is returned when one of the Gateway's managed key Secrets cannot be read or created
+	ErrManagedKey = fmt.Errorf("%w: managed key unavailable", ErrResourceUnavailable)
 )
 
 const (
@@ -184,7 +184,7 @@ func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []cl
 
 	key, err := s.Get(ctx, gw)
 	if err != nil {
-		return fmt.Errorf("%w for Gateway %s/%s: %w", ErrSessionKey, gw.Namespace, gw.Name, err)
+		return fmt.Errorf("%w (%s) for Gateway %s/%s: %w", ErrManagedKey, s.envVar, gw.Namespace, gw.Name, err)
 	}
 	AddKeyChecksum(rendered, s.checksumAnnotation, key)
 	return nil

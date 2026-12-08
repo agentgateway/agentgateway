@@ -1383,6 +1383,9 @@ type RemoteJWKS struct {
 // Session refresh requires the provider to return a new `id_token` in each refresh response.
 // Concurrent refreshes are coalesced per replica; with multiple replicas, configure the provider's
 // refresh token reuse grace period to tolerate concurrent refreshes.
+// +kubebuilder:validation:XValidation:rule="!has(self.login) || !has(self.logout) || self.login.path != self.logout.path",message="login.path and logout.path must differ"
+// +kubebuilder:validation:XValidation:rule="!has(self.login) || url(self.redirectURI).getEscapedPath() != self.login.path",message="login.path must differ from the redirectURI path"
+// +kubebuilder:validation:XValidation:rule="!has(self.logout) || url(self.redirectURI).getEscapedPath() != self.logout.path",message="logout.path must differ from the redirectURI path"
 type OIDC struct {
 	// Identity provider that issues ID tokens.
 	// +required
@@ -1394,8 +1397,8 @@ type OIDC struct {
 
 	// Absolute callback URI handled by the gateway, for example
 	// `https://app.example.com/oauth/callback`. It must be registered with the provider, and
-	// requests for it must be routed to a target this policy applies to.
-	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+/[^?#]*$`
+	// requests for it must be routed to a target this policy applies to. The path must not be `/`.
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+/[^?#]+$`
 	// +required
 	RedirectURI LongString `json:"redirectURI"`
 
@@ -1463,8 +1466,7 @@ type OIDCClient struct {
 	// +required
 	SecretRef LocalSecretKeyRef `json:"secretRef"`
 
-	// Token endpoint client authentication method. If omitted, `ClientSecretBasic` is used
-	// unless the provider's discovery document advertises only `client_secret_post`.
+	// Token endpoint client authentication method. Defaults to `ClientSecretBasic`.
 	// +kubebuilder:validation:Enum=ClientSecretBasic;ClientSecretPost
 	// +optional
 	Method *OAuthClientAuthMethod `json:"method,omitempty"`

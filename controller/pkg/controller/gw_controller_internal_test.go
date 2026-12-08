@@ -133,7 +133,7 @@ func TestGatewayReconciler_InvalidWorkloadOverlaySetsInvalidParameters(t *testin
 }
 
 func TestGatewayReconciler_SessionKeySecretFailureSetsDeploymentFailed(t *testing.T) {
-	testGatewayDeploymentFailure(t, nil, deployer.ErrSessionKey, "api server unavailable")
+	testGatewayDeploymentFailure(t, nil, deployer.ErrManagedKey, "api server unavailable")
 }
 
 type unavailableResourcePostProcessor struct {

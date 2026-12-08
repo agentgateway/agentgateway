@@ -12193,9 +12193,8 @@ spec:
                             minLength: 1
                             type: string
                           method:
-                            description: |-
-                              Token endpoint client authentication method. If omitted, `ClientSecretBasic` is used
-                              unless the provider's discovery document advertises only `client_secret_post`.
+                            description: Token endpoint client authentication method.
+                              Defaults to `ClientSecretBasic`.
                             enum:
                             - ClientSecretBasic
                             - ClientSecretPost
@@ -12444,10 +12443,10 @@ spec:
                         description: |-
                           Absolute callback URI handled by the gateway, for example
                           `https://app.example.com/oauth/callback`. It must be registered with the provider, and
-                          requests for it must be routed to a target this policy applies to.
+                          requests for it must be routed to a target this policy applies to. The path must not be `/`.
                         maxLength: 1024
                         minLength: 1
-                        pattern: ^https?://[^/?#@]+/[^?#]*$
+                        pattern: ^https?://[^/?#@]+/[^?#]+$
                         type: string
                       scopes:
                         description: |-
@@ -12476,6 +12475,16 @@ spec:
                     - provider
                     - redirectURI
                     type: object
+                    x-kubernetes-validations:
+                    - message: login.path and logout.path must differ
+                      rule: '!has(self.login) || !has(self.logout) || self.login.path
+                        != self.logout.path'
+                    - message: login.path must differ from the redirectURI path
+                      rule: '!has(self.login) || url(self.redirectURI).getEscapedPath()
+                        != self.login.path'
+                    - message: logout.path must differ from the redirectURI path
+                      rule: '!has(self.logout) || url(self.redirectURI).getEscapedPath()
+                        != self.logout.path'
                   phase:
                     description: |-
                       When to apply traffic policies. `PostRouting` is the default. `PreRouting` runs before route

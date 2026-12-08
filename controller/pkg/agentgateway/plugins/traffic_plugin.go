@@ -856,6 +856,23 @@ func processDirectResponseTraffic(_ PolicyCtx, directResponse *agentgateway.Dire
 	return &api.Policy_Traffic{Traffic: tp}, errors.Join(errs...)
 }
 
+// validateInlineJWKS reports inline JWKS problems that make the data plane reject the key set.
+func validateInlineJWKS(inline string) []error {
+	ks, err := jwks.ParseKeySet([]byte(inline))
+	if err != nil {
+		return []error{errors.New("invalid inline JWKS")}
+	}
+	var errs []error
+	for _, k := range ks.Keys {
+		if k.KeyID == "" {
+			errs = append(errs, errors.New("inline JWKS key is missing `kid`"))
+		} else if _, symmetric := k.Key.([]byte); symmetric {
+			errs = append(errs, fmt.Errorf("inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", k.KeyID))
+		}
+	}
+	return errs
+}
+
 func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthentication, policyPhase *agentgateway.PolicyPhase, basePolicyName string, policy types.NamespacedName) (*api.Policy, error) {
 	p := &api.TrafficPolicySpec_JWT{}
 	p.AuthorizationLocation = translateAuthorizationExtractionLocation(jwt.Location)
@@ -881,17 +898,8 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 			JwtValidationOptions: translateJWTValidationOptions(pp.Validation),
 		}
 		if i := pp.JWKS.Inline; i != nil {
-			if ks, err := jwks.ParseKeySet([]byte(*i)); err != nil {
-				errs = append(errs, fmt.Errorf("provider %d (issuer %q): invalid inline JWKS", idx, pp.Issuer))
-			} else {
-				// The data plane rejects the whole provider for any of these, so surface them here.
-				for _, k := range ks.Keys {
-					if k.KeyID == "" {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key is missing `kid`", idx, pp.Issuer))
-					} else if _, symmetric := k.Key.([]byte); symmetric {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", idx, pp.Issuer, k.KeyID))
-					}
-				}
+			for _, err := range validateInlineJWKS(*i) {
+				errs = append(errs, fmt.Errorf("provider %d (issuer %q): %w", idx, pp.Issuer, err))
 			}
 			jp.JwksSource = &api.TrafficPolicySpec_JWTProvider_Inline{Inline: *i}
 			p.Providers = append(p.Providers, jp)
@@ -972,16 +980,17 @@ func processOIDCPolicy(
 	if j := provider.JWKS; j != nil {
 		switch {
 		case j.Inline != nil:
-			if _, err := jwks.ParseKeySet([]byte(*j.Inline)); err != nil {
-				errs = append(errs, fmt.Errorf("oidc provider: invalid inline JWKS: %w", err))
+			for _, err := range validateInlineJWKS(*j.Inline) {
+				errs = append(errs, fmt.Errorf("oidc provider: %w", err))
 			}
 			p.JwksInline = *j.Inline
 		case j.Remote != nil:
-			inline, err := resolveJWKSInlineForOwner(ctx, jwks.PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *j.Remote))
-			if err != nil {
+			// Without keys the proxy rejects every request for this policy.
+			if inline, err := resolveJWKSInlineForOwner(ctx, jwks.PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *j.Remote)); err != nil {
 				errs = append(errs, err)
+			} else {
+				p.JwksInline = inline
 			}
-			p.JwksInline = inline
 		}
 	}
 

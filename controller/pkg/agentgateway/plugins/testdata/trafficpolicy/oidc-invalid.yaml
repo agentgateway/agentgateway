@@ -12,6 +12,8 @@ spec:
     oidc:
       provider:
         issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
         jwks:
           remote:
             url: https://idp.example.com/jwks
@@ -40,11 +42,12 @@ output:
           namespace: default
       traffic:
         oidc:
+          authorizationEndpoint: https://idp.example.com/authorize
           clientId: my-app
           issuer: https://idp.example.com
-          jwksInline: '{"keys":[]}'
           policyId: default/oidc-invalid
           redirectUri: https://app.example.com/oauth/callback
+          tokenEndpoint: https://idp.example.com/token
 status:
 - apiVersion: agentgateway.dev/v1alpha1
   kind: AgentgatewayPolicy
@@ -62,7 +65,6 @@ status:
       conditions:
       - lastTransitionTime: fake
         message: |-
-          oidc provider discovery is not supported; set authorizationEndpoint, tokenEndpoint, and jwks
           jwks keyset for "https://idp.example.com/jwks" isn't available (not yet fetched or fetch failed)
           secret default/missing not found
         reason: PartiallyValid
