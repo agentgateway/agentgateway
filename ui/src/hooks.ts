@@ -384,7 +384,7 @@ function loadedRevision(
 		.find(row => row.kind === kind && row.id === id)?.revision;
 }
 
-/** Runs an item write, refreshing the lists and explaining the failure when its revision is stale. */
+/** Runs an item write, refreshing the config views and explaining the failure when its revision is stale. */
 async function withStaleWriteRefresh<T>(
 	queryClient: QueryClient,
 	write: () => Promise<T>
@@ -393,7 +393,7 @@ async function withStaleWriteRefresh<T>(
 		return await write();
 	} catch (err) {
 		if (!(err instanceof ApiError && err.status === 412)) throw err;
-		void queryClient.invalidateQueries({ queryKey: ['configResources'] });
+		invalidateConfigViews(queryClient);
 		throw new Error(
 			'This resource changed after you opened it. Reopen it to load the latest version, then reapply your changes.'
 		);

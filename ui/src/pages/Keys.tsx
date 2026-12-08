@@ -145,6 +145,11 @@ export function KeysPage() {
 		'llm.apiKey',
 		deleteKey ? keyResource(deleteKey)?.id : undefined
 	);
+	const policyRow = useLoadedRow(
+		policyQuery.data?.resources,
+		'llm.policy',
+		advancedOpen || disablePolicyOpen ? 'apiKey' : undefined
+	);
 
 	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
 		const previous = previousKey ? keys.find(item => keyValue(item) === previousKey) : undefined;
@@ -201,7 +206,7 @@ export function KeysPage() {
 			setDisablePolicyOpen(false);
 			closeKeyDrawer();
 		};
-		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey' }, { onSuccess });
+		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey', row: policyRow }, { onSuccess });
 	}
 
 	return (
@@ -480,7 +485,8 @@ export function KeysPage() {
 							{
 								kind: 'llm.policy',
 								id: 'apiKey',
-								value: nextPolicy
+								value: nextPolicy,
+								row: policyRow
 							},
 							{ onSuccess: closeKeyDrawer }
 						);

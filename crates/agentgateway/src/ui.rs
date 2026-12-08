@@ -850,12 +850,17 @@ fn ensure_revision(
 	id: &str,
 	row: Option<&ConfigResource>,
 ) -> Result<(), ErrorResponse> {
-	match (if_match, row) {
-		(Some(revision), Some(row)) if row.revision != revision => Err(resource_api_error(
-			ConfigResourceError::StaleRevision(format!("{kind}/{id} was modified concurrently")),
-		)),
-		_ => Ok(()),
+	let stale = match (if_match, row) {
+		(Some(revision), Some(row)) => row.revision != revision, // modified since read
+		(Some(_), None) => true,                                 // deleted since read
+		(None, _) => false,
+	};
+	if stale {
+		return Err(resource_api_error(ConfigResourceError::StaleRevision(
+			format!("{kind}/{id} was modified concurrently"),
+		)));
 	}
+	Ok(())
 }
 
 fn ensure_expected_generation(expected: Option<i64>, found: i64) -> Result<(), ErrorResponse> {
@@ -1680,6 +1685,15 @@ mod tests {
 			StatusCode::PRECONDITION_FAILED
 		);
 		assert_eq!(send("DELETE", item, Some("1"), "").await, StatusCode::OK);
+
+		let policy = "/api/config/resources/llm.policy/apiKey";
+		let value = r#"{"value":{"mode":"optional"}}"#;
+		assert_eq!(send("PUT", policy, None, value).await, StatusCode::OK);
+		assert_eq!(send("DELETE", policy, Some("1"), "").await, StatusCode::OK);
+		assert_eq!(
+			send("PUT", policy, Some("1"), value).await,
+			StatusCode::PRECONDITION_FAILED
+		);
 	}
 
 	#[tokio::test]
