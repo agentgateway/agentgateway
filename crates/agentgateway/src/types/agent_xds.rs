@@ -2869,6 +2869,8 @@ fn oidc_from_proto(
 		path: l.path.clone(),
 		redirect: l.redirect.clone(),
 	});
+	let policy_id = http::oidc::PolicyId::policy(&oidc.policy_id);
+	let refresh_cache = http::oidc::RefreshCache::for_policy(&policy_id);
 	let redirect_uri =
 		http::oidc::validate_endpoints(oidc.redirect_uri.clone(), login.as_ref(), logout.as_ref())
 			.map_err(config_err)?;
@@ -2898,10 +2900,7 @@ fn oidc_from_proto(
 			po::Credentials::Permissive => http::oidc::OidcCredentials::Permissive,
 		},
 	}
-	.compile(
-		http::oidc::PolicyId::policy(&oidc.policy_id),
-		oidc_cookie_encoder,
-	)
+	.compile(policy_id, oidc_cookie_encoder, refresh_cache)
 	.map_err(config_err)
 }
 

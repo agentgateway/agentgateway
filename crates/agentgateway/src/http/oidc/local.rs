@@ -205,7 +205,7 @@ impl LocalOidcConfig {
 		self
 			.resolve(resources)
 			.await?
-			.compile(policy_id, oidc_cookie_encoder)
+			.compile(policy_id, oidc_cookie_encoder, Default::default())
 	}
 
 	async fn resolve(
@@ -477,6 +477,7 @@ impl PreparedOidcPolicy {
 		self,
 		policy_id: PolicyId,
 		oidc_cookie_encoder: &crate::http::sessionpersistence::Encoder,
+		refresh_cache: super::RefreshCache,
 	) -> Result<OidcPolicy, Error> {
 		let (cookie_name, refresh_cookie_name, transaction_cookie_prefix) =
 			session::derive_cookie_names(&policy_id);
@@ -496,7 +497,7 @@ impl PreparedOidcPolicy {
 		let provider = Arc::new(provider.compile(client_id.clone())?);
 
 		Ok(OidcPolicy {
-			refresh_cache: Default::default(),
+			refresh_cache,
 			policy_id,
 			provider,
 			client: ClientConfig {

@@ -28,6 +28,7 @@ mod tests;
 pub use local::{LocalOidcConfig, OidcCredentials, OidcLogin, OidcLogout};
 pub(crate) use local::{PreparedOidcPolicy, PreparedOidcProvider, validate_endpoints};
 pub use redirect::RedirectUri;
+pub(crate) use refresh::RefreshCache;
 pub use session::{
 	BrowserSession, CookieSecureMode, RESERVED_COOKIE_PREFIX, RefreshSession, SameSiteMode,
 	SessionConfig, TransactionState,
