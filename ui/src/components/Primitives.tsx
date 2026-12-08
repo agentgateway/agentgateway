@@ -339,19 +339,27 @@ export function Tooltip(props: {
 	children: ReactNode;
 	side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
-	// A zero focus/blur delay makes the trigger call flushSync from inside focus events that
-	// React fires mid-commit (a drawer focusing itself or restoring focus); a tiny delay defers it.
-	const focusDelays = { focusDelay: 0.01, blurDelay: 0.01 };
+	const [hovered, setHovered] = useState(false);
+	const [focused, setFocused] = useState(false);
 	return (
 		<AntTooltip
 			motion={{ motionName: '' }}
 			title={formatTooltipContent(props.content)}
 			placement={props.side ?? 'top'}
 			arrow={false}
-			trigger={['hover', 'focus']}
-			{...focusDelays}
+			trigger={['hover']}
+			open={hovered || focused}
+			onOpenChange={setHovered}
 		>
-			<span className="tooltip-wrap">{props.children}</span>
+			{/* Only keyboard focus opens it; a dialog handing focus back after a click should not. */}
+			<span
+				className="tooltip-wrap"
+				role="presentation"
+				onFocus={event => setFocused(event.target.matches(':focus-visible'))}
+				onBlur={() => setFocused(false)}
+			>
+				{props.children}
+			</span>
 		</AntTooltip>
 	);
 }
