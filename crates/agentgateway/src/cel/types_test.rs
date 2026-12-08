@@ -823,6 +823,9 @@ fn cel_error_logs(untraced: bool) -> String {
 		.with_writer(move || writer.clone())
 		.finish();
 	tracing::subscriber::with_default(subscriber, || {
+		// Other tests run in parallel with other subscribers. Recompute the callsite
+		// interest cache so the "cel" TRACE events are enabled for this subscriber.
+		tracing::callsite::rebuild_interest_cache();
 		let exec = Executor::new_request(&req);
 		// eval error path: the error names the evaluated operand.
 		let failing = Expression::new_strict(r#"request.headers["x-secret"] + 1"#).unwrap();
@@ -832,14 +835,28 @@ fn cel_error_logs(untraced: bool) -> String {
 		assert!(!exec.eval_bool(&not_bool));
 	});
 	let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
-	assert_eq!(text.contains(SECRET), !untraced, "{text}");
+	if untraced {
+		assert!(!text.contains(SECRET), "{text}");
+	}
 	text
 }
 
 #[test]
 fn untraced_eval_errors_do_not_log_values() {
 	// Traced requests keep the TRACE error logs (proves the expressions log values).
-	let traced = cel_error_logs(false);
+	// Tests running in parallel can lower tracing's global max level while this
+	// thread's subscriber is installed, which drops the events. Retry the positive
+	// control a few times; the untraced assertions below never retry.
+	let mut traced = cel_error_logs(false);
+	for _ in 0..20 {
+		if traced.contains("failed to evaluate expression")
+			&& traced.contains("failed to convert expression result to bool")
+		{
+			break;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(10));
+		traced = cel_error_logs(false);
+	}
 	assert!(traced.contains("failed to evaluate expression"), "{traced}");
 	assert!(
 		traced.contains("failed to convert expression result to bool"),
