@@ -3,6 +3,7 @@ package collections
 import (
 	"cmp"
 	"fmt"
+	"maps"
 
 	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/kube/krt"
@@ -77,16 +78,20 @@ func GatewaysForDeployerTransformationFunc(
 		td := ptr.OrEmpty(slices.First(krt.PartialFetchComparable(kctx, meshConfig.AsCollection(), func(mc ambient.MeshConfig) string {
 			return mc.TrustDomain
 		})))
+		pm := ptr.OrEmpty(slices.First(krt.PartialFetch(kctx, meshConfig.AsCollection(), func(mc ambient.MeshConfig) map[string]string {
+			return mc.GetDefaultConfig().GetProxyMetadata()
+		}, maps.Equal)))
 
 		ir := &GatewayForDeployer{
-			Group:           gwv1.GroupVersion.Group,
-			Kind:            wellknown.GatewayKind,
-			Namespace:       gw.Namespace,
-			Name:            gw.Name,
-			ControllerName:  string(gwClass.Spec.ControllerName),
-			Ports:           smallset.New(ports.UnsortedList()...),
-			InternalPorts:   ComputeInternalPorts(gw, lsets),
-			MeshTrustDomain: td,
+			Group:             gwv1.GroupVersion.Group,
+			Kind:              wellknown.GatewayKind,
+			Namespace:         gw.Namespace,
+			Name:              gw.Name,
+			ControllerName:    string(gwClass.Spec.ControllerName),
+			Ports:             smallset.New(ports.UnsortedList()...),
+			InternalPorts:     ComputeInternalPorts(gw, lsets),
+			MeshTrustDomain:   td,
+			MeshProxyMetadata: pm,
 		}
 		return ir
 	}
@@ -182,6 +187,9 @@ type GatewayForDeployer struct {
 	// MeshTrustDomain changes should trigger reconciliation
 	// this field isn't read outside of Equals for a trigger
 	MeshTrustDomain string
+	// MeshProxyMetadata changes should trigger reconciliation
+	// this field isn't read outside of Equals for a trigger
+	MeshProxyMetadata map[string]string
 }
 
 type ObjectSource struct {
@@ -235,6 +243,7 @@ func (c GatewayForDeployer) Equals(in GatewayForDeployer) bool {
 	return c.ObjectSource.Equals(in.ObjectSource) &&
 		c.ControllerName == in.ControllerName &&
 		c.MeshTrustDomain == in.MeshTrustDomain &&
+		maps.Equal(c.MeshProxyMetadata, in.MeshProxyMetadata) &&
 		slices.Equal(c.Ports.List(), in.Ports.List()) &&
 		slices.Equal(c.InternalPorts.List(), in.InternalPorts.List())
 }
