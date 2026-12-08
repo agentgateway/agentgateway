@@ -62,6 +62,7 @@ const (
 	timeoutPolicySuffix            = ":timeout"
 	delayPolicySuffix              = ":delay"
 	jwtPolicySuffix                = ":jwt"
+	oidcPolicySuffix               = ":oidc"
 	basicAuthPolicySuffix          = ":basicauth"
 	apiKeyPolicySuffix             = ":apikeyauth" //nolint:gosec
 	directResponseSuffix           = ":direct-response"
@@ -628,6 +629,10 @@ func translateTrafficPolicyToAgw(
 		appendPolicy("jwtAuthentication")(processJWTAuthenticationPolicy(ctx, traffic.JWTAuthentication, traffic.Phase, basePolicyName, policyName))
 	}
 
+	if traffic.OIDC != nil {
+		appendPolicy("oidc")(processOIDCPolicy(ctx, traffic.OIDC, traffic.Phase, basePolicyName, policyName))
+	}
+
 	if traffic.APIKeyAuthentication != nil {
 		appendPolicy("apiKeyAuthentication")(processAPIKeyAuthenticationPolicy(ctx, traffic.APIKeyAuthentication, traffic.Phase, basePolicyName, policyName))
 	}
@@ -935,6 +940,88 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 		"agentgateway_policy", jwtPolicy.Name)
 
 	return jwtPolicy, errors.Join(errs...)
+}
+
+func processOIDCPolicy(
+	ctx PolicyCtx,
+	oidc *agentgateway.OIDC,
+	policyPhase *agentgateway.PolicyPhase,
+	basePolicyName string,
+	policy types.NamespacedName,
+) (*api.Policy, error) {
+	var errs []error
+	p := &api.TrafficPolicySpec_Oidc{
+		PolicyId:    policy.String(),
+		Issuer:      oidc.Provider.Issuer,
+		ClientId:    oidc.Client.ID,
+		RedirectUri: oidc.RedirectURI,
+		Scopes:      oidc.Scopes,
+		SessionTtl:  durationToProto(oidc.SessionTTL),
+	}
+
+	provider := oidc.Provider
+	if provider.AuthorizationEndpoint == nil || provider.TokenEndpoint == nil || provider.JWKS == nil {
+		errs = append(errs, fmt.Errorf("oidc provider discovery is not supported; set authorizationEndpoint, tokenEndpoint, and jwks"))
+	}
+	if provider.AuthorizationEndpoint != nil {
+		p.AuthorizationEndpoint = *provider.AuthorizationEndpoint
+	}
+	if provider.TokenEndpoint != nil {
+		p.TokenEndpoint = *provider.TokenEndpoint
+	}
+	if j := provider.JWKS; j != nil {
+		switch {
+		case j.Inline != nil:
+			if _, err := jwks.ParseKeySet([]byte(*j.Inline)); err != nil {
+				errs = append(errs, fmt.Errorf("oidc provider: invalid inline JWKS: %w", err))
+			}
+			p.JwksInline = *j.Inline
+		case j.Remote != nil:
+			inline, err := resolveJWKSInlineForOwner(ctx, jwks.PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *j.Remote))
+			if err != nil {
+				errs = append(errs, err)
+			}
+			p.JwksInline = inline
+		}
+	}
+
+	if m := oidc.Client.Method; m != nil && *m == agentgateway.OAuthClientAuthMethodClientSecretPost {
+		p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
+	}
+	data, key, err := ctx.ResolveCredentialKeyRef(oidc.Client.SecretRef, policy.Namespace, "clientSecret")
+	if err != nil {
+		errs = append(errs, err)
+	} else if secret, ok := data[key]; !ok {
+		errs = append(errs, fmt.Errorf("oidc client secret %v found, but doesn't contain %q key", oidc.Client.SecretRef.Name, key))
+	} else {
+		p.ClientSecret = string(secret)
+	}
+
+	if l := oidc.Login; l != nil {
+		p.Login = &api.TrafficPolicySpec_Oidc_Endpoint{Path: l.Path, Redirect: l.Redirect}
+	}
+	if l := oidc.Logout; l != nil {
+		p.Logout = &api.TrafficPolicySpec_Oidc_Endpoint{Path: l.Path, Redirect: l.Redirect}
+	}
+	if c := oidc.Credentials; c != nil {
+		switch *c {
+		case agentgateway.OIDCCredentialsSessionOrBearer:
+			p.Credentials = api.TrafficPolicySpec_Oidc_SESSION_OR_BEARER
+		case agentgateway.OIDCCredentialsPermissive:
+			p.Credentials = api.TrafficPolicySpec_Oidc_PERMISSIVE
+		}
+	}
+
+	return &api.Policy{
+		Key:  basePolicyName + oidcPolicySuffix,
+		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+		Kind: &api.Policy_Traffic{
+			Traffic: &api.TrafficPolicySpec{
+				Phase: phase(policyPhase),
+				Kind:  &api.TrafficPolicySpec_Oidc_{Oidc: p},
+			},
+		},
+	}, errors.Join(errs...)
 }
 
 func translateJWTValidationOptions(opts *agentgateway.JWTValidationOptions) *api.JWTValidationOptions {
@@ -2562,6 +2649,11 @@ func referencedBackendRefsFromPolicy(policy *agentgateway.AgentgatewayPolicy) []
 				if remote := p.JWKS.Remote; remote != nil {
 					appP(remote.BackendRef)
 				}
+			}
+		}
+		if s.Traffic.OIDC != nil {
+			if jwks := s.Traffic.OIDC.Provider.JWKS; jwks != nil && jwks.Remote != nil {
+				appP(jwks.Remote.BackendRef)
 			}
 		}
 	}
