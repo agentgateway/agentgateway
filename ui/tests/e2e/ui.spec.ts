@@ -2022,6 +2022,26 @@ test('edits listener and route policies from traffic drawers', async ({ page }) 
 	);
 });
 
+test('nested policy drawers go back to the drawer underneath', async ({ page }) => {
+	await mockGateway(page);
+	await page.goto('/traffic/routes');
+	await page.getByRole('row', { name: /api/ }).getByRole('button', { name: 'Edit route' }).click();
+	const routeDrawer = page.locator('.drawer:not(.nested)');
+	const nested = page.locator('.drawer.nested');
+
+	await page.getByText('Route policies').click();
+	await page.getByRole('button', { name: /CORS/ }).click();
+	await expect(nested).toHaveCount(1);
+	await expect(nested.getByRole('heading', { name: 'CORS' })).toBeVisible();
+
+	await nested.getByRole('button', { name: 'Back to policies' }).click();
+	await expect(nested.getByRole('heading', { name: 'Route policies' })).toBeVisible();
+
+	await nested.getByRole('button', { name: 'Back', exact: true }).click();
+	await expect(nested).toHaveCount(0);
+	await expect(routeDrawer.getByRole('button', { name: 'Save route' })).toBeVisible();
+});
+
 test('adds a route backend in the form editor', async ({ page }) => {
 	const gateway = await mockGateway(page);
 	await page.goto('/traffic/routes');

@@ -12,6 +12,7 @@ import {
 import { dump } from 'js-yaml';
 import {
 	AlertTriangle,
+	ArrowLeft,
 	CheckCircle2,
 	ChevronDown,
 	Code,
@@ -386,6 +387,9 @@ export function Drawer(props: {
 	footer?: ReactNode | ((requestClose: () => void, dirty: boolean) => ReactNode);
 	headerActions?: ReactNode;
 	onClose: () => void;
+	// Nested drawers show a back button; by default it closes this drawer, revealing the one below.
+	onBack?: () => void;
+	backLabel?: string;
 	variant?: 'default' | 'nested';
 	dirty?: boolean;
 	saving?: boolean;
@@ -554,7 +558,20 @@ export function Drawer(props: {
 				styles={nested ? { mask: { background: 'transparent' } } : undefined}
 				keyboard={!confirmClose}
 				closable={false}
-				title={<h3>{props.title}</h3>}
+				title={
+					<div className="drawer-title">
+						{nested ? (
+							<Tooltip content={props.backLabel ?? 'Back'}>
+								<Button
+									aria-label={props.backLabel ?? 'Back'}
+									icon={<ArrowLeft size={17} />}
+									onClick={props.onBack ?? requestClose}
+								/>
+							</Tooltip>
+						) : null}
+						<h3>{props.title}</h3>
+					</div>
+				}
 				onClose={requestClose}
 				classNames={{
 					section: nested ? 'drawer nested' : 'drawer',

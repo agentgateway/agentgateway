@@ -1,6 +1,5 @@
 import { Button, Tag } from 'antd';
 import {
-	ArrowLeft,
 	Bot,
 	Braces,
 	Cable,
@@ -325,27 +324,20 @@ function TrafficPolicyEditorDrawer(props: {
 		<Drawer
 			title={props.policy.title}
 			variant="nested"
+			backLabel="Back to policies"
+			onBack={props.onBack}
 			onClose={props.onClose}
 			raw={props.policy.customEditor ? policy.raw : undefined}
 			headerActions={
-				<>
-					<Tooltip content="Back to policies">
-						<Button
-							aria-label="Back to policies"
-							icon={<ArrowLeft size={17} />}
-							onClick={props.onBack}
-						/>
-					</Tooltip>
-					<Tooltip content={enabled ? 'Delete policy' : 'Policy is not enabled'}>
-						<Button
-							danger
-							aria-label="Delete policy"
-							disabled={!enabled}
-							icon={<Trash2 size={17} />}
-							onClick={() => props.onSave(null)}
-						/>
-					</Tooltip>
-				</>
+				<Tooltip content={enabled ? 'Delete policy' : 'Policy is not enabled'}>
+					<Button
+						danger
+						aria-label="Delete policy"
+						disabled={!enabled}
+						icon={<Trash2 size={17} />}
+						onClick={() => props.onSave(null)}
+					/>
+				</Tooltip>
 			}
 			footer={
 				<DrawerSaveButton onClick={policy.submit}>
