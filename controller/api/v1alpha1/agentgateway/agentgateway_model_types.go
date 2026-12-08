@@ -147,6 +147,12 @@ type ModelPolicies struct {
 	// +optional
 	Auth *ModelBackendAuth `json:"auth,omitempty"`
 
+	// External authentication configuration for requests sent to this model provider.
+	// +kubebuilder:validation:XValidation:rule="[has(self.backendRef),has(self.url)].filter(x,x==true).size() == 1",message="exactly one of backendRef or url must be set"
+	// +kubebuilder:validation:XValidation:rule="[has(self.grpc),has(self.http)].filter(x,x==true).size() == 1",message="exactly one of the fields in [grpc http] must be set"
+	// +optional
+	ExtAuth *ExtAuth `json:"extAuth,omitempty"`
+
 	// Health checking and eviction behavior for this model provider.
 	// +optional
 	Health *Health `json:"health,omitempty"`
