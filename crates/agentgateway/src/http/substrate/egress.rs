@@ -721,7 +721,7 @@ fn token_exchange_error(error: FetchError) -> ProxyError {
 			oauth_error,
 			..
 		} => {
-			if matches!(
+			let oauth_denied = matches!(
 				status,
 				::http::StatusCode::BAD_REQUEST | ::http::StatusCode::UNAUTHORIZED
 			) && matches!(
@@ -733,7 +733,8 @@ fn token_exchange_error(error: FetchError) -> ProxyError {
 						| "invalid_scope"
 						| "access_denied"
 				)
-			) {
+			);
+			if status == ::http::StatusCode::FORBIDDEN || oauth_denied {
 				return ProxyError::SubstrateEgressDenied(
 					"token exchange endpoint denied the actor".to_owned(),
 				);
@@ -1896,6 +1897,17 @@ mod tests {
 		let mut invalid = source;
 		invalid.resources[0] = "https://resource.example/path#fragment".to_owned();
 		assert!(token_exchange_url(&invalid).is_err());
+	}
+
+	#[test]
+	fn token_exchange_endpoint_forbidden_denies_actor() {
+		let response = token_exchange_error(FetchError::Response {
+			status: ::http::StatusCode::FORBIDDEN,
+			oauth_error: None,
+			source: anyhow::anyhow!("forbidden"),
+		})
+		.into_response_with_grpc(false);
+		assert_eq!(response.status(), ::http::StatusCode::FORBIDDEN);
 	}
 
 	#[test]
