@@ -1491,10 +1491,11 @@ pub mod typed {
 		ResponseErrorEvent, ResponseFailedEvent, ResponseFormatJsonSchema,
 		ResponseFunctionCallArgumentsDeltaEvent, ResponseFunctionCallArgumentsDoneEvent,
 		ResponseInProgressEvent, ResponseIncompleteEvent, ResponseOutputItemAddedEvent,
-		ResponseOutputItemDoneEvent, ResponseReasoningTextDeltaEvent, ResponseReasoningTextDoneEvent,
-		ResponseRefusalDeltaEvent, ResponseRefusalDoneEvent, ResponseTextDeltaEvent,
-		ResponseTextDoneEvent, ResponseTextParam, ResponseUsage, Role, ServiceTierResponses, Status,
-		TextResponseFormatConfiguration, Tool, ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam,
+		ResponseOutputItemDoneEvent, ResponseOutputTextAnnotationAddedEvent,
+		ResponseReasoningTextDeltaEvent, ResponseReasoningTextDoneEvent, ResponseRefusalDeltaEvent,
+		ResponseRefusalDoneEvent, ResponseTextDeltaEvent, ResponseTextDoneEvent, ResponseTextParam,
+		ResponseUsage, Role, ServiceTierResponses, Status, TextResponseFormatConfiguration, Tool,
+		ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam, WebSearchToolSearchContextSize,
 	};
 	use serde::{Deserialize, Serialize};
 
@@ -1518,6 +1519,9 @@ pub mod typed {
 		/// Emitted when there is an additional text delta.
 		#[serde(rename = "response.output_text.delta")]
 		ResponseOutputTextDelta(openai_responses::ResponseTextDeltaEvent),
+		/// Emitted when an annotation is added to output text.
+		#[serde(rename = "response.output_text.annotation.added")]
+		ResponseOutputTextAnnotationAdded(openai_responses::ResponseOutputTextAnnotationAddedEvent),
 		/// Emitted when text content is finalized.
 		#[serde(rename = "response.output_text.done")]
 		ResponseOutputTextDone(openai_responses::ResponseTextDoneEvent),

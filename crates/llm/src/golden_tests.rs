@@ -178,6 +178,7 @@ mod requests {
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
 		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
+		("web-search", &[ANTHROPIC, VERTEX_GEMINI]),
 	];
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
@@ -1074,6 +1075,7 @@ mod responses {
 		("max_tokens", ALL_ANTHROPIC),
 		("refusal", &[MESSAGES_TO_COMPLETIONS]),
 		("redacted_thinking", &[MESSAGES_TO_COMPLETIONS]),
+		("web_search", &[MESSAGES_TO_COMPLETIONS]),
 	];
 	const ALL_COMPLETIONS: &[&str] = &[
 		COMPLETIONS_TO_COMPLETIONS,
