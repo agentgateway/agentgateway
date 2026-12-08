@@ -456,7 +456,7 @@ function GatewayEditor(props: {
 	const policyCount = gatewayPolicyCount(gateway);
 	const protocol = effectiveGatewayProtocol(gateway);
 	const hasTls = protocol === 'HTTPS' || protocol === 'TLS';
-	const canEnableMultipleListeners = !hasTls && policyCount === 0;
+	const canEnableMultipleListeners = protocol === 'HTTP' && policyCount === 0;
 	const anotherDefaultGateway = Boolean(
 		props.gateways.default && props.initial.previousName !== 'default'
 	);
@@ -627,7 +627,7 @@ function GatewayEditor(props: {
 							options={gatewayProtocolOptions}
 							onChange={value => {
 								const nextProtocol = value as GatewayProtocol;
-								// No protocol means HTTP; a set protocol counts as a gateway policy.
+								// No protocol means HTTP, so HTTP leaves the key out.
 								const { protocol: _previous, ...rest } = gateway;
 								setGateway({
 									...rest,
@@ -669,7 +669,7 @@ function GatewayEditor(props: {
 					<strong>Multiple listeners</strong>
 					<small>
 						{!multipleListeners && !canEnableMultipleListeners
-							? 'Unavailable while gateway TLS or policies are configured.'
+							? 'Only available for HTTP gateways without policies.'
 							: 'Use named listeners for per-hostname TLS and policies.'}
 					</small>
 				</Checkbox>
@@ -1267,15 +1267,16 @@ function gatewayListenerPolicyCount(listener: TrafficGatewayListener) {
 }
 
 function gatewayPolicies(gateway: TrafficGateway) {
-	const { listeners: _listeners, port: _port, tls: _tls, ...policies } = gateway;
-	// Null fields and plain HTTP (the default) are not configured policies.
+	const {
+		listeners: _listeners,
+		port: _port,
+		tls: _tls,
+		protocol: _protocol,
+		...policies
+	} = gateway;
+	// A null or unset field is not a configured policy.
 	return Object.fromEntries(
-		Object.entries(policies).filter(
-			([key, value]) =>
-				value !== null &&
-				value !== undefined &&
-				!(key === 'protocol' && value === 'HTTP' && !gateway.tls)
-		)
+		Object.entries(policies).filter(([, value]) => value != null)
 	) as Record<string, unknown>;
 }
 
@@ -1283,6 +1284,7 @@ function withoutGatewayPolicies(gateway: TrafficGateway): TrafficGateway {
 	return {
 		listeners: gateway.listeners,
 		port: gateway.port,
+		protocol: gateway.protocol,
 		tls: gateway.tls
 	};
 }

@@ -584,7 +584,7 @@ export function Drawer(props: {
 				closable={false}
 				title={
 					<div className="drawer-title">
-						{nested ? (
+						{nested && props.onBack ? (
 							<Tooltip content={props.backLabel ?? 'Back'}>
 								<Button
 									aria-label={props.backLabel ?? 'Back'}

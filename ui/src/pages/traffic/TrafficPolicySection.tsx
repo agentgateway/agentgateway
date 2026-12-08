@@ -229,7 +229,13 @@ export function TrafficPolicySection(props: {
 					onSave={value => setPolicy(selectedMeta.key, value)}
 				/>
 			) : drawerOpen ? (
-				<Drawer key="catalog" title={props.title} variant="nested" onClose={closeDrawer}>
+				<Drawer
+					key="catalog"
+					title={props.title}
+					variant="nested"
+					onBack={closeDrawer}
+					onClose={closeDrawer}
+				>
 					<TrafficPolicyCatalog
 						title={props.title}
 						grouped={grouped}
