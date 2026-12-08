@@ -1,4 +1,3 @@
-import '@/monacoWorkers';
 import { DiffEditor } from '@monaco-editor/react';
 
 import { EditorLoading } from '@/components/EditorLoading';

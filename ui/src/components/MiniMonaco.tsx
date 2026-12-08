@@ -1,16 +1,20 @@
-import '@/monacoWorkers';
 import Editor from '@monaco-editor/react';
 
 import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';
 import { EditorLoading } from '@/components/EditorLoading';
-import type { MiniEditorProps } from '@/components/MiniMonacoEditor';
 import { configureConfigYamlMonaco } from '@/configMonaco';
-import { configureConfigMonacoWorkers, monacoTheme } from '@/monacoWorkers';
+import { monacoTheme } from '@/monacoWorkers';
 import { useTheme } from '@/theme';
 
-configureConfigMonacoWorkers();
+export type MiniMonacoProps = {
+	language: 'cel' | 'json' | 'yaml';
+	onChange: (value: string) => void;
+	onSubmit?: () => void;
+	placeholder?: string;
+	value: string;
+};
 
-export function MiniMonaco(props: MiniEditorProps) {
+export function MiniMonaco(props: MiniMonacoProps) {
 	const monacoLanguage = props.language === 'cel' ? celLanguage : props.language;
 	const { theme } = useTheme();
 	return (

@@ -1,27 +1,19 @@
-import { lazy, Suspense } from 'react';
+import { lazyEditor } from '@/components/LazyEditorBoundary';
+import type { MiniMonacoProps } from '@/components/MiniMonaco';
 
-import { EditorLoading } from '@/components/EditorLoading';
-
-const MiniMonaco = lazy(() =>
-	import('@/components/MiniMonaco').then(module => ({ default: module.MiniMonaco }))
+const MiniMonaco = lazyEditor(() =>
+	import('@/components/MiniMonaco').then(module => module.MiniMonaco)
 );
 
-export type MiniEditorProps = {
+export type MiniEditorProps = MiniMonacoProps & {
 	className?: string;
 	invalid?: boolean;
-	language: 'cel' | 'json' | 'yaml';
-	onChange: (value: string) => void;
-	onSubmit?: () => void;
-	placeholder?: string;
-	value: string;
 };
 
-export function MiniMonacoEditor(props: MiniEditorProps) {
+export function MiniMonacoEditor({ className, invalid, ...editorProps }: MiniEditorProps) {
 	return (
-		<div className={miniEditorClassName(props.className, props.invalid)}>
-			<Suspense fallback={<EditorLoading />}>
-				<MiniMonaco {...props} />
-			</Suspense>
+		<div className={miniEditorClassName(className, invalid)}>
+			<MiniMonaco {...editorProps} />
 		</div>
 	);
 }

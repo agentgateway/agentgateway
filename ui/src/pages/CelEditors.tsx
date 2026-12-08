@@ -1,4 +1,3 @@
-import '@/monacoWorkers';
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 

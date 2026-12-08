@@ -1,16 +1,16 @@
 import { Button } from 'antd';
 import { FileText, Save } from 'lucide-react';
-import { lazy, type ReactNode, Suspense, useContext, useId, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 
-import { EditorLoading } from '@/components/EditorLoading';
+import { lazyEditor } from '@/components/LazyEditorBoundary';
 import { Drawer, DrawerCheckContext, Tooltip } from '@/components/Primitives';
 import { cloneConfig } from '@/config';
 import { allowNextHybridFileWrite, useHybridFileWriteOverrideKeys, useRuntimeInfo } from '@/hooks';
 import { toYamlText } from '@/policies/policyUtils';
 import type { GatewayConfig } from '@/types';
 
-const ConfigDiffMonaco = lazy(() =>
-	import('@/components/ConfigDiffMonaco').then(module => ({ default: module.ConfigDiffMonaco }))
+const ConfigDiffMonaco = lazyEditor(() =>
+	import('@/components/ConfigDiffMonaco').then(module => module.ConfigDiffMonaco)
 );
 
 const hybridFileWriteMessage =
@@ -114,13 +114,11 @@ export function ConfigDiffDrawer(props: {
 			}
 		>
 			<div className="editor-wrap config-diff-editor">
-				<Suspense fallback={<EditorLoading />}>
-					<ConfigDiffMonaco
-						modelPath={modelPath}
-						original={props.original}
-						modified={props.modified}
-					/>
-				</Suspense>
+				<ConfigDiffMonaco
+					modelPath={modelPath}
+					original={props.original}
+					modified={props.modified}
+				/>
 			</div>
 		</Drawer>
 	);

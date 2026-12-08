@@ -5497,6 +5497,12 @@ textarea {
 	font-size: 13px;
 }
 
+.editor-loading.editor-load-error {
+	gap: 10px;
+	padding: 0 12px;
+	text-align: center;
+}
+
 .editor-wrap.short {
 	height: 130px;
 }

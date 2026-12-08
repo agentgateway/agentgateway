@@ -1,29 +1,20 @@
-import { lazy, Suspense } from 'react';
-
-import { EditorLoading } from '@/components/EditorLoading';
+import { lazyEditor } from '@/components/LazyEditorBoundary';
+import type { SchemaYamlMonacoProps } from '@/components/SchemaYamlMonaco';
 import { parseYamlText } from '@/policies/policyUtils';
 
-const SchemaYamlMonaco = lazy(() =>
-	import('@/components/SchemaYamlMonaco').then(module => ({ default: module.SchemaYamlMonaco }))
+const SchemaYamlMonaco = lazyEditor(() =>
+	import('@/components/SchemaYamlMonaco').then(module => module.SchemaYamlMonaco)
 );
 
-export type SchemaYamlEditorProps = {
+export type SchemaYamlEditorProps = SchemaYamlMonacoProps & {
 	className?: string;
 	invalid?: boolean;
-	onChange: (value: string) => void;
-	onSave?: () => void;
-	path: string;
-	schema: unknown;
-	showLineNumbers?: boolean;
-	value: string;
 };
 
-export function SchemaYamlEditor(props: SchemaYamlEditorProps) {
+export function SchemaYamlEditor({ className, invalid, ...editorProps }: SchemaYamlEditorProps) {
 	return (
-		<div className={editorClassName(props.className, props.invalid)}>
-			<Suspense fallback={<EditorLoading />}>
-				<SchemaYamlMonaco {...props} />
-			</Suspense>
+		<div className={editorClassName(className, invalid)}>
+			<SchemaYamlMonaco {...editorProps} />
 		</div>
 	);
 }

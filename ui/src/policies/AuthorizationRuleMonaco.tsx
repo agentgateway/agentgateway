@@ -1,4 +1,3 @@
-import '@/monacoWorkers';
 import Editor from '@monaco-editor/react';
 
 import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';

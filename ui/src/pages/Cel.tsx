@@ -1,19 +1,19 @@
 import { Button } from 'antd';
 import { dump, load } from 'js-yaml';
 import { ExternalLink, Play } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { evaluateCel } from '@/api/celApi';
-import { EditorLoading } from '@/components/EditorLoading';
+import { lazyEditor } from '@/components/LazyEditorBoundary';
 import { FieldGroup, PageHeader, Panel, StatusBanner, YamlBlock } from '@/components/Primitives';
 import sampleContext from '@/pages/celSampleContext.json';
 import { pendingCelExpression } from '@/policies/AuthorizationPolicyEditor';
 
-const CelExpressionEditor = lazy(() =>
-	import('@/pages/CelEditors').then(module => ({ default: module.CelExpressionEditor }))
+const CelExpressionEditor = lazyEditor(() =>
+	import('@/pages/CelEditors').then(module => module.CelExpressionEditor)
 );
-const CelContextEditor = lazy(() =>
-	import('@/pages/CelEditors').then(module => ({ default: module.CelContextEditor }))
+const CelContextEditor = lazyEditor(() =>
+	import('@/pages/CelEditors').then(module => module.CelContextEditor)
 );
 
 export function CelPage() {
@@ -82,20 +82,16 @@ export function CelPage() {
 				<Panel>
 					<FieldGroup label="Expression">
 						<div className="editor-wrap short">
-							<Suspense fallback={<EditorLoading />}>
-								<CelExpressionEditor
-									value={expression}
-									onChange={setExpression}
-									onRun={runFromEditor}
-								/>
-							</Suspense>
+							<CelExpressionEditor
+								value={expression}
+								onChange={setExpression}
+								onRun={runFromEditor}
+							/>
 						</div>
 					</FieldGroup>
 					<FieldGroup label="Request context YAML">
 						<div className="editor-wrap">
-							<Suspense fallback={<EditorLoading />}>
-								<CelContextEditor value={context} onChange={setContext} onRun={runFromEditor} />
-							</Suspense>
+							<CelContextEditor value={context} onChange={setContext} onRun={runFromEditor} />
 						</div>
 					</FieldGroup>
 				</Panel>
@@ -109,10 +105,4 @@ export function CelPage() {
 			</section>
 		</div>
 	);
-}
-
-declare global {
-	interface Window {
-		monaco?: typeof import('monaco-editor');
-	}
 }

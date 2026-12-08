@@ -1,21 +1,26 @@
-import '@/monacoWorkers';
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 import { useEffect, useRef } from 'react';
 
 import { EditorLoading } from '@/components/EditorLoading';
-import type { SchemaYamlEditorProps } from '@/components/SchemaYamlEditor';
 import {
 	configureConfigYamlMonaco,
 	installYamlKeySuggest,
 	registerConfigYamlSchema
 } from '@/configMonaco';
-import { configureConfigMonacoWorkers, monacoTheme } from '@/monacoWorkers';
+import { monacoTheme } from '@/monacoWorkers';
 import { useTheme } from '@/theme';
 
-configureConfigMonacoWorkers();
+export type SchemaYamlMonacoProps = {
+	onChange: (value: string) => void;
+	onSave?: () => void;
+	path: string;
+	schema: unknown;
+	showLineNumbers?: boolean;
+	value: string;
+};
 
-export function SchemaYamlMonaco(props: SchemaYamlEditorProps) {
+export function SchemaYamlMonaco(props: SchemaYamlMonacoProps) {
 	const saveRef = useRef(props.onSave);
 	const { theme } = useTheme();
 	const schemaRef = useRef(props.schema);

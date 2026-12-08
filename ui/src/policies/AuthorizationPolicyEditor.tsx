@@ -1,17 +1,15 @@
 import { Button, Tag } from 'antd';
 import { Braces, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
-import { EditorLoading } from '@/components/EditorLoading';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
+import { lazyEditor } from '@/components/LazyEditorBoundary';
 import { ButtonLink, EmptyState, StatusBanner } from '@/components/Primitives';
 import type { AuthorizationDraft } from '@/policies/types';
 
-const AuthorizationRuleMonaco = lazy(() =>
-	import('@/policies/AuthorizationRuleMonaco').then(module => ({
-		default: module.AuthorizationRuleMonaco
-	}))
+const AuthorizationRuleMonaco = lazyEditor(() =>
+	import('@/policies/AuthorizationRuleMonaco').then(module => module.AuthorizationRuleMonaco)
 );
 
 type RuleEffect = 'allow' | 'deny' | 'require';
@@ -208,12 +206,10 @@ export function AuthorizationPolicyEditor(props: {
 								</div>
 								{editing ? (
 									<div className={errors[index] ? 'editor-wrap mini invalid' : 'editor-wrap mini'}>
-										<Suspense fallback={<EditorLoading />}>
-											<AuthorizationRuleMonaco
-												value={rule.expression}
-												onChange={value => updateRule(index, value)}
-											/>
-										</Suspense>
+										<AuthorizationRuleMonaco
+											value={rule.expression}
+											onChange={value => updateRule(index, value)}
+										/>
 									</div>
 								) : null}
 								{errors[index] ? <small className="field-error">{errors[index]}</small> : null}
