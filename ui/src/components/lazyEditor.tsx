@@ -4,12 +4,23 @@ import { Component, type ComponentType, lazy, type ReactNode, Suspense, useState
 import { EditorLoading } from '@/components/EditorLoading';
 
 export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P>>) {
-	const loadModule = () => load().then(Editor => ({ default: Editor }));
+	let loadFailed = false;
+	const loadModule = () =>
+		load().then(
+			Editor => ({ default: Editor }),
+			(error: unknown) => {
+				loadFailed = true;
+				throw error;
+			}
+		);
 	let Editor = lazy(loadModule);
 	return function LazyEditor(props: P) {
 		const [attempt, setAttempt] = useState(0);
 		function retry() {
-			Editor = lazy(loadModule);
+			if (loadFailed) {
+				loadFailed = false;
+				Editor = lazy(loadModule);
+			}
 			setAttempt(current => current + 1);
 		}
 		return (
@@ -25,7 +36,7 @@ type LazyEditorBoundaryProps = {
 	onRetry: () => void;
 };
 
-export class LazyEditorBoundary extends Component<LazyEditorBoundaryProps, { failed: boolean }> {
+class LazyEditorBoundary extends Component<LazyEditorBoundaryProps, { failed: boolean }> {
 	state = { failed: false };
 
 	static getDerivedStateFromError() {
@@ -36,9 +47,12 @@ export class LazyEditorBoundary extends Component<LazyEditorBoundaryProps, { fai
 		if (this.state.failed) {
 			return (
 				<div className="editor-loading editor-load-error" role="alert">
-					<span>The editor failed to load.</span>
+					<span>The editor couldn't be displayed.</span>
 					<Button size="small" onClick={this.props.onRetry}>
 						Retry
+					</Button>
+					<Button size="small" type="link" onClick={() => window.location.reload()}>
+						Reload page
 					</Button>
 				</div>
 			);

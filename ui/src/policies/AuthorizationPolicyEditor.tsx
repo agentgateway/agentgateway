@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
-import { lazyEditor } from '@/components/LazyEditorBoundary';
+import { lazyEditor } from '@/components/lazyEditor';
 import { ButtonLink, EmptyState, StatusBanner } from '@/components/Primitives';
 import type { AuthorizationDraft } from '@/policies/types';
 

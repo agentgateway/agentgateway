@@ -2,7 +2,7 @@ import { Button } from 'antd';
 import { FileText, Save } from 'lucide-react';
 import { type ReactNode, useContext, useId, useState } from 'react';
 
-import { lazyEditor } from '@/components/LazyEditorBoundary';
+import { lazyEditor } from '@/components/lazyEditor';
 import { Drawer, DrawerCheckContext, Tooltip } from '@/components/Primitives';
 import { cloneConfig } from '@/config';
 import { allowNextHybridFileWrite, useHybridFileWriteOverrideKeys, useRuntimeInfo } from '@/hooks';

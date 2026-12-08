@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffDrawer, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
-import { lazyEditor } from '@/components/LazyEditorBoundary';
+import { lazyEditor } from '@/components/lazyEditor';
 import {
 	ConfirmDialog,
 	JsonBlock,

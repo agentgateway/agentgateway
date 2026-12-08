@@ -4,7 +4,7 @@ import { ExternalLink, Play } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { evaluateCel } from '@/api/celApi';
-import { lazyEditor } from '@/components/LazyEditorBoundary';
+import { lazyEditor } from '@/components/lazyEditor';
 import { FieldGroup, PageHeader, Panel, StatusBanner, YamlBlock } from '@/components/Primitives';
 import sampleContext from '@/pages/celSampleContext.json';
 import { pendingCelExpression } from '@/policies/AuthorizationPolicyEditor';

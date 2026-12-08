@@ -1,4 +1,3 @@
-import '@/monacoWorkers';
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 import { useEffect, useRef } from 'react';
@@ -11,7 +10,7 @@ import {
 } from '@/configMonaco';
 import { getGatewayConfigValidationErrors } from '@/configValidation';
 import type { LineEnding } from '@/lineEnding';
-import { configureConfigMonacoWorkers, monacoTheme } from '@/monacoWorkers';
+import { monacoTheme } from '@/monacoWorkers';
 import { parseYamlText } from '@/policies/policyUtils';
 import { useTheme } from '@/theme';
 import type { GatewayConfig } from '@/types';
@@ -22,8 +21,6 @@ interface RawConfigEditorProps {
 	onSave: () => void;
 	value: string;
 }
-
-configureConfigMonacoWorkers();
 
 export function RawConfigEditor({ lineEnding, onChange, onSave, value }: RawConfigEditorProps) {
 	const saveRef = useRef(onSave);

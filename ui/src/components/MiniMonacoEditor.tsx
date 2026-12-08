@@ -1,4 +1,4 @@
-import { lazyEditor } from '@/components/LazyEditorBoundary';
+import { lazyEditor } from '@/components/lazyEditor';
 import type { MiniMonacoProps } from '@/components/MiniMonaco';
 
 const MiniMonaco = lazyEditor(() =>

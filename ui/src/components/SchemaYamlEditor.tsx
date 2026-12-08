@@ -1,4 +1,4 @@
-import { lazyEditor } from '@/components/LazyEditorBoundary';
+import { lazyEditor } from '@/components/lazyEditor';
 import type { SchemaYamlMonacoProps } from '@/components/SchemaYamlMonaco';
 import { parseYamlText } from '@/policies/policyUtils';
 
