@@ -3201,7 +3201,7 @@ pub enum TrafficPolicy {
 	SubstrateIngress(RequestPolicy<crate::http::substrate::SubstrateIngress>),
 	ExtProc(RequestPolicy<ext_proc::ExtProc>),
 	JwtAuth(RequestPolicy<JwtAuthentication>),
-	Oidc(RequestPolicy<crate::http::oidc::OidcPolicy>),
+	Oidc(RequestPolicy<crate::http::oidc::OidcAuthentication>),
 	BasicAuth(RequestPolicy<crate::http::basicauth::BasicAuthentication>),
 	#[serde(rename = "apiKey")]
 	APIKey(RequestPolicy<crate::http::apikey::APIKeyAuthentication>),

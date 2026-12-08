@@ -1430,7 +1430,9 @@ ui:
 			_ => None,
 		})
 		.expect("UI OIDC policy");
-	let oidc = &oidc[0].pol;
+	let crate::http::oidc::OidcAuthentication::Valid(oidc) = &*oidc[0].pol else {
+		panic!("UI OIDC policy is invalid");
+	};
 	assert_eq!(oidc.redirect_uri.callback_path.path(), "/oauth/callback");
 	assert_eq!(
 		oidc.login.as_ref().and_then(|v| v.redirect.as_deref()),

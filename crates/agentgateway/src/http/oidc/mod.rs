@@ -132,6 +132,18 @@ pub struct AuthenticatedSession {
 	pub can_logout: bool,
 }
 
+/// An OIDC policy, or the reason it could not be built. An invalid policy rejects every request
+/// rather than leaving its targets unauthenticated.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(untagged)]
+pub enum OidcAuthentication {
+	Valid(Box<OidcPolicy>),
+	Invalid {
+		#[serde(rename = "invalid")]
+		reason: String,
+	},
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OidcPolicy {
@@ -458,6 +470,27 @@ impl OidcPolicy {
 		)
 		.await?;
 		Ok(Some(response))
+	}
+}
+
+impl crate::store::RequestPolicyTrait for OidcAuthentication {
+	async fn apply(
+		&self,
+		client: &PolicyClient,
+		log: &mut RequestLog,
+		req: &mut Request,
+	) -> Result<PolicyResponse, ProxyError> {
+		match self {
+			OidcAuthentication::Valid(policy) => {
+				crate::store::RequestPolicyTrait::apply(policy.as_ref(), client, log, req).await
+			},
+			OidcAuthentication::Invalid { reason } => {
+				tracing::warn!(%reason, "rejecting request: oidc configuration is invalid");
+				Err(ProxyError::OidcFailure(Error::Config(
+					"oidc configuration is invalid".into(),
+				)))
+			},
+		}
 	}
 }
 

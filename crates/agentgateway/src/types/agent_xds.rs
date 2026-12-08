@@ -3333,10 +3333,17 @@ fn traffic_policy_from_proto(
 			})
 			.map_err(|e| ProtoError::Generic(e.to_string()))?,
 		)),
-		Some(tps::Kind::Oidc(oidc)) => TrafficPolicy::Oidc(RequestPolicy::single(oidc_from_proto(
-			oidc,
-			oidc_cookie_encoder,
-		)?)),
+		Some(tps::Kind::Oidc(oidc)) => TrafficPolicy::Oidc(RequestPolicy::single(
+			match oidc_from_proto(oidc, oidc_cookie_encoder) {
+				Ok(policy) => http::oidc::OidcAuthentication::Valid(Box::new(policy)),
+				Err(e) => {
+					diagnostics.add_warning(format!("oidc policy rejects all requests: {e}"));
+					http::oidc::OidcAuthentication::Invalid {
+						reason: e.to_string(),
+					}
+				},
+			},
+		)),
 		Some(tps::Kind::BasicAuth(ba)) => {
 			let mode = match tps::basic_authentication::Mode::try_from(ba.mode)
 				.map_err(|_| ProtoError::EnumParse("invalid Basic Auth mode".to_string()))?
@@ -5612,6 +5619,33 @@ mod tests {
 		assert!(matches!(
 			jwt.validate_claims(&build_unsigned_token("kid")),
 			Err(TokenError::UnknownKeyId(kid)) if kid == "kid"
+		));
+		Ok(())
+	}
+
+	#[test]
+	fn invalid_oidc_policy_rejects_requests() -> Result<(), ProtoError> {
+		use proto::agent::traffic_policy_spec as tps;
+
+		let spec = proto::agent::TrafficPolicySpec {
+			kind: Some(tps::Kind::Oidc(tps::Oidc {
+				policy_id: "default/oidc".to_string(),
+				client_id: "client".to_string(),
+				..Default::default()
+			})),
+			..Default::default()
+		};
+
+		let mut diagnostics = Diagnostics::default();
+		let policy = traffic_policy_from_proto(&spec, None, &mut diagnostics)?;
+		assert_eq!(diagnostics.into_warnings().len(), 1);
+		let TrafficPolicy::Oidc(policy) = policy else {
+			panic!("expected OIDC policy");
+		};
+		let entry = policy.iter().next().expect("expected single OIDC policy");
+		assert!(matches!(
+			entry.pol.as_ref(),
+			http::oidc::OidcAuthentication::Invalid { .. }
 		));
 		Ok(())
 	}

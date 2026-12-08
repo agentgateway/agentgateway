@@ -402,7 +402,7 @@ pub struct RoutePolicies {
 	pub remote_rate_limit: RequestPolicy<remoteratelimit::RemoteRateLimit>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
 	pub api_key: RequestPolicy<http::apikey::APIKeyAuthentication>,
 	pub budget: RequestPolicy<http::budget::BudgetPolicy>,
@@ -435,7 +435,7 @@ pub struct RoutePolicies {
 pub struct GatewayPolicies {
 	pub cors: RequestPolicy<http::cors::Cors>,
 	pub ext_proc: RequestPolicy<ext_proc::ExtProc>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
 	pub ext_authz: RequestPolicy<ext_authz::ExtAuthz>,
