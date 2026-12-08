@@ -2083,6 +2083,15 @@ test('multiple listeners is available again after switching a gateway back to HT
 	expect(created?.protocol ?? null).toBeNull();
 });
 
+test('multiple listeners is available on a loaded gateway that sets protocol HTTP', async ({
+	page
+}) => {
+	await mockGateway(page, { gateways: { legacy: { port: 8080, protocol: 'HTTP' } } });
+	await page.goto('/traffic/gateways');
+	await page.getByRole('button', { name: 'Edit gateway' }).first().click();
+	await expect(page.getByRole('checkbox', { name: /Multiple listeners/ })).toBeEnabled();
+});
+
 test('adds a route backend in the form editor', async ({ page }) => {
 	const gateway = await mockGateway(page);
 	await page.goto('/traffic/routes');

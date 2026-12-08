@@ -627,7 +627,7 @@ function GatewayEditor(props: {
 							options={gatewayProtocolOptions}
 							onChange={value => {
 								const nextProtocol = value as GatewayProtocol;
-								// No protocol means HTTP. Any other key, even null, counts as a gateway policy.
+								// No protocol means HTTP; a set protocol counts as a gateway policy.
 								const { protocol: _previous, ...rest } = gateway;
 								setGateway({
 									...rest,
@@ -1268,9 +1268,14 @@ function gatewayListenerPolicyCount(listener: TrafficGatewayListener) {
 
 function gatewayPolicies(gateway: TrafficGateway) {
 	const { listeners: _listeners, port: _port, tls: _tls, ...policies } = gateway;
-	// A null or unset field is not a configured policy.
+	// Null fields and plain HTTP (the default) are not configured policies.
 	return Object.fromEntries(
-		Object.entries(policies).filter(([, value]) => value !== null && value !== undefined)
+		Object.entries(policies).filter(
+			([key, value]) =>
+				value !== null &&
+				value !== undefined &&
+				!(key === 'protocol' && value === 'HTTP' && !gateway.tls)
+		)
 	) as Record<string, unknown>;
 }
 
