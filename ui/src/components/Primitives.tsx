@@ -341,6 +341,21 @@ export function Tooltip(props: {
 }) {
 	const [hovered, setHovered] = useState(false);
 	const [focused, setFocused] = useState(false);
+	const wrapRef = useRef<HTMLSpanElement>(null);
+	// Only keyboard focus opens it; a dialog handing focus back after a click should not.
+	useEffect(() => {
+		const wrap = wrapRef.current;
+		if (!wrap) return;
+		const onFocus = (event: FocusEvent) =>
+			setFocused((event.target as HTMLElement).matches(':focus-visible'));
+		const onBlur = () => setFocused(false);
+		wrap.addEventListener('focusin', onFocus);
+		wrap.addEventListener('focusout', onBlur);
+		return () => {
+			wrap.removeEventListener('focusin', onFocus);
+			wrap.removeEventListener('focusout', onBlur);
+		};
+	}, []);
 	return (
 		<AntTooltip
 			motion={{ motionName: '' }}
@@ -351,13 +366,7 @@ export function Tooltip(props: {
 			open={hovered || focused}
 			onOpenChange={setHovered}
 		>
-			{/* Only keyboard focus opens it; a dialog handing focus back after a click should not. */}
-			<span
-				className="tooltip-wrap"
-				role="presentation"
-				onFocus={event => setFocused(event.target.matches(':focus-visible'))}
-				onBlur={() => setFocused(false)}
-			>
+			<span ref={wrapRef} className="tooltip-wrap">
 				{props.children}
 			</span>
 		</AntTooltip>
