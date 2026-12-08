@@ -7822,6 +7822,13 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
 |`<BackendAuth>.crossAppAccess.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
 |`<BackendAuth>.crossAppAccess.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
+|`<BackendAuth>.anthropicWorkloadIdentity`|object|Exchange the gateway's workload identity token for an Anthropic access token<br>(Anthropic Workload Identity Federation).<br>Authenticate to the Claude API with Anthropic Workload Identity Federation.<br><br>The gateway reads an OIDC identity token (JWT) issued to its own workload,<br>exchanges it for a short-lived Anthropic access token bound to an Anthropic<br>service account, and sends that token as `Authorization: Bearer`. The access<br>token is shared by all requests that use the same settings and is refreshed<br>before it expires.|
+|`<BackendAuth>.anthropicWorkloadIdentity.identityTokenFile`|string|Path to a file holding the workload's OIDC identity token, for example a<br>Kubernetes projected service-account token. The file is read again on every<br>exchange, so a rotated token is picked up. Anthropic rejects an identity<br>token with a `jti` claim that has already been exchanged, so the file must<br>be rotated more often than the access token lifetime.|
+|`<BackendAuth>.anthropicWorkloadIdentity.federationRuleId`|string|ID of the federation rule (`fdrl_...`) that the identity token is matched against.|
+|`<BackendAuth>.anthropicWorkloadIdentity.organizationId`|string|ID of the Anthropic organization (a UUID).|
+|`<BackendAuth>.anthropicWorkloadIdentity.serviceAccountId`|string|ID of the service account (`svac_...`) the access token acts as.|
+|`<BackendAuth>.anthropicWorkloadIdentity.workspaceId`|string|ID of the workspace (`wrkspc_...`) the access token is scoped to. Required<br>when the federation rule applies to more than one workspace.|
+|`<BackendAuth>.anthropicWorkloadIdentity.tokenEndpoint`|string|URL of the token endpoint. Defaults to `https://api.anthropic.com/v1/oauth/token`.|
 
 ### `<Guardrails>`
 

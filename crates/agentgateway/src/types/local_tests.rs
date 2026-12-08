@@ -2838,6 +2838,39 @@ binds:
 	);
 }
 
+#[tokio::test]
+async fn test_anthropic_workload_identity_from_local_config() {
+	let config = |workspace_id: &str| {
+		format!(
+			r#"
+llm:
+  port: 4000
+  models:
+  - name: claude
+    provider: anthropic
+    auth:
+      anthropicWorkloadIdentity:
+        identityTokenFile: /var/run/secrets/anthropic.com/token
+        federationRuleId: fdrl_test
+        organizationId: 00000000-0000-0000-0000-000000000000
+        serviceAccountId: svac_test
+        workspaceId: "{workspace_id}"
+"#
+		)
+	};
+	normalize_test_yaml(&config("wrkspc_test"))
+		.await
+		.expect("anthropicWorkloadIdentity should load");
+
+	let err = normalize_test_yaml(&config(""))
+		.await
+		.expect_err("empty workspaceId should fail at config load");
+	assert!(
+		format!("{err:#}").contains("workspaceId must not be empty"),
+		"returned unexpected error: {err:#}"
+	);
+}
+
 #[test]
 fn test_de_backend_auth_accepts_each_shape() {
 	use serde::de::IntoDeserializer;
