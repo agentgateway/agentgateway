@@ -430,9 +430,8 @@ pub struct LocalConfig {
 	/// All MCP servers listed will be served as a single virtual MCP server.
 	#[serde(default)]
 	mcp: Option<LocalSimpleMcpConfig>,
-	/// ui defines settings for how the UI and UI backend is exposed. By default, the UI is exposed only
-	/// on the admin interface (typically localhost:15000). This setting allows attaching to `gateways`
-	/// to serve externally, as well as attaching policies to UI traffic.
+	/// ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`
+	/// and optionally applying policies to UI traffic.
 	/// It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.
 	#[serde(default)]
 	ui: Option<LocalUIConfig>,
