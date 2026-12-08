@@ -2226,7 +2226,8 @@ impl Drop for DropOnLog {
 					log
 						.llm_request
 						.as_ref()
-						.and_then(|l| l.params.encoding_format.untrusted()),
+						.and_then(|l| l.params.encoding_format.as_ref())
+						.map(|f| ValueBag::capture_serde1(std::array::from_ref(f))),
 				),
 				(
 					"gen_ai.request.top_p",
@@ -4179,6 +4180,10 @@ mod tests {
 			cache_convention: llm::CacheTokenConvention::InputExcludesCache,
 			request_model: strng::literal!("claude"),
 			provider: strng::literal!("anthropic"),
+			params: llm::LLMRequestParams {
+				encoding_format: Some(strng::literal!("float")),
+				..Default::default()
+			},
 			..Default::default()
 		};
 		let response = llm::LLMResponse {
@@ -4253,6 +4258,12 @@ mod tests {
 			value("gen_ai.response.finish_reasons"),
 			Some(&opentelemetry::Value::Array(opentelemetry::Array::String(
 				vec!["end_turn".into()]
+			)))
+		);
+		assert_eq!(
+			value("gen_ai.request.encoding_formats"),
+			Some(&opentelemetry::Value::Array(opentelemetry::Array::String(
+				vec!["float".into()]
 			)))
 		);
 	}

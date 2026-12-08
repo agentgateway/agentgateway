@@ -959,13 +959,10 @@ async fn assert_embeddings_log(
 		.as_u64()
 		.unwrap();
 	assert_eq!(dim_count, 256, "unexpected dimension count: {dim_count}");
-	let enc_format = log
-		.get("gen_ai.request.encoding_formats")
-		.unwrap()
-		.as_str()
-		.unwrap();
+	let enc_format = log.get("gen_ai.request.encoding_formats").unwrap();
 	assert_eq!(
-		enc_format, "float",
+		enc_format,
+		&json!(["float"]),
 		"unexpected encoding format: {enc_format}"
 	);
 }

@@ -186,7 +186,7 @@
         },
         {
           "name": "gen_ai.request.encoding_formats",
-          "type": "string"
+          "type": "string[]"
         },
         {
           "name": "gen_ai.request.frequency_penalty",
