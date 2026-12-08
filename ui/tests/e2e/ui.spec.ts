@@ -2050,6 +2050,33 @@ test('nested policy drawers go back to the drawer underneath', async ({ page }) 
 	await expect(routeDrawer.getByRole('button', { name: 'Save route' })).toBeVisible();
 });
 
+test('multiple listeners is available again after switching a gateway back to HTTP', async ({
+	page
+}) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/traffic/gateways');
+	await page.getByRole('button', { name: 'Add gateway' }).first().click();
+	const multiple = page.getByRole('checkbox', { name: /Multiple listeners/ });
+	const protocol = page.getByRole('combobox', { name: 'Protocol' });
+
+	await protocol.click();
+	await page.getByRole('option', { name: 'HTTPS', exact: true }).click();
+	await expect(multiple).toBeDisabled();
+
+	await protocol.click();
+	await page.getByRole('option', { name: 'HTTP', exact: true }).click();
+	await expect(multiple).toBeEnabled();
+
+	await multiple.check();
+	await page.getByRole('button', { name: 'Save gateway' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		gateways?: Record<string, { listeners?: unknown[]; protocol?: string | null }>;
+	};
+	const created = Object.values(saved.gateways ?? {}).find(item => item.listeners?.length);
+	expect(created?.protocol ?? null).toBeNull();
+});
+
 test('adds a route backend in the form editor', async ({ page }) => {
 	const gateway = await mockGateway(page);
 	await page.goto('/traffic/routes');
