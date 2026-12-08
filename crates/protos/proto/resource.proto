@@ -375,6 +375,7 @@ message BackendAuthPolicy {
     OAuthTokenExchange oauth_token_exchange = 6;
     CrossAppAccessAuth cross_app_access = 7;
     JwtSign jwt_sign = 9;
+    AnthropicWorkloadIdentity anthropic_workload_identity = 10;
   }
 
   // Additional credentials to inject on the backend request, independent of `kind`.
@@ -457,6 +458,25 @@ message JwtSign {
   // Control-plane-only: never set from user-facing config. When present, the
   // data plane accepts the policy but rejects every request that uses it.
   optional string translation_error = 7;
+}
+
+// Anthropic Workload Identity Federation. The data plane exchanges an OIDC
+// identity token read from a file for a short-lived Anthropic access token at
+// https://api.anthropic.com/v1/oauth/token, and sends it as
+// `Authorization: Bearer`.
+message AnthropicWorkloadIdentity {
+  // Path, in the data plane, to a file holding the identity token (a JWT).
+  // Read on every exchange. Must be allowed by `config.fileAccess`.
+  string identity_token_file = 1;
+  // Federation rule ID (`fdrl_...`).
+  string federation_rule_id = 2;
+  // Anthropic organization ID.
+  string organization_id = 3;
+  // Service account ID (`svac_...`).
+  string service_account_id = 4;
+  // Workspace ID (`wrkspc_...`). Required when the federation rule applies to
+  // more than one workspace.
+  optional string workspace_id = 5;
 }
 
 // GCP-specific backend authentication.

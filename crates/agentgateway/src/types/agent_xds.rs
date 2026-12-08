@@ -1306,6 +1306,22 @@ fn gcp_auth_from_proto(g: proto::agent::Gcp, diagnostics: &mut Diagnostics) -> G
 	}
 }
 
+fn anthropic_workload_identity_from_proto(
+	a: proto::agent::AnthropicWorkloadIdentity,
+) -> auth::AnthropicWorkloadIdentityAuth {
+	auth::AnthropicWorkloadIdentityAuth {
+		identity_token_file: a.identity_token_file.into(),
+		federation_rule_id: a.federation_rule_id,
+		organization_id: a.organization_id,
+		service_account_id: a.service_account_id,
+		workspace_id: a.workspace_id,
+		// Not configurable over xDS: the identity token must only be sent to Anthropic.
+		token_endpoint: None,
+		// Policy authors choose the path, so it is held to `config.fileAccess`.
+		restrict_file_access: true,
+	}
+}
+
 fn jwt_sign_from_proto(
 	mut jwt_sign: proto::agent::JwtSign,
 ) -> Result<auth::jwt_sign::JwtSignAuth, String> {
@@ -1577,6 +1593,21 @@ fn backend_auth_kind_from_proto(
 				},
 			};
 			BackendAuthKind::JwtSign(Box::new(jwt_sign))
+		},
+		Some(proto::agent::backend_auth_policy::Kind::AnthropicWorkloadIdentity(a)) => {
+			let auth = anthropic_workload_identity_from_proto(a);
+			match auth.validate() {
+				Ok(()) => BackendAuthKind::AnthropicWorkloadIdentity(Box::new(auth)),
+				Err(error) => {
+					diagnostics.add_warning(format!(
+						"anthropicWorkloadIdentity configuration is invalid; requests using this policy will be rejected: {error}"
+					));
+					BackendAuthKind::Invalid {
+						kind: "anthropicWorkloadIdentity",
+						reason: error.to_string(),
+					}
+				},
+			}
 		},
 		None => return Ok(None),
 	}))
@@ -5177,6 +5208,79 @@ mod tests {
 			&mut Diagnostics::default(),
 		);
 		assert!(result.is_err(), "{result:?}");
+	}
+
+	fn anthropic_workload_identity_proto() -> proto::agent::AnthropicWorkloadIdentity {
+		proto::agent::AnthropicWorkloadIdentity {
+			identity_token_file: "/var/run/secrets/anthropic.com/token".to_string(),
+			federation_rule_id: "fdrl_test".to_string(),
+			organization_id: "00000000-0000-0000-0000-000000000000".to_string(),
+			service_account_id: "svac_test".to_string(),
+			workspace_id: Some("wrkspc_test".to_string()),
+		}
+	}
+
+	#[test]
+	fn anthropic_workload_identity_from_proto_restricts_file_access() {
+		let mut diagnostics = Diagnostics::default();
+		let kind = backend_auth_kind_from_proto(
+			proto::agent::BackendAuthPolicy {
+				kind: Some(
+					proto::agent::backend_auth_policy::Kind::AnthropicWorkloadIdentity(
+						anthropic_workload_identity_proto(),
+					),
+				),
+				..Default::default()
+			},
+			&mut diagnostics,
+		)
+		.unwrap()
+		.unwrap();
+		let BackendAuthKind::AnthropicWorkloadIdentity(auth) = &kind else {
+			panic!("unexpected kind: {kind:?}");
+		};
+		assert!(auth.restrict_file_access);
+		assert!(auth.token_endpoint.is_none());
+		assert!(diagnostics.is_empty());
+		assert_eq!(
+			serde_json::to_value(&kind).unwrap(),
+			json!({"anthropicWorkloadIdentity": {
+				"identityTokenFile": "/var/run/secrets/anthropic.com/token",
+				"federationRuleId": "fdrl_test",
+				"organizationId": "00000000-0000-0000-0000-000000000000",
+				"serviceAccountId": "svac_test",
+				"workspaceId": "wrkspc_test",
+			}})
+		);
+	}
+
+	#[test]
+	fn invalid_anthropic_workload_identity_from_proto_becomes_invalid() {
+		let mut diagnostics = Diagnostics::default();
+		let kind = backend_auth_kind_from_proto(
+			proto::agent::BackendAuthPolicy {
+				kind: Some(
+					proto::agent::backend_auth_policy::Kind::AnthropicWorkloadIdentity(
+						proto::agent::AnthropicWorkloadIdentity {
+							federation_rule_id: String::new(),
+							..anthropic_workload_identity_proto()
+						},
+					),
+				),
+				..Default::default()
+			},
+			&mut diagnostics,
+		)
+		.unwrap()
+		.unwrap();
+		assert_eq!(
+			serde_json::to_value(&kind).unwrap(),
+			json!({"invalid": {
+				"kind": "anthropicWorkloadIdentity",
+				"translationError": "federationRuleId must be set",
+			}})
+		);
+		assert!(!diagnostics.is_empty());
 	}
 
 	fn conditional_traffic_policy(
