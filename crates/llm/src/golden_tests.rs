@@ -1235,6 +1235,14 @@ mod responses {
 			"response/detect/stream-image-generation",
 			COMPLETIONS_TO_DETECT,
 		),
+		(
+			"response/detect/gemini-interactions.json",
+			COMPLETIONS_TO_DETECT,
+		),
+		(
+			"response/detect/stream-gemini-interactions",
+			COMPLETIONS_TO_DETECT,
+		),
 	];
 	const BEDROCK_STREAM_RESPONSES: &[(&str, &[&str])] = &[
 		("basic", ALL_BEDROCK),
