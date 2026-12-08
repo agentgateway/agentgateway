@@ -746,7 +746,11 @@ pub struct CacheWriteCosts {
 }
 
 fn breakdown_f64(d: Decimal) -> f64 {
-	d.to_f64().unwrap_or_default()
+	if d.is_zero() {
+		0.0
+	} else {
+		d.to_f64().unwrap_or_default()
+	}
 }
 
 impl Breakdown {

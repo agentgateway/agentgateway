@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_core::metrics::CustomField;
+use agent_core::metrics::{CustomField, EncodeArc, Prehashed};
 use agent_core::strng::{RichStrng, Strng};
 use agent_core::telemetry::{
 	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted, untrusted,
@@ -433,7 +433,7 @@ pub struct MetricFields {
 
 #[derive(Clone, Debug)]
 pub struct OrderedStringMap<V> {
-	map: std::collections::HashMap<Box<str>, V>,
+	map: hashbrown::HashMap<Box<str>, V>,
 	order: Box<[Box<str>]>,
 }
 
@@ -510,7 +510,7 @@ where
 	fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
 		let items = iter.into_iter().collect_vec();
 		let order: Box<[Box<str>]> = items.iter().map(|(k, _)| k.as_ref().into()).collect();
-		let map: std::collections::HashMap<Box<str>, V> = items
+		let map: hashbrown::HashMap<Box<str>, V> = items
 			.into_iter()
 			.map(|(k, v)| (k.as_ref().into(), v))
 			.collect();
@@ -520,7 +520,7 @@ where
 
 impl LoggingFields {
 	pub fn has(&self, k: &str) -> bool {
-		self.remove.contains(k) || self.add.contains_key(k)
+		(!self.remove.is_empty() && self.remove.contains(k)) || self.add.contains_key(k)
 	}
 }
 
@@ -947,7 +947,7 @@ impl DropOnLog {
 					.is_some()
 			});
 		let limits = &log.metrics.label_limits;
-		let gen_ai_labels = Arc::new(GenAILabels {
+		let gen_ai_labels: EncodeArc<GenAILabels> = Arc::new(GenAILabels {
 			gen_ai_operation_name: request
 				.map(|request| gen_ai_operation_name(request.input_format))
 				.map(RichStrng::from)
@@ -966,13 +966,14 @@ impl DropOnLog {
 				.into(),
 			custom: custom_metric_fields.clone(),
 			route: route_identifier.clone(),
-		});
+		})
+		.into();
 
 		log
 			.metrics
 			.gen_ai_request_duration
 			.get_or_create(&GenAIRequestDurationLabels {
-				common: gen_ai_labels.clone().into(),
+				common: gen_ai_labels.clone(),
 				error: gen_ai_operation_failed(log)
 					.then_some(ErrorTypeLabel {
 						error_type: GenAIErrorType::Other,
@@ -988,7 +989,7 @@ impl DropOnLog {
 					.cost_catalog_lookups
 					.get_or_create(&CostCatalogLookupLabels {
 						status,
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.inc();
 				// Pair the lookup metric with a debug line so an operator can see *why* a
@@ -1027,7 +1028,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(it as f64)
 			}
@@ -1037,7 +1038,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("output").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(ot as f64)
 			}
@@ -1047,7 +1048,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input_cache_read").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(crt as f64)
 			}
@@ -1057,7 +1058,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input_cache_write").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(cwt as f64)
 			}
@@ -1717,6 +1718,7 @@ impl Drop for DropOnLog {
 					}),
 			);
 			http_labels.custom = custom_metric_fields.clone();
+			let http_labels = Prehashed::new(http_labels);
 			if !is_tcp {
 				log.metrics.requests.get_or_create(&http_labels).inc();
 			}
@@ -1754,7 +1756,7 @@ impl Drop for DropOnLog {
 					.inc_by(retry_count as u64);
 			}
 			if !is_tcp {
-				let labels = http_labels.into();
+				let labels = http_labels.into_inner().into();
 				if let Some(duration) = log.request_processing_duration {
 					log
 						.metrics
@@ -1841,6 +1843,11 @@ impl Drop for DropOnLog {
 						.as_ref()
 						.is_some_and(|route| route.name.as_str() == llm::LOCAL_ROUTE_NAME));
 			if !maybe_enable_log && !enable_trace && !log_store_enabled && !otlp_log_enabled {
+				return;
+			}
+			let passes_log_filter = (maybe_enable_log || log_store_enabled) && cel_exec.eval_filter();
+			let passes_otlp_filter = otlp_log_enabled && cel_exec.eval_otlp_filter();
+			if !passes_log_filter && !enable_trace && !passes_otlp_filter {
 				return;
 			}
 
@@ -2274,7 +2281,7 @@ impl Drop for DropOnLog {
 
 			let mut extra_kv_capacity =
 				standard_raws.len() + trace_cost_fields.as_ref().map_or(0, |fields| fields.len());
-			if maybe_enable_log || log_store_enabled {
+			if passes_log_filter {
 				extra_kv_capacity += fields.add.len();
 			}
 			kv.reserve_exact(extra_kv_capacity);
@@ -2291,7 +2298,8 @@ impl Drop for DropOnLog {
 					crate::http::is_grpc_content_type(&request.headers)
 						.then(|| strng::new(request.path.path().trim_start_matches('/')))
 				});
-			let use_otel_stdout = maybe_enable_log
+			let use_otel_stdout = passes_log_filter
+				&& maybe_enable_log
 				&& matches!(
 					log.access_log_preset.as_ref(),
 					Some(crate::types::frontend::AccessLogPreset::Otel)
@@ -2303,7 +2311,7 @@ impl Drop for DropOnLog {
 					.as_ref()
 					.is_some_and(|span| span.is_sampled());
 
-			let needs_otel = trace_needs_otel || otlp_log_enabled || use_otel_stdout;
+			let needs_otel = trace_needs_otel || passes_otlp_filter || use_otel_stdout;
 			let http_semconv = (needs_otel && !is_tcp).then(|| HttpSemconvAttributes::new(&log));
 
 			let mut otel_kv = needs_otel.then(|| {
@@ -2348,7 +2356,7 @@ impl Drop for DropOnLog {
 				}
 			};
 			if let Some(otel) = &log.otel_logger
-				&& cel_exec.eval_otlp_filter()
+				&& passes_otlp_filter
 			{
 				let mut otlp_kv = otel_kv
 					.as_ref()
@@ -2368,11 +2376,7 @@ impl Drop for DropOnLog {
 				otel.emit(level, "request", &otlp_kv);
 			}
 
-			if maybe_enable_log || log_store_enabled {
-				let passes_log_filter = cel_exec.eval_filter();
-				if !passes_log_filter {
-					return;
-				}
+			if passes_log_filter {
 				kv.reserve(fields.add.len());
 				for (k, v) in &mut kv {
 					// Remove filtered lines, or things we are about to add

@@ -3,7 +3,7 @@ use std::fmt::Debug;
 pub use agent_core::metrics::OutboundCallSubtype;
 use agent_core::metrics::{
 	CustomField, DefaultedUnknown, EncodeArc, EncodeDebug, EncodeDisplay, MetricRegistry,
-	OptionallyEncode,
+	OptionallyEncode, Prehashed,
 };
 use agent_core::strng::{self, RichStrng, Strng};
 use agent_core::version;
@@ -292,7 +292,7 @@ pub struct OutboundCallLabels {
 	pub subtype: OutboundCallSubtype,
 }
 
-type Counter = Family<HTTPLabels, counter::Counter>;
+type Counter = Family<Prehashed<HTTPLabels>, counter::Counter>;
 type Histogram<T> = Family<T, PromHistogram, HistogramConstructor>;
 type TCPCounter = Family<TCPLabels, counter::Counter>;
 
@@ -325,20 +325,20 @@ pub struct BuildLabel {
 pub struct Metrics {
 	pub requests: Counter,
 	pub requests_active: Family<BackendLabels, Gauge>,
-	pub request_duration: Histogram<HTTPLabels>,
+	pub request_duration: Histogram<Prehashed<HTTPLabels>>,
 	pub request_processing_duration: Histogram<MinimalHTTPLabels>,
 	pub substrate_route_duration: Histogram<SubstrateRouteLabels>,
 	pub response_processing_duration: Histogram<MinimalHTTPLabels>,
-	pub response_bytes: Family<HTTPLabels, counter::Counter>,
+	pub response_bytes: Family<Prehashed<HTTPLabels>, counter::Counter>,
 
 	pub mcp_requests: Family<MCPCall, counter::Counter>,
 
 	pub gen_ai_token_usage: Histogram<GenAILabelsTokenUsage>,
-	pub gen_ai_cost: Family<GenAILabels, counter::Counter<f64>>,
+	pub gen_ai_cost: Family<EncodeArc<GenAILabels>, counter::Counter<f64>>,
 	pub gen_ai_request_duration: Histogram<GenAIRequestDurationLabels>,
-	pub gen_ai_time_per_output_token: Histogram<GenAILabels>,
-	pub gen_ai_time_to_first_token: Histogram<GenAILabels>,
-	pub gen_ai_inter_chunk_latency: Histogram<GenAILabels>,
+	pub gen_ai_time_per_output_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_time_to_first_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_inter_chunk_latency: Histogram<EncodeArc<GenAILabels>>,
 
 	pub tls_handshake_duration: Histogram<TCPLabels>,
 
@@ -559,7 +559,7 @@ impl Metrics {
 			gen_ai_token_usage.clone(),
 		);
 
-		let gen_ai_cost = Family::<GenAILabels, _>::default();
+		let gen_ai_cost = Family::<EncodeArc<GenAILabels>, _>::default();
 		registry.register_with_unit(
 			"gen_ai_client_cost",
 			"Cumulative USD cost of generative AI requests",
@@ -668,7 +668,7 @@ impl Metrics {
 			gen_ai_inter_chunk_latency,
 
 			response_bytes: {
-				let m = Family::<HTTPLabels, _>::default();
+				let m = Family::<Prehashed<HTTPLabels>, _>::default();
 				registry.register_with_unit(
 					"response",
 					"Total HTTP response bytes received",
@@ -891,7 +891,7 @@ mod tests {
 			let metrics = Metrics::new(&mut registry, Default::default(), mode);
 			metrics
 				.request_duration
-				.get_or_create(&HTTPLabels::default())
+				.get_or_create(&Prehashed::new(HTTPLabels::default()))
 				.observe(1.0);
 
 			let families = prometheus_protobuf::encode(&registry).expect("protobuf encoding succeeds");
