@@ -1427,8 +1427,9 @@ type OIDC struct {
 	Credentials *OIDCCredentials `json:"credentials,omitempty"`
 }
 
-// OIDCProvider identifies the OpenID provider. Endpoints that are not set are read from the
-// provider's discovery document at `${issuer}/.well-known/openid-configuration`.
+// OIDCProvider identifies the OpenID provider. Provider discovery is not supported yet, so
+// `authorizationEndpoint`, `tokenEndpoint`, and `jwks` are required.
+// +kubebuilder:validation:XValidation:rule="has(self.authorizationEndpoint) && has(self.tokenEndpoint) && has(self.jwks)",message="provider discovery is not supported yet; set authorizationEndpoint, tokenEndpoint, and jwks"
 type OIDCProvider struct {
 	// Issuer identifier. ID tokens must carry it in the `iss` claim.
 	// +kubebuilder:validation:Pattern=`^https?://[^?#]+$`

@@ -12435,6 +12435,11 @@ spec:
                         required:
                         - issuer
                         type: object
+                        x-kubernetes-validations:
+                        - message: provider discovery is not supported yet; set authorizationEndpoint,
+                            tokenEndpoint, and jwks
+                          rule: has(self.authorizationEndpoint) && has(self.tokenEndpoint)
+                            && has(self.jwks)
                       redirectURI:
                         description: |-
                           Absolute callback URI handled by the gateway, for example
