@@ -693,7 +693,7 @@ impl Metrics {
 			downstream_connection: build(
 				&mut registry,
 				"downstream_connections",
-				"The total number of downstream connections established",
+				"The total number of downstream connections and UDP sessions established",
 			),
 			downstream_connections_shed: build(
 				&mut registry,
@@ -773,7 +773,7 @@ impl Metrics {
 				let m = Family::<TCPLabels, _>::default();
 				registry.register_with_unit(
 					"downstream_received",
-					"Total TCP bytes received per connection labels",
+					"Total bytes received from downstream TCP connections and UDP sessions",
 					Unit::Bytes,
 					m.clone(),
 				);
@@ -783,7 +783,7 @@ impl Metrics {
 				let m = Family::<TCPLabels, _>::default();
 				registry.register_with_unit(
 					"downstream_sent",
-					"Total TCP bytes transmitted per connection labels",
+					"Total bytes sent to downstream TCP connections and UDP sessions",
 					Unit::Bytes,
 					m.clone(),
 				);

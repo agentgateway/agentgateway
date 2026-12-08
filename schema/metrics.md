@@ -26,9 +26,9 @@
 | Metric | Type | Unit | Description |
 | --- | --- | --- | --- |
 | `agentgateway_downstream_connections_shed_total` | Counter | — | Total downstream connections closed by the active connection limit. |
-| `agentgateway_downstream_connections_total` | Counter | — | The total number of downstream connections established. |
-| `agentgateway_downstream_received_bytes_total` | Counter | bytes | Total TCP bytes received per connection labels. |
-| `agentgateway_downstream_sent_bytes_total` | Counter | bytes | Total TCP bytes transmitted per connection labels. |
+| `agentgateway_downstream_connections_total` | Counter | — | The total number of downstream connections and UDP sessions established. |
+| `agentgateway_downstream_received_bytes_total` | Counter | bytes | Total bytes received from downstream TCP connections and UDP sessions. |
+| `agentgateway_downstream_sent_bytes_total` | Counter | bytes | Total bytes sent to downstream TCP connections and UDP sessions. |
 | `agentgateway_tls_handshake_duration_seconds` | Histogram | seconds | Duration to complete inbound TLS/HTTPS handshake (seconds). |
 | `agentgateway_upstream_connect_duration_seconds` | Histogram | seconds | Duration to establish upstream connection (seconds). |
 

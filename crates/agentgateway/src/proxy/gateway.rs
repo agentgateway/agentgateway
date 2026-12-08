@@ -222,6 +222,13 @@ impl Gateway {
 					);
 					active.insert(bind_key, ActiveBind::Task(task, config));
 				},
+				BindListeners::Udp(sockets) => {
+					let task = js.spawn(
+						super::udpproxy::run_bind(self.pi.clone(), subdrain.clone(), bind_key.clone(), sockets)
+							.in_current_span(),
+					);
+					active.insert(bind_key, ActiveBind::Task(task, config));
+				},
 				BindListeners::PerCore(listeners) => {
 					let (stop, stop_rx) = watch::channel(());
 					for (core_id, listener) in listeners {
@@ -455,6 +462,9 @@ impl Gateway {
 				}
 			},
 			BindProtocol::tcp => Self::proxy_tcp(bind_name, inputs, None, raw_stream, drain).await,
+			BindProtocol::udp => {
+				warn!(bind=%bind_name, "stream connection cannot be served by a UDP bind");
+			},
 			BindProtocol::tls => {
 				match Self::maybe_terminate_tls(
 					inputs.clone(),

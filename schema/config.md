@@ -155,12 +155,12 @@
 |`config.hbone.poolUnusedReleaseTimeout`|string|Duration after which unused pooled connections are released.|
 |`binds`|[]object|binds defines the low-level API for configuring the proxy.<br>Each bind represents a single port the proxy listens on, as well as the full set of configuration<br>(listeners, routes, backends) for that port.<br>Deprecated; usage of `gateways` and `routes` is recommended instead.|
 |`binds[].port`|integer|Port to bind on. Omit it for an internal wildcard bind (which serves any destination port<br>via in-process routing). A numeric port is required unless `mode` is `internal`.|
-|`binds[].protocol`|enum|Protocol handling for the entire bind. When omitted, it is inferred from the listeners.<br>Possible values: `HTTP`, `TLS`, `TCP`, `AUTO`.|
+|`binds[].protocol`|enum|Protocol handling for the entire bind. When omitted, it is inferred from the listeners.<br>Possible values: `HTTP`, `TLS`, `TCP`, `UDP`, `AUTO`.|
 |`binds[].listeners`|[]object|Named listeners bound on this port, which may use different protocols and TLS.|
 |`binds[].listeners[].name`|string|Name identifying this listener, referenced by `gateways: gateway-name/listener-name`.|
 |`binds[].listeners[].namespace`|string|Namespace scoping this listener.|
 |`binds[].listeners[].hostname`|string|Can be a wildcard|
-|`binds[].listeners[].protocol`|enum|Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.<br>Possible values: `HTTP`, `HTTPS`, `TLS`, `TCP`, `HBONE`.|
+|`binds[].listeners[].protocol`|enum|Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.<br>Possible values: `HTTP`, `HTTPS`, `TLS`, `TCP`, `UDP`, `HBONE`.|
 |`binds[].listeners[].tls`|object|TLS configuration, used with the HTTPS and TLS protocols.|
 |`binds[].listeners[].tls.mode`|enum|Certificate source mode. Static mode uses cert/key as the leaf certificate; dynamic CA<br>mode uses cert/key as a CA for on-demand SNI leaf certificate issuance.<br>Unused when `spiffe` is set.<br>Possible values: `static`, `dynamicCa`.|
 |`binds[].listeners[].tls.cert`|string|Path to the TLS certificate file (leaf certificate, or CA certificate in dynamic CA mode).<br>Required unless `spiffe` is set.|
@@ -1375,6 +1375,19 @@
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.proxy.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
+|`binds[].listeners[].udpRoutes`|[]object|UDP routes attached directly to this listener.|
+|`binds[].listeners[].udpRoutes[].name`|string|Name identifying this route.|
+|`binds[].listeners[].udpRoutes[].namespace`|string|Namespace scoping this route.|
+|`binds[].listeners[].udpRoutes[].ruleName`|string|Specific rule within this route.|
+|`binds[].listeners[].udpRoutes[].backends`|[]object|Weighted backends this UDP route forwards traffic to.|
+|`binds[].listeners[].udpRoutes[].backends[].service`|object|Service reference. Service must be defined in the top level services list.|
+|`binds[].listeners[].udpRoutes[].backends[].service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`binds[].listeners[].udpRoutes[].backends[].service.port`|integer|Port on the target Service to route to.|
+|`binds[].listeners[].udpRoutes[].backends[].host`|string|Hostname or IP address|
+|`binds[].listeners[].udpRoutes[].backends[].dynamic`|object|Resolve the dial target from downstream TLS SNI and the original destination port.|
+|`binds[].listeners[].udpRoutes[].backends[].dynamic.target`|string|CEL expression evaluated against TCP connection context to compute a<br>`host:port` dial target. Available fields include `source.*` and<br>`destination.*`; for TLS, `destination.hostname` is the sniffed SNI.|
+|`binds[].listeners[].udpRoutes[].backends[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`binds[].listeners[].udpRoutes[].backends[].weight`|integer|Relative weight for load balancing across UDP backends. Defaults to 1.|
 |`binds[].listeners[].policies`|object|Gateway-level policies applied to all traffic on this listener.|
 |`binds[].listeners[].policies.oidc`|object|Authenticate browser requests with OIDC authorization code flow.|
 |`binds[].listeners[].policies.oidc.issuer`|string|Issuer used for discovery and ID token validation.|

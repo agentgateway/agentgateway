@@ -21,6 +21,7 @@ message Resource {
     istio.workload.Service service = 8;
     RouteGroup route_group = 9;
     ModelRoute model_route = 10;
+    UDPRoute udp_route = 11;
   }
 }
 
@@ -32,6 +33,7 @@ message Bind {
     HTTP = 0;
     TCP = 1;
     TLS = 2;
+    UDP = 3;
   }
   // TunnelProtocol defines the tunnel protocol to use. This will wrap outside of the Protocol.
   enum TunnelProtocol {
@@ -145,6 +147,16 @@ message TCPRoute {
 
   repeated string hostnames = 5;
   repeated RouteBackend backends = 6;
+}
+
+message UDPRoute {
+  // Unique key for this route
+  string key = 1;
+  // Key for the listener this is a part of.
+  string listener_key = 2;
+  // User facing name for this resource
+  RouteName name = 3;
+  repeated RouteBackend backends = 4;
 }
 
 message ConditionalPolicies {
@@ -337,6 +349,7 @@ enum Protocol {
   TLS = 3;
   TCP = 4;
   HBONE = 5;
+  UDP = 6;
 }
 
 message Timeout {

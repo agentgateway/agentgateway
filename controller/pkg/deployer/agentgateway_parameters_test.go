@@ -2,6 +2,7 @@ package deployer
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -73,6 +74,25 @@ func TestGatewayIRFromInternalPorts(t *testing.T) {
 	}
 	assert.False(t, got[8080], "internal port 8080 must not be exposed via Service/container ports")
 	assert.True(t, got[8443], "public port 8443 should be exposed")
+}
+
+func TestGetPortsValuesTCPAndUDPOnSamePort(t *testing.T) {
+	gw := &gwv1.Gateway{
+		Name:      "gw",
+		Namespace: "ns",
+		Spec: gwv1.GatewaySpec{
+			Listeners: []gwv1.Listener{
+				{Name: "dns-tcp", Port: 53, Protocol: gwv1.TCPProtocolType},
+				{Name: "dns-udp", Port: 53, Protocol: gwv1.UDPProtocolType},
+			},
+		},
+	}
+
+	got := map[string]string{}
+	for _, p := range GetPortsValues(GatewayIRFrom(gw, "example.com/controller"), 0) {
+		got[*p.Name] = fmt.Sprintf("%d/%s", *p.Port, *p.Protocol)
+	}
+	assert.Equal(t, map[string]string{"listener-53": "53/TCP", "udp-53": "53/UDP"}, got)
 }
 
 func TestAgentgatewayParametersApplier_ApplyToHelmValues_Image(t *testing.T) {

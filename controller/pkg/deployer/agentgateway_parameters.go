@@ -790,8 +790,13 @@ func sessionKeyFromSecret(secret *corev1.Secret) (string, error) {
 
 func GatewayIRFrom(gw *gwv1.Gateway, controllerNameGuess string) *collections.GatewayForDeployer {
 	ports := sets.New[int32]()
+	udpPorts := sets.New[int32]()
 	for _, l := range gw.Spec.Listeners {
-		ports.Insert(l.Port)
+		if l.Protocol == gwv1.UDPProtocolType {
+			udpPorts.Insert(l.Port)
+		} else {
+			ports.Insert(l.Port)
+		}
 	}
 	return &collections.GatewayForDeployer{
 		Group:          gwv1.GroupVersion.Group,
@@ -800,6 +805,7 @@ func GatewayIRFrom(gw *gwv1.Gateway, controllerNameGuess string) *collections.Ga
 		Name:           gw.Name,
 		ControllerName: controllerNameGuess,
 		Ports:          smallset.New(ports.UnsortedList()...),
+		UDPPorts:       smallset.New(udpPorts.UnsortedList()...),
 		// This guess path has no ListenerSets, so internal ports are derived from the
 		// Gateway annotation only. Without this, internal (routing-only) ports would be
 		// incorrectly exposed via Service/container ports in GetPortsValues.

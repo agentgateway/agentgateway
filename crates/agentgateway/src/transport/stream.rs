@@ -625,7 +625,7 @@ impl Extension {
 	}
 }
 
-fn to_canonical(addr: SocketAddr) -> SocketAddr {
+pub(crate) fn to_canonical(addr: SocketAddr) -> SocketAddr {
 	// another match has to be used for IPv4 and IPv6 support
 	let ip = addr.ip().to_canonical();
 	SocketAddr::from((ip, addr.port()))
