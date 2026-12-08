@@ -1696,8 +1696,10 @@ impl AIProvider {
 				if matches!(
 					route_type,
 					RouteType::GenerateContent | RouteType::GeminiCountTokens | RouteType::Decisions
-				) || llm_request
-					.is_some_and(|l| matches!(l.provider_state, Some(ProviderState::VertexGemini))) =>
+				) || (matches!(route_type, RouteType::Detect | RouteType::Passthrough)
+					&& !req.uri().path().contains("/openai/"))
+					|| llm_request
+						.is_some_and(|l| matches!(l.provider_state, Some(ProviderState::VertexGemini))) =>
 			{
 				http::modify_req(req, |req| {
 					if let Some(authz) = req.headers.typed_get::<headers::Authorization<Bearer>>() {
