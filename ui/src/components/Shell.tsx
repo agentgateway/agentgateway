@@ -330,6 +330,12 @@ function navigationGroups(options: {
 				? [
 						{ to: '/mcp/servers', label: 'Servers', icon: Server },
 						{ to: '/mcp/policies', label: 'Policies', icon: ShieldCheck },
+						{
+							to: '/mcp/client-setup',
+							label: 'Client Setup',
+							icon: Cable,
+							groupStart: true
+						},
 						{ to: '/mcp/playground', label: 'MCP Playground', icon: Play }
 					]
 				: [

@@ -9,6 +9,7 @@ import continueIcon from '@/assets/continue.svg';
 import curlIcon from '@/assets/curl.svg';
 import cursorIcon from '@/assets/cursor.svg';
 import gooseIcon from '@/assets/goose.svg';
+import mcpIcon from '@/assets/mcp.svg';
 import opencodeIcon from '@/assets/opencode.svg';
 import piIcon from '@/assets/pi.svg';
 import githubCopilotIcon from '@/assets/providers/copilot.svg';
@@ -43,7 +44,7 @@ import {
 import { requestableDumpModelNames } from '@/pages/models/dumpModels';
 import type { LlmModel, LlmProvider, ProviderName } from '@/types';
 
-type ClientRecipe = {
+export type ClientRecipe = {
 	id: string;
 	title: string;
 	description: string;
@@ -55,6 +56,7 @@ type ClientRecipe = {
 		| 'cursor'
 		| 'copilot'
 		| 'goose'
+		| 'mcp'
 		| 'opencode'
 		| 'pi'
 		| 'windsurf';
@@ -410,7 +412,7 @@ function normalizedClientSpecificModel(model: LlmModel, specificModel: string) {
 	return wildcardMatchesModel(model.name, trimmed) ? trimmed : '';
 }
 
-function ClientRecipeCard(props: {
+export function ClientRecipeCard(props: {
 	recipe: ClientRecipe;
 	recipes: ClientRecipe[];
 	selectedIntegration: string;
@@ -860,6 +862,13 @@ function ClientSetupIcon(props: { recipe: ClientRecipe; compact?: boolean }) {
 			</span>
 		);
 	}
+	if (props.recipe.icon === 'mcp') {
+		return (
+			<span className={className}>
+				<img src={mcpIcon} alt="" aria-hidden="true" />
+			</span>
+		);
+	}
 	if (props.recipe.icon === 'opencode') {
 		return (
 			<span className={className}>
@@ -958,7 +967,7 @@ const bashRules: CodeRule[] = [
 	{ className: 'code-string', pattern: /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/y },
 	{
 		className: 'code-keyword',
-		pattern: /\b(?:curl|export|claude|codex|goose)\b/y
+		pattern: /\b(?:curl|export|claude|codex|goose|npx)\b/y
 	},
 	{ className: 'code-flag', pattern: /--?[A-Za-z][\w-]*/y },
 	{ className: 'code-number', pattern: /\b\d+(?:\.\d+)?\b/y }
