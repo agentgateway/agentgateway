@@ -2067,6 +2067,12 @@ test('multiple listeners is available again after switching a gateway back to HT
 	await page.getByRole('option', { name: 'HTTP', exact: true }).click();
 	await expect(multiple).toBeEnabled();
 
+	// Turning it off again leaves it available, with the protocol field back.
+	await multiple.check();
+	await multiple.uncheck();
+	await expect(multiple).toBeEnabled();
+	await expect(protocol).toBeVisible();
+
 	await multiple.check();
 	await page.getByRole('button', { name: 'Save gateway' }).click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);

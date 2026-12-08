@@ -1268,7 +1268,10 @@ function gatewayListenerPolicyCount(listener: TrafficGatewayListener) {
 
 function gatewayPolicies(gateway: TrafficGateway) {
 	const { listeners: _listeners, port: _port, tls: _tls, ...policies } = gateway;
-	return policies as Record<string, unknown>;
+	// A null or unset field is not a configured policy.
+	return Object.fromEntries(
+		Object.entries(policies).filter(([, value]) => value !== null && value !== undefined)
+	) as Record<string, unknown>;
 }
 
 function withoutGatewayPolicies(gateway: TrafficGateway): TrafficGateway {
