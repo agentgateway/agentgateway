@@ -1410,6 +1410,14 @@ type OIDC struct {
 	// +optional
 	Scopes []ShortString `json:"scopes,omitempty"`
 
+	// Additional query parameters for the authorization request, for example
+	// `{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the
+	// gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.
+	// +kubebuilder:validation:MaxProperties=16
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k.lowerAscii() in ['response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'nonce', 'code_challenge', 'code_challenge_method']))",message="authorizationParams may not set a parameter the gateway sets itself"
+	// +optional
+	AuthorizationParams map[string]string `json:"authorizationParams,omitempty"`
+
 	// Lifetime of the browser session cookie. Defaults to 7 days.
 	// The effective expiry is capped at the ID token's `exp`.
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="sessionTTL must be at least 1 minute"

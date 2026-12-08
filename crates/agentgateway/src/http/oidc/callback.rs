@@ -88,19 +88,23 @@ pub(super) fn start_login(
 		policy.redirect_uri.https,
 		policy.session.transaction_ttl,
 	);
-	let location = with_query(
-		&policy.provider.authorization_endpoint,
-		&[
-			("response_type", "code".into()),
-			("client_id", policy.client.client_id.clone()),
-			("redirect_uri", policy.redirect_uri.redirect_uri.clone()),
-			("scope", policy.scopes.join(" ")),
-			("state", state),
-			("nonce", nonce),
-			("code_challenge", code_challenge),
-			("code_challenge_method", "S256".into()),
-		],
+	let mut params = vec![
+		("response_type", "code".into()),
+		("client_id", policy.client.client_id.clone()),
+		("redirect_uri", policy.redirect_uri.redirect_uri.clone()),
+		("scope", policy.scopes.join(" ")),
+		("state", state),
+		("nonce", nonce),
+		("code_challenge", code_challenge),
+		("code_challenge_method", "S256".into()),
+	];
+	params.extend(
+		policy
+			.authorization_params
+			.iter()
+			.map(|(k, v)| (k.as_str(), v.clone())),
 	);
+	let location = with_query(&policy.provider.authorization_endpoint, &params);
 	let response = build_redirect_response(&location, &[cookie])?;
 	Ok(super::OidcResponse::default().with_response(response))
 }

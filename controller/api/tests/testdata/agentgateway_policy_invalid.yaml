@@ -2501,3 +2501,29 @@ spec:
           name: oidc-client
         method: PrivateKeyJwt
       redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'authorizationParams may not set a parameter the gateway sets itself'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-reserved-authorization-param
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+      authorizationParams:
+        Redirect_URI: https://evil.example.com/

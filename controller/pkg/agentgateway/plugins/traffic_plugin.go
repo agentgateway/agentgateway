@@ -959,12 +959,13 @@ func processOIDCPolicy(
 ) (*api.Policy, error) {
 	var errs []error
 	p := &api.TrafficPolicySpec_Oidc{
-		PolicyId:    policy.String(),
-		Issuer:      oidc.Provider.Issuer,
-		ClientId:    oidc.Client.ID,
-		RedirectUri: oidc.RedirectURI,
-		Scopes:      oidc.Scopes,
-		SessionTtl:  durationToProto(oidc.SessionTTL),
+		PolicyId:            policy.String(),
+		Issuer:              oidc.Provider.Issuer,
+		ClientId:            oidc.Client.ID,
+		RedirectUri:         oidc.RedirectURI,
+		Scopes:              oidc.Scopes,
+		AuthorizationParams: oidc.AuthorizationParams,
+		SessionTtl:          durationToProto(oidc.SessionTTL),
 	}
 
 	provider := oidc.Provider

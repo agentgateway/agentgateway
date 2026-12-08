@@ -156,6 +156,8 @@ pub struct OidcPolicy {
 	pub redirect_uri: RedirectUri,
 	pub session: SessionConfig,
 	pub scopes: Vec<String>,
+	#[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+	pub authorization_params: std::collections::BTreeMap<String, String>,
 	pub credentials: OidcCredentials,
 	#[serde(skip)]
 	refresh_cache: refresh::RefreshCache,

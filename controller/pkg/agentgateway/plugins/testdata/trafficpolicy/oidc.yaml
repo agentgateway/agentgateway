@@ -24,6 +24,8 @@ spec:
       redirectURI: https://app.example.com/oauth/callback
       scopes:
       - offline_access
+      authorizationParams:
+        prompt: consent
       sessionTTL: 24h
       credentials: SessionOrBearer
       login:
@@ -61,6 +63,8 @@ output:
       traffic:
         oidc:
           authorizationEndpoint: https://idp.example.com/authorize
+          authorizationParams:
+            prompt: consent
           clientId: my-app
           clientSecret: secret
           credentials: SESSION_OR_BEARER

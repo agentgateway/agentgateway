@@ -5103,6 +5103,13 @@ func (in *OIDC) DeepCopyInto(out *OIDC) {
 		*out = make([]ShortString, len(*in))
 		copy(*out, *in)
 	}
+	if in.AuthorizationParams != nil {
+		in, out := &in.AuthorizationParams, &out.AuthorizationParams
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.SessionTTL != nil {
 		in, out := &in.SessionTTL, &out.SessionTTL
 		*out = new(Duration)

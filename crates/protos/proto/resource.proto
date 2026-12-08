@@ -1212,6 +1212,8 @@ message TrafficPolicySpec {
     Endpoint login = 12;
     Endpoint logout = 13;
     Credentials credentials = 14;
+    // Extra query parameters for the authorization request.
+    map<string, string> authorization_params = 15;
   }
 
   // Basic authentication configuration using htpasswd file

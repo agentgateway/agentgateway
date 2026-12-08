@@ -12185,6 +12185,21 @@ spec:
                     description: Authenticates browser users with the OpenID Connect
                       authorization code flow.
                     properties:
+                      authorizationParams:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          Additional query parameters for the authorization request, for example
+                          `{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the
+                          gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.
+                        maxProperties: 16
+                        type: object
+                        x-kubernetes-validations:
+                        - message: authorizationParams may not set a parameter the
+                            gateway sets itself
+                          rule: self.all(k, !(k.lowerAscii() in ['response_type',
+                            'client_id', 'redirect_uri', 'scope', 'state', 'nonce',
+                            'code_challenge', 'code_challenge_method']))
                       client:
                         description: OAuth2 client registered with the provider.
                         properties:

@@ -2891,6 +2891,11 @@ fn oidc_from_proto(
 		client_secret: oidc.client_secret.clone().into(),
 		redirect_uri,
 		scopes: oidc.scopes.clone(),
+		authorization_params: oidc
+			.authorization_params
+			.iter()
+			.map(|(k, v)| (k.clone(), v.clone()))
+			.collect(),
 		session_ttl: oidc.session_ttl.map(TryInto::try_into).transpose()?,
 		login,
 		logout,
