@@ -5488,6 +5488,15 @@ textarea {
 	border-radius: 8px;
 }
 
+.editor-loading {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+	color: var(--muted);
+	font-size: 13px;
+}
+
 .editor-wrap.short {
 	height: 130px;
 }

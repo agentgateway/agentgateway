@@ -1,16 +1,18 @@
-import Editor from '@monaco-editor/react';
 import { Button, Tag } from 'antd';
 import { Braces, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import type * as Monaco from 'monaco-editor';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 
-import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
+import { EditorLoading } from '@/components/EditorLoading';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import { ButtonLink, EmptyState, StatusBanner } from '@/components/Primitives';
-import { monacoTheme } from '@/monacoWorkers';
 import type { AuthorizationDraft } from '@/policies/types';
-import { useTheme } from '@/theme';
+
+const AuthorizationRuleMonaco = lazy(() =>
+	import('@/policies/AuthorizationRuleMonaco').then(module => ({
+		default: module.AuthorizationRuleMonaco
+	}))
+);
 
 type RuleEffect = 'allow' | 'deny' | 'require';
 type AuthzRule = {
@@ -43,7 +45,6 @@ export function AuthorizationPolicyEditor(props: {
 	saving: boolean;
 	onSave: (authorization: AuthorizationDraft) => void;
 }) {
-	const { theme } = useTheme();
 	const [rules, setRules] = useState<AuthzRule[]>(() => initialRules(props.authorization));
 	const [editingIndex, setEditingIndex] = useState<number | null>(() => (rules.length ? 0 : null));
 	const [errors, setErrors] = useState<Record<number, string>>({});
@@ -207,19 +208,12 @@ export function AuthorizationPolicyEditor(props: {
 								</div>
 								{editing ? (
 									<div className={errors[index] ? 'editor-wrap mini invalid' : 'editor-wrap mini'}>
-										<Editor
-											beforeMount={configureCelMonaco}
-											language={celLanguage}
-											theme={monacoTheme(theme)}
-											value={rule.expression}
-											onChange={value => updateRule(index, value ?? '')}
-											onMount={configureMiniEditor}
-											options={{
-												...celEditorOptions,
-												lineNumbers: 'off',
-												wordWrap: 'on'
-											}}
-										/>
+										<Suspense fallback={<EditorLoading />}>
+											<AuthorizationRuleMonaco
+												value={rule.expression}
+												onChange={value => updateRule(index, value)}
+											/>
+										</Suspense>
 									</div>
 								) : null}
 								{errors[index] ? <small className="field-error">{errors[index]}</small> : null}
@@ -247,10 +241,6 @@ export function pendingCelExpression() {
 	const expression = localStorage.getItem(celPlaygroundExpressionKey);
 	if (expression !== null) localStorage.removeItem(celPlaygroundExpressionKey);
 	return expression;
-}
-
-function configureMiniEditor(editor: Monaco.editor.IStandaloneCodeEditor) {
-	editor.focus();
 }
 
 function initialRules(authorization: AuthorizationDraft | null | undefined): AuthzRule[] {

@@ -1,21 +1,22 @@
-import Editor from '@monaco-editor/react';
 import { Button } from 'antd';
 import { dump, load } from 'js-yaml';
 import { ExternalLink, Play } from 'lucide-react';
-import type * as Monaco from 'monaco-editor';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { evaluateCel } from '@/api/celApi';
-import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';
+import { EditorLoading } from '@/components/EditorLoading';
 import { FieldGroup, PageHeader, Panel, StatusBanner, YamlBlock } from '@/components/Primitives';
-import { configureConfigYamlMonaco } from '@/configMonaco';
-import { monacoTheme } from '@/monacoWorkers';
 import sampleContext from '@/pages/celSampleContext.json';
 import { pendingCelExpression } from '@/policies/AuthorizationPolicyEditor';
-import { useTheme } from '@/theme';
+
+const CelExpressionEditor = lazy(() =>
+	import('@/pages/CelEditors').then(module => ({ default: module.CelExpressionEditor }))
+);
+const CelContextEditor = lazy(() =>
+	import('@/pages/CelEditors').then(module => ({ default: module.CelContextEditor }))
+);
 
 export function CelPage() {
-	const { theme } = useTheme();
 	const [expression, setExpression] = useState(
 		() => pendingCelExpression() ?? 'request.path.startsWith("/v1/") && metadata.tier == "prod"'
 	);
@@ -49,9 +50,7 @@ export function CelPage() {
 		};
 	}, [run]);
 
-	function registerRunShortcut(editor: Monaco.editor.IStandaloneCodeEditor, monaco: typeof Monaco) {
-		editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runRef.current());
-	}
+	const runFromEditor = useCallback(() => runRef.current(), []);
 
 	return (
 		<div className="page-stack">
@@ -83,38 +82,20 @@ export function CelPage() {
 				<Panel>
 					<FieldGroup label="Expression">
 						<div className="editor-wrap short">
-							<Editor
-								beforeMount={configureCelMonaco}
-								language={celLanguage}
-								theme={monacoTheme(theme)}
-								value={expression}
-								onChange={value => setExpression(value ?? '')}
-								onMount={registerRunShortcut}
-								options={{
-									...celEditorOptions,
-									lineNumbers: 'off'
-								}}
-							/>
+							<Suspense fallback={<EditorLoading />}>
+								<CelExpressionEditor
+									value={expression}
+									onChange={setExpression}
+									onRun={runFromEditor}
+								/>
+							</Suspense>
 						</div>
 					</FieldGroup>
 					<FieldGroup label="Request context YAML">
 						<div className="editor-wrap">
-							<Editor
-								beforeMount={configureConfigYamlMonaco}
-								language="yaml"
-								path="cel-request-context.yaml"
-								theme={monacoTheme(theme)}
-								value={context}
-								onChange={value => setContext(value ?? '')}
-								onMount={registerRunShortcut}
-								options={{
-									minimap: { enabled: false },
-									fontSize: 13,
-									renderLineHighlight: 'none',
-									scrollBeyondLastLine: false,
-									copyWithSyntaxHighlighting: false
-								}}
-							/>
+							<Suspense fallback={<EditorLoading />}>
+								<CelContextEditor value={context} onChange={setContext} onRun={runFromEditor} />
+							</Suspense>
 						</div>
 					</FieldGroup>
 				</Panel>

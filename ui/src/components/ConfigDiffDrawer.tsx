@@ -1,16 +1,17 @@
-import { DiffEditor } from '@monaco-editor/react';
 import { Button } from 'antd';
 import { FileText, Save } from 'lucide-react';
-import { type ReactNode, useContext, useId, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useContext, useId, useState } from 'react';
 
+import { EditorLoading } from '@/components/EditorLoading';
 import { Drawer, DrawerCheckContext, Tooltip } from '@/components/Primitives';
 import { cloneConfig } from '@/config';
-import { configureConfigYamlMonaco } from '@/configMonaco';
 import { allowNextHybridFileWrite, useHybridFileWriteOverrideKeys, useRuntimeInfo } from '@/hooks';
-import { monacoTheme } from '@/monacoWorkers';
 import { toYamlText } from '@/policies/policyUtils';
-import { useTheme } from '@/theme';
 import type { GatewayConfig } from '@/types';
+
+const ConfigDiffMonaco = lazy(() =>
+	import('@/components/ConfigDiffMonaco').then(module => ({ default: module.ConfigDiffMonaco }))
+);
 
 const hybridFileWriteMessage =
 	'File configuration is read-only in hybrid mode. Copy this diff and update the configuration file directly.';
@@ -89,7 +90,6 @@ export function ConfigDiffDrawer(props: {
 	onSave?: () => void;
 }) {
 	const modelId = useId();
-	const { theme } = useTheme();
 	const modelPath = `inmemory://config-diff/${encodeURIComponent(props.title)}/${encodeURIComponent(modelId)}`;
 	const saveButton = props.onSave ? (
 		<ConfigSaveButton
@@ -114,37 +114,13 @@ export function ConfigDiffDrawer(props: {
 			}
 		>
 			<div className="editor-wrap config-diff-editor">
-				<DiffEditor
-					beforeMount={configureConfigYamlMonaco}
-					language="yaml"
-					original={props.original}
-					modified={props.modified}
-					originalModelPath={`${modelPath}/original.yaml`}
-					modifiedModelPath={`${modelPath}/modified.yaml`}
-					keepCurrentOriginalModel
-					keepCurrentModifiedModel
-					theme={monacoTheme(theme)}
-					options={{
-						automaticLayout: true,
-						copyWithSyntaxHighlighting: false,
-						fontSize: 13,
-						minimap: { enabled: false },
-						originalEditable: false,
-						readOnly: true,
-						renderSideBySide: true,
-						hideUnchangedRegions: {
-							enabled: true
-						},
-						overviewRulerLanes: 0,
-						scrollbar: {
-							vertical: 'hidden',
-							verticalScrollbarSize: 0,
-							alwaysConsumeMouseWheel: false
-						},
-						scrollBeyondLastLine: false,
-						wordWrap: 'off'
-					}}
-				/>
+				<Suspense fallback={<EditorLoading />}>
+					<ConfigDiffMonaco
+						modelPath={modelPath}
+						original={props.original}
+						modified={props.modified}
+					/>
+				</Suspense>
 			</div>
 		</Drawer>
 	);
