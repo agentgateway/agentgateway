@@ -501,9 +501,16 @@ export function Drawer(props: {
 	const [confirmClose, setConfirmClose] = useState(false);
 	const dirty = (props.dirty ?? formChanged) || rawEdited;
 
+	// Closing and going back both ask before discarding edits.
+	const pendingExit = useRef<(() => void) | null>(null);
+	function requestExit(exit: () => void) {
+		if (dirty && !props.saving) {
+			pendingExit.current = exit;
+			setConfirmClose(true);
+		} else exit();
+	}
 	function requestClose() {
-		if (dirty && !props.saving) setConfirmClose(true);
-		else props.onClose();
+		requestExit(props.onClose);
 	}
 
 	useEffect(() => {
@@ -565,7 +572,7 @@ export function Drawer(props: {
 								<Button
 									aria-label={props.backLabel ?? 'Back'}
 									icon={<ArrowLeft size={17} />}
-									onClick={props.onBack ?? requestClose}
+									onClick={() => requestExit(props.onBack ?? props.onClose)}
 								/>
 							</Tooltip>
 						) : null}
@@ -679,7 +686,7 @@ export function Drawer(props: {
 					onCancel={() => setConfirmClose(false)}
 					onConfirm={() => {
 						setConfirmClose(false);
-						props.onClose();
+						(pendingExit.current ?? props.onClose)();
 					}}
 				>
 					<p>Your changes have not been saved and will be lost.</p>

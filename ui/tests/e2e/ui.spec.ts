@@ -2034,7 +2034,15 @@ test('nested policy drawers go back to the drawer underneath', async ({ page }) 
 	await expect(nested).toHaveCount(1);
 	await expect(nested.getByRole('heading', { name: 'CORS' })).toBeVisible();
 
+	// Unsaved edits ask before going back; keeping them stays on the editor.
+	await nested.getByRole('textbox').first().fill('http://example.test');
 	await nested.getByRole('button', { name: 'Back to policies' }).click();
+	await expect(page.getByText('Discard unsaved changes?')).toBeVisible();
+	await page.locator('.ant-modal').getByRole('button', { name: 'Cancel' }).click();
+	await expect(nested.getByRole('heading', { name: 'CORS' })).toBeVisible();
+
+	await nested.getByRole('button', { name: 'Back to policies' }).click();
+	await page.getByRole('button', { name: 'Discard changes' }).click();
 	await expect(nested.getByRole('heading', { name: 'Route policies' })).toBeVisible();
 
 	await nested.getByRole('button', { name: 'Back', exact: true }).click();
