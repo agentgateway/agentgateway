@@ -285,6 +285,11 @@ function initialRules(authorization: AuthorizationDraft | null | undefined): Aut
 	];
 }
 
+/** The rules in list form, whether saved as a list or grouped by effect. */
+export function authorizationRules(authorization: AuthorizationDraft | null | undefined) {
+	return buildAuthorization(initialRules(authorization)).rules;
+}
+
 function buildAuthorization(rules: AuthzRule[]): AuthorizationDraft {
 	return {
 		rules: rules

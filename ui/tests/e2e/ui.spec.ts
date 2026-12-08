@@ -683,6 +683,75 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 	expect(added?.params?.model).toBe('gpt-4o-mini');
 });
 
+test('cost catalog checkbox adds and removes only its authorization rule', async ({ page }) => {
+	const config = populatedConfig();
+	const models = (config.llm as { models: Array<Record<string, unknown>> }).models;
+	models[0].authorization = { rules: [{ allow: 'jwt.sub == "alice"' }] };
+	const gateway = await mockGateway(page, config);
+	await page.goto('/llm/models');
+	const savedRules = (index: number) =>
+		(
+			gateway.postedConfigs[index] as {
+				llm?: { models?: Array<{ name: string; authorization?: { rules: unknown[] } }> };
+			}
+		).llm?.models?.find(model => model.name === 'openai/*')?.authorization?.rules;
+	const checkbox = page.getByRole('checkbox', {
+		name: 'Block models missing from the cost catalog'
+	});
+
+	await page
+		.getByRole('row', { name: /openai\/\*/ })
+		.getByRole('button', { name: 'Edit model' })
+		.click();
+	await page.getByRole('button', { name: /Advanced/ }).click();
+	await page.getByRole('button', { name: /Model policies/ }).click();
+	await checkbox.check();
+	await page.getByRole('button', { name: 'Save model' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	expect(savedRules(0)).toEqual([
+		{ allow: 'jwt.sub == "alice"' },
+		{ require: 'llm.costStatus != "missing"' }
+	]);
+
+	await page
+		.getByRole('row', { name: /openai\/\*/ })
+		.getByRole('button', { name: 'Edit model' })
+		.click();
+	await page.getByRole('button', { name: /Advanced/ }).click();
+	await page.getByRole('button', { name: /Model policies/ }).click();
+	await expect(checkbox).toBeChecked();
+	await checkbox.uncheck();
+	await page.getByRole('button', { name: 'Save model' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
+	expect(savedRules(1)).toEqual([{ allow: 'jwt.sub == "alice"' }]);
+});
+
+test('cost catalog checkbox reads grouped authorization rules', async ({ page }) => {
+	const config = populatedConfig();
+	const models = (config.llm as { models: Array<Record<string, unknown>> }).models;
+	// The gateway writes rules back grouped by effect.
+	models[0].authorization = { rules: { allow: ['jwt.sub == "alice"'] } };
+	const gateway = await mockGateway(page, config);
+	await page.goto('/llm/models');
+
+	await page
+		.getByRole('row', { name: /openai\/\*/ })
+		.getByRole('button', { name: 'Edit model' })
+		.click();
+	await page.getByRole('button', { name: /Advanced/ }).click();
+	await page.getByRole('button', { name: /Model policies/ }).click();
+	await page.getByRole('checkbox', { name: 'Block models missing from the cost catalog' }).check();
+	await page.getByRole('button', { name: 'Save model' }).click();
+
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		llm?: { models?: Array<{ name: string; authorization?: { rules: unknown } }> };
+	};
+	expect(saved.llm?.models?.find(model => model.name === 'openai/*')?.authorization?.rules).toEqual(
+		[{ allow: 'jwt.sub == "alice"' }, { require: 'llm.costStatus != "missing"' }]
+	);
+});
+
 test('XDS mode lists models from the config dump as read-only', async ({ page }) => {
 	const gateway = await mockXdsGateway(page);
 	await page.goto('/llm/models');
