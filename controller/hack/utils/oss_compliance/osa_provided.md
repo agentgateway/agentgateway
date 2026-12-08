@@ -5,13 +5,13 @@ Name|Version|License
 [retry-go/v4](https://github.com/avast/retry-go)|v4.7.0|MIT License
 [xxhash/v2](https://github.com/cespare/xxhash)|v2.3.0|MIT License
 [xds/go](https://github.com/cncf/xds)|v0.0.0-20260202195803-dba9d589def2|Apache License 2.0
-[go-control-plane/envoy](https://github.com/envoyproxy/go-control-plane)|v1.40.1-0.20261017072358-cded3a6731eb|Apache License 2.0
+[go-control-plane/envoy](https://github.com/envoyproxy/go-control-plane)|v1.40.1-0.20261121235324-cf54211a9308|Apache License 2.0
 [tcell/v2](https://github.com/gdamore/tcell)|v2.13.10|Apache License 2.0
 [ghodss/yaml](https://github.com/ghodss/yaml)|v1.0.1-0.20190212211648-25d852aebe32|MIT License
 [go-jose/v4](https://github.com/go-jose/go-jose)|v4.1.6|Apache License 2.0
 [go-logr/logr](https://github.com/go-logr/logr)|v1.4.4|Apache License 2.0
 [jwt/v5](https://github.com/golang-jwt/jwt)|v5.3.1|MIT License
-[google/cel-go](https://github.com/google/cel-go)|v0.29.2|Apache License 2.0
+[google/cel-go](https://github.com/google/cel-go)|v0.31.0|Apache License 2.0
 [google/go-cmp](https://github.com/google/go-cmp)|v0.7.0|BSD 3-clause "New" or "Revised" License
 [google/uuid](https://github.com/google/uuid)|v1.6.0|BSD 3-clause "New" or "Revised" License
 [grpc-ecosystem/go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware)|v1.4.0|Apache License 2.0
@@ -21,7 +21,7 @@ Name|Version|License
 [pmezard/go-difflib](https://github.com/pmezard/go-difflib)|v1.0.1-0.20181226105442-5d4384ee4fb2|BSD 3-clause "New" or "Revised" License
 [prometheus/client_golang](https://github.com/prometheus/client_golang)|v1.25.0|Apache License 2.0
 [prometheus/client_model](https://github.com/prometheus/client_model)|v0.6.3|Apache License 2.0
-[prometheus/common](https://github.com/prometheus/common)|v0.72.0|Apache License 2.0
+[prometheus/common](https://github.com/prometheus/common)|v0.72.1|Apache License 2.0
 [rivo/tview](https://github.com/rivo/tview)|v0.42.0|MIT License
 [shopspring/decimal](https://github.com/shopspring/decimal)|v1.5.0|MIT License
 [soheilhy/cmux](https://github.com/soheilhy/cmux)|v0.1.5|Apache License 2.0
@@ -32,17 +32,17 @@ Name|Version|License
 [go.uber.org/goleak](https://go.uber.org/goleak)|v1.3.0|MIT License
 [go.uber.org/zap](https://go.uber.org/zap)|v1.28.0|MIT License
 [x/clipboard](https://golang.design/x/clipboard)|v0.11.0|MIT License
-[x/net](https://golang.org/x/net)|v0.61.0|BSD 3-clause "New" or "Revised" License
+[x/net](https://golang.org/x/net)|v0.62.0|BSD 3-clause "New" or "Revised" License
 [x/sync](https://golang.org/x/sync)|v0.24.0|BSD 3-clause "New" or "Revised" License
 [x/time](https://golang.org/x/time)|v0.16.0|BSD 3-clause "New" or "Revised" License
 [x/tools](https://golang.org/x/tools)|v0.52.0|BSD 3-clause "New" or "Revised" License
 [googleapis/rpc](https://google.golang.org/genproto/googleapis/rpc)|v0.0.0-20261005182115-fad411399dd8|Apache License 2.0
-[google.golang.org/grpc](https://google.golang.org/grpc)|v1.84.0|Apache License 2.0
+[google.golang.org/grpc](https://google.golang.org/grpc)|v1.85.0|Apache License 2.0
 [google.golang.org/protobuf](https://google.golang.org/protobuf)|v1.36.12|BSD 3-clause "New" or "Revised" License
-[helm/v4](https://helm.sh/helm/v4)|v4.3.0|Apache License 2.0
-[istio.io/api](https://istio.io/api)|v1.32.0-alpha.0.0.20261021201554-855754b46d81|Apache License 2.0
-[istio.io/client-go](https://istio.io/client-go)|v1.32.0-alpha.0.0.20261021201855-5a3fa7c63379|Apache License 2.0
-[istio.io/istio](https://istio.io/istio)|v0.0.0-20261029174717-713df3ba26e2|Apache License 2.0
+[helm/v4](https://helm.sh/helm/v4)|v4.3.1|Apache License 2.0
+[istio.io/api](https://istio.io/api)|v1.32.0-alpha.0.0.20261130232941-0b6d841b7a80|Apache License 2.0
+[istio.io/client-go](https://istio.io/client-go)|v1.32.0-alpha.0.0.20261130233341-e4c9ab5d963f|Apache License 2.0
+[istio.io/istio](https://istio.io/istio)|v0.0.0-20261203004201-f36614deb086|Apache License 2.0
 [k8s.io/api](https://k8s.io/api)|v0.37.1|Apache License 2.0
 [k8s.io/apiextensions-apiserver](https://k8s.io/apiextensions-apiserver)|v0.37.1|Apache License 2.0
 [k8s.io/apimachinery](https://k8s.io/apimachinery)|v0.37.1|Apache License 2.0
