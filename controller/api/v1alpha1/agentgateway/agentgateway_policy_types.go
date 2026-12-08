@@ -3557,6 +3557,7 @@ type AccessLog struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || (has(self.protocol) && self.protocol == 'HTTP')",message="path is only valid with protocol HTTP"
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || self.path.startsWith('/')",message="path must start with /"
 // +kubebuilder:validation:XValidation:rule="!has(self.url) || !self.url.matches('^https?://[^/?#]+/') || (has(self.protocol) && self.protocol == 'HTTP')",message="url path is only valid with protocol HTTP"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || (!has(self.retry.precondition) && !has(self.retry.condition))",message="retry.precondition and retry.condition are not supported for OTLP export"
 type OtlpAccessLog struct {
 	// OTLP server to send access logs to.
 	// Supported types: `Service` and `AgentgatewayBackend`.
@@ -3582,6 +3583,16 @@ type OtlpAccessLog struct {
 	// when `protocol` is `HTTP`. If unset, this defaults to `/v1/logs`.
 	// +optional
 	Path *LongString `json:"path,omitempty"`
+
+	// Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+	// retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+	// 504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+	// +optional
+	Retry *Retry `json:"retry,omitempty"`
+
+	// Batching and queueing of exports.
+	// +optional
+	Export *OtlpExport `json:"export,omitempty"`
 }
 
 // +kubebuilder:validation:AtLeastOneFieldSet
@@ -3647,6 +3658,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || (has(self.protocol) && self.protocol == 'HTTP')",message="path is only valid with protocol HTTP"
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || self.path.startsWith('/')",message="path must start with /"
 // +kubebuilder:validation:XValidation:rule="!has(self.url) || !self.url.matches('^https?://[^/?#]+/') || (has(self.protocol) && self.protocol == 'HTTP')",message="url path is only valid with protocol HTTP"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || (!has(self.retry.precondition) && !has(self.retry.condition))",message="retry.precondition and retry.condition are not supported for OTLP export"
 type Tracing struct {
 	// OTLP server to reach.
 	// Supported types: `Service` and `AgentgatewayBackend`.
@@ -3705,6 +3717,66 @@ type Tracing struct {
 	// evaluates to `true`. If unspecified, all sampled spans are exported.
 	// +optional
 	Filter *CELExpression `json:"filter,omitempty"`
+
+	// Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+	// retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+	// 504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+	// +optional
+	Retry *Retry `json:"retry,omitempty"`
+
+	// Batching and queueing of exports.
+	// +optional
+	Export *OtlpExport `json:"export,omitempty"`
+}
+
+// Batching and queueing of OTLP exports.
+// +kubebuilder:validation:AtLeastOneFieldSet
+type OtlpExport struct {
+	// Limits that close a batch. A batch is sent when any limit is reached.
+	// +optional
+	Batch *OtlpExportBatch `json:"batch,omitempty"`
+
+	// Limits on records buffered while waiting to be exported. Records over
+	// these limits are dropped and counted in metrics.
+	// +optional
+	Queue *OtlpExportQueue `json:"queue,omitempty"`
+
+	// Maximum number of export requests in flight. Defaults to 1.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	// +optional
+	Concurrency *int32 `json:"concurrency,omitempty"`
+}
+
+// +kubebuilder:validation:AtLeastOneFieldSet
+type OtlpExportBatch struct {
+	// Maximum records in a batch. Defaults to 512.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxRecords *int32 `json:"maxRecords,omitempty"`
+
+	// Maximum encoded size of a batch. Defaults to 4Mi. A single record larger
+	// than this is sent alone.
+	// +optional
+	MaxBytes *ByteSize `json:"maxBytes,omitempty"`
+
+	// Maximum time a record waits before its batch is sent. Defaults to 1s for
+	// access logs and 5s for traces.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1ms')",message="interval must be at least 1ms"
+	// +optional
+	Interval *Duration `json:"interval,omitempty"`
+}
+
+// +kubebuilder:validation:AtLeastOneFieldSet
+type OtlpExportQueue struct {
+	// Maximum records in the queue. Defaults to 65536.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxRecords *int32 `json:"maxRecords,omitempty"`
+
+	// Maximum encoded size of the queue. Defaults to 64Mi.
+	// +optional
+	MaxBytes *ByteSize `json:"maxBytes,omitempty"`
 }
 
 type ResourceAdd struct {

@@ -2742,6 +2742,34 @@ fn retryable_backend_policies_from_proto(
 	Ok(RetryableBackendPolicies::new(policies, retry))
 }
 
+fn otlp_export_from_proto(
+	e: &proto::agent::frontend_policy_spec::OtlpExport,
+) -> Result<crate::telemetry::otlp::OtlpExport, ProtoError> {
+	use std::num::{NonZeroU32, NonZeroUsize};
+
+	use crate::telemetry::otlp::{OtlpExport, OtlpExportBatch, OtlpExportQueue};
+	let bytes =
+		|b: Option<u64>| b.and_then(|b| NonZeroUsize::new(usize::try_from(b).unwrap_or(usize::MAX)));
+	Ok(OtlpExport {
+		batch: e
+			.batch
+			.as_ref()
+			.map(|b| {
+				Ok::<_, ProtoError>(OtlpExportBatch {
+					max_records: b.max_records.and_then(NonZeroU32::new),
+					max_bytes: bytes(b.max_bytes),
+					interval: b.interval.map(|d| d.try_into()).transpose()?,
+				})
+			})
+			.transpose()?,
+		queue: e.queue.as_ref().map(|q| OtlpExportQueue {
+			max_records: q.max_records.and_then(NonZeroU32::new),
+			max_bytes: bytes(q.max_bytes),
+		}),
+		concurrency: e.concurrency.and_then(NonZeroU32::new),
+	})
+}
+
 fn retry_from_proto(
 	r: &proto::agent::Retry,
 	diagnostics: &mut Diagnostics,
@@ -3845,11 +3873,8 @@ fn frontend_policy_from_proto(
 				.as_ref()
 				.map(|oal| -> Result<frontend::OtlpLoggingConfig, ProtoError> {
 					let provider_backend = resolve_simple_reference(oal.provider_backend.as_ref());
-					let policies = oal
-						.inline_policies
-						.iter()
-						.map(|policy| backend_policy_from_proto(policy, diagnostics))
-						.collect::<Result<Vec<_>, _>>()?;
+					let policies =
+						retryable_backend_policies_from_proto(&oal.inline_policies, diagnostics, false)?;
 					let protocol = match fps::logging::otlp_access_log::Protocol::try_from(oal.protocol) {
 						Ok(fps::logging::otlp_access_log::Protocol::Grpc) => {
 							types::agent::TracingProtocol::Grpc
@@ -3880,10 +3905,15 @@ fn frontend_policy_from_proto(
 						})
 						.transpose()?;
 					Ok(frontend::OtlpLoggingConfig {
-						target: SimpleBackendReferenceWithPolicies {
+						target: RetryableBackend {
 							target: Arc::new(provider_backend),
 							policies,
 						},
+						export: oal
+							.export
+							.as_ref()
+							.map(otlp_export_from_proto)
+							.transpose()?,
 						filter: oal.filter.as_ref().map(|expr| {
 							permissive_cel_expression_arc(diagnostics, "frontend.logging.otlp.filter", expr)
 						}),
@@ -3959,7 +3989,7 @@ fn tracing_config_from_proto(
 	diagnostics: &mut Diagnostics,
 ) -> Result<types::agent::TracingConfig, ProtoError> {
 	let provider_backend = resolve_simple_reference(t.provider_backend.as_ref());
-	let policies = backend_policies_from_proto(&t.inline_policies, diagnostics)?;
+	let policies = retryable_backend_policies_from_proto(&t.inline_policies, diagnostics, false)?;
 
 	let attributes: OrderedStringMap<Arc<cel::Expression>> = t
 		.attributes
@@ -4021,10 +4051,11 @@ fn tracing_config_from_proto(
 		};
 
 	Ok(types::agent::TracingConfig {
-		target: SimpleBackendReferenceWithPolicies {
+		target: RetryableBackend {
 			target: Arc::new(provider_backend),
 			policies,
 		},
+		export: t.export.as_ref().map(otlp_export_from_proto).transpose()?,
 		attributes,
 		resources,
 		remove: t.remove.clone(),

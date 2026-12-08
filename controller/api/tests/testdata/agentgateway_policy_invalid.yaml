@@ -1731,6 +1731,20 @@ spec:
         url: https://otel.example.com:4317/v1/logs
         protocol: GRPC
 ---
+_err: 'retry.precondition and retry.condition are not supported for OTLP export'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: access-log-otlp-retry-condition
+spec:
+  frontend:
+    accessLog:
+      otlp:
+        url: http://otel.example.com:4317
+        retry:
+          attempts: 2
+          condition: response.code == 500
+---
 _err: 'url in body should match'
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy

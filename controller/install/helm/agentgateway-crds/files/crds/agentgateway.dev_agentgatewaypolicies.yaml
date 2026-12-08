@@ -8934,6 +8934,96 @@ spec:
                             - message: Must have port for Service reference
                               rule: '(size(self.group) == 0 && self.kind == ''Service'')
                                 ? has(self.port) : true'
+                          export:
+                            description: Batching and queueing of exports.
+                            properties:
+                              batch:
+                                description: Limits that close a batch. A batch is
+                                  sent when any limit is reached.
+                                properties:
+                                  interval:
+                                    description: |-
+                                      Maximum time a record waits before its batch is sent. Defaults to 1s for
+                                      access logs and 5s for traces.
+                                    maxLength: 32
+                                    pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: interval must be at least 1ms
+                                      rule: duration(self) >= duration('1ms')
+                                  maxBytes:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: |-
+                                      Maximum encoded size of a batch. Defaults to 4Mi. A single record larger
+                                      than this is sent alone.
+                                    maxLength: 32
+                                    minLength: 1
+                                    pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                    x-kubernetes-int-or-string: true
+                                    x-kubernetes-validations:
+                                    - message: value must be at least 1 byte and fit
+                                        within uint32
+                                      rule: (self >= 1 && self <= 4294967295) || self.size()
+                                        > 0
+                                  maxRecords:
+                                    description: Maximum records in a batch. Defaults
+                                      to 512.
+                                    format: int32
+                                    minimum: 1
+                                    type: integer
+                                type: object
+                                x-kubernetes-validations:
+                                - message: at least one of the fields in [interval
+                                    maxBytes maxRecords] must be set
+                                  rule: '[has(self.interval),has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                    >= 1'
+                              concurrency:
+                                description: Maximum number of export requests in
+                                  flight. Defaults to 1.
+                                format: int32
+                                maximum: 64
+                                minimum: 1
+                                type: integer
+                              queue:
+                                description: |-
+                                  Limits on records buffered while waiting to be exported. Records over
+                                  these limits are dropped and counted in metrics.
+                                properties:
+                                  maxBytes:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: Maximum encoded size of the queue.
+                                      Defaults to 64Mi.
+                                    maxLength: 32
+                                    minLength: 1
+                                    pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                    x-kubernetes-int-or-string: true
+                                    x-kubernetes-validations:
+                                    - message: value must be at least 1 byte and fit
+                                        within uint32
+                                      rule: (self >= 1 && self <= 4294967295) || self.size()
+                                        > 0
+                                  maxRecords:
+                                    description: Maximum records in the queue. Defaults
+                                      to 65536.
+                                    format: int32
+                                    minimum: 1
+                                    type: integer
+                                type: object
+                                x-kubernetes-validations:
+                                - message: at least one of the fields in [maxBytes
+                                    maxRecords] must be set
+                                  rule: '[has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                    >= 1'
+                            type: object
+                            x-kubernetes-validations:
+                            - message: at least one of the fields in [batch concurrency
+                                queue] must be set
+                              rule: '[has(self.batch),has(self.concurrency),has(self.queue)].filter(x,x==true).size()
+                                >= 1'
                           filter:
                             description: |-
                               CEL expression used to filter OTLP logs. A log
@@ -8956,6 +9046,57 @@ spec:
                             - GRPC
                             - HTTP
                             type: string
+                          retry:
+                            description: |-
+                              Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+                              retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+                              504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+                            properties:
+                              attempts:
+                                default: 1
+                                description: Maximum retries per request, in addition
+                                  to the initial attempt
+                                minimum: 0
+                                type: integer
+                              backoff:
+                                description: 'Minimum duration to wait between retry
+                                  attempts, in Gateway API Duration format. Implementations
+                                  may add jitter or use exponential backoff, and must
+                                  not exceed a configured request timeout. Support:
+                                  Extended'
+                                pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                type: string
+                              codes:
+                                description: |-
+                                  Codes defines the HTTP response status codes for which a backend request
+                                  should be retried.
+
+                                  Support: Extended
+                                items:
+                                  description: HTTP status code to retry (400-599).
+                                    Retry 4xx codes with care
+                                  maximum: 599
+                                  minimum: 400
+                                  type: integer
+                                type: array
+                                x-kubernetes-list-type: set
+                              condition:
+                                description: |-
+                                  `condition` is a CEL expression evaluated against each response to decide
+                                  whether to retry. A response is retried when its status code is in `codes` or
+                                  this expression evaluates to `true`.
+                                maxLength: 16384
+                                minLength: 1
+                                type: string
+                              precondition:
+                                description: |-
+                                  CEL expression evaluated before the first attempt; `false` disables retries, for example
+                                  `request.method == "GET"`. Use it to skip buffering the request body for non-retriable
+                                  requests.
+                                maxLength: 16384
+                                minLength: 1
+                                type: string
+                            type: object
                           url:
                             description: |-
                               HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
@@ -8975,6 +9116,10 @@ spec:
                         - message: url path is only valid with protocol HTTP
                           rule: '!has(self.url) || !self.url.matches(''^https?://[^/?#]+/'')
                             || (has(self.protocol) && self.protocol == ''HTTP'')'
+                        - message: retry.precondition and retry.condition are not
+                            supported for OTLP export
+                          rule: '!has(self.retry) || (!has(self.retry.precondition)
+                            && !has(self.retry.condition))'
                         - message: exactly one of the fields in [backendRef url] must
                             be set
                           rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0) ==
@@ -9544,6 +9689,96 @@ spec:
                         maxLength: 16384
                         minLength: 1
                         type: string
+                      export:
+                        description: Batching and queueing of exports.
+                        properties:
+                          batch:
+                            description: Limits that close a batch. A batch is sent
+                              when any limit is reached.
+                            properties:
+                              interval:
+                                description: |-
+                                  Maximum time a record waits before its batch is sent. Defaults to 1s for
+                                  access logs and 5s for traces.
+                                maxLength: 32
+                                pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                type: string
+                                x-kubernetes-validations:
+                                - message: interval must be at least 1ms
+                                  rule: duration(self) >= duration('1ms')
+                              maxBytes:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: |-
+                                  Maximum encoded size of a batch. Defaults to 4Mi. A single record larger
+                                  than this is sent alone.
+                                maxLength: 32
+                                minLength: 1
+                                pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                x-kubernetes-int-or-string: true
+                                x-kubernetes-validations:
+                                - message: value must be at least 1 byte and fit within
+                                    uint32
+                                  rule: (self >= 1 && self <= 4294967295) || self.size()
+                                    > 0
+                              maxRecords:
+                                description: Maximum records in a batch. Defaults
+                                  to 512.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: at least one of the fields in [interval maxBytes
+                                maxRecords] must be set
+                              rule: '[has(self.interval),has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                >= 1'
+                          concurrency:
+                            description: Maximum number of export requests in flight.
+                              Defaults to 1.
+                            format: int32
+                            maximum: 64
+                            minimum: 1
+                            type: integer
+                          queue:
+                            description: |-
+                              Limits on records buffered while waiting to be exported. Records over
+                              these limits are dropped and counted in metrics.
+                            properties:
+                              maxBytes:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Maximum encoded size of the queue. Defaults
+                                  to 64Mi.
+                                maxLength: 32
+                                minLength: 1
+                                pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                x-kubernetes-int-or-string: true
+                                x-kubernetes-validations:
+                                - message: value must be at least 1 byte and fit within
+                                    uint32
+                                  rule: (self >= 1 && self <= 4294967295) || self.size()
+                                    > 0
+                              maxRecords:
+                                description: Maximum records in the queue. Defaults
+                                  to 65536.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: at least one of the fields in [maxBytes maxRecords]
+                                must be set
+                              rule: '[has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                >= 1'
+                        type: object
+                        x-kubernetes-validations:
+                        - message: at least one of the fields in [batch concurrency
+                            queue] must be set
+                          rule: '[has(self.batch),has(self.concurrency),has(self.queue)].filter(x,x==true).size()
+                            >= 1'
                       filter:
                         description: |-
                           Expression that determines whether a sampled span is exported.
@@ -9610,6 +9845,56 @@ spec:
                           - name
                           type: object
                         type: array
+                      retry:
+                        description: |-
+                          Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+                          retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+                          504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+                        properties:
+                          attempts:
+                            default: 1
+                            description: Maximum retries per request, in addition
+                              to the initial attempt
+                            minimum: 0
+                            type: integer
+                          backoff:
+                            description: 'Minimum duration to wait between retry attempts,
+                              in Gateway API Duration format. Implementations may
+                              add jitter or use exponential backoff, and must not
+                              exceed a configured request timeout. Support: Extended'
+                            pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                            type: string
+                          codes:
+                            description: |-
+                              Codes defines the HTTP response status codes for which a backend request
+                              should be retried.
+
+                              Support: Extended
+                            items:
+                              description: HTTP status code to retry (400-599). Retry
+                                4xx codes with care
+                              maximum: 599
+                              minimum: 400
+                              type: integer
+                            type: array
+                            x-kubernetes-list-type: set
+                          condition:
+                            description: |-
+                              `condition` is a CEL expression evaluated against each response to decide
+                              whether to retry. A response is retried when its status code is in `codes` or
+                              this expression evaluates to `true`.
+                            maxLength: 16384
+                            minLength: 1
+                            type: string
+                          precondition:
+                            description: |-
+                              CEL expression evaluated before the first attempt; `false` disables retries, for example
+                              `request.method == "GET"`. Use it to skip buffering the request body for non-retriable
+                              requests.
+                            maxLength: 16384
+                            minLength: 1
+                            type: string
+                        type: object
                       url:
                         description: |-
                           HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
@@ -9629,6 +9914,10 @@ spec:
                     - message: url path is only valid with protocol HTTP
                       rule: '!has(self.url) || !self.url.matches(''^https?://[^/?#]+/'')
                         || (has(self.protocol) && self.protocol == ''HTTP'')'
+                    - message: retry.precondition and retry.condition are not supported
+                        for OTLP export
+                      rule: '!has(self.retry) || (!has(self.retry.precondition) &&
+                        !has(self.retry.condition))'
                     - message: exactly one of the fields in [backendRef url] must
                         be set
                       rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0) == 1

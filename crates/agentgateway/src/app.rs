@@ -334,7 +334,11 @@ impl Bound {
 		for p in sdp {
 			flushes.spawn_blocking(p);
 		}
-		while flushes.join_next().await.is_some() {}
+		// Exporters of replaced configurations may still be sending their queues.
+		tokio::join!(
+			async { while flushes.join_next().await.is_some() {} },
+			crate::telemetry::otlp::wait_exporters(std::time::Duration::from_secs(5)),
+		);
 
 		drop(self.telemetry_flushed);
 

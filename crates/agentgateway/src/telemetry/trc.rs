@@ -1,25 +1,19 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use agent_core::telemetry::ValueBag;
-use futures_util::future::BoxFuture;
 use itertools::Itertools;
 use once_cell::sync::OnceCell;
 use opentelemetry::trace::{SpanContext, SpanId, SpanKind, Status, TraceId, TraceState};
 use opentelemetry::{InstrumentationScope, Key, KeyValue, TraceFlags};
-use opentelemetry_http::HttpError;
-use opentelemetry_otlp::{WithExportConfig, WithHttpConfig};
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::trace::{
-	BatchSpanProcessor, SdkTracerProvider, SpanData, SpanEvents, SpanExporter, SpanLinks,
-	SpanProcessor,
-};
+use opentelemetry_sdk::trace::{SdkTracerProvider, SpanData, SpanEvents, SpanLinks, SpanProcessor};
 pub use traceparent::TraceParent;
 
 use crate::cel;
 use crate::telemetry::log::{CelLoggingExecutor, LoggingFields, RequestLog};
-use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference, TracingConfig};
+use crate::telemetry::otlp::{OtlpProcessor, Traces};
+use crate::types::agent::TracingConfig;
 
 #[derive(Clone, Debug)]
 pub struct Tracer {
@@ -84,19 +78,9 @@ impl SpanProcessor for SharedSpanProcessor {
 	}
 
 	fn set_resource(&mut self, _resource: &Resource) {
-		// Production processors are given their resource before they are wrapped in Arc by
-		// `new_trace_processor`. The provider may call this later on a cloned wrapper,
-		// where the inner processor is intentionally no longer uniquely owned.
+		// Processors are built with their resource. The provider may call this later on a cloned
+		// wrapper, where the inner processor is no longer uniquely owned.
 	}
-}
-
-pub fn new_trace_processor(
-	resource: &Resource,
-	exporter: impl SpanExporter + 'static,
-) -> SharedSpanProcessor {
-	let mut processor = BatchSpanProcessor::builder(exporter).build();
-	processor.set_resource(resource);
-	SharedSpanProcessor::new(processor)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -221,44 +205,19 @@ impl Tracer {
 		// Build once and reuse in the provider
 		let resource = resource_builder.build();
 
-		// Choose exporter based on per-policy protocol:
-		// - gRPC when protocol is "grpc"
-		// - otherwise HTTP (fall back to gRPC if no HTTP path is available)
-		let target = &config.target;
-		let (provider, processor) = if config.protocol == crate::types::agent::TracingProtocol::Grpc {
-			// Use gRPC exporter that routes via PolicyClient/GrpcReferenceChannel
-			let exporter = PolicyGrpcSpanExporter::new(
-				policy_client.inputs.clone(),
-				target.target.clone(),
-				target.policies.clone(),
-				exporter_runtime.clone(),
-			);
-			let processor = new_trace_processor(&resource, exporter);
-			let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
-				.with_resource(resource.clone())
-				.with_span_processor(processor.clone())
-				.build();
-			(provider, processor)
-		} else {
-			let path = config.path.clone();
-			let http_client = PolicyOtelHttpClient {
-				policy_client,
-				backend_ref: target.target.as_ref().clone(),
-				policies: target.policies.clone(),
-				runtime: exporter_runtime,
-			};
-			let exporter = opentelemetry_otlp::SpanExporter::builder()
-				.with_http()
-				.with_http_client(http_client)
-				.with_endpoint(path)
-				.build()?;
-			let processor = new_trace_processor(&resource, exporter);
-			let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
-				.with_resource(resource.clone())
-				.with_span_processor(processor.clone())
-				.build();
-			(provider, processor)
-		};
+		let processor = SharedSpanProcessor::new(OtlpProcessor::<Traces>::new(
+			policy_client,
+			&config.target,
+			config.protocol,
+			&config.path,
+			config.export.as_ref(),
+			&resource,
+			exporter_runtime,
+		)?);
+		let provider = SdkTracerProvider::builder()
+			.with_resource(resource)
+			.with_span_processor(processor.clone())
+			.build();
 		Ok(Tracer {
 			provider: super::NonBlockingDrop::new(provider),
 			processor,
@@ -361,97 +320,6 @@ fn request_span_status(request: &RequestLog, attributes: &mut Vec<KeyValue>) -> 
 	Status::error(description)
 }
 
-/// Policy-aware OTLP gRPC exporter that routes via `GrpcReferenceChannel`, ensuring
-/// backend policies are looked up and applied by `PolicyClient::call_reference`.
-/// For now we implement SpanExporter ourslves for grpc until https://github.com/open-telemetry/opentelemetry-rust/issues/3147 is addressed.
-#[derive(Clone)]
-struct PolicyGrpcSpanExporter {
-	tonic_client:
-		opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient<
-			crate::http::ext_proc::GrpcReferenceChannel,
-		>,
-	is_shutdown: Arc<AtomicBool>,
-	resource: Resource,
-	runtime: tokio::runtime::Handle,
-}
-
-impl std::fmt::Debug for PolicyGrpcSpanExporter {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("PolicyGrpcSpanExporter").finish()
-	}
-}
-
-impl PolicyGrpcSpanExporter {
-	fn new(
-		inputs: Arc<crate::ProxyInputs>,
-		target: Arc<SimpleBackendReference>,
-		policies: Vec<BackendTrafficPolicy>,
-		runtime: tokio::runtime::Handle,
-	) -> Self {
-		use crate::http::ext_proc::GrpcReferenceChannel;
-		let channel = GrpcReferenceChannel {
-			target,
-			policies: Arc::new(policies),
-			client: crate::proxy::httpproxy::PolicyClient::new(inputs),
-		};
-		let tonic_client = opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient::new(
-			channel,
-		);
-		Self {
-			tonic_client,
-			is_shutdown: Arc::new(AtomicBool::new(false)),
-			resource: Resource::builder().build(),
-			runtime,
-		}
-	}
-}
-
-#[async_trait::async_trait]
-impl opentelemetry_sdk::trace::SpanExporter for PolicyGrpcSpanExporter {
-	fn export(
-		&self,
-		batch: Vec<opentelemetry_sdk::trace::SpanData>,
-	) -> impl futures_util::Future<Output = opentelemetry_sdk::error::OTelSdkResult> + Send {
-		use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
-		let is_shutdown = self.is_shutdown.clone();
-		let mut client = self.tonic_client.clone();
-		let resource = self.resource.clone();
-		let handle = self.runtime.clone();
-		async move {
-			if is_shutdown.load(Ordering::Relaxed) {
-				return Err(OTelSdkError::AlreadyShutdown);
-			}
-			// Reuse OTLP transform to convert SDK spans to ResourceSpans
-			let resource_spans = from_span_data(&resource, batch);
-			let req = opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest {
-				resource_spans,
-			};
-			// Drop tonic Response inside the spawned task so guard is released on the Tokio runtime, not on
-			// the BatchProcessor OS thread which has no Tokio context.
-			handle
-				.spawn(async move {
-					client
-						.export(req)
-						.await
-						.map(|_| ())
-						.map_err(|e| e.message().to_string())
-				})
-				.await
-				.map_err(|e| OTelSdkError::InternalFailure(e.to_string()))?
-				.map_err(OTelSdkError::InternalFailure) as OTelSdkResult
-		}
-	}
-
-	fn shutdown(&self) -> opentelemetry_sdk::error::OTelSdkResult {
-		self.is_shutdown.store(true, Ordering::Relaxed);
-		Ok(())
-	}
-
-	fn set_resource(&mut self, res: &opentelemetry_sdk::Resource) {
-		self.resource = res.clone();
-	}
-}
-
 pub(crate) fn to_otel(v: &ValueBag) -> opentelemetry::Value {
 	if let Some(b) = v.to_str() {
 		opentelemetry::Value::String(b.to_string().into())
@@ -472,70 +340,6 @@ pub(crate) fn to_otel(v: &ValueBag) -> opentelemetry::Value {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct PolicyOtelHttpClient {
-	pub(crate) policy_client: crate::proxy::httpproxy::PolicyClient,
-	pub(crate) backend_ref: SimpleBackendReference,
-	pub(crate) runtime: tokio::runtime::Handle,
-	pub(crate) policies: Vec<BackendTrafficPolicy>,
-}
-
-impl opentelemetry_http::HttpClient for PolicyOtelHttpClient {
-	fn send_bytes<'a, 'fut>(
-		&'a self,
-		request: http::Request<bytes::Bytes>,
-	) -> BoxFuture<'fut, Result<http::Response<bytes::Bytes>, HttpError>>
-	where
-		'a: 'fut,
-		Self: 'fut,
-	{
-		self.send_bytes_inner(request)
-	}
-}
-
-impl PolicyOtelHttpClient {
-	// Build the future outside async_trait's outlives bounds so rustc can reuse the
-	// Send proof for PolicyClient. See rust-lang/rust#157595.
-	fn send_bytes_inner(
-		&self,
-		request: http::Request<bytes::Bytes>,
-	) -> BoxFuture<'_, Result<http::Response<bytes::Bytes>, HttpError>> {
-		Box::pin(async move {
-			let client = self.policy_client.clone();
-			let backend_ref = self.backend_ref.clone();
-			let policies = self.policies.clone();
-			let handle = self.runtime.clone();
-
-			let (mut head, body_bytes) = request.into_parts();
-			let mut uri_parts = head.uri.into_parts();
-			uri_parts.scheme = None;
-			uri_parts.authority = None;
-			head.uri = http::Uri::from_parts(uri_parts).map_err(Box::new)?;
-			let req = crate::http::Request::from_parts(head, crate::http::Body::from(body_bytes));
-
-			handle
-				.spawn(async move {
-					let resp = client
-						.call_reference_with_policies_untraced(req, &backend_ref, &policies)
-						.await
-						.map_err(Box::new)?;
-
-					// Release the body and extension pool guards on the Tokio runtime.
-					use http_body_util::BodyExt as _;
-					let (mut parts, body) = resp.into_parts();
-					parts.extensions.clear();
-					let collected = body.collect().await.map_err(Box::new)?;
-					Ok::<_, Box<dyn std::error::Error + Send + Sync>>(http::Response::from_parts(
-						parts,
-						collected.to_bytes(),
-					))
-				})
-				.await
-				.map_err(Box::new)?
-		})
-	}
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct GlobalResourceDefaults {
 	pub(crate) service_name: Option<String>,
 	pub(crate) attrs: Vec<KeyValue>,
@@ -545,58 +349,6 @@ static GLOBAL_RESOURCE_DEFAULTS: OnceCell<GlobalResourceDefaults> = OnceCell::ne
 
 pub(crate) fn global_resource_defaults() -> Option<&'static GlobalResourceDefaults> {
 	GLOBAL_RESOURCE_DEFAULTS.get()
-}
-
-/// Build a tonic ResourceSpans payload from SDK SpanData.
-/// Unblock exports for our custom exporter until https://github.com/open-telemetry/opentelemetry-rust/issues/3147 is addressed.
-fn from_span_data(
-	resource: &opentelemetry_sdk::Resource,
-	spans: Vec<opentelemetry_sdk::trace::SpanData>,
-) -> Vec<opentelemetry_proto::tonic::trace::v1::ResourceSpans> {
-	let resource: opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema =
-		resource.into();
-	// Group spans by their instrumentation scope
-	let scope_map = spans.iter().fold(
-		HashMap::new(),
-		|mut scope_map: HashMap<
-			&opentelemetry::InstrumentationScope,
-			Vec<&opentelemetry_sdk::trace::SpanData>,
-		>,
-		 span| {
-			let instrumentation = &span.instrumentation_scope;
-			scope_map.entry(instrumentation).or_default().push(span);
-			scope_map
-		},
-	);
-
-	// Convert the grouped spans into ScopeSpans
-	let scope_spans = scope_map
-		.into_iter()
-		.map(
-			|(instrumentation, span_records)| opentelemetry_proto::tonic::trace::v1::ScopeSpans {
-				scope: Some((instrumentation, None).into()),
-				schema_url: instrumentation
-					.schema_url()
-					.map(ToOwned::to_owned)
-					.unwrap_or_default(),
-				spans: span_records
-					.into_iter()
-					.map(|span_data| span_data.clone().into())
-					.collect(),
-			},
-		)
-		.collect();
-	// We currently do not extract resource attributes; send empty resource payload.
-	// This is sufficient for collector ingestion and can be enhanced later if needed.
-	vec![opentelemetry_proto::tonic::trace::v1::ResourceSpans {
-		resource: Some(opentelemetry_proto::tonic::resource::v1::Resource {
-			attributes: resource.attributes.0.clone(),
-			dropped_attributes_count: 0,
-			entity_refs: vec![],
-		}),
-		schema_url: String::new(),
-		scope_spans,
-	}]
 }
 
 /// Initialize defaults using gateway name/namespace from config.

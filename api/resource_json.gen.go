@@ -886,6 +886,39 @@ func (this *FrontendPolicySpec_Logging_OtlpAccessLog) UnmarshalJSON(b []byte) er
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for FrontendPolicySpec_OtlpExport
+func (this *FrontendPolicySpec_OtlpExport) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for FrontendPolicySpec_OtlpExport
+func (this *FrontendPolicySpec_OtlpExport) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for FrontendPolicySpec_OtlpExport_Batch
+func (this *FrontendPolicySpec_OtlpExport_Batch) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for FrontendPolicySpec_OtlpExport_Batch
+func (this *FrontendPolicySpec_OtlpExport_Batch) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for FrontendPolicySpec_OtlpExport_Queue
+func (this *FrontendPolicySpec_OtlpExport_Queue) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for FrontendPolicySpec_OtlpExport_Queue
+func (this *FrontendPolicySpec_OtlpExport_Queue) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for FrontendPolicySpec_Tracing
 func (this *FrontendPolicySpec_Tracing) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)

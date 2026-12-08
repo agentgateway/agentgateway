@@ -11886,13 +11886,14 @@
       ]
     },
     "OtlpLoggingConfig": {
+      "description": "A backend reference for an HTTP callout that supports `retry`.",
       "type": "object",
       "properties": {
         "policies": {
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -11929,6 +11930,17 @@
         "path": {
           "description": "OTLP HTTP path used to export logs.",
           "type": "string"
+        },
+        "export": {
+          "description": "Batching and queueing of exported logs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "unevaluatedProperties": false,
@@ -12025,6 +12037,99 @@
         }
       ]
     },
+    "OtlpExport": {
+      "description": "Batching and queueing of OTLP exports.",
+      "type": "object",
+      "properties": {
+        "batch": {
+          "description": "Limits on a single export request.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExportBatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queue": {
+          "description": "Limits on records waiting or being exported. Records over these limits are dropped.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExportQueue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concurrency": {
+          "description": "Maximum number of export requests in flight. Defaults to 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "OtlpExportBatch": {
+      "type": "object",
+      "properties": {
+        "maxRecords": {
+          "description": "Maximum number of records in one export request. Defaults to 512.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "maxBytes": {
+          "description": "Maximum encoded size of one export request, in bytes. A single larger record is sent alone.\nDefaults to 4MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1
+        },
+        "interval": {
+          "description": "Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s\nfor traces.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "OtlpExportQueue": {
+      "type": "object",
+      "properties": {
+        "maxRecords": {
+          "description": "Maximum number of records waiting or being exported. Defaults to 65536.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "maxBytes": {
+          "description": "Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "DatabaseLoggingConfig": {
       "type": "object",
       "properties": {
@@ -12071,7 +12176,7 @@
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -12152,6 +12257,17 @@
           "description": "OTLP protocol used to export traces. Defaults to HTTP.",
           "$ref": "#/$defs/TracingProtocol",
           "default": "grpc"
+        },
+        "export": {
+          "description": "Batching and queueing of exported spans.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "unevaluatedProperties": false,

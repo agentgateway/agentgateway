@@ -2308,6 +2308,7 @@ config:
 	let tracing = v.get("frontendPolicies").unwrap().get("tracing").unwrap();
 	let policies = tracing
 		.get("policies")
+		.and_then(|p| p.get("policies"))
 		.and_then(serde_json::Value::as_array)
 		.expect("https tracing endpoint should add backend TLS policy");
 	assert!(
