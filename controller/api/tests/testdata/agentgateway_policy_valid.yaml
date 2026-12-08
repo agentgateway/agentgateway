@@ -1898,3 +1898,21 @@ spec:
           signingKeyRef:
             name: oidc-client-key
       redirectURI: https://app.example.com/oauth/callback
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-auth-anthropic-workload-identity
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  backend:
+    auth:
+      anthropicWorkloadIdentity:
+        identityTokenFile: /var/run/secrets/anthropic.com/token
+        federationRuleId: fdrl_test
+        organizationId: 00000000-0000-0000-0000-000000000000
+        serviceAccountId: svac_test
+        workspaceId: wrkspc_test
