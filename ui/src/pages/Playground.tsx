@@ -33,7 +33,7 @@ import { providerLabel } from '@/config';
 import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy, waitForLlmCors } from '@/cors';
 import { hasKeyValue, keyLabel } from '@/credentialDisplay';
-import { llmPlaygroundEndpoint, mcpPlaygroundEndpoint } from '@/gatewayUrls';
+import { isSameOriginUrl, llmGatewayOrigin, mcpPlaygroundEndpoint } from '@/gatewayUrls';
 import {
 	useConfigResourcesByKind,
 	useLlmClientData,
@@ -158,8 +158,11 @@ export function PlaygroundPage() {
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
 	const [model, setModel] = useState(() => queryModel() ?? storedModel);
 	const endpoints = runtime.data?.config?.endpoints;
-	const llmEndpoint = llmPlaygroundEndpoint(endpoints?.llm);
-	const llmBaseUrl = llmEndpoint.baseUrl;
+	const derivedLlmBaseUrl = llmGatewayOrigin(endpoints?.llm);
+	const [baseUrlOverride, setBaseUrlOverride] = useState('');
+	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
+	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
+	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
 	const [apiKeyMode, setApiKeyMode] = useState<'saved' | 'raw'>(() => storedApiKeyMode());
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
@@ -228,7 +231,7 @@ export function PlaygroundPage() {
 	const needsCors =
 		applyCors.isPending ||
 		applyCors.isError ||
-		(llmPolicyQuery.data && !llmEndpoint.sameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
+		(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
 	const needsMcpCors =
 		mcpEnabled && mcpCors && !mcpEndpoint.sameOrigin
 			? corsNeedsUpdate(mcpCors.policy, 'mcp')
@@ -242,6 +245,7 @@ export function PlaygroundPage() {
 		apiKeyMode,
 		virtualKeysCount: rawVirtualKeys.length
 	});
+	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
 	if (applyCors.isPending || applyCors.isError)
 		sendBlockers.push('Waiting for the LLM CORS policy.');
 	const corsSaving = upsertPolicy.isPending || applyCors.isPending;
@@ -583,6 +587,21 @@ export function PlaygroundPage() {
 						<h3>Configuration</h3>
 					</div>
 					<div className="playground-setup-bar">
+						<div className="playground-control-row">
+							<Field
+								label="Gateway base URL"
+								hint="Requests are sent to /v1/chat/completions under this URL."
+							>
+								<Input
+									value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
+									onChange={event => {
+										setBaseUrlTouched(true);
+										setBaseUrlOverride(event.target.value);
+									}}
+									placeholder={derivedLlmBaseUrl}
+								/>
+							</Field>
+						</div>
 						<div className="playground-control-row">
 							<FieldGroup label="Model">
 								<Dropdown
