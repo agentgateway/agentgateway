@@ -1,0 +1,16 @@
+model_list:
+- model_name: team/chat
+  litellm_params:
+    model: unknown/model
+- model_name: team-chat
+  litellm_params:
+    model: openai/gpt-4o-mini
+- model_name: team-chat
+  litellm_params:
+    model: anthropic/claude-haiku-4
+- model_name: imported/litellm/team-chat/3
+  litellm_params:
+    model: openai/o1-mini
+router_settings:
+  model_group_alias:
+    imported/litellm/team-chat/4: imported/litellm/team-chat/3
