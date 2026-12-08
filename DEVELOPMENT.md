@@ -133,7 +133,7 @@ Requirements (in addition to the above):
 - [ctlptl](https://github.com/tilt-dev/ctlptl) - used to create a Kind cluster with a local registry
 - [cross](https://github.com/cross-rs/cross) - required for ensuring the Rust backend compiles (or cross-compiles) for Linux
 - Docker (or Podman) — required by both Kind and `cross`
-- Go 1.22+ (for the controller)
+- The Go toolchain pinned in [go.mod](go.mod) (for the controller)
 
 >NOTE: On Apple Silicon Macs, Tilt runs the `cross` build container as `linux/amd64` because the
 >default `cross` image for `aarch64-unknown-linux-gnu` does not publish a `linux/arm64` manifest.
