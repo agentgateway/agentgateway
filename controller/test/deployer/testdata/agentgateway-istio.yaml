@@ -22,6 +22,20 @@ spec:
     trustDomain: not.cluster.local
     clusterId: cluster-1
     network: network-1
+  env:
+  - name: SECRET_TTL
+    value: 10m
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: istio-1-30
+  namespace: istio-system
+data:
+  mesh: |
+    defaultConfig:
+      proxyMetadata:
+        SECRET_TTL: 5m
 ---
 kind: Gateway
 apiVersion: gateway.networking.k8s.io/v1

@@ -137,6 +137,7 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 			InputFile: "agentgateway-istio",
 			Settings: &apisettings.Settings{
 				IstioRevision:  "1-30",
+				IstioNamespace: "istio-system",
 				IstioCaAddress: "https://custom-ca.istio-system.svc:15012",
 			},
 			Validate: func(t *testing.T, outputYaml string) {
@@ -151,6 +152,10 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 					"deployment should set the correct value for NETWORK")
 				assert.Contains(t, outputYaml, "not.cluster.local",
 					"explicit params trustDomain should be used as-is")
+				assert.Contains(t, outputYaml, "value: 10m",
+					"params env should take precedence over mesh proxyMetadata")
+				assert.NotContains(t, outputYaml, "value: 5m",
+					"mesh proxyMetadata should not override params env")
 			},
 		},
 		{
@@ -177,6 +182,8 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 					"deployment should set TRUST_DOMAIN env var")
 				assert.Contains(t, outputYaml, "custom.example.com",
 					"trust domain should be auto-detected from the revisioned mesh ConfigMap")
+				assert.Contains(t, outputYaml, "SECRET_TTL",
+					"mesh proxyMetadata should be set as env vars")
 			},
 		},
 		{
