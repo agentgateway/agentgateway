@@ -34,6 +34,9 @@ pub struct Request {
 	pub parallel_tool_calls: Option<bool>,
 	/// Request-wide automatic cache mark.
 	pub cache: Option<CacheMark>,
+	/// Processing tier the client asked for, as an OpenAI `service_tier` value; Anthropic
+	/// fast mode reads as `"priority"`. `None` keeps the destination's default.
+	pub service_tier: Option<String>,
 }
 
 /// The leading system prompt in the shape the client sent it.
