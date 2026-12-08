@@ -268,7 +268,7 @@
           ]
         },
         "eccCurve": {
-          "description": "Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf\ncertificates. Defaults to P256.",
+          "description": "Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf\ncertificates. Defaults to P384.",
           "anyOf": [
             {
               "$ref": "#/$defs/EccCurve"
