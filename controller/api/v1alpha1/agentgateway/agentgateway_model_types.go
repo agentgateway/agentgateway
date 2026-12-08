@@ -148,6 +148,9 @@ type ModelPolicies struct {
 	Auth *ModelBackendAuth `json:"auth,omitempty"`
 
 	// External authentication configuration for requests sent to this model provider.
+	// Takes precedence over backend-level `extAuth` policies attached at broader
+	// scopes (for example, on the parent Gateway or HTTPRoute); at most one
+	// backend-level `extAuth` executes per upstream call.
 	// +kubebuilder:validation:XValidation:rule="[has(self.backendRef),has(self.url)].filter(x,x==true).size() == 1",message="exactly one of backendRef or url must be set"
 	// +kubebuilder:validation:XValidation:rule="[has(self.grpc),has(self.http)].filter(x,x==true).size() == 1",message="exactly one of the fields in [grpc http] must be set"
 	// +optional

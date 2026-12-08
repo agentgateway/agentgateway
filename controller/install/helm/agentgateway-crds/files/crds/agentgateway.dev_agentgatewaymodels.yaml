@@ -1439,8 +1439,11 @@ spec:
                     - policy
                     type: object
                   extAuth:
-                    description: External authentication configuration for requests
-                      sent to this model provider.
+                    description: |-
+                      External authentication configuration for requests sent to this model provider.
+                      Takes precedence over backend-level `extAuth` policies attached at broader
+                      scopes (for example, on the parent Gateway or HTTPRoute); at most one
+                      backend-level `extAuth` executes per upstream call.
                     properties:
                       backendRef:
                         description: Backend for this policy; mutually exclusive with
