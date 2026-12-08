@@ -2080,6 +2080,7 @@ test('multiple listeners is available again after switching a gateway back to HT
 		gateways?: Record<string, { listeners?: unknown[]; protocol?: string | null }>;
 	};
 	const created = Object.values(saved.gateways ?? {}).find(item => item.listeners?.length);
+	expect(created).toBeDefined();
 	expect(created?.protocol ?? null).toBeNull();
 });
 

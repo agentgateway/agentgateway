@@ -404,7 +404,7 @@ export function Drawer(props: {
 	footer?: ReactNode | ((requestClose: () => void, dirty: boolean) => ReactNode);
 	headerActions?: ReactNode;
 	onClose: () => void;
-	// Nested drawers show a back button; by default it closes this drawer, revealing the one below.
+	// Nested drawers with onBack show a back button that returns to the drawer below.
 	onBack?: () => void;
 	backLabel?: string;
 	variant?: 'default' | 'nested';
@@ -571,6 +571,7 @@ export function Drawer(props: {
 
 	// A nested drawer gets its own transparent mask, so outside clicks close only it.
 	const nested = props.variant === 'nested';
+	const onBack = props.onBack;
 	return (
 		<>
 			<AntDrawer
@@ -584,12 +585,12 @@ export function Drawer(props: {
 				closable={false}
 				title={
 					<div className="drawer-title">
-						{nested && props.onBack ? (
+						{nested && onBack ? (
 							<Tooltip content={props.backLabel ?? 'Back'}>
 								<Button
 									aria-label={props.backLabel ?? 'Back'}
 									icon={<ArrowLeft size={17} />}
-									onClick={() => requestExit(props.onBack ?? props.onClose)}
+									onClick={() => requestExit(onBack)}
 								/>
 							</Tooltip>
 						) : null}

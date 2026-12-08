@@ -627,11 +627,9 @@ function GatewayEditor(props: {
 							options={gatewayProtocolOptions}
 							onChange={value => {
 								const nextProtocol = value as GatewayProtocol;
-								// No protocol means HTTP, so HTTP leaves the key out.
-								const { protocol: _previous, ...rest } = gateway;
 								setGateway({
-									...rest,
-									...(nextProtocol === 'HTTP' ? {} : { protocol: nextProtocol }),
+									...gateway,
+									protocol: nextProtocol,
 									tls: nextProtocol === 'HTTPS' || nextProtocol === 'TLS' ? gateway.tls : null
 								});
 								if (nextProtocol === 'HTTP' || nextProtocol === 'TCP') {
