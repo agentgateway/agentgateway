@@ -1658,6 +1658,7 @@ impl Listener {
 		s: &proto::agent::Listener,
 		diagnostics: &mut Diagnostics,
 		dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
+		oidc_cookie_encoder: Option<&http::sessionpersistence::Encoder>,
 	) -> Result<(Self, BindKey), ProtoError> {
 		let proto = proto::agent::Protocol::try_from(s.protocol)?;
 		let protocol =
@@ -1675,7 +1676,7 @@ impl Listener {
 			inline_policies: s
 				.traffic_policies
 				.iter()
-				.map(|policy| traffic_policy_from_proto(policy, diagnostics))
+				.map(|policy| traffic_policy_from_proto(policy, oidc_cookie_encoder, diagnostics))
 				.collect::<Result<Vec<_>, _>>()?,
 			error: s.error.as_deref().map(strng::new),
 		};
@@ -1727,6 +1728,7 @@ impl TCPRoute {
 impl Route {
 	pub fn from_xds(
 		s: &proto::agent::Route,
+		oidc_cookie_encoder: Option<&http::sessionpersistence::Encoder>,
 		diagnostics: &mut Diagnostics,
 	) -> Result<(Self, ListenerKey, Option<RouteGroupKey>), ProtoError> {
 		let name: RouteName = s
@@ -1755,7 +1757,7 @@ impl Route {
 			inline_policies: s
 				.traffic_policies
 				.iter()
-				.map(|policy| traffic_policy_from_proto(policy, diagnostics))
+				.map(|policy| traffic_policy_from_proto(policy, oidc_cookie_encoder, diagnostics))
 				.collect::<Result<Vec<_>, _>>()?,
 		};
 		Ok((
@@ -2833,11 +2835,80 @@ fn convert_health(
 	}
 }
 
+fn oidc_from_proto(
+	oidc: &proto::agent::traffic_policy_spec::Oidc,
+	oidc_cookie_encoder: Option<&http::sessionpersistence::Encoder>,
+) -> Result<http::oidc::OidcPolicy, ProtoError> {
+	use crate::types::proto::agent::traffic_policy_spec::oidc as po;
+	let Some(oidc_cookie_encoder) = oidc_cookie_encoder else {
+		return Err(ProtoError::Generic(
+			"oidc requires a cookie encryption key; set OIDC_COOKIE_SECRET".to_string(),
+		));
+	};
+	for (field, value) in [
+		("policy_id", &oidc.policy_id),
+		("client_id", &oidc.client_id),
+		("client_secret", &oidc.client_secret),
+	] {
+		if value.is_empty() {
+			return Err(ProtoError::Generic(format!("oidc {field} is required")));
+		}
+	}
+	let config_err = |e: http::oidc::Error| ProtoError::Generic(format!("invalid oidc policy: {e}"));
+	let endpoint = |field: &str, value: &str| {
+		http::oidc::ProviderEndpoint::try_from(value)
+			.map_err(|e| ProtoError::Generic(format!("invalid oidc {field}: {e}")))
+	};
+	let login = oidc.login.as_ref().map(|l| http::oidc::OidcLogin {
+		path: l.path.clone(),
+		redirect: l.redirect.clone(),
+	});
+	let logout = oidc.logout.as_ref().map(|l| http::oidc::OidcLogout {
+		path: l.path.clone(),
+		redirect: l.redirect.clone(),
+	});
+	let redirect_uri =
+		http::oidc::validate_endpoints(oidc.redirect_uri.clone(), login.as_ref(), logout.as_ref())
+			.map_err(config_err)?;
+	http::oidc::PreparedOidcPolicy {
+		provider: http::oidc::PreparedOidcProvider {
+			issuer: oidc.issuer.clone(),
+			authorization_endpoint: endpoint("authorization endpoint", &oidc.authorization_endpoint)?,
+			token_endpoint: endpoint("token endpoint", &oidc.token_endpoint)?,
+			token_endpoint_auth: match po::TokenEndpointAuth::try_from(oidc.token_endpoint_auth)? {
+				po::TokenEndpointAuth::ClientSecretBasic => {
+					http::oidc::TokenEndpointAuth::ClientSecretBasic
+				},
+				po::TokenEndpointAuth::ClientSecretPost => http::oidc::TokenEndpointAuth::ClientSecretPost,
+			},
+			id_token_jwks: serde_json::from_str(&oidc.jwks_inline)?,
+		},
+		client_id: oidc.client_id.clone(),
+		client_secret: oidc.client_secret.clone().into(),
+		redirect_uri,
+		scopes: oidc.scopes.clone(),
+		session_ttl: oidc.session_ttl.map(TryInto::try_into).transpose()?,
+		login,
+		logout,
+		credentials: match po::Credentials::try_from(oidc.credentials)? {
+			po::Credentials::Session => http::oidc::OidcCredentials::Session,
+			po::Credentials::SessionOrBearer => http::oidc::OidcCredentials::SessionOrBearer,
+			po::Credentials::Permissive => http::oidc::OidcCredentials::Permissive,
+		},
+	}
+	.compile(
+		http::oidc::PolicyId::policy(&oidc.policy_id),
+		oidc_cookie_encoder,
+	)
+	.map_err(config_err)
+}
+
 fn phased_traffic_policy_from_proto(
 	spec: &proto::agent::TrafficPolicySpec,
+	oidc_cookie_encoder: Option<&http::sessionpersistence::Encoder>,
 	diagnostics: &mut Diagnostics,
 ) -> Result<PhasedTrafficPolicy, ProtoError> {
-	let tp = traffic_policy_from_proto(spec, diagnostics)?;
+	let tp = traffic_policy_from_proto(spec, oidc_cookie_encoder, diagnostics)?;
 	Ok(PhasedTrafficPolicy {
 		phase: match proto::agent::traffic_policy_spec::PolicyPhase::try_from(spec.phase)? {
 			proto::agent::traffic_policy_spec::PolicyPhase::Route => PolicyPhase::Route,
@@ -2849,6 +2920,7 @@ fn phased_traffic_policy_from_proto(
 
 fn traffic_policy_from_proto(
 	spec: &proto::agent::TrafficPolicySpec,
+	oidc_cookie_encoder: Option<&http::sessionpersistence::Encoder>,
 	diagnostics: &mut Diagnostics,
 ) -> Result<TrafficPolicy, ProtoError> {
 	use crate::types::proto::agent::traffic_policy_spec as tps;
@@ -3261,6 +3333,10 @@ fn traffic_policy_from_proto(
 			})
 			.map_err(|e| ProtoError::Generic(e.to_string()))?,
 		)),
+		Some(tps::Kind::Oidc(oidc)) => TrafficPolicy::Oidc(RequestPolicy::single(oidc_from_proto(
+			oidc,
+			oidc_cookie_encoder,
+		)?)),
 		Some(tps::Kind::BasicAuth(ba)) => {
 			let mode = match tps::basic_authentication::Mode::try_from(ba.mode)
 				.map_err(|_| ProtoError::EnumParse("invalid Basic Auth mode".to_string()))?
@@ -4148,6 +4224,7 @@ fn policy_target_from_proto(t: &proto::agent::PolicyTarget) -> Result<PolicyTarg
 
 pub(crate) fn targeted_policy_from_proto(
 	p: &proto::agent::Policy,
+	oidc_cookie_encoder: Option<&http::sessionpersistence::Encoder>,
 	diagnostics: &mut Diagnostics,
 ) -> Result<TargetedPolicy, ProtoError> {
 	use crate::types::proto::agent::policy as pol;
@@ -4159,16 +4236,20 @@ pub(crate) fn targeted_policy_from_proto(
 		.and_then(policy_target_from_proto)?;
 
 	let policy = match &p.kind {
-		Some(pol::Kind::Traffic(spec)) => {
-			PolicyType::Traffic(phased_traffic_policy_from_proto(spec, diagnostics)?)
-		},
+		Some(pol::Kind::Traffic(spec)) => PolicyType::Traffic(phased_traffic_policy_from_proto(
+			spec,
+			oidc_cookie_encoder,
+			diagnostics,
+		)?),
 		Some(pol::Kind::Backend(spec)) => {
 			PolicyType::Backend(backend_policy_from_proto(spec, diagnostics)?)
 		},
 		Some(pol::Kind::Frontend(spec)) => {
 			PolicyType::Frontend(frontend_policy_from_proto(spec, diagnostics)?)
 		},
-		Some(pol::Kind::Conditional(cond)) => conditional_policy_from_proto(cond, diagnostics)?,
+		Some(pol::Kind::Conditional(cond)) => {
+			conditional_policy_from_proto(cond, oidc_cookie_encoder, diagnostics)?
+		},
 		None => return Err(ProtoError::MissingRequiredField),
 	};
 
@@ -4209,6 +4290,7 @@ fn policy_inheritance_from_proto(inheritance: i32) -> PolicyInheritance {
 
 fn conditional_policy_from_proto(
 	cond: &proto::agent::ConditionalPolicies,
+	oidc_cookie_encoder: Option<&http::sessionpersistence::Encoder>,
 	diagnostics: &mut Diagnostics,
 ) -> Result<PolicyType, ProtoError> {
 	use crate::types::proto::agent::conditional_policy as cp;
@@ -4221,7 +4303,8 @@ fn conditional_policy_from_proto(
 		};
 		match kind {
 			cp::Kind::Traffic(spec) => {
-				let traffic_policy = phased_traffic_policy_from_proto(spec, diagnostics)?;
+				let traffic_policy =
+					phased_traffic_policy_from_proto(spec, oidc_cookie_encoder, diagnostics)?;
 				let policy_kind = traffic_policy_kind_name(&traffic_policy.policy);
 				let policy_phase = traffic_policy.phase;
 				if let Some((expected_kind, expected_phase)) = expected_shape {
@@ -5236,7 +5319,7 @@ mod tests {
 			)),
 		};
 
-		let policy = targeted_policy_from_proto(&policy, &mut Diagnostics::default())?;
+		let policy = targeted_policy_from_proto(&policy, None, &mut Diagnostics::default())?;
 		assert_eq!(policy.creation_timestamp, 123);
 		let PolicyType::Traffic(PhasedTrafficPolicy {
 			policy: TrafficPolicy::RequestHeaderModifier(policies),
@@ -5277,11 +5360,12 @@ mod tests {
 
 		let err = targeted_policy_from_proto(
 			&policy(Some("server".to_string())),
+			None,
 			&mut Diagnostics::default(),
 		)
 		.unwrap_err();
 		assert!(err.to_string().contains("mcpAuthorization"), "{err}");
-		targeted_policy_from_proto(&policy(None), &mut Diagnostics::default()).unwrap();
+		targeted_policy_from_proto(&policy(None), None, &mut Diagnostics::default()).unwrap();
 	}
 
 	#[test]
@@ -5312,7 +5396,7 @@ mod tests {
 			)),
 		};
 
-		let policy = targeted_policy_from_proto(&policy, &mut Diagnostics::default())?;
+		let policy = targeted_policy_from_proto(&policy, None, &mut Diagnostics::default())?;
 		let PolicyType::Traffic(PhasedTrafficPolicy {
 			policy: TrafficPolicy::RequestHeaderModifier(policies),
 			..
@@ -5349,7 +5433,7 @@ mod tests {
 		};
 
 		let mut diagnostics = Diagnostics::default();
-		let policy = targeted_policy_from_proto(&policy, &mut diagnostics)?;
+		let policy = targeted_policy_from_proto(&policy, None, &mut diagnostics)?;
 		let PolicyType::Traffic(PhasedTrafficPolicy {
 			policy: TrafficPolicy::RequestHeaderModifier(policies),
 			..
@@ -5422,7 +5506,7 @@ mod tests {
 			)),
 		};
 
-		let policy = targeted_policy_from_proto(&policy, &mut Diagnostics::default())?;
+		let policy = targeted_policy_from_proto(&policy, None, &mut Diagnostics::default())?;
 		let PolicyType::Traffic(PhasedTrafficPolicy {
 			policy: TrafficPolicy::LocalRateLimit(policies),
 			..
@@ -5463,7 +5547,7 @@ mod tests {
 			)),
 		};
 
-		let err = targeted_policy_from_proto(&policy, &mut Diagnostics::default())
+		let err = targeted_policy_from_proto(&policy, None, &mut Diagnostics::default())
 			.expect_err("mixed conditional traffic kinds should be rejected");
 		assert!(
 			err
@@ -5511,7 +5595,7 @@ mod tests {
 		};
 
 		let mut diagnostics = Diagnostics::default();
-		let policy = traffic_policy_from_proto(&spec, &mut diagnostics)?;
+		let policy = traffic_policy_from_proto(&spec, None, &mut diagnostics)?;
 		let warnings = diagnostics.into_warnings();
 		assert_eq!(warnings.len(), 1);
 		assert!(warnings[0].contains("failed to create JWT provider"));
@@ -5554,7 +5638,8 @@ mod tests {
 			..Default::default()
 		};
 		let mut diagnostics = Diagnostics::default();
-		let TrafficPolicy::JwtAuth(policy) = traffic_policy_from_proto(&spec, &mut diagnostics)? else {
+		let TrafficPolicy::JwtAuth(policy) = traffic_policy_from_proto(&spec, None, &mut diagnostics)?
+		else {
 			panic!("expected JWT auth policy");
 		};
 		let jwt = &policy.iter().next().expect("expected JWT policy").pol;
@@ -5611,7 +5696,7 @@ mod tests {
 			kind: Some(proto::agent::traffic_policy_spec::Kind::Csrf(csrf_spec)),
 		};
 
-		let policy = traffic_policy_from_proto(&spec, &mut Diagnostics::default())?;
+		let policy = traffic_policy_from_proto(&spec, None, &mut Diagnostics::default())?;
 
 		if let TrafficPolicy::Csrf(_csrf_policy) = policy {
 			// We can't directly access the HashSet since it's private, but we can test
@@ -5641,7 +5726,7 @@ mod tests {
 			)),
 		};
 
-		let policy = traffic_policy_from_proto(&spec, &mut Diagnostics::default())?;
+		let policy = traffic_policy_from_proto(&spec, None, &mut Diagnostics::default())?;
 		let TrafficPolicy::ExtProc(policy) = policy else {
 			panic!("expected ext_proc policy");
 		};
@@ -5691,7 +5776,7 @@ mod tests {
 			)),
 		};
 
-		let policy = traffic_policy_from_proto(&spec, &mut Diagnostics::default())?;
+		let policy = traffic_policy_from_proto(&spec, None, &mut Diagnostics::default())?;
 		let TrafficPolicy::ExtProc(policy) = policy else {
 			panic!("expected ext_proc policy");
 		};
@@ -5730,7 +5815,7 @@ mod tests {
 			)),
 		};
 
-		let policy = traffic_policy_from_proto(&spec, &mut Diagnostics::default())?;
+		let policy = traffic_policy_from_proto(&spec, None, &mut Diagnostics::default())?;
 		let TrafficPolicy::ExtProc(policy) = policy else {
 			panic!("expected ext_proc policy");
 		};
@@ -7382,6 +7467,7 @@ mod tests {
 				vec![Algorithm::Zstd as i32, Algorithm::Brotli as i32],
 				vec![Algorithm::Gzip as i32],
 			),
+			None,
 			&mut Diagnostics::default(),
 		)
 		.unwrap();
@@ -7416,7 +7502,8 @@ mod tests {
 			(gzip(), vec![]),
 		] {
 			assert!(
-				traffic_policy_from_proto(&spec(response, request), &mut Diagnostics::default()).is_err(),
+				traffic_policy_from_proto(&spec(response, request), None, &mut Diagnostics::default())
+					.is_err(),
 				"unknown or empty algorithms must be rejected"
 			);
 		}

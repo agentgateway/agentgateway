@@ -24,24 +24,26 @@ struct OidcDiscoveryDocument {
 	token_endpoint_auth_methods_supported: Option<Vec<String>>,
 }
 
-struct PreparedOidcProvider {
-	issuer: String,
-	authorization_endpoint: ProviderEndpoint,
-	token_endpoint: ProviderEndpoint,
-	token_endpoint_auth: TokenEndpointAuth,
-	id_token_jwks: JwkSet,
+/// Provider metadata with every remote source already loaded.
+pub(crate) struct PreparedOidcProvider {
+	pub issuer: String,
+	pub authorization_endpoint: ProviderEndpoint,
+	pub token_endpoint: ProviderEndpoint,
+	pub token_endpoint_auth: TokenEndpointAuth,
+	pub id_token_jwks: JwkSet,
 }
 
-struct PreparedOidcPolicy {
-	provider: PreparedOidcProvider,
-	client_id: String,
-	client_secret: SecretString,
-	redirect_uri: RedirectUri,
-	scopes: Vec<String>,
-	session_ttl: Option<Duration>,
-	login: Option<OidcLogin>,
-	logout: Option<OidcLogout>,
-	credentials: OidcCredentials,
+/// An OIDC policy with every remote source already loaded and its endpoints validated.
+pub(crate) struct PreparedOidcPolicy {
+	pub provider: PreparedOidcProvider,
+	pub client_id: String,
+	pub client_secret: SecretString,
+	pub redirect_uri: RedirectUri,
+	pub scopes: Vec<String>,
+	pub session_ttl: Option<Duration>,
+	pub login: Option<OidcLogin>,
+	pub logout: Option<OidcLogout>,
+	pub credentials: OidcCredentials,
 }
 
 /// Credentials an OIDC policy accepts.
@@ -226,56 +228,7 @@ impl LocalOidcConfig {
 			logout,
 			credentials,
 		} = self;
-		let redirect_uri = RedirectUri::parse(redirect_uri)?;
-		let mut endpoints = vec![redirect_uri.callback_path.as_str()];
-		let mut login_destination = None;
-		for (name, endpoint, destination) in [
-			(
-				"login",
-				login.as_ref().map(|v| &v.path),
-				login.as_ref().and_then(|v| v.redirect.as_ref()),
-			),
-			(
-				"logout",
-				logout.as_ref().map(|v| &v.path),
-				logout.as_ref().and_then(|v| v.redirect.as_ref()),
-			),
-		] {
-			if let Some(endpoint) = endpoint {
-				let parsed = endpoint.parse::<http::uri::PathAndQuery>().ok();
-				if session::normalize_original_uri(parsed.as_ref()) != *endpoint
-					|| parsed.as_ref().is_none_or(|v| v.query().is_some())
-					|| endpoint.contains('#')
-					|| endpoints.contains(&endpoint.as_str())
-				{
-					return Err(Error::Config(format!(
-						"{name}.path must be a distinct local path without a query"
-					)));
-				}
-				endpoints.push(endpoint);
-			}
-			if let Some(destination) = destination {
-				let parsed = destination.parse::<http::uri::PathAndQuery>().ok();
-				if session::normalize_original_uri(parsed.as_ref()) != *destination
-					|| destination.contains('#')
-				{
-					return Err(Error::Config(format!(
-						"{name}.redirect must be a safe local path"
-					)));
-				}
-				if name == "login" {
-					login_destination = parsed;
-				}
-			}
-		}
-		// All endpoints are now known, including logout, which is validated after login.
-		if let Some(path) = login_destination
-			&& endpoints.contains(&path.path())
-		{
-			return Err(Error::Config(
-				"login.redirect must differ from the login, logout, and callback paths".into(),
-			));
-		}
+		let redirect_uri = validate_endpoints(redirect_uri, login.as_ref(), logout.as_ref())?;
 		let explicit_field_count = usize::from(authorization_endpoint.is_some())
 			+ usize::from(token_endpoint.is_some())
 			+ usize::from(jwks.is_some());
@@ -339,6 +292,66 @@ impl LocalOidcConfig {
 			credentials: credentials.unwrap_or_default(),
 		})
 	}
+}
+
+/// Parses the redirect URI and checks that the login, logout, and callback paths are distinct
+/// local paths.
+pub(crate) fn validate_endpoints(
+	redirect_uri: String,
+	login: Option<&OidcLogin>,
+	logout: Option<&OidcLogout>,
+) -> Result<RedirectUri, Error> {
+	let redirect_uri = RedirectUri::parse(redirect_uri)?;
+	let mut endpoints = vec![redirect_uri.callback_path.as_str()];
+	let mut login_destination = None;
+	for (name, endpoint, destination) in [
+		(
+			"login",
+			login.map(|v| &v.path),
+			login.and_then(|v| v.redirect.as_ref()),
+		),
+		(
+			"logout",
+			logout.map(|v| &v.path),
+			logout.and_then(|v| v.redirect.as_ref()),
+		),
+	] {
+		if let Some(endpoint) = endpoint {
+			let parsed = endpoint.parse::<http::uri::PathAndQuery>().ok();
+			if session::normalize_original_uri(parsed.as_ref()) != *endpoint
+				|| parsed.as_ref().is_none_or(|v| v.query().is_some())
+				|| endpoint.contains('#')
+				|| endpoints.contains(&endpoint.as_str())
+			{
+				return Err(Error::Config(format!(
+					"{name}.path must be a distinct local path without a query"
+				)));
+			}
+			endpoints.push(endpoint);
+		}
+		if let Some(destination) = destination {
+			let parsed = destination.parse::<http::uri::PathAndQuery>().ok();
+			if session::normalize_original_uri(parsed.as_ref()) != *destination
+				|| destination.contains('#')
+			{
+				return Err(Error::Config(format!(
+					"{name}.redirect must be a safe local path"
+				)));
+			}
+			if name == "login" {
+				login_destination = parsed;
+			}
+		}
+	}
+	// All endpoints are now known, including logout, which is validated after login.
+	if let Some(path) = login_destination
+		&& endpoints.contains(&path.path())
+	{
+		return Err(Error::Config(
+			"login.redirect must differ from the login, logout, and callback paths".into(),
+		));
+	}
+	Ok(redirect_uri)
 }
 
 async fn discover_provider_metadata(
@@ -460,7 +473,7 @@ impl PreparedOidcProvider {
 }
 
 impl PreparedOidcPolicy {
-	fn compile(
+	pub(crate) fn compile(
 		self,
 		policy_id: PolicyId,
 		oidc_cookie_encoder: &crate::http::sessionpersistence::Encoder,
