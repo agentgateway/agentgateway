@@ -53,20 +53,6 @@ use crate::store;
 pub const LOCAL_LISTENER_NAME: &str = "llm";
 pub const LOCAL_ROUTE_NAME: &str = "llm:request";
 
-fn set_default_anthropic_version(headers: &mut HeaderMap) {
-	headers
-		.entry("anthropic-version")
-		.or_insert(HeaderValue::from_static(anthropic::ANTHROPIC_VERSION));
-}
-
-#[cfg(test)]
-mod anthropic_tests;
-#[cfg(test)]
-mod gemini_tests;
-
-#[cfg(test)]
-mod tests;
-
 fn normalize_sse_response_headers(mut resp: Response) -> Response {
 	resp.headers_mut().insert(
 		header::CONTENT_TYPE,
@@ -316,6 +302,8 @@ struct ChatTranslation {
 struct RenderedChatRequest {
 	body: Vec<u8>,
 	provider_state: Option<ProviderState>,
+	/// Adds `FAST_MODE_BETA`; `setup_request` drops it where the destination does not allow it.
+	needs_fast_mode_beta: bool,
 }
 
 // Context provider to each request translation
@@ -440,6 +428,7 @@ fn render_openai_completions(
 	Ok(RenderedChatRequest {
 		body,
 		provider_state,
+		needs_fast_mode_beta: false,
 	})
 }
 
@@ -495,24 +484,45 @@ fn apply_openai_moderation(
 fn render_anthropic_messages(
 	req: types::ChatRequest,
 	ctx: &ChatRequestContext<'_>,
-) -> Result<Vec<u8>, AIError> {
-	match req {
+) -> Result<RenderedChatRequest, AIError> {
+	let (body, fast) = match req {
 		types::ChatRequest::Completions(req) => {
-			conversion::messages::from_completions::translate(&req, ctx.prompt_caching, ctx.catalog)
+			let xlated =
+				conversion::messages::from_completions::translate(&req, ctx.prompt_caching, ctx.catalog)?;
+			let fast = xlated.speed == Some(types::messages::typed::Speed::Fast);
+			(
+				serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
 		},
 		types::ChatRequest::Messages(mut req) => {
+			let fast = req.rest.get("speed").and_then(serde_json::Value::as_str) == Some("fast");
 			if let Some(caching) = ctx.prompt_caching {
 				conversion::messages::apply_prompt_caching(&mut req, caching);
 			}
-			serde_json::to_vec(&req).map_err(AIError::RequestMarshal)
+			(
+				serde_json::to_vec(&req).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
 		},
-		types::ChatRequest::Responses(_) => Err(AIError::UnsupportedConversion(strng::literal!(
-			"responses to messages"
-		))),
-		types::ChatRequest::Gemini(_) => Err(AIError::UnsupportedConversion(strng::literal!(
-			"gemini to messages"
-		))),
-	}
+		types::ChatRequest::Responses(_) => {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"responses to messages"
+			)));
+		},
+		types::ChatRequest::Gemini(_) => {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"gemini to messages"
+			)));
+		},
+	};
+	// Fast mode rides on a beta header; make sure it is requested even when the
+	// client format had no place to carry it (#4076).
+	Ok(RenderedChatRequest {
+		body,
+		provider_state: None,
+		needs_fast_mode_beta: fast,
+	})
 }
 
 fn render_vertex_gemini(req: types::ChatRequest) -> Result<Vec<u8>, AIError> {
@@ -570,6 +580,7 @@ fn render_bedrock_converse(
 			tool_names: Arc::new(bedrock.tool_name_map),
 			namespaces: Arc::new(bedrock.namespaces),
 		}),
+		needs_fast_mode_beta: false,
 	})
 }
 
@@ -608,9 +619,20 @@ impl ChatTranslation {
 		}
 		let body = match self.output {
 			ChatFormat::OpenAICompletions => return render_openai_completions(req, ctx),
-			ChatFormat::OpenAIResponses => render_openai_responses(req, ctx),
+			ChatFormat::OpenAIResponses => {
+				render_openai_responses(req, ctx).map(|body| RenderedChatRequest {
+					body,
+					provider_state: None,
+					needs_fast_mode_beta: false,
+				})
+			},
 			ChatFormat::AnthropicMessages if matches!(ctx.provider, AIProvider::Vertex(_)) => {
-				vertex::prepare_anthropic_message_body(render_anthropic_messages(req, ctx)?)
+				let rendered = render_anthropic_messages(req, ctx)?;
+				vertex::prepare_anthropic_message_body(rendered.body).map(|body| RenderedChatRequest {
+					body,
+					provider_state: rendered.provider_state,
+					needs_fast_mode_beta: rendered.needs_fast_mode_beta,
+				})
 			},
 			ChatFormat::AnthropicMessages => render_anthropic_messages(req, ctx),
 			ChatFormat::BedrockConverse => return render_bedrock_converse(req, ctx),
@@ -618,13 +640,11 @@ impl ChatTranslation {
 				return Ok(RenderedChatRequest {
 					body: render_vertex_gemini(req)?,
 					provider_state: Some(ProviderState::VertexGemini),
+					needs_fast_mode_beta: false,
 				});
 			},
 		}?;
-		Ok(RenderedChatRequest {
-			body,
-			provider_state: None,
-		})
+		Ok(body)
 	}
 
 	fn render_response(
@@ -1671,7 +1691,7 @@ impl AIProvider {
 						}
 					}
 					// https://docs.anthropic.com/en/api/versioning
-					set_default_anthropic_version(&mut req.headers);
+					anthropic::set_version_header(&mut req.headers);
 					Ok(())
 				})
 			},
@@ -1685,7 +1705,7 @@ impl AIProvider {
 						RouteType::Messages | RouteType::AnthropicTokenCount
 					) {
 					http::modify_req(req, |req| {
-						set_default_anthropic_version(&mut req.headers);
+						anthropic::set_version_header(&mut req.headers);
 						Ok(())
 					})
 				} else {
@@ -1760,7 +1780,7 @@ impl AIProvider {
 					_ => false,
 				};
 				if anthropic_native {
-					set_default_anthropic_version(&mut req.headers);
+					anthropic::set_version_header(&mut req.headers);
 					conversion::bedrock::filter_native_beta_header(&mut req.headers)?;
 				}
 				// Converse carries the guardrail in the body; the native APIs take it as headers.
@@ -2608,6 +2628,9 @@ impl AIProvider {
 			Some(p) => p.apply_final_transformations(rendered.body, log)?,
 			None => rendered.body,
 		};
+		if rendered.needs_fast_mode_beta {
+			anthropic::append_beta_header(&mut parts.headers, anthropic::FAST_MODE_BETA);
+		}
 		parts.headers.remove(header::CONTENT_LENGTH);
 		managed_body.replace_bytes(body.into());
 		parts.headers.remove(header::TRANSFER_ENCODING);
@@ -3915,3 +3938,11 @@ impl Drop for AmendOnDrop {
 		self.report_usage();
 	}
 }
+
+#[cfg(test)]
+mod anthropic_tests;
+#[cfg(test)]
+mod gemini_tests;
+
+#[cfg(test)]
+mod tests;

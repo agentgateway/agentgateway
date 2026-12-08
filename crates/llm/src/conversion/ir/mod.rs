@@ -4,6 +4,7 @@
 //! what they leave out in one [`Drops`]. Streamed replies do not use these models yet.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::mem::DropGuard;
 
 use serde_json::Value;
@@ -15,11 +16,13 @@ pub mod responses;
 /// A chat request, as the client asked for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
-	pub model: String,
-	pub max_output_tokens: usize,
-	/// The leading system prompt; later system turns stay in `messages`.
+	/// `None` when the client left the model to the gateway or provider.
+	pub model: Option<String>,
+	pub max_output_tokens: Option<usize>,
+	pub speed: Option<Speed>,
+	/// The leading system prompt; later system turns stay in `history`.
 	pub instructions: Option<Instructions>,
-	pub messages: Vec<Message>,
+	pub history: Vec<Item>,
 	pub temperature: Option<f32>,
 	pub top_p: Option<f32>,
 	pub top_k: Option<usize>,
@@ -30,10 +33,16 @@ pub struct Request {
 	pub metadata: BTreeMap<String, String>,
 	pub tools: Vec<Tool>,
 	pub tool_choice: Option<ToolChoice>,
-	/// `None` keeps the destination's default.
 	pub parallel_tool_calls: Option<bool>,
 	/// Request-wide automatic cache mark.
 	pub cache: Option<CacheMark>,
+}
+
+/// Faster, pricier processing than the destination's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speed {
+	Fast,
+	Ultrafast,
 }
 
 /// The leading system prompt in the shape the client sent it.
@@ -44,34 +53,24 @@ pub enum Instructions {
 	Parts(Vec<TextPart>),
 }
 
-/// One turn of the conversation history.
+/// One entry of the conversation history, in the order the client sent it.
+///
+/// A writer that needs turns treats consecutive entries from the same side as one turn: assistant
+/// messages, reasoning and tool calls on one side; user messages and tool results on the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Message {
-	// TODO(mk): history is grouped by role, as Messages sends it. If a Responses reader needs
-	// synthetic messages or loses item identity, switch to ordered items for messages, calls and results.
-	pub role: Role,
-	/// Indexes match the source content array.
-	pub parts: Vec<Part>,
+pub struct Item {
+	pub location: Location,
+	pub kind: ItemKind,
 }
 
-/// Who wrote a message in the history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-	User,
-	Assistant,
-	/// A system turn inside the history, not the leading instructions.
-	System,
-}
-
-/// One piece of a message.
+/// What a history entry holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Part {
-	Text(TextPart),
-	Image {
-		source: Source,
-		cache: Option<CacheMark>,
+pub enum ItemKind {
+	/// Text and media from one author, each part with its own location.
+	Message {
+		role: Role,
+		parts: Vec<(Location, Part)>,
 	},
-	Document(Document),
 	Reasoning {
 		text: String,
 		signature: String,
@@ -82,7 +81,8 @@ pub enum Part {
 	ToolCall {
 		id: String,
 		name: String,
-		arguments: Value,
+		/// JSON text as the client sent it, which may be incomplete when generation was cut off.
+		arguments: String,
 		cache: Option<CacheMark>,
 	},
 	ToolResult {
@@ -91,8 +91,109 @@ pub enum Part {
 		is_error: Option<bool>,
 		cache: Option<CacheMark>,
 	},
-	/// Keeps the index of a part the reader skipped and already recorded as dropped.
-	Unread,
+}
+
+impl ItemKind {
+	/// Which side of the conversation the entry is on, for grouping entries into turns.
+	pub fn side(&self) -> Side {
+		match self {
+			Self::Message {
+				role: Role::User, ..
+			}
+			| Self::ToolResult { .. } => Side::User,
+			Self::Message {
+				role: Role::Assistant,
+				..
+			}
+			| Self::Reasoning { .. }
+			| Self::RedactedReasoning { .. }
+			| Self::ToolCall { .. } => Side::Assistant,
+			Self::Message {
+				role: Role::System | Role::Developer,
+				..
+			} => Side::System,
+		}
+	}
+}
+
+/// Which side of the conversation a history entry is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+	User,
+	Assistant,
+	System,
+}
+
+/// Where a history entry or part sits in the client's request, for drop paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Location {
+	/// The request field that holds the history, such as `messages`.
+	pub field: &'static str,
+	pub index: usize,
+	/// The index in the entry's content array, when the location is one part of it.
+	pub part: Option<usize>,
+	/// The entry's field the item was read from, such as `reasoning_content`, when it is not the
+	/// whole entry or a content part.
+	pub member: Option<&'static str>,
+}
+
+impl fmt::Display for Location {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}[{}]", self.field, self.index)?;
+		if let Some(part) = self.part {
+			write!(f, ".content[{part}]")?;
+		}
+		if let Some(member) = self.member {
+			write!(f, ".{member}")?;
+		}
+		Ok(())
+	}
+}
+
+/// Who wrote a message in the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+	User,
+	Assistant,
+	/// A system turn inside the history, not the leading instructions.
+	System,
+	/// Instructions from the application developer, which OpenAI ranks above user turns.
+	Developer,
+}
+
+/// One piece of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+	Text(TextPart),
+	Image {
+		source: Source,
+		detail: Option<ImageDetail>,
+		cache: Option<CacheMark>,
+	},
+	Document(Document),
+	File(File),
+}
+
+/// How closely the model should look at an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageDetail {
+	Auto,
+	Low,
+	High,
+	/// The image at its full resolution.
+	Original,
+}
+
+/// A file attached in OpenAI's shape. Unlike a [`Document`], the destination reads the file itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+	/// Inline content, usually a `data:` URL.
+	pub data: Option<String>,
+	/// A provider file ID.
+	pub id: Option<String>,
+	pub url: Option<String>,
+	pub filename: Option<String>,
+	pub cache: Option<CacheMark>,
 }
 
 /// Text with optional citations and cache mark.
@@ -199,6 +300,9 @@ pub enum ReasoningMode {
 /// How hard the model should reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effort {
+	/// No reasoning, for destinations that take it as an effort.
+	None,
+	Minimal,
 	Low,
 	Medium,
 	High,
@@ -209,6 +313,8 @@ pub enum Effort {
 impl From<Effort> for &'static str {
 	fn from(effort: Effort) -> Self {
 		match effort {
+			Effort::None => "none",
+			Effort::Minimal => "minimal",
 			Effort::Low => "low",
 			Effort::Medium => "medium",
 			Effort::High => "high",
@@ -221,7 +327,15 @@ impl From<Effort> for &'static str {
 /// A required shape for the model's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputFormat {
-	JsonSchema { schema: Value },
+	/// Any JSON object.
+	JsonObject,
+	JsonSchema {
+		/// `None` lets the writer name the schema.
+		name: Option<String>,
+		description: Option<String>,
+		schema: Value,
+		strict: Option<bool>,
+	},
 }
 
 /// A tool the model may call.
@@ -230,9 +344,17 @@ pub enum Tool {
 	Function {
 		name: String,
 		description: Option<String>,
-		parameters: Value,
+		/// `None` when the function takes no declared parameters.
+		parameters: Option<Value>,
 		strict: Option<bool>,
 		cache: Option<CacheMark>,
+	},
+	/// An OpenAI tool that takes free-form text instead of JSON arguments.
+	Custom {
+		name: String,
+		description: Option<String>,
+		/// The OpenAI input format, such as plain text or a grammar.
+		format: Value,
 	},
 	/// A tool the source provider runs itself, such as Anthropic web search.
 	Server {
@@ -268,6 +390,8 @@ pub struct Reply {
 	pub stop_reason: StopReason,
 	/// `None` when the provider reported no usage.
 	pub usage: Option<Usage>,
+	pub speed: Option<Speed>,
+	/// The capacity tier the reply was served from.
 	pub service_tier: Option<String>,
 }
 

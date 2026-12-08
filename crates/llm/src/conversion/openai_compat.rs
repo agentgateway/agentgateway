@@ -809,7 +809,7 @@ pub mod to_responses {
 								r.response.provider_model = Some(strng::new(&chunk.model));
 								r.response.response_id = Some(strng::new(&chunk.id));
 								if let Some(st) = &chunk.service_tier {
-									r.response.service_tier = Some(strng::new(st));
+									r.response.service_tier = Some(strng::new(st.as_str()));
 								}
 							});
 						}

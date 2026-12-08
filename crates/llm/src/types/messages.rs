@@ -270,7 +270,7 @@ pub struct Usage {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub service_tier: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub speed: Option<String>,
+	pub speed: Option<typed::Speed>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub iterations: Vec<UsageIteration>,
 	#[serde(flatten, default)]
@@ -279,9 +279,12 @@ pub struct Usage {
 
 /// Anthropic reports fast mode in `usage.speed` rather than `service_tier`; treat it as the "fast"
 /// service tier so it is priced at fast rates.
-pub(crate) fn served_tier(service_tier: Option<&str>, speed: Option<&str>) -> Option<Strng> {
+pub(crate) fn served_tier(
+	service_tier: Option<&str>,
+	speed: Option<&typed::Speed>,
+) -> Option<Strng> {
 	match speed {
-		Some("fast") => Some(strng::literal!("fast")),
+		Some(typed::Speed::Fast) => Some(strng::literal!("fast")),
 		_ => service_tier.map(Into::into),
 	}
 }
@@ -972,7 +975,7 @@ impl ResponseType for Response {
 			cached_input_tokens: usage.cache_read_input_tokens,
 			service_tier: served_tier(
 				self.usage.service_tier.as_deref(),
-				self.usage.speed.as_deref(),
+				self.usage.speed.as_ref(),
 			),
 			usage_lines: usage_lines(&self.usage.iterations),
 			completion: if log_content.completion {
@@ -1296,6 +1299,35 @@ pub mod typed {
 		}
 	}
 
+	/// Messages `speed`, asked for in a request and reported in its usage.
+	#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+	#[serde(from = "String", into = "String")]
+	pub enum Speed {
+		Standard,
+		Fast,
+		Unknown(String),
+	}
+
+	impl From<String> for Speed {
+		fn from(speed: String) -> Self {
+			match speed.as_str() {
+				"standard" => Speed::Standard,
+				"fast" => Speed::Fast,
+				_ => Speed::Unknown(speed),
+			}
+		}
+	}
+
+	impl From<Speed> for String {
+		fn from(speed: Speed) -> Self {
+			match speed {
+				Speed::Standard => "standard".to_string(),
+				Speed::Fast => "fast".to_string(),
+				Speed::Unknown(speed) => speed,
+			}
+		}
+	}
+
 	#[derive(Deserialize, Serialize, Default, Debug)]
 	pub struct Request {
 		/// The User/Assistent prompts.
@@ -1352,6 +1384,10 @@ pub mod typed {
 		/// Automatic caching: marks the last cacheable block of the request.
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub cache_control: Option<CacheControlEphemeral>,
+
+		/// Ask for faster processing (`fast`). Requires the `fast-mode` beta header on the wire.
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub speed: Option<Speed>,
 	}
 
 	#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq, Default)]
@@ -1688,9 +1724,9 @@ pub mod typed {
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub service_tier: Option<String>,
 
-		/// The speed used to serve the request (`"fast"` or `"standard"`).
+		/// The speed used to serve the request.
 		#[serde(skip_serializing_if = "Option::is_none")]
-		pub speed: Option<String>,
+		pub speed: Option<Speed>,
 
 		#[serde(default, skip_serializing_if = "Vec::is_empty")]
 		pub iterations: Vec<super::UsageIteration>,
@@ -1881,7 +1917,7 @@ pub mod typed {
 				cached_input_tokens: usage.cache_read_input_tokens,
 				service_tier: super::served_tier(
 					self.usage.service_tier.as_deref(),
-					self.usage.speed.as_deref(),
+					self.usage.speed.as_ref(),
 				),
 				usage_lines: super::usage_lines(&self.usage.iterations),
 				provider_model: Some(agent_core::strng::new(&self.model)),

@@ -219,22 +219,12 @@ info:
             "type": "tool_result",
             "tool_use_id": "call_b",
             "content": "12:00"
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
+          },
           {
             "type": "tool_result",
             "tool_use_id": "call_a",
             "content": []
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
+          },
           {
             "type": "text",
             "text": "case: custom tool call with plain text input"
@@ -259,40 +249,20 @@ info:
             "type": "tool_result",
             "tool_use_id": "call_c",
             "content": "1"
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
-          {
-            "type": "text",
-            "text": "case: tool result without a matching call"
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
+          },
           {
             "type": "tool_result",
             "tool_use_id": "call_unknown",
             "content": "orphan"
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
+          },
+          {
+            "type": "text",
+            "text": "case: tool result without a matching call"
+          },
           {
             "type": "text",
             "text": "case: function role"
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
+          },
           {
             "type": "text",
             "text": "Summarize."

@@ -1485,15 +1485,15 @@ pub mod to_completions {
 	}
 
 	/// Maps Gemini service tiers and Vertex traffic types to OpenAI service tiers.
-	fn openai_service_tier(um: &vg::UsageMetadata) -> Option<String> {
+	fn openai_service_tier(um: &vg::UsageMetadata) -> Option<completions::ServiceTier> {
 		let tier = match um.service_tier.as_deref().or(um.traffic_type.as_deref())? {
-			"standard" | "ON_DEMAND" => "default",
-			"flex" | "ON_DEMAND_FLEX" => "flex",
-			"priority" | "ON_DEMAND_PRIORITY" => "priority",
-			"PROVISIONED_THROUGHPUT" => "scale",
+			"standard" | "ON_DEMAND" => completions::ServiceTier::Default,
+			"flex" | "ON_DEMAND_FLEX" => completions::ServiceTier::Flex,
+			"priority" | "ON_DEMAND_PRIORITY" => completions::ServiceTier::Priority,
+			"PROVISIONED_THROUGHPUT" => completions::ServiceTier::Scale,
 			_ => return None,
 		};
-		Some(tier.to_string())
+		Some(tier)
 	}
 
 	fn build_usage(um: &vg::UsageMetadata) -> completions::Usage {

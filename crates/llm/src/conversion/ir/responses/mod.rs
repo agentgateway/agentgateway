@@ -3,6 +3,8 @@
 use agent_core::strng;
 
 use crate::AIError;
+use crate::conversion::ir::Speed;
+use crate::types::responses::typed::ServiceTierResponses;
 
 pub mod request {
 	use agent_core::strng;
@@ -11,8 +13,8 @@ pub mod request {
 
 	use super::unsupported;
 	use crate::conversion::ir::{
-		CacheMark, Document, Drops, Effort, Instructions, Message, OutputFormat, Part, Reasoning,
-		ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultContent,
+		CacheMark, Document, Drops, Effort, Instructions, Item, ItemKind, Location, OutputFormat, Part,
+		Reasoning, ReasoningMode, Request, Role, Source, TextPart, Tool, ToolChoice, ToolResultContent,
 		ToolResultPart,
 	};
 	use crate::types::responses::{RawInputItem, RequestInput, RequestReasoning, typed as wire};
@@ -24,7 +26,7 @@ pub mod request {
 			model,
 			max_output_tokens,
 			instructions,
-			messages,
+			history,
 			temperature,
 			top_p,
 			top_k,
@@ -37,9 +39,11 @@ pub mod request {
 			tool_choice,
 			parallel_tool_calls,
 			cache,
+			speed,
 		} = req;
+		let model_name = model.as_deref().unwrap_or_default();
 		let mut writer = RequestWriter {
-			supports_cache: conversion::supports_prompt_cache_breakpoint(&model),
+			supports_cache: conversion::supports_prompt_cache_breakpoint(model_name),
 			dropped,
 		};
 
@@ -55,7 +59,7 @@ pub mod request {
 		}
 
 		let (instructions, mut input) = writer.instructions(instructions);
-		let reasoning = writer.reasoning(&model, reasoning);
+		let reasoning = writer.reasoning(model_name, reasoning);
 
 		let mut rest = Map::new();
 		if let Some(format) = output_format {
@@ -88,22 +92,32 @@ pub mod request {
 				Value::Bool(parallel_tool_calls),
 			);
 		}
-
-		for (index, message) in messages.into_iter().enumerate() {
-			writer.message(index, message, &mut input)?;
+		if let Some(speed) = speed {
+			rest.insert(
+				"service_tier".to_string(),
+				json!(wire::ServiceTierResponses::from(speed)),
+			);
 		}
 
-		let max_output_tokens = u32::try_from(max_output_tokens).map_err(|_| {
-			AIError::UnsupportedConversion(strng::literal!(
-				"messages max_tokens exceeds responses max_output_tokens range"
-			))
-		})?;
+		for item in history {
+			writer.item(item, &mut input)?;
+		}
+
+		let max_output_tokens = max_output_tokens
+			.map(|tokens| {
+				u32::try_from(tokens).map_err(|_| {
+					AIError::UnsupportedConversion(strng::literal!(
+						"max output tokens exceed responses max_output_tokens range"
+					))
+				})
+			})
+			.transpose()?;
 
 		Ok(types::responses::Request {
 			input: RequestInput::Items(input),
-			model: Some(model),
+			model,
 			moderation: None,
-			max_output_tokens: Some(max_output_tokens),
+			max_output_tokens,
 			temperature,
 			top_p,
 			stream: Some(stream),
@@ -227,11 +241,14 @@ pub mod request {
 						if let Some(description) = description {
 							value.insert("description".to_string(), Value::String(description));
 						}
-						value.insert("parameters".to_string(), parameters);
+						if let Some(parameters) = parameters {
+							value.insert("parameters".to_string(), parameters);
+						}
 						// Responses defaults to strict schemas, making optional properties required.
 						value.insert("strict".to_string(), Value::Bool(strict.unwrap_or(false)));
 						out.push(Value::Object(value));
 					},
+					Tool::Custom { .. } => self.drop(|| format!("tools[{index}]")),
 					// Responses cannot run an Anthropic server tool; drop it rather than fail the request.
 					Tool::Server { kind, .. } => {
 						tracing::warn!(%kind, "unsupported server tool in responses conversion");
@@ -242,80 +259,93 @@ pub mod request {
 			out
 		}
 
-		// TODO(mk): drop paths assume a Messages client. A Responses reader should supply its own
-		// source locations (`input[...]`).
-		fn message(
-			&mut self,
-			index: usize,
-			message: Message,
-			out: &mut Vec<RawInputItem>,
-		) -> Result<(), AIError> {
-			match message.role {
-				Role::User => self.user_message(index, message.parts, out),
-				Role::Assistant => self.assistant_message(index, message.parts, out),
-				Role::System => {
-					self.system_message(index, message.parts, out);
-					Ok(())
+		fn item(&mut self, item: Item, out: &mut Vec<RawInputItem>) -> Result<(), AIError> {
+			let Item { location, kind } = item;
+			let path = || location.to_string();
+			match kind {
+				ItemKind::Message {
+					role: Role::User,
+					parts,
+				} => self.user_message(parts, out)?,
+				ItemKind::Message {
+					role: Role::Assistant,
+					parts,
+				} => self.assistant_message(parts, out),
+				ItemKind::Message {
+					role: Role::System | Role::Developer,
+					parts,
+				} => self.system_message(parts, out),
+				ItemKind::ToolCall {
+					id,
+					name,
+					arguments,
+					cache,
+				} => {
+					if cache.is_some() {
+						self.drop(|| format!("{location}.cache_control"));
+					}
+					// Messages preserves the call ID, not the optional Responses item ID.
+					out.push(RawInputItem::from_value(json!({
+						"type": "function_call",
+						"call_id": id,
+						"name": name,
+						"arguments": arguments,
+						"status": "completed",
+					})));
 				},
+				ItemKind::ToolResult {
+					call_id,
+					content,
+					is_error,
+					cache,
+				} => {
+					let status = if is_error.unwrap_or_default() {
+						"incomplete"
+					} else {
+						"completed"
+					};
+					let output = self.tool_result_output(content, cache, path)?;
+					out.push(RawInputItem::from_value(json!({
+						"type": "function_call_output",
+						"call_id": call_id,
+						"output": output,
+						"status": status,
+					})));
+				},
+				// TODO: Round-trip summaries and OpenAI encrypted reasoning via signature/data, telling
+				// them apart from foreign signatures.
+				ItemKind::Reasoning { .. } | ItemKind::RedactedReasoning { .. } => self.drop(path),
 			}
+			Ok(())
 		}
 
 		fn user_message(
 			&mut self,
-			index: usize,
-			parts: Vec<Part>,
+			parts: Vec<(Location, Part)>,
 			out: &mut Vec<RawInputItem>,
 		) -> Result<(), AIError> {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
-					Part::Image { source, cache } => {
+					Part::Image { source, cache, .. } => {
 						let mut value = image(source)?;
 						self.mark(&mut value, cache, path);
 						content.push(value);
 					},
 					Part::Document(document) => content.push(self.document(document, path)?),
-					Part::ToolResult {
-						call_id,
-						content: result,
-						is_error,
-						cache,
-					} => {
-						push_input_message("user", std::mem::take(&mut content), out);
-						let status = if is_error.unwrap_or_default() {
-							"incomplete"
-						} else {
-							"completed"
-						};
-						let output = self.tool_result_output(result, cache, path)?;
-						out.push(RawInputItem::from_value(json!({
-							"type": "function_call_output",
-							"call_id": call_id,
-							"output": output,
-							"status": status,
-						})));
-					},
-					Part::Reasoning { .. } | Part::RedactedReasoning { .. } | Part::ToolCall { .. } => {
-						self.drop(path);
-					},
-					Part::Unread => {},
+					Part::File(_) => self.drop(path),
 				}
 			}
 			push_input_message("user", content, out);
 			Ok(())
 		}
 
-		fn assistant_message(
-			&mut self,
-			index: usize,
-			parts: Vec<Part>,
-			out: &mut Vec<RawInputItem>,
-		) -> Result<(), AIError> {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+		fn assistant_message(&mut self, parts: Vec<(Location, Part)>, out: &mut Vec<RawInputItem>) {
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(TextPart {
 						text,
@@ -323,7 +353,7 @@ pub mod request {
 						cache,
 					}) => {
 						if citations.is_some() {
-							self.drop(|| format!("{}.citations", path()));
+							self.drop(|| format!("{location}.citations"));
 						}
 						let mut value = json!({
 							"type": "output_text",
@@ -333,48 +363,19 @@ pub mod request {
 						self.mark(&mut value, cache, path);
 						content.push(value);
 					},
-					Part::ToolCall {
-						id,
-						name,
-						arguments,
-						cache,
-					} => {
-						if cache.is_some() {
-							self.drop(|| format!("{}.cache_control", path()));
-						}
-						push_output_message(std::mem::take(&mut content), out);
-						let arguments = serde_json::to_string(&arguments).map_err(AIError::RequestMarshal)?;
-						// Messages preserves the call ID, not the optional Responses item ID.
-						out.push(RawInputItem::from_value(json!({
-							"type": "function_call",
-							"call_id": id,
-							"name": name,
-							"arguments": arguments,
-							"status": "completed",
-						})));
-					},
-					// TODO: Round-trip summaries and OpenAI encrypted reasoning via signature/data, telling
-					// them apart from foreign signatures.
-					Part::Image { .. }
-					| Part::Document(_)
-					| Part::Reasoning { .. }
-					| Part::RedactedReasoning { .. }
-					| Part::ToolResult { .. } => self.drop(path),
-					Part::Unread => {},
+					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.drop(path),
 				}
 			}
 			push_output_message(content, out);
-			Ok(())
 		}
 
-		fn system_message(&mut self, index: usize, parts: Vec<Part>, out: &mut Vec<RawInputItem>) {
-			let mut content = Vec::new();
-			for (part_index, part) in parts.into_iter().enumerate() {
-				let path = || format!("messages[{index}].content[{part_index}]");
+		fn system_message(&mut self, parts: Vec<(Location, Part)>, out: &mut Vec<RawInputItem>) {
+			let mut content = Vec::with_capacity(parts.len());
+			for (location, part) in parts {
+				let path = || location.to_string();
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
-					Part::Unread => {},
-					_ => self.drop(path),
+					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.drop(path),
 				}
 			}
 			push_input_message("system", content, out);
@@ -568,11 +569,18 @@ pub mod request {
 	impl From<OutputFormat> for wire::TextResponseFormatConfiguration {
 		fn from(value: OutputFormat) -> Self {
 			match value {
-				OutputFormat::JsonSchema { schema } => Self::JsonSchema(wire::ResponseFormatJsonSchema {
-					description: None,
-					name: "structured_output".to_string(),
+				OutputFormat::JsonObject => Self::JsonObject,
+				OutputFormat::JsonSchema {
+					name,
+					description,
 					schema,
-					strict: Some(false),
+					strict,
+				} => Self::JsonSchema(wire::ResponseFormatJsonSchema {
+					description,
+					name: name.unwrap_or_else(|| "structured_output".to_string()),
+					schema,
+					// Responses defaults to strict schemas, which reject optional properties.
+					strict: Some(strict.unwrap_or(false)),
 				}),
 			}
 		}
@@ -659,13 +667,14 @@ pub mod reply {
 	use agent_core::strng;
 	use serde::Deserialize;
 
-	use super::unsupported;
-	use crate::conversion::ir::{Citation, Drops, Reply, ReplyPart, StopReason, Usage};
+	use super::{ServiceTierResponses, unsupported};
+	use crate::conversion::ir::{Citation, Drops, Reply, ReplyPart, Speed, StopReason, Usage};
 	use crate::types::responses::typed as wire;
 	use crate::{AIError, conversion, types};
 
 	/// Refuses a failed or unfinished reply rather than pass it on as finished.
 	pub fn parse(reply: wire::Response, dropped: &mut Drops) -> Result<Reply, AIError> {
+		let (speed, service_tier) = parse_service_tier(reply.service_tier.as_ref());
 		if reply.error.is_some() {
 			return unsupported("responses failed body cannot be represented by messages");
 		}
@@ -736,12 +745,23 @@ pub mod reply {
 			parts,
 			stop_reason,
 			usage: reply.usage.as_ref().map(parse_usage),
-			service_tier: reply
-				.service_tier
-				.as_ref()
-				.and_then(types::serialize_str)
-				.map(|tier| tier.to_string()),
+			speed,
+			service_tier,
 		})
+	}
+
+	/// A faster tier is the speed the reply was served with; any other is its capacity tier.
+	fn parse_service_tier(tier: Option<&ServiceTierResponses>) -> (Option<Speed>, Option<String>) {
+		let Some(tier) = tier else {
+			return (None, None);
+		};
+		match super::read_speed(tier) {
+			Some(speed) => (Some(speed), None),
+			None => (
+				None,
+				types::serialize_str(tier).map(|tier| tier.to_string()),
+			),
+		}
 	}
 
 	/// Providers word incomplete reasons differently, so these match loosely.
@@ -807,4 +827,24 @@ pub mod reply {
 
 fn unsupported<T>(reason: &'static str) -> Result<T, AIError> {
 	Err(AIError::UnsupportedConversion(strng::new(reason)))
+}
+
+impl From<Speed> for ServiceTierResponses {
+	fn from(speed: Speed) -> Self {
+		match speed {
+			Speed::Fast => ServiceTierResponses::Priority,
+			Speed::Ultrafast => ServiceTierResponses::Ultrafast,
+		}
+	}
+}
+
+fn read_speed(tier: &ServiceTierResponses) -> Option<Speed> {
+	match tier {
+		ServiceTierResponses::Priority | ServiceTierResponses::Fast => Some(Speed::Fast),
+		ServiceTierResponses::Ultrafast => Some(Speed::Ultrafast),
+		ServiceTierResponses::Auto
+		| ServiceTierResponses::Default
+		| ServiceTierResponses::Flex
+		| ServiceTierResponses::Scale => None,
+	}
 }

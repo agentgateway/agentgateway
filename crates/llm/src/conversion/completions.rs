@@ -94,6 +94,8 @@ pub mod from_messages {
 				.completion_tokens_details
 				.as_ref()
 				.and_then(|d| d.reasoning_tokens),
+			// Messages has fewer tiers, so price at the one OpenAI reported.
+			service_tier: resp.service_tier.as_ref().map(|tier| tier.as_str().into()),
 			..Default::default()
 		});
 		let id = Some(strng::new(&resp.id));
@@ -468,11 +470,15 @@ pub mod from_messages {
 				SseJsonEvent::Data(Ok(f)) => {
 					if !state.sent_message_start {
 						state.sent_message_start = true;
+						let mut message = messages::MessagesResponse::start(f.id.clone(), f.model.clone());
+						message.usage.speed = f
+							.service_tier
+							.as_ref()
+							.and_then(ir::completions::read_speed)
+							.map(messages::Speed::from);
 						push_event(
 							&mut events,
-							messages::MessagesStreamEvent::MessageStart {
-								message: messages::MessagesResponse::start(f.id.clone(), f.model.clone()),
-							},
+							messages::MessagesStreamEvent::MessageStart { message },
 						);
 
 						log.update(|r| {
@@ -807,9 +813,9 @@ pub fn passthrough_stream(
 								r.response.response_id = Some(strng::new(&f.id));
 							}
 							if r.response.service_tier.is_none()
-								&& let Some(tier) = f.service_tier.as_deref()
+								&& let Some(tier) = &f.service_tier
 							{
-								r.response.service_tier = Some(tier.into());
+								r.response.service_tier = Some(tier.as_str().into());
 							}
 						});
 						if let Some(u) = f.usage {

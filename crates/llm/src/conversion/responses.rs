@@ -220,6 +220,8 @@ pub mod from_messages {
 				.as_ref()
 				.and_then(|d| d.ttl_12h_tokens)
 				.map(|t| t as u64),
+			// Messages has fewer tiers, so price at the one OpenAI reported.
+			service_tier: resp.service_tier.as_ref().and_then(types::serialize_str),
 			..Default::default()
 		});
 		let id = Some(strng::new(&resp.id));
