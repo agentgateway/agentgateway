@@ -224,6 +224,55 @@ pub enum MCPOutcome {
 	unknown,
 }
 
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum TelemetrySignal {
+	logs,
+	traces,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum ExportOutcome {
+	exported,
+	/// Dropped because the export queue was full.
+	queue_full,
+	/// Rejected by the receiver in a partial success response.
+	rejected,
+	/// Dropped after a non-retryable export failure.
+	non_retryable,
+	/// Dropped after the last retry failed.
+	retries_exhausted,
+	/// Dropped because the exporter was shutting down.
+	shutdown,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum ExportResult {
+	ok,
+	retry,
+	fatal,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct ExportRecordLabels {
+	pub signal: TelemetrySignal,
+	pub outcome: ExportOutcome,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct ExportRequestLabels {
+	pub signal: TelemetrySignal,
+	pub result: ExportResult,
+}
+
 #[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct TCPLabels {
 	pub bind: DefaultedUnknown<RichStrng>,
@@ -359,6 +408,9 @@ pub struct Metrics {
 
 	// metrics for request retries
 	pub retries: Counter,
+
+	pub telemetry_export_records: Family<ExportRecordLabels, counter::Counter>,
+	pub telemetry_export_requests: Family<ExportRequestLabels, counter::Counter>,
 
 	// Number of requests currently waiting for a Substrate actor to become routable.
 	pub substrate_request_parking_active: Gauge,
@@ -781,6 +833,24 @@ impl Metrics {
 				"retries",
 				"The total number of request retries",
 			),
+			telemetry_export_records: {
+				let m = Family::<ExportRecordLabels, _>::default();
+				registry.register(
+					"telemetry_export_records",
+					"Total number of OTLP log and span records by export outcome",
+					m.clone(),
+				);
+				m
+			},
+			telemetry_export_requests: {
+				let m = Family::<ExportRequestLabels, _>::default();
+				registry.register(
+					"telemetry_export_requests",
+					"Total number of OTLP export requests by result",
+					m.clone(),
+				);
+				m
+			},
 		}
 	}
 }

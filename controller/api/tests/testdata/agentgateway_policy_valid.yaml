@@ -1464,6 +1464,40 @@ spec:
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
+  name: frontend-otlp-retry-export
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: dummy
+  frontend:
+    tracing:
+      url: http://otel.example.com:4317
+      retry:
+        attempts: 5
+        backoff: 200ms
+        codes: [429, 503]
+      export:
+        batch:
+          maxRecords: 1024
+          maxBytes: 8Mi
+          interval: 2s
+        queue:
+          maxRecords: 4096
+          maxBytes: 128Mi
+        concurrency: 4
+    accessLog:
+      otlp:
+        url: http://otel.example.com:4317
+        retry:
+          attempts: 2
+        export:
+          batch:
+            interval: 500ms
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
   name: backend-auth-jwt-sign-custom-location
 spec:
   targetRefs:
