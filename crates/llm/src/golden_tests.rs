@@ -1330,6 +1330,10 @@ mod responses {
 	const COMPLETIONS_STREAM_RESPONSES: &[(&str, &[&str])] = &[
 		("stream-content_filter", ALL_COMPLETIONS),
 		("stream-azure_prompt_filter", ALL_COMPLETIONS),
+		(
+			"stream-copilot_finish_reason_error",
+			&[COMPLETIONS_TO_RESPONSES],
+		),
 		("stream", ALL_COMPLETIONS),
 		("stream_mistral_reasoning", ALL_COMPLETIONS),
 		("stream_tool_empty_content", ALL_COMPLETIONS),
