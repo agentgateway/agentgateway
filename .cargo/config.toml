@@ -1,5 +1,6 @@
 [alias]
 xtask = "run --package xtask --"
+xtask-llm = "run --package xtask --no-default-features --features llm -- llm"
 
 # Enable tokio_unstable for task dump
 # Not supported for non-linux

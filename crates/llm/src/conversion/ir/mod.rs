@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::mem::DropGuard;
 
+use serde::Serialize;
 use serde_json::Value;
 
 pub mod completions;
@@ -28,7 +29,7 @@ pub trait WriteFromIr<Ir>: Sized {
 }
 
 /// A chat request, as the client asked for it.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Request {
 	/// `None` when the client left the model to the gateway or provider.
 	pub model: Option<String>,
@@ -53,14 +54,14 @@ pub struct Request {
 }
 
 /// Faster, pricier processing than the destination's default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Speed {
 	Fast,
 	Ultrafast,
 }
 
 /// The leading system prompt in the shape the client sent it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Instructions {
 	/// A plain string, which some destinations send in a different shape from a single part.
 	Text(String),
@@ -71,14 +72,14 @@ pub enum Instructions {
 ///
 /// A writer that needs turns treats consecutive entries from the same side as one turn: assistant
 /// messages, reasoning and tool calls on one side; user messages and tool results on the other.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Item {
 	pub location: Location,
 	pub kind: ItemKind,
 }
 
 /// What a history entry holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ItemKind {
 	/// Text and media from one author, each part with its own location.
 	Message {
@@ -131,7 +132,7 @@ impl ItemKind {
 }
 
 /// Which side of the conversation a history entry is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Side {
 	User,
 	Assistant,
@@ -158,7 +159,7 @@ fn turns(history: impl IntoIterator<Item = Item>) -> impl Iterator<Item = Turn> 
 }
 
 /// Where a history entry or part sits in the client's request, for drop paths.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Location {
 	/// The request field that holds the history, such as `messages`.
 	pub field: &'static str,
@@ -184,7 +185,7 @@ impl fmt::Display for Location {
 }
 
 /// Who wrote a message in the history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Role {
 	User,
 	Assistant,
@@ -195,7 +196,7 @@ pub enum Role {
 }
 
 /// One piece of a message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Part {
 	Text(TextPart),
 	Image {
@@ -208,7 +209,7 @@ pub enum Part {
 }
 
 /// How closely the model should look at an image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ImageDetail {
 	Auto,
 	Low,
@@ -218,7 +219,7 @@ pub enum ImageDetail {
 }
 
 /// A file attached in OpenAI's shape. Unlike a [`Document`], the destination reads the file itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct File {
 	/// Inline content, usually a `data:` URL.
 	pub data: Option<String>,
@@ -230,7 +231,7 @@ pub struct File {
 }
 
 /// Text with optional citations and cache mark.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TextPart {
 	pub text: String,
 	pub citations: Option<Value>,
@@ -248,7 +249,7 @@ impl From<String> for TextPart {
 }
 
 /// A document given to the model, such as a PDF or plain text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Document {
 	pub source: Source,
 	pub title: Option<String>,
@@ -258,7 +259,7 @@ pub struct Document {
 }
 
 /// A tool result in the shape the client sent it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ToolResultContent {
 	/// A plain string, which some destinations send in a different shape from a single part.
 	Text(String),
@@ -266,7 +267,7 @@ pub enum ToolResultContent {
 }
 
 /// One piece of a tool result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ToolResultPart {
 	Text(TextPart),
 	/// A reference to a deferred tool definition, by name.
@@ -287,7 +288,7 @@ pub enum ToolResultPart {
 }
 
 /// Where the bytes of an image or document come from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Source {
 	Base64 {
 		media_type: String,
@@ -305,7 +306,7 @@ pub enum Source {
 }
 
 /// Reasoning controls as the client gave them.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Reasoning {
 	pub mode: Option<ReasoningField<ReasoningMode>>,
 	/// Never derived from a budget.
@@ -315,7 +316,7 @@ pub struct Reasoning {
 }
 
 /// A reasoning setting and its location in the client's request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ReasoningField<T> {
 	pub value: T,
 	pub path: &'static str,
@@ -328,7 +329,7 @@ impl<T> ReasoningField<T> {
 }
 
 /// Whether and how the model may reason before it answers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ReasoningMode {
 	Off,
 	/// The model decides how much to reason.
@@ -341,7 +342,7 @@ pub enum ReasoningMode {
 }
 
 /// How hard the model should reason.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Effort {
 	/// No reasoning, for destinations that take it as an effort.
 	None,
@@ -368,7 +369,7 @@ impl From<Effort> for &'static str {
 }
 
 /// A required shape for the model's answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum OutputFormat {
 	/// Any JSON object.
 	JsonObject,
@@ -382,7 +383,7 @@ pub enum OutputFormat {
 }
 
 /// A tool the model may call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Tool {
 	Function {
 		name: String,
@@ -409,7 +410,7 @@ pub enum Tool {
 }
 
 /// Whether and which tool the model must call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ToolChoice {
 	Auto,
 	/// The model must call some tool.
@@ -419,13 +420,13 @@ pub enum ToolChoice {
 }
 
 /// A prompt cache breakpoint on a part, tool or the whole request.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct CacheMark {
 	pub ttl: Option<String>,
 }
 
 /// A finished, non-streamed model reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reply {
 	pub id: String,
 	pub model: String,
@@ -439,7 +440,7 @@ pub struct Reply {
 }
 
 /// One piece of a reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ReplyPart {
 	Text {
 		text: String,
@@ -459,14 +460,14 @@ pub enum ReplyPart {
 }
 
 /// A web page the reply text cites.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Citation {
 	pub url: String,
 	pub title: String,
 }
 
 /// Why the model stopped. Tool-call and refusal stops are left to the writer, which sees the parts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum StopReason {
 	Completed,
 	/// The output matched this client stop sequence.
@@ -478,7 +479,7 @@ pub enum StopReason {
 }
 
 /// Token counts for one reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct Usage {
 	/// All input tokens, including those read from or written to the cache.
 	pub input_tokens: u64,
@@ -535,6 +536,10 @@ impl Drops {
 			});
 		}
 	}
+
+	pub fn items(&self) -> &[Dropped] {
+		&self.list
+	}
 }
 
 /// The path of a dropped field: a fixed name, or a closure that builds it only while recording.
@@ -555,14 +560,14 @@ impl<F: FnOnce() -> String> DropPath for F {
 }
 
 /// A supplied field or part that did not reach the destination. Holds no content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Dropped {
-	path: String,
-	reason: DropReason,
+	pub path: String,
+	pub reason: DropReason,
 }
 
 /// Why a field or part did not reach the destination.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum DropReason {
 	/// The source adapter does not model this field or part.
 	Unread,
