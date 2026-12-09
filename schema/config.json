@@ -7503,6 +7503,14 @@
           },
           "default": []
         },
+        "authorizationParams": {
+          "description": "Additional query parameters for the authorization request, for example\n`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the\ngateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
         "sessionTtl": {
           "description": "Lifetime of the browser session cookie. Defaults to 7 days.\nThe effective expiry is capped at the ID token's `exp`.",
           "type": [

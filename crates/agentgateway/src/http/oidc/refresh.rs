@@ -10,18 +10,40 @@ use tokio::time::Instant;
 use tracing::debug;
 
 use super::{
-	BrowserSession, Error, OidcPolicy, OidcResponse, RefreshSession, cap_session_expiry, now_unix,
-	provider,
+	BrowserSession, Error, OidcPolicy, OidcResponse, PolicyId, RefreshSession, cap_session_expiry,
+	now_unix, provider,
 };
 use crate::http::{Request, jwt};
 use crate::proxy::httpproxy::PolicyClient;
 
+type RefreshCacheInner = Cache<[u8; 32], Shared<BoxFuture<'static, CachedRefresh>>>;
+
+/// Coalesces concurrent refreshes of the same refresh token.
 #[derive(Clone, Debug)]
-pub(super) struct RefreshCache(Arc<Cache<[u8; 32], Shared<BoxFuture<'static, CachedRefresh>>>>);
+pub(crate) struct RefreshCache(Arc<RefreshCacheInner>);
 
 impl Default for RefreshCache {
 	fn default() -> Self {
 		Self(Arc::new(Cache::new(1024)))
+	}
+}
+
+impl RefreshCache {
+	/// Returns the cache shared by every live policy compiled with `policy_id`. A policy
+	/// attached to several targets is compiled once per target, and the copies share session
+	/// cookies, so they must also share refreshes.
+	pub(crate) fn for_policy(policy_id: &PolicyId) -> Self {
+		static CACHES: std::sync::LazyLock<
+			std::sync::Mutex<std::collections::HashMap<PolicyId, std::sync::Weak<RefreshCacheInner>>>,
+		> = std::sync::LazyLock::new(Default::default);
+		let mut caches = CACHES.lock().expect("refresh cache registry lock");
+		if let Some(cache) = caches.get(policy_id).and_then(std::sync::Weak::upgrade) {
+			return Self(cache);
+		}
+		caches.retain(|_, cache| cache.strong_count() > 0);
+		let cache = Self::default();
+		caches.insert(policy_id.clone(), Arc::downgrade(&cache.0));
+		cache
 	}
 }
 

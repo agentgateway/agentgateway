@@ -1786,6 +1786,9 @@ spec:
       redirectURI: https://app.example.com/oauth/callback
       scopes:
         - offline_access
+      authorizationParams:
+        access_type: offline
+        prompt: consent
       sessionTTL: 24h
       credentials: SessionOrBearer
       login:

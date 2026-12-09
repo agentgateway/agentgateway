@@ -28,6 +28,7 @@ mod tests;
 pub use local::{LocalOidcConfig, OidcCredentials, OidcLogin, OidcLogout};
 pub(crate) use local::{PreparedOidcPolicy, PreparedOidcProvider, validate_endpoints};
 pub use redirect::RedirectUri;
+pub(crate) use refresh::RefreshCache;
 pub use session::{
 	BrowserSession, CookieSecureMode, RESERVED_COOKIE_PREFIX, RefreshSession, SameSiteMode,
 	SessionConfig, TransactionState,
@@ -155,6 +156,8 @@ pub struct OidcPolicy {
 	pub redirect_uri: RedirectUri,
 	pub session: SessionConfig,
 	pub scopes: Vec<String>,
+	#[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+	pub authorization_params: std::collections::BTreeMap<String, String>,
 	pub credentials: OidcCredentials,
 	#[serde(skip)]
 	refresh_cache: refresh::RefreshCache,

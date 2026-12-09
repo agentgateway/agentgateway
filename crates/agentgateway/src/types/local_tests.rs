@@ -132,6 +132,7 @@ fn test_oidc_policy() -> super::FilterOrPolicy {
 			client_secret: SecretString::new("client-secret".into()),
 			redirect_uri: "http://localhost:3000/oauth/callback".into(),
 			scopes: vec![],
+			authorization_params: Default::default(),
 			session_ttl: None,
 			login: None,
 			logout: None,

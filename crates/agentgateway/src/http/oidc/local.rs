@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,6 +41,7 @@ pub(crate) struct PreparedOidcPolicy {
 	pub client_secret: SecretString,
 	pub redirect_uri: RedirectUri,
 	pub scopes: Vec<String>,
+	pub authorization_params: BTreeMap<String, String>,
 	pub session_ttl: Option<Duration>,
 	pub login: Option<OidcLogin>,
 	pub logout: Option<OidcLogout>,
@@ -168,6 +170,12 @@ pub struct LocalOidcConfig {
 	#[serde(default)]
 	pub scopes: Vec<String>,
 
+	/// Additional query parameters for the authorization request, for example
+	/// `{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the
+	/// gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.
+	#[serde(default)]
+	pub authorization_params: BTreeMap<String, String>,
+
 	/// Lifetime of the browser session cookie. Defaults to 7 days.
 	/// The effective expiry is capped at the ID token's `exp`.
 	#[serde(default, with = "crate::serdes::serde_dur_option")]
@@ -205,7 +213,7 @@ impl LocalOidcConfig {
 		self
 			.resolve(resources)
 			.await?
-			.compile(policy_id, oidc_cookie_encoder)
+			.compile(policy_id, oidc_cookie_encoder, Default::default())
 	}
 
 	async fn resolve(
@@ -223,6 +231,7 @@ impl LocalOidcConfig {
 			client_secret,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
@@ -286,6 +295,7 @@ impl LocalOidcConfig {
 			client_secret,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
@@ -477,6 +487,7 @@ impl PreparedOidcPolicy {
 		self,
 		policy_id: PolicyId,
 		oidc_cookie_encoder: &crate::http::sessionpersistence::Encoder,
+		refresh_cache: super::RefreshCache,
 	) -> Result<OidcPolicy, Error> {
 		let (cookie_name, refresh_cookie_name, transaction_cookie_prefix) =
 			session::derive_cookie_names(&policy_id);
@@ -486,17 +497,27 @@ impl PreparedOidcPolicy {
 			client_secret,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
 			credentials,
 		} = self;
+		if let Some(param) = authorization_params.keys().find(|k| {
+			RESERVED_AUTHORIZATION_PARAMS
+				.iter()
+				.any(|reserved| k.eq_ignore_ascii_case(reserved))
+		}) {
+			return Err(Error::Config(format!(
+				"authorizationParams may not set {param}, which the gateway sets itself"
+			)));
+		}
 		let scopes = dedupe_scopes(scopes);
 		let token_endpoint_auth = provider.token_endpoint_auth;
 		let provider = Arc::new(provider.compile(client_id.clone())?);
 
 		Ok(OidcPolicy {
-			refresh_cache: Default::default(),
+			refresh_cache,
 			policy_id,
 			provider,
 			client: ClientConfig {
@@ -516,12 +537,24 @@ impl PreparedOidcPolicy {
 				encoder: oidc_cookie_encoder.clone(),
 			},
 			scopes,
+			authorization_params,
 			login,
 			logout,
 			credentials,
 		})
 	}
 }
+
+const RESERVED_AUTHORIZATION_PARAMS: &[&str] = &[
+	"response_type",
+	"client_id",
+	"redirect_uri",
+	"scope",
+	"state",
+	"nonce",
+	"code_challenge",
+	"code_challenge_method",
+];
 
 fn describe_file_inline_or_remote(source: &FileInlineOrRemote) -> String {
 	match source {

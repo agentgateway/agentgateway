@@ -36,6 +36,9 @@ func startDummyIDP() (shutdownFunc, error) {
 	}
 
 	mux := http.NewServeMux()
+	if err := registerOIDC(mux); err != nil {
+		return nil, err
+	}
 	mux.HandleFunc("/org-one/keys", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Add("content-type", "application/json")
 		w.Write(orgOneJwks)
