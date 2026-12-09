@@ -230,18 +230,6 @@ impl StreamableHttpService {
 		message: ClientJsonRpcMessage,
 		protocol: RequestProtocol,
 	) -> Result<Response, ProxyError> {
-		if let ClientJsonRpcMessage::Notification(n) = &message
-			&& let ClientNotification::InitializedNotification(init) = &n.notification
-		{
-			// Stateless mode has no persistent client session to advance; forwarding
-			// notifications/initialized would synthesize an ephemeral upstream handshake
-			// and immediately tear it down.
-			let (log, _cel) = mcp::handler::setup_request_log(&part);
-			log.non_atomic_mutate(|l| {
-				l.method_name = Some(init.method.as_str().into());
-			});
-			return Ok(accepted_response());
-		}
 		let relay = inputs.build(&part, None)?;
 		// Use stateless session - not registered in session manager
 		let mut session = self.session_manager.create_stateless_session(relay);
