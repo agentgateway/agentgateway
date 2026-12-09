@@ -745,12 +745,15 @@ async fn assert_downstream_disconnect_recorded(stats_port: u16) {
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
 	let metrics = loop {
 		let metrics = scrape_metrics(stats_port).await;
-		if metrics.contains("reason=\"DownstreamDisconnect\"") {
+		if metrics
+			.lines()
+			.any(|l| l.contains("status=\"400\"") && l.contains("reason=\"DownstreamDisconnect\""))
+		{
 			break metrics;
 		}
 		assert!(
 			tokio::time::Instant::now() < deadline,
-			"aborted request was not recorded as a downstream disconnect:\n{metrics}"
+			"aborted request was not recorded as a 400 downstream disconnect:\n{metrics}"
 		);
 		tokio::time::sleep(Duration::from_millis(50)).await;
 	};
