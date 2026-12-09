@@ -227,15 +227,7 @@ pub fn log(level: &str, target: &str, kv: &[(&str, Option<ValueBag>)]) {
 				buf.push(' ');
 				buf.push_str(k);
 				buf.push('=');
-				if let Some(v) = v.downcast_ref::<Untrusted<crate::strng::Strng>>() {
-					push_untrusted(buf, &v.0);
-				} else if let Some(v) = v.downcast_ref::<Untrusted<String>>() {
-					push_untrusted(buf, &v.0);
-				} else if let Some(v) = v.to_borrowed_str() {
-					buf.push_str(v);
-				} else {
-					write!(buf, "{v}")?;
-				}
+				push_text_value(buf, v)?;
 			}
 			// Untrusted values are already escaped; this covers any other value.
 			escape_control_chars(buf, start);
@@ -246,6 +238,24 @@ pub fn log(level: &str, target: &str, kv: &[(&str, Option<ValueBag>)]) {
 		buf.clear();
 		Ok::<(), anyhow::Error>(())
 	});
+}
+
+fn push_text_value(buf: &mut String, v: &ValueBag) -> fmt::Result {
+	if let Some(v) = v.downcast_ref::<Untrusted<crate::strng::Strng>>() {
+		push_untrusted(buf, &v.0);
+	} else if let Some(v) = v.downcast_ref::<Untrusted<String>>() {
+		push_untrusted(buf, &v.0);
+	} else if let Some(v) = v.to_borrowed_str() {
+		buf.push_str(v);
+	} else if let Some(seq) = v.to_str_seq::<Vec<Option<std::borrow::Cow<str>>>>()
+		&& let Some(seq) = seq.into_iter().collect::<Option<Vec<_>>>()
+	{
+		// String lists can carry request data, so they get the same quoting as untrusted text.
+		push_untrusted(buf, &seq.iter().join(","));
+	} else {
+		write!(buf, "{v}")?;
+	}
+	Ok(())
 }
 
 /// Writes `s` as-is, or quoted and escaped if it contains a space, quote, backslash, or control
@@ -989,6 +999,20 @@ mod tests {
 		for (input, want) in cases {
 			let mut buf = String::new();
 			push_untrusted(&mut buf, input);
+			assert_eq!(buf, want, "input {input:?}");
+		}
+	}
+
+	#[test]
+	fn text_log_quotes_string_lists() {
+		let cases: [(&[&str], &str); 3] = [
+			(&["stop"], "stop"),
+			(&["stop", "length"], "stop,length"),
+			(&["x user=admin "], "\"x user=admin \""),
+		];
+		for (input, want) in cases {
+			let mut buf = String::new();
+			push_text_value(&mut buf, &ValueBag::capture_serde1(&input)).unwrap();
 			assert_eq!(buf, want, "input {input:?}");
 		}
 	}
