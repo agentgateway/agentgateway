@@ -1,7 +1,9 @@
 package jwks
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"time"
 
@@ -14,9 +16,22 @@ import (
 // persisted without a kind are JWKS.
 type DocumentKind string
 
-// DocumentKindJWKS is empty for backwards compatibility: ConfigMaps persisted before document kinds
-// existed have no kind and hold a JWKS.
-const DocumentKindJWKS DocumentKind = ""
+const (
+	// DocumentKindJWKS is empty for backwards compatibility: ConfigMaps persisted before document
+	// kinds existed have no kind and hold a JWKS.
+	DocumentKindJWKS          DocumentKind = ""
+	DocumentKindOIDCDiscovery DocumentKind = "OIDCDiscovery"
+)
+
+// requestKey identifies fetching target as a document of kind. JWKS use the target key as is, so
+// their persisted ConfigMap names do not depend on the kind.
+func requestKey(kind DocumentKind, target remotehttp.FetchKey) remotehttp.FetchKey {
+	if kind == DocumentKindJWKS {
+		return target
+	}
+	sum := sha256.Sum256([]byte(string(kind) + "\x00" + string(target)))
+	return remotehttp.FetchKey(hex.EncodeToString(sum[:]))
+}
 
 type Keyset struct {
 	RequestKey remotehttp.FetchKey `json:"requestKey"`

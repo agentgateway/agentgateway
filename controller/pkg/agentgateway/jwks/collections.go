@@ -65,7 +65,8 @@ func NewCollections(inputs CollectionInputs) Collections {
 
 		result.Source = JwksSource{
 			OwnerKey:       resolved.OwnerID,
-			RequestKey:     resolved.Target.Key,
+			RequestKey:     requestKey(owner.DocumentKind, resolved.Target.Key),
+			Kind:           owner.DocumentKind,
 			Target:         resolved.Target.Target,
 			TLSConfig:      resolved.Target.TLSConfig,
 			ProxyTLSConfig: resolved.Target.ProxyTLSConfig,

@@ -1,6 +1,7 @@
 package jwks
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -67,6 +68,16 @@ func parseDocument(kind DocumentKind, body []byte) (string, error) {
 			return "", fmt.Errorf("could not decode jwks: %w", err)
 		}
 		serialized, err := MarshalKeySet(jwks)
+		if err != nil {
+			return "", err
+		}
+		return string(serialized), nil
+	case DocumentKindOIDCDiscovery:
+		document, err := ParseOIDCDiscovery(body)
+		if err != nil {
+			return "", err
+		}
+		serialized, err := json.Marshal(document)
 		if err != nil {
 			return "", err
 		}

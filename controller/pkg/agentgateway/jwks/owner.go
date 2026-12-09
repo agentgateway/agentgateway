@@ -34,6 +34,7 @@ type RemoteJwksOwner struct {
 	DefaultNamespace string
 	Remote           agentgateway.RemoteJWKS
 	TTL              time.Duration
+	DocumentKind     DocumentKind
 }
 
 func (o RemoteJwksOwner) ResourceName() string {
@@ -44,6 +45,7 @@ func (o RemoteJwksOwner) Equals(other RemoteJwksOwner) bool {
 	return o.ID == other.ID &&
 		o.DefaultNamespace == other.DefaultNamespace &&
 		o.TTL == other.TTL &&
+		o.DocumentKind == other.DocumentKind &&
 		apiequality.Semantic.DeepEqual(o.Remote, other.Remote)
 }
 
@@ -65,8 +67,12 @@ func OwnersFromPolicy(policy *agentgateway.AgentgatewayPolicy) []RemoteJwksOwner
 	}
 
 	if policy.Spec.Traffic != nil && policy.Spec.Traffic.OIDC != nil {
-		if jwks := policy.Spec.Traffic.OIDC.Provider.JWKS; jwks != nil && jwks.Remote != nil {
-			owners = append(owners, PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *jwks.Remote))
+		provider := policy.Spec.Traffic.OIDC.Provider
+		switch {
+		case provider.JWKS != nil && provider.JWKS.Remote != nil:
+			owners = append(owners, PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *provider.JWKS.Remote))
+		case provider.AuthorizationEndpoint == nil && provider.TokenEndpoint == nil && provider.JWKS == nil:
+			owners = append(owners, PolicyOIDCDiscoveryLookupOwner(policy.Namespace, policy.Name, provider.Issuer))
 		}
 	}
 
@@ -122,6 +128,24 @@ func PolicyOIDCLookupOwner(namespace, name string, remote agentgateway.RemoteJWK
 		DefaultNamespace: namespace,
 		Remote:           *remote.DeepCopy(),
 		TTL:              TTLForRemote(remote),
+	}
+}
+
+// PolicyOIDCDiscoveryLookupOwner fetches the OpenID Connect discovery document of issuer, which is
+// used when the provider's endpoints and JWKS are not configured explicitly.
+func PolicyOIDCDiscoveryLookupOwner(namespace, name, issuer string) RemoteJwksOwner {
+	url := OIDCDiscoveryURL(issuer)
+	return RemoteJwksOwner{
+		ID: JwksOwnerID{
+			Kind:      OwnerKindPolicy,
+			Namespace: namespace,
+			Name:      name,
+			Path:      "spec.traffic.oidc.provider.issuer",
+		},
+		DefaultNamespace: namespace,
+		Remote:           agentgateway.RemoteJWKS{URL: &url},
+		TTL:              TTLForRemote(agentgateway.RemoteJWKS{}),
+		DocumentKind:     DocumentKindOIDCDiscovery,
 	}
 }
 
