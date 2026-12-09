@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n';
 import {
 	type AuthorizationLocationDraft,
 	authorizationLocationFrom,
@@ -32,12 +33,13 @@ export function PassthroughFields(props: {
 	help: SchemaHelp;
 	onChange: (next: PassthroughDraft) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<CredentialLocationSetting
 			value={props.value.location}
 			help={props.help}
 			defaultDescription="Default: Authorization: Bearer token"
-			description="Override where the validated credential is sent."
+			description={t('Override where the validated credential is sent.')}
 			allowExpression={false}
 			onChange={location => props.onChange({ ...props.value, location })}
 		/>

@@ -4,6 +4,7 @@ import { type ReactNode, useRef, useState } from 'react';
 
 import { Field, FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
+import { useLocale } from '@/i18n';
 import { isRecord, toYamlMappingText } from '@/policies/policyUtils';
 import type { TargetDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -28,6 +29,7 @@ export function TargetEditor(props: {
 	tooltip?: string;
 	onChange: (value: TargetDraft) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className="policy-form-section">
 			<div className="policy-form-section-header">
@@ -35,16 +37,16 @@ export function TargetEditor(props: {
 					<Plus size={17} />
 				</span>
 				<div>
-					<h4>Target</h4>
-					<p>External service the gateway calls for this policy.</p>
+					<h4>{t('Target')}</h4>
+					<p>{t('External service the gateway calls for this policy.')}</p>
 				</div>
 			</div>
 			<div className="policy-form-section-body">
-				<Field label="Host" tooltip={props.tooltip} path="host">
+				<Field label={t('Host')} tooltip={props.tooltip} path="host">
 					<Input
 						value={props.value.host}
 						onChange={event => props.onChange({ ...props.value, host: event.target.value })}
-						placeholder="host:port or unix:/path/to/socket"
+						placeholder={t('host:port or unix:/path/to/socket')}
 					/>
 				</Field>
 				<BackendPoliciesField
@@ -67,6 +69,7 @@ export function KeyValueEditor(props: {
 	quickKeys?: string[];
 	onChange: (values: Record<string, string>) => void;
 }) {
+	const { t } = useLocale();
 	const [keyDraft, setKeyDraft] = useState('');
 	const [valueDraft, setValueDraft] = useState('');
 	const valueRef = useRef<InputRef>(null);
@@ -97,13 +100,13 @@ export function KeyValueEditor(props: {
 									props.onChange(next);
 								}}
 							>
-								Remove
+								{t('Remove')}
 							</Button>
 						</div>
 					))}
 				</div>
 			) : (
-				<div className="empty-inline">No values configured.</div>
+				<div className="empty-inline">{t('No values configured.')}</div>
 			)}
 			{props.quickKeys?.length ? (
 				<div className="kv-quick-row">
@@ -144,7 +147,7 @@ export function KeyValueEditor(props: {
 						props.valuePlaceholder ?? (props.valueKind === 'cel' ? 'request.path' : 'value')
 					}
 				/>
-				<Button onClick={add}>Add</Button>
+				<Button onClick={add}>{t('Add')}</Button>
 			</div>
 		</div>
 	);
@@ -172,6 +175,7 @@ export function BackendPoliciesField(props: {
 	value: unknown;
 	onChange: (value: unknown) => void;
 }) {
+	const { t } = useLocale();
 	const [text, setText] = useState(() => toYamlMappingText(props.value));
 	const [error, setError] = useState<string | null>(null);
 
@@ -189,15 +193,15 @@ export function BackendPoliciesField(props: {
 
 	return (
 		<FieldGroup
-			label="Backend policies"
+			label={t('Backend policies')}
 			tooltip={props.help.definition(
 				'SimpleLocalBackendPolicies',
 				'Policies applied when connecting to this service.'
 			)}
-			hint="Optional. For example, backendAuth.key.value for an API key, or backendTLS."
+			hint={t('Optional. For example, backendAuth.key.value for an API key, or backendTLS.')}
 		>
 			{error ? (
-				<StatusBanner state="bad" title="Invalid YAML">
+				<StatusBanner state="bad" title={t('Invalid YAML')}>
 					{error}
 				</StatusBanner>
 			) : null}

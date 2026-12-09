@@ -8,6 +8,7 @@ import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import { ButtonLink, EmptyState, StatusBanner } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 import { monacoTheme } from '@/monacoWorkers';
 import type { AuthorizationDraft } from '@/policies/types';
 import { useTheme } from '@/theme';
@@ -43,6 +44,7 @@ export function AuthorizationPolicyEditor(props: {
 	saving: boolean;
 	onSave: (authorization: AuthorizationDraft) => void;
 }) {
+	const { t } = useLocale();
 	const { theme } = useTheme();
 	const [rules, setRules] = useState<AuthzRule[]>(() => initialRules(props.authorization));
 	const [editingIndex, setEditingIndex] = useState<number | null>(() => (rules.length ? 0 : null));
@@ -128,20 +130,20 @@ export function AuthorizationPolicyEditor(props: {
 					<strong>
 						{rules.length} {rules.length === 1 ? 'rule' : 'rules'}
 					</strong>
-					<small>Each CEL expression is saved under allow, deny, or require.</small>
+					<small>{t('Each CEL expression is saved under allow, deny, or require.')}</small>
 				</div>
 				<Button icon={<Plus size={16} />} onClick={addRule}>
-					Add rule
+					{t('Add rule')}
 				</Button>
 			</div>
 
 			{rules.length === 0 ? (
 				<EmptyState
-					title="No authorization rules"
-					description="Add a CEL expression to start authorizing requests."
+					title={t('No authorization rules')}
+					description={t('Add a CEL expression to start authorizing requests.')}
 					action={
 						<Button type="primary" icon={<Plus size={16} />} onClick={addRule}>
-							Add rule
+							{t('Add rule')}
 						</Button>
 					}
 				/>
@@ -157,7 +159,10 @@ export function AuthorizationPolicyEditor(props: {
 								<div className="authz-rule-header">
 									<div>
 										<div className="authz-rule-title">
-											<strong>Rule {index + 1}</strong>
+											<strong>
+												{t('Rule ')}
+												{index + 1}
+											</strong>
 											<Tag
 												className={`authz-effect ${rule.effect}`}
 												color={effectColor[rule.effect]}
@@ -165,12 +170,12 @@ export function AuthorizationPolicyEditor(props: {
 												{rule.effect}
 											</Tag>
 										</div>
-										{!editing ? <code>{rule.expression.trim() || 'Empty rule'}</code> : null}
+										{!editing ? <code>{rule.expression.trim() || t('Empty rule')}</code> : null}
 									</div>
 									<div className="row-actions">
 										<div className="authz-effect-select">
 											<EnumSelector
-												ariaLabel={`Rule ${index + 1} effect`}
+												ariaLabel={t('Rule {value1} effect', { value1: index + 1 })}
 												value={rule.effect}
 												options={effectOptions}
 												onChange={value => updateEffect(index, value)}
@@ -182,7 +187,7 @@ export function AuthorizationPolicyEditor(props: {
 											icon={<Pencil size={14} />}
 											onClick={() => setEditingIndex(editing ? null : index)}
 										>
-											{editing ? 'Done' : 'Edit'}
+											{editing ? t('Done') : t('Edit')}
 										</Button>
 										<ButtonLink
 											className="table-action"
@@ -193,7 +198,7 @@ export function AuthorizationPolicyEditor(props: {
 												localStorage.setItem(celPlaygroundExpressionKey, rule.expression)
 											}
 										>
-											Playground
+											{t('Playground')}
 										</ButtonLink>
 										<Button
 											className="table-action danger"
@@ -201,7 +206,7 @@ export function AuthorizationPolicyEditor(props: {
 											icon={<Trash2 size={14} />}
 											onClick={() => removeRule(index)}
 										>
-											Delete
+											{t('Delete')}
 										</Button>
 									</div>
 								</div>
@@ -230,13 +235,13 @@ export function AuthorizationPolicyEditor(props: {
 			)}
 
 			{summaryError ? (
-				<StatusBanner state="bad" title="Invalid authorization policy">
+				<StatusBanner state="bad" title={t('Invalid authorization policy')}>
 					{summaryError}
 				</StatusBanner>
 			) : null}
 			{!props.formId ? (
 				<Button type="primary" htmlType="submit" icon={<Save size={16} />} disabled={props.saving}>
-					Apply authorization
+					{t('Apply authorization')}
 				</Button>
 			) : null}
 		</form>

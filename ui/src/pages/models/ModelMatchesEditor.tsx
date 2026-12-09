@@ -3,6 +3,7 @@ import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 
 import { useRowKeys } from '@/components/EditorContracts';
 import { Tooltip } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import type { LlmModel } from '@/types';
 
@@ -14,6 +15,7 @@ export function ModelMatchesEditor(props: {
 	matches: ModelMatches;
 	onChange: (matches: ModelMatches) => void;
 }) {
+	const { t } = useLocale();
 	const matches = props.matches;
 	const rows = useRowKeys(matches.length);
 
@@ -29,8 +31,10 @@ export function ModelMatchesEditor(props: {
 	return (
 		<CollapsiblePolicySection
 			icon={<SlidersHorizontal size={17} />}
-			title="Matches"
-			description="At least one match group must match. Within a group, every header condition must match."
+			title={t('Matches')}
+			description={t(
+				'At least one match group must match. Within a group, every header condition must match.'
+			)}
 			defaultOpen={matches.length > 0}
 		>
 			{matches.length ? (
@@ -46,7 +50,7 @@ export function ModelMatchesEditor(props: {
 					))}
 				</div>
 			) : (
-				<div className="empty-inline">No additional match conditions.</div>
+				<div className="empty-inline">{t('No additional match conditions.')}</div>
 			)}
 			<div className="button-row">
 				<Button
@@ -55,7 +59,7 @@ export function ModelMatchesEditor(props: {
 						props.onChange([...matches, { headers: [{ name: '', value: { exact: '' } }] }])
 					}
 				>
-					Add match
+					{t('Add match')}
 				</Button>
 			</div>
 		</CollapsiblePolicySection>
@@ -78,6 +82,7 @@ function MatchCard(props: {
 	onChange: (match: ModelMatch) => void;
 	onRemove: () => void;
 }) {
+	const { t } = useLocale();
 	const headers = props.match.headers ?? [];
 	const rows = useRowKeys(headers.length);
 
@@ -100,10 +105,10 @@ function MatchCard(props: {
 		<section className="match-card">
 			<div className="match-card-header">
 				<span />
-				<Tooltip content="Remove match">
+				<Tooltip content={t('Remove match')}>
 					<Button
 						danger
-						aria-label={`Remove match ${props.index + 1}`}
+						aria-label={t('Remove match {value1}', { value1: props.index + 1 })}
 						icon={<Trash2 size={15} />}
 						onClick={props.onRemove}
 					/>
@@ -122,7 +127,7 @@ function MatchCard(props: {
 						))}
 					</div>
 				) : (
-					<div className="empty-inline">No header conditions.</div>
+					<div className="empty-inline">{t('No header conditions.')}</div>
 				)}
 				<Button
 					size="small"
@@ -134,7 +139,7 @@ function MatchCard(props: {
 						})
 					}
 				>
-					Add header
+					{t('Add header')}
 				</Button>
 			</div>
 		</section>
@@ -146,6 +151,7 @@ function HeaderMatchRow(props: {
 	onChange: (header: HeaderMatch) => void;
 	onRemove: () => void;
 }) {
+	const { t } = useLocale();
 	const value = props.header.value;
 	const mode = value && typeof value === 'object' && 'regex' in value ? 'regex' : 'exact';
 	const text =
@@ -170,24 +176,24 @@ function HeaderMatchRow(props: {
 	return (
 		<div className="header-match-row">
 			<Input
-				aria-label="Header name"
+				aria-label={t('Header name')}
 				value={props.header.name}
 				onChange={event => props.onChange({ ...props.header, name: event.target.value })}
-				placeholder="Header name"
+				placeholder={t('Header name')}
 			/>
 			<Input
-				aria-label="Header value"
+				aria-label={t('Header value')}
 				value={text}
 				onChange={event => setText(event.target.value)}
-				placeholder={mode === 'regex' ? 'Regex value' : 'Exact value'}
+				placeholder={mode === 'regex' ? t('Regex value') : t('Exact value')}
 			/>
 			<Checkbox checked={mode === 'regex'} onChange={event => setMode(event.target.checked)}>
-				Regex
+				{t('Regex')}
 			</Checkbox>
-			<Tooltip content="Remove header condition">
+			<Tooltip content={t('Remove header condition')}>
 				<Button
 					danger
-					aria-label="Remove header condition"
+					aria-label={t('Remove header condition')}
 					icon={<Trash2 size={15} />}
 					onClick={props.onRemove}
 				/>

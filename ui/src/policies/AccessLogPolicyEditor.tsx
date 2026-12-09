@@ -7,6 +7,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { LoggingPolicy, OtlpLoggingConfig } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import {
 	hasUnsupportedTarget,
@@ -29,6 +30,7 @@ export function AccessLogPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: LoggingPolicy) => void;
 }) {
+	const { t } = useLocale();
 	const original = props.accessLog;
 	const [preset, setPreset] = useState<Preset>(original?.preset ?? 'default');
 	const [filter, setFilter] = useState(original?.filter ?? '');
@@ -83,18 +85,18 @@ export function AccessLogPolicyEditor(props: {
 		>
 			<PolicySection
 				icon={<ScrollText size={17} />}
-				title="Log fields"
-				description="Which requests are logged and what each entry contains."
+				title={t('Log fields')}
+				description={t('Which requests are logged and what each entry contains.')}
 			>
 				<FieldGroup
-					label="Stdout preset"
+					label={t('Stdout preset')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'preset')}
 				>
 					<EnumSelector
-						ariaLabel="Stdout preset"
+						ariaLabel={t('Stdout preset')}
 						value={preset}
 						options={[
-							{ value: 'default', label: 'Default', description: 'Human-oriented fields.' },
+							{ value: 'default', label: t('Default'), description: t('Human-oriented fields.') },
 							{ value: 'otel', label: 'OpenTelemetry' }
 						]}
 						schema={props.help.fieldNode<LoggingPolicy>('LoggingPolicy', 'preset')}
@@ -102,7 +104,7 @@ export function AccessLogPolicyEditor(props: {
 					/>
 				</FieldGroup>
 				<FieldGroup
-					label="Filter"
+					label={t('Filter')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'filter')}
 				>
 					<MiniMonacoEditor
@@ -110,11 +112,11 @@ export function AccessLogPolicyEditor(props: {
 						language="cel"
 						value={filter}
 						onChange={setFilter}
-						placeholder="response.code >= 400"
+						placeholder={t('response.code >= 400')}
 					/>
 				</FieldGroup>
 				<KeyValueEditor
-					label="Add fields"
+					label={t('Add fields')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'add')}
 					values={add}
 					keyPlaceholder="user"
@@ -123,7 +125,7 @@ export function AccessLogPolicyEditor(props: {
 					onChange={setAdd}
 				/>
 				<ListEditor
-					label="Remove fields"
+					label={t('Remove fields')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'remove')}
 					values={remove}
 					placeholder="http.user_agent"
@@ -132,30 +134,30 @@ export function AccessLogPolicyEditor(props: {
 			</PolicySection>
 			<PolicySection
 				icon={<Send size={17} />}
-				title="OTLP export"
-				description="Send access logs to an OpenTelemetry collector."
+				title={t('OTLP export')}
+				description={t('Send access logs to an OpenTelemetry collector.')}
 			>
 				<OptionCheckbox
 					checked={otlpEnabled}
 					onChange={setOtlpEnabled}
-					title="Export logs over OTLP"
+					title={t('Export logs over OTLP')}
 				/>
 				{otlpEnabled ? (
 					<>
 						<div className="form-grid">
-							<Field label="Collector host">
+							<Field label={t('Collector host')}>
 								<Input
 									value={otlpHost}
 									onChange={event => setOtlpHost(event.target.value)}
-									placeholder="localhost:4317"
+									placeholder={t('localhost:4317')}
 								/>
 							</Field>
 							<FieldGroup
-								label="Protocol"
+								label={t('Protocol')}
 								tooltip={props.help.field<OtlpLoggingConfig>('OtlpLoggingConfig', 'protocol')}
 							>
 								<EnumSelector
-									ariaLabel="OTLP protocol"
+									ariaLabel={t('OTLP protocol')}
 									value={otlpProtocol}
 									options={otlpProtocolOptions}
 									schema={props.help.fieldNode<OtlpLoggingConfig>('OtlpLoggingConfig', 'protocol')}
@@ -164,7 +166,7 @@ export function AccessLogPolicyEditor(props: {
 							</FieldGroup>
 							{otlpProtocol === 'http' ? (
 								<Field
-									label="Path"
+									label={t('Path')}
 									tooltip={props.help.field<OtlpLoggingConfig>('OtlpLoggingConfig', 'path')}
 								>
 									<Input
@@ -176,7 +178,7 @@ export function AccessLogPolicyEditor(props: {
 							) : null}
 						</div>
 						<FieldGroup
-							label="OTLP filter"
+							label={t('OTLP filter')}
 							tooltip={props.help.field<OtlpLoggingConfig>('OtlpLoggingConfig', 'filter')}
 						>
 							<MiniMonacoEditor
@@ -192,27 +194,27 @@ export function AccessLogPolicyEditor(props: {
 			</PolicySection>
 			<PolicySection
 				icon={<Database size={17} />}
-				title="Database"
-				description="Logs stored for the UI's Logs and Analytics pages."
+				title={t('Database')}
+				description={t("Logs stored for the UI's Logs and Analytics pages.")}
 			>
 				<FieldGroup
-					label="LLM detail"
+					label={t('LLM detail')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'database.llm')}
 				>
 					<EnumSelector
-						ariaLabel="LLM detail"
+						ariaLabel={t('LLM detail')}
 						value={llmMode}
 						options={[
-							{ value: 'default', label: 'Default' },
-							{ value: 'metadata', label: 'Metadata' },
-							{ value: 'full', label: 'Full' }
+							{ value: 'default', label: t('Default') },
+							{ value: 'metadata', label: t('Metadata') },
+							{ value: 'full', label: t('Full') }
 						]}
 						schema={props.help.fieldNode<LoggingPolicy>('LoggingPolicy', 'database.llm')}
 						onChange={setLlmMode}
 					/>
 				</FieldGroup>
 				<KeyValueEditor
-					label="Database fields"
+					label={t('Database fields')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'database.add')}
 					values={databaseAdd}
 					keyPlaceholder="team"

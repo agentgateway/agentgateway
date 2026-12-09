@@ -47,6 +47,113 @@ test('core pages render with mocked gateway data', async ({ page }) => {
 	}
 });
 
+test('the header language menu switches locale and persists it across reloads', async ({
+	page
+}) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/settings/ui');
+
+	const root = page.locator('html');
+	const topbar = page.locator('.topbar-controls');
+	const englishButton = topbar.getByRole('button', { name: 'Display language' });
+	await expect(root).toHaveAttribute('lang', 'en');
+	await expect(page.getByRole('combobox', { name: 'Display language' })).toHaveCount(0);
+	await englishButton.click();
+	await expect(englishButton).toHaveAttribute('aria-expanded', 'true');
+	await expect(page.getByRole('menuitemradio', { name: 'English', checked: true })).toBeVisible();
+	await expect(root).toHaveAttribute('lang', 'en');
+	await page.getByRole('menuitemradio', { name: '简体中文', checked: false }).click();
+
+	await expect(root).toHaveAttribute('lang', 'zh-CN');
+	const chineseButton = topbar.getByRole('button', { name: '显示语言' });
+	await expect(chineseButton).toHaveAttribute('aria-expanded', 'false');
+	await expect(page.getByRole('heading', { name: '界面', exact: true })).toBeVisible();
+	await page.reload();
+	await expect(root).toHaveAttribute('lang', 'zh-CN');
+	await chineseButton.press('Enter');
+	await expect(page.getByRole('menuitemradio', { name: '简体中文', checked: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(chineseButton).toHaveAttribute('aria-expanded', 'false');
+	await expect(root).toHaveAttribute('lang', 'zh-CN');
+
+	const nav = page.getByRole('navigation', { name: '主导航' });
+	await nav.getByRole('link', { name: '网关', exact: true }).click();
+	await expect(page.getByRole('heading', { name: '流量网关', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: '添加网关' }).first().click();
+	const drawer = page.getByRole('dialog');
+	await expect(drawer.getByRole('heading', { name: '添加网关' })).toBeVisible();
+	await expect(drawer.getByRole('button', { name: '保存网关' })).toBeVisible();
+	await drawer.getByRole('button', { name: '关闭' }).click();
+
+	await nav.getByRole('link', { name: '日志', exact: true }).click();
+	await expect(page.getByRole('heading', { name: '日志', exact: true })).toBeVisible();
+	await expect(page.getByRole('combobox', { name: 'HTTP 状态码' })).toBeVisible();
+	await expect(page.getByRole('columnheader', { name: '状态', exact: true })).toBeVisible();
+	await expect(page.getByText('Summarize the result.')).toBeVisible();
+
+	await nav.getByRole('link', { name: '模型', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'LLM 模型' })).toBeVisible();
+
+	await chineseButton.click();
+	await page.getByRole('menuitemradio', { name: 'English', checked: false }).click();
+	await expect(root).toHaveAttribute('lang', 'en');
+	await page.reload();
+	await expect(root).toHaveAttribute('lang', 'en');
+	await expect(page.getByRole('heading', { name: 'LLM Models' })).toBeVisible();
+	expect(gateway.postedConfigs).toHaveLength(0);
+	expect(gateway.postedRawConfigs).toHaveLength(0);
+});
+
+test('simplified Chinese covers the management pages and sign-in', async ({ page }) => {
+	await mockGateway(page);
+	await page.addInitScript(() => localStorage.setItem('agentgateway.ui.locale', 'zh-CN'));
+	await page.goto('/');
+	const headings = [
+		['/', '网关概览'],
+		['/llm/models', 'LLM 模型'],
+		['/llm/providers', 'LLM 提供商'],
+		['/llm/policies', 'LLM 策略'],
+		['/llm/guardrails', 'LLM 护栏'],
+		['/llm/logs', '日志'],
+		['/llm/analytics', '分析'],
+		['/llm/keys', '虚拟 API 密钥'],
+		['/llm/costs', 'LLM 费用'],
+		['/llm/playground', 'LLM 调试'],
+		['/llm/client-setup', '客户端配置'],
+		['/mcp/servers', 'MCP 服务器'],
+		['/mcp/policies', 'MCP 策略'],
+		['/mcp/playground', 'MCP 调试'],
+		['/traffic/gateways', '流量网关'],
+		['/traffic/listeners', '流量监听器'],
+		['/traffic/routes', '流量路由'],
+		['/cel', 'CEL 调试'],
+		['/raw-config', '原始配置'],
+		['/settings', '界面']
+	] as const;
+
+	for (const [path, heading] of headings) {
+		if (path !== '/') await page.locator(`.sidebar .nav-list a[href="${path}"]`).click();
+		await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+		if (path === '/raw-config') {
+			await expect(page.getByRole('textbox', { name: '编辑器内容' })).toBeVisible();
+		}
+	}
+
+	await page.getByRole('link', { name: '可观测性' }).click();
+	await expect(page.getByRole('heading', { name: '可观测性' })).toBeVisible();
+	await page
+		.getByRole('navigation', { name: '主导航' })
+		.getByRole('link', { name: '日志' })
+		.click();
+	await page.getByRole('button', { name: '展开日志' }).click();
+	await expect(page.getByRole('heading', { name: '调用轨迹' })).toBeVisible();
+	await expect(page.getByText('Summarize the result.').first()).toBeVisible();
+
+	await page.goto('/login');
+	await expect(page).toHaveTitle('登录 · Agentgateway');
+	await expect(page.getByRole('link', { name: '使用单点登录' })).toBeVisible();
+});
+
 test('log detail renders the normalized conversation', async ({ page }) => {
 	await mockGateway(page);
 	await page.goto('/llm/logs?log=log-1#conversation-step-3');
@@ -730,6 +837,20 @@ test('XDS mode shows an empty model inventory', async ({ page }) => {
 
 	await expect(page.getByText('No models are present in the active gateway dump.')).toBeVisible();
 	await expect(page.locator('.dump-models-table')).toHaveCount(0);
+});
+
+test('the XDS model inventory and details use simplified Chinese', async ({ page }) => {
+	const gateway = await mockXdsGateway(page);
+	await page.addInitScript(() => localStorage.setItem('agentgateway.ui.locale', 'zh-CN'));
+	await page.goto('/llm/models');
+
+	await expect(page.getByRole('heading', { name: 'LLM 模型' })).toBeVisible();
+	await expect(page.getByText('以只读方式查看当前网关转储中的模型。')).toBeVisible();
+	await page.getByRole('button', { name: '查看 smart' }).click();
+	const drawer = page.getByRole('dialog', { name: 'smart' });
+	await expect(drawer).toContainText('does-not-exist');
+	await expect(drawer.getByRole('button', { name: '关闭' })).toBeVisible();
+	expect(gateway.writeRequests).toEqual([]);
 });
 
 test('XDS mode counts targetRef policies on dump routes', async ({ page }) => {

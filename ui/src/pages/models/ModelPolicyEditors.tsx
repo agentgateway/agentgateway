@@ -8,6 +8,7 @@ import type {
 	LocalHealthPolicy,
 	PromptCachingConfig
 } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -18,6 +19,7 @@ export function HealthPolicyEditor(props: {
 	help: SchemaHelp;
 	onChange: (value: LlmModel['health'] | null) => void;
 }) {
+	const { t } = useLocale();
 	const health = props.health ?? {};
 	const eviction = health.eviction ?? {};
 
@@ -32,20 +34,20 @@ export function HealthPolicyEditor(props: {
 	return (
 		<div className="policy-editor-stack compact">
 			<FieldGroup
-				label="Unhealthy expression"
+				label={t('Unhealthy expression')}
 				tooltip={props.help.field<LocalHealthPolicy>('LocalHealthPolicy', 'unhealthyExpression')}
-				hint="Leave empty to use default 5xx and connection failure handling."
+				hint={t('Leave empty to use default 5xx and connection failure handling.')}
 			>
 				<MiniMonacoEditor
 					language="cel"
 					value={health.unhealthyExpression ?? ''}
 					onChange={value => patchHealth({ unhealthyExpression: value || null })}
-					placeholder="response.code >= 500"
+					placeholder={t('response.code >= 500')}
 				/>
 			</FieldGroup>
 			<div className="form-grid">
 				<Field
-					label="Eviction duration"
+					label={t('Eviction duration')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'duration')}
 				>
 					<Input
@@ -55,7 +57,7 @@ export function HealthPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Consecutive failures"
+					label={t('Consecutive failures')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'consecutiveFailures')}
 				>
 					<InputNumber
@@ -66,7 +68,7 @@ export function HealthPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Health threshold"
+					label={t('Health threshold')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'healthThreshold')}
 				>
 					<InputNumber
@@ -76,7 +78,7 @@ export function HealthPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Restore health"
+					label={t('Restore health')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'restoreHealth')}
 				>
 					<InputNumber
@@ -114,11 +116,12 @@ export function HeaderModifierEditor(props: {
 	help: SchemaHelp;
 	onChange: (value: LlmModel['requestHeaders'] | null) => void;
 }) {
+	const { t } = useLocale();
 	const value = props.value ?? {};
 	return (
 		<div className="policy-editor-stack compact">
 			<KeyValueEditor
-				label="Add headers"
+				label={t('Add headers')}
 				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'add')}
 				values={value.add ?? {}}
 				keyPlaceholder="x-header"
@@ -126,7 +129,7 @@ export function HeaderModifierEditor(props: {
 				onChange={add => props.onChange({ ...value, add })}
 			/>
 			<KeyValueEditor
-				label="Set headers"
+				label={t('Set headers')}
 				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'set')}
 				values={value.set ?? {}}
 				keyPlaceholder="x-header"
@@ -134,7 +137,7 @@ export function HeaderModifierEditor(props: {
 				onChange={set => props.onChange({ ...value, set })}
 			/>
 			<ListEditor
-				label="Remove headers"
+				label={t('Remove headers')}
 				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'remove')}
 				values={value.remove ?? []}
 				placeholder="x-header"
@@ -149,6 +152,7 @@ export function PromptCachingEditor(props: {
 	help: SchemaHelp;
 	onChange: (value: LlmModel['promptCaching'] | null) => void;
 }) {
+	const { t } = useLocale();
 	const value = props.value ?? {};
 
 	function patch(next: Partial<NonNullable<LlmModel['promptCaching']>>) {
@@ -178,7 +182,7 @@ export function PromptCachingEditor(props: {
 			</div>
 			<div className="form-grid">
 				<Field
-					label="Minimum tokens"
+					label={t('Minimum tokens')}
 					tooltip={props.help.field<PromptCachingConfig>('PromptCachingConfig', 'minTokens')}
 				>
 					<InputNumber
@@ -188,7 +192,7 @@ export function PromptCachingEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Message offset"
+					label={t('Message offset')}
 					tooltip={props.help.field<PromptCachingConfig>(
 						'PromptCachingConfig',
 						'cacheMessageOffset'

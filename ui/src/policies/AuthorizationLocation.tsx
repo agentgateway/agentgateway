@@ -5,6 +5,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { AuthorizationLocation } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { AdvancedSettingPanel, AdvancedSettingRow } from '@/policies/PolicyLayout';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -98,13 +99,14 @@ export function CredentialLocationSetting(props: {
 	description?: string;
 	allowExpression?: boolean;
 }) {
+	const { t } = useLocale();
 	if (props.value.mode === 'default') {
 		return (
 			<AdvancedSettingRow
 				icon={<KeyRound size={17} />}
-				title="Credential location"
+				title={t('Credential location')}
 				description={
-					props.defaultDescription ?? 'By default, callers send Authorization: Bearer token.'
+					props.defaultDescription ?? t('By default, callers send Authorization: Bearer token.')
 				}
 				action={
 					<Button
@@ -112,7 +114,7 @@ export function CredentialLocationSetting(props: {
 						icon={<SlidersHorizontal size={15} />}
 						onClick={() => props.onChange({ ...props.value, mode: 'header' })}
 					>
-						Customize
+						{t('Customize')}
 					</Button>
 				}
 			/>
@@ -122,34 +124,34 @@ export function CredentialLocationSetting(props: {
 	return (
 		<AdvancedSettingPanel
 			icon={<KeyRound size={17} />}
-			title="Credential location"
-			description={props.description ?? 'Override where this policy reads the credential.'}
+			title={t('Credential location')}
+			description={props.description ?? t('Override where this policy reads the credential.')}
 			action={
 				<Button
 					icon={<X size={15} />}
 					onClick={() => props.onChange({ ...props.value, mode: 'default' })}
 				>
-					Use default
+					{t('Use default')}
 				</Button>
 			}
 		>
 			<div className="location-override-panel">
 				<FieldGroup
-					label="Location type"
+					label={t('Location type')}
 					tooltip={props.help.definition(
 						'AuthorizationLocation',
 						'Choose where the credential is read from or written to.'
 					)}
 				>
 					<EnumSelector
-						ariaLabel="Location type"
+						ariaLabel={t('Location type')}
 						value={props.value.mode}
 						options={[
-							{ value: 'header', label: 'Header' },
-							{ value: 'queryParameter', label: 'Query parameter' },
-							{ value: 'cookie', label: 'Cookie' },
+							{ value: 'header', label: t('Header') },
+							{ value: 'queryParameter', label: t('Query parameter') },
+							{ value: 'cookie', label: t('Cookie') },
 							...(props.allowExpression !== false || props.value.mode === 'expression'
-								? [{ value: 'expression' as const, label: 'CEL expression' }]
+								? [{ value: 'expression' as const, label: t('CEL expression') }]
 								: [])
 						]}
 						schema={props.help.node(['$defs', 'AuthorizationLocation'])}
@@ -159,7 +161,7 @@ export function CredentialLocationSetting(props: {
 				{props.value.mode === 'header' ? (
 					<div className="form-grid">
 						<Field
-							label="Header name"
+							label={t('Header name')}
 							tooltip={props.help.field<AuthorizationLocation>(
 								'AuthorizationLocation',
 								'header.name'
@@ -177,7 +179,7 @@ export function CredentialLocationSetting(props: {
 							/>
 						</Field>
 						<Field
-							label="Header prefix"
+							label={t('Header prefix')}
 							tooltip={props.help.field<AuthorizationLocation>(
 								'AuthorizationLocation',
 								'header.prefix'
@@ -191,14 +193,14 @@ export function CredentialLocationSetting(props: {
 										headerPrefix: event.target.value
 									})
 								}
-								placeholder="Bearer "
+								placeholder={t('Bearer ')}
 							/>
 						</Field>
 					</div>
 				) : null}
 				{props.value.mode === 'queryParameter' ? (
 					<Field
-						label="Query parameter name"
+						label={t('Query parameter name')}
 						tooltip={props.help.field<AuthorizationLocation>(
 							'AuthorizationLocation',
 							'queryParameter.name'
@@ -218,7 +220,7 @@ export function CredentialLocationSetting(props: {
 				) : null}
 				{props.value.mode === 'cookie' ? (
 					<Field
-						label="Cookie name"
+						label={t('Cookie name')}
 						tooltip={props.help.field<AuthorizationLocation>(
 							'AuthorizationLocation',
 							'cookie.name'
@@ -238,20 +240,21 @@ export function CredentialLocationSetting(props: {
 				) : null}
 				{props.value.mode === 'expression' ? (
 					<FieldGroup
-						label="CEL expression"
+						label={t('CEL expression')}
 						tooltip={props.help.field<AuthorizationLocation>('AuthorizationLocation', 'expression')}
 					>
 						{props.allowExpression === false ? (
 							<small>
-								CEL expressions can extract credentials but cannot insert them. Choose Header, Query
-								parameter, or Cookie for backend auth.
+								{t(
+									'CEL expressions can extract credentials but cannot insert them. Choose Header, Query parameter, or Cookie for backend auth.'
+								)}
 							</small>
 						) : null}
 						<MiniMonacoEditor
 							language="cel"
 							value={props.value.expression}
 							onChange={expression => props.onChange({ ...props.value, expression })}
-							placeholder='request.headers["authorization"]'
+							placeholder={t('request.headers["authorization"]')}
 						/>
 					</FieldGroup>
 				) : null}

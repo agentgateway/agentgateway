@@ -7,6 +7,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { LocalOidcConfig } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { OptionCards } from '@/policies/PolicyFormControls';
 import { PolicySection } from '@/policies/PolicyLayout';
@@ -82,6 +83,7 @@ export function OidcPolicyEditor(props: {
 	saving: boolean;
 	onSave: (oidc: OidcDraft) => void;
 }) {
+	const { t } = useLocale();
 	const hasExplicitProvider = Boolean(
 		props.oidc?.authorizationEndpoint || props.oidc?.tokenEndpoint || props.oidc?.jwks
 	);
@@ -139,11 +141,13 @@ export function OidcPolicyEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<PolicySection
 				icon={<Fingerprint size={17} />}
-				title="Provider"
-				description="Configure where browser login starts and how returned ID tokens are validated."
+				title={t('Provider')}
+				description={t(
+					'Configure where browser login starts and how returned ID tokens are validated.'
+				)}
 			>
 				<Field
-					label="Issuer"
+					label={t('Issuer')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'issuer')}
 					path="issuer"
 				>
@@ -174,7 +178,7 @@ export function OidcPolicyEditor(props: {
 				</Field>
 
 				<FieldGroup
-					label="Provider metadata"
+					label={t('Provider metadata')}
 					tooltip={props.help.field<LocalOidcConfig>(
 						'LocalOidcConfig',
 						'authorizationEndpoint',
@@ -186,7 +190,7 @@ export function OidcPolicyEditor(props: {
 
 				{providerMode === 'discovery' ? (
 					<SourceEditor
-						label="Discovery override"
+						label={t('Discovery override')}
 						tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'discovery')}
 						value={discovery}
 						missing={discovery.mode === 'none' ? undefined : !discovery.value.trim()}
@@ -196,7 +200,7 @@ export function OidcPolicyEditor(props: {
 				) : (
 					<>
 						<Field
-							label="Authorization endpoint"
+							label={t('Authorization endpoint')}
 							tooltip={props.help.field<LocalOidcConfig>(
 								'LocalOidcConfig',
 								'authorizationEndpoint'
@@ -210,7 +214,7 @@ export function OidcPolicyEditor(props: {
 							/>
 						</Field>
 						<Field
-							label="Token endpoint"
+							label={t('Token endpoint')}
 							tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'tokenEndpoint')}
 							missing={!tokenEndpoint.trim()}
 						>
@@ -221,12 +225,12 @@ export function OidcPolicyEditor(props: {
 							/>
 						</Field>
 						<FieldGroup
-							label="Token endpoint auth"
+							label={t('Token endpoint auth')}
 							tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'tokenEndpointAuth')}
 						>
 							<EnumSelector
 								value={tokenEndpointAuth}
-								ariaLabel="Token endpoint auth"
+								ariaLabel={t('Token endpoint auth')}
 								options={tokenEndpointAuthOptions}
 								schema={props.help.fieldNode<LocalOidcConfig>(
 									'LocalOidcConfig',
@@ -248,11 +252,13 @@ export function OidcPolicyEditor(props: {
 
 			<PolicySection
 				icon={<KeyRound size={17} />}
-				title="Client"
-				description="Identify the OAuth2 client used by the gateway during the authorization code flow."
+				title={t('Client')}
+				description={t(
+					'Identify the OAuth2 client used by the gateway during the authorization code flow.'
+				)}
 			>
 				<Field
-					label="Client ID"
+					label={t('Client ID')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'clientId')}
 					path="clientId"
 				>
@@ -263,7 +269,7 @@ export function OidcPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Client secret"
+					label={t('Client secret')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'clientSecret')}
 					path="clientSecret"
 				>
@@ -280,11 +286,11 @@ export function OidcPolicyEditor(props: {
 						spellCheck={false}
 						value={clientSecret}
 						onChange={event => setClientSecret(event.target.value)}
-						placeholder="OAuth2 client secret"
+						placeholder={t('OAuth2 client secret')}
 					/>
 				</Field>
 				<Field
-					label="Redirect URI"
+					label={t('Redirect URI')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'redirectURI')}
 					path="redirectURI"
 				>
@@ -298,11 +304,11 @@ export function OidcPolicyEditor(props: {
 
 			<PolicySection
 				icon={<Globe2 size={17} />}
-				title="Scopes"
-				description="Request extra OAuth2 scopes. The gateway always includes openid."
+				title={t('Scopes')}
+				description={t('Request extra OAuth2 scopes. The gateway always includes openid.')}
 			>
 				<ListEditor
-					label="Additional scopes"
+					label={t('Additional scopes')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'scopes')}
 					values={scopes}
 					placeholder="profile"
@@ -324,6 +330,7 @@ function SourceEditor(props: {
 	tooltip?: string;
 	optionalText?: string;
 }) {
+	const { t } = useLocale();
 	const activeMode = props.value.mode;
 	const placeholder =
 		activeMode === 'file'
@@ -347,7 +354,7 @@ function SourceEditor(props: {
 					}
 				/>
 				{activeMode === 'none' ? (
-					<div className="empty-inline">{props.optionalText ?? 'No source configured.'}</div>
+					<div className="empty-inline">{props.optionalText ?? t('No source configured.')}</div>
 				) : activeMode === 'inline' ? (
 					<MiniMonacoEditor
 						language="json"

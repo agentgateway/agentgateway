@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 
 import { listCostModels } from '@/api/costsApi';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
+import { useLocale } from '@/i18n';
 
 export function CatalogModelSelector(props: {
 	id?: string;
@@ -15,6 +16,7 @@ export function CatalogModelSelector(props: {
 	mapOption?: (model: string) => string | undefined;
 	placeholder?: string;
 }) {
+	const { t } = useLocale();
 	const catalog = useQuery({
 		queryKey: ['cost-models'],
 		queryFn: listCostModels,
@@ -41,7 +43,7 @@ export function CatalogModelSelector(props: {
 			value={props.value}
 			options={props.mapOption ? options.flatMap(model => props.mapOption?.(model) ?? []) : options}
 			onChange={props.onChange}
-			placeholder={props.placeholder ?? 'Select or type a model'}
+			placeholder={props.placeholder ?? t('Select or type a model')}
 			emptyText={
 				catalog.isLoading
 					? 'Loading model catalog...'

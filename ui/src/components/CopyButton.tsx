@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { copyToClipboard } from '@/clipboard';
 import { Tooltip } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 
 const layouts = {
 	toolbar: { className: '', icon: Clipboard, size: 16, label: 'Copy' },
@@ -16,12 +17,14 @@ export function CopyButton(props: {
 	disabled?: boolean;
 	layout?: keyof typeof layouts;
 }) {
+	const { t } = useLocale();
 	const layout = props.layout ?? 'toolbar';
 	const { className, icon, size, label } = layouts[layout];
 	const [result, setResult] = useState<{ value: string; copied: boolean }>();
 	const feedback =
 		result?.value === props.value ? (result.copied ? 'Copied' : 'Copy failed') : undefined;
 	const Icon = feedback === 'Copied' ? Check : icon;
+	const text = t(feedback ?? label);
 
 	useEffect(() => {
 		if (!result) return;
@@ -34,8 +37,8 @@ export function CopyButton(props: {
 			type={layout === 'icon' ? 'text' : 'default'}
 			size={layout === 'icon' ? 'small' : undefined}
 			className={feedback === 'Copied' ? `${className} copied`.trim() : className}
-			aria-label={feedback ?? label}
-			title={layout === 'icon' ? (feedback ?? label) : undefined}
+			aria-label={text}
+			title={layout === 'icon' ? text : undefined}
 			disabled={props.disabled}
 			icon={<Icon size={size} />}
 			onClick={async () => {
@@ -43,8 +46,8 @@ export function CopyButton(props: {
 				setResult({ value: props.value, copied });
 			}}
 		>
-			{layout === 'toolbar' ? (feedback ?? label) : layout === 'key' ? 'Copy' : null}
+			{layout === 'toolbar' ? text : layout === 'key' ? t('Copy') : null}
 		</Button>
 	);
-	return layout === 'key' ? <Tooltip content={feedback ?? label}>{button}</Tooltip> : button;
+	return layout === 'key' ? <Tooltip content={text}>{button}</Tooltip> : button;
 }

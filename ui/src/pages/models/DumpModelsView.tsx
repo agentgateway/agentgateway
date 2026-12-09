@@ -4,9 +4,11 @@ import { Eye } from 'lucide-react';
 import { Drawer, EmptyState, Panel, Tooltip, YamlBlock } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { DumpModel, VirtualModelRouting } from '@/gateway-admin';
+import { useLocale } from '@/i18n';
 import { routeBackendLabel } from '@/pages/traffic/TrafficConfigDumpPanel';
 
 export function DumpModelsView(props: { models: DumpModel[] }) {
+	const { t } = useLocale();
 	const [selectedKey, setSelectedKey] = useStickyQueryParam('model');
 	const selectedModel = props.models.find(model => model.key === selectedKey);
 
@@ -15,8 +17,8 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 			<Panel>
 				{!props.models.length ? (
 					<EmptyState
-						title="No models"
-						description="No models are present in the active gateway dump."
+						title={t('No models')}
+						description={t('No models are present in the active gateway dump.')}
 					/>
 				) : (
 					<div className="table-wrap">
@@ -28,7 +30,7 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 							pagination={false}
 							columns={[
 								{
-									title: 'Name',
+									title: t('Name'),
 									key: 'name',
 									render: (_, model) => (
 										<div className="resource-name-cell">
@@ -38,17 +40,17 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 									)
 								},
 								{
-									title: 'Type',
+									title: t('Type'),
 									key: 'type',
 									render: (_, model) => <Tag>{modelTypeLabel(model)}</Tag>
 								},
 								{
-									title: 'Visibility',
+									title: t('Visibility'),
 									key: 'visibility',
 									render: (_, model) => modelVisibilityLabel(model)
 								},
 								{
-									title: 'Target',
+									title: t('Target'),
 									key: 'target',
 									render: (_, model) => {
 										const target = modelTarget(model);
@@ -60,15 +62,15 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 										);
 									}
 								},
-								{ title: 'Listener', dataIndex: 'listenerKey' },
+								{ title: t('Listener'), dataIndex: 'listenerKey' },
 								{
 									key: 'actions',
-									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+									onHeaderCell: () => ({ 'aria-label': t('Actions') }),
 									align: 'right',
 									render: (_, model) => (
-										<Tooltip content="View model">
+										<Tooltip content={t('View model')}>
 											<Button
-												aria-label={`View ${model.name}`}
+												aria-label={t('View {name}', { name: model.name })}
 												icon={<Eye size={16} />}
 												onClick={() => setSelectedKey(model.key)}
 											/>
@@ -89,19 +91,19 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 				>
 					<div className="drawer-summary-list">
 						<div>
-							<span>Visibility</span>
+							<span>{t('Visibility')}</span>
 							<strong>{modelVisibilityLabel(selectedModel)}</strong>
 						</div>
 						<div>
-							<span>Target</span>
+							<span>{t('Target')}</span>
 							<strong>{modelTarget(selectedModel).summary}</strong>
 						</div>
 						<div>
-							<span>Listener</span>
+							<span>{t('Listener')}</span>
 							<strong>{selectedModel.listenerKey}</strong>
 						</div>
 					</div>
-					<span className="field-label">Model YAML</span>
+					<span className="field-label">{t('Model YAML')}</span>
 					<YamlBlock value={selectedModel} />
 				</Drawer>
 			) : null}

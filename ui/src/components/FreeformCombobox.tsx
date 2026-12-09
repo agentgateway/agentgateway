@@ -2,6 +2,8 @@ import { AutoComplete, Button, Input } from 'antd';
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 
+import { useLocale } from '@/i18n';
+
 export function FreeformCombobox(props: {
 	id?: string;
 	ariaLabel: string;
@@ -12,6 +14,7 @@ export function FreeformCombobox(props: {
 	placeholder?: string;
 	emptyText?: string;
 }) {
+	const { t } = useLocale();
 	const [open, setOpen] = useState(false);
 	// The chevron lists every option; typing filters by the current text.
 	const [browseAll, setBrowseAll] = useState(false);
@@ -39,7 +42,7 @@ export function FreeformCombobox(props: {
 				setBrowseAll(false);
 				props.onChange(value);
 			}}
-			notFoundContent={props.emptyText ?? 'No matches. Custom values are allowed.'}
+			notFoundContent={props.emptyText ?? t('No matches. Custom values are allowed.')}
 		>
 			<Input
 				id={props.id}
@@ -53,7 +56,7 @@ export function FreeformCombobox(props: {
 					<Button
 						type="text"
 						size="small"
-						aria-label={`Show ${props.ariaLabel} options`}
+						aria-label={t('Show {ariaLabel} options', { ariaLabel: props.ariaLabel })}
 						icon={<ChevronDown size={15} />}
 						onMouseDown={event => {
 							event.preventDefault();

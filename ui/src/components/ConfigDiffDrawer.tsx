@@ -7,6 +7,7 @@ import { Drawer, DrawerCheckContext, Tooltip } from '@/components/Primitives';
 import { cloneConfig } from '@/config';
 import { configureConfigYamlMonaco } from '@/configMonaco';
 import { allowNextHybridFileWrite, useHybridFileWriteOverrideKeys, useRuntimeInfo } from '@/hooks';
+import { useLocale } from '@/i18n';
 import { monacoTheme } from '@/monacoWorkers';
 import { toYamlText } from '@/policies/policyUtils';
 import { useTheme } from '@/theme';
@@ -88,6 +89,7 @@ export function ConfigDiffDrawer(props: {
 	onClose: () => void;
 	onSave?: () => void;
 }) {
+	const { t } = useLocale();
 	const modelId = useId();
 	const { theme } = useTheme();
 	const modelPath = `inmemory://config-diff/${encodeURIComponent(props.title)}/${encodeURIComponent(modelId)}`;
@@ -98,7 +100,7 @@ export function ConfigDiffDrawer(props: {
 			onClick={props.onSave}
 		>
 			<Save size={16} />
-			Save
+			{t('Save')}
 		</ConfigSaveButton>
 	) : null;
 	return (
@@ -108,7 +110,7 @@ export function ConfigDiffDrawer(props: {
 			onClose={props.onClose}
 			footer={
 				<div className="button-row">
-					<Button onClick={props.onClose}>Close</Button>
+					<Button onClick={props.onClose}>{t('Close')}</Button>
 					{saveButton}
 				</div>
 			}
@@ -167,6 +169,7 @@ export function ConfigDiffSaveActions(props: {
 	beforeDiff?: () => boolean;
 	applyDiff?: (config: GatewayConfig) => void;
 }) {
+	const { t } = useLocale();
 	const [diff, setDiff] = useState<{
 		original: string;
 		modified: string;
@@ -205,15 +208,15 @@ export function ConfigDiffSaveActions(props: {
 			disabled={props.saving || !canDiff || props.diffDisabled || props.saveDisabled}
 			onClick={viewDiff}
 		>
-			View diff
+			{t('View diff')}
 		</Button>
 	);
 
 	return (
 		<>
 			<div className="button-row">
-				{props.onCancel ? <Button onClick={props.onCancel}>Cancel</Button> : null}
-				{props.diffDisabled ? <Tooltip content="No diff">{diffButton}</Tooltip> : diffButton}
+				{props.onCancel ? <Button onClick={props.onCancel}>{t('Cancel')}</Button> : null}
+				{props.diffDisabled ? <Tooltip content={t('No diff')}>{diffButton}</Tooltip> : diffButton}
 				<ConfigSaveButton
 					disabled={props.saving || props.saveDisabled}
 					allowHybridWrite={allowHybridWrite}

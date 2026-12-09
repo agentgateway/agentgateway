@@ -1,6 +1,7 @@
 import { Input } from 'antd';
 
 import { CatalogModelSelector } from '@/components/CatalogModelSelector';
+import { useLocale } from '@/i18n';
 import {
 	wildcardCatalogPrefix,
 	wildcardMatchesModel,
@@ -20,6 +21,7 @@ export function WildcardModelSelector(props: {
 	provider?: string | null;
 	placeholder?: string;
 }) {
+	const { t } = useLocale();
 	const prefix = wildcardModelPrefix(props.model.name);
 	const catalogPrefix = wildcardCatalogPrefix(props.model);
 	const value = wildcardResolvedSuffix(props.value, props.model.name, prefix);
@@ -34,7 +36,7 @@ export function WildcardModelSelector(props: {
 					aria-describedby={props['aria-describedby']}
 					value={value}
 					onChange={event => onChange(event.target.value)}
-					placeholder="Model name"
+					placeholder={t('Model name')}
 				/>
 			) : (
 				<CatalogModelSelector

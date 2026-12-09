@@ -12,6 +12,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { DescriptorEntry, RemoteRateLimit } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { hasUnsupportedTarget, TargetEditor, targetFrom } from '@/policies/PolicyFormControls';
 import { PolicySection } from '@/policies/PolicyLayout';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
@@ -35,6 +36,7 @@ export function RemoteRateLimitPolicyEditor(props: {
 	saving: boolean;
 	onSave: (remoteRateLimit: RemoteRateLimitDraft) => void;
 }) {
+	const { t } = useLocale();
 	const unsupported =
 		props.remoteRateLimit &&
 		(isConditional(props.remoteRateLimit) || hasUnsupportedTarget(props.remoteRateLimit));
@@ -107,12 +109,14 @@ export function RemoteRateLimitPolicyEditor(props: {
 
 			<PolicySection
 				icon={<Gauge size={17} />}
-				title="Service"
-				description="Remote rate limit service and domain used when building descriptor checks."
+				title={t('Service')}
+				description={t(
+					'Remote rate limit service and domain used when building descriptor checks.'
+				)}
 			>
 				<div className="form-grid">
 					<Field
-						label="Domain"
+						label={t('Domain')}
 						path="domain"
 						tooltip={props.help.field<RemoteRateLimit>('RemoteRateLimit', 'domain')}
 					>
@@ -123,16 +127,16 @@ export function RemoteRateLimitPolicyEditor(props: {
 						/>
 					</Field>
 					<FieldGroup
-						label="Failure mode"
+						label={t('Failure mode')}
 						path="failureMode"
 						tooltip={props.help.field<RemoteRateLimit>('RemoteRateLimit', 'failureMode')}
 					>
 						<EnumSelector<FailureMode>
-							ariaLabel="Failure mode"
+							ariaLabel={t('Failure mode')}
 							value={failureMode}
 							options={[
-								{ value: 'failClosed', label: 'Fail closed' },
-								{ value: 'failOpen', label: 'Fail open' }
+								{ value: 'failClosed', label: t('Fail closed') },
+								{ value: 'failOpen', label: t('Fail open') }
 							]}
 							schema={props.help.fieldNode<RemoteRateLimit>('RemoteRateLimit', 'failureMode')}
 							onChange={setFailureMode}
@@ -149,8 +153,10 @@ export function RemoteRateLimitPolicyEditor(props: {
 
 			<PolicySection
 				icon={<Plus size={17} />}
-				title="Descriptors"
-				description="Descriptor entries sent to the remote service. Values are CEL expressions evaluated from the request."
+				title={t('Descriptors')}
+				description={t(
+					'Descriptor entries sent to the remote service. Values are CEL expressions evaluated from the request.'
+				)}
 			>
 				<div className="remote-descriptor-list">
 					{descriptors.map((descriptor, index) => (
@@ -179,7 +185,7 @@ export function RemoteRateLimitPolicyEditor(props: {
 					icon={<Plus size={16} />}
 					onClick={() => setDescriptors([...descriptors, emptyDescriptor()])}
 				>
-					Add descriptor
+					{t('Add descriptor')}
 				</Button>
 			</PolicySection>
 		</form>
@@ -194,6 +200,7 @@ function DescriptorEditor(props: {
 	onChange: (descriptor: DescriptorDraft) => void;
 	onRemove: () => void;
 }) {
+	const { t } = useLocale();
 	const rows = useRowKeys(props.descriptor.entries.length);
 
 	function updateEntry(entryIndex: number, patch: Partial<{ key: string; value: string }>) {
@@ -209,7 +216,10 @@ function DescriptorEditor(props: {
 		<div className={props.invalid ? 'remote-descriptor-card invalid' : 'remote-descriptor-card'}>
 			<div className="remote-descriptor-header">
 				<div>
-					<strong>Descriptor {props.index + 1}</strong>
+					<strong>
+						{t('Descriptor ')}
+						{props.index + 1}
+					</strong>
 					<small>
 						{props.descriptor.entries.length}{' '}
 						{props.descriptor.entries.length === 1 ? 'entry' : 'entries'}
@@ -217,26 +227,26 @@ function DescriptorEditor(props: {
 				</div>
 				<Button
 					danger
-					aria-label="Remove descriptor"
+					aria-label={t('Remove descriptor')}
 					icon={<Trash2 size={16} />}
 					onClick={props.onRemove}
 				/>
 			</div>
 			<FieldGroup
-				label="Type"
+				label={t('Type')}
 				path={`descriptors.${props.index}.type`}
 				tooltip={props.help.field<DescriptorEntry>('DescriptorEntry', 'type')}
 			>
 				<EnumSelector<DescriptorType>
-					ariaLabel={`Descriptor ${props.index + 1} type`}
+					ariaLabel={t('Descriptor {value1} type', { value1: props.index + 1 })}
 					value={props.descriptor.type}
 					schema={props.help.fieldNode<DescriptorEntry>('DescriptorEntry', 'type')}
-					labels={{ requests: 'Requests', tokens: 'Tokens' }}
+					labels={{ requests: t('Requests'), tokens: t('Tokens') }}
 					onChange={type => props.onChange({ ...props.descriptor, type })}
 				/>
 			</FieldGroup>
 			<FieldGroup
-				label="Entries"
+				label={t('Entries')}
 				path={`descriptors.${props.index}.entries`}
 				tooltip={props.help.field<DescriptorEntry>('DescriptorEntry', 'entries')}
 			>
@@ -254,11 +264,11 @@ function DescriptorEditor(props: {
 								language="cel"
 								value={entry.value}
 								onChange={value => updateEntry(index, { value })}
-								placeholder='request.headers["x-user"]'
+								placeholder={t('request.headers["x-user"]')}
 							/>
 							<Button
 								danger
-								aria-label="Remove descriptor entry"
+								aria-label={t('Remove descriptor entry')}
 								icon={<Trash2 size={16} />}
 								onClick={() => {
 									rows.remove(index);
@@ -283,12 +293,12 @@ function DescriptorEditor(props: {
 						})
 					}
 				>
-					Add entry
+					{t('Add entry')}
 				</Button>
 			</FieldGroup>
 			<div className="form-grid">
 				<FieldGroup
-					label="Cost expression"
+					label={t('Cost expression')}
 					path={`descriptors.${props.index}.cost`}
 					tooltip={props.help.field<DescriptorEntry>('DescriptorEntry', 'cost')}
 				>
@@ -301,7 +311,7 @@ function DescriptorEditor(props: {
 					/>
 				</FieldGroup>
 				<FieldGroup
-					label="Limit override"
+					label={t('Limit override')}
 					path={`descriptors.${props.index}.limitOverride`}
 					tooltip={props.help.field<DescriptorEntry>('DescriptorEntry', 'limitOverride')}
 				>

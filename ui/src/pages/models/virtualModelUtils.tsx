@@ -1,5 +1,6 @@
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { providerLabel } from '@/config';
+import type { Translate } from '@/i18n';
 import {
 	isWildcardModelName,
 	resolvedProviderLabel,
@@ -48,21 +49,30 @@ export function virtualModelStrategy(model: LlmVirtualModel) {
 	return Object.keys(model.routing)[0] ?? 'none';
 }
 
-export function virtualModelSummary(model: LlmVirtualModel) {
+export function virtualModelSummary(model: LlmVirtualModel, t: Translate) {
 	if (model.routing.conditional) {
 		const targets = model.routing.conditional.targets ?? [];
 		const rules = targets.filter(target => target.when?.trim()).length;
 		const hasFallback = targets.some(target => !target.when?.trim());
-		return `${rules} ${rules === 1 ? 'rule' : 'rules'}${hasFallback ? ', fallback' : ''}`;
+		return (
+			t(rules === 1 ? '{count} rule' : '{count} rules', { count: rules }) +
+			(hasFallback ? t(', fallback') : '')
+		);
 	}
 	if (model.routing.failover) {
 		const targets = model.routing.failover.targets ?? [];
 		const priorities = new Set(targets.map(target => target.priority)).size;
-		return `${priorities} ${priorities === 1 ? 'priority' : 'priorities'}, ${targets.length} ${targets.length === 1 ? 'target' : 'targets'}`;
+		return (
+			t(priorities === 1 ? '{count} priority' : '{count} priorities', { count: priorities }) +
+			', ' +
+			t(targets.length === 1 ? '{count} target' : '{count} targets', { count: targets.length })
+		);
 	}
 	if (model.routing.weighted) {
 		const targets = model.routing.weighted.targets ?? [];
-		return `${targets.length} weighted ${targets.length === 1 ? 'target' : 'targets'}`;
+		return t(targets.length === 1 ? '{count} weighted target' : '{count} weighted targets', {
+			count: targets.length
+		});
 	}
 	return '';
 }

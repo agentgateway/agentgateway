@@ -1,17 +1,20 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { Menu } from 'antd';
 
+import { useLocale } from '@/i18n';
+
 export const settingsTabs = [
 	{ to: '/settings/ui', label: 'UI' },
 	{ to: '/settings/observability', label: 'Observability' }
 ] as const;
 
 export function SettingsLayout() {
+	const { t } = useLocale();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const active = settingsTabs.find(tab => pathname.endsWith(tab.to));
 	return (
 		<div className="settings-layout">
-			<nav className="settings-nav nav-list" aria-label="Settings">
+			<nav className="settings-nav nav-list" aria-label={t('Settings')}>
 				<Menu
 					mode="inline"
 					inlineIndent={9}
@@ -20,10 +23,10 @@ export function SettingsLayout() {
 						{
 							type: 'group',
 							key: 'settings',
-							label: 'Settings',
+							label: t('Settings'),
 							children: settingsTabs.map(tab => ({
 								key: tab.to,
-								label: <Link to={tab.to}>{tab.label}</Link>
+								label: <Link to={tab.to}>{t(tab.label)}</Link>
 							}))
 						}
 					]}

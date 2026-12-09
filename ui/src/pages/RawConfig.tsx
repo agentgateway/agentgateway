@@ -25,6 +25,7 @@ import {
 	useRuntimeInfo,
 	useUpdateRawConfig
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 import { detectLineEnding } from '@/lineEnding';
 import { parseYamlText } from '@/policies/policyUtils';
 import type { GatewayConfig } from '@/types';
@@ -36,6 +37,7 @@ const LazyRawConfigEditor = lazy(() =>
 );
 
 export function RawConfigPage() {
+	const { t } = useLocale();
 	const mode = useConfigDumpMode();
 	const navigate = useNavigate();
 
@@ -46,7 +48,7 @@ export function RawConfigPage() {
 	if (mode.isLoading) {
 		return (
 			<div className="page-stack">
-				<StatusBanner state="loading" title="Detecting configuration mode" />
+				<StatusBanner state="loading" title={t('Detecting configuration mode')} />
 			</div>
 		);
 	}
@@ -55,6 +57,7 @@ export function RawConfigPage() {
 }
 
 function RawConfigEditorPage() {
+	const { t } = useLocale();
 	const config = useRawConfigText();
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
@@ -104,11 +107,11 @@ function RawConfigEditorPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Raw Configuration"
+				title={t('Raw Configuration')}
 				description={
 					view === 'file'
-						? 'Edit the full gateway YAML.'
-						: 'Inspect configuration resources stored in the database.'
+						? t('Edit the full gateway YAML.')
+						: t('Inspect configuration resources stored in the database.')
 				}
 				actions={
 					view === 'file' ? (
@@ -119,25 +122,25 @@ function RawConfigEditorPage() {
 								disabled={!text}
 								onClick={() => downloadConfig(text)}
 							>
-								Download
+								{t('Download')}
 							</Button>
 							<Button
 								icon={<RotateCcw size={16} />}
 								disabled={!dirty || update.isPending}
 								onClick={() => updateText(initialText)}
 							>
-								Reset
+								{t('Reset')}
 							</Button>
 							<Button
 								icon={<FileText size={16} />}
 								disabled={!dirty || update.isPending}
 								onClick={() => setDiffOpen(true)}
 							>
-								View diff
+								{t('View diff')}
 							</Button>
 							<ConfigSaveButton disabled={!dirty || update.isPending} onClick={() => void save()}>
 								<Save size={16} />
-								Save
+								{t('Save')}
 							</ConfigSaveButton>
 						</div>
 					) : null
@@ -150,31 +153,33 @@ function RawConfigEditorPage() {
 					activeKey={view}
 					onChange={key => setView(key as 'file' | 'database')}
 					items={[
-						{ key: 'file', label: 'File' },
-						{ key: 'database', label: 'Database' }
+						{ key: 'file', label: t('File') },
+						{ key: 'database', label: t('Database') }
 					]}
 				/>
 			) : null}
 
 			{view === 'file' && config.isError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 					{config.error.message}
 				</StatusBanner>
 			) : null}
 			{view === 'file' && error ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{error}
 				</StatusBanner>
 			) : null}
 			{view === 'file' && showSaved ? (
-				<StatusBanner state="ok" title="Configuration saved" />
+				<StatusBanner state="ok" title={t('Configuration saved')} />
 			) : null}
 
 			{view === 'file' ? (
 				<Panel>
 					<Suspense
 						fallback={
-							<div className="editor-wrap raw-config-editor loading-panel">Loading editor...</div>
+							<div className="editor-wrap raw-config-editor loading-panel">
+								{t('Loading editor...')}
+							</div>
 						}
 					>
 						<LazyRawConfigEditor
@@ -195,7 +200,7 @@ function RawConfigEditorPage() {
 			)}
 			{view === 'file' && diffOpen ? (
 				<ConfigDiffDrawer
-					title="Raw configuration diff"
+					title={t('Raw configuration diff')}
 					original={initialText}
 					modified={text}
 					saving={update.isPending}
@@ -212,6 +217,7 @@ function DatabaseResourcesPanel(props: {
 	error?: string;
 	resources: ConfigResource[];
 }) {
+	const { t } = useLocale();
 	const [expanded, setExpanded] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ConfigResource | null>(null);
 	const deleteResource = useDeleteConfigResource();
@@ -225,18 +231,18 @@ function DatabaseResourcesPanel(props: {
 		<>
 			<Panel>
 				{deleteResource.isError ? (
-					<StatusBanner state="bad" title="Delete failed">
+					<StatusBanner state="bad" title={t('Delete failed')}>
 						{deleteResource.error.message}
 					</StatusBanner>
 				) : null}
 				{props.loading ? (
-					<StatusBanner state="loading" title="Loading database resources" />
+					<StatusBanner state="loading" title={t('Loading database resources')} />
 				) : props.error ? (
-					<StatusBanner state="bad" title="Configuration database unavailable">
+					<StatusBanner state="bad" title={t('Configuration database unavailable')}>
 						{props.error}
 					</StatusBanner>
 				) : props.resources.length === 0 ? (
-					<StatusBanner state="info" title="No database resources" />
+					<StatusBanner state="info" title={t('No database resources')} />
 				) : (
 					<Table
 						className="raw-config-resource-table"
@@ -252,7 +258,7 @@ function DatabaseResourcesPanel(props: {
 						}}
 						columns={[
 							{
-								title: 'Kind',
+								title: t('Kind'),
 								dataIndex: 'kind',
 								width: '22%',
 								render: (kind: string) => <code>{kind}</code>
@@ -264,20 +270,20 @@ function DatabaseResourcesPanel(props: {
 								render: (id: string) => <code>{id}</code>
 							},
 							{
-								title: 'Revision',
+								title: t('Revision'),
 								dataIndex: 'revision',
 								width: '10%',
 								render: (revision?: number) => revision ?? '—'
 							},
 							{
-								title: 'Updated',
+								title: t('Updated'),
 								dataIndex: 'updatedAt',
 								width: '28%',
 								render: (updatedAt?: string) =>
 									updatedAt ? new Date(updatedAt).toLocaleString() : '—'
 							},
 							{
-								title: 'Value',
+								title: t('Value'),
 								key: 'value',
 								render: (_, resource) => {
 									const key = resourceKey(resource);
@@ -289,14 +295,14 @@ function DatabaseResourcesPanel(props: {
 												aria-expanded={open}
 												onClick={() => setExpanded(open ? null : key)}
 											>
-												{open ? 'Hide JSON' : 'View JSON'}
+												{open ? t('Hide JSON') : t('View JSON')}
 											</Button>
 											{dangerousActionsVisible ? (
-												<Tooltip content="Delete database resource">
+												<Tooltip content={t('Delete database resource')}>
 													<Button
 														danger
 														size="small"
-														aria-label="Delete database resource"
+														aria-label={t('Delete database resource')}
 														icon={<Trash2 size={15} />}
 														onClick={() => setDeleting(resource)}
 													/>
@@ -312,9 +318,9 @@ function DatabaseResourcesPanel(props: {
 			</Panel>
 			{deleting ? (
 				<ConfirmDialog
-					title="Delete database resource?"
+					title={t('Delete database resource?')}
 					destructive
-					confirmLabel="Delete resource"
+					confirmLabel={t('Delete resource')}
 					confirmDisabled={deleteResource.isPending || !dangerousActionsVisible}
 					onCancel={() => setDeleting(null)}
 					onConfirm={() => {
@@ -332,8 +338,9 @@ function DatabaseResourcesPanel(props: {
 					}}
 				>
 					<p>
-						Delete <strong>{deleting.kind}</strong>/<strong>{deleting.id}</strong>? This cannot be
-						undone.
+						{t('Delete ')}
+						<strong>{deleting.kind}</strong>/<strong>{deleting.id}</strong>
+						{t('? This cannot be undone.')}
 					</p>
 				</ConfirmDialog>
 			) : null}

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { Dropdown } from '@/components/Primitives';
+import { type Translate, useLocale } from '@/i18n';
 import { enumOptionDetails } from '@/policies/policyUtils';
 import type { SchemaNode } from '@/policies/types';
 import { resolveEnumSchema } from '@/schemaHelp';
@@ -28,13 +29,17 @@ export function EnumSelector<T extends string>(props: {
 	allowEmpty?: boolean;
 	disabled?: boolean;
 }) {
-	const options = enumOptions({
-		options: props.options,
-		schema: props.schema,
-		labels: props.labels,
-		descriptions: props.descriptions,
-		icons: props.icons
-	});
+	const { t } = useLocale();
+	const options = enumOptions(
+		{
+			options: props.options,
+			schema: props.schema,
+			labels: props.labels,
+			descriptions: props.descriptions,
+			icons: props.icons
+		},
+		t
+	);
 
 	return (
 		<Dropdown
@@ -51,13 +56,16 @@ export function EnumSelector<T extends string>(props: {
 	);
 }
 
-function enumOptions<T extends string>(props: {
-	options?: Array<EnumSelectorOption<T>>;
-	schema?: unknown;
-	labels?: Partial<Record<T, ReactNode>>;
-	descriptions?: Partial<Record<T, ReactNode>>;
-	icons?: Partial<Record<T, ReactNode>>;
-}) {
+function enumOptions<T extends string>(
+	props: {
+		options?: Array<EnumSelectorOption<T>>;
+		schema?: unknown;
+		labels?: Partial<Record<T, ReactNode>>;
+		descriptions?: Partial<Record<T, ReactNode>>;
+		icons?: Partial<Record<T, ReactNode>>;
+	},
+	t: Translate
+) {
 	const schema = resolveEnumSchema(props.schema) as SchemaNode | undefined;
 	const schemaDetails = new Map(enumOptionDetails(schema).map(option => [option.value, option]));
 	const raw: Array<EnumSelectorOption<T>> =
@@ -68,14 +76,18 @@ function enumOptions<T extends string>(props: {
 			description: option.description
 		}));
 
-	return raw.map(option => ({
-		value: option.value,
-		label: props.labels?.[option.value] ?? option.label ?? option.value,
-		description:
+	return raw.map(option => {
+		const label = props.labels?.[option.value] ?? option.label ?? option.value;
+		const description =
 			props.descriptions?.[option.value] ??
 			option.description ??
-			schemaDetails.get(option.value)?.description,
-		icon: props.icons?.[option.value] ?? option.icon,
-		searchText: option.searchText
-	}));
+			schemaDetails.get(option.value)?.description;
+		return {
+			value: option.value,
+			label: typeof label === 'string' ? t(label) : label,
+			description: typeof description === 'string' ? t(description.trim()) : description,
+			icon: props.icons?.[option.value] ?? option.icon,
+			searchText: option.searchText ?? (typeof label === 'string' ? label : undefined)
+		};
+	});
 }

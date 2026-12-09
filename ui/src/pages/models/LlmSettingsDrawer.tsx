@@ -6,6 +6,7 @@ import { useChangedFields } from '@/components/EditorContracts';
 import { GatewayBindingEditor, type GatewayBindingValue } from '@/components/GatewayBindingEditor';
 import { Drawer, StatusBanner } from '@/components/Primitives';
 import { ensureLlm, llmSettingsFields } from '@/config';
+import { useLocale } from '@/i18n';
 import { PolicySection } from '@/policies/PolicyLayout';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig, LlmConfig } from '@/types';
@@ -26,6 +27,7 @@ export function LlmSettingsDrawer(props: {
 	onClose: () => void;
 	onSave: (settings: LlmSettingsPatch) => void;
 }) {
+	const { t } = useLocale();
 	const [binding, setBinding] = useState<GatewayBindingValue>({
 		gateways: props.llm?.gateways ?? null,
 		port: props.llm?.port ?? null
@@ -47,7 +49,7 @@ export function LlmSettingsDrawer(props: {
 	);
 
 	return (
-		<Drawer title="Settings" onClose={props.onClose}>
+		<Drawer title={t('Settings')} onClose={props.onClose}>
 			<form
 				className="policy-editor-stack"
 				onSubmit={event => {
@@ -57,8 +59,8 @@ export function LlmSettingsDrawer(props: {
 			>
 				<PolicySection
 					icon={<Server size={17} />}
-					title="Gateway binding"
-					description="Choose how LLM traffic is exposed."
+					title={t('Gateway binding')}
+					description={t('Choose how LLM traffic is exposed.')}
 				>
 					<div className="form-grid">
 						<GatewayBindingEditor
@@ -79,8 +81,8 @@ export function LlmSettingsDrawer(props: {
 				</PolicySection>
 				<ConfigDiffSaveActions
 					config={props.config}
-					diffTitle="LLM settings config diff"
-					saveLabel="Save settings"
+					diffTitle={t('LLM settings config diff')}
+					saveLabel={t('Save settings')}
 					saving={props.saving}
 					saveDisabled={props.databaseBacked && bindingReadOnly}
 					onSave={() => props.onSave(settings)}
@@ -89,7 +91,7 @@ export function LlmSettingsDrawer(props: {
 				/>
 			</form>
 			{props.saveError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{props.saveError}
 				</StatusBanner>
 			) : null}

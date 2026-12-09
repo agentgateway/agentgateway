@@ -33,6 +33,7 @@ import {
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import { trafficGatewayMap } from '@/traffic';
@@ -73,6 +74,7 @@ const gatewayProtocolOptions = [
 ];
 
 export function TrafficGatewaysPage() {
+	const { t } = useLocale();
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const gatewayQuery = useConfigResourcesByKind('traffic.gateway');
@@ -165,56 +167,59 @@ export function TrafficGatewaysPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Traffic Gateways"
-				description="Configure named gateway listeners that LLM, MCP, UI, and routes can attach to."
+				title={t('Traffic Gateways')}
+				description={t(
+					'Configure named gateway listeners that LLM, MCP, UI, and routes can attach to.'
+				)}
 				actions={
 					<Button type="primary" icon={<Plus size={16} />} onClick={() => setDrawer('new')}>
-						Add gateway
+						{t('Add gateway')}
 					</Button>
 				}
 			/>
 
 			{saveError && !activeGateway && !activeListener ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{saved ? <StatusBanner state="ok" title={t('Configuration saved')} /> : null}
 			{showLegacyBindsWarning ? (
 				<StatusBanner
 					state="warn"
-					title="Detected legacy binds config"
+					title={t('Detected legacy binds config')}
 					action={
 						migration ? (
 							<Button icon={<GitBranch size={16} />} onClick={() => setMigrationOpen(true)}>
-								Review migration
+								{t('Review migration')}
 							</Button>
 						) : null
 					}
 				>
-					This configuration uses legacy <code>binds</code> and has no <code>gateways</code>.
-					Consider moving listener ownership to <code>gateways</code>.
+					{t(
+						'This configuration uses legacy binds and has no gateways. Consider moving listener ownership to gateways.'
+					)}
 				</StatusBanner>
 			) : null}
 
 			<Panel>
 				{isLoading ? (
-					<StatusBanner state="loading" title="Loading gateways" />
+					<StatusBanner state="loading" title={t('Loading gateways')} />
 				) : error ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
+					<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 						{error.message}
 					</StatusBanner>
 				) : gatewayQuery.forbidden ? (
-					<StatusBanner state="warn" title="Gateways are hidden">
-						Your access does not include viewing traffic gateways.
+					<StatusBanner state="warn" title={t('Gateways are hidden')}>
+						{t('Your access does not include viewing traffic gateways.')}
 					</StatusBanner>
 				) : gateways.length === 0 ? (
 					<EmptyState
-						title="No gateways configured"
-						description="Add a named gateway before attaching LLM, MCP, UI, or routes."
+						title={t('No gateways configured')}
+						description={t('Add a named gateway before attaching LLM, MCP, UI, or routes.')}
 						action={
 							<Button type="primary" icon={<Network size={16} />} onClick={() => setDrawer('new')}>
-								Add gateway
+								{t('Add gateway')}
 							</Button>
 						}
 					/>
@@ -226,22 +231,27 @@ export function TrafficGatewaysPage() {
 									<div>
 										<h3>{name}</h3>
 										<p>
-											Port {gatewayPortLabel(gateway)}
 											{gateway.listeners?.length
-												? `, ${gateway.listeners.length} named listeners`
-												: ''}
-											, {gatewayPolicyCount(gateway)} policies
+												? t('Port {port}, {listeners} named listeners, {policies} policies', {
+														port: gatewayPortLabel(gateway),
+														listeners: gateway.listeners.length,
+														policies: gatewayPolicyCount(gateway)
+													})
+												: t('Port {port}, {policies} policies', {
+														port: gatewayPortLabel(gateway),
+														policies: gatewayPolicyCount(gateway)
+													})}
 										</p>
 									</div>
 									<div className="button-row">
 										<Tag>{gatewayProtocolLabel(gateway)}</Tag>
 										<Tag color={gatewayHasTls(gateway) ? 'success' : undefined}>
-											{gatewayHasTls(gateway) ? 'TLS' : 'Plain'}
+											{gatewayHasTls(gateway) ? 'TLS' : t('Plain')}
 										</Tag>
 										{gateway.listeners?.length ? (
-											<Tooltip content="Add listener">
+											<Tooltip content={t('Add listener')}>
 												<Button
-													aria-label="Add listener"
+													aria-label={t('Add listener')}
 													icon={<Plus size={16} />}
 													disabled={hybrid && !databaseGateway(name)}
 													onClick={() => setDrawer(`listener:new:${name}`)}
@@ -251,12 +261,12 @@ export function TrafficGatewaysPage() {
 										<Tooltip
 											content={
 												hybrid && !databaseGateway(name)
-													? 'File-owned gateways must be edited in raw configuration'
-													: 'Edit gateway'
+													? t('File-owned gateways must be edited in raw configuration')
+													: t('Edit gateway')
 											}
 										>
 											<Button
-												aria-label="Edit gateway"
+												aria-label={t('Edit gateway')}
 												icon={<Pencil size={16} />}
 												disabled={hybrid && !databaseGateway(name)}
 												onClick={() => setDrawer(name)}
@@ -265,13 +275,13 @@ export function TrafficGatewaysPage() {
 										<Tooltip
 											content={
 												hybrid && !databaseGateway(name)
-													? 'File-owned gateways cannot be deleted here'
-													: 'Delete gateway'
+													? t('File-owned gateways cannot be deleted here')
+													: t('Delete gateway')
 											}
 										>
 											<Button
 												danger
-												aria-label="Delete gateway"
+												aria-label={t('Delete gateway')}
 												icon={<Trash2 size={16} />}
 												disabled={hybrid && !databaseGateway(name)}
 												onClick={() => deleteGateway(name)}
@@ -287,19 +297,19 @@ export function TrafficGatewaysPage() {
 										pagination={false}
 										columns={[
 											{
-												title: 'Name',
+												title: t('Name'),
 												key: 'name',
 												render: (_, listener, listenerIndex) => (
 													<strong>{gatewayListenerName(listener, listenerIndex)}</strong>
 												)
 											},
 											{
-												title: 'Hostname',
+												title: t('Hostname'),
 												key: 'hostname',
 												render: (_, listener) => listener.hostname || '*'
 											},
 											{
-												title: 'Protocol',
+												title: t('Protocol'),
 												key: 'protocol',
 												render: (_, listener) => gatewayProtocolLabel(listener)
 											},
@@ -308,12 +318,12 @@ export function TrafficGatewaysPage() {
 												key: 'tls',
 												render: (_, listener) => (
 													<Tag color={listener.tls ? 'success' : undefined}>
-														{listener.tls ? 'TLS' : 'Plain'}
+														{listener.tls ? 'TLS' : t('Plain')}
 													</Tag>
 												)
 											},
 											{
-												title: 'Policies',
+												title: t('Policies'),
 												key: 'policies',
 												render: (_, listener) => gatewayListenerPolicyCount(listener)
 											},
@@ -325,12 +335,12 @@ export function TrafficGatewaysPage() {
 														<Tooltip
 															content={
 																hybrid && !databaseGateway(name)
-																	? 'File-owned listeners must be edited in raw configuration'
-																	: 'Edit listener'
+																	? t('File-owned listeners must be edited in raw configuration')
+																	: t('Edit listener')
 															}
 														>
 															<Button
-																aria-label="Edit listener"
+																aria-label={t('Edit listener')}
 																icon={<Pencil size={16} />}
 																disabled={hybrid && !databaseGateway(name)}
 																onClick={() => setDrawer(`listener:edit:${name}:${listenerIndex}`)}
@@ -339,13 +349,13 @@ export function TrafficGatewaysPage() {
 														<Tooltip
 															content={
 																hybrid && !databaseGateway(name)
-																	? 'File-owned listeners cannot be deleted here'
-																	: 'Delete listener'
+																	? t('File-owned listeners cannot be deleted here')
+																	: t('Delete listener')
 															}
 														>
 															<Button
 																danger
-																aria-label="Delete listener"
+																aria-label={t('Delete listener')}
 																icon={<Trash2 size={16} />}
 																disabled={hybrid && !databaseGateway(name)}
 																onClick={() =>
@@ -415,7 +425,7 @@ export function TrafficGatewaysPage() {
 
 			{migrationOpen && rawConfig.data && migration ? (
 				<ConfigDiffDrawer
-					title="Migrate binds to gateways"
+					title={t('Migrate binds to gateways')}
 					{...configDiffText(rawConfig.data, migration.config)}
 					saving={update.isPending}
 					onClose={() => setMigrationOpen(false)}
@@ -447,6 +457,7 @@ function GatewayEditor(props: {
 	onCancel: () => void;
 	onSave: (draft: GatewayEditorState) => void;
 }) {
+	const { t } = useLocale();
 	const [name, setName] = useState(props.initial.name);
 	const [defaultGateway, setDefaultGateway] = useState(props.initial.name === 'default');
 	const [gateway, setGateway] = useState<TrafficGateway>(structuredClone(props.initial.gateway));
@@ -492,7 +503,7 @@ function GatewayEditor(props: {
 
 	return (
 		<Drawer
-			title={props.initial.previousName ? 'Edit gateway' : 'Add gateway'}
+			title={props.initial.previousName ? t('Edit gateway') : t('Add gateway')}
 			onClose={props.onCancel}
 			error={props.saveError}
 			raw={{
@@ -521,8 +532,8 @@ function GatewayEditor(props: {
 								}
 							: undefined
 					}
-					diffTitle="Gateway config diff"
-					saveLabel="Save gateway"
+					diffTitle={t('Gateway config diff')}
+					saveLabel={t('Save gateway')}
 					saving={props.saving}
 					saveDisabled={invalidDefaultName || duplicateName}
 					onCancel={props.onCancel}
@@ -546,9 +557,9 @@ function GatewayEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<div className="form-grid gateway-identity-grid">
 				<Field
-					label="Name"
+					label={t('Name')}
 					missing={!name.trim()}
-					tooltip="Features and routes reference this gateway by name."
+					tooltip={t('Features and routes reference this gateway by name.')}
 				>
 					<Input
 						value={name}
@@ -558,7 +569,7 @@ function GatewayEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Port"
+					label={t('Port')}
 					path="port"
 					tooltip={props.help.field<TrafficGateway>('LocalGateway', 'port')}
 				>
@@ -588,28 +599,36 @@ function GatewayEditor(props: {
 						);
 					}}
 				>
-					<strong>Default gateway</strong>
+					<strong>{t('Default gateway')}</strong>
 					<small>
 						{anotherDefaultGateway
-							? 'Another gateway is already the default gateway.'
-							: 'Use this gateway for enabled traffic without an explicit gateway selection.'}
+							? t('Another gateway is already the default gateway.')
+							: t('Use this gateway for enabled traffic without an explicit gateway selection.')}
 					</small>
 				</Checkbox>
 
 				{invalidDefaultName ? (
-					<StatusBanner state="bad" title="Default name is reserved">
-						Select Default gateway to use the name <code>default</code>.
+					<StatusBanner state="bad" title={t('Default name is reserved')}>
+						{t('Select Default gateway to use the name default.')}
 					</StatusBanner>
 				) : duplicateName ? (
-					<StatusBanner state="bad" title="Gateway name already exists">
-						Choose a unique gateway name.
+					<StatusBanner state="bad" title={t('Gateway name already exists')}>
+						{t('Choose a unique gateway name.')}
 					</StatusBanner>
 				) : null}
 
 				{defaultGateway && props.initial.previousName !== 'default' ? (
-					<StatusBanner state="warn" title="Default gateway">
-						This will make the gateway the default gateway. This will impact{' '}
-						{props.defaultTraffic.length ? props.defaultTraffic.join(', ') : 'no enabled'} traffic.
+					<StatusBanner state="warn" title={t('Default gateway')}>
+						{props.defaultTraffic.length
+							? t(
+									'This will make the gateway the default gateway. This will impact {types} traffic.',
+									{
+										types: props.defaultTraffic.join(', ')
+									}
+								)
+							: t(
+									'This will make the gateway the default gateway. This will impact no enabled traffic.'
+								)}
 					</StatusBanner>
 				) : null}
 			</div>
@@ -617,12 +636,12 @@ function GatewayEditor(props: {
 			{!multipleListeners ? (
 				<div className="form-grid">
 					<Field
-						label="Protocol"
+						label={t('Protocol')}
 						path="protocol"
 						tooltip={props.help.field<TrafficGateway>('LocalGateway', 'protocol')}
 					>
 						<Dropdown
-							ariaLabel="Protocol"
+							ariaLabel={t('Protocol')}
 							value={protocol}
 							options={gatewayProtocolOptions}
 							onChange={value => {
@@ -664,11 +683,11 @@ function GatewayEditor(props: {
 						}
 					}}
 				>
-					<strong>Multiple listeners</strong>
+					<strong>{t('Multiple listeners')}</strong>
 					<small>
 						{!multipleListeners && !canEnableMultipleListeners
-							? 'Unavailable while gateway TLS or policies are configured.'
-							: 'Use named listeners for per-hostname TLS and policies.'}
+							? t('Unavailable while gateway TLS or policies are configured.')
+							: t('Use named listeners for per-hostname TLS and policies.')}
 					</small>
 				</Checkbox>
 			</div>
@@ -687,7 +706,7 @@ function GatewayEditor(props: {
 
 			{!multipleListeners ? (
 				<TrafficPolicySection
-					title="Gateway policies"
+					title={t('Gateway policies')}
 					schemaRoot="LocalGatewayPolicy"
 					policies={gatewayPolicies(gateway)}
 					onChange={policies => setGateway({ ...withoutGatewayPolicies(gateway), ...policies })}
@@ -724,12 +743,13 @@ function GatewayTLSFields(props: {
 	onCertChange: (value: string) => void;
 	onKeyChange: (value: string) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<details>
 			<summary>TLS</summary>
 			<div className="form-grid">
 				<Field
-					label="Certificate"
+					label={t('Certificate')}
 					path="tls.cert"
 					tooltip={props.help.field<LocalTLSServerConfig>('LocalTLSServerConfig', 'cert')}
 				>
@@ -740,7 +760,7 @@ function GatewayTLSFields(props: {
 					/>
 				</Field>
 				<Field
-					label="Key"
+					label={t('Key')}
 					path="tls.key"
 					tooltip={props.help.field<LocalTLSServerConfig>('LocalTLSServerConfig', 'key')}
 				>
@@ -766,6 +786,7 @@ function GatewayListenerEditor(props: {
 	onCancel: () => void;
 	onSave: (gatewayName: string, listener: TrafficGatewayListener, listenerIndex?: number) => void;
 }) {
+	const { t } = useLocale();
 	const [listener, setListener] = useState<TrafficGatewayListener>(
 		structuredClone(props.editing.listener)
 	);
@@ -802,7 +823,9 @@ function GatewayListenerEditor(props: {
 
 	return (
 		<Drawer
-			title={typeof props.editing.listenerIndex === 'number' ? 'Edit listener' : 'Add listener'}
+			title={
+				typeof props.editing.listenerIndex === 'number' ? t('Edit listener') : t('Add listener')
+			}
 			onClose={props.onCancel}
 			error={props.saveError}
 			raw={{
@@ -833,8 +856,8 @@ function GatewayListenerEditor(props: {
 								}
 							: undefined
 					}
-					diffTitle="Gateway listener config diff"
-					saveLabel="Save listener"
+					diffTitle={t('Gateway listener config diff')}
+					saveLabel={t('Save listener')}
 					saving={props.saving}
 					onCancel={props.onCancel}
 					onSave={() => props.onSave(props.editing.gatewayName, saved, props.editing.listenerIndex)}
@@ -854,7 +877,7 @@ function GatewayListenerEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<div className="form-grid">
 				<Field
-					label="Name"
+					label={t('Name')}
 					path="name"
 					tooltip={props.help.field<TrafficGatewayListener>('LocalGatewayListener', 'name')}
 				>
@@ -865,12 +888,12 @@ function GatewayListenerEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Protocol"
+					label={t('Protocol')}
 					path="protocol"
 					tooltip={props.help.field<TrafficGatewayListener>('LocalGatewayListener', 'protocol')}
 				>
 					<Dropdown
-						ariaLabel="Protocol"
+						ariaLabel={t('Protocol')}
 						value={protocol}
 						options={gatewayProtocolOptions}
 						onChange={value => {
@@ -888,12 +911,12 @@ function GatewayListenerEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Hostname"
+					label={t('Hostname')}
 					path="hostname"
 					tooltip={props.help.field<TrafficGatewayListener>(
 						'LocalGatewayListener',
 						'hostname',
-						'Can be an exact hostname or wildcard. Leave blank to match all hostnames.'
+						t('Can be an exact hostname or wildcard. Leave blank to match all hostnames.')
 					)}
 				>
 					<Input
@@ -913,7 +936,7 @@ function GatewayListenerEditor(props: {
 				/>
 			) : null}
 			<TrafficPolicySection
-				title="Listener policies"
+				title={t('Listener policies')}
 				schemaRoot="LocalGatewayPolicy"
 				policies={gatewayListenerPolicies(listener)}
 				onChange={policies =>

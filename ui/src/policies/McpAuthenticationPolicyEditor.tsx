@@ -7,6 +7,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup, SegmentedControl, StatusBanner } from '@/components/Primitives';
 import type { LocalMcpAuthentication } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { PolicySection } from '@/policies/PolicyLayout';
 import { cleanEmpty, parseYamlText, toYamlMappingText } from '@/policies/policyUtils';
@@ -23,6 +24,7 @@ export function McpAuthenticationPolicyEditor(props: {
 	saving: boolean;
 	onSave: (authentication: McpAuthenticationDraft) => void;
 }) {
+	const { t } = useLocale();
 	const initialJwks = props.authentication?.jwks;
 	const initialJwksMode: JwksMode =
 		isRecord(initialJwks) && typeof initialJwks.file === 'string'
@@ -91,21 +93,21 @@ export function McpAuthenticationPolicyEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<PolicySection
 				icon={<ShieldCheck size={17} />}
-				title="Enforcement"
-				description="Control whether MCP requests must present a valid JWT."
+				title={t('Enforcement')}
+				description={t('Control whether MCP requests must present a valid JWT.')}
 			>
 				<FieldGroup
-					label="Validation mode"
+					label={t('Validation mode')}
 					tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'mode')}
 				>
 					<EnumSelector
-						ariaLabel="Validation mode"
+						ariaLabel={t('Validation mode')}
 						value={mode}
 						schema={props.help.node(['$defs', 'McpAuthenticationMode'])}
 						labels={{
-							strict: 'Strict',
-							optional: 'Optional',
-							permissive: 'Permissive'
+							strict: t('Strict'),
+							optional: t('Optional'),
+							permissive: t('Permissive')
 						}}
 						onChange={value => setMode(value as AuthMode)}
 					/>
@@ -114,20 +116,20 @@ export function McpAuthenticationPolicyEditor(props: {
 
 			<PolicySection
 				icon={jwksMode === 'url' ? <DatabaseZap size={17} /> : <FileKey2 size={17} />}
-				title="Signing keys"
-				description="Configure the JWKS source used to verify token signatures."
+				title={t('Signing keys')}
+				description={t('Configure the JWKS source used to verify token signatures.')}
 			>
 				<FieldGroup
-					label="JWKS source"
+					label={t('JWKS source')}
 					tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'jwks')}
 				>
 					<SegmentedControl
-						ariaLabel="JWKS source"
+						ariaLabel={t('JWKS source')}
 						value={jwksMode}
 						options={[
-							{ value: 'url', label: 'Remote URL' },
-							{ value: 'file', label: 'Local file' },
-							{ value: 'inline', label: 'Inline JSON' }
+							{ value: 'url', label: t('Remote URL') },
+							{ value: 'file', label: t('Local file') },
+							{ value: 'inline', label: t('Inline JSON') }
 						]}
 						onChange={mode => {
 							setJwksMode(mode);
@@ -136,12 +138,12 @@ export function McpAuthenticationPolicyEditor(props: {
 					/>
 				</FieldGroup>
 				{jwksMode === 'inline' ? (
-					<FieldGroup label="Inline JWKS" path="jwks">
+					<FieldGroup label={t('Inline JWKS')} path="jwks">
 						<MiniMonacoEditor language="json" value={jwksValue} onChange={setJwksValue} />
 					</FieldGroup>
 				) : (
 					<Field
-						label={jwksMode === 'url' ? 'JWKS URL' : 'JWKS file'}
+						label={jwksMode === 'url' ? t('JWKS URL') : t('JWKS file')}
 						path={jwksMode === 'url' ? 'jwks.url' : 'jwks.file'}
 					>
 						<Input
@@ -159,11 +161,11 @@ export function McpAuthenticationPolicyEditor(props: {
 
 			<PolicySection
 				icon={<Globe2 size={17} />}
-				title="Token validation"
-				description="Restrict accepted MCP tokens by issuer and audience."
+				title={t('Token validation')}
+				description={t('Restrict accepted MCP tokens by issuer and audience.')}
 			>
 				<Field
-					label="Issuer"
+					label={t('Issuer')}
 					tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'issuer')}
 					path="issuer"
 				>
@@ -174,32 +176,32 @@ export function McpAuthenticationPolicyEditor(props: {
 					/>
 				</Field>
 				<ListEditor
-					label="Audiences"
+					label={t('Audiences')}
 					tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'audiences')}
 					values={audiences}
-					placeholder="mcp://gateway"
+					placeholder={t('mcp://gateway')}
 					emptyText="No audience restriction configured."
 					onChange={setAudiences}
 				/>
 				<Field
-					label="Client ID"
+					label={t('Client ID')}
 					tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'clientId')}
 				>
 					<Input
 						value={clientId ?? ''}
 						onChange={event => setClientId(event.target.value)}
-						placeholder="optional OAuth client ID"
+						placeholder={t('optional OAuth client ID')}
 					/>
 				</Field>
 			</PolicySection>
 
 			<PolicySection
 				icon={<KeyRound size={17} />}
-				title="Protected resource metadata"
-				description="Metadata advertised to MCP clients for OAuth protected resources."
+				title={t('Protected resource metadata')}
+				description={t('Metadata advertised to MCP clients for OAuth protected resources.')}
 			>
 				<FieldGroup
-					label="Resource metadata YAML"
+					label={t('Resource metadata YAML')}
 					tooltip={props.help.field<LocalMcpAuthentication>(
 						'LocalMcpAuthentication',
 						'resourceMetadata'
@@ -218,7 +220,7 @@ export function McpAuthenticationPolicyEditor(props: {
 			</PolicySection>
 
 			{error ? (
-				<StatusBanner state="bad" title="Invalid MCP authentication policy">
+				<StatusBanner state="bad" title={t('Invalid MCP authentication policy')}>
 					{error}
 				</StatusBanner>
 			) : null}

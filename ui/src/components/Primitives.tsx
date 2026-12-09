@@ -52,6 +52,7 @@ import {
 	schemaRequires
 } from '@/configValidation';
 import { contentKeys } from '@/contentKeys';
+import { useLocale } from '@/i18n';
 import { useSchemaHelp } from '@/schemaHelp';
 
 // antd marks select search inputs autocomplete="new-password", which opens browser and
@@ -142,6 +143,7 @@ function pathsOverlap(error: string, field: string) {
 }
 
 function useFieldError(path: string | undefined, missing: boolean | undefined) {
+	const { t } = useLocale();
 	const context = useContext(FieldErrorsContext);
 	const [id] = useState(() => Symbol('field'));
 	useLayoutEffect(() => (path && context ? context.register(path) : undefined), [context, path]);
@@ -154,11 +156,10 @@ function useFieldError(path: string | undefined, missing: boolean | undefined) {
 	}, [context, missing, id]);
 	if (!context) return { required: false, error: undefined };
 	const errors = context.errors();
+	const error = path ? errors?.find(error => pathsOverlap(error.path, path))?.message : undefined;
 	return {
 		required: missing !== undefined || (path ? schemaRequires(context.schemaPath, path) : false),
-		error:
-			(path ? errors?.find(error => pathsOverlap(error.path, path))?.message : undefined) ??
-			(errors && missing ? 'Required' : undefined)
+		error: error ? t(error) : errors && missing ? t('Required') : undefined
 	};
 }
 
@@ -224,6 +225,7 @@ export function Dropdown(props: {
 	allowEmpty?: boolean;
 	disabled?: boolean;
 }) {
+	const { t } = useLocale();
 	const selected =
 		props.options.find(option => option.value === props.value) ??
 		(props.allowEmpty ? undefined : props.options[0]);
@@ -239,7 +241,7 @@ export function Dropdown(props: {
 			aria-label={props.ariaLabel}
 			value={selected?.value}
 			disabled={props.disabled}
-			placeholder={props.placeholder ?? 'No options'}
+			placeholder={props.placeholder ?? t('No options')}
 			options={props.options.map(option => ({ value: option.value, label: option.label }))}
 			showSearch={
 				props.searchable
@@ -266,7 +268,7 @@ export function Dropdown(props: {
 				const option = byValue.get(String(item.value));
 				return option ? <DropdownOptionContent option={option} showDescription /> : item.label;
 			}}
-			notFoundContent="No matches"
+			notFoundContent={t('No matches')}
 			onChange={value => props.onChange(value)}
 		/>
 	);
@@ -338,13 +340,16 @@ export function Tooltip(props: {
 	children: ReactNode;
 	side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
+	const { t } = useLocale();
 	// A zero focus/blur delay makes the trigger call flushSync from inside focus events that
 	// React fires mid-commit (a drawer focusing itself or restoring focus); a tiny delay defers it.
 	const focusDelays = { focusDelay: 0.01, blurDelay: 0.01 };
 	return (
 		<AntTooltip
 			motion={{ motionName: '' }}
-			title={formatTooltipContent(props.content)}
+			title={formatTooltipContent(
+				typeof props.content === 'string' ? t(props.content) : props.content
+			)}
 			placement={props.side ?? 'top'}
 			arrow={false}
 			trigger={['hover', 'focus']}
@@ -393,6 +398,7 @@ export function Drawer(props: {
 	// Save errors, shown in form and raw mode alike.
 	error?: string | null;
 }) {
+	const { t } = useLocale();
 	const [rawText, setRawText] = useState<string | null>(null);
 	const [rawPinned, setRawPinned] = useState<string | null>(null);
 	// Raw mode was asked for while the form had no value to show.
@@ -566,11 +572,11 @@ export function Drawer(props: {
 					<div className="drawer-header-actions">
 						{props.headerActions}
 						{props.raw ? (
-							<Tooltip content={rawPinned ?? 'Raw'}>
+							<Tooltip content={rawPinned ?? t('Raw')}>
 								<Button
 									type={rawText === null ? 'default' : 'primary'}
 									ghost={rawText !== null}
-									aria-label="Raw"
+									aria-label={t('Raw')}
 									aria-pressed={rawText !== null}
 									disabled={Boolean(rawPinned)}
 									onClick={toggleRaw}
@@ -578,8 +584,8 @@ export function Drawer(props: {
 								/>
 							</Tooltip>
 						) : null}
-						<Tooltip content="Close">
-							<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
+						<Tooltip content={t('Close')}>
+							<Button aria-label={t('Close')} onClick={requestClose} icon={<X size={17} />} />
 						</Tooltip>
 					</div>
 				}
@@ -608,7 +614,7 @@ export function Drawer(props: {
 						<div className="policy-yaml-fallback">
 							<SchemaHelpPanel schema={configSchemaNode(props.raw.schemaPath)} help={schemaHelp} />
 							{rawError ? (
-								<StatusBanner state="bad" title="Invalid configuration">
+								<StatusBanner state="bad" title={t('Invalid configuration')}>
 									{rawError}
 								</StatusBanner>
 							) : null}
@@ -630,24 +636,24 @@ export function Drawer(props: {
 						</PinRawContext.Provider>
 					)}
 					{rawBlocked && rawText === null ? (
-						<StatusBanner state="warn" title="Raw mode is unavailable">
-							Part of the form is not valid yet. Fix it to edit as raw YAML.
+						<StatusBanner state="warn" title={t('Raw mode is unavailable')}>
+							{t('Part of the form is not valid yet. Fix it to edit as raw YAML.')}
 						</StatusBanner>
 					) : null}
 					{unshownErrors.length ? (
-						<StatusBanner state="bad" title="Invalid configuration">
+						<StatusBanner state="bad" title={t('Invalid configuration')}>
 							{unshownErrors.map(error => (
 								<div key={error.path}>
 									{error.path ? <code>{error.path}</code> : null}
 									{error.path ? ': ' : null}
-									{error.message}
+									{t(error.message)}
 								</div>
 							))}
 						</StatusBanner>
 					) : null}
 					{props.error ? (
 						<div className="drawer-save-error">
-							<StatusBanner state="bad" title="Save failed">
+							<StatusBanner state="bad" title={t('Save failed')}>
 								{props.error}
 							</StatusBanner>
 						</div>
@@ -656,16 +662,16 @@ export function Drawer(props: {
 			</AntDrawer>
 			{confirmClose ? (
 				<ConfirmDialog
-					title="Discard unsaved changes?"
+					title={t('Discard unsaved changes?')}
 					destructive
-					confirmLabel="Discard changes"
+					confirmLabel={t('Discard changes')}
 					onCancel={() => setConfirmClose(false)}
 					onConfirm={() => {
 						setConfirmClose(false);
 						props.onClose();
 					}}
 				>
-					<p>Your changes have not been saved and will be lost.</p>
+					<p>{t('Your changes have not been saved and will be lost.')}</p>
 				</ConfirmDialog>
 			) : null}
 		</>
@@ -699,6 +705,7 @@ export function ConfirmDialog(props: {
 	onCancel: () => void;
 	onConfirm: () => void;
 }) {
+	const { t } = useLocale();
 	useRestoreFocus();
 	return (
 		<Modal
@@ -721,7 +728,7 @@ export function ConfirmDialog(props: {
 			footer={
 				<>
 					{props.cancelLabel === null ? null : (
-						<Button onClick={props.onCancel}>{props.cancelLabel ?? 'Cancel'}</Button>
+						<Button onClick={props.onCancel}>{props.cancelLabel ?? t('Cancel')}</Button>
 					)}
 					<Button
 						type={props.destructive ? 'default' : 'primary'}
@@ -729,7 +736,7 @@ export function ConfirmDialog(props: {
 						disabled={props.confirmDisabled}
 						onClick={props.onConfirm}
 					>
-						{props.confirmLabel ?? 'Confirm'}
+						{props.confirmLabel ?? t('Confirm')}
 					</Button>
 				</>
 			}
@@ -753,6 +760,7 @@ export function StatusBanner(props: {
 	children?: ReactNode;
 	action?: ReactNode;
 }) {
+	const { t } = useLocale();
 	const [type, Icon] = bannerTypes[props.state];
 	return (
 		<Alert
@@ -761,7 +769,7 @@ export function StatusBanner(props: {
 			showIcon
 			icon={<Icon size={18} className={props.state === 'loading' ? 'spin' : undefined} />}
 			title={props.title}
-			description={props.children}
+			description={typeof props.children === 'string' ? t(props.children) : props.children}
 			action={props.action}
 		/>
 	);
@@ -843,12 +851,13 @@ export function Field(props: {
 }
 
 function HelpButton(props: { label: string }) {
+	const { t } = useLocale();
 	return (
 		<Button
 			className="help-icon"
 			type="text"
 			size="small"
-			aria-label={props.label}
+			aria-label={t(props.label)}
 			icon={<HelpCircle size={13} aria-hidden="true" />}
 		/>
 	);
@@ -932,9 +941,9 @@ export function formatNumber(value: number | null | undefined) {
 	return typeof value === 'number' ? new Intl.NumberFormat().format(value) : 'n/a';
 }
 
-export function formatDate(value: string | null | undefined) {
+export function formatDate(value: string | null | undefined, locale?: string) {
 	if (!value) return 'n/a';
-	return new Intl.DateTimeFormat(undefined, {
+	return new Intl.DateTimeFormat(locale, {
 		hour: '2-digit',
 		minute: '2-digit',
 		second: '2-digit',
@@ -943,11 +952,11 @@ export function formatDate(value: string | null | undefined) {
 	}).format(new Date(value));
 }
 
-export function formatRelativeTime(value: string | null | undefined) {
+export function formatRelativeTime(value: string | null | undefined, locale?: string) {
 	if (!value) return 'n/a';
 	const deltaMs = new Date(value).getTime() - Date.now();
 	const abs = Math.abs(deltaMs);
-	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+	const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
 	if (abs < 60_000) return rtf.format(Math.round(deltaMs / 1_000), 'second');
 	if (abs < 3_600_000) return rtf.format(Math.round(deltaMs / 60_000), 'minute');
 	if (abs < 86_400_000) return rtf.format(Math.round(deltaMs / 3_600_000), 'hour');

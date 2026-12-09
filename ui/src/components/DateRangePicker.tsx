@@ -1,8 +1,10 @@
 import { DatePicker, type GetRef } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
+import 'dayjs/locale/zh-cn';
 import { CalendarDays, ChevronDown } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
+import { useLocale } from '@/i18n';
 import type { TimeRange } from '@/types';
 
 const { RangePicker } = DatePicker;
@@ -29,11 +31,13 @@ export function DateRangePicker(props: {
 	value: LogTimeRange;
 	onChange: (value: LogTimeRange) => void;
 }) {
+	const { locale, t } = useLocale();
+	const dateLocale = locale === 'zh-CN' ? 'zh-cn' : 'en';
 	const absolute =
 		props.value.mode === 'absolute' ? props.value : presetAbsoluteRange(props.value.preset);
-	const from = dayjs(absolute.fromLocal);
-	const to = dayjs(absolute.toLocal);
-	const presetLabel = props.value.mode === 'preset' ? logTimeRangeLabel(props.value) : undefined;
+	const from = dayjs(absolute.fromLocal).locale(dateLocale);
+	const to = dayjs(absolute.toLocal).locale(dateLocale);
+	const presetLabel = props.value.mode === 'preset' ? t(logTimeRangeLabel(props.value)) : undefined;
 	const pickerRef = useRef<GetRef<typeof RangePicker>>(null);
 
 	// A preset hides the end input; keep it out of the tab order while it's hidden.
@@ -49,7 +53,7 @@ export function DateRangePicker(props: {
 			transitionName=""
 			ref={pickerRef}
 			className={presetLabel ? 'date-range-picker is-preset' : 'date-range-picker'}
-			aria-label="Time range"
+			aria-label={t('Time range')}
 			suffixIcon={<ChevronDown size={15} />}
 			value={[from, to]}
 			showTime={{ format: 'HH:mm' }}
@@ -59,7 +63,7 @@ export function DateRangePicker(props: {
 				presetLabel
 					? (date: Dayjs) =>
 							date.isSame(to)
-								? 'Now'
+								? t('Now')
 								: date.isSame(from)
 									? presetLabel
 									: date.format('MMM D, HH:mm')
@@ -75,17 +79,21 @@ export function DateRangePicker(props: {
 								: 'date-range-preset'
 						}
 					>
-						{preset.label}
+						{t(preset.label)}
 					</span>
 				),
 				value: () => {
 					const range = presetAbsoluteRange(preset.value);
-					return [dayjs(range.fromLocal), dayjs(range.toLocal)];
+					return [
+						dayjs(range.fromLocal).locale(dateLocale),
+						dayjs(range.toLocal).locale(dateLocale)
+					];
 				}
 			}))}
 			renderExtraFooter={() => (
 				<span className="date-range-footer">
-					Interval: {formatBucketDuration(bucketSecondsForRange(props.value))} · {timezoneLabel()}
+					{t('Interval: ')}
+					{formatBucketDuration(bucketSecondsForRange(props.value))} · {timezoneLabel()}
 				</span>
 			)}
 			onChange={dates => {

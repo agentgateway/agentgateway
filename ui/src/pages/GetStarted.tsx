@@ -20,6 +20,7 @@ import {
 	useRawGatewayConfig,
 	useRuntimeInfo
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 import { trafficGatewayMap } from '@/traffic';
 
 type SurfaceKind = 'llm' | 'mcp' | 'traffic';
@@ -70,6 +71,7 @@ export function TrafficGetStartedPage() {
 }
 
 function GetStartedPage(props: { surface: SurfaceKind }) {
+	const { t } = useLocale();
 	const runtime = useRuntimeInfo();
 	// The gateway choice is offered for LLM and MCP only.
 	const chooseGateway = props.surface === 'llm' || props.surface === 'mcp';
@@ -84,7 +86,7 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 	const enabled = surface.enabled(runtime.data?.config);
 	const [gateway, setGateway] = useState('');
 	const gateways = { gateways: trafficGatewayMap(gatewayQuery.data?.resources) };
-	const options = gatewayOptions(gateways);
+	const options = gatewayOptions(gateways, t);
 	const defaultGateways = startupGatewayRefs({ ...gateways, ui: rawConfig.data?.ui });
 
 	useEffect(() => {
@@ -112,23 +114,26 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 	if (!loading && !configError && enabled) {
 		return (
 			<div className="page-stack">
-				<StatusBanner state="loading" title={`Opening ${surface.destinationLabel.toLowerCase()}`} />
+				<StatusBanner
+					state="loading"
+					title={t('Opening {value1}', { value1: surface.destinationLabel.toLowerCase() })}
+				/>
 			</div>
 		);
 	}
 
 	return (
 		<div className="page-stack">
-			<PageHeader title={surface.title} description={surface.description} />
+			<PageHeader title={t(surface.title)} description={t(surface.description)} />
 
-			{loading ? <StatusBanner state="loading" title="Loading gateway configuration" /> : null}
+			{loading ? <StatusBanner state="loading" title={t('Loading gateway configuration')} /> : null}
 			{configError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 					{configError.message}
 				</StatusBanner>
 			) : null}
 			{enableSurface.isError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{enableSurface.error?.message}
 				</StatusBanner>
 			) : null}
@@ -136,19 +141,23 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 			<Panel className="surface-enable-panel">
 				{!enabled && chooseGateway ? (
 					<details className="schema-details">
-						<summary>Advanced</summary>
-						<FieldGroup label="Gateway">
+						<summary>{t('Advanced')}</summary>
+						<FieldGroup label={t('Gateway')}>
 							<Dropdown
-								ariaLabel="Gateway"
+								ariaLabel={t('Gateway')}
 								value={gateway}
 								onChange={setGateway}
 								options={[
 									{
 										value: '',
-										label: `Automatic (${Array.isArray(defaultGateways) ? defaultGateways.join(', ') : defaultGateways})`,
+										label: t('Automatic ({value1})', {
+											value1: Array.isArray(defaultGateways)
+												? defaultGateways.join(', ')
+												: defaultGateways
+										}),
 										description: options.length
-											? 'Use the configured gateway.'
-											: 'Create a default gateway.'
+											? t('Use the configured gateway.')
+											: t('Create a default gateway.')
 									},
 									...options
 								]}
@@ -160,7 +169,7 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 				<div className="button-row">
 					{enabled ? (
 						<ButtonLink color="primary" variant="solid" to={surface.destination}>
-							{surface.destinationLabel}
+							{t(surface.destinationLabel)}
 						</ButtonLink>
 					) : (
 						<Button
@@ -168,10 +177,10 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 							disabled={loading || Boolean(configError) || enableSurface.isPending}
 							onClick={() => void enable()}
 						>
-							Enable
+							{t('Enable')}
 						</Button>
 					)}
-					<ButtonLink to="/">Back to home</ButtonLink>
+					<ButtonLink to="/">{t('Back to home')}</ButtonLink>
 				</div>
 			</Panel>
 		</div>

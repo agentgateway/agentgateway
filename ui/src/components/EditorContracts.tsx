@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useLayoutEffect, useState } from '
 
 import { PinRawContext, StatusBanner } from '@/components/Primitives';
 import { withoutSchemaDefaults } from '@/configValidation';
+import { useLocale } from '@/i18n';
 import { deepEqual, mergeEdits } from '@/mergeEdits';
 
 // Rendered by a form that cannot represent its value: the drawer switches to
@@ -89,11 +90,12 @@ export function useRowKeys(length: number) {
 }
 
 export function LostFieldsWarning(props: { lost: string[] }) {
+	const { t } = useLocale();
 	if (!props.lost.length) return null;
 	const paths = props.lost.filter(path => path !== '.');
 	return (
-		<StatusBanner state="warn" title="This form cannot show all of this configuration">
-			Saving will overwrite{' '}
+		<StatusBanner state="warn" title={t('This form cannot show all of this configuration')}>
+			{t('Saving will overwrite')}{' '}
 			{paths.length === props.lost.length
 				? paths.map((path, index) => (
 						<Fragment key={path}>
@@ -101,8 +103,8 @@ export function LostFieldsWarning(props: { lost: string[] }) {
 							<code>{path}</code>
 						</Fragment>
 					))
-				: 'parts of it'}
-			. Edit it as raw YAML (the code icon) to keep them.
+				: t('parts of it')}
+			{t('. Edit it as raw YAML (the code icon) to keep them.')}
 		</StatusBanner>
 	);
 }

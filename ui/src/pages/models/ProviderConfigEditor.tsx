@@ -13,6 +13,7 @@ import {
 	providerReferenceName,
 	visibleProviderNames
 } from '@/config';
+import { useLocale } from '@/i18n';
 import { CustomFormats } from '@/pages/models/CustomFormats';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -39,6 +40,7 @@ export function ProviderConfigEditor(props: {
 	onParamsChange: (params: LlmParams) => void;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
+	const { t } = useLocale();
 	const providerReference = providerReferenceName(props.provider);
 	const provider = providerLabel(props.provider) as ProviderName;
 	const providerChoices = visibleProviderNames(true);
@@ -109,16 +111,16 @@ export function ProviderConfigEditor(props: {
 	return (
 		<>
 			<FieldGroup
-				label="Provider"
+				label={t('Provider')}
 				path="provider"
 				tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
 			>
 				<Dropdown
-					ariaLabel="Provider"
+					ariaLabel={t('Provider')}
 					value={selectedProviderValue}
 					searchable
 					options={options}
-					placeholder="Select provider"
+					placeholder={t('Select provider')}
 					allowEmpty
 					onChange={setProviderChoice}
 				/>
@@ -139,7 +141,7 @@ export function ProviderConfigEditor(props: {
 						/>
 					) : (
 						<FieldGroup
-							label="Provider API key"
+							label={t('Provider API key')}
 							tooltip={props.help.field<LlmParams>('LocalLLMParams', 'apiKey')}
 							className={props.apiKeyError ? 'invalid' : undefined}
 							hint={props.apiKeyError ?? undefined}
@@ -154,7 +156,7 @@ export function ProviderConfigEditor(props: {
 					{provider === 'vertex' ? (
 						<div className="form-grid">
 							<Field
-								label="Vertex project"
+								label={t('Vertex project')}
 								tooltip={props.help.field<LlmParams>(
 									'LocalLLMParams',
 									'vertexProject',
@@ -167,17 +169,17 @@ export function ProviderConfigEditor(props: {
 								/>
 							</Field>
 							<Field
-								label="Vertex region"
+								label={t('Vertex region')}
 								tooltip={props.help.field<LlmParams>(
 									'LocalLLMParams',
 									'vertexRegion',
 									'Google Cloud region used for Vertex AI requests.'
 								)}
-								hint="Optional. If unset, Vertex uses global."
+								hint={t('Optional. If unset, Vertex uses global.')}
 							>
 								<CloudRegionCombobox
 									cloud="google"
-									ariaLabel="Vertex region"
+									ariaLabel={t('Vertex region')}
 									value={props.params?.vertexRegion ?? ''}
 									onChange={value => patchParams({ vertexRegion: value || null })}
 									placeholder="us-central1"
@@ -187,7 +189,7 @@ export function ProviderConfigEditor(props: {
 					) : null}
 					{provider === 'bedrock' ? (
 						<Field
-							label="AWS region"
+							label={t('AWS region')}
 							tooltip={props.help.field<LlmParams>(
 								'LocalLLMParams',
 								'awsRegion',
@@ -196,7 +198,7 @@ export function ProviderConfigEditor(props: {
 						>
 							<CloudRegionCombobox
 								cloud="aws"
-								ariaLabel="AWS region"
+								ariaLabel={t('AWS region')}
 								value={props.params?.awsRegion ?? ''}
 								onChange={value => patchParams({ awsRegion: value || null })}
 								placeholder="us-west-2"
@@ -205,18 +207,20 @@ export function ProviderConfigEditor(props: {
 					) : null}
 					{provider === 'bedrock' ? (
 						<FieldGroup
-							label="Bedrock endpoint"
-							tooltip="Mantle supports native Anthropic and OpenAI APIs, including supported server-side tools and background requests. It requires Mantle-specific AWS permissions. Choose Runtime for existing Bedrock deployments, inline Bedrock guardrails, cross-region inference, or Claude structured outputs. Bedrock guardrails configured on the Guardrails page work with either endpoint. Prefer modes automatically select the other endpoint for models the catalog lists as available only there; unknown models use your preference. Inline guardrails prevent fallback to Mantle and cannot be combined with either Mantle mode. Only modes force the selected endpoint for chat, so unsupported models fail. Neither mode retries failed requests on the other endpoint. Embeddings and reranking are unaffected."
+							label={t('Bedrock endpoint')}
+							tooltip={t(
+								'Mantle supports native Anthropic and OpenAI APIs, including supported server-side tools and background requests. It requires Mantle-specific AWS permissions. Choose Runtime for existing Bedrock deployments, inline Bedrock guardrails, cross-region inference, or Claude structured outputs. Bedrock guardrails configured on the Guardrails page work with either endpoint. Prefer modes automatically select the other endpoint for models the catalog lists as available only there; unknown models use your preference. Inline guardrails prevent fallback to Mantle and cannot be combined with either Mantle mode. Only modes force the selected endpoint for chat, so unsupported models fail. Neither mode retries failed requests on the other endpoint. Embeddings and reranking are unaffected.'
+							)}
 						>
 							<EnumSelector<NonNullable<LlmParams['bedrockEndpointPreference']>>
-								ariaLabel="Bedrock endpoint"
+								ariaLabel={t('Bedrock endpoint')}
 								value={props.params?.bedrockEndpointPreference ?? 'runtimePreferred'}
 								onChange={bedrockEndpointPreference => patchParams({ bedrockEndpointPreference })}
 								options={[
-									{ value: 'runtimePreferred', label: 'Prefer Runtime' },
-									{ value: 'mantlePreferred', label: 'Prefer Mantle' },
-									{ value: 'mantleOnly', label: 'Mantle only (advanced)' },
-									{ value: 'runtimeOnly', label: 'Runtime only (advanced)' }
+									{ value: 'runtimePreferred', label: t('Prefer Runtime') },
+									{ value: 'mantlePreferred', label: t('Prefer Mantle') },
+									{ value: 'mantleOnly', label: t('Mantle only (advanced)') },
+									{ value: 'runtimeOnly', label: t('Runtime only (advanced)') }
 								]}
 								schema={props.help.fieldNode<LlmParams>(
 									'LocalLLMParams',
@@ -227,13 +231,13 @@ export function ProviderConfigEditor(props: {
 					) : null}
 					{provider === 'ollama' ? (
 						<Field
-							label="Base URL"
+							label={t('Base URL')}
 							tooltip={props.help.field<LlmParams>(
 								'LocalLLMParams',
 								'baseUrl',
 								'Override when Ollama is hosted somewhere other than the local default.'
 							)}
-							hint="Optional. Defaults to http://localhost:11434/v1."
+							hint={t('Optional. Defaults to http://localhost:11434/v1.')}
 						>
 							<Input
 								value={props.params?.baseUrl ?? ''}
@@ -245,7 +249,7 @@ export function ProviderConfigEditor(props: {
 					{provider === 'azure' ? (
 						<div className="form-grid">
 							<Field
-								label="Azure resource name"
+								label={t('Azure resource name')}
 								tooltip={props.help.field<LlmParams>('LocalLLMParams', 'azureResourceName')}
 							>
 								<Input
@@ -258,9 +262,9 @@ export function ProviderConfigEditor(props: {
 								/>
 							</Field>
 							<Field
-								label="Azure API version"
+								label={t('Azure API version')}
 								tooltip={props.help.field<LlmParams>('LocalLLMParams', 'azureApiVersion')}
-								hint="Optional. Leave unset to use the gateway default."
+								hint={t('Optional. Leave unset to use the gateway default.')}
 							>
 								<Input
 									value={props.params?.azureApiVersion ?? ''}
@@ -268,15 +272,15 @@ export function ProviderConfigEditor(props: {
 								/>
 							</Field>
 							<FieldGroup
-								label="Azure resource type"
+								label={t('Azure resource type')}
 								tooltip={props.help.field<LlmParams>('LocalLLMParams', 'azureResourceType')}
 							>
 								<EnumSelector
-									ariaLabel="Azure resource type"
+									ariaLabel={t('Azure resource type')}
 									value={azureResourceType}
 									options={[
 										{ value: 'openAI', label: 'OpenAI' },
-										{ value: 'foundry', label: 'Foundry' }
+										{ value: 'foundry', label: t('Foundry') }
 									]}
 									schema={props.help.node([
 										'$defs',
@@ -289,7 +293,7 @@ export function ProviderConfigEditor(props: {
 							</FieldGroup>
 							{azureResourceType === 'foundry' ? (
 								<Field
-									label="Azure project name"
+									label={t('Azure project name')}
 									tooltip={props.help.field<LlmParams>('LocalLLMParams', 'azureProjectName')}
 								>
 									<Input
@@ -331,6 +335,7 @@ function CustomProviderSettings(props: {
 	onProviderChange: (provider: ModelProvider) => void;
 	onParamsChange: (params: LlmParams) => void;
 }) {
+	const { t } = useLocale();
 	const fakeModel: LlmModel = {
 		name: '',
 		provider: props.provider,
@@ -344,15 +349,19 @@ function CustomProviderSettings(props: {
 					<ProviderIcon provider="custom" />
 				</span>
 				<div>
-					<h4>Custom provider</h4>
+					<h4>{t('Custom provider')}</h4>
 					<p>
-						Use this when the upstream exposes one or more LLM-compatible HTTP APIs at your own
-						endpoint.
+						{t(
+							'Use this when the upstream exposes one or more LLM-compatible HTTP APIs at your own endpoint.'
+						)}
 					</p>
 				</div>
 			</div>
 			<div className="policy-form-section-body">
-				<Field label="Base URL" tooltip={props.help.field<LlmParams>('LocalLLMParams', 'baseUrl')}>
+				<Field
+					label={t('Base URL')}
+					tooltip={props.help.field<LlmParams>('LocalLLMParams', 'baseUrl')}
+				>
 					<Input
 						value={props.params?.baseUrl ?? ''}
 						onChange={event =>
@@ -365,7 +374,7 @@ function CustomProviderSettings(props: {
 					/>
 				</Field>
 				<div className="section-heading compact">
-					<h3>Route formats</h3>
+					<h3>{t('Route formats')}</h3>
 					<p>
 						{props.help.field<CustomProvider>(
 							'CustomProvider',
@@ -410,6 +419,7 @@ function AwsCredentials(props: {
 	value?: ProviderAuth | null;
 	onChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
+	const { t } = useLocale();
 	const aws = canonicalAuth(props.value, 'aws')?.aws ?? null;
 	const staticAws = aws && 'accessKeyId' in aws ? aws : null;
 	const [mode, setMode] = useState<AwsCredentialMode>(staticAws ? 'static' : 'ambient');
@@ -462,16 +472,16 @@ function AwsCredentials(props: {
 
 	return (
 		<FieldGroup
-			label="AWS credentials"
-			tooltip="Use ambient AWS credentials or static access keys for Bedrock signing."
+			label={t('AWS credentials')}
+			tooltip={t('Use ambient AWS credentials or static access keys for Bedrock signing.')}
 		>
 			<div className="credential-row">
 				<SegmentedControl<AwsCredentialMode>
-					ariaLabel="AWS credentials"
+					ariaLabel={t('AWS credentials')}
 					value={mode}
 					options={[
-						{ value: 'ambient', label: 'Ambient' },
-						{ value: 'static', label: 'Static' }
+						{ value: 'ambient', label: t('Ambient') },
+						{ value: 'static', label: t('Static') }
 					]}
 					onChange={next => {
 						if (next === 'ambient') {
@@ -487,14 +497,14 @@ function AwsCredentials(props: {
 						<Input
 							value={accessKeyId}
 							onChange={event => saveStatic({ accessKeyId: event.target.value })}
-							placeholder="AWS access key ID"
+							placeholder={t('AWS access key ID')}
 						/>
 						<Input
 							value={secretAccessKey}
 							type="text"
 							className={showSecret ? undefined : 'masked-secret-input'}
 							onChange={event => saveStatic({ secretAccessKey: event.target.value })}
-							placeholder="AWS secret access key"
+							placeholder={t('AWS secret access key')}
 							autoComplete="off"
 							autoCorrect="off"
 							autoCapitalize="none"
@@ -512,7 +522,7 @@ function AwsCredentials(props: {
 						<Input
 							value={sessionToken}
 							onChange={event => saveStatic({ sessionToken: event.target.value || null })}
-							placeholder="Session token (optional)"
+							placeholder={t('Session token (optional)')}
 						/>
 					</div>
 				) : null}
@@ -525,6 +535,7 @@ function GcpCredentials(props: {
 	value?: ProviderAuth | null;
 	onChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
+	const { t } = useLocale();
 	const gcp = canonicalAuth(props.value, 'gcp')?.gcp ?? null;
 	const file =
 		gcp &&
@@ -553,16 +564,16 @@ function GcpCredentials(props: {
 
 	return (
 		<FieldGroup
-			label="Google credentials"
-			tooltip="Use Application Default Credentials or a service account JSON file for Vertex."
+			label={t('Google credentials')}
+			tooltip={t('Use Application Default Credentials or a service account JSON file for Vertex.')}
 		>
 			<div className="credential-row">
 				<SegmentedControl<GcpCredentialMode>
-					ariaLabel="Google credentials"
+					ariaLabel={t('Google credentials')}
 					value={mode}
 					options={[
 						{ value: 'ambient', label: 'ADC' },
-						{ value: 'file', label: 'File' }
+						{ value: 'file', label: t('File') }
 					]}
 					onChange={next => {
 						setMode(next);
@@ -588,6 +599,7 @@ function AzureCredentials(props: {
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
 }) {
+	const { t } = useLocale();
 	const azure = canonicalAuth(props.auth, 'azure')?.azure ?? null;
 	const managed =
 		azure &&
@@ -635,17 +647,17 @@ function AzureCredentials(props: {
 
 	return (
 		<FieldGroup
-			label="Azure credentials"
-			tooltip="Use Azure default credentials, managed identity, or an Azure API key."
+			label={t('Azure credentials')}
+			tooltip={t('Use Azure default credentials, managed identity, or an Azure API key.')}
 		>
 			<div className="credential-row">
 				<SegmentedControl<AzureCredentialMode>
-					ariaLabel="Azure credentials"
+					ariaLabel={t('Azure credentials')}
 					value={mode}
 					options={[
-						{ value: 'default', label: 'Default' },
-						{ value: 'managedIdentity', label: 'Managed' },
-						{ value: 'apiKey', label: 'API key' }
+						{ value: 'default', label: t('Default') },
+						{ value: 'managedIdentity', label: t('Managed') },
+						{ value: 'apiKey', label: t('API key') }
 					]}
 					onChange={next =>
 						next === 'default' ? setDefault() : next === 'apiKey' ? setApiKeyMode() : setManaged()
@@ -655,7 +667,7 @@ function AzureCredentials(props: {
 					<Input
 						value={clientId}
 						onChange={event => setManaged(event.target.value)}
-						placeholder="Client ID (optional)"
+						placeholder={t('Client ID (optional)')}
 					/>
 				) : mode === 'apiKey' ? (
 					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
@@ -671,6 +683,7 @@ function ApiKeyInput(props: {
 	value: string | SecretFromFile | null | undefined;
 	onChange: (value: string | SecretFromFile | null) => void;
 }) {
+	const { t } = useLocale();
 	const [mode, setMode] = useState<ApiKeyMode>(() => apiKeyMode(props.value));
 	const [showKey, setShowKey] = useState(false);
 
@@ -693,18 +706,18 @@ function ApiKeyInput(props: {
 	return (
 		<div className="api-key-input-row">
 			<SegmentedControl<ApiKeyMode>
-				ariaLabel="API key source"
+				ariaLabel={t('API key source')}
 				value={mode}
 				options={[
-					{ value: 'unset', label: 'Unset' },
-					{ value: 'env', label: 'Env var' },
-					{ value: 'key', label: 'API key' },
-					{ value: 'file', label: 'File' }
+					{ value: 'unset', label: t('Unset') },
+					{ value: 'env', label: t('Env var') },
+					{ value: 'key', label: t('API key') },
+					{ value: 'file', label: t('File') }
 				]}
 				onChange={setNextMode}
 			/>
 			{mode === 'unset' ? (
-				<span className="api-key-unset-copy">No provider credential configured.</span>
+				<span className="api-key-unset-copy">{t('No provider credential configured.')}</span>
 			) : (
 				<Input
 					value={inputValue}
@@ -720,7 +733,11 @@ function ApiKeyInput(props: {
 					spellCheck={false}
 					onChange={event => props.onChange(apiKeyFromInput(event.target.value, mode))}
 					placeholder={
-						mode === 'env' ? 'ENV_VAR_NAME' : mode === 'file' ? '$HOME/.secrets/provider' : 'sk-...'
+						mode === 'env'
+							? 'ENV_VAR_NAME'
+							: mode === 'file'
+								? '$HOME/.secrets/provider'
+								: t('sk-...')
 					}
 					suffix={
 						mode === 'key' ? (
@@ -741,11 +758,12 @@ function azureManagedIdentityClientId(value: unknown) {
 }
 
 function VisibilityButton(props: { visible: boolean; onClick: () => void }) {
+	const { t } = useLocale();
 	return (
 		<Button
 			type="text"
 			size="small"
-			aria-label={props.visible ? 'Hide secret' : 'Show secret'}
+			aria-label={props.visible ? t('Hide secret') : t('Show secret')}
 			icon={props.visible ? <EyeOff size={16} /> : <Eye size={16} />}
 			onClick={props.onClick}
 		/>

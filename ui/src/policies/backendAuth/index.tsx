@@ -6,6 +6,7 @@ import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import {
 	emptyPassthroughDraft,
 	type PassthroughDraft,
@@ -46,6 +47,7 @@ export function BackendAuthPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: BackendAuth) => void;
 }) {
+	const { t } = useLocale();
 	const [initial] = useState(() => draftFromBackendAuth(props.backendAuth));
 	const [kind, setKind] = useState<AuthKind>(initial.kind);
 	const [passthrough, setPassthrough] = useState<PassthroughDraft>(initial.passthrough);
@@ -93,14 +95,14 @@ export function BackendAuthPolicyEditor(props: {
 			}}
 		>
 			<FieldGroup
-				label="Auth method"
+				label={t('Auth method')}
 				tooltip={props.help.definition(
 					'BackendAuth',
 					'Select how the gateway authenticates to the backend.'
 				)}
 			>
 				<EnumSelector
-					ariaLabel="Auth method"
+					ariaLabel={t('Auth method')}
 					value={kind}
 					options={authKindOptions}
 					onChange={next => {
@@ -115,11 +117,11 @@ export function BackendAuthPolicyEditor(props: {
 			) : (
 				<>
 					{error ? (
-						<StatusBanner state="bad" title="Invalid YAML">
+						<StatusBanner state="bad" title={t('Invalid YAML')}>
 							{error}
 						</StatusBanner>
 					) : null}
-					<FieldGroup label="Backend auth YAML">
+					<FieldGroup label={t('Backend auth YAML')}>
 						<SchemaYamlEditor
 							path="agentgateway-policy-backend-auth-raw.yaml"
 							schema={schema ?? {}}

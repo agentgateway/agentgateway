@@ -42,6 +42,7 @@ import {
 	useStoredStringState,
 	useUpsertPolicyResource
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 import { extractMcpTools, initializeMcpSession, type McpTool, nextRpcId } from '@/mcp';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import {
@@ -117,6 +118,7 @@ const legacySecretStorageKeys = [
 ];
 
 export function PlaygroundPage() {
+	const { t } = useLocale();
 	const {
 		models,
 		virtualModels,
@@ -146,13 +148,13 @@ export function PlaygroundPage() {
 				kind: 'virtual' as const,
 				name: item.name,
 				value: item.name,
-				description: 'Virtual model',
+				description: t('Virtual model'),
 				icon: <GitBranch size={16} />,
 				searchText: `${item.name} virtual`,
 				config: item
 			}))
 		],
-		[models, providers, virtualModels]
+		[models, providers, virtualModels, t]
 	);
 	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
@@ -328,9 +330,9 @@ export function PlaygroundPage() {
 		setLoading(true);
 		setError(null);
 		setRunSteps([
-			{ label: 'Preparing request', state: 'active' },
-			{ label: 'Sending chat completion', state: 'pending' },
-			{ label: 'Waiting for model response', state: 'pending' }
+			{ label: t('Preparing request'), state: 'active' },
+			{ label: t('Sending chat completion'), state: 'pending' },
+			{ label: t('Waiting for model response'), state: 'pending' }
 		]);
 		try {
 			const requestModel = playgroundRequestModel(
@@ -343,10 +345,10 @@ export function PlaygroundPage() {
 			let activeMcpSessionId = mcpSessionId;
 			if (mcpEnabled && mcpTools.length === 0) {
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'active' },
-					{ label: 'Sending chat completion', state: 'pending' },
-					{ label: 'Waiting for model response', state: 'pending' }
+					{ label: t('Preparing request'), state: 'done' },
+					{ label: t('Initializing MCP tools'), state: 'active' },
+					{ label: t('Sending chat completion'), state: 'pending' },
+					{ label: t('Waiting for model response'), state: 'pending' }
 				]);
 				const loaded = await loadMcpTools(selectedKeyValue);
 				availableMcpTools = loaded.tools;
@@ -360,10 +362,10 @@ export function PlaygroundPage() {
 					? availableMcpTools.map(toolToOpenAiFunction)
 					: undefined;
 			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'active' },
-				{ label: 'Waiting for model response', state: 'pending' }
+				{ label: t('Preparing request'), state: 'done' },
+				...(mcpEnabled ? [{ label: t('Initializing MCP tools'), state: 'done' as const }] : []),
+				{ label: t('Sending chat completion'), state: 'active' },
+				{ label: t('Waiting for model response'), state: 'pending' }
 			]);
 			const started = performance.now();
 			const response = await sendChatCompletion({
@@ -376,10 +378,10 @@ export function PlaygroundPage() {
 			});
 			const firstLatencyMs = Math.round(performance.now() - started);
 			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'done' },
-				{ label: 'Waiting for model response', state: 'done' }
+				{ label: t('Preparing request'), state: 'done' },
+				...(mcpEnabled ? [{ label: t('Initializing MCP tools'), state: 'done' as const }] : []),
+				{ label: t('Sending chat completion'), state: 'done' },
+				{ label: t('Waiting for model response'), state: 'done' }
 			]);
 			const toolCalls = extractToolCalls(response);
 			if (mcpEnabled && toolCalls.length > 0) {
@@ -398,15 +400,15 @@ export function PlaygroundPage() {
 				setMessages(current => [...current, userChatMessage, assistantMessage]);
 				setPrompt('');
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
+					{ label: t('Preparing request'), state: 'done' },
+					{ label: t('Initializing MCP tools'), state: 'done' },
+					{ label: t('Sending chat completion'), state: 'done' },
 					{
 						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
 						state: 'active'
 					},
-					{ label: 'Sending tool results', state: 'pending' },
-					{ label: 'Waiting for final response', state: 'pending' }
+					{ label: t('Sending tool results'), state: 'pending' },
+					{ label: t('Waiting for final response'), state: 'pending' }
 				]);
 				const executions = await executeToolCalls(
 					toolCalls,
@@ -427,15 +429,15 @@ export function PlaygroundPage() {
 				setMessages(current => [...current, ...toolMessages]);
 				const followUpMessages = [...outboundMessages, assistantMessage, ...toolMessages];
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
+					{ label: t('Preparing request'), state: 'done' },
+					{ label: t('Initializing MCP tools'), state: 'done' },
+					{ label: t('Sending chat completion'), state: 'done' },
 					{
 						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
 						state: 'done'
 					},
-					{ label: 'Sending tool results', state: 'active' },
-					{ label: 'Waiting for final response', state: 'pending' }
+					{ label: t('Sending tool results'), state: 'active' },
+					{ label: t('Waiting for final response'), state: 'pending' }
 				]);
 				const finalStarted = performance.now();
 				const finalResponse = await sendChatCompletion({
@@ -448,15 +450,15 @@ export function PlaygroundPage() {
 				});
 				const finalLatencyMs = Math.round(performance.now() - finalStarted);
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
+					{ label: t('Preparing request'), state: 'done' },
+					{ label: t('Initializing MCP tools'), state: 'done' },
+					{ label: t('Sending chat completion'), state: 'done' },
 					{
 						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
 						state: 'done'
 					},
-					{ label: 'Sending tool results', state: 'done' },
-					{ label: 'Waiting for final response', state: 'done' }
+					{ label: t('Sending tool results'), state: 'done' },
+					{ label: t('Waiting for final response'), state: 'done' }
 				]);
 				setMessages(current => [
 					...current,
@@ -503,92 +505,99 @@ export function PlaygroundPage() {
 	const messageKeys = contentKeys(messages.map(message => message.role));
 	return (
 		<div className="page-stack">
-			<PageHeader title="LLM Playground" description="Send test requests through the gateway." />
+			<PageHeader
+				title={t('LLM Playground')}
+				description={t('Send test requests through the gateway.')}
+			/>
 			{configDataLoading ? (
-				<StatusBanner state="loading" title="Loading LLM configuration" />
+				<StatusBanner state="loading" title={t('Loading LLM configuration')} />
 			) : configDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 					{configDataError.message}
 				</StatusBanner>
 			) : null}
 			{needsCors ? (
 				<StatusBanner
 					state="warn"
-					title="Browser access is not allowed"
+					title={t('Browser access is not allowed')}
 					action={
 						hybrid && fileCorsOwned ? (
 							<ButtonLink to="/llm/policies" hash="cors">
-								Configure CORS
+								{t('Configure CORS')}
 							</ButtonLink>
 						) : (
 							<Button disabled={corsSaving} onClick={applyLlmCors}>
-								Apply CORS
+								{t('Apply CORS')}
 							</Button>
 						)
 					}
 				>
-					Add {currentOrigin()} to the LLM CORS policy so this playground can call the gateway from
-					the browser.
+					{t('Add ')}
+					{currentOrigin()}
+					{t(' to the LLM CORS policy so this playground can call the gateway from the browser.')}
 				</StatusBanner>
 			) : null}
 			{needsMcpCors ? (
 				<StatusBanner
 					state="warn"
-					title="MCP browser access is not allowed"
+					title={t('MCP browser access is not allowed')}
 					action={
 						hybrid && mcpCors?.fileOwned ? (
 							<ButtonLink to="/mcp/policies" hash="cors">
-								Configure CORS
+								{t('Configure CORS')}
 							</ButtonLink>
 						) : (
 							<Button disabled={corsSaving} onClick={applyMcpCors}>
-								Apply MCP CORS
+								{t('Apply MCP CORS')}
 							</Button>
 						)
 					}
 				>
-					Add {currentOrigin()} to the MCP CORS policy so the playground can list and call MCP tools
-					from the browser.
+					{t('Add ')}
+					{currentOrigin()}
+					{t(
+						' to the MCP CORS policy so the playground can list and call MCP tools from the browser.'
+					)}
 				</StatusBanner>
 			) : null}
 			{!configDataLoading && !configDataError && modelOptions.length === 0 ? (
 				modelsHidden ? (
-					<StatusBanner state="info" title="Models are hidden">
-						Your access does not include viewing models.
+					<StatusBanner state="info" title={t('Models are hidden')}>
+						{t('Your access does not include viewing models.')}
 					</StatusBanner>
 				) : (
-					<StatusBanner state="warn" title="No configured models">
-						Create a model before testing chat traffic.
+					<StatusBanner state="warn" title={t('No configured models')}>
+						{t('Create a model before testing chat traffic.')}
 					</StatusBanner>
 				)
 			) : null}
 			{claudeSubscriptionWarning(selectedModelConfig, providers) ? (
-				<StatusBanner state="warn" title="Claude subscription key detected">
+				<StatusBanner state="warn" title={t('Claude subscription key detected')}>
 					{claudeSubscriptionWarning(selectedModelConfig, providers)}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="Playground request failed">
+				<StatusBanner state="bad" title={t('Playground request failed')}>
 					{error}
 				</StatusBanner>
 			) : null}
 			{corsSaveError ? (
-				<StatusBanner state="bad" title="CORS update failed">
+				<StatusBanner state="bad" title={t('CORS update failed')}>
 					{corsSaveError}
 				</StatusBanner>
 			) : null}
 			<section className="playground-shell">
 				<Panel className="playground-config-panel">
 					<div className="section-heading">
-						<h3>Configuration</h3>
+						<h3>{t('Configuration')}</h3>
 					</div>
 					<div className="playground-setup-bar">
 						<div className="playground-control-row">
-							<FieldGroup label="Model">
+							<FieldGroup label={t('Model')}>
 								<Dropdown
-									ariaLabel="Model"
+									ariaLabel={t('Model')}
 									value={selectedModel}
-									placeholder="No models"
+									placeholder={t('No models')}
 									searchable
 									options={modelOptions.map(item => ({
 										value: item.value,
@@ -605,13 +614,13 @@ export function PlaygroundPage() {
 							</FieldGroup>
 							{selectedModelConfig && isWildcardModelName(selectedModelConfig.name) ? (
 								<Field
-									label="Specific model"
-									hint="Model uses a wildcard; specify the specific model."
+									label={t('Specific model')}
+									hint={t('Model uses a wildcard; specify the specific model.')}
 								>
 									{(id, hintId) => (
 										<WildcardModelSelector
 											id={id}
-											ariaLabel="Specific model"
+											ariaLabel={t('Specific model')}
 											aria-describedby={hintId}
 											model={selectedModelConfig}
 											value={specificModel}
@@ -625,9 +634,9 @@ export function PlaygroundPage() {
 							)}
 						</div>
 						<div className="playground-control-row">
-							<FieldGroup label="Virtual API key">
+							<FieldGroup label={t('Virtual API key')}>
 								<Dropdown
-									ariaLabel="Virtual API key"
+									ariaLabel={t('Virtual API key')}
 									value={
 										apiKeyMode === 'saved' && rawVirtualKeys.length > 0
 											? selectedKeyOptionRef
@@ -641,7 +650,7 @@ export function PlaygroundPage() {
 										})),
 										{
 											value: '__raw__',
-											label: 'Raw value',
+											label: t('Raw value'),
 											icon: <TextCursorInput size={16} />
 										}
 									]}
@@ -656,7 +665,7 @@ export function PlaygroundPage() {
 								/>
 							</FieldGroup>
 							{apiKeyMode === 'raw' || rawVirtualKeys.length === 0 ? (
-								<Field label="Raw API key">
+								<Field label={t('Raw API key')}>
 									<Input
 										value={apiKey}
 										className="masked-secret-input"
@@ -669,7 +678,7 @@ export function PlaygroundPage() {
 										name="agw-playground-raw-api-key"
 										spellCheck={false}
 										onChange={event => setApiKey(event.target.value)}
-										placeholder="Optional Bearer token"
+										placeholder={t('Optional Bearer token')}
 									/>
 								</Field>
 							) : (
@@ -685,10 +694,14 @@ export function PlaygroundPage() {
 								>
 									<span>
 										<strong>
-											Include MCP tools ({mcpServerCount}{' '}
-											{mcpServerCount === 1 ? 'server' : 'servers'})
+											{t(
+												mcpServerCount === 1
+													? 'Include MCP tools ({count} server)'
+													: 'Include MCP tools ({count} servers)',
+												{ count: mcpServerCount }
+											)}
 										</strong>
-										<small>Let the model call tools exposed by the MCP gateway.</small>
+										<small>{t('Let the model call tools exposed by the MCP gateway.')}</small>
 									</span>
 								</Checkbox>
 							</div>
@@ -700,11 +713,11 @@ export function PlaygroundPage() {
 						onToggle={event => setSystemOpen(event.currentTarget.open)}
 					>
 						<summary>
-							<span>System prompt</span>
-							<small>{system.trim() ? truncateOneLine(system, 96) : 'No system prompt'}</small>
+							<span>{t('System prompt')}</span>
+							<small>{system.trim() ? truncateOneLine(system, 96) : t('No system prompt')}</small>
 							<ChevronDown size={16} />
 						</summary>
-						<Field label="System prompt">
+						<Field label={t('System prompt')}>
 							<Input.TextArea
 								rows={4}
 								value={system}
@@ -717,7 +730,7 @@ export function PlaygroundPage() {
 					{runSteps.length ? <RunTimeline steps={runSteps} /> : null}
 					<div className="mini-chat">
 						{messages.length === 0 && !loading ? (
-							<div className="chat-empty">No messages yet.</div>
+							<div className="chat-empty">{t('No messages yet.')}</div>
 						) : (
 							messages.map((message, index) => (
 								<ChatMessageView message={message} key={messageKeys[index]} />
@@ -730,12 +743,12 @@ export function PlaygroundPage() {
 								</div>
 								<div className="chat-bubble">
 									<Loader2 className="spin" size={15} />
-									Sending
+									{t('Sending')}
 								</div>
 							</div>
 						) : null}
 					</div>
-					<Field label="User message">
+					<Field label={t('User message')}>
 						<Input.TextArea
 							rows={6}
 							value={prompt}
@@ -746,7 +759,7 @@ export function PlaygroundPage() {
 									if (sendBlockers.length === 0) void send();
 								}
 							}}
-							placeholder="Ask a test question..."
+							placeholder={t('Ask a test question...')}
 						/>
 					</Field>
 					<div className="button-row">
@@ -756,7 +769,7 @@ export function PlaygroundPage() {
 							disabled={sendBlockers.length > 0}
 							onClick={send}
 						>
-							Send
+							{t('Send')}
 						</Button>
 						<Button
 							disabled={loading || messages.length === 0}
@@ -766,13 +779,13 @@ export function PlaygroundPage() {
 								setPrompt('');
 							}}
 						>
-							Clear
+							{t('Clear')}
 						</Button>
 					</div>
 					{sendBlockers.length ? (
 						<div className="playground-send-blockers">
 							{sendBlockers.map(blocker => (
-								<span key={blocker}>{blocker}</span>
+								<span key={blocker}>{t(blocker)}</span>
 							))}
 						</div>
 					) : null}
@@ -820,6 +833,7 @@ function normalizedSpecificModel(model: LlmModel, specificModel: string) {
 }
 
 function ChatMessageView(props: { message: ChatMessage }) {
+	const { t } = useLocale();
 	const message = props.message;
 	const Icon = message.role === 'assistant' ? Bot : message.role === 'tool' ? Braces : User;
 	const inspectValue = message.raw
@@ -840,7 +854,7 @@ function ChatMessageView(props: { message: ChatMessage }) {
 				)}
 				{message.meta ? <MessageMetaChips meta={message.meta} /> : null}
 				<details className="message-inspector">
-					<summary>Inspect</summary>
+					<summary>{t('Inspect')}</summary>
 					<JsonBlock value={inspectValue} />
 				</details>
 			</div>
@@ -901,6 +915,7 @@ function MessageMetaChips(props: { meta: MessageMeta }) {
 }
 
 function RunTimeline(props: { steps: RunStep[] }) {
+	const { t } = useLocale();
 	const keys = contentKeys(props.steps.map(step => step.label));
 	return (
 		<div className="playground-run-timeline">
@@ -909,7 +924,7 @@ function RunTimeline(props: { steps: RunStep[] }) {
 					<span className="run-step-dot">
 						{step.state === 'active' ? <Loader2 className="spin" size={12} /> : null}
 					</span>
-					<span>{step.label}</span>
+					<span>{t(step.label)}</span>
 				</div>
 			))}
 		</div>
@@ -917,12 +932,13 @@ function RunTimeline(props: { steps: RunStep[] }) {
 }
 
 function ToolCallSummary(props: { message: ChatMessage }) {
+	const { t } = useLocale();
 	return (
 		<div className="tool-call-summary">
 			{props.message.content.trim() ? <p>{props.message.content}</p> : null}
 			{props.message.tool_calls?.map(call => (
 				<div className="tool-call-row" key={call.id}>
-					<Tag>Tool call</Tag>
+					<Tag>{t('Tool call')}</Tag>
 					<strong>{call.function?.name || 'unknown'}</strong>
 					<small>{summarizeValue(parseToolArguments(call.function?.arguments))}</small>
 				</div>
@@ -932,10 +948,11 @@ function ToolCallSummary(props: { message: ChatMessage }) {
 }
 
 function ToolResultSummary(props: { message: ChatMessage }) {
+	const { t } = useLocale();
 	return (
 		<div className="tool-call-summary">
 			<div className="tool-call-row">
-				<Tag>Tool result</Tag>
+				<Tag>{t('Tool result')}</Tag>
 				<strong>{props.message.name || 'unknown'}</strong>
 				<small>{summarizeToolResult(props.message.content)}</small>
 			</div>

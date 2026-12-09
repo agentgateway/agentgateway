@@ -1,5 +1,6 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
 import { keyValue } from '@/credentialDisplay';
+import type { Translate } from '@/i18n';
 import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
 import type {
 	GatewayConfig,
@@ -363,7 +364,8 @@ type ConfigWarning = { message: string; docsUrl?: string };
 export function configWarnings(
 	models: LlmModel[],
 	apiPolicy: LlmApiKeyPolicy | null | undefined,
-	mcpEndpoints: McpServerEndpoint[]
+	mcpEndpoints: McpServerEndpoint[],
+	t: Translate
 ): ConfigWarning[] {
 	const warnings: ConfigWarning[] = [];
 	const duplicateNames = models
@@ -372,7 +374,10 @@ export function configWarnings(
 		.filter((name, index, names) => names.indexOf(name) !== index);
 	if (duplicateNames.length > 0) {
 		warnings.push({
-			message: `Duplicate model names: ${Array.from(new Set(duplicateNames)).join(', ')}. List order breaks ties between matching entries that allow the request. Add a unique id to each entry in your configuration to clear this warning.`,
+			message: t(
+				'Duplicate model names: {names}. List order breaks ties between matching entries that allow the request. Add a unique id to each entry in your configuration to clear this warning.',
+				{ names: Array.from(new Set(duplicateNames)).join(', ') }
+			),
 			docsUrl:
 				'https://agentgateway.dev/docs/standalone/latest/documentation/llm/about/#combine-patterns'
 		});
@@ -383,17 +388,21 @@ export function configWarnings(
 		.filter((id, index, ids) => ids.indexOf(id) !== index);
 	if (duplicateIds.length > 0) {
 		warnings.push({
-			message: `Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`
+			message: t('Duplicate model IDs: {ids}.', {
+				ids: Array.from(new Set(duplicateIds)).join(', ')
+			})
 		});
 	}
 	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
 		warnings.push({
-			message: `Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
+			message: t('Virtual API key mode is {mode}; unauthenticated requests may be accepted.', {
+				mode: t(apiPolicy.mode)
+			})
 		});
 	}
 	for (const model of models) {
 		for (const warning of modelWarnings(model)) {
-			warnings.push({ message: `${model.name || 'Unnamed model'}: ${warning}` });
+			warnings.push({ message: `${model.name || t('Unnamed model')}: ${t(warning)}` });
 		}
 	}
 	const duplicateMcpTargets = mcpEndpoints.flatMap(endpoint =>
@@ -404,7 +413,9 @@ export function configWarnings(
 	);
 	if (duplicateMcpTargets.length > 0) {
 		warnings.push({
-			message: `Duplicate MCP server names: ${Array.from(new Set(duplicateMcpTargets)).join(', ')}.`
+			message: t('Duplicate MCP server names: {names}.', {
+				names: Array.from(new Set(duplicateMcpTargets)).join(', ')
+			})
 		});
 	}
 	return warnings;

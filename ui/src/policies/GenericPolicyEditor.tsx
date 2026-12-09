@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { SchemaHelpPanel } from '@/components/SchemaHelpPanel';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
+import { useLocale } from '@/i18n';
 import { toYamlText } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -15,6 +16,7 @@ export function GenericPolicyEditor(props: {
 	schemaRoot?: string;
 	onSave: (value: unknown) => void;
 }) {
+	const { t } = useLocale();
 	const initialValue = props.value ?? {};
 	const [yamlText, setYamlText] = useState(initialYamlText(initialValue));
 	const [error, setError] = useState<string | null>(null);
@@ -54,12 +56,12 @@ export function GenericPolicyEditor(props: {
 			}}
 		>
 			{error ? (
-				<StatusBanner state="bad" title="Invalid YAML">
+				<StatusBanner state="bad" title={t('Invalid YAML')}>
 					{error}
 				</StatusBanner>
 			) : null}
 			<SchemaHelpPanel schema={schema} help={props.help} />
-			<FieldGroup label="Policy YAML" className="policy-yaml-editor-field">
+			<FieldGroup label={t('Policy YAML')} className="policy-yaml-editor-field">
 				<SchemaYamlEditor
 					className="policy-yaml-editor"
 					invalid={Boolean(error)}

@@ -7,6 +7,7 @@ import {
 	Boxes,
 	Braces,
 	Cable,
+	Check,
 	ChevronDown,
 	ChevronRight,
 	Coins,
@@ -15,6 +16,7 @@ import {
 	Globe,
 	Home,
 	KeyRound,
+	Languages,
 	LogOut,
 	Menu as MenuIcon,
 	MessageSquarePlus,
@@ -38,6 +40,7 @@ import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
+import { localeOptions, useLocale } from '@/i18n';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -68,6 +71,7 @@ const projectLinks = [
 ] as const;
 
 export function Shell() {
+	const { t } = useLocale();
 	const router = useRouterState();
 	const navigate = useNavigate();
 	const runtime = useRuntimeInfo();
@@ -93,13 +97,13 @@ export function Shell() {
 	const menuItems: MenuProps['items'] = navGroups.map(group => ({
 		type: 'group',
 		key: group.title,
-		label: group.title,
+		label: t(group.title),
 		children: group.items.map(item => {
 			const Icon = item.icon;
 			return {
 				key: item.to,
 				icon: <Icon size={17} />,
-				label: <Link to={item.to}>{item.label}</Link>,
+				label: <Link to={item.to}>{t(item.label)}</Link>,
 				className: item.groupStart ? 'nav-group-start' : undefined
 			};
 		})
@@ -112,14 +116,14 @@ export function Shell() {
 	return (
 		<Layout className="app-shell" hasSider>
 			<Layout.Sider className="sidebar" width={220}>
-				<Link to="/" className="brand" aria-label="agentgateway home">
+				<Link to="/" className="brand" aria-label={t('agentgateway home')}>
 					<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
 					<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
 					{runtime.data?.build.version && (
 						<small title={runtime.data.build.gitRevision}>{runtime.data.build.version}</small>
 					)}
 				</Link>
-				<nav className="nav-list" aria-label="Primary">
+				<nav className="nav-list" aria-label={t('Primary')}>
 					<Menu
 						mode="inline"
 						inlineIndent={9}
@@ -132,13 +136,13 @@ export function Shell() {
 					{projectLinks.map(link => {
 						const Icon = link.icon;
 						return (
-							<Tooltip content={link.label} key={link.href} side="top">
+							<Tooltip content={t(link.label)} key={link.href} side="top">
 								<Button
 									type="text"
 									href={link.href}
 									target="_blank"
 									rel="noreferrer"
-									aria-label={link.label}
+									aria-label={t(link.label)}
 									icon={<Icon size={17} />}
 								/>
 							</Tooltip>
@@ -158,24 +162,25 @@ export function Shell() {
 							>
 								<Button className="mobile-nav-trigger" icon={<MenuIcon size={17} />}>
 									<CurrentIcon size={16} />
-									<span>{currentNav.label}</span>
+									<span>{t(currentNav.label)}</span>
 								</Button>
 							</Dropdown>
 						</div>
 						{matchedNav && currentGroup && (
 							<Breadcrumb
 								className="breadcrumb"
-								aria-label="Breadcrumb"
+								aria-label={t('Breadcrumb')}
 								separator={<ChevronRight size={14} />}
-								items={[{ title: currentGroup.title }, { title: matchedNav.label }]}
+								items={[{ title: t(currentGroup.title) }, { title: t(matchedNav.label) }]}
 							/>
 						)}
 					</div>
 					<div className="topbar-controls">
 						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
-						<Tooltip content="Toggle theme">
+						<LanguageMenu />
+						<Tooltip content={t('Toggle theme')}>
 							<Button
-								aria-label="Toggle theme"
+								aria-label={t('Toggle theme')}
 								onClick={toggleTheme}
 								icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
 							/>
@@ -184,14 +189,15 @@ export function Shell() {
 				</Layout.Header>
 				<Layout.Content className="content">
 					{runtime.data?.configReload && !runtime.data.configReload.synchronized && (
-						<StatusBanner state="warn" title="Configuration reload failed">
-							The last configuration reload was rejected, so the gateway is still running the
-							previous configuration. Fix the configuration and save it to retry.
+						<StatusBanner state="warn" title={t('Configuration reload failed')}>
+							{t(
+								'The last configuration reload was rejected, so the gateway is still running the previous configuration. Fix the configuration and save it to retry.'
+							)}
 						</StatusBanner>
 					)}
 					{runtime.data?.ui.configStoreMode === 'readOnly' && (
-						<StatusBanner state="info" title="Read-only mode">
-							The UI is configured as read-only. Editing is disabled.
+						<StatusBanner state="info" title={t('Read-only mode')}>
+							{t('The UI is configured as read-only. Editing is disabled.')}
 						</StatusBanner>
 					)}
 					<Outlet />
@@ -201,14 +207,53 @@ export function Shell() {
 	);
 }
 
+function LanguageMenu() {
+	const { locale, setLocale, t } = useLocale();
+	const [open, setOpen] = useState(false);
+	const label = t('Display language');
+	return (
+		<Tooltip content={label}>
+			<Dropdown
+				autoFocus
+				open={open}
+				onOpenChange={setOpen}
+				placement="bottomRight"
+				transitionName=""
+				trigger={['click']}
+				menu={{
+					'aria-label': label,
+					selectable: true,
+					selectedKeys: [locale],
+					items: localeOptions.map(({ value, label }) => ({
+						key: value,
+						label: <span lang={value}>{label}</span>,
+						role: 'menuitemradio',
+						'aria-checked': value === locale,
+						extra: value === locale ? <Check size={14} aria-hidden="true" /> : undefined
+					})),
+					onClick: ({ key }) => setLocale(key)
+				}}
+			>
+				<Button
+					aria-label={label}
+					aria-haspopup="menu"
+					aria-expanded={open}
+					icon={<Languages size={18} />}
+				/>
+			</Dropdown>
+		</Tooltip>
+	);
+}
+
 function UserMenu({ user }: { user: RuntimeUser }) {
+	const { t } = useLocale();
 	const [open, setOpen] = useState(false);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const ref = useDismissiblePopover<HTMLDivElement>(open, () => {
 		setOpen(false);
 		trigger.current?.focus();
 	});
-	const label = user.name || user.email || user.subject || 'Signed in';
+	const label = user.name || user.email || user.subject || t('Signed in');
 	const initials = user.name
 		? user.name
 				.split(/\s+/)
@@ -227,7 +272,7 @@ function UserMenu({ user }: { user: RuntimeUser }) {
 				ref={trigger}
 				type="text"
 				className="user-menu-trigger"
-				aria-label={`Account: ${label}`}
+				aria-label={t('Account: {name}', { name: label })}
 				aria-expanded={open}
 				aria-controls="user-menu-panel"
 				onClick={() => setOpen(!open)}
@@ -239,16 +284,16 @@ function UserMenu({ user }: { user: RuntimeUser }) {
 				<ChevronDown size={14} aria-hidden="true" />
 			</Button>
 			{open && (
-				<section id="user-menu-panel" className="user-menu-panel" aria-label="Your account">
+				<section id="user-menu-panel" className="user-menu-panel" aria-label={t('Your account')}>
 					<div className="user-menu-identity">
-						<span className="user-menu-caption">Signed in as</span>
+						<span className="user-menu-caption">{t('Signed in as')}</span>
 						<strong>{label}</strong>
 						{user.email && user.email !== label && <span>{user.email}</span>}
 					</div>
 					{user.canLogout && (
 						<form action={`${apiBase}/api/auth/logout`} method="post">
 							<Button type="text" block htmlType="submit" icon={<LogOut size={16} />}>
-								Sign out
+								{t('Sign out')}
 							</Button>
 						</form>
 					)}

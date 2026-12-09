@@ -12,6 +12,7 @@ import {
 } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { DumpBind, DumpListener, Route, TCPRoute } from '@/gateway-admin';
+import { useLocale } from '@/i18n';
 import type { AdminConfigDump } from '@/types';
 
 type BackendWithPolicies = {
@@ -53,16 +54,18 @@ export type DumpRouteRow = {
 };
 
 export function ReadonlyModeBanner() {
+	const { t } = useLocale();
 	return (
 		<Alert
 			className="readonly-mode-banner"
 			type="info"
 			title={
 				<>
-					<strong>Readonly mode</strong>
+					<strong>{t('Readonly mode')}</strong>
 					<span>
-						Configuration is managed by XDS. This view reflects the active runtime dump; editing is
-						disabled.
+						{t(
+							'Configuration is managed by XDS. This view reflects the active runtime dump; editing is disabled.'
+						)}
 					</span>
 				</>
 			}
@@ -75,38 +78,39 @@ export function TrafficDumpOverview(props: {
 	isLoading?: boolean;
 	error?: Error | null;
 }) {
+	const { t } = useLocale();
 	const inventory = props.dump ? buildTrafficInventory(props.dump) : null;
 	return (
 		<Panel className="traffic-dump-panel">
 			<div className="traffic-dump-header">
 				<div>
-					<h3>Runtime traffic</h3>
-					<p>Active runtime resources from the gateway dump.</p>
+					<h3>{t('Runtime traffic')}</h3>
+					<p>{t('Active runtime resources from the gateway dump.')}</p>
 				</div>
 			</div>
 			{props.isLoading ? (
-				<StatusBanner state="loading" title="Loading runtime traffic configuration" />
+				<StatusBanner state="loading" title={t('Loading runtime traffic configuration')} />
 			) : props.error ? (
-				<StatusBanner state="bad" title="Config dump unavailable">
+				<StatusBanner state="bad" title={t('Config dump unavailable')}>
 					{props.error.message}
 				</StatusBanner>
 			) : inventory && hasTrafficInventory(inventory) ? (
 				<div className="traffic-dump-link-list">
 					<Link to="/traffic/listeners">
-						<span>Listeners</span>
+						<span>{t('Listeners')}</span>
 						<strong>{inventory.listeners.length}</strong>
 					</Link>
 					<Link to="/traffic/routes">
-						<span>Routes</span>
+						<span>{t('Routes')}</span>
 						<strong>{inventory.routes.length}</strong>
 					</Link>
 					<Link to="/traffic/policies">
-						<span>Policies</span>
+						<span>{t('Policies')}</span>
 						<strong>{inventory.policies.length}</strong>
 					</Link>
 				</div>
 			) : (
-				<StatusBanner state="warn" title="No runtime traffic configuration" />
+				<StatusBanner state="warn" title={t('No runtime traffic configuration')} />
 			)}
 		</Panel>
 	);
@@ -117,21 +121,22 @@ export function TrafficDumpListenersView(props: {
 	isLoading?: boolean;
 	error?: Error | null;
 }) {
+	const { t } = useLocale();
 	const rows = props.dump?.binds.flatMap(buildRuntimeListenerRows) ?? [];
 	const [selectedListenerKey, setSelectedListenerKey] = useStickyQueryParam('listener');
 	const selectedListener = rows.find(({ listener }) => listener.key === selectedListenerKey);
 	return (
 		<Panel>
 			{props.isLoading ? (
-				<StatusBanner state="loading" title="Loading traffic listeners" />
+				<StatusBanner state="loading" title={t('Loading traffic listeners')} />
 			) : props.error ? (
-				<StatusBanner state="bad" title="Config dump unavailable">
+				<StatusBanner state="bad" title={t('Config dump unavailable')}>
 					{props.error.message}
 				</StatusBanner>
 			) : !rows.length ? (
 				<EmptyState
-					title="No runtime listeners"
-					description="No listeners are present in the active gateway dump."
+					title={t('No runtime listeners')}
+					description={t('No listeners are present in the active gateway dump.')}
 				/>
 			) : (
 				<div className="traffic-bind-list">
@@ -144,14 +149,19 @@ export function TrafficDumpListenersView(props: {
 									<div>
 										<h3>{bindDisplayName(bind.address)}</h3>
 										<p>
-											{bindRows.length} listeners · {listenerRouteCount(bind)} routes
+											{bindRows.length}
+											{t(' listeners · ')}
+											{listenerRouteCount(bind)} routes
 										</p>
 									</div>
 									<div className="button-row">
 										<Tag>{bind.tunnelProtocol ?? 'direct'}</Tag>
 										<Tag>{bindProtocolLabel(bind.protocol)}</Tag>
 										{conflictCount ? (
-											<Tag color="error">{conflictCount} listeners involved in port conflicts</Tag>
+											<Tag color="error">
+												{conflictCount}
+												{t(' listeners involved in port conflicts')}
+											</Tag>
 										) : null}
 									</div>
 								</div>
@@ -162,8 +172,8 @@ export function TrafficDumpListenersView(props: {
 									/>
 								) : (
 									<EmptyState
-										title="No listeners on this bind"
-										description="No listeners are attached to this bind in the runtime dump."
+										title={t('No listeners on this bind')}
+										description={t('No listeners are attached to this bind in the runtime dump.')}
 									/>
 								)}
 							</section>
@@ -183,21 +193,22 @@ export function TrafficDumpRoutesView(props: {
 	isLoading?: boolean;
 	error?: Error | null;
 }) {
+	const { t } = useLocale();
 	const inventory = props.dump ? buildTrafficInventory(props.dump) : null;
 	const [selectedRouteKey, setSelectedRouteKey] = useStickyQueryParam('route');
 	const selectedRoute = inventory?.routes.find(row => row.route.key === selectedRouteKey);
 	return (
 		<Panel>
 			{props.isLoading ? (
-				<StatusBanner state="loading" title="Loading traffic routes" />
+				<StatusBanner state="loading" title={t('Loading traffic routes')} />
 			) : props.error ? (
-				<StatusBanner state="bad" title="Config dump unavailable">
+				<StatusBanner state="bad" title={t('Config dump unavailable')}>
 					{props.error.message}
 				</StatusBanner>
 			) : !inventory?.routes.length ? (
 				<EmptyState
-					title="No runtime routes"
-					description="No routes are present in the active gateway dump."
+					title={t('No runtime routes')}
+					description={t('No routes are present in the active gateway dump.')}
 				/>
 			) : (
 				<Table<DumpRouteRow>
@@ -207,20 +218,20 @@ export function TrafficDumpRoutesView(props: {
 					pagination={false}
 					columns={[
 						{
-							title: 'Name',
+							title: t('Name'),
 							key: 'name',
 							render: (_, row) => <strong>{routeDisplayName(row.route)}</strong>
 						},
-						{ title: 'Type', key: 'type', render: (_, row) => <Tag>{row.type}</Tag> },
-						{ title: 'Listener', key: 'listener', render: (_, row) => routeListenerCell(row) },
-						{ title: 'Match', key: 'match', render: (_, row) => routeMatchSummary(row) },
+						{ title: t('Type'), key: 'type', render: (_, row) => <Tag>{row.type}</Tag> },
+						{ title: t('Listener'), key: 'listener', render: (_, row) => routeListenerCell(row) },
+						{ title: t('Match'), key: 'match', render: (_, row) => routeMatchSummary(row) },
 						{
-							title: 'Backends',
+							title: t('Backends'),
 							key: 'backends',
 							render: (_, row) => backendListSummary(row.route.backends ?? [])
 						},
 						{
-							title: 'Policies',
+							title: t('Policies'),
 							key: 'policies',
 							render: (_, row) => {
 								const backends = row.route.backends ?? [];
@@ -235,9 +246,9 @@ export function TrafficDumpRoutesView(props: {
 							key: 'actions',
 							align: 'right',
 							render: (_, row) => (
-								<Tooltip content="View route">
+								<Tooltip content={t('View route')}>
 									<Button
-										aria-label={`View ${routeDisplayName(row.route)}`}
+										aria-label={t('View {value1}', { value1: routeDisplayName(row.route) })}
 										icon={<Eye size={16} />}
 										onClick={() => setSelectedRouteKey(row.route.key)}
 									/>
@@ -264,6 +275,7 @@ function RuntimeListenerTable(props: {
 	rows: RuntimeDumpListenerRow[];
 	onSelect: (listener: DumpListener) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<Table<RuntimeDumpListenerRow>
 			size="middle"
@@ -272,7 +284,7 @@ function RuntimeListenerTable(props: {
 			pagination={false}
 			columns={[
 				{
-					title: 'Name',
+					title: t('Name'),
 					key: 'name',
 					render: (_, { listener }) => (
 						<div className="resource-name-cell">
@@ -282,23 +294,27 @@ function RuntimeListenerTable(props: {
 					)
 				},
 				{
-					title: 'Port conflict',
+					title: t('Port conflict'),
 					key: 'conflict',
-					render: (_, row) => (row.conflicted ? <Tag color="error">Conflict</Tag> : '—')
+					render: (_, row) => (row.conflicted ? <Tag color="error">{t('Conflict')}</Tag> : '—')
 				},
-				{ title: 'Hostname', key: 'hostname', render: (_, row) => listenerHostname(row.listener) },
 				{
-					title: 'Protocol',
+					title: t('Hostname'),
+					key: 'hostname',
+					render: (_, row) => listenerHostname(row.listener)
+				},
+				{
+					title: t('Protocol'),
 					key: 'protocol',
 					render: (_, row) => <Tag>{listenerProtocolLabel(row.listener.protocol)}</Tag>
 				},
 				{
-					title: 'Routes',
+					title: t('Routes'),
 					key: 'routes',
 					render: (_, row) => listenerRouteObjectCount(row.listener)
 				},
 				{
-					title: 'Backends',
+					title: t('Backends'),
 					key: 'backends',
 					render: (_, row) => listenerBackendCount(row.listener)
 				},
@@ -306,9 +322,9 @@ function RuntimeListenerTable(props: {
 					key: 'actions',
 					align: 'right',
 					render: (_, { listener }) => (
-						<Tooltip content="View listener">
+						<Tooltip content={t('View listener')}>
 							<Button
-								aria-label={`View ${qualifiedListenerDisplayName(listener)}`}
+								aria-label={t('View {value1}', { value1: qualifiedListenerDisplayName(listener) })}
 								icon={<Eye size={16} />}
 								onClick={() => props.onSelect(listener)}
 							/>
@@ -321,6 +337,7 @@ function RuntimeListenerTable(props: {
 }
 
 function ListenerDumpDrawer(props: { row: DumpListenerRow; onClose: () => void }) {
+	const { t } = useLocale();
 	const listener = props.row.listener;
 	const routeCount = listenerRouteObjectCount(listener);
 	const backendCount = listenerBackendCount(listener);
@@ -328,28 +345,28 @@ function ListenerDumpDrawer(props: { row: DumpListenerRow; onClose: () => void }
 		<Drawer title={qualifiedListenerDisplayName(listener)} onClose={props.onClose}>
 			<div className="drawer-summary-list">
 				<div>
-					<span>Bind</span>
+					<span>{t('Bind')}</span>
 					<strong>{bindDisplayName(props.row.bind.address)}</strong>
 				</div>
 				<div>
-					<span>Hostname</span>
+					<span>{t('Hostname')}</span>
 					<strong>{listenerHostname(listener)}</strong>
 				</div>
 				<div>
-					<span>Protocol</span>
+					<span>{t('Protocol')}</span>
 					<strong>{listenerProtocolLabel(listener.protocol)}</strong>
 				</div>
 				<div>
-					<span>Routes</span>
+					<span>{t('Routes')}</span>
 					<strong>{routeCount}</strong>
 				</div>
 				<div>
-					<span>Backends</span>
+					<span>{t('Backends')}</span>
 					<strong>{backendCount}</strong>
 				</div>
 			</div>
 			<div className="drawer-yaml-section">
-				<h4 className="field-label">Listener YAML</h4>
+				<h4 className="field-label">{t('Listener YAML')}</h4>
 				<YamlBlock value={listenerDumpForDisplay(listener)} />
 			</div>
 		</Drawer>
@@ -363,6 +380,7 @@ function RouteDumpDrawer(props: {
 	services: Service[];
 	onClose: () => void;
 }) {
+	const { t } = useLocale();
 	const backends = props.row.route.backends ?? [];
 	const policies = routeInlinePolicies(props.row.route);
 	const backendPolicies = backends.flatMap(backend => backend.inlinePolicies ?? []);
@@ -372,35 +390,35 @@ function RouteDumpDrawer(props: {
 		<Drawer title={routeDisplayName(props.row.route)} onClose={props.onClose}>
 			<div className="drawer-summary-list">
 				<div>
-					<span>Type</span>
+					<span>{t('Type')}</span>
 					<strong>{props.row.type}</strong>
 				</div>
 				<div>
-					<span>Listener</span>
+					<span>{t('Listener')}</span>
 					<strong>
 						{props.row.listener ? listenerDisplayName(props.row.listener) : props.row.source}
 					</strong>
 				</div>
 				<div>
-					<span>Match</span>
+					<span>{t('Match')}</span>
 					<strong>{routeMatchSummary(props.row)}</strong>
 				</div>
 				<div>
-					<span>Backends</span>
+					<span>{t('Backends')}</span>
 					<strong>{backends.length}</strong>
 				</div>
 				<div>
-					<span>Policies</span>
+					<span>{t('Policies')}</span>
 					<strong>{policies.length + backendPolicies.length + targetedPolicies.length}</strong>
 				</div>
 			</div>
 			<div className="drawer-yaml-section">
-				<h4 className="field-label">Route YAML</h4>
+				<h4 className="field-label">{t('Route YAML')}</h4>
 				<YamlBlock value={props.row.route} />
 			</div>
 			{resolvedBackends.length ? (
 				<div className="drawer-yaml-section">
-					<h4 className="field-label">Backend YAML</h4>
+					<h4 className="field-label">{t('Backend YAML')}</h4>
 					<YamlBlock
 						value={resolvedBackends.length === 1 ? resolvedBackends[0] : resolvedBackends}
 					/>

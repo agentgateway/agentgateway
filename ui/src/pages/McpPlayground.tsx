@@ -25,6 +25,7 @@ import {
 	useStoredStringState,
 	useUpsertPolicyResource
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 import {
 	extractMcpTools,
 	type McpTool,
@@ -54,6 +55,7 @@ const storageKeys = {
 };
 
 export function McpPlaygroundPage() {
+	const { t } = useLocale();
 	const { endpoints, targetsHidden, corsFor } = useMcpEndpoints();
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
@@ -180,17 +182,17 @@ export function McpPlaygroundPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="MCP Playground"
-				description="List and call tools through the MCP gateway."
+				title={t('MCP Playground')}
+				description={t('List and call tools through the MCP gateway.')}
 			/>
 			{needsCors ? (
 				<StatusBanner
 					state="warn"
-					title="Browser access is not allowed"
+					title={t('Browser access is not allowed')}
 					action={
 						hybrid && cors?.fileOwned ? (
 							<ButtonLink to="/mcp/policies" hash="cors">
-								Configure CORS
+								{t('Configure CORS')}
 							</ButtonLink>
 						) : (
 							<Button
@@ -204,26 +206,29 @@ export function McpPlaygroundPage() {
 									});
 								}}
 							>
-								Apply CORS
+								{t('Apply CORS')}
 							</Button>
 						)
 					}
 				>
-					Add {currentOrigin()} to the MCP CORS policy and expose Mcp-Session-Id so this playground
-					can keep a browser session.
+					{t('Add ')}
+					{currentOrigin()}
+					{t(
+						' to the MCP CORS policy and expose Mcp-Session-Id so this playground can keep a browser session.'
+					)}
 				</StatusBanner>
 			) : null}
 			{targetsHidden ? (
-				<StatusBanner state="info" title="MCP servers are hidden">
-					Your access does not include viewing MCP servers.
+				<StatusBanner state="info" title={t('MCP servers are hidden')}>
+					{t('Your access does not include viewing MCP servers.')}
 				</StatusBanner>
 			) : targets.length === 0 ? (
-				<StatusBanner state="warn" title="No MCP servers">
-					Create an MCP server before testing MCP traffic.
+				<StatusBanner state="warn" title={t('No MCP servers')}>
+					{t('Create an MCP server before testing MCP traffic.')}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="MCP request failed">
+				<StatusBanner state="bad" title={t('MCP request failed')}>
 					{error}
 				</StatusBanner>
 			) : null}
@@ -231,9 +236,9 @@ export function McpPlaygroundPage() {
 				<Panel>
 					<div className="mcp-session-bar">
 						<div>
-							<span>Session</span>
+							<span>{t('Session')}</span>
 							<strong className="mono">
-								{initialized ? sessionId || 'initialized' : 'not initialized'}
+								{initialized ? sessionId || 'initialized' : t('not initialized')}
 							</strong>
 						</div>
 						{initialized ? (
@@ -248,7 +253,7 @@ export function McpPlaygroundPage() {
 									setError(null);
 								}}
 							>
-								Reset
+								{t('Reset')}
 							</Button>
 						) : (
 							<Button
@@ -258,15 +263,15 @@ export function McpPlaygroundPage() {
 								disabled={loading !== null || !baseUrl.trim()}
 								onClick={initialize}
 							>
-								Initialize
+								{t('Initialize')}
 							</Button>
 						)}
 					</div>
 
 					{endpoints.length > 1 ? (
-						<FieldGroup label="Endpoint">
+						<FieldGroup label={t('Endpoint')}>
 							<Dropdown
-								ariaLabel="Endpoint"
+								ariaLabel={t('Endpoint')}
 								value={selectedEndpoint?.endpoint ?? ''}
 								disabled={loading !== null}
 								options={endpoints.map(endpoint => ({
@@ -286,8 +291,8 @@ export function McpPlaygroundPage() {
 					) : null}
 
 					<details className="schema-details mcp-auth-details">
-						<summary>Authorization header</summary>
-						<Field label="Bearer token">
+						<summary>{t('Authorization header')}</summary>
+						<Field label={t('Bearer token')}>
 							<Input
 								value={bearerToken}
 								className="masked-secret-input"
@@ -300,16 +305,16 @@ export function McpPlaygroundPage() {
 								name="agw-mcp-playground-bearer-token"
 								spellCheck={false}
 								onChange={event => setBearerToken(event.target.value)}
-								placeholder="Optional token"
+								placeholder={t('Optional token')}
 							/>
 						</Field>
 					</details>
 
-					<FieldGroup label="Tool">
+					<FieldGroup label={t('Tool')}>
 						<Dropdown
-							ariaLabel="Tool"
+							ariaLabel={t('Tool')}
 							value={toolName}
-							placeholder={initialized ? 'No tools returned' : 'Initialize first'}
+							placeholder={initialized ? t('No tools returned') : t('Initialize first')}
 							searchable
 							options={tools.map(tool => ({
 								value: tool.name,
@@ -326,14 +331,14 @@ export function McpPlaygroundPage() {
 					) : null}
 					{selectedTool?.inputSchema ? (
 						<details className="schema-details">
-							<summary>Input schema</summary>
+							<summary>{t('Input schema')}</summary>
 							<JsonBlock value={selectedTool.inputSchema} />
 						</details>
 					) : null}
 
 					{!selectedTool ? (
 						<div className="empty-inline">
-							Initialize the session and select a tool to configure arguments.
+							{t('Initialize the session and select a tool to configure arguments.')}
 						</div>
 					) : selectedTool.inputSchema && schemaHasSimpleProperties(selectedTool.inputSchema) ? (
 						<ToolArgumentsForm
@@ -343,7 +348,7 @@ export function McpPlaygroundPage() {
 							onSubmit={callTool}
 						/>
 					) : (
-						<FieldGroup label="Arguments JSON">
+						<FieldGroup label={t('Arguments JSON')}>
 							<MiniMonacoEditor
 								language="json"
 								value={argumentsJson}
@@ -360,20 +365,20 @@ export function McpPlaygroundPage() {
 							disabled={loading !== null || !initialized || !baseUrl.trim() || !toolName.trim()}
 							onClick={callTool}
 						>
-							Call tool
+							{t('Call tool')}
 						</Button>
 					</div>
 				</Panel>
 				<Panel className="playground-response-panel">
 					<div className="section-heading">
-						<h3>Result</h3>
+						<h3>{t('Result')}</h3>
 					</div>
 					{result ? (
 						<McpResultView response={result} />
 					) : (
 						<EmptyState
-							title="No response yet"
-							description="Initialize or send a tool request to inspect MCP behavior."
+							title={t('No response yet')}
+							description={t('Initialize or send a tool request to inspect MCP behavior.')}
 						/>
 					)}
 				</Panel>
@@ -398,12 +403,13 @@ function ToolArgumentsForm(props: {
 	onChange: (values: Record<string, unknown>) => void;
 	onSubmit: () => void;
 }) {
+	const { t } = useLocale();
 	const schema = props.schema as JsonSchema;
 	const properties = schema.properties ?? {};
 	const required = new Set(schema.required ?? []);
 	const entries = Object.entries(properties);
 	if (entries.length === 0) {
-		return <div className="empty-inline">This tool does not declare arguments.</div>;
+		return <div className="empty-inline">{t('This tool does not declare arguments.')}</div>;
 	}
 	return (
 		<div className="tool-arguments-form">
@@ -568,6 +574,7 @@ function parseJsonDraft(value: string) {
 }
 
 function McpResultView(props: { response: McpResponse }) {
+	const { t } = useLocale();
 	const payload = responsePayload(props.response.body);
 	const result =
 		payload && typeof payload === 'object' ? (payload as { result?: unknown }).result : undefined;
@@ -590,19 +597,26 @@ function McpResultView(props: { response: McpResponse }) {
 		<div className="mcp-result-view">
 			<div className="mcp-result-status">
 				<Tag color={error || toolError ? 'error' : 'success'}>
-					{error ? 'error' : toolError ? 'tool error' : `HTTP ${props.response.status}`}
+					{error
+						? 'error'
+						: toolError
+							? t('tool error')
+							: t('HTTP {status}', { status: props.response.status })}
 				</Tag>
 				{props.response.sessionId ? <span className="mono">{props.response.sessionId}</span> : null}
 			</div>
 
 			{error ? (
 				<div className="mcp-result-card">
-					<strong>Error</strong>
+					<strong>{t('Error')}</strong>
 					<JsonBlock value={error} />
 				</div>
 			) : tools.length > 0 ? (
 				<div className="mcp-result-card">
-					<strong>{tools.length} tools discovered</strong>
+					<strong>
+						{tools.length}
+						{t(' tools discovered')}
+					</strong>
 					<div className="mcp-tool-list">
 						{tools.map(tool => (
 							<div className="mcp-tool-row" key={tool.name}>
@@ -616,26 +630,26 @@ function McpResultView(props: { response: McpResponse }) {
 				</div>
 			) : content.length > 0 || structuredContent !== undefined ? (
 				<div className="mcp-result-card">
-					<strong>{toolError ? 'Tool error' : 'Tool output'}</strong>
+					<strong>{toolError ? t('Tool error') : t('Tool output')}</strong>
 					{content.map((item, index) => (
 						<ContentBlock block={item} key={contentBlockKeys[index]} />
 					))}
 					{structuredContent !== undefined ? (
 						<details className="schema-details" open>
-							<summary>Structured content</summary>
+							<summary>{t('Structured content')}</summary>
 							<JsonBlock value={structuredContent} />
 						</details>
 					) : null}
 				</div>
 			) : (
 				<div className="mcp-result-card">
-					<strong>{toolError ? 'Tool error' : 'Response'}</strong>
+					<strong>{toolError ? t('Tool error') : t('Response')}</strong>
 					<JsonBlock value={result ?? props.response.body} />
 				</div>
 			)}
 
 			<details className="schema-details">
-				<summary>Raw JSON</summary>
+				<summary>{t('Raw JSON')}</summary>
 				<JsonBlock value={props.response} />
 			</details>
 		</div>
@@ -651,6 +665,7 @@ function contentBlockKey(item: unknown) {
 }
 
 function ContentBlock(props: { block: unknown }) {
+	const { t } = useLocale();
 	if (!props.block || typeof props.block !== 'object') return <JsonBlock value={props.block} />;
 	const block = props.block as {
 		type?: unknown;
@@ -667,14 +682,14 @@ function ContentBlock(props: { block: unknown }) {
 			<img
 				className="mcp-image-output"
 				src={`data:${mimeType};base64,${block.data}`}
-				alt="MCP tool output"
+				alt={t('MCP tool output')}
 			/>
 		);
 	}
 	if (block.type === 'resource') {
 		return (
 			<details className="schema-details" open>
-				<summary>Resource</summary>
+				<summary>{t('Resource')}</summary>
 				<JsonBlock value={props.block} />
 			</details>
 		);

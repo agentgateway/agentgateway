@@ -7,6 +7,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { BodyOptions, ExtAuthz } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import {
 	hasUnsupportedTarget,
@@ -30,6 +31,7 @@ export function ExtAuthzPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: ExtAuthzDraft) => void;
 }) {
+	const { t } = useLocale();
 	const unsupportedTarget = hasUnsupportedTarget(props.extAuthz);
 	const [target, setTarget] = useState(() => targetFrom(props.extAuthz));
 	const [protocolMode, setProtocolMode] = useState<ProtocolMode>(
@@ -135,13 +137,16 @@ export function ExtAuthzPolicyEditor(props: {
 			/>
 			<PolicySection
 				icon={<ShieldCheck size={17} />}
-				title="Authorization behavior"
-				description="Choose protocol and fail-open/fail-closed behavior."
+				title={t('Authorization behavior')}
+				description={t('Choose protocol and fail-open/fail-closed behavior.')}
 			>
 				<div className="form-grid">
-					<FieldGroup label="Protocol" tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol')}>
+					<FieldGroup
+						label={t('Protocol')}
+						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol')}
+					>
 						<EnumSelector
-							ariaLabel="Protocol"
+							ariaLabel={t('Protocol')}
 							value={protocolMode}
 							schema={props.help.fieldNode<ExtAuthz>('ExtAuthz', 'protocol')}
 							labels={{ grpc: 'gRPC', http: 'HTTP' }}
@@ -149,16 +154,16 @@ export function ExtAuthzPolicyEditor(props: {
 						/>
 					</FieldGroup>
 					<FieldGroup
-						label="Failure mode"
+						label={t('Failure mode')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'failureMode')}
 					>
 						<EnumSelector
-							ariaLabel="Failure mode"
+							ariaLabel={t('Failure mode')}
 							value={failureMode}
 							options={[
-								{ value: 'deny', label: 'Deny' },
-								{ value: 'allow', label: 'Allow' },
-								{ value: 'denyWithStatus', label: 'Deny with status' }
+								{ value: 'deny', label: t('Deny') },
+								{ value: 'allow', label: t('Allow') },
+								{ value: 'denyWithStatus', label: t('Deny with status') }
 							]}
 							schema={props.help.fieldNode<ExtAuthz>('ExtAuthz', 'failureMode')}
 							onChange={setFailureMode}
@@ -167,14 +172,14 @@ export function ExtAuthzPolicyEditor(props: {
 				</div>
 				{failureMode === 'denyWithStatus' ? (
 					<Field
-						label="Deny status"
+						label={t('Deny status')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'failureMode.denyWithStatus')}
 					>
 						<InputNumber value={denyStatus} onChange={value => setDenyStatus(Number(value ?? 0))} />
 					</Field>
 				) : null}
 				<ListEditor
-					label="Include request headers"
+					label={t('Include request headers')}
 					tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestHeaders')}
 					values={includeRequestHeaders}
 					placeholder="authorization"
@@ -183,13 +188,13 @@ export function ExtAuthzPolicyEditor(props: {
 				<OptionCheckbox
 					checked={includeBody}
 					onChange={setIncludeBody}
-					title="Include request body"
+					title={t('Include request body')}
 					description={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestBody')}
 				/>
 				{includeBody ? (
 					<div className="form-grid">
 						<Field
-							label="Max request bytes"
+							label={t('Max request bytes')}
 							tooltip={props.help.field<BodyOptions>('BodyOptions', 'maxRequestBytes')}
 						>
 							<InputNumber
@@ -199,19 +204,19 @@ export function ExtAuthzPolicyEditor(props: {
 							/>
 						</Field>
 						<FieldGroup
-							label="Body options"
+							label={t('Body options')}
 							tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestBody')}
 						>
 							<OptionCheckbox
 								checked={allowPartialMessage}
 								onChange={setAllowPartialMessage}
-								title="Allow partial message"
+								title={t('Allow partial message')}
 								description={props.help.field<BodyOptions>('BodyOptions', 'allowPartialMessage')}
 							/>
 							<OptionCheckbox
 								checked={packAsBytes}
 								onChange={setPackAsBytes}
-								title="Pack as bytes"
+								title={t('Pack as bytes')}
 								description={props.help.field<BodyOptions>('BodyOptions', 'packAsBytes')}
 							/>
 						</FieldGroup>
@@ -222,11 +227,13 @@ export function ExtAuthzPolicyEditor(props: {
 			{protocolMode === 'grpc' ? (
 				<PolicySection
 					icon={<ShieldCheck size={17} />}
-					title="gRPC details"
-					description="Context extensions are static values; metadata values are CEL expressions."
+					title={t('gRPC details')}
+					description={t(
+						'Context extensions are static values; metadata values are CEL expressions.'
+					)}
 				>
 					<KeyValueEditor
-						label="Context"
+						label={t('Context')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.grpc.context')}
 						values={grpcContext}
 						keyPlaceholder="key"
@@ -234,7 +241,7 @@ export function ExtAuthzPolicyEditor(props: {
 						onChange={setGrpcContext}
 					/>
 					<KeyValueEditor
-						label="Metadata"
+						label={t('Metadata')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.grpc.metadata')}
 						values={grpcMetadata}
 						keyPlaceholder="key"
@@ -246,11 +253,11 @@ export function ExtAuthzPolicyEditor(props: {
 			) : (
 				<PolicySection
 					icon={<ShieldCheck size={17} />}
-					title="HTTP details"
-					description="Configure the authorization request and response metadata extraction."
+					title={t('HTTP details')}
+					description={t('Configure the authorization request and response metadata extraction.')}
 				>
 					<FieldGroup
-						label="Path expression"
+						label={t('Path expression')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.path')}
 					>
 						<MiniMonacoEditor
@@ -262,7 +269,7 @@ export function ExtAuthzPolicyEditor(props: {
 						/>
 					</FieldGroup>
 					<FieldGroup
-						label="Redirect expression"
+						label={t('Redirect expression')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.redirect')}
 					>
 						<MiniMonacoEditor
@@ -274,14 +281,14 @@ export function ExtAuthzPolicyEditor(props: {
 						/>
 					</FieldGroup>
 					<ListEditor
-						label="Include response headers"
+						label={t('Include response headers')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.includeResponseHeaders')}
 						values={includeResponseHeaders}
 						placeholder="x-auth-request-user"
 						onChange={setIncludeResponseHeaders}
 					/>
 					<KeyValueEditor
-						label="Add request headers"
+						label={t('Add request headers')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.addRequestHeaders')}
 						values={addRequestHeaders}
 						keyPlaceholder="x-forwarded-host"
@@ -290,7 +297,7 @@ export function ExtAuthzPolicyEditor(props: {
 						onChange={setAddRequestHeaders}
 					/>
 					<KeyValueEditor
-						label="Metadata"
+						label={t('Metadata')}
 						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.metadata')}
 						values={httpMetadata}
 						keyPlaceholder="user"

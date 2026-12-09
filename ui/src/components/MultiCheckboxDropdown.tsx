@@ -3,6 +3,7 @@ import { ChevronDown, Funnel, Layers3 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { selectComponents } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 
 /**
  * Ranks a label against the typed text so the closest matches are read first: an exact value,
@@ -31,6 +32,7 @@ export function MultiCheckboxDropdown(props: {
 	searchLabel?: string;
 	onChange: (values: string[]) => void;
 }) {
+	const { t } = useLocale();
 	const Icon = props.kind === 'group' ? Layers3 : Funnel;
 	const [open, setOpen] = useState(false);
 	// The popup renders at the end of the page, so Tab from the open select jumps to "All".
@@ -46,7 +48,7 @@ export function MultiCheckboxDropdown(props: {
 				suffixIcon={<ChevronDown size={15} />}
 				value={props.values}
 				options={props.options}
-				placeholder={props.allLabel ?? props.placeholder ?? 'Select'}
+				placeholder={props.allLabel ?? props.placeholder ?? t('Select')}
 				maxTagCount="responsive"
 				maxTagPlaceholder={omitted => (
 					<span title={omitted.map(option => option.label).join(', ')}>+{omitted.length}</span>
@@ -97,7 +99,7 @@ export function MultiCheckboxDropdown(props: {
 							}
 						: false
 				}
-				notFoundContent={props.options.length ? 'No matching values.' : 'No values found.'}
+				notFoundContent={t(props.options.length ? 'No matching values.' : 'No values found.')}
 				onChange={props.onChange}
 				onOpenChange={setOpen}
 				onKeyDown={event => {

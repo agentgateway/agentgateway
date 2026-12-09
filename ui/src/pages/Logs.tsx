@@ -70,6 +70,7 @@ import {
 import { contentKeys } from '@/contentKeys';
 import { queryParam, useStickyQueryParam } from '@/drawerRouteState';
 import { useConfigResourcesByKind, useRawGatewayConfig, useUpdateConfig } from '@/hooks';
+import { type Translate, useLocale } from '@/i18n';
 import { llmModelOptions } from '@/llmModelOptions';
 import {
 	ANALYTICS_DIMENSIONS,
@@ -98,6 +99,7 @@ import type {
 } from '@/types';
 
 export function LogsPage() {
+	const { locale, t } = useLocale();
 	const navigate = useNavigate({ from: '/llm/logs' });
 	const modelQuery = useConfigResourcesByKind('llm.model');
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel');
@@ -325,37 +327,37 @@ export function LogsPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Logs"
-				description="Inspect recent LLM calls and request/response payloads."
+				title={t('Logs')}
+				description={t('Inspect recent LLM calls and request/response payloads.')}
 				actions={
 					<div className="button-row">
 						<Button icon={<Settings size={16} />} onClick={() => setSettings('logs')}>
-							Settings
+							{t('Settings')}
 						</Button>
 						<Button
 							icon={<RefreshCw size={16} className={loading ? 'spin' : undefined} />}
 							disabled={loading}
 							onClick={load}
 						>
-							Refresh
+							{t('Refresh')}
 						</Button>
 					</div>
 				}
 			/>
 			{configDataLoading ? (
-				<StatusBanner state="loading" title="Loading LLM configuration" />
+				<StatusBanner state="loading" title={t('Loading LLM configuration')} />
 			) : configDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 					{configDataError.message}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="Logs API error">
-					{error}
+				<StatusBanner state="bad" title={t('Logs API error')}>
+					{t(error)}
 				</StatusBanner>
 			) : null}
 			{updateConfig.isError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{updateConfig.error.message}
 				</StatusBanner>
 			) : null}
@@ -367,15 +369,14 @@ export function LogsPage() {
 							<MultiCheckboxDropdown
 								kind="filter"
 								key={dimension}
-								label={meta.filterLabel}
+								label={t(meta.filterLabel)}
 								options={filterOptionMap[dimension].map(value => ({
 									value,
 									label: value
 								}))}
 								values={logFilters[dimension]}
-								placeholder={`All ${meta.filterLabel.toLowerCase()}`}
-								allLabel={`All ${meta.filterLabel.toLowerCase()}`}
-								searchLabel={`Search ${meta.label.toLowerCase()}`}
+								allLabel={t(`All ${meta.filterLabel.toLowerCase()}`)}
+								searchLabel={t('Search {value1}', { value1: meta.label.toLowerCase() })}
 								onChange={values =>
 									setLogFilters(current => withAnalyticsFilter(current, dimension, values))
 								}
@@ -384,19 +385,19 @@ export function LogsPage() {
 					})}
 					<MultiCheckboxDropdown
 						kind="filter"
-						label="HTTP status"
+						label={t('HTTP status')}
 						options={[
-							{ value: '200', label: '200 OK' },
-							{ value: '400', label: '400 Bad request' },
-							{ value: '401', label: '401 Unauthorized' },
-							{ value: '403', label: '403 Forbidden' },
-							{ value: '404', label: '404 Not found' },
-							{ value: '429', label: '429 Rate limited' },
-							{ value: '500', label: '500 Server error' }
+							{ value: '200', label: t('200 OK') },
+							{ value: '400', label: t('400 Bad request') },
+							{ value: '401', label: t('401 Unauthorized') },
+							{ value: '403', label: t('403 Forbidden') },
+							{ value: '404', label: t('404 Not found') },
+							{ value: '429', label: t('429 Rate limited') },
+							{ value: '500', label: t('500 Server error') }
 						]}
 						values={status ? [status] : []}
-						placeholder="Any status"
-						allLabel="Any status"
+						placeholder={t('Any status')}
+						allLabel={t('Any status')}
 						onChange={values => setStatus(values.at(-1) ?? '')}
 					/>
 					<Checkbox
@@ -404,7 +405,7 @@ export function LogsPage() {
 						checked={stream}
 						onChange={event => setStream(event.target.checked)}
 					>
-						Stream
+						{t('Stream')}
 					</Checkbox>
 					{hasAnalyticsFilters(logFilters) || status ? (
 						<Button
@@ -415,7 +416,7 @@ export function LogsPage() {
 								setStatus('');
 							}}
 						>
-							Clear filters
+							{t('Clear filters')}
 						</Button>
 					) : null}
 				</div>
@@ -424,10 +425,10 @@ export function LogsPage() {
 			<Panel className="logs-results-panel">
 				{visibleLogs.length === 0 ? (
 					<EmptyState
-						title={loading ? 'Loading logs' : 'No log entries'}
-						description={
+						title={t(loading ? 'Loading logs' : 'No log entries')}
+						description={t(
 							loading ? 'Fetching recent LLM calls.' : 'No LLM calls match the current filters.'
-						}
+						)}
 					/>
 				) : (
 					<Table<LogEntry>
@@ -438,7 +439,10 @@ export function LogsPage() {
 						pagination={false}
 						scroll={{ x: 860 }}
 						dataSource={visibleLogs}
-						columns={[...LOG_COLUMNS, Table.EXPAND_COLUMN]}
+						columns={[
+							...logColumns(t, locale === 'zh-CN' ? locale : undefined),
+							Table.EXPAND_COLUMN
+						]}
 						rowClassName={entry =>
 							`log-row${expandedId === entry.id ? ' expanded' : ''}${logStatusBad(entry) ? ' bad' : ''}`
 						}
@@ -451,7 +455,7 @@ export function LogsPage() {
 									type="text"
 									size="small"
 									aria-expanded={open}
-									aria-label={open ? 'Collapse log' : 'Expand log'}
+									aria-label={t(open ? 'Collapse log' : 'Expand log')}
 									icon={<ChevronDown className="log-call-chevron" size={16} />}
 									onClick={event => {
 										event.stopPropagation();
@@ -464,7 +468,7 @@ export function LogsPage() {
 								entry.id !== expandedId ? null : (
 									<div className="expanded-log">
 										{expandedLoading ? (
-											<StatusBanner state="loading" title="Loading log payload" />
+											<StatusBanner state="loading" title={t('Loading log payload')} />
 										) : null}
 										<LogDetailView
 											entry={expanded ?? entry}
@@ -475,7 +479,9 @@ export function LogsPage() {
 								)
 						}}
 						footer={() =>
-							loading ? 'Refreshing...' : `Showing ${formatNumber(visibleLogs.length)} recent calls`
+							loading
+								? t('Refreshing...')
+								: t('Showing {count} recent calls', { count: formatNumber(visibleLogs.length) })
 						}
 					/>
 				)}
@@ -515,6 +521,7 @@ function LogsSettingsDrawer(props: {
 	onClose: () => void;
 	onSave: (values: { enabled: boolean; attributes: { user: string; group: string } }) => void;
 }) {
+	const { t } = useLocale();
 	const [enabled, setEnabled] = useState(props.enabled);
 	const [userExpression, setUserExpression] = useState(props.attributes.user);
 	const [groupExpression, setGroupExpression] = useState(props.attributes.group);
@@ -533,15 +540,15 @@ function LogsSettingsDrawer(props: {
 	};
 	return (
 		<Drawer
-			title="Log settings"
+			title={t('Log settings')}
 			onClose={props.onClose}
 			dirty={dirty}
 			saving={props.saving}
 			footer={requestClose => (
 				<ConfigDiffSaveActions
 					config={props.config}
-					diffTitle="Log settings config diff"
-					saveLabel="Save settings"
+					diffTitle={t('Log settings config diff')}
+					saveLabel={t('Save settings')}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={() => props.onSave(values)}
@@ -558,10 +565,11 @@ function LogsSettingsDrawer(props: {
 				onChange={event => setEnabled(event.target.checked)}
 			>
 				<span className="log-prompt-option-text">
-					<strong>Include prompts and completions in logs</strong>
+					<strong>{t('Include prompts and completions in logs')}</strong>
 					<small>
-						Stores prompt and completion content in the database payload. Metadata, usage, timing,
-						and cost are always logged.
+						{t(
+							'Stores prompt and completion content in the database payload. Metadata, usage, timing, and cost are always logged.'
+						)}
 					</small>
 				</span>
 			</Checkbox>
@@ -571,17 +579,20 @@ function LogsSettingsDrawer(props: {
 						<User size={16} />
 					</span>
 					<div>
-						<h4>Request log identity</h4>
+						<h4>{t('Request log identity')}</h4>
 						<p>
-							Optional CEL expressions for populating user and group attributes in database logs. If
-							not set a default will be used.
+							{t(
+								'Optional CEL expressions for populating user and group attributes in database logs. If not set a default will be used.'
+							)}
 						</p>
 					</div>
 				</div>
 				<div className="policy-form-section-body">
 					<FieldGroup
-						label="User attribute"
-						tooltip="CEL expression used to populate the agentgateway.user request log attribute."
+						label={t('User attribute')}
+						tooltip={t(
+							'CEL expression used to populate the agentgateway.user request log attribute.'
+						)}
 					>
 						<MiniMonacoEditor
 							className="micro"
@@ -592,8 +603,10 @@ function LogsSettingsDrawer(props: {
 						/>
 					</FieldGroup>
 					<FieldGroup
-						label="Group attribute"
-						tooltip="CEL expression used to populate the agentgateway.group request log attribute."
+						label={t('Group attribute')}
+						tooltip={t(
+							'CEL expression used to populate the agentgateway.group request log attribute.'
+						)}
 					>
 						<MiniMonacoEditor
 							className="micro"
@@ -606,7 +619,7 @@ function LogsSettingsDrawer(props: {
 				</div>
 			</section>
 			{props.saveError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{props.saveError}
 				</StatusBanner>
 			) : null}
@@ -727,6 +740,7 @@ function uniqueAnalyticsDimensions(values: AnalyticsDimension[]) {
 }
 
 export function AnalyticsPage() {
+	const { locale, t } = useLocale();
 	const initialUrlState = useMemo(readAnalyticsUrlState, []);
 	const [timeRange, setTimeRange] = useState<LogTimeRange>(initialUrlState.timeRange);
 	const [groupBy, setGroupBy] = useState<AnalyticsDimension[]>(initialUrlState.groupBy);
@@ -835,13 +849,24 @@ export function AnalyticsPage() {
 				summaryRange ?? requestedRange,
 				effectiveBucketSeconds,
 				selectedGroupBy,
-				metric
+				metric,
+				locale === 'zh-CN' ? locale : undefined,
+				t('Total')
 			),
-		[buckets, summaryRange, requestedRange, effectiveBucketSeconds, selectedGroupBy, metric]
+		[
+			buckets,
+			summaryRange,
+			requestedRange,
+			effectiveBucketSeconds,
+			selectedGroupBy,
+			metric,
+			locale,
+			t
+		]
 	);
 	const chartData = useMemo(
-		() => analyticsBreakdownData(usage, selectedGroupBy, metric),
-		[usage, selectedGroupBy, metric]
+		() => analyticsBreakdownData(usage, selectedGroupBy, metric, t('Total')),
+		[usage, selectedGroupBy, metric, t]
 	);
 	const totalTokens = usage.reduce((sum, item) => sum + item.totalTokens, 0);
 	const totalRequests = usage.reduce((sum, item) => sum + item.requests, 0);
@@ -850,8 +875,8 @@ export function AnalyticsPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Analytics"
-				description="Analyze LLM traffic by model, user, and provider."
+				title={t('Analytics')}
+				description={t('Analyze LLM traffic by model, user, and provider.')}
 				actions={
 					<div className="button-row">
 						<AnalyticsExportDropdown
@@ -864,8 +889,8 @@ export function AnalyticsPage() {
 				}
 			/>
 			{error ? (
-				<StatusBanner state="bad" title="Analytics API error">
-					{error}
+				<StatusBanner state="bad" title={t('Analytics API error')}>
+					{t(error)}
 				</StatusBanner>
 			) : null}
 			<Panel>
@@ -873,14 +898,14 @@ export function AnalyticsPage() {
 					<div className="analytics-controls-left">
 						<MultiCheckboxDropdown
 							kind="group"
-							label="Group by"
+							label={t('Group by')}
 							options={ANALYTICS_DIMENSIONS.map(dimension => ({
 								value: dimension.value,
-								label: dimension.label
+								label: t(dimension.label)
 							}))}
 							values={selectedGroupBy}
-							placeholder="Total"
-							allLabel="Total"
+							placeholder={t('Total')}
+							allLabel={t('Total')}
 							onChange={updateGroupBy}
 						/>
 						{ANALYTICS_DIMENSIONS.map(meta => {
@@ -889,29 +914,29 @@ export function AnalyticsPage() {
 								<MultiCheckboxDropdown
 									kind="filter"
 									key={dimension}
-									label={meta.filterLabel}
+									label={t(meta.filterLabel)}
 									options={filterOptionMap[dimension].map(value => ({
 										value,
 										label: value
 									}))}
 									values={filters[dimension]}
-									placeholder={`All ${meta.filterLabel.toLowerCase()}`}
-									allLabel={`All ${meta.filterLabel.toLowerCase()}`}
-									searchLabel={`Search ${meta.label.toLowerCase()}`}
+									placeholder={t(`All ${meta.filterLabel.toLowerCase()}`)}
+									allLabel={t(`All ${meta.filterLabel.toLowerCase()}`)}
+									searchLabel={t('Search {value1}', { value1: meta.label.toLowerCase() })}
 									onChange={values => updateFilter(dimension, values)}
 								/>
 							);
 						})}
 					</div>
 					<div className="analytics-controls-right">
-						<FieldGroup label="Measure">
+						<FieldGroup label={t('Measure')}>
 							<EnumSelector
-								ariaLabel="Measure"
+								ariaLabel={t('Measure')}
 								value={metric}
 								options={[
-									{ value: 'tokens', label: 'Tokens' },
-									{ value: 'cost', label: 'Cost' },
-									{ value: 'requests', label: 'Requests' }
+									{ value: 'tokens', label: t('Tokens') },
+									{ value: 'cost', label: t('Cost') },
+									{ value: 'requests', label: t('Requests') }
 								]}
 								onChange={setMetric}
 							/>
@@ -922,25 +947,38 @@ export function AnalyticsPage() {
 			<Panel className="monitoring-activity-card">
 				<div className="monitoring-card-header">
 					<div>
-						<h3>Traffic over time</h3>
+						<h3>{t('Traffic over time')}</h3>
 						<p>
 							{loading
-								? 'Loading analytics...'
-								: `${formatCost(totalCost)} / ${formatNumber(totalTokens)} tokens / ${formatNumber(totalRequests)} calls`}
+								? t('Loading analytics...')
+								: t('{value1} / {value2} tokens / {value3} calls', {
+										value1: formatCost(totalCost),
+										value2: formatNumber(totalTokens),
+										value3: formatNumber(totalRequests)
+									})}
 						</p>
 					</div>
-					<span className="muted-copy">{logTimeRangeLabel(timeRange)}</span>
+					<span className="muted-copy">{t(logTimeRangeLabel(timeRange))}</span>
 				</div>
 				<AnalyticsTimelineChart data={timeline.data} measure={metric} series={timeline.series} />
 			</Panel>
 			<Panel className="monitoring-activity-card">
 				<div className="monitoring-card-header">
 					<div>
-						<h3>Breakdown</h3>
+						<h3>{t('Breakdown')}</h3>
 						<p>
 							{selectedGroupBy.length
-								? `${analyticsMetricLabel(metric)} by ${selectedGroupBy.map(dimension => ANALYTICS_DIMENSIONS.find(item => item.value === dimension)?.label.toLowerCase()).join(', ')}`
-								: `${analyticsMetricLabel(metric)} total`}
+								? t('{value1} by {value2}', {
+										value1: t(analyticsMetricLabel(metric)),
+										value2: selectedGroupBy
+											.map(dimension =>
+												ANALYTICS_DIMENSIONS.find(
+													item => item.value === dimension
+												)?.label.toLowerCase()
+											)
+											.join(', ')
+									})
+								: t('{value1} total', { value1: t(analyticsMetricLabel(metric)) })}
 						</p>
 					</div>
 				</div>
@@ -961,6 +999,7 @@ function AnalyticsExportDropdown(props: {
 	groupBy: AnalyticsDimension[];
 	disabled?: boolean;
 }) {
+	const { t } = useLocale();
 	return (
 		<AntDropdown
 			transitionName=""
@@ -974,7 +1013,7 @@ function AnalyticsExportDropdown(props: {
 			}}
 		>
 			<Button disabled={props.disabled} icon={<Download size={16} />}>
-				Export
+				{t('Export')}
 				<ChevronDown size={15} />
 			</Button>
 		</AntDropdown>
@@ -1119,7 +1158,7 @@ function logMessagePreview(entry: LogEntry) {
 	return text.length > 180 ? `${text.slice(0, 177)}...` : text;
 }
 
-function logTurn(entry: LogEntry) {
+function logTurn(entry: LogEntry, t: Translate) {
 	const labels = {
 		user: 'User',
 		assistant: 'Assistant',
@@ -1128,13 +1167,14 @@ function logTurn(entry: LogEntry) {
 	};
 	const input = entry.turn?.input ? labels[entry.turn.input] : null;
 	const output = entry.turn?.output ? labels[entry.turn.output] : null;
-	return [input, output].filter(Boolean).join(' → ');
+	return [input, output].flatMap(label => (label ? [t(label)] : [])).join(' → ');
 }
 
 function LogTurnBadge(props: { entry: LogEntry }) {
+	const { t } = useLocale();
 	const input = props.entry.turn?.input;
 	const output = props.entry.turn?.output;
-	const label = logTurn(props.entry) || 'Unknown turn';
+	const label = logTurn(props.entry, t) || t('Unknown turn');
 	const variant = `${input ?? 'unknown'}-${output ?? 'unknown'}`;
 	const common =
 		(input === 'user' || input === 'toolResult') &&
@@ -1217,6 +1257,7 @@ function guardrailKeys(guards: Record<string, unknown>[]) {
 }
 
 function LogGuardrailBadge(props: { entry: LogEntry }) {
+	const { t } = useLocale();
 	const guards = logGuardrails(props.entry);
 	if (!guards.length) return null;
 	const keys = guardrailKeys(guards);
@@ -1236,7 +1277,7 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 		<Tooltip
 			content={
 				<>
-					<strong>{label}</strong>
+					<strong>{t(label)}</strong>
 					{guards.map((guard, index) => (
 						<div key={keys[index]}>
 							{String(guard.phase ?? '')}: {String(guard.guard ?? 'guardrail')} (
@@ -1246,7 +1287,7 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 				</>
 			}
 		>
-			<span className={`log-guardrail-badge ${state}`} role="img" aria-label={label}>
+			<span className={`log-guardrail-badge ${state}`} role="img" aria-label={t(label)}>
 				<Icon size={15} aria-hidden="true" />
 			</span>
 		</Tooltip>
@@ -1254,25 +1295,29 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 }
 
 function LogGuardrailDetails(props: { entry: LogEntry }) {
+	const { t } = useLocale();
 	const guards = logGuardrails(props.entry);
 	if (!guards.length) return null;
 	const keys = guardrailKeys(guards);
 	const outcomes: Record<string, { label: string; description: string }> = {
-		allow: { label: 'Allowed', description: 'Content passed without modification.' },
-		reject: { label: 'Rejected', description: 'The guardrail blocked the call.' },
-		mask: { label: 'Masked', description: 'The guardrail modified content before continuing.' },
+		allow: { label: t('Allowed'), description: t('Content passed without modification.') },
+		reject: { label: t('Rejected'), description: t('The guardrail blocked the call.') },
+		mask: {
+			label: t('Masked'),
+			description: t('The guardrail modified content before continuing.')
+		},
 		audit: {
-			label: 'Audit only',
-			description: 'The guardrail flagged content without blocking or masking it.'
+			label: t('Audit only'),
+			description: t('The guardrail flagged content without blocking or masking it.')
 		},
 		failOpen: {
-			label: 'Failed open',
-			description: 'The guardrail could not complete its check; the call continued.'
+			label: t('Failed open'),
+			description: t('The guardrail could not complete its check; the call continued.')
 		}
 	};
 	return (
 		<section className="log-detail-section">
-			<h4>Guardrails</h4>
+			<h4>{t('Guardrails')}</h4>
 			<div className="log-guardrail-list">
 				{guards.map((guard, index) => {
 					const action = String(guard.action ?? 'unknown');
@@ -1297,9 +1342,9 @@ function LogGuardrailDetails(props: { entry: LogEntry }) {
 									<strong>{String(guard.guard ?? 'Guardrail')}</strong>
 									<Tag className="log-op-chip">
 										{guard.phase === 'request'
-											? 'Request'
+											? t('Request')
 											: guard.phase === 'response'
-												? 'Response'
+												? t('Response')
 												: String(guard.phase ?? 'Unknown phase')}
 									</Tag>
 									<Tag
@@ -1313,7 +1358,8 @@ function LogGuardrailDetails(props: { entry: LogEntry }) {
 								{outcome ? <p>{outcome.description}</p> : null}
 								{typeof guard.guardrailId === 'string' ? (
 									<p>
-										Guardrail ID: <code>{guard.guardrailId}</code>
+										{t('Guardrail ID: ')}
+										<code>{guard.guardrailId}</code>
 									</p>
 								) : null}
 							</div>
@@ -1348,12 +1394,13 @@ function ModelDiscoveryIcon() {
 }
 
 function LogModelCell(props: { entry: LogEntry }) {
+	const { t } = useLocale();
 	if (isModelDiscoveryLog(props.entry)) {
 		return (
 			<span className="log-model-cell">
 				<ModelDiscoveryIcon />
 				<span className="log-cell-lines">
-					<span className="log-cell-primary">Model discovery</span>
+					<span className="log-cell-primary">{t('Model discovery')}</span>
 					<span className="log-cell-secondary log-model-name">{logRequestLine(props.entry)}</span>
 				</span>
 			</span>
@@ -1399,117 +1446,127 @@ function logCacheReadTokens(entry: LogEntry) {
 	]);
 }
 
-const LOG_COLUMNS: TableColumnsType<LogEntry> = [
-	{
-		title: 'Time',
-		key: 'time',
-		onCell: () => ({ className: 'log-td-time' }),
-		width: 132,
-		render: (_, entry) => (
-			<span className="log-cell-lines">
-				<span className="log-cell-primary">{formatRelativeTime(entry.completedAt)}</span>
-				<span className="log-cell-secondary">{formatDate(entry.completedAt)}</span>
-			</span>
-		)
-	},
-	{
-		title: 'Status',
-		key: 'status',
-		width: 88,
-		align: 'center',
-		render: (_, entry) => (
-			<span className="log-status-indicators">
-				<Tag className="log-status-pill" color={logStatusBad(entry) ? 'error' : 'success'}>
-					{entry.httpStatus ?? 'err'}
-				</Tag>
-				<LogGuardrailBadge entry={entry} />
-			</span>
-		)
-	},
-	{
-		title: 'Model',
-		key: 'model',
-		width: 300,
-		render: (_, entry) => <LogModelCell entry={entry} />
-	},
-	{
-		title: 'Prompt',
-		key: 'prompt',
-		render: (_, entry) => {
-			const preview = logMessagePreview(entry);
-			return (
-				<span className={preview ? 'log-call-preview' : 'log-call-preview empty'}>
-					{preview || '—'}
+function logColumns(t: Translate, locale?: string): TableColumnsType<LogEntry> {
+	return [
+		{
+			title: t('Time'),
+			key: 'time',
+			onCell: () => ({ className: 'log-td-time' }),
+			width: 132,
+			render: (_, entry) => (
+				<span className="log-cell-lines">
+					<span className="log-cell-primary">{formatRelativeTime(entry.completedAt, locale)}</span>
+					<span className="log-cell-secondary">{formatDate(entry.completedAt, locale)}</span>
 				</span>
-			);
-		}
-	},
-	{ title: 'Turn', key: 'turn', width: 78, render: (_, entry) => <LogTurnBadge entry={entry} /> },
-	{
-		title: 'Duration',
-		key: 'duration',
-		width: 74,
-		align: 'right',
-		className: 'log-td-num',
-		render: (_, entry) => formatDuration(entry.durationMs)
-	},
-	{
-		title: 'In',
-		key: 'in',
-		width: 60,
-		align: 'right',
-		className: 'log-td-num',
-		onCell: entry => ({
-			title:
-				entry.usage.inputTokens != null
-					? `${formatNumber(entry.usage.inputTokens)} input tokens`
-					: undefined
-		}),
-		render: (_, entry) => formatCompactNumber(entry.usage.inputTokens)
-	},
-	{
-		title: 'Out',
-		key: 'out',
-		width: 60,
-		align: 'right',
-		className: 'log-td-num',
-		onCell: entry => ({
-			title:
-				entry.usage.outputTokens != null
-					? `${formatNumber(entry.usage.outputTokens)} output tokens`
-					: undefined
-		}),
-		render: (_, entry) => formatCompactNumber(entry.usage.outputTokens)
-	},
-	{
-		title: 'Cache',
-		key: 'cache',
-		width: 64,
-		align: 'right',
-		className: 'log-td-num',
-		onCell: entry => {
-			const cacheRead = logCacheReadTokens(entry);
-			return {
-				title: cacheRead != null ? `${formatNumber(cacheRead)} cached input tokens` : undefined
-			};
+			)
 		},
-		render: (_, entry) => {
-			const cacheRead = logCacheReadTokens(entry);
-			const input = entry.usage.inputTokens;
-			return cacheRead != null && cacheRead > 0 && input != null && input > 0
-				? `${Math.min(Math.round((cacheRead / input) * 100), 100)}%`
-				: '—';
+		{
+			title: t('Status'),
+			key: 'status',
+			width: 88,
+			align: 'center',
+			render: (_, entry) => (
+				<span className="log-status-indicators">
+					<Tag className="log-status-pill" color={logStatusBad(entry) ? 'error' : 'success'}>
+						{entry.httpStatus ?? 'err'}
+					</Tag>
+					<LogGuardrailBadge entry={entry} />
+				</span>
+			)
+		},
+		{
+			title: t('Model'),
+			key: 'model',
+			width: 300,
+			render: (_, entry) => <LogModelCell entry={entry} />
+		},
+		{
+			title: t('Prompt'),
+			key: 'prompt',
+			render: (_, entry) => {
+				const preview = logMessagePreview(entry);
+				return (
+					<span className={preview ? 'log-call-preview' : 'log-call-preview empty'}>
+						{preview || '—'}
+					</span>
+				);
+			}
+		},
+		{
+			title: t('Turn'),
+			key: 'turn',
+			width: 78,
+			render: (_, entry) => <LogTurnBadge entry={entry} />
+		},
+		{
+			title: t('Duration'),
+			key: 'duration',
+			width: 74,
+			align: 'right',
+			className: 'log-td-num',
+			render: (_, entry) => formatDuration(entry.durationMs)
+		},
+		{
+			title: t('In'),
+			key: 'in',
+			width: 60,
+			align: 'right',
+			className: 'log-td-num',
+			onCell: entry => ({
+				title:
+					entry.usage.inputTokens != null
+						? t('{count} input tokens', { count: formatNumber(entry.usage.inputTokens) })
+						: undefined
+			}),
+			render: (_, entry) => formatCompactNumber(entry.usage.inputTokens)
+		},
+		{
+			title: t('Out'),
+			key: 'out',
+			width: 60,
+			align: 'right',
+			className: 'log-td-num',
+			onCell: entry => ({
+				title:
+					entry.usage.outputTokens != null
+						? t('{count} output tokens', { count: formatNumber(entry.usage.outputTokens) })
+						: undefined
+			}),
+			render: (_, entry) => formatCompactNumber(entry.usage.outputTokens)
+		},
+		{
+			title: t('Cache'),
+			key: 'cache',
+			width: 64,
+			align: 'right',
+			className: 'log-td-num',
+			onCell: entry => {
+				const cacheRead = logCacheReadTokens(entry);
+				return {
+					title:
+						cacheRead != null
+							? t('{count} cached input tokens', { count: formatNumber(cacheRead) })
+							: undefined
+				};
+			},
+			render: (_, entry) => {
+				const cacheRead = logCacheReadTokens(entry);
+				const input = entry.usage.inputTokens;
+				return cacheRead != null && cacheRead > 0 && input != null && input > 0
+					? `${Math.min(Math.round((cacheRead / input) * 100), 100)}%`
+					: '—';
+			}
+		},
+		{
+			title: t('Cost'),
+			key: 'cost',
+			width: 86,
+			align: 'right',
+			className: 'log-td-num',
+			render: (_, entry) => <CostSummary entry={entry} />
 		}
-	},
-	{
-		title: 'Cost',
-		key: 'cost',
-		width: 86,
-		align: 'right',
-		className: 'log-td-num',
-		render: (_, entry) => <CostSummary entry={entry} />
-	}
-];
+	];
+}
 type LogUsageDetail = {
 	inputTokens?: number;
 	outputTokens?: number;
@@ -1594,6 +1651,7 @@ function LogDetailView(props: LogDetailViewProps) {
 }
 
 function LogDetailHeader(props: { entry: LogEntry; icon: ReactNode; title: ReactNode }) {
+	const { t } = useLocale();
 	return (
 		<>
 			<div className="log-detail-top">
@@ -1612,7 +1670,7 @@ function LogDetailHeader(props: { entry: LogEntry; icon: ReactNode; title: React
 				</Button>
 			</div>
 			{props.entry.error ? (
-				<StatusBanner state="bad" title="Gateway error">
+				<StatusBanner state="bad" title={t('Gateway error')}>
 					{props.entry.error}
 				</StatusBanner>
 			) : null}
@@ -1621,15 +1679,17 @@ function LogDetailHeader(props: { entry: LogEntry; icon: ReactNode; title: React
 }
 
 function LogRawDetails(props: { entry: LogEntry }) {
+	const { t } = useLocale();
 	return (
 		<details className="log-raw-details">
-			<summary>Raw log JSON</summary>
+			<summary>{t('Raw log JSON')}</summary>
 			<JsonBlock value={props.entry} />
 		</details>
 	);
 }
 
 function ModelDiscoveryDetailView(props: { entry: LogEntry }) {
+	const { t } = useLocale();
 	const identity = logIdentity(props.entry);
 	const userAgent = stringValue(attributeValue(props.entry.attributes, 'user_agent.name'));
 	return (
@@ -1639,23 +1699,23 @@ function ModelDiscoveryDetailView(props: { entry: LogEntry }) {
 				icon={<ModelDiscoveryIcon />}
 				title={
 					<>
-						Model discovery
+						{t('Model discovery')}
 						<span className="log-detail-title-sep">/</span>
 						<span className="log-detail-title-model">{logRequestLine(props.entry)}</span>
 					</>
 				}
 			/>
 			<div className="log-stat-row">
-				<LogStat label="Duration" value={formatDuration(props.entry.durationMs)} />
-				<LogStat label="HTTP status" value={String(props.entry.httpStatus ?? 'n/a')} />
+				<LogStat label={t('Duration')} value={formatDuration(props.entry.durationMs)} />
+				<LogStat label={t('HTTP status')} value={String(props.entry.httpStatus ?? 'n/a')} />
 			</div>
 			<section className="log-detail-section">
-				<h4>Request</h4>
+				<h4>{t('Request')}</h4>
 				<div className="log-field-grid">
-					{userAgent ? <LogField label="Client" value={userAgent} /> : null}
-					{identity.user ? <LogField label="User" value={identity.user} /> : null}
-					{identity.group ? <LogField label="Group" value={identity.group} /> : null}
-					<LogField label="Completed" value={formatDate(props.entry.completedAt)} />
+					{userAgent ? <LogField label={t('Client')} value={userAgent} /> : null}
+					{identity.user ? <LogField label={t('User')} value={identity.user} /> : null}
+					{identity.group ? <LogField label={t('Group')} value={identity.group} /> : null}
+					<LogField label={t('Completed')} value={formatDate(props.entry.completedAt)} />
 				</div>
 			</section>
 			<LogRawDetails entry={props.entry} />
@@ -1664,6 +1724,7 @@ function ModelDiscoveryDetailView(props: { entry: LogEntry }) {
 }
 
 function LlmLogDetailView(props: LogDetailViewProps) {
+	const { t } = useLocale();
 	const messages = logConversation(props.entry);
 	const messageKeys = contentKeys(messages.map(message => message.role));
 	const trajectory = trajectoryEvents(messages);
@@ -1715,23 +1776,23 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 			/>
 
 			<div className="log-stat-row">
-				<LogStat label="Duration" value={formatDuration(props.entry.durationMs)} />
+				<LogStat label={t('Duration')} value={formatDuration(props.entry.durationMs)} />
 				{usage.timeToFirstTokenMs != null ? (
-					<LogStat label="First token" value={formatDuration(usage.timeToFirstTokenMs)} />
+					<LogStat label={t('First token')} value={formatDuration(usage.timeToFirstTokenMs)} />
 				) : null}
 				{usage.tokensPerSecond != null ? (
 					<LogStat
-						label="Speed"
+						label={t('Speed')}
 						value={`${formatNumber(Math.round(usage.tokensPerSecond))} tok/s`}
 					/>
 				) : null}
 				<LogStat
-					label="Tokens"
+					label={t('Tokens')}
 					value={usage.totalTokens != null ? formatNumber(usage.totalTokens) : 'n/a'}
 				/>
 				{usage.cacheReadTokens != null && usage.inputTokens != null && usage.inputTokens > 0 ? (
 					<LogStat
-						label="Cache hit"
+						label={t('Cache hit')}
 						value={`${Math.min(
 							Math.round((usage.cacheReadTokens / usage.inputTokens) * 100),
 							100
@@ -1739,7 +1800,7 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 					/>
 				) : null}
 				<LogStat
-					label="Cost"
+					label={t('Cost')}
 					value={
 						usage.totalCost != null && usage.totalCost > 0
 							? formatCost(usage.totalCost, usage.costDigits)
@@ -1752,27 +1813,27 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 
 			<div className="log-detail-grid">
 				<section className="log-detail-section">
-					<h4>Request</h4>
+					<h4>{t('Request')}</h4>
 					{hasRouting ? (
 						<div className="model-route">
-							<ModelRouteStep label="Client requested" value={original ?? request ?? 'n/a'} />
-							<ModelRouteStep label="Gateway sent" value={request ?? 'n/a'} />
-							<ModelRouteStep label="Provider returned" value={response ?? 'n/a'} last />
+							<ModelRouteStep label={t('Client requested')} value={original ?? request ?? 'n/a'} />
+							<ModelRouteStep label={t('Gateway sent')} value={request ?? 'n/a'} />
+							<ModelRouteStep label={t('Provider returned')} value={response ?? 'n/a'} last />
 						</div>
 					) : null}
 					<div className="log-field-grid">
-						{!hasRouting ? <LogField label="Model" value={primaryModel} mono /> : null}
-						<LogField label="Provider" value={providerDisplayName(provider ?? 'unknown')} />
-						<LogField label="Operation" value={props.entry.genAi.operationName ?? 'unknown'} />
-						<LogField label="HTTP status" value={String(props.entry.httpStatus ?? 'n/a')} />
-						{userAgent ? <LogField label="Client" value={userAgent} /> : null}
-						{identity.user ? <LogField label="User" value={identity.user} /> : null}
-						{identity.group ? <LogField label="Group" value={identity.group} /> : null}
-						<LogField label="Completed" value={formatDate(props.entry.completedAt)} />
+						{!hasRouting ? <LogField label={t('Model')} value={primaryModel} mono /> : null}
+						<LogField label={t('Provider')} value={providerDisplayName(provider ?? 'unknown')} />
+						<LogField label={t('Operation')} value={props.entry.genAi.operationName ?? 'unknown'} />
+						<LogField label={t('HTTP status')} value={String(props.entry.httpStatus ?? 'n/a')} />
+						{userAgent ? <LogField label={t('Client')} value={userAgent} /> : null}
+						{identity.user ? <LogField label={t('User')} value={identity.user} /> : null}
+						{identity.group ? <LogField label={t('Group')} value={identity.group} /> : null}
+						<LogField label={t('Completed')} value={formatDate(props.entry.completedAt)} />
 					</div>
 				</section>
 				<section className="log-detail-section">
-					<h4>Usage</h4>
+					<h4>{t('Usage')}</h4>
 					<LogUsagePanel usage={usage} />
 				</section>
 			</div>
@@ -1783,9 +1844,11 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 				<details className="log-conversation" ref={conversationRef}>
 					<summary>
 						<ChevronRight className="log-conversation-chevron" size={15} />
-						<span className="log-conversation-title">Conversation</span>
+						<span className="log-conversation-title">{t('Conversation')}</span>
 						<span className="log-conversation-count">
-							{messages.length === 1 ? '1 message' : `${formatNumber(messages.length)} messages`}
+							{messages.length === 1
+								? t('1 message')
+								: t('{value1} messages', { value1: formatNumber(messages.length) })}
 						</span>
 					</summary>
 					<div className="log-thread">
@@ -1799,21 +1862,22 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 					</div>
 				</details>
 			) : props.promptLoggingEnabled ? (
-				<StatusBanner state="info" title="No prompt or completion content recorded">
-					Prompt logging is enabled, but no content was captured for this request. This can happen
-					in passthrough mode.
+				<StatusBanner state="info" title={t('No prompt or completion content recorded')}>
+					{t(
+						'Prompt logging is enabled, but no content was captured for this request. This can happen in passthrough mode.'
+					)}
 				</StatusBanner>
 			) : (
-				<StatusBanner state="info" title="Prompt logging is off">
-					Enable "Include prompts and completions in logs" in{' '}
+				<StatusBanner state="info" title={t('Prompt logging is off')}>
+					{t('Enable "Include prompts and completions in logs" in')}{' '}
 					{props.onOpenSettings ? (
 						<Button type="link" className="inline-link-button" onClick={props.onOpenSettings}>
-							log settings
+							{t('log settings')}
 						</Button>
 					) : (
-						'log settings'
+						t('log settings')
 					)}{' '}
-					to capture request and response payloads.
+					{t('to capture request and response payloads.')}
 				</StatusBanner>
 			)}
 
@@ -1842,6 +1906,7 @@ const TRAJECTORY_LANES: Array<{ lane: TrajectoryLane; label: string }> = [
 ];
 
 function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: string) => void }) {
+	const { t } = useLocale();
 	const [selected, setSelected] = useState<number | null>(null);
 	if (!props.events.length) return null;
 
@@ -1858,22 +1923,27 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 	return (
 		<section className="log-trajectory" aria-labelledby="log-trajectory-title">
 			<div className="log-trajectory-header">
-				<h3 id="log-trajectory-title">Trajectory</h3>
+				<h3 id="log-trajectory-title">{t('Trajectory')}</h3>
 				<span>
-					{formatNumber(props.events.length)} step{props.events.length === 1 ? '' : 's'}
+					{t(props.events.length === 1 ? '{count} step' : '{count} steps', {
+						count: formatNumber(props.events.length)
+					})}
 				</span>
 			</div>
 			<div className="log-trajectory-scroll">
 				<div className="log-trajectory-chart" style={chartStyle}>
 					{TRAJECTORY_LANES.map(({ lane, label }) => (
 						<div className="log-trajectory-row" key={lane}>
-							<span className="log-trajectory-label">{label}</span>
+							<span className="log-trajectory-label">{t(label)}</span>
 							<div className="log-trajectory-track" style={trackStyle}>
 								{props.events.map((event, index) =>
 									event.lane === lane ? (
 										<Button
 											type="text"
-											aria-label={`Step ${index + 1}: ${event.label}`}
+											aria-label={t('Step {value1}: {label}', {
+												value1: index + 1,
+												label: event.label
+											})}
 											aria-pressed={selected === index}
 											className={`log-trajectory-bar ${lane}${event.system ? ' system' : ''}${selected === index ? ' selected' : ''}`}
 											key={`${lane}-${event.anchorId}`}
@@ -1881,7 +1951,7 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 											style={{
 												background: `var(--log-step-${event.system ? 'system' : lane})`
 											}}
-											title={`Step ${index + 1}: ${event.label}`}
+											title={t('Step {value1}: {label}', { value1: index + 1, label: event.label })}
 											onClick={() => setSelected(current => (current === index ? null : index))}
 											onDoubleClick={() => {
 												setSelected(index);
@@ -1904,8 +1974,8 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 			<div className="log-trajectory-caption" aria-live="polite">
 				<span>
 					{selected != null && selectedEvent
-						? `Step ${selected + 1} ${selectedEvent.label}`
-						: 'Width shows approximate tokens'}
+						? t('Step {value1} {label}', { value1: selected + 1, label: selectedEvent.label })
+						: t('Width shows approximate tokens')}
 				</span>
 				{selectedEvent ? (
 					<a
@@ -1915,7 +1985,7 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 							props.onJump(selectedEvent.anchorId);
 						}}
 					>
-						Jump to conversation
+						{t('Jump to conversation')}
 					</a>
 				) : null}
 			</div>
@@ -2067,6 +2137,7 @@ function ModelRouteStep(props: { label: string; value: string; last?: boolean })
 }
 
 function LogUsagePanel(props: { usage: LogUsageDetail }) {
+	const { t } = useLocale();
 	const usage = props.usage;
 	const { inputTokens, outputTokens } = usage;
 	const inputBreakdown =
@@ -2103,62 +2174,62 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 		kind?: 'input-group' | 'input-detail' | 'output-group' | 'output-detail';
 	}> = [
 		{
-			label: 'Input',
+			label: t('Input'),
 			kind: 'input-group'
 		},
 		{
-			label: 'Uncached',
+			label: t('Uncached'),
 			swatch: 'input',
 			tokens: inputBreakdown?.uncached,
 			cost: usage.inputCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Cache write',
+			label: t('Cache write'),
 			swatch: 'cache-write',
 			tokens: inputBreakdown?.cacheWrite ?? usage.cacheWriteTokens,
 			cost: usage.cacheWriteCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Cache read',
+			label: t('Cache read'),
 			swatch: 'cache-read',
 			tokens: inputBreakdown?.cacheRead ?? usage.cacheReadTokens,
 			cost: usage.cacheReadCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Audio',
+			label: t('Audio'),
 			swatch: 'audio',
 			tokens: inputBreakdown?.audio ?? usage.inputAudioTokens,
 			cost: usage.inputAudioCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Output',
+			label: t('Output'),
 			kind: 'output-group'
 		},
 		{
-			label: 'Reported total',
+			label: t('Reported total'),
 			tokens: outputBreakdownUnavailable ? usage.outputTokens : undefined,
 			kind: 'output-detail'
 		},
 		{
-			label: 'Generated',
+			label: t('Generated'),
 			swatch: 'output',
 			tokens: outputBreakdown?.generated,
 			cost: usage.outputCost,
 			kind: 'output-detail'
 		},
 		{
-			label: 'Reasoning',
+			label: t('Reasoning'),
 			swatch: 'reasoning',
 			tokens: outputBreakdown?.reasoning ?? usage.reasoningTokens,
 			cost: usage.reasoningCost,
 			kind: 'output-detail'
 		},
 		{
-			label: 'Audio',
+			label: t('Audio'),
 			swatch: 'audio',
 			tokens: outputBreakdown?.audio ?? usage.outputAudioTokens,
 			cost: usage.outputAudioCost,
@@ -2180,7 +2251,7 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 				<div className="log-usage-bars">
 					{showBar ? (
 						<div className="log-usage-bar-row">
-							<span className="log-usage-bar-label">Tokens</span>
+							<span className="log-usage-bar-label">{t('Tokens')}</span>
 							<TokenBar
 								input={inputTokens}
 								output={outputTokens}
@@ -2195,7 +2266,7 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 					) : null}
 					{showCostBar ? (
 						<div className="log-usage-bar-row">
-							<span className="log-usage-bar-label">Cost</span>
+							<span className="log-usage-bar-label">{t('Cost')}</span>
 							<CostBar usage={usage} />
 						</div>
 					) : null}
@@ -2204,8 +2275,8 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 			<div className="log-usage-table">
 				<div className="log-usage-row head">
 					<span />
-					<span>Tokens</span>
-					<span>Cost</span>
+					<span>{t('Tokens')}</span>
+					<span>{t('Cost')}</span>
 				</div>
 				{rows.map(row => (
 					<div
@@ -2227,7 +2298,7 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 					</div>
 				))}
 				<div className="log-usage-row total">
-					<span className="log-usage-label">Total</span>
+					<span className="log-usage-label">{t('Total')}</span>
 					<span className="log-usage-tokens">
 						{usage.totalTokens != null ? formatNumber(usage.totalTokens) : ''}
 					</span>
@@ -2250,6 +2321,7 @@ const LOG_ROLE_LABELS: Record<RenderedLogMessage['role'], string> = {
 };
 
 function LogMessageView(props: { message: RenderedLogMessage; events: TrajectoryEvent[] }) {
+	const { t } = useLocale();
 	const message = props.message;
 	const content = message.content;
 	const isSystem = message.role === 'system';
@@ -2288,19 +2360,23 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 			icon={collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
 			onClick={() => setCollapsed(current => !current)}
 		>
-			{collapsed ? `Show all (${formatNumber(content.length)} chars)` : 'Collapse'}
+			{collapsed
+				? t('Show all ({value1} chars)', { value1: formatNumber(content.length) })
+				: t('Collapse')}
 		</Button>
 	) : null;
 
 	return (
 		<article className={`log-msg ${message.role}`} id={messageAnchor}>
 			<header className="log-msg-header">
-				<span className="log-msg-role">{LOG_ROLE_LABELS[message.role]}</span>
+				<span className="log-msg-role">{t(LOG_ROLE_LABELS[message.role])}</span>
 				{message.role === 'tool' && message.name ? (
 					<code className="log-msg-name">{message.name}</code>
 				) : null}
 				{copyValue ? (
-					<span className="log-msg-meta">{formatNumber(copyValue.length)} chars</span>
+					<span className="log-msg-meta">
+						{t('{count} chars', { count: formatNumber(copyValue.length) })}
+					</span>
 				) : null}
 				{copyValue ? <CopyButton value={copyValue} layout="icon" /> : null}
 			</header>
@@ -2318,7 +2394,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 						{collapseToggle}
 					</>
 				) : message.role === 'tool' && !hasToolResults ? (
-					<LogToolBlock kind="result" name={message.name ?? 'unknown'} value={content} />
+					<LogToolBlock kind="result" name={message.name ?? t('unknown')} value={content} />
 				) : content ? (
 					<>
 						<LogMarkdown content={content} collapsed={collapsed} />
@@ -2353,7 +2429,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 						))
 					: null}
 				{!content && !hasToolCalls && !hasToolResults && !hasReasoning ? (
-					<span className="log-msg-empty">empty message</span>
+					<span className="log-msg-empty">{t('empty message')}</span>
 				) : null}
 			</div>
 		</article>
@@ -2396,25 +2472,32 @@ function LogMessagePartView(props: {
 }
 
 function LogReasoningBlock(props: { content: unknown }) {
+	const { t } = useLocale();
 	return (
-		<LogToolBlock kind="reasoning" name="reasoning" value={reasoningDisplayText(props.content)} />
+		<LogToolBlock
+			kind="reasoning"
+			name="reasoning"
+			value={reasoningDisplayText(props.content, t)}
+		/>
 	);
 }
 
-function reasoningDisplayText(content: unknown) {
+function reasoningDisplayText(content: unknown, t: Translate) {
 	if (!content || typeof content !== 'object') {
 		return typeof content === 'string' && content.trim()
 			? content
-			: 'Reasoning details unavailable';
+			: t('Reasoning details unavailable');
 	}
 	const record = content as Record<string, unknown>;
 	const summary = reasoningSummaryText(record.summary);
 	if (summary) return summary;
 
 	const encrypted = record.encrypted_content ?? record.encryptedContent;
-	if (typeof encrypted !== 'string' || !encrypted) return 'Reasoning details unavailable';
+	if (typeof encrypted !== 'string' || !encrypted) return t('Reasoning details unavailable');
 	const bytes = decodedBase64UrlLength(encrypted);
-	return bytes == null ? 'Encrypted' : `Encrypted (${formatNumber(bytes)} bytes)`;
+	return bytes == null
+		? 'Encrypted'
+		: t('Encrypted ({count} bytes)', { count: formatNumber(bytes) });
 }
 
 function reasoningSummaryText(value: unknown): string {
@@ -2538,6 +2621,7 @@ function LogToolBlock(props: {
 	value?: unknown;
 	isError?: boolean;
 }) {
+	const { t } = useLocale();
 	const [open, setOpen] = useState(false);
 	const isCall = props.kind === 'call';
 	const summary = summarizeLogValue(props.value);
@@ -2566,12 +2650,12 @@ function LogToolBlock(props: {
 				>
 					{isCall ? <Wrench size={13} /> : <Braces size={13} />}
 					<span className="log-tool-kind">
-						{isCall ? 'tool call' : props.kind === 'reasoning' ? 'reasoning' : 'result'}
+						{isCall ? t('tool call') : props.kind === 'reasoning' ? t('reasoning') : t('result')}
 					</span>
 					{props.kind !== 'reasoning' ? <code className="log-tool-name">{props.name}</code> : null}
 					{!open ? (
 						<span className="log-tool-summary">
-							{summary || (isCall ? 'no args' : 'empty result')}
+							{summary || (isCall ? t('no args') : t('empty result'))}
 						</span>
 					) : null}
 					<ChevronDown className="log-tool-chevron" size={14} />
@@ -2581,13 +2665,13 @@ function LogToolBlock(props: {
 			{open ? (
 				<div className="log-tool-body">
 					{typeof props.value === 'string' && parsedResult == null ? (
-						<pre className="log-tool-text">{props.value || 'empty result'}</pre>
+						<pre className="log-tool-text">{props.value || t('empty result')}</pre>
 					) : parsedResult != null ? (
 						<JsonBlock value={parsedResult} />
 					) : props.value != null ? (
 						<JsonBlock value={props.value} />
 					) : (
-						<pre className="log-tool-text">{isCall ? 'no arguments' : 'empty result'}</pre>
+						<pre className="log-tool-text">{isCall ? t('no arguments') : t('empty result')}</pre>
 					)}
 				</div>
 			) : null}

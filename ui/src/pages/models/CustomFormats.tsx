@@ -2,6 +2,7 @@ import { Checkbox, Input } from 'antd';
 import type { Dispatch, SetStateAction } from 'react';
 
 import type { ProviderFormatConfig } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { CustomProvider, LlmModel, ModelProvider, ProviderFormat } from '@/types';
 
@@ -52,6 +53,7 @@ export function CustomFormats(props: {
 	help: SchemaHelp;
 	setModel: Dispatch<SetStateAction<LlmModel>>;
 }) {
+	const { t } = useLocale();
 	const custom = customProvider(props.model.provider);
 
 	function toggle(type: ProviderFormat, checked: boolean) {
@@ -102,7 +104,7 @@ export function CustomFormats(props: {
 							{formatLabels[type]}
 						</Checkbox>
 						<Input
-							aria-label={`${formatLabels[type]} path override`}
+							aria-label={t('{value1} path override', { value1: formatLabels[type] })}
 							disabled={!selected}
 							value={selected?.path ?? ''}
 							placeholder={props.help.field<ProviderFormatConfig>(

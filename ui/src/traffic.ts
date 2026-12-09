@@ -1,4 +1,5 @@
 import type { ConfigResource } from '@/api/configResourcesApi';
+import type { Translate } from '@/i18n';
 import type {
 	GatewayConfig,
 	TrafficBind,
@@ -112,7 +113,10 @@ export function routeArray(listener: TrafficListener, kind: RouteKind) {
 	return listener.tcpRoutes;
 }
 
-export function backendSummary(backend: TrafficRouteBackend | TrafficTcpRouteBackend) {
+export function backendSummary(
+	backend: TrafficRouteBackend | TrafficTcpRouteBackend,
+	t: Translate
+) {
 	if (typeof backend === 'string') return backend;
 	if ('host' in backend) return String(backend.host);
 	if ('service' in backend) {
@@ -122,13 +126,13 @@ export function backendSummary(backend: TrafficRouteBackend | TrafficTcpRouteBac
 		};
 		return `${service.name.namespace}/${service.name.hostname}:${service.port}`;
 	}
-	if ('dynamic' in backend) return 'dynamic';
-	if ('backend' in backend) return `backend ref: ${backend.backend}`;
-	if ('mcp' in backend) return 'legacy MCP backend';
-	if ('ai' in backend) return 'legacy LLM backend';
-	if ('aws' in backend) return 'AWS backend';
-	if ('routeGroup' in backend) return `route group: ${backend.routeGroup}`;
-	return 'unsupported backend';
+	if ('dynamic' in backend) return t('dynamic');
+	if ('backend' in backend) return t('backend ref: {name}', { name: backend.backend });
+	if ('mcp' in backend) return t('legacy MCP backend');
+	if ('ai' in backend) return t('legacy LLM backend');
+	if ('aws' in backend) return t('AWS backend');
+	if ('routeGroup' in backend) return t('route group: {name}', { name: backend.routeGroup });
+	return t('unsupported backend');
 }
 
 export function routeDisplayName(route: TrafficRoute | TrafficTcpRoute, index: number) {

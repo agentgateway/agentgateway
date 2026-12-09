@@ -12,6 +12,7 @@ import {
 } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import { useConfigDumpMode } from '@/hooks';
+import { useLocale } from '@/i18n';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
 
 type TargetedPolicy = {
@@ -24,6 +25,7 @@ type TargetedPolicy = {
 };
 
 export function DumpPoliciesPage() {
+	const { t } = useLocale();
 	const mode = useConfigDumpMode();
 	const [selectedKey, setSelectedKey] = useStickyQueryParam('policy');
 	const dumpMode = mode.data?.mode === 'dump';
@@ -33,27 +35,28 @@ export function DumpPoliciesPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Policies"
-				description="Read-only top-level policies from the active gateway dump."
+				title={t('Policies')}
+				description={t('Read-only top-level policies from the active gateway dump.')}
 			/>
 			<ReadonlyModeBanner />
 
 			<Panel>
 				{mode.isLoading ? (
-					<StatusBanner state="loading" title="Loading runtime policies" />
+					<StatusBanner state="loading" title={t('Loading runtime policies')} />
 				) : mode.error ? (
-					<StatusBanner state="bad" title="Config dump unavailable">
+					<StatusBanner state="bad" title={t('Config dump unavailable')}>
 						{mode.error.message}
 					</StatusBanner>
 				) : !dumpMode ? (
-					<StatusBanner state="warn" title="Readonly policies unavailable">
-						Top-level runtime policies are only available when the gateway is running from XDS
-						config.
+					<StatusBanner state="warn" title={t('Readonly policies unavailable')}>
+						{t(
+							'Top-level runtime policies are only available when the gateway is running from XDS config.'
+						)}
 					</StatusBanner>
 				) : !policies.length ? (
 					<EmptyState
-						title="No top-level policies"
-						description="No top-level policies are present in the active gateway dump."
+						title={t('No top-level policies')}
+						description={t('No top-level policies are present in the active gateway dump.')}
 					/>
 				) : (
 					<Table<TargetedPolicy>
@@ -64,38 +67,38 @@ export function DumpPoliciesPage() {
 						pagination={false}
 						columns={[
 							{
-								title: 'Name',
+								title: t('Name'),
 								key: 'name',
 								render: (_, policy) => (
 									<div className="resource-name-cell">
 										<strong>{policyName(policy)}</strong>
-										<small>{policy.name?.kind ?? 'Policy'}</small>
+										<small>{policy.name?.kind ?? t('Policy')}</small>
 									</div>
 								)
 							},
 							{
-								title: 'Target',
+								title: t('Target'),
 								key: 'target',
 								render: (_, policy) => policyTargetLabel(policy.target)
 							},
 							{
-								title: 'Type',
+								title: t('Type'),
 								key: 'type',
 								render: (_, policy) => <Tag>{policyTypeLabel(policy.policy)}</Tag>
 							},
 							{
-								title: 'Inheritance',
+								title: t('Inheritance'),
 								key: 'inheritance',
 								render: (_, policy) => policyInheritanceLabel(policy.inheritance)
 							},
 							{
 								key: 'actions',
-								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+								onHeaderCell: () => ({ 'aria-label': t('Actions') }),
 								align: 'right',
 								render: (_, policy) => (
-									<Tooltip content="View policy">
+									<Tooltip content={t('View policy')}>
 										<Button
-											aria-label={`View ${policyName(policy)}`}
+											aria-label={t('View {value1}', { value1: policyName(policy) })}
 											icon={<Eye size={16} />}
 											onClick={() => setSelectedKey(policy.key)}
 										/>
@@ -117,15 +120,15 @@ export function DumpPoliciesPage() {
 				>
 					<div className="drawer-summary-list">
 						<div>
-							<span>Target</span>
+							<span>{t('Target')}</span>
 							<strong>{policyTargetLabel(selectedPolicy.target)}</strong>
 						</div>
 						<div>
-							<span>Type</span>
+							<span>{t('Type')}</span>
 							<strong>{policyTypeLabel(selectedPolicy.policy)}</strong>
 						</div>
 					</div>
-					<FieldLabel>Policy YAML</FieldLabel>
+					<FieldLabel>{t('Policy YAML')}</FieldLabel>
 					<YamlBlock value={selectedPolicy} />
 				</Drawer>
 			) : null}

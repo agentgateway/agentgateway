@@ -1,6 +1,7 @@
 import { Input } from 'antd';
 
 import { Dropdown, Field, FieldGroup } from '@/components/Primitives';
+import { type Translate, useLocale } from '@/i18n';
 import type { GatewayConfig } from '@/types';
 
 const dedicatedPort = '__port__';
@@ -22,7 +23,8 @@ export function GatewayBindingEditor(props: {
 	disabled?: boolean;
 	onChange: (value: GatewayBindingValue) => void;
 }) {
-	const options = gatewayOptions(props.config);
+	const { t } = useLocale();
+	const options = gatewayOptions(props.config, t);
 	const gateway = firstGatewayRef(props.value.gateways);
 	const hasDedicatedPort = props.value.port !== null && props.value.port !== undefined;
 	const showDedicatedPort = !gateway && hasDedicatedPort;
@@ -32,7 +34,7 @@ export function GatewayBindingEditor(props: {
 	if (!options.length) {
 		return (
 			<PortField
-				label={props.portLabel ?? 'Port'}
+				label={props.portLabel ?? t('Port')}
 				tooltip={props.portTooltip}
 				value={props.value.port}
 				placeholder={props.portPlaceholder ?? String(props.defaultPort)}
@@ -44,9 +46,9 @@ export function GatewayBindingEditor(props: {
 
 	return (
 		<>
-			<FieldGroup label={props.gatewayLabel ?? 'Gateway'}>
+			<FieldGroup label={props.gatewayLabel ?? t('Gateway')}>
 				<Dropdown
-					ariaLabel={props.gatewayLabel ?? 'Gateway'}
+					ariaLabel={props.gatewayLabel ?? t('Gateway')}
 					value={selectedValue}
 					options={
 						gateway
@@ -57,14 +59,17 @@ export function GatewayBindingEditor(props: {
 										: [
 												{
 													value: automatic,
-													label: 'Automatic',
-													description: `The default gateway when it serves HTTP, otherwise port ${props.defaultPort}.`
+													label: t('Automatic'),
+													description: t(
+														'The default gateway when it serves HTTP, otherwise port {defaultPort}.',
+														{ defaultPort: props.defaultPort }
+													)
 												}
 											]),
 									{
 										value: dedicatedPort,
-										label: 'Dedicated port',
-										description: 'Bind this surface on its own listener port.'
+										label: t('Dedicated port'),
+										description: t('Bind this surface on its own listener port.')
 									},
 									...options
 								]
@@ -86,7 +91,7 @@ export function GatewayBindingEditor(props: {
 			</FieldGroup>
 			{showDedicatedPort ? (
 				<PortField
-					label={props.portLabel ?? 'Port'}
+					label={props.portLabel ?? t('Port')}
 					tooltip={props.portTooltip}
 					value={props.value.port}
 					placeholder={props.portPlaceholder ?? String(props.defaultPort)}
@@ -121,7 +126,7 @@ function PortField(props: {
 	);
 }
 
-export function gatewayOptions(config: GatewayConfig | null | undefined) {
+export function gatewayOptions(config: GatewayConfig | null | undefined, t: Translate) {
 	return Object.entries(config?.gateways ?? {}).flatMap(([name, gateway]) => {
 		const listeners = gateway.listeners ?? [];
 		if (!listeners.length) {
@@ -129,22 +134,22 @@ export function gatewayOptions(config: GatewayConfig | null | undefined) {
 				{
 					value: name,
 					label: name,
-					description: gateway.port ? `Port ${gateway.port}` : undefined
+					description: gateway.port ? t('Port {port}', { port: gateway.port }) : undefined
 				}
 			];
 		}
 		return [
 			{
 				value: name,
-				label: `${name} (all listeners)`,
-				description: `${listeners.length} listeners`
+				label: t('{name} (all listeners)', { name }),
+				description: t('{count} listeners', { count: listeners.length })
 			},
 			...listeners.map((listener, index) => {
 				const listenerName = listener.name ?? `listener${index}`;
 				return {
 					value: `${name}/${listenerName}`,
 					label: `${name}/${listenerName}`,
-					description: gateway.port ? `Port ${gateway.port}` : undefined
+					description: gateway.port ? t('Port {port}', { port: gateway.port }) : undefined
 				};
 			})
 		];

@@ -1,6 +1,7 @@
 import type * as Monaco from 'monaco-editor';
 
 import celSchema from '@/generated/cel-schema.json';
+import { translate } from '@/i18n';
 
 let celConfigured = false;
 let schemaIndex: CelSchemaIndex | null = null;
@@ -518,8 +519,10 @@ export function configureCelMonaco(monaco: typeof Monaco) {
 					insertTextRules: entry.insertText?.includes('$')
 						? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
 						: undefined,
-					detail: entry.detail,
-					documentation: entry.documentation,
+					detail: entry.detail && translate(document.documentElement.lang, entry.detail),
+					documentation:
+						entry.documentation &&
+						translate(document.documentElement.lang, entry.documentation.trim()),
 					range,
 					sortText: `${entry.insertText?.includes('(') ? '1' : '0'}-${entry.label}`
 				}));
@@ -549,7 +552,15 @@ export function configureCelMonaco(monaco: typeof Monaco) {
 					position.lineNumber,
 					word.endColumn
 				),
-				contents: [{ value: `\`${entry.label}\`` }, { value: entry.documentation ?? entry.detail }]
+				contents: [
+					{ value: `\`${entry.label}\`` },
+					{
+						value: translate(
+							document.documentElement.lang,
+							(entry.documentation ?? entry.detail ?? '').trim()
+						)
+					}
+				]
 			};
 		}
 	});

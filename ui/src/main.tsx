@@ -11,6 +11,7 @@ import { createRoot } from 'react-dom/client';
 
 import { routerBasePath } from '@/basePath';
 import { Shell } from '@/components/Shell';
+import { LocaleProvider, useLocale } from '@/i18n';
 import { CelPage } from '@/pages/Cel';
 import { ClientSetupPage } from '@/pages/ClientSetup';
 import { CostsPage } from '@/pages/Costs';
@@ -227,11 +228,12 @@ const observabilitySettingsRoute = createRoute({
 });
 
 function RawConfigRoute() {
+	const { t } = useLocale();
 	return (
 		<React.Suspense
 			fallback={
 				<div className="page-stack">
-					<p className="muted-copy">Loading raw configuration...</p>
+					<p className="muted-copy">{t('Loading raw configuration...')}</p>
 				</div>
 			}
 		>
@@ -293,9 +295,11 @@ if (!rootElement) throw new Error('Missing root element');
 createRoot(rootElement).render(
 	<React.StrictMode>
 		<QueryClientProvider client={queryClient}>
-			<ThemeProvider>
-				<RouterProvider router={router} />
-			</ThemeProvider>
+			<LocaleProvider>
+				<ThemeProvider>
+					<RouterProvider router={router} />
+				</ThemeProvider>
+			</LocaleProvider>
 		</QueryClientProvider>
 	</React.StrictMode>
 );

@@ -1,4 +1,5 @@
 import { YamlTextBlock } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 import type { SchemaHelp } from '@/schemaHelp';
 
 export function SchemaHelpPanel(props: {
@@ -7,6 +8,7 @@ export function SchemaHelpPanel(props: {
 	summary?: string;
 	showDescription?: boolean;
 }) {
+	const { t } = useLocale();
 	const description = schemaTopLevelDescription(props.schema, props.help);
 	const yaml = schemaHelpYaml(props.schema, props.help);
 	return (
@@ -16,7 +18,7 @@ export function SchemaHelpPanel(props: {
 			) : null}
 			{yaml ? (
 				<details className="schema-details policy-schema-help">
-					<summary>{props.summary ?? 'Help'}</summary>
+					<summary>{props.summary ? t(props.summary) : t('Help')}</summary>
 					<YamlTextBlock className="policy-schema-shape" value={yaml} />
 				</details>
 			) : null}
@@ -50,7 +52,7 @@ export function schemaTopLevelDescription(schema: unknown, help: SchemaHelp) {
 	const raw = asSchemaNode(schema);
 	if (!raw) return '';
 	const resolved = resolveDisplayNode(raw, help);
-	return cleanDescription(raw.description ?? resolved.description);
+	return localizedDescription(raw.description ?? resolved.description, help);
 }
 
 function schemaNodeLines(
@@ -66,12 +68,12 @@ function schemaNodeLines(
 	}
 	if (variantNodes.length > 1 && !resolved.properties) {
 		const lines: string[] = [];
-		pushComment(lines, 'One of:', indent);
+		pushComment(lines, help.translate('One of:'), indent);
 		for (const variant of variantNodes.slice(0, 4)) {
 			const label = schemaTypeLabel(variant);
 			pushComment(
 				lines,
-				`- ${label}${variant.description ? `: ${cleanDescription(variant.description)}` : ''}`,
+				`- ${label}${variant.description ? `: ${localizedDescription(variant.description, help)}` : ''}`,
 				indent
 			);
 		}
@@ -94,9 +96,15 @@ function schemaNodeLines(
 	const lines: string[] = [];
 	for (const [key, child] of entries) {
 		const childResolved = resolveDisplayNode(child, help);
-		const childDescription = cleanDescription(child.description ?? childResolved.description);
+		const childDescription = localizedDescription(
+			child.description ?? childResolved.description,
+			help
+		);
 		if (childDescription) pushComment(lines, childDescription, indent);
-		const meta = [schemaTypeLabel(childResolved), required.has(key) ? 'required' : '']
+		const meta = [
+			schemaTypeLabel(childResolved),
+			required.has(key) ? help.translate('required') : ''
+		]
 			.filter(Boolean)
 			.join(', ');
 		if (meta) pushComment(lines, meta, indent);
@@ -179,8 +187,8 @@ function pushComment(lines: string[], text: string, indent: number) {
 	}
 }
 
-function cleanDescription(value: unknown) {
-	return typeof value === 'string' ? value.trim() : '';
+function localizedDescription(value: unknown, help: SchemaHelp) {
+	return typeof value === 'string' ? help.translate(value.trim()) : '';
 }
 
 function spaces(count: number) {

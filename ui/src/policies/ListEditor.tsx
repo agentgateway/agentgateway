@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 import { FieldGroup } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 import { appendUnique } from '@/policies/policyUtils';
 
 export function ListEditor(props: {
@@ -16,6 +17,7 @@ export function ListEditor(props: {
 	suggestions?: string[];
 	actions?: ReactNode;
 }) {
+	const { t } = useLocale();
 	const [draft, setDraft] = useState('');
 
 	function add(value: string) {
@@ -36,7 +38,7 @@ export function ListEditor(props: {
 								<Button
 									type="text"
 									size="small"
-									aria-label={`Remove ${value}`}
+									aria-label={t('Remove {value}', { value })}
 									icon={<X size={12} />}
 									onClick={() => props.onChange(props.values.filter(item => item !== value))}
 								/>
@@ -44,7 +46,7 @@ export function ListEditor(props: {
 						))}
 					</div>
 				) : (
-					<div className="empty-inline">{props.emptyText ?? 'No values configured.'}</div>
+					<div className="empty-inline">{props.emptyText ?? t('No values configured.')}</div>
 				)}
 				<div className="list-editor-row">
 					<Input
@@ -56,7 +58,7 @@ export function ListEditor(props: {
 						}}
 						placeholder={props.placeholder}
 					/>
-					<Button onClick={() => add(draft)}>Add</Button>
+					<Button onClick={() => add(draft)}>{t('Add')}</Button>
 					{props.actions}
 				</div>
 				{props.suggestions?.length ? (

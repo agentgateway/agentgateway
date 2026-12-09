@@ -48,6 +48,7 @@ import {
 	useUpsertConfigResource,
 	useUpsertPolicyResource
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 import {
 	authorizationLocationFrom,
 	authorizationLocationToValue,
@@ -66,6 +67,7 @@ const apiKeyIdMetadata = 'agentgateway.dev/id';
 const keyHashSupported = Boolean(globalThis.crypto?.subtle);
 
 export function KeysPage() {
+	const { t } = useLocale();
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const keyQuery = useConfigResourcesByKind('llm.apiKey');
@@ -195,8 +197,8 @@ export function KeysPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Virtual API Keys"
-				description="Issue API keys that callers use to authenticate to the gateway."
+				title={t('Virtual API Keys')}
+				description={t('Issue API keys that callers use to authenticate to the gateway.')}
 				actions={
 					<div className="button-row">
 						{policy ? (
@@ -206,7 +208,7 @@ export function KeysPage() {
 									disabled={unavailable || saving}
 									onClick={() => setKeyDrawer('settings')}
 								>
-									Settings
+									{t('Settings')}
 								</Button>
 								<Button
 									type="primary"
@@ -214,7 +216,7 @@ export function KeysPage() {
 									disabled={unavailable || saving}
 									onClick={openNewKey}
 								>
-									New key
+									{t('New key')}
 								</Button>
 							</>
 						) : (
@@ -224,7 +226,7 @@ export function KeysPage() {
 								disabled={unavailable || saving}
 								onClick={() => setKeyDrawer('settings')}
 							>
-								Enable API key auth
+								{t('Enable API key auth')}
 							</Button>
 						)}
 					</div>
@@ -232,31 +234,34 @@ export function KeysPage() {
 			/>
 
 			{saveError && !activeEditing && !advancedOpen ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{saveError}
 				</StatusBanner>
 			) : null}
 			{policy && (policy.mode ?? 'optional') !== 'strict' ? (
-				<StatusBanner state="warn" title={`Policy mode is ${modeLabel(policy.mode ?? 'optional')}`}>
-					Use strict mode when keys should be mandatory.
+				<StatusBanner
+					state="warn"
+					title={t('Policy mode is {value1}', { value1: modeLabel(policy.mode ?? 'optional') })}
+				>
+					{t('Use strict mode when keys should be mandatory.')}
 				</StatusBanner>
 			) : null}
 
 			<Panel>
 				{isLoading ? (
-					<StatusBanner state="loading" title="Loading keys" />
+					<StatusBanner state="loading" title={t('Loading keys')} />
 				) : error ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
+					<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 						{error.message}
 					</StatusBanner>
 				) : forbidden ? (
-					<StatusBanner state="warn" title="Keys are hidden">
-						Your access does not include viewing virtual API keys and their policy.
+					<StatusBanner state="warn" title={t('Keys are hidden')}>
+						{t('Your access does not include viewing virtual API keys and their policy.')}
 					</StatusBanner>
 				) : !policy ? (
 					<EmptyState
-						title="API key authentication is disabled"
-						description="Enable API key authentication before provisioning virtual keys."
+						title={t('API key authentication is disabled')}
+						description={t('Enable API key authentication before provisioning virtual keys.')}
 						action={
 							<Button
 								type="primary"
@@ -264,18 +269,20 @@ export function KeysPage() {
 								disabled={saving}
 								onClick={() => setKeyDrawer('settings')}
 							>
-								Enable API key auth
+								{t('Enable API key auth')}
 							</Button>
 						}
 					/>
 				) : keys.length === 0 ? (
 					<EmptyState
-						title="No virtual API keys"
-						description="Create a key so callers can authenticate without exposing provider credentials."
+						title={t('No virtual API keys')}
+						description={t(
+							'Create a key so callers can authenticate without exposing provider credentials.'
+						)}
 						action={
 							<div className="button-row">
 								<Tooltip
-									content={policyReadOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}
+									content={policyReadOnly ? fileOwnedPolicyMessage : t('Disable API key policy')}
 								>
 									<Button
 										danger
@@ -283,7 +290,7 @@ export function KeysPage() {
 										disabled={saving || policyReadOnly}
 										onClick={() => setDisablePolicyOpen(true)}
 									>
-										Disable API Key Policy
+										{t('Disable API Key Policy')}
 									</Button>
 								</Tooltip>
 								<Button
@@ -292,7 +299,7 @@ export function KeysPage() {
 									disabled={saving}
 									onClick={openNewKey}
 								>
-									New key
+									{t('New key')}
 								</Button>
 							</div>
 						}
@@ -307,33 +314,34 @@ export function KeysPage() {
 						pagination={false}
 						columns={[
 							{
-								title: 'Name',
+								title: t('Name'),
 								key: 'name',
 								width: '12%',
 								className: 'strong key-name-cell',
-								render: (_, item) => keyName(item) || <span className="muted">Unnamed key</span>
+								render: (_, item) =>
+									keyName(item) || <span className="muted">{t('Unnamed key')}</span>
 							},
 							{
-								title: 'Key',
+								title: t('Key'),
 								key: 'key',
 								width: '27%',
 								className: 'key-cell',
 								render: (_, item) => <VirtualKeyValue apiKey={item} />
 							},
 							{
-								title: 'Models',
+								title: t('Models'),
 								key: 'models',
 								width: '11%',
 								render: (_, item) => <AllowedModelsSummary value={item.allowedModels} />
 							},
 							{
-								title: 'Metadata',
+								title: t('Metadata'),
 								key: 'metadata',
 								width: '13%',
 								render: (_, item) => <MetadataSummary value={item.metadata} />
 							},
 							{
-								title: 'Budgets',
+								title: t('Budgets'),
 								key: 'budgets',
 								width: '21%',
 								render: (_, item) => (
@@ -348,36 +356,36 @@ export function KeysPage() {
 								key: 'actions',
 								width: '16%',
 								align: 'right',
-								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+								onHeaderCell: () => ({ 'aria-label': t('Actions') }),
 								render: (_, item) => (
 									<div className="row-actions">
-										<Tooltip content="Edit key">
+										<Tooltip content={t('Edit key')}>
 											<Button
 												className="table-action"
 												size="small"
-												aria-label="Edit key"
+												aria-label={t('Edit key')}
 												icon={<Pencil size={14} />}
 												onClick={() => openEditKey(item, keys.indexOf(item))}
 											>
-												Edit
+												{t('Edit')}
 											</Button>
 										</Tooltip>
 										<Tooltip
 											content={
 												hybrid && !databaseKeyId(item)
-													? 'File-owned keys cannot be deleted here'
-													: 'Delete key'
+													? t('File-owned keys cannot be deleted here')
+													: t('Delete key')
 											}
 										>
 											<Button
 												className="table-action danger"
 												size="small"
-												aria-label="Delete key"
+												aria-label={t('Delete key')}
 												icon={<Trash2 size={14} />}
 												disabled={saving || (hybrid && !databaseKeyId(item))}
 												onClick={() => setDeleteKey(item)}
 											>
-												Delete
+												{t('Delete')}
 											</Button>
 										</Tooltip>
 									</div>
@@ -409,9 +417,9 @@ export function KeysPage() {
 			) : null}
 			{deleteKey ? (
 				<ConfirmDialog
-					title="Delete virtual API key?"
+					title={t('Delete virtual API key?')}
 					destructive
-					confirmLabel="Delete key"
+					confirmLabel={t('Delete key')}
 					confirmDisabled={saving}
 					onCancel={() => setDeleteKey(null)}
 					onConfirm={() => {
@@ -419,34 +427,37 @@ export function KeysPage() {
 					}}
 				>
 					<p>
-						Delete <strong>{virtualKeyDeleteLabel(deleteKey)}</strong>? This cannot be undone.
+						{t('Delete ')}
+						<strong>{virtualKeyDeleteLabel(deleteKey)}</strong>
+						{t('? This cannot be undone.')}
 					</p>
 				</ConfirmDialog>
 			) : null}
 			{createdKey ? (
 				<ConfirmDialog
-					title="Copy your new API key"
-					confirmLabel="Done"
+					title={t('Copy your new API key')}
+					confirmLabel={t('Done')}
 					cancelLabel={null}
 					onCancel={() => {}}
 					onConfirm={() => setCreatedKey(null)}
 				>
-					<p>This key will not be shown again. Copy it now.</p>
+					<p>{t('This key will not be shown again. Copy it now.')}</p>
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
 				</ConfirmDialog>
 			) : null}
 			{disablePolicyOpen ? (
 				<ConfirmDialog
-					title="Disable API key policy?"
+					title={t('Disable API key policy?')}
 					destructive
-					confirmLabel="Disable API Key Policy"
+					confirmLabel={t('Disable API Key Policy')}
 					confirmDisabled={saving}
 					onCancel={() => setDisablePolicyOpen(false)}
 					onConfirm={disablePolicy}
 				>
 					<p>
-						Disable virtual API key validation? Requests will no longer be validated against virtual
-						API keys.
+						{t(
+							'Disable virtual API key validation? Requests will no longer be validated against virtual API keys.'
+						)}
 					</p>
 				</ConfirmDialog>
 			) : null}
@@ -492,9 +503,10 @@ function AdvancedSettingsDrawer(props: {
 	onDisable: () => void;
 	onSave: (policy: Partial<LlmApiKeyPolicy>) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<Drawer
-			title={props.policy ? 'Settings' : 'Enable API key auth'}
+			title={props.policy ? t('Settings') : t('Enable API key auth')}
 			onClose={props.onClose}
 			error={props.saveError}
 		>
@@ -524,6 +536,7 @@ function PolicyControls(props: {
 	onDisable: () => void;
 	onSave: (policy: Partial<LlmApiKeyPolicy>) => void;
 }) {
+	const { t } = useLocale();
 	const [mode, setMode] = useState(props.policy?.mode ?? 'optional');
 	const [location, setLocation] = useState(() => authorizationLocationFrom(props.policy?.location));
 	const patch: Partial<LlmApiKeyPolicy> = {
@@ -533,7 +546,7 @@ function PolicyControls(props: {
 	return (
 		<div className="policy-controls api-key-policy-controls">
 			<FieldGroup
-				label="Validation mode"
+				label={t('Validation mode')}
 				tooltip={props.help.field<LlmApiKeyPolicy>(
 					'LocalAPIKeys',
 					'mode',
@@ -541,10 +554,10 @@ function PolicyControls(props: {
 				)}
 			>
 				<EnumSelector
-					ariaLabel="Validation mode"
+					ariaLabel={t('Validation mode')}
 					value={mode}
 					schema={props.help.fieldNode<LlmApiKeyPolicy>('LocalAPIKeys', 'mode')}
-					labels={{ strict: 'Strict', optional: 'Optional', permissive: 'Permissive' }}
+					labels={{ strict: t('Strict'), optional: t('Optional'), permissive: t('Permissive') }}
 					onChange={value => setMode(value as 'strict' | 'optional' | 'permissive')}
 				/>
 			</FieldGroup>
@@ -562,7 +575,7 @@ function PolicyControls(props: {
 					props.help.definition(
 						'AuthorizationLocation',
 						'Customize where virtual API keys are read from the request.'
-					) ?? 'Customize where virtual API keys are read from the request.'
+					) ?? t('Customize where virtual API keys are read from the request.')
 				}
 				onChange={setLocation}
 			/>
@@ -570,12 +583,16 @@ function PolicyControls(props: {
 				<AdvancedSettingRow
 					className="api-key-location-row"
 					icon={<X size={17} />}
-					title="Disable API key policy"
-					description="Remove the API key policy entirely. Requests will not be validated against virtual API keys."
+					title={t('Disable API key policy')}
+					description={t(
+						'Remove the API key policy entirely. Requests will not be validated against virtual API keys.'
+					)}
 					action={
-						<Tooltip content={props.readOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}>
+						<Tooltip
+							content={props.readOnly ? fileOwnedPolicyMessage : t('Disable API key policy')}
+						>
 							<Button danger disabled={props.saving || props.readOnly} onClick={props.onDisable}>
-								Disable
+								{t('Disable')}
 							</Button>
 						</Tooltip>
 					}
@@ -591,8 +608,10 @@ function PolicyControls(props: {
 							})
 						: undefined
 				}
-				diffTitle={props.policy ? 'API key policy config diff' : 'Enable API key authentication'}
-				saveLabel={props.policy ? 'Save policy' : 'Enable API key auth'}
+				diffTitle={
+					props.policy ? t('API key policy config diff') : t('Enable API key authentication')
+				}
+				saveLabel={props.policy ? t('Save policy') : t('Enable API key auth')}
 				saving={props.saving}
 				saveDisabled={props.readOnly}
 				hybridFileWriteMessage={fileOwnedPolicyMessage}
@@ -652,6 +671,7 @@ function KeyEditor(props: {
 	onCancel: () => void;
 	onSave: (key: VirtualApiKey, previousKey?: string, createdRawKey?: string) => void;
 }) {
+	const { t } = useLocale();
 	const isNew = !props.previousKey;
 	const initialMetadata = metadataObject(props.initial.metadata);
 	const [fields, setFields] = useState(() => keyFieldsFrom(props.initial));
@@ -795,13 +815,13 @@ function KeyEditor(props: {
 			name="agw-virtual-api-key"
 			spellCheck={false}
 			onChange={event => setKey(event.target.value)}
-			placeholder="agw_sk_..."
+			placeholder={t('agw_sk_...')}
 		/>
 	);
 
 	return (
 		<Drawer
-			title={props.previousKey ? 'Edit virtual key' : 'Create virtual key'}
+			title={props.previousKey ? t('Edit virtual key') : t('Create virtual key')}
 			onClose={props.onCancel}
 			error={props.saveError}
 			dirty={draft !== initialDraft}
@@ -835,9 +855,11 @@ function KeyEditor(props: {
 							: undefined
 					}
 					diffTitle={
-						props.databaseBacked ? 'Virtual API key resource diff' : 'Virtual API key config diff'
+						props.databaseBacked
+							? t('Virtual API key resource diff')
+							: t('Virtual API key config diff')
 					}
-					saveLabel="Save key"
+					saveLabel={t('Save key')}
 					saving={props.saving}
 					saveDisabled={hashPending}
 					onCancel={requestClose}
@@ -853,47 +875,48 @@ function KeyEditor(props: {
 			)}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<Field label="Name">
+			<Field label={t('Name')}>
 				<Input
 					value={name}
 					onChange={event => update({ name: event.target.value })}
-					placeholder="Platform team"
+					placeholder={t('Platform team')}
 				/>
 			</Field>
 			{submitted && hashError ? (
-				<StatusBanner state="bad" title="Invalid key hash">
+				<StatusBanner state="bad" title={t('Invalid key hash')}>
 					{hashError}
 				</StatusBanner>
 			) : null}
 			{submitted && nameRequired ? (
-				<StatusBanner state="bad" title="Name is required">
-					Add a metadata name before saving this virtual API key.
+				<StatusBanner state="bad" title={t('Name is required')}>
+					{t('Add a metadata name before saving this virtual API key.')}
 				</StatusBanner>
 			) : null}
 			{duplicateName ? (
-				<StatusBanner state="warn" title="Name already exists">
-					Another virtual key already uses this name. The key will still be created with a unique
-					metadata id.
+				<StatusBanner state="warn" title={t('Name already exists')}>
+					{t(
+						'Another virtual key already uses this name. The key will still be created with a unique metadata id.'
+					)}
 				</StatusBanner>
 			) : null}
 			{isNew ? (
 				<FieldGroup
-					label="Key value"
+					label={t('Key value')}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'key')}
 				>
 					<Dropdown
-						ariaLabel="Key value"
+						ariaLabel={t('Key value')}
 						value={keyMode}
 						options={[
-							{ value: 'auto', label: 'agw_sk_***** (auto generate)' },
-							{ value: 'custom', label: 'Use custom key' }
+							{ value: 'auto', label: t('agw_sk_***** (auto generate)') },
+							{ value: 'custom', label: t('Use custom key') }
 						]}
 						onChange={value => setKeyMode(value as 'auto' | 'custom')}
 					/>
 				</FieldGroup>
 			) : (
 				<FieldGroup
-					label="Key value"
+					label={t('Key value')}
 					missing={replaceKey ? !key.trim() : undefined}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'key')}
 				>
@@ -904,14 +927,14 @@ function KeyEditor(props: {
 							icon={replaceKey ? <X size={14} /> : <Pencil size={14} />}
 							onClick={() => setReplaceKey(current => !current)}
 						>
-							{replaceKey ? 'Keep existing' : 'Edit'}
+							{replaceKey ? t('Keep existing') : t('Edit')}
 						</Button>
 					</div>
 				</FieldGroup>
 			)}
 			{isNew && keyMode === 'custom' ? (
 				<Field
-					label="Key value"
+					label={t('Key value')}
 					missing={!key.trim()}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'key')}
 				>
@@ -925,31 +948,35 @@ function KeyEditor(props: {
 					disabled={!keyHashSupported}
 					onChange={event => setStoreRaw(event.target.checked)}
 				>
-					<strong>Store raw key</strong>
+					<strong>{t('Store raw key')}</strong>
 					<small>
 						{keyHashSupported
-							? 'If unchecked, the key will not be shown again after saving.'
-							: 'The raw key must be stored unless this page is served over HTTPS or localhost.'}
+							? t('If unchecked, the key will not be shown again after saving.')
+							: t('The raw key must be stored unless this page is served over HTTPS or localhost.')}
 					</small>
 				</Checkbox>
 			) : null}
 			<CollapsiblePolicySection
 				icon={<CircleDollarSign size={17} />}
-				title="Budgets"
-				description="Cap how much this key can spend or consume, per rolling window or in total."
+				title={t('Budgets')}
+				description={t(
+					'Cap how much this key can spend or consume, per rolling window or in total.'
+				)}
 				summary={
 					submitted && invalidBudgets ? (
-						<Tag color="error">Invalid</Tag>
+						<Tag color="error">{t('Invalid')}</Tag>
 					) : budgets.length ? (
 						`${budgets.length} ${budgets.length === 1 ? 'budget' : 'budgets'}`
 					) : (
-						'None'
+						t('None')
 					)
 				}
 			>
 				{!props.databaseConfigured ? (
-					<StatusBanner state="warn" title="Database required">
-						API key budgets require <code>config.database</code> to be configured.
+					<StatusBanner state="warn" title={t('Database required')}>
+						{t('API key budgets require ')}
+						<code>config.database</code>
+						{t(' to be configured.')}
 					</StatusBanner>
 				) : null}
 				<BudgetEditor
@@ -958,76 +985,78 @@ function KeyEditor(props: {
 					onChange={value => update({ budgets: value })}
 				/>
 				{submitted && invalidBudgets ? (
-					<StatusBanner state="bad" title="Invalid budgets">
-						Budget names must be present and unique, and amounts must be non-negative whole numbers.
+					<StatusBanner state="bad" title={t('Invalid budgets')}>
+						{t(
+							'Budget names must be present and unique, and amounts must be non-negative whole numbers.'
+						)}
 					</StatusBanner>
 				) : null}
 			</CollapsiblePolicySection>
 			<CollapsiblePolicySection
 				icon={<Bot size={17} />}
-				title="Model access"
-				description="Limit which requested model names this key can use."
+				title={t('Model access')}
+				description={t('Limit which requested model names this key can use.')}
 				summary={
 					submitted && modelError ? (
-						<Tag color="error">Invalid</Tag>
+						<Tag color="error">{t('Invalid')}</Tag>
 					) : modelAccess === 'unrestricted' ? (
-						'Unrestricted'
+						t('Unrestricted')
 					) : modelAccess === 'deny' ? (
-						<Tag color="error">Deny all</Tag>
+						<Tag color="error">{t('Deny all')}</Tag>
 					) : (
 						`${allowedModels.length} ${allowedModels.length === 1 ? 'pattern' : 'patterns'}`
 					)
 				}
 			>
 				<FieldGroup
-					label="Access mode"
+					label={t('Access mode')}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'allowedModels')}
 					hint={
 						modelAccess === 'unrestricted'
-							? 'This key can request any model.'
+							? t('This key can request any model.')
 							: modelAccess === 'restricted'
-								? 'Requests may only use models matching the patterns below.'
-								: 'This key cannot request any model.'
+								? t('Requests may only use models matching the patterns below.')
+								: t('This key cannot request any model.')
 					}
 				>
 					<SegmentedControl
-						ariaLabel="Model access"
+						ariaLabel={t('Model access')}
 						value={modelAccess}
 						options={[
-							{ value: 'unrestricted', label: 'Unrestricted' },
-							{ value: 'restricted', label: 'Selected models' },
-							{ value: 'deny', label: 'Deny all' }
+							{ value: 'unrestricted', label: t('Unrestricted') },
+							{ value: 'restricted', label: t('Selected models') },
+							{ value: 'deny', label: t('Deny all') }
 						]}
 						onChange={value => update({ modelAccess: value })}
 					/>
 				</FieldGroup>
 				{modelAccess === 'restricted' ? (
 					<ListEditor
-						label="Allowed model patterns"
+						label={t('Allowed model patterns')}
 						tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'allowedModels')}
 						values={allowedModels}
 						onChange={value => update({ allowedModels: value })}
-						placeholder="gpt-5.5 or openai/*"
+						placeholder={t('gpt-5.5 or openai/*')}
 						emptyText="No model patterns configured."
 						suggestions={props.modelSuggestions}
 					/>
 				) : null}
 				{submitted && modelError ? (
-					<StatusBanner state="bad" title="Invalid model access">
+					<StatusBanner state="bad" title={t('Invalid model access')}>
 						{modelError}
 					</StatusBanner>
 				) : null}
 			</CollapsiblePolicySection>
 			<CollapsiblePolicySection
 				icon={<Tags size={17} />}
-				title="Metadata"
-				description="Attach custom metadata to requests authenticated with this key."
+				title={t('Metadata')}
+				description={t('Attach custom metadata to requests authenticated with this key.')}
 				summary={
 					Object.keys(metadataValues).length
 						? `${Object.keys(metadataValues).length} ${
 								Object.keys(metadataValues).length === 1 ? 'entry' : 'entries'
 							}`
-						: 'None'
+						: t('None')
 				}
 			>
 				<KeyValueEditor
@@ -1048,6 +1077,7 @@ function BudgetEditor(props: {
 	apiKeyName: string;
 	onChange: (budgets: VirtualApiKeyBudget[]) => void;
 }) {
+	const { t } = useLocale();
 	const [editingIndex, setEditingIndex] = useState<number | null>(null);
 	const status = useBudgetStatus({ enabled: props.budgets.length > 0 });
 	const rows = useRowKeys(props.budgets.length);
@@ -1082,7 +1112,7 @@ function BudgetEditor(props: {
 	return (
 		<div className="api-key-budget-editor">
 			{props.budgets.length === 0 ? (
-				<div className="empty-inline">No budgets configured. Usage is unlimited.</div>
+				<div className="empty-inline">{t('No budgets configured. Usage is unlimited.')}</div>
 			) : (
 				<div className="api-key-budget-list">
 					{props.budgets.map((budget, index) => {
@@ -1094,8 +1124,8 @@ function BudgetEditor(props: {
 							<article className="api-key-budget-card" key={rows.keys[index]}>
 								<header className="api-key-budget-card-header">
 									<div className="api-key-budget-card-title">
-										<strong>{budget.name.trim() || 'Untitled budget'}</strong>
-										{live?.usage.exceeded ? <Tag color="error">Exceeded</Tag> : null}
+										<strong>{budget.name.trim() || t('Untitled budget')}</strong>
+										{live?.usage.exceeded ? <Tag color="error">{t('Exceeded')}</Tag> : null}
 									</div>
 									<div className="button-row compact">
 										<Button
@@ -1104,22 +1134,22 @@ function BudgetEditor(props: {
 											icon={editing ? <Check size={14} /> : <Pencil size={14} />}
 											onClick={() => setEditingIndex(editing ? null : index)}
 										>
-											{editing ? 'Done' : 'Edit'}
+											{editing ? t('Done') : t('Edit')}
 										</Button>
 										<Button
 											className="table-action danger"
 											size="small"
-											aria-label={`Remove budget ${index + 1}`}
+											aria-label={t('Remove budget {value1}', { value1: index + 1 })}
 											icon={<Trash2 size={14} />}
 											onClick={() => removeBudget(index)}
 										>
-											Remove
+											{t('Remove')}
 										</Button>
 									</div>
 								</header>
 								{editing ? (
 									<div className="api-key-budget-form">
-										<Field label="Name" hint="Stable identifier used for accounting.">
+										<Field label={t('Name')} hint={t('Stable identifier used for accounting.')}>
 											<Input
 												value={budget.name}
 												onChange={event =>
@@ -1129,8 +1159,10 @@ function BudgetEditor(props: {
 											/>
 										</Field>
 										<Field
-											label="Rolling window"
-											hint="Examples: 24h, 7d, or 30d. Leave empty for a budget that never resets."
+											label={t('Rolling window')}
+											hint={t(
+												'Examples: 24h, 7d, or 30d. Leave empty for a budget that never resets.'
+											)}
 										>
 											<Input
 												value={budget.window?.rolling ?? ''}
@@ -1145,12 +1177,12 @@ function BudgetEditor(props: {
 												placeholder="30d"
 											/>
 										</Field>
-										<Field label="Limit amount">
+										<Field label={t('Limit amount')}>
 											<InputNumber
 												style={{ width: '100%' }}
 												min={0}
 												step={budget.limit.unit === 'USD' ? 0.01 : 1}
-												aria-label={`Budget ${index + 1} amount`}
+												aria-label={t('Budget {value1} amount', { value1: index + 1 })}
 												value={Number.isFinite(budget.limit.amount) ? budget.limit.amount : null}
 												onChange={value =>
 													updateBudget(index, {
@@ -1160,13 +1192,13 @@ function BudgetEditor(props: {
 												}
 											/>
 										</Field>
-										<FieldGroup label="Limit unit">
+										<FieldGroup label={t('Limit unit')}>
 											<SegmentedControl
-												ariaLabel={`Budget ${index + 1} unit`}
+												ariaLabel={t('Budget {value1} unit', { value1: index + 1 })}
 												value={budget.limit.unit}
 												options={[
 													{ value: 'USD', label: 'USD' },
-													{ value: 'Tokens', label: 'Tokens' }
+													{ value: 'Tokens', label: t('Tokens') }
 												]}
 												onChange={unit =>
 													updateBudget(index, {
@@ -1176,13 +1208,24 @@ function BudgetEditor(props: {
 												}
 											/>
 										</FieldGroup>
-										<FieldGroup label="When limit is reached" className="api-key-budget-form-wide">
+										<FieldGroup
+											label={t('When limit is reached')}
+											className="api-key-budget-form-wide"
+										>
 											<SegmentedControl
-												ariaLabel={`Budget ${index + 1} enforcement`}
+												ariaLabel={t('Budget {value1} enforcement', { value1: index + 1 })}
 												value={budget.onBudgetExceeded}
 												options={[
-													{ value: 'Block', label: 'Block requests', description: 'Return 429' },
-													{ value: 'Audit', label: 'Audit only', description: 'Continue serving' }
+													{
+														value: 'Block',
+														label: t('Block requests'),
+														description: t('Return 429')
+													},
+													{
+														value: 'Audit',
+														label: t('Audit only'),
+														description: t('Continue serving')
+													}
 												]}
 												onChange={onBudgetExceeded =>
 													updateBudget(index, { ...budget, onBudgetExceeded })
@@ -1205,7 +1248,7 @@ function BudgetEditor(props: {
 			)}
 			<div className="button-row">
 				<Button size="small" icon={<Plus size={15} />} onClick={addBudget}>
-					Add budget
+					{t('Add budget')}
 				</Button>
 			</div>
 		</div>
@@ -1218,12 +1261,13 @@ function BudgetUsage(props: {
 	loading: boolean;
 	unavailable: boolean;
 }) {
+	const { t } = useLocale();
 	const { budget, live } = props;
 	if (props.loading) {
-		return <div className="api-key-budget-usage muted">Loading usage…</div>;
+		return <div className="api-key-budget-usage muted">{t('Loading usage…')}</div>;
 	}
 	if (props.unavailable) {
-		return <div className="api-key-budget-usage muted">Live usage is unavailable.</div>;
+		return <div className="api-key-budget-usage muted">{t('Live usage is unavailable.')}</div>;
 	}
 	const { used, fraction, level } = budgetProgress(budget, live);
 	return (
@@ -1240,9 +1284,9 @@ function BudgetUsage(props: {
 									? 'never resets'
 									: `resets ${formatRelativeTime(new Date(live.window.end).toISOString())}`
 							}`
-						: `No usage recorded yet · ${
-								budget.window ? `${budget.window.rolling} rolling window` : 'never resets'
-							}`}
+						: t('No usage recorded yet · {value1}', {
+								value1: budget.window ? `${budget.window.rolling} rolling window` : 'never resets'
+							})}
 				</span>
 			</div>
 			<div className="api-key-budget-meter">
@@ -1348,12 +1392,13 @@ function linkedVirtualKey(value: string | null, keys: VirtualApiKey[]) {
 }
 
 function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
+	const { t } = useLocale();
 	const [shown, setShown] = useState(props.revealed ?? false);
 	if (!hasKeyValue(props.apiKey)) {
 		return (
 			<div className="virtual-key-value">
 				<code>{keyDisplay(props.apiKey)}</code>
-				<Tooltip content="This key cannot be shown again">
+				<Tooltip content={t('This key cannot be shown again')}>
 					<Tag>hashed</Tag>
 				</Tooltip>
 			</div>
@@ -1364,14 +1409,14 @@ function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
 		<div className="virtual-key-value">
 			<code>{shown ? value : keyDisplay(props.apiKey)}</code>
 			<div className="virtual-key-value-actions">
-				<Tooltip content={shown ? 'Hide full key' : 'Show full key'}>
+				<Tooltip content={shown ? t('Hide full key') : t('Show full key')}>
 					<Button
 						className="table-action"
-						aria-label={shown ? 'Hide full key' : 'Show full key'}
+						aria-label={shown ? t('Hide full key') : t('Show full key')}
 						icon={shown ? <EyeOff size={14} /> : <Eye size={14} />}
 						onClick={() => setShown(current => !current)}
 					>
-						{shown ? 'Hide' : 'Show'}
+						{shown ? t('Hide') : t('Show')}
 					</Button>
 				</Tooltip>
 				<CopyButton value={value} layout="key" />
@@ -1381,10 +1426,11 @@ function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
 }
 
 function AllowedModelsSummary(props: { value?: string[] | null }) {
-	if (props.value == null) return <span className="muted">unrestricted</span>;
-	if (props.value.length === 0) return <Tag color="error">deny all</Tag>;
+	const { t } = useLocale();
+	if (props.value == null) return <span className="muted">{t('unrestricted')}</span>;
+	if (props.value.length === 0) return <Tag color="error">{t('deny all')}</Tag>;
 	if (props.value.length === 1) {
-		return <Tag>{props.value[0] === '*' ? 'all models' : props.value[0]}</Tag>;
+		return <Tag>{props.value[0] === '*' ? t('all models') : props.value[0]}</Tag>;
 	}
 	return <Tag>{props.value.length} patterns</Tag>;
 }

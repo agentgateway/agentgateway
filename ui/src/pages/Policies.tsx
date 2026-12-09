@@ -16,6 +16,7 @@ import {
 	useRuntimeInfo,
 	useUpsertPolicyResource
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 import { mcpResourceId, splitMcpResourceId } from '@/mcp';
 import { PolicyDrawer } from '@/policies/PolicyDrawer';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
@@ -46,14 +47,17 @@ const llmPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 ];
 
 export function PoliciesPage() {
+	const { t } = useLocale();
 	return (
 		<PolicyCatalogPage
-			title="LLM Policies"
-			description="Configure top-level behavior that applies before model-specific routing."
+			title={t('LLM Policies')}
+			description={t('Configure top-level behavior that applies before model-specific routing.')}
 			schemaRoot="LocalLLMPolicy"
 			resourceKind="llm.policy"
 			sections={llmPolicySections}
-			yamlDescription="Read-only view of LLM policies, including database-backed resources in hybrid mode."
+			yamlDescription={t(
+				'Read-only view of LLM policies, including database-backed resources in hybrid mode.'
+			)}
 			managedLinks={{
 				apiKey: { to: '/llm/keys', summary: 'Managed on Virtual API Keys' },
 				guardrails: { to: '/llm/guardrails', summary: 'Managed on Guardrails' }
@@ -84,6 +88,7 @@ const mcpPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 ];
 
 export function McpPoliciesPage() {
+	const { t } = useLocale();
 	const targetQuery = useConfigResourcesByKind('mcp.target');
 	const policyQuery = useConfigResourcesByKind('mcp.policy');
 	const settingsQuery = useConfigResourcesByKind('mcp.settings');
@@ -106,24 +111,27 @@ export function McpPoliciesPage() {
 	return (
 		<PolicyCatalogPage
 			key={endpoint ?? ''}
-			title="MCP Policies"
+			title={t('MCP Policies')}
 			description={
 				endpoint
-					? `Policies for ${endpoint}. They replace shared policies; authorization rules add to them.`
+					? t(
+							'Policies for {endpoint}. They replace shared policies; authorization rules add to them.',
+							{ endpoint }
+						)
 					: endpoints.length
-						? 'Policies shared by all MCP endpoints.'
-						: 'Configure top-level behavior for MCP gateway traffic.'
+						? t('Policies shared by all MCP endpoints.')
+						: t('Configure top-level behavior for MCP gateway traffic.')
 			}
 			actions={
 				endpoints.length ? (
 					<div className="policy-scope">
-						<span>Applies to</span>
+						<span>{t('Applies to')}</span>
 						<Dropdown
-							ariaLabel="Applies to"
+							ariaLabel={t('Applies to')}
 							value={endpoint ?? ''}
 							searchable={endpoints.length > 8}
 							options={[
-								{ value: '', label: 'All endpoints' },
+								{ value: '', label: t('All endpoints') },
 								...endpoints.map(item => ({ value: item, label: item }))
 							]}
 							onChange={value => setEndpointParam(value || null)}
@@ -155,8 +163,8 @@ export function McpPoliciesPage() {
 			policyKeys={mcpPolicySections.flatMap(section => section.keys)}
 			yamlDescription={
 				endpoint
-					? `Read-only view of the ${endpoint} endpoint policies.`
-					: 'Read-only view of mcp.policies.'
+					? t('Read-only view of the {endpoint} endpoint policies.', { endpoint })
+					: t('Read-only view of mcp.policies.')
 			}
 			onSavePolicy={(next, key, value) => {
 				ensureMcpPolicies(next, endpoint)[key] = value;
@@ -184,6 +192,7 @@ export function PolicyCatalogPage(props: {
 	managedLinks?: Partial<Record<PolicyKey, { to: string; summary: string }>>;
 	onSavePolicy: (config: GatewayConfig, key: PolicyKey, value: unknown) => void;
 }) {
+	const { t } = useLocale();
 	const policyQuery = useConfigResourcesByKind(props.resourceKind);
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
@@ -244,10 +253,10 @@ export function PolicyCatalogPage(props: {
 		return policyCatalog.map(meta => ({
 			...meta,
 			enabled: policyEnabled(policies, meta.key),
-			summary: policySummary(policies, meta.key),
+			summary: policySummary(policies, meta.key, t),
 			note: props.policyNote?.(meta.key)
 		}));
-	}, [policies, policyCatalog, props.policyNote]);
+	}, [policies, policyCatalog, props.policyNote, t]);
 	const groupedPolicyItems = useMemo(() => {
 		const byKey = new Map(policyItems.map(policy => [policy.key, policy]));
 		const known = new Set(props.sections.flatMap(section => section.keys));
@@ -310,29 +319,29 @@ export function PolicyCatalogPage(props: {
 		<div className="page-stack">
 			<PageHeader title={props.title} description={props.description} actions={props.actions} />
 			{policyDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 					{policyDataError.message}
 				</StatusBanner>
 			) : policyQuery.forbidden ? (
-				<StatusBanner state="warn" title="Policies are hidden">
-					Your access does not include viewing these policies.
+				<StatusBanner state="warn" title={t('Policies are hidden')}>
+					{t('Your access does not include viewing these policies.')}
 				</StatusBanner>
 			) : null}
-			{policyDataLoading ? <StatusBanner state="loading" title="Loading policies" /> : null}
+			{policyDataLoading ? <StatusBanner state="loading" title={t('Loading policies')} /> : null}
 			{saveError && !selected ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={t('Save failed')}>
 					{saveError}
 				</StatusBanner>
 			) : null}
 			{props.beforePolicies}
 			{policiesDisabled ? (
-				<StatusBanner state="warn" title={props.policiesDisabledReason ?? 'Policies disabled'} />
+				<StatusBanner state="warn" title={props.policiesDisabledReason ?? t('Policies disabled')} />
 			) : null}
 
 			<div className="policy-section-list">
 				{groupedPolicyItems.map(section => (
 					<section className="policy-page-section" key={section.title}>
-						<h3>{section.title}</h3>
+						<h3>{t(section.title)}</h3>
 						<div className="policy-page-grid">
 							{section.policies.map(policy => (
 								<PolicyTile
@@ -363,7 +372,7 @@ export function PolicyCatalogPage(props: {
 				items={[
 					{
 						key: 'yaml',
-						label: 'Current top-level policy YAML',
+						label: t('Current top-level policy YAML'),
 						children: (
 							<>
 								<p className="muted-copy">{props.yamlDescription}</p>
@@ -378,7 +387,7 @@ export function PolicyCatalogPage(props: {
 				<PolicyDrawer
 					key={selected}
 					policyKey={selected}
-					title={selectedMeta.title}
+					title={t(selectedMeta.title)}
 					customEditor={selectedMeta.customEditor}
 					policyValue={policies[selected] ?? null}
 					policies={policies}
@@ -474,6 +483,7 @@ function PolicyTileContent(props: {
 	};
 	summary?: string;
 }) {
+	const { t } = useLocale();
 	const Icon = props.policy.icon;
 	const summary = props.summary ?? props.policy.summary;
 	return (
@@ -483,16 +493,16 @@ function PolicyTileContent(props: {
 					<Icon size={18} />
 				</span>
 				<span className="policy-tile-badges">
-					{props.policy.note ? <Tag color="purple">{props.policy.note}</Tag> : null}
+					{props.policy.note ? <Tag color="purple">{t(props.policy.note)}</Tag> : null}
 					{props.policy.enabled || !props.policy.note ? (
 						<Tag color={props.policy.enabled ? 'success' : undefined}>
-							{props.policy.enabled ? 'enabled' : 'disabled'}
+							{t(props.policy.enabled ? 'enabled' : 'disabled')}
 						</Tag>
 					) : null}
 				</span>
 			</div>
-			<strong>{props.policy.title}</strong>
-			{summary ? <span>{summary}</span> : null}
+			<strong>{t(props.policy.title)}</strong>
+			{summary ? <span>{t(summary)}</span> : null}
 			<small>{props.policy.description}</small>
 		</>
 	);

@@ -5,6 +5,7 @@ import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/componen
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { FieldGroup } from '@/components/Primitives';
 import type { LocalTransform } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
@@ -19,6 +20,7 @@ export function TransformationsPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: TransformationDraft) => void;
 }) {
+	const { t } = useLocale();
 	const [request, setRequest] = useState<TransformDraft>(props.transformations?.request ?? {});
 	const [response, setResponse] = useState<TransformDraft>(props.transformations?.response ?? {});
 	const preview = cleanEmpty({ request, response }) as TransformationDraft;
@@ -40,7 +42,7 @@ export function TransformationsPolicyEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<TransformSection
 				key={`request-${hasTransformContent(request)}`}
-				title="Request transformations"
+				title={t('Request transformations')}
 				label="request"
 				value={request}
 				help={props.help}
@@ -48,7 +50,7 @@ export function TransformationsPolicyEditor(props: {
 			/>
 			<TransformSection
 				key={`response-${hasTransformContent(response)}`}
-				title="Response transformations"
+				title={t('Response transformations')}
 				label="response"
 				value={response}
 				help={props.help}
@@ -65,6 +67,7 @@ function TransformSection(props: {
 	help: SchemaHelp;
 	onChange: (value: TransformDraft) => void;
 }) {
+	const { t } = useLocale();
 	const summary = transformSummary(props.value, props.label);
 
 	return (
@@ -75,7 +78,7 @@ function TransformSection(props: {
 			defaultOpen={hasTransformContent(props.value)}
 		>
 			<KeyValueEditor
-				label="Add headers"
+				label={t('Add headers')}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'add')}
 				values={props.value.add ?? {}}
 				keyPlaceholder="header name"
@@ -84,7 +87,7 @@ function TransformSection(props: {
 				onChange={add => props.onChange({ ...props.value, add })}
 			/>
 			<KeyValueEditor
-				label="Set headers"
+				label={t('Set headers')}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'set')}
 				values={props.value.set ?? {}}
 				keyPlaceholder="header name"
@@ -93,25 +96,25 @@ function TransformSection(props: {
 				onChange={set => props.onChange({ ...props.value, set })}
 			/>
 			<ListEditor
-				label="Remove headers"
+				label={t('Remove headers')}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'remove')}
 				values={props.value.remove ?? []}
-				placeholder="header name"
+				placeholder={t('header name')}
 				onChange={remove => props.onChange({ ...props.value, remove })}
 			/>
 			<FieldGroup
-				label="Body expression"
+				label={t('Body expression')}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'body')}
 			>
 				<MiniMonacoEditor
 					language="cel"
 					value={props.value.body ?? ''}
 					onChange={body => props.onChange({ ...props.value, body })}
-					placeholder="CEL expression"
+					placeholder={t('CEL expression')}
 				/>
 			</FieldGroup>
 			<KeyValueEditor
-				label="Metadata"
+				label={t('Metadata')}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'metadata')}
 				values={props.value.metadata ?? {}}
 				keyPlaceholder="metadata key"

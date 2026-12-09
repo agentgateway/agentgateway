@@ -17,6 +17,7 @@ import {
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
+import { useLocale } from '@/i18n';
 
 type CustomCostRow = {
 	provider: string;
@@ -47,6 +48,7 @@ type DisplayCostSource = CostCatalogSource & {
 };
 
 export function CostsPage() {
+	const { t } = useLocale();
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const rawConfig = useRawGatewayConfig();
@@ -120,8 +122,10 @@ export function CostsPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="LLM Costs"
-				description="Manage model cost catalogs used for analytics and request cost attribution."
+				title={t('LLM Costs')}
+				description={t(
+					'Manage model cost catalogs used for analytics and request cost attribution.'
+				)}
 				actions={
 					<ConfigSaveButton
 						disabled={refreshing || saving}
@@ -130,23 +134,23 @@ export function CostsPage() {
 						onClick={() => void refreshCosts()}
 					>
 						<RefreshCw size={16} />
-						Refresh base costs
+						{t('Refresh base costs')}
 					</ConfigSaveButton>
 				}
 			/>
 			{configDataLoading ? (
-				<StatusBanner state="loading" title="Loading cost configuration" />
+				<StatusBanner state="loading" title={t('Loading cost configuration')} />
 			) : configDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={t('Configuration API unavailable')}>
 					{configDataError.message}
 				</StatusBanner>
 			) : catalogQuery.forbidden ? (
-				<StatusBanner state="warn" title="Database catalog is hidden">
-					Your access does not include viewing the database cost catalog.
+				<StatusBanner state="warn" title={t('Database catalog is hidden')}>
+					{t('Your access does not include viewing the database cost catalog.')}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="Cost refresh failed">
+				<StatusBanner state="bad" title={t('Cost refresh failed')}>
 					{error}
 				</StatusBanner>
 			) : null}
@@ -154,10 +158,11 @@ export function CostsPage() {
 			<Panel>
 				<div className="editor-title">
 					<div>
-						<h3>Catalog sources</h3>
+						<h3>{t('Catalog sources')}</h3>
 						<p>
-							Sources are merged in order. Database sources load first, and later file sources
-							override them.
+							{t(
+								'Sources are merged in order. Database sources load first, and later file sources override them.'
+							)}
 						</p>
 					</div>
 				</div>
@@ -169,31 +174,35 @@ export function CostsPage() {
 						dataSource={sources.map((source, key) => ({ ...source, key }))}
 						columns={[
 							{
-								title: 'Storage',
+								title: t('Storage'),
 								key: 'storage',
 								render: (_, source) => <Tag>{source.storage}</Tag>
 							},
 							{
-								title: 'Source',
+								title: t('Source'),
 								key: 'source',
-								render: (_, source) => <code>{source.label}</code>
+								render: (_, source) => <code>{t(source.label)}</code>
 							},
-							{ title: 'Type', key: 'type', render: (_, source) => sourceType(source) }
+							{ title: t('Type'), key: 'type', render: (_, source) => sourceType(source) }
 						]}
 					/>
 				) : !customCostsUnavailable ? (
 					<EmptyState
-						title="Using the embedded cost catalog"
-						description="Agentgateway includes a built-in catalog of model pricing. Refresh the base catalog to get the latest pricing data."
+						title={t('Using the embedded cost catalog')}
+						description={t(
+							'Agentgateway includes a built-in catalog of model pricing. Refresh the base catalog to get the latest pricing data.'
+						)}
 					/>
 				) : null}
 			</Panel>
 			<Panel>
 				<div className="editor-title">
 					<div>
-						<h3>Custom costs</h3>
+						<h3>{t('Custom costs')}</h3>
 						<p>
-							Inline overrides stored in this gateway configuration. Values are USD per 1M tokens.
+							{t(
+								'Inline overrides stored in this gateway configuration. Values are USD per 1M tokens.'
+							)}
 						</p>
 					</div>
 					<div className="button-row compact">
@@ -207,7 +216,7 @@ export function CostsPage() {
 										setEditingCustom(false);
 									}}
 								>
-									Cancel
+									{t('Cancel')}
 								</Button>
 								<Button
 									type="primary"
@@ -215,19 +224,19 @@ export function CostsPage() {
 									disabled={customCostsUnavailable || refreshing}
 									onClick={() => void saveCustomCosts()}
 								>
-									Save
+									{t('Save')}
 								</Button>
 							</>
 						) : (
 							<Button disabled={customCostsUnavailable} onClick={() => setEditingCustom(true)}>
-								Edit
+								{t('Edit')}
 							</Button>
 						)}
 					</div>
 				</div>
 				{customError ? (
-					<StatusBanner state="bad" title="Invalid custom costs">
-						{customError}
+					<StatusBanner state="bad" title={t('Invalid custom costs')}>
+						{t(customError)}
 					</StatusBanner>
 				) : null}
 				<Table
@@ -242,12 +251,12 @@ export function CostsPage() {
 					}))}
 					columns={[
 						...CUSTOM_COST_COLUMNS.map(column => ({
-							title: column.title,
+							title: t(column.title),
 							key: column.field,
 							render: (_: unknown, row: CustomCostRow & { key: number }) =>
 								editingCustom ? (
 									<Input
-										aria-label={column.title}
+										aria-label={t(column.title)}
 										className={column.rate ? 'cost-rate-input' : undefined}
 										value={row[column.field]}
 										placeholder={column.placeholder}
@@ -265,12 +274,12 @@ export function CostsPage() {
 							? [
 									{
 										key: 'actions',
-										onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+										onHeaderCell: () => ({ 'aria-label': t('Actions') }),
 										width: 56,
 										render: (_: unknown, row: CustomCostRow & { key: number }) => (
 											<Button
 												danger
-												aria-label="Remove custom cost"
+												aria-label={t('Remove custom cost')}
 												icon={<Trash2 size={15} />}
 												onClick={() =>
 													setCustomDraft(current =>
@@ -290,7 +299,7 @@ export function CostsPage() {
 							icon={<Plus size={16} />}
 							onClick={() => setCustomDraft(current => [...current, emptyCustomCostRow()])}
 						>
-							Add model cost
+							{t('Add model cost')}
 						</Button>
 					</div>
 				) : null}

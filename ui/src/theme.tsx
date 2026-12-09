@@ -1,6 +1,9 @@
 import { App as AntApp, theme as antdTheme, ConfigProvider, type ThemeConfig } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import type { ReactNode } from 'react';
 import { createContext, useContext, useEffect, useState } from 'react';
+
+import { useLocale } from '@/i18n';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -267,6 +270,7 @@ export function useTheme() {
 }
 
 export function ThemeProvider(props: { children: ReactNode }) {
+	const { locale } = useLocale();
 	const [theme, setTheme] = useState(initialTheme);
 	useEffect(() => {
 		document.documentElement.dataset.theme = theme;
@@ -280,6 +284,7 @@ export function ThemeProvider(props: { children: ReactNode }) {
 		<ThemeContext.Provider value={{ theme, toggleTheme }}>
 			{/* virtual={false}: virtual lists render options without role="option". */}
 			<ConfigProvider
+				locale={locale === 'zh-CN' ? zhCN : undefined}
 				theme={themeConfig(theme)}
 				virtual={false}
 				wave={{ disabled: true }}

@@ -29,6 +29,7 @@ import { useMemo, useState } from 'react';
 
 import { EditorValueContext } from '@/components/EditorContracts';
 import { Drawer, DrawerSaveButton, EmptyState, Tooltip, YamlBlock } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 import { PolicyEditorBody, type PolicyEditorKind, usePolicyRaw } from '@/policies/PolicyDrawer';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
@@ -143,6 +144,7 @@ export function TrafficPolicySection(props: {
 	policies?: Record<string, unknown> | null;
 	onChange: (policies: Record<string, unknown> | null) => void;
 }) {
+	const { t } = useLocale();
 	const help = useSchemaHelp();
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [selected, setSelected] = useState<string | null>(null);
@@ -174,9 +176,9 @@ export function TrafficPolicySection(props: {
 		return catalog.map(policy => ({
 			...policy,
 			enabled: policyEnabled(props.policies, policy.key),
-			summary: policySummary(props.policies, policy.key)
+			summary: policySummary(props.policies, policy.key, t)
 		}));
-	}, [catalog, props.policies]);
+	}, [catalog, props.policies, t]);
 	const selectedMeta = items.find(item => item.key === selected);
 	const enabled = items.filter(item => item.enabled);
 	const grouped = useMemo(() => groupTrafficPolicies(items), [items]);
@@ -212,7 +214,7 @@ export function TrafficPolicySection(props: {
 							? enabled
 									.map(policy => `${policy.title}${policy.summary ? `: ${policy.summary}` : ''}`)
 									.join(' · ')
-							: 'No policies configured'}
+							: t('No policies configured')}
 					</small>
 				</span>
 				<ChevronRight size={17} />
@@ -249,6 +251,7 @@ function TrafficPolicyCatalog(props: {
 	policies?: Record<string, unknown> | null;
 	onOpen: (key: string) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className="traffic-policy-drawer-stack">
 			{props.grouped.length ? (
@@ -257,7 +260,7 @@ function TrafficPolicyCatalog(props: {
 						className="policy-page-section traffic-policy-catalog-section"
 						key={section.title}
 					>
-						<h3>{section.title}</h3>
+						<h3>{t(section.title)}</h3>
 						<div className="traffic-policy-catalog-grid">
 							{section.policies.map(policy => (
 								<TrafficPolicyTile key={policy.key} policy={policy} onOpen={props.onOpen} />
@@ -267,13 +270,13 @@ function TrafficPolicyCatalog(props: {
 				))
 			) : (
 				<EmptyState
-					title="No policy fields"
-					description="No schema properties are available for this policy object."
+					title={t('No policy fields')}
+					description={t('No schema properties are available for this policy object.')}
 				/>
 			)}
 			{props.policies ? (
 				<details className="nested-details">
-					<summary>Current policy YAML</summary>
+					<summary>{t('Current policy YAML')}</summary>
 					<YamlBlock value={props.policies} />
 				</details>
 			) : null}
@@ -282,6 +285,7 @@ function TrafficPolicyCatalog(props: {
 }
 
 function TrafficPolicyTile(props: { policy: TrafficPolicyItem; onOpen: (key: string) => void }) {
+	const { t } = useLocale();
 	const Icon = props.policy.icon;
 	return (
 		<Button
@@ -295,11 +299,11 @@ function TrafficPolicyTile(props: { policy: TrafficPolicyItem; onOpen: (key: str
 				<Icon size={17} />
 			</span>
 			<span>
-				<strong>{props.policy.title}</strong>
-				<small>{props.policy.summary || props.policy.description}</small>
+				<strong>{t(props.policy.title)}</strong>
+				<small>{props.policy.summary ? t(props.policy.summary) : props.policy.description}</small>
 			</span>
 			<Tag color={props.policy.enabled ? 'success' : undefined}>
-				{props.policy.enabled ? 'enabled' : 'disabled'}
+				{t(props.policy.enabled ? 'enabled' : 'disabled')}
 			</Tag>
 		</Button>
 	);
@@ -314,6 +318,7 @@ function TrafficPolicyEditorDrawer(props: {
 	onClose: () => void;
 	onSave: (value: unknown) => void;
 }) {
+	const { t } = useLocale();
 	const enabled = policyEnabled(props.policies, props.policy.key);
 	const policy = usePolicyRaw({
 		formId: props.formId,
@@ -323,23 +328,23 @@ function TrafficPolicyEditorDrawer(props: {
 	});
 	return (
 		<Drawer
-			title={props.policy.title}
+			title={t(props.policy.title)}
 			variant="nested"
 			onClose={props.onClose}
 			raw={props.policy.customEditor ? policy.raw : undefined}
 			headerActions={
 				<>
-					<Tooltip content="Back to policies">
+					<Tooltip content={t('Back to policies')}>
 						<Button
-							aria-label="Back to policies"
+							aria-label={t('Back to policies')}
 							icon={<ArrowLeft size={17} />}
 							onClick={props.onBack}
 						/>
 					</Tooltip>
-					<Tooltip content={enabled ? 'Delete policy' : 'Policy is not enabled'}>
+					<Tooltip content={enabled ? t('Delete policy') : t('Policy is not enabled')}>
 						<Button
 							danger
-							aria-label="Delete policy"
+							aria-label={t('Delete policy')}
 							disabled={!enabled}
 							icon={<Trash2 size={17} />}
 							onClick={() => props.onSave(null)}
@@ -350,7 +355,7 @@ function TrafficPolicyEditorDrawer(props: {
 			footer={
 				<DrawerSaveButton onClick={policy.submit}>
 					<Save size={16} />
-					Save
+					{t('Save')}
 				</DrawerSaveButton>
 			}
 		>

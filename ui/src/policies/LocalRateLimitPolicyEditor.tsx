@@ -5,6 +5,7 @@ import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/componen
 import { EnumSelector } from '@/components/EnumSelector';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { RateLimitSpec } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import type { LocalRateLimitConfig, LocalRateLimitDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -15,6 +16,7 @@ export function LocalRateLimitPolicyEditor(props: {
 	saving: boolean;
 	onSave: (rateLimit: LocalRateLimitDraft) => void;
 }) {
+	const { t } = useLocale();
 	const first = Array.isArray(props.localRateLimit) ? props.localRateLimit[0] : undefined;
 	const [type, setType] = useState(first?.type ?? 'requests');
 	const [maxTokens, setMaxTokens] = useState(String(first?.maxTokens ?? 100));
@@ -50,22 +52,22 @@ export function LocalRateLimitPolicyEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<div className="form-grid">
 				<FieldGroup
-					label="Limit type"
+					label={t('Limit type')}
 					tooltip={props.help.field<RateLimitSpec>('RateLimitSpec', 'type')}
 				>
 					<EnumSelector
-						ariaLabel="Limit type"
+						ariaLabel={t('Limit type')}
 						value={type}
 						options={[
 							{
 								value: 'requests',
-								label: 'Requests',
-								description: 'Limit by request count.'
+								label: t('Requests'),
+								description: t('Limit by request count.')
 							},
 							{
 								value: 'tokens',
-								label: 'Tokens',
-								description: 'Limit by token count.'
+								label: t('Tokens'),
+								description: t('Limit by token count.')
 							}
 						]}
 						schema={props.help.node(['$defs', 'RateLimitSpec', 'properties', 'type'])}
@@ -73,7 +75,7 @@ export function LocalRateLimitPolicyEditor(props: {
 					/>
 				</FieldGroup>
 				<Field
-					label="Fill interval"
+					label={t('Fill interval')}
 					tooltip={props.help.field<RateLimitSpec>('RateLimitSpec', 'fillInterval')}
 				>
 					<Input
@@ -83,7 +85,7 @@ export function LocalRateLimitPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Max tokens"
+					label={t('Max tokens')}
 					tooltip={props.help.field<RateLimitSpec>('RateLimitSpec', 'maxTokens')}
 				>
 					<InputNumber
@@ -92,7 +94,7 @@ export function LocalRateLimitPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Tokens per fill"
+					label={t('Tokens per fill')}
 					tooltip={props.help.field<RateLimitSpec>('RateLimitSpec', 'tokensPerFill')}
 				>
 					<InputNumber

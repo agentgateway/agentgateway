@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 
 import { formatNumber } from '@/components/Primitives';
+import { useLocale } from '@/i18n';
 import type { AnalyticsGroup, AnalyticsTimeBucket, LogFilters, TimeRange } from '@/types';
 
 export type AnalyticsDimension = 'model' | 'user' | 'group' | 'provider' | 'userAgent';
@@ -33,11 +34,12 @@ export function AnalyticsTimelineChart(props: {
 	series: Array<{ key: string; label: string; color: string }>;
 	measure: AnalyticsMeasure;
 }) {
+	const { t } = useLocale();
 	const xTicks = analyticsAxisTicks(props.data);
 	return (
 		<div className="analytics-chart-frame">
 			{props.data.length ? null : (
-				<div className="activity-empty">No analytics in the selected window.</div>
+				<div className="activity-empty">{t('No analytics in the selected window.')}</div>
 			)}
 			<ResponsiveContainer width="100%" height="100%">
 				<RechartsBarChart data={props.data} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
@@ -95,12 +97,13 @@ export function AnalyticsBreakdownChart(props: {
 	data: AnalyticsBreakdownRow[];
 	measure: AnalyticsMeasure;
 }) {
+	const { t } = useLocale();
 	const contentHeight = Math.max(180, props.data.length * 34 + 40);
 	const viewportHeight = Math.min(520, contentHeight);
 	return (
 		<div className="analytics-chart-frame compact horizontal breakdown">
 			{props.data.length ? null : (
-				<div className="activity-empty">No analytics in the selected window.</div>
+				<div className="activity-empty">{t('No analytics in the selected window.')}</div>
 			)}
 			<div className="analytics-breakdown-scroll" style={{ maxHeight: viewportHeight }}>
 				<div className="analytics-breakdown-chart" style={{ height: contentHeight }}>
@@ -215,6 +218,7 @@ function AnalyticsBreakdownTooltip(props: {
 	payload?: Array<{ payload?: AnalyticsBreakdownRow }>;
 	measure: AnalyticsMeasure;
 }) {
+	const { t } = useLocale();
 	const item = props.payload?.[0]?.payload;
 	if (!props.active || !item) return null;
 	return (
@@ -222,16 +226,18 @@ function AnalyticsBreakdownTooltip(props: {
 			<strong>{item.name}</strong>
 			<span>
 				<i style={{ background: item.color }} />
-				{measureLabel(props.measure)}
+				{t(measureLabel(props.measure))}
 				<code>{formatMeasureValue(item.value ?? 0, props.measure)}</code>
 			</span>
 			<span>
 				<i style={{ background: '#64748b' }} />
-				Tokens<code>{formatNumber(item.tokens ?? 0)}</code>
+				{t('Tokens')}
+				<code>{formatNumber(item.tokens ?? 0)}</code>
 			</span>
 			<span>
 				<i style={{ background: '#64748b' }} />
-				Calls<code>{formatNumber(item.requests ?? 0)}</code>
+				{t('Calls')}
+				<code>{formatNumber(item.requests ?? 0)}</code>
 			</span>
 		</div>
 	);
@@ -402,7 +408,9 @@ export function analyticsTimelineData(
 	timeRange: TimeRange,
 	bucketSeconds: number,
 	dimensions: AnalyticsDimension[],
-	measure: AnalyticsMeasure
+	measure: AnalyticsMeasure,
+	locale?: string,
+	totalLabel = 'Total'
 ) {
 	const now = Date.now();
 	const start = timeRange.from ? new Date(timeRange.from).getTime() : now - 24 * 60 * 60 * 1000;
@@ -414,7 +422,7 @@ export function analyticsTimelineData(
 	const bucketCount = Math.max(1, Math.ceil(rangeMs / bucketMs));
 	const dayMs = 24 * 60 * 60 * 1000;
 	const axisFormatter = new Intl.DateTimeFormat(
-		undefined,
+		locale,
 		bucketMs >= dayMs
 			? { month: 'short', day: 'numeric' }
 			: rangeMs > 48 * 60 * 60 * 1000
@@ -425,7 +433,7 @@ export function analyticsTimelineData(
 					}
 	);
 	const tooltipFormatter = new Intl.DateTimeFormat(
-		undefined,
+		locale,
 		bucketMs >= dayMs
 			? { month: 'short', day: 'numeric' }
 			: rangeMs > 48 * 60 * 60 * 1000
@@ -465,7 +473,7 @@ export function analyticsTimelineData(
 			dimensions.map(dimension => [dimension, analyticsGroupValue(bucket.group, dimension)])
 		);
 		if (dimensions.length > 0 && !Object.values(values).some(Boolean)) continue;
-		const label = analyticsDisplayName(values);
+		const label = dimensions.length ? analyticsDisplayName(values) : totalLabel;
 		const key = `series_${stableSeriesKey(label)}`;
 		const tokens = bucket.totalTokens;
 		const requests = bucket.requests;
@@ -516,7 +524,8 @@ export type AnalyticsBreakdownRow = {
 export function analyticsBreakdownData(
 	usage: AnalyticsGroup[],
 	dimensions: AnalyticsDimension[],
-	measure: AnalyticsMeasure
+	measure: AnalyticsMeasure,
+	totalLabel = 'Total'
 ): AnalyticsBreakdownRow[] {
 	const merged = new Map<
 		string,
@@ -527,7 +536,7 @@ export function analyticsBreakdownData(
 			dimensions.map(dimension => [dimension, analyticsGroupValue(item.group, dimension)])
 		);
 		if (dimensions.length > 0 && !Object.values(values).some(Boolean)) continue;
-		const name = analyticsDisplayName(values);
+		const name = dimensions.length ? analyticsDisplayName(values) : totalLabel;
 		const current = merged.get(name) ?? {
 			name,
 			tokens: 0,

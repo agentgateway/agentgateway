@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 
 import configSchema from '@/generated/schema.json';
+import { type Translate, useLocale } from '@/i18n';
 
 type JsonObject = { [key: string]: unknown };
 const schema = configSchema as JsonObject;
@@ -33,6 +34,7 @@ type DeepPathOne<T> = T extends Primitive
 			: never;
 
 export type SchemaHelp = {
+	translate: Translate;
 	node(path: Array<string | number>): unknown;
 	resolve(node: unknown): unknown;
 	description(path: Array<string | number>, fallback?: string): string | undefined;
@@ -75,8 +77,12 @@ const helpOverrides: Record<string, string> = {
 };
 
 export function useSchemaHelp(): SchemaHelp {
-	return useMemo(
-		() => ({
+	const { t } = useLocale();
+	return useMemo(() => {
+		const localize = (description?: string) =>
+			description === undefined ? undefined : t(description);
+		return {
+			translate: t,
 			node(path: Array<string | number>) {
 				return readPath(schema, path);
 			},
@@ -85,22 +91,24 @@ export function useSchemaHelp(): SchemaHelp {
 			},
 			description(path: Array<string | number>, fallback?: string) {
 				const key = path.join('.');
-				return helpOverrides[key] ?? schemaDescription(schema, path) ?? fallback;
+				return localize(helpOverrides[key] ?? schemaDescription(schema, path) ?? fallback);
 			},
 			definition(defName: string, fallback?: string) {
-				return schemaDescription(schema, ['$defs', defName]) ?? fallback;
+				return localize(schemaDescription(schema, ['$defs', defName]) ?? fallback);
 			},
 			fieldNode<T>(defName: string, propertyPath: DeepPath<T>) {
 				return propertyNode(schema, defName, splitPropertyPath(propertyPath));
 			},
 			field<T>(defName: string, propertyPath: DeepPath<T>, fallback?: string) {
-				return propertyDescription(schema, defName, splitPropertyPath(propertyPath)) ?? fallback;
+				return localize(
+					propertyDescription(schema, defName, splitPropertyPath(propertyPath)) ?? fallback
+				);
 			},
 			propertyNode(defName: string, propertyPath: string[]) {
 				return propertyNode(schema, defName, propertyPath);
 			},
 			propertyDescription(defName: string, propertyPath: string[], fallback?: string) {
-				return propertyDescription(schema, defName, propertyPath) ?? fallback;
+				return localize(propertyDescription(schema, defName, propertyPath) ?? fallback);
 			},
 			objectProperties(path: Array<string | number>) {
 				const value = readPath(schema, path);
@@ -109,9 +117,8 @@ export function useSchemaHelp(): SchemaHelp {
 				if (!properties || typeof properties !== 'object') return [];
 				return Object.keys(properties);
 			}
-		}),
-		[]
-	);
+		};
+	}, [t]);
 }
 
 function schemaDescription(schema: JsonObject | null, path: Array<string | number>) {

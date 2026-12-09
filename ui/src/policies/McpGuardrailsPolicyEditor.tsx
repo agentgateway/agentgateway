@@ -12,6 +12,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { EmptyState, Field, FieldGroup, StatusBanner } from '@/components/Primitives';
 import type { Processor } from '@/gateway-config';
+import { useLocale } from '@/i18n';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { cleanEmpty } from '@/policies/policyUtils';
 import type { McpGuardrailsDraft } from '@/policies/types';
@@ -77,6 +78,7 @@ export function McpGuardrailsPolicyEditor(props: {
 	saving: boolean;
 	onSave: (guardrails: McpGuardrailsDraft) => void;
 }) {
+	const { t } = useLocale();
 	const [initial] = useState(() => initialProcessors(props.guardrails));
 	const [processors, setProcessors] = useState<ProcessorDraft[]>(initial ?? []);
 	const [errors, setErrors] = useState<Record<number, string>>({});
@@ -151,20 +153,22 @@ export function McpGuardrailsPolicyEditor(props: {
 					<strong>
 						{processors.length} {processors.length === 1 ? 'processor' : 'processors'}
 					</strong>
-					<small>Processors run in order; the first rejection stops the request.</small>
+					<small>{t('Processors run in order; the first rejection stops the request.')}</small>
 				</div>
 				<Button icon={<Plus size={16} />} onClick={addProcessor}>
-					Add processor
+					{t('Add processor')}
 				</Button>
 			</div>
 
 			{processors.length === 0 ? (
 				<EmptyState
-					title="No MCP guardrail processors"
-					description="Add a remote policy service or CEL expression to inspect MCP requests and responses."
+					title={t('No MCP guardrail processors')}
+					description={t(
+						'Add a remote policy service or CEL expression to inspect MCP requests and responses.'
+					)}
 					action={
 						<Button type="primary" icon={<Plus size={16} />} onClick={addProcessor}>
-							Add processor
+							{t('Add processor')}
 						</Button>
 					}
 				/>
@@ -180,16 +184,19 @@ export function McpGuardrailsPolicyEditor(props: {
 									{processor.kind === 'remote' ? <Server size={16} /> : <Braces size={16} />}
 								</span>
 								<div className="mcp-processor-title">
-									<strong>Processor {index + 1}</strong>
+									<strong>
+										{t('Processor ')}
+										{index + 1}
+									</strong>
 									<code>{processorSummary(processor)}</code>
 								</div>
 								{processor.kind === 'remote' ? (
 									<Tag color={processor.failureMode === 'failOpen' ? 'warning' : undefined}>
-										{processor.failureMode === 'failOpen' ? 'Fail open' : 'Fail closed'}
+										{processor.failureMode === 'failOpen' ? t('Fail open') : t('Fail closed')}
 									</Tag>
 								) : (
 									<Tag color={processor.action === 'reject' ? 'warning' : undefined}>
-										{processor.action === 'reject' ? 'Reject' : 'Transform'}
+										{processor.action === 'reject' ? t('Reject') : t('Transform')}
 									</Tag>
 								)}
 								<Button
@@ -198,13 +205,16 @@ export function McpGuardrailsPolicyEditor(props: {
 									icon={<Trash2 size={14} />}
 									onClick={() => removeProcessor(index)}
 								>
-									Delete
+									{t('Delete')}
 								</Button>
 							</div>
 
-							<FieldGroup label="Type" tooltip={props.help.field<Processor>('Processor', 'kind')}>
+							<FieldGroup
+								label={t('Type')}
+								tooltip={props.help.field<Processor>('Processor', 'kind')}
+							>
 								<EnumSelector
-									ariaLabel={`Processor ${index + 1} type`}
+									ariaLabel={t('Processor {value1} type', { value1: index + 1 })}
 									value={processor.kind}
 									options={kindOptions}
 									schema={props.help.fieldNode<Processor>('Processor', 'kind')}
@@ -214,7 +224,10 @@ export function McpGuardrailsPolicyEditor(props: {
 
 							{processor.kind === 'remote' ? (
 								<div className="mcp-processor-controls">
-									<Field label="Host" tooltip={props.help.field<Processor>('Processor', 'host')}>
+									<Field
+										label={t('Host')}
+										tooltip={props.help.field<Processor>('Processor', 'host')}
+									>
 										<Input
 											value={processor.host}
 											onChange={event => updateProcessor(index, { host: event.target.value })}
@@ -222,11 +235,11 @@ export function McpGuardrailsPolicyEditor(props: {
 										/>
 									</Field>
 									<FieldGroup
-										label="Failure mode"
+										label={t('Failure mode')}
 										tooltip={props.help.field<Processor>('Processor', 'failureMode')}
 									>
 										<EnumSelector
-											ariaLabel={`Processor ${index + 1} failure mode`}
+											ariaLabel={t('Processor {value1} failure mode', { value1: index + 1 })}
 											value={processor.failureMode}
 											options={failureOptions}
 											schema={props.help.fieldNode<Processor>('Processor', 'failureMode')}
@@ -255,7 +268,7 @@ export function McpGuardrailsPolicyEditor(props: {
 
 							{processor.kind === 'remote' ? (
 								<KeyValueEditor
-									label="Metadata"
+									label={t('Metadata')}
 									tooltip={props.help.field<Processor>('Processor', 'metadata')}
 									values={processor.metadata}
 									keyPlaceholder="metadata key"
@@ -272,7 +285,7 @@ export function McpGuardrailsPolicyEditor(props: {
 			)}
 
 			{error ? (
-				<StatusBanner state="bad" title="Invalid MCP guardrails policy">
+				<StatusBanner state="bad" title={t('Invalid MCP guardrails policy')}>
 					{error}
 				</StatusBanner>
 			) : null}
@@ -285,6 +298,7 @@ function MethodPhaseEditor(props: {
 	help: SchemaHelp;
 	onChange: (methods: Record<string, Phase>) => void;
 }) {
+	const { t } = useLocale();
 	const [method, setMethod] = useState('');
 	const [phase, setPhase] = useState<Phase>('request');
 	const entries = Object.entries(props.methods);
@@ -297,7 +311,10 @@ function MethodPhaseEditor(props: {
 	}
 
 	return (
-		<FieldGroup label="Method phases" tooltip={props.help.field<Processor>('Processor', 'methods')}>
+		<FieldGroup
+			label={t('Method phases')}
+			tooltip={props.help.field<Processor>('Processor', 'methods')}
+		>
 			<div className="mcp-method-editor">
 				{entries.length ? (
 					<div className="mcp-method-list">
@@ -316,28 +333,28 @@ function MethodPhaseEditor(props: {
 										props.onChange(next);
 									}}
 								>
-									Remove
+									{t('Remove')}
 								</Button>
 							</div>
 						))}
 					</div>
 				) : (
-					<div className="empty-inline">No MCP methods configured.</div>
+					<div className="empty-inline">{t('No MCP methods configured.')}</div>
 				)}
 				<div className="mcp-method-add-row">
 					<Input
 						value={method}
 						onChange={event => setMethod(event.target.value)}
-						placeholder="tools/call, prompts/*, or *"
+						placeholder={t('tools/call, prompts/*, or *')}
 					/>
 					<EnumSelector
-						ariaLabel="Phase"
+						ariaLabel={t('Phase')}
 						value={phase}
 						options={phaseOptions}
 						schema={props.help.node(['$defs', 'Phase'])}
 						onChange={value => setPhase(value as Phase)}
 					/>
-					<Button onClick={add}>Add</Button>
+					<Button onClick={add}>{t('Add')}</Button>
 				</div>
 			</div>
 		</FieldGroup>
@@ -350,12 +367,13 @@ function ExpressionControls(props: {
 	help: SchemaHelp;
 	onChange: (patch: Partial<ProcessorDraft>) => void;
 }) {
+	const { t } = useLocale();
 	const { processor } = props;
 	return (
 		<div className="policy-editor-stack">
 			<FieldGroup
-				label="Condition"
-				hint="Optional. When empty, the action applies to every matched method."
+				label={t('Condition')}
+				hint={t('Optional. When empty, the action applies to every matched method.')}
 				tooltip={props.help.propertyDescription('Processor', ['condition'])}
 			>
 				<MiniMonacoEditor
@@ -363,12 +381,12 @@ function ExpressionControls(props: {
 					language="cel"
 					value={processor.condition}
 					onChange={condition => props.onChange({ condition })}
-					placeholder={'mcp.tool.name == "delete_repo"'}
+					placeholder={t('mcp.tool.name == "delete_repo"')}
 				/>
 			</FieldGroup>
-			<FieldGroup label="Action">
+			<FieldGroup label={t('Action')}>
 				<EnumSelector
-					ariaLabel={`Processor ${props.index + 1} action`}
+					ariaLabel={t('Processor {value1} action', { value1: props.index + 1 })}
 					value={processor.action}
 					options={actionOptions}
 					schema={props.help.node(['$defs', 'Processor', 'oneOf', 1])}
@@ -377,25 +395,25 @@ function ExpressionControls(props: {
 			</FieldGroup>
 			{processor.action === 'reject' ? (
 				<Field
-					label="Reject message"
+					label={t('Reject message')}
 					tooltip={props.help.propertyDescription('Processor', ['reject'])}
 				>
 					<Input
 						value={processor.reject}
 						onChange={event => props.onChange({ reject: event.target.value })}
-						placeholder="This tool is not allowed"
+						placeholder={t('This tool is not allowed')}
 					/>
 				</Field>
 			) : (
 				<FieldGroup
-					label="Transform"
+					label={t('Transform')}
 					tooltip={props.help.propertyDescription('Processor', ['transform'])}
 				>
 					<MiniMonacoEditor
 						language="cel"
 						value={processor.transform}
 						onChange={transform => props.onChange({ transform })}
-						placeholder={'merge(mcp.params, {"arguments": {...}})'}
+						placeholder={t('merge(mcp.params, {"arguments": {...}})')}
 					/>
 				</FieldGroup>
 			)}
