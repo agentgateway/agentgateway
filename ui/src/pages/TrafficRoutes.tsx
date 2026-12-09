@@ -35,6 +35,7 @@ import {
 	useConfigDumpMode,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpdateConfig,
@@ -464,6 +465,12 @@ function GatewayRoutesEditorPage() {
 	const saveError = upsertResource.error?.message ?? deleteResource.error?.message ?? null;
 	const saved = upsertResource.isSuccess || deleteResource.isSuccess;
 
+	const editingRow = useLoadedRow(
+		editing?.kind === 'tcp' ? tcpRouteQuery.data?.resources : routeQuery.data?.resources,
+		editing?.kind === 'tcp' ? 'traffic.tcpRoute' : 'traffic.route',
+		editing?.resourceId
+	);
+
 	function openAddRoute(kind: RouteKind) {
 		const gatewayOptions = kind === 'http' ? httpGatewayOptions : tcpGatewayOptions;
 		setEditing({
@@ -668,7 +675,8 @@ function GatewayRoutesEditorPage() {
 										...route,
 										name
 									},
-									previousId: nextEditing.resourceId
+									previousId: nextEditing.resourceId,
+									row: editingRow
 								},
 								{ onSuccess: closeEditor }
 							);
@@ -681,7 +689,8 @@ function GatewayRoutesEditorPage() {
 										...route,
 										name
 									},
-									previousId: nextEditing.resourceId
+									previousId: nextEditing.resourceId,
+									row: editingRow
 								},
 								{ onSuccess: closeEditor }
 							);

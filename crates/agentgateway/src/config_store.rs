@@ -83,6 +83,8 @@ pub enum ConfigResourceError {
 	NotFound(String),
 	#[error("config store changed during validation (expected generation {expected}, found {found})")]
 	GenerationConflict { expected: i64, found: i64 },
+	#[error("{0}")]
+	StaleRevision(String),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]

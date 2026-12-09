@@ -28,6 +28,7 @@ import {
 	resetFinishedSaves,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpdateConfig,
@@ -109,6 +110,12 @@ export function TrafficGatewaysPage() {
 	const isLoading = runtime.isLoading || gatewayQuery.isLoading;
 	const error = runtime.error ?? gatewayQuery.error ?? rawConfig.error;
 
+	const editingRow = useLoadedRow(
+		gatewayQuery.data?.resources,
+		'traffic.gateway',
+		activeGateway?.previousName ?? activeListener?.gatewayName
+	);
+
 	function closeDrawer() {
 		setDrawer(null, 'replace');
 	}
@@ -123,7 +130,8 @@ export function TrafficGatewaysPage() {
 			{
 				kind: 'traffic.gateway',
 				value: { name: draft.name, ...cleanGateway(draft.gateway) },
-				previousId: draft.previousName
+				previousId: draft.previousName,
+				row: editingRow
 			},
 			{ onSuccess: closeDrawer }
 		);
@@ -150,7 +158,9 @@ export function TrafficGatewaysPage() {
 			{
 				kind: 'traffic.gateway',
 				value: { name: gatewayName, ...cleanGateway(gateway) },
-				previousId: gatewayName
+				previousId: gatewayName,
+				// Row actions save without opening a drawer.
+				row: editingRow?.id === gatewayName ? editingRow : undefined
 			},
 			{ onSuccess: closeDrawer }
 		);

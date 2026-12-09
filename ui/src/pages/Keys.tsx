@@ -43,6 +43,7 @@ import {
 	useBudgetStatus,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpsertConfigResource,
@@ -134,6 +135,22 @@ export function KeysPage() {
 		return hybrid && resource?.source === 'database' ? resource.id : undefined;
 	}
 
+	const editingRow = useLoadedRow(
+		keyResources,
+		'llm.apiKey',
+		keyResources.find(resource => keyValue(resource.value) === activeEditing?.previousKey)?.id
+	);
+	const deletingRow = useLoadedRow(
+		keyResources,
+		'llm.apiKey',
+		deleteKey ? keyResource(deleteKey)?.id : undefined
+	);
+	const policyRow = useLoadedRow(
+		policyQuery.data?.resources,
+		'llm.policy',
+		advancedOpen || disablePolicyOpen ? 'apiKey' : undefined
+	);
+
 	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
 		const previous = previousKey ? keys.find(item => keyValue(item) === previousKey) : undefined;
 		const previousId = previous ? keyResource(previous)?.id : undefined;
@@ -142,7 +159,7 @@ export function KeysPage() {
 			value.metadata = withoutServerMetadata(metadataObject(value.metadata));
 		}
 		upsertResource.mutate(
-			{ kind: 'llm.apiKey', value, previousId },
+			{ kind: 'llm.apiKey', value, previousId, row: editingRow },
 			{
 				onSuccess: response => {
 					closeKeyDrawer();
@@ -161,7 +178,7 @@ export function KeysPage() {
 		const id = keyResource(key)?.id;
 		if (!id) return;
 		deleteResource.mutate(
-			{ kind: 'llm.apiKey', id },
+			{ kind: 'llm.apiKey', id, row: deletingRow },
 			{
 				onSuccess: () => setDeleteKey(null)
 			}
@@ -189,7 +206,7 @@ export function KeysPage() {
 			setDisablePolicyOpen(false);
 			closeKeyDrawer();
 		};
-		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey' }, { onSuccess });
+		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey', row: policyRow }, { onSuccess });
 	}
 
 	return (
@@ -468,7 +485,8 @@ export function KeysPage() {
 							{
 								kind: 'llm.policy',
 								id: 'apiKey',
-								value: nextPolicy
+								value: nextPolicy,
+								row: policyRow
 							},
 							{ onSuccess: closeKeyDrawer }
 						);

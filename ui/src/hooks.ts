@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import { ApiError } from '@/api/base';
@@ -6,6 +6,7 @@ import { getBudgetStatus } from '@/api/budgetsApi';
 import { getConfig, getRawConfig, writeConfig, writeRawConfig } from '@/api/configApi';
 import { getConfigDump } from '@/api/configDumpApi';
 import {
+	type ConfigResource,
 	type ConfigResourceKind,
 	type ConfigResourceValue,
 	deleteConfigResource,
@@ -345,13 +346,71 @@ export function useEnableSurface() {
 	});
 }
 
+/**
+ * The row of `kind/id` as it was when its editor or dialog opened, to pass as a write's `row`.
+ * Pass no `id` while closed. Not for an editor that stays open after saving: its row goes stale.
+ */
+export function useLoadedRow(
+	resources: ConfigResource[] | undefined,
+	kind: ConfigResourceKind,
+	id: string | undefined
+) {
+	const [loaded, setLoaded] = useState<{ id: string; row?: ConfigResource }>();
+	const current = id ? resources?.find(row => row.kind === kind && row.id === id) : undefined;
+	// Reads the list once per open, or once it loads, and then ignores its refetches.
+	if (loaded?.id !== id || (current && !loaded?.row)) {
+		setLoaded(id ? { id, row: current } : undefined);
+	}
+	return loaded?.id === id ? loaded?.row : current;
+}
+
+/**
+ * The revision an item write sends as `If-Match`: that of the row the editor loaded, so a change
+ * made since then fails; else that of the lists on screen.
+ */
+function loadedRevision(
+	queryClient: QueryClient,
+	kind: ConfigResourceKind,
+	id: string,
+	row: ConfigResource | undefined
+) {
+	if (row) return row.revision;
+	return queryClient
+		.getQueriesData<{ resources: ConfigResource[] }>({
+			queryKey: ['configResources'],
+			type: 'active'
+		})
+		.flatMap(([, data]) => data?.resources ?? [])
+		.find(row => row.kind === kind && row.id === id)?.revision;
+}
+
+/** Runs an item write, refreshing the config views and explaining the failure when its revision is stale. */
+async function withStaleWriteRefresh<T>(
+	queryClient: QueryClient,
+	write: () => Promise<T>
+): Promise<T> {
+	try {
+		return await write();
+	} catch (err) {
+		if (!(err instanceof ApiError && err.status === 412)) throw err;
+		invalidateConfigViews(queryClient);
+		throw new Error(
+			'This resource changed after you opened it. Reopen it to load the latest version, then reapply your changes.'
+		);
+	}
+}
+
 export function useUpsertConfigResource() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async (input: UpsertConfigResourceInput) => {
 			await requireWritableRuntime(queryClient);
-			if (input.previousId) {
-				return updateConfigResource(input.kind, input.previousId, input.value);
+			const previousId = input.previousId;
+			if (previousId) {
+				const revision = loadedRevision(queryClient, input.kind, previousId, input.row);
+				return withStaleWriteRefresh(queryClient, () =>
+					updateConfigResource(input.kind, previousId, input.value, revision)
+				);
 			}
 			return putConfigResources(input.kind, [input.value]);
 		},
@@ -364,15 +423,20 @@ type UpsertConfigResourceInput = {
 		kind: K;
 		value: ConfigResourceValue<K>;
 		previousId?: string;
+		/** The row of `previousId` as the editor loaded it. */
+		row?: ConfigResource;
 	};
 }[ConfigResourceKind];
 
 export function useDeleteConfigResource() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: { kind: ConfigResourceKind; id: string }) => {
+		mutationFn: async (input: { kind: ConfigResourceKind; id: string; row?: ConfigResource }) => {
 			await requireWritableRuntime(queryClient);
-			return deleteConfigResource(input.kind, input.id);
+			const revision = loadedRevision(queryClient, input.kind, input.id, input.row);
+			return withStaleWriteRefresh(queryClient, () =>
+				deleteConfigResource(input.kind, input.id, revision)
+			);
 		},
 		onSuccess: () => invalidateConfigViews(queryClient)
 	});
@@ -381,9 +445,17 @@ export function useDeleteConfigResource() {
 export function useUpsertPolicyResource() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: { kind: PolicyResourceKind; id: string; value: unknown }) => {
+		mutationFn: async (input: {
+			kind: PolicyResourceKind;
+			id: string;
+			value: unknown;
+			row?: ConfigResource;
+		}) => {
 			await requireWritableRuntime(queryClient);
-			return updateConfigResource(input.kind, input.id, input.value);
+			const revision = loadedRevision(queryClient, input.kind, input.id, input.row);
+			return withStaleWriteRefresh(queryClient, () =>
+				updateConfigResource(input.kind, input.id, input.value, revision)
+			);
 		},
 		onSuccess: () => invalidateConfigViews(queryClient)
 	});
