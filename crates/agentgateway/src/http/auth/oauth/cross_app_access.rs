@@ -6,17 +6,18 @@ use tracing::warn;
 use super::TokenCacheConfig;
 use super::cache::InMemoryTokenCache;
 use super::{
-	ChainedExchange, OAuthClientAuth, OAuthGrantType, OAuthTokenExchangeAuth, OAuthTokenType,
+	GrantRedemption, OAuthClientAuth, OAuthGrantType, OAuthTokenExchangeAuth, OAuthTokenType,
 	TokenSpec, default_token_cache, deserialize_token_cache, proto_token_type,
 	token_cache_from_proto,
 };
 use crate::http::auth::AuthorizationLocation;
+use crate::http::oauth::TOKEN_TYPE_ACCESS;
 use crate::types::agent::{
 	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
 };
 use crate::types::agent_xds::{Diagnostics, authorization_location, resolve_simple_reference};
 use crate::types::proto::{ProtoError, agent};
-use crate::{apply, schema};
+use crate::{apply, schema, schema_enum};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(from = "CrossAppAccessAuthConfig")]
@@ -56,19 +57,21 @@ impl serde::Serialize for CrossAppAccessAuth {
 pub(super) struct CrossAppAccessAuthConfig {
 	/// The user's IdP authorization server, used for the RFC 8693 token exchange.
 	pub(super) identity_provider: CrossAppAccessEndpoint,
-	/// The resource authorization server, which exchanges the ID-JAG for an access token.
+	/// Authorization server that redeems the grant for an access token.
 	pub(super) resource_authorization_server: CrossAppAccessEndpoint,
-	/// Identifier of the resource authorization server. The issued ID-JAG is bound to this audience.
+	/// Grant audience, set to the resource authorization server's identifier.
 	pub(super) audience: String,
-	/// `resource` parameters naming the protected resource APIs.
+	/// Grant profile for the first exchange. Defaults to `idJag`.
+	#[serde(default, skip_serializing_if = "CrossAppAccessProfile::is_default")]
+	pub(super) profile: CrossAppAccessProfile,
+	/// `resource` parameters naming the protected resource APIs. Sent to the identity provider for
+	/// `idJag`, and when redeeming the grant for `identityChaining`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub(super) resources: Vec<String>,
-	/// `scope` values requested when obtaining the ID-JAG from the identity provider, sent
-	/// space-delimited.
+	/// Scopes requested from the identity provider for the grant.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub(super) scopes: Vec<String>,
-	/// `scope` values requested when exchanging the ID-JAG for an access token. When unset,
-	/// inherits `scopes`. When empty, omits `scope`.
+	/// Scopes for grant redemption. Defaults to `scopes`. An empty list omits `scope`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(super) access_token_scopes: Option<Vec<String>>,
 	/// Subject token sent to the identity provider. Defaults to an OpenID Connect ID token read
@@ -84,6 +87,47 @@ pub(super) struct CrossAppAccessAuthConfig {
 	)]
 	#[cfg_attr(feature = "schema", schemars(with = "Option<TokenCacheConfig>"))]
 	pub(super) cache: Option<InMemoryTokenCache>,
+}
+
+// TODO(mk): Settle the naming before this leaves POC. `idJag` matches ID-JAG's registered grant
+// profile, but ID-JAG profiles Identity Chaining, so `identityChaining` names the base framework
+// rather than a sibling profile (perhaps `jwtGrant`). Keep a `requested_token_type` the AS requires
+// as a separate setting, not a new value.
+#[apply(schema_enum!)]
+#[derive(Default)]
+pub enum CrossAppAccessProfile {
+	/// Request `id-jag` and require it as `issued_token_type`. Accept `token_type=N_A` or no `token_type`.
+	#[default]
+	IdJag,
+	/// Omit `requested_token_type` and require `issued_token_type=jwt` and `token_type=N_A`.
+	IdentityChaining,
+}
+
+impl CrossAppAccessProfile {
+	fn is_default(&self) -> bool {
+		*self == Self::default()
+	}
+
+	pub(super) fn requested_token_type(self) -> Option<OAuthTokenType> {
+		match self {
+			Self::IdJag => Some(OAuthTokenType::IdJag),
+			Self::IdentityChaining => None,
+		}
+	}
+
+	pub(super) fn issued_token_type(self) -> OAuthTokenType {
+		match self {
+			Self::IdJag => OAuthTokenType::IdJag,
+			Self::IdentityChaining => OAuthTokenType::Jwt,
+		}
+	}
+
+	pub(super) fn grant_name(self) -> &'static str {
+		match self {
+			Self::IdJag => "id-jag",
+			Self::IdentityChaining => "identity chaining jwt grant",
+		}
+	}
 }
 
 #[apply(schema!)]
@@ -119,12 +163,11 @@ fn is_default_subject_token_type(token_type: &OAuthTokenType) -> bool {
 
 impl From<CrossAppAccessAuthConfig> for CrossAppAccessAuth {
 	fn from(config: CrossAppAccessAuthConfig) -> Self {
-		// Cross App Access is the RFC 8693 ID-JAG leg (to the IdP) chained into the RFC 7523
-		// jwt-bearer leg (to the resource AS).
 		let CrossAppAccessAuthConfig {
 			identity_provider,
 			resource_authorization_server,
 			audience,
+			profile,
 			resources,
 			scopes,
 			access_token_scopes,
@@ -137,8 +180,18 @@ impl From<CrossAppAccessAuthConfig> for CrossAppAccessAuth {
 			client_auth,
 		} = identity_provider;
 		let CrossAppAccessSubjectToken { source, token_type } = subject_token.unwrap_or_default();
-		let chained_scopes = access_token_scopes.unwrap_or_else(|| scopes.clone());
-		let chained_exchange = resource_authorization_server.into_chained_exchange(chained_scopes);
+		let redemption_scopes = access_token_scopes.unwrap_or_else(|| scopes.clone());
+		// An ID-JAG carries the protected resource, so it is requested from the IdP. Identity
+		// Chaining names the protected resource when the grant is redeemed (draft §2.4.1).
+		let (grant_resources, redemption_resources) = match profile {
+			CrossAppAccessProfile::IdJag => (resources, Vec::new()),
+			CrossAppAccessProfile::IdentityChaining => (Vec::new(), resources),
+		};
+		let grant_redemption = resource_authorization_server.into_grant_redemption(
+			profile,
+			redemption_scopes,
+			redemption_resources,
+		);
 		let oauth = OAuthTokenExchangeAuth {
 			target,
 			path,
@@ -147,11 +200,11 @@ impl From<CrossAppAccessAuthConfig> for CrossAppAccessAuth {
 			actor_token: None,
 			audiences: vec![audience],
 			scopes,
-			resources,
-			requested_token_type: Some(OAuthTokenType::IdJag),
+			resources: grant_resources,
+			requested_token_type: profile.requested_token_type(),
 			client_auth: Some(client_auth),
 			additional_params: BTreeMap::new(),
-			chained_exchange: Some(chained_exchange),
+			grant_redemption: Some(grant_redemption),
 			authorization_location: AuthorizationLocation::default(),
 			cache,
 		};
@@ -164,26 +217,30 @@ impl CrossAppAccessAuth {
 		if self.audience().is_empty() {
 			return Err("crossAppAccess audience must not be empty".into());
 		}
-		if self.oauth.subject_token.token_type == OAuthTokenType::IdJag {
-			return Err("crossAppAccess subjectToken tokenType id-jag is not supported".into());
+		match (self.profile(), &self.oauth.subject_token.token_type) {
+			(_, OAuthTokenType::IdJag) => {
+				return Err("crossAppAccess subjectToken tokenType id-jag is not supported".into());
+			},
+			(CrossAppAccessProfile::IdentityChaining, OAuthTokenType::IdToken) => {
+				warn!(
+					"crossAppAccess identityChaining usually needs subjectToken.tokenType {TOKEN_TYPE_ACCESS}"
+				);
+			},
+			_ => {},
 		}
 		self.validate_endpoint_paths()?;
 		self.warn_on_unreachable_access_token_scopes();
 		self.oauth.validate_load()
 	}
 
-	// The ID-JAG's `scope` claim is the ceiling for the chained leg; asking for more invites
-	// `invalid_scope`. Warn only: the IdP may grant broader scopes than requested.
-	// TODO(mk): report via `Diagnostics` so the control plane can map this back to the source
-	// resource, alongside the rest of the oauth validation.
+	// Warn because the IdP may grant scopes beyond those requested.
+	// TODO(mk): Use Diagnostics to attach the warning to its source resource.
 	fn warn_on_unreachable_access_token_scopes(&self) {
-		let Some(chained_exchange) = &self.oauth.chained_exchange else {
-			return;
-		};
 		if self.oauth.scopes.is_empty() {
 			return;
 		}
-		let unreachable = chained_exchange
+		let unreachable = self
+			.grant_redemption()
 			.scopes
 			.iter()
 			.filter(|scope| !self.oauth.scopes.contains(scope))
@@ -192,7 +249,7 @@ impl CrossAppAccessAuth {
 		if !unreachable.is_empty() {
 			warn!(
 				scopes = unreachable.join(" "),
-				"crossAppAccess accessTokenScopes requests scopes absent from scopes; the ID-JAG is granted only scopes, so the resource authorization server is likely to reject the exchange with invalid_scope"
+				"crossAppAccess accessTokenScopes not in scopes; expect invalid_scope"
 			);
 		}
 	}
@@ -206,24 +263,25 @@ impl CrossAppAccessAuth {
 			.unwrap_or_default()
 	}
 
+	pub(super) fn profile(&self) -> CrossAppAccessProfile {
+		self.grant_redemption().profile
+	}
+
 	pub(in crate::http::auth) fn oauth_token_exchange(&self) -> &OAuthTokenExchangeAuth {
 		&self.oauth
 	}
 
 	fn config_for_serialize(&self) -> Result<CrossAppAccessAuthConfig, String> {
-		let chained_exchange = self
-			.oauth
-			.chained_exchange
-			.as_ref()
-			.ok_or_else(|| "cross app access auth must have a chained token exchange".to_string())?;
+		let grant_redemption = self.grant_redemption();
 		let client_auth = self
 			.oauth
 			.client_auth
 			.as_ref()
 			.ok_or_else(|| "cross app access identity provider must have client auth".to_string())?;
-		let chained_client_auth = chained_exchange.client_auth.as_ref().ok_or_else(|| {
-			"cross app access resource authorization server must have client auth".to_string()
-		})?;
+		let redemption_client_auth = grant_redemption
+			.client_auth
+			.as_ref()
+			.expect("cross app access grant redemption always has client auth");
 		let audience = match self.oauth.audiences.as_slice() {
 			[audience] => audience.clone(),
 			audiences => {
@@ -241,19 +299,23 @@ impl CrossAppAccessAuth {
 				client_auth: client_auth.clone(),
 			},
 			resource_authorization_server: CrossAppAccessEndpoint {
-				target: chained_exchange.target.clone(),
-				path: chained_exchange.path.clone(),
-				client_auth: chained_client_auth.clone(),
+				target: grant_redemption.target.clone(),
+				path: grant_redemption.path.clone(),
+				client_auth: redemption_client_auth.clone(),
 			},
 			audience,
+			profile: grant_redemption.profile,
 			subject_token: Some(CrossAppAccessSubjectToken {
 				source: self.oauth.subject_token.source.clone(),
 				token_type: self.oauth.subject_token.token_type.clone(),
 			}),
-			resources: self.oauth.resources.clone(),
+			resources: match grant_redemption.profile {
+				CrossAppAccessProfile::IdJag => self.oauth.resources.clone(),
+				CrossAppAccessProfile::IdentityChaining => grant_redemption.resources.clone(),
+			},
 			scopes: self.oauth.scopes.clone(),
-			access_token_scopes: (chained_exchange.scopes != self.oauth.scopes)
-				.then(|| chained_exchange.scopes.clone()),
+			access_token_scopes: (grant_redemption.scopes != self.oauth.scopes)
+				.then(|| grant_redemption.scopes.clone()),
 			cache: self.oauth.cache.clone(),
 		})
 	}
@@ -265,18 +327,21 @@ impl CrossAppAccessAuth {
 				self.oauth.path
 			));
 		}
-		match &self.oauth.chained_exchange {
-			Some(chained_exchange)
-				if !chained_exchange.path.is_empty() && !chained_exchange.path.starts_with('/') =>
-			{
-				return Err(format!(
-					"crossAppAccess.resourceAuthorizationServer.path {:?} must start with /",
-					chained_exchange.path
-				));
-			},
-			_ => {},
+		let redemption_path = &self.grant_redemption().path;
+		if !redemption_path.is_empty() && !redemption_path.starts_with('/') {
+			return Err(format!(
+				"crossAppAccess.resourceAuthorizationServer.path {redemption_path:?} must start with /"
+			));
 		}
 		Ok(())
+	}
+
+	fn grant_redemption(&self) -> &GrantRedemption {
+		self
+			.oauth
+			.grant_redemption
+			.as_ref()
+			.expect("cross app access always has a grant redemption")
 	}
 
 	pub(crate) fn from_proto(
@@ -309,6 +374,8 @@ impl CrossAppAccessAuth {
 				diagnostics,
 			)?,
 			audience: t.audience,
+			// TODO(mk): Carry the grant profile through xDS.
+			profile: CrossAppAccessProfile::IdJag,
 			resources: t.resources,
 			scopes: t.scopes,
 			access_token_scopes: t.access_token_scopes.map(|scopes| scopes.values),
@@ -366,16 +433,20 @@ impl CrossAppAccessEndpoint {
 		})
 	}
 
-	// The root ID-JAG exchange sends configured resources to the IdP; the resulting
-	// assertion binds the resource, so the chained jwt-bearer leg omits `resource`.
-	fn into_chained_exchange(self, scopes: Vec<String>) -> ChainedExchange {
-		ChainedExchange {
+	fn into_grant_redemption(
+		self,
+		profile: CrossAppAccessProfile,
+		scopes: Vec<String>,
+		resources: Vec<String>,
+	) -> GrantRedemption {
+		GrantRedemption {
+			profile,
 			target: self.target,
 			path: self.path,
 			client_auth: Some(self.client_auth),
 			audiences: Vec::new(),
 			scopes,
-			resources: Vec::new(),
+			resources,
 			additional_params: BTreeMap::new(),
 		}
 	}

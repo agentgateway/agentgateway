@@ -36,7 +36,7 @@ use cache::InMemoryTokenCache;
 pub use client_auth::{OAuthClientAuth, OAuthClientAuthMethod, PrivateKeyJwt};
 pub use client_credentials::OAuthClientCredentialsAuth;
 pub(super) use client_credentials::apply_client_credentials;
-pub use cross_app_access::CrossAppAccessAuth;
+pub use cross_app_access::{CrossAppAccessAuth, CrossAppAccessProfile};
 pub(crate) use transport::FetchError;
 
 /// Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token
@@ -107,22 +107,24 @@ pub struct OAuthTokenExchangeAuth {
 	cache: Option<InMemoryTokenCache>,
 
 	// --- internal ---
-	// Optional RFC 7523 jwt-bearer hop used internally by ID-JAG.
 	#[serde(skip)]
-	chained_exchange: Option<ChainedExchange>,
+	grant_redemption: Option<GrantRedemption>,
 }
 
 #[serde_with::serde_as]
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ChainedExchange {
-	/// Backend serving the chained RFC 7523 token endpoint and policies used when connecting to it.
+struct GrantRedemption {
+	/// Determines which grant the first exchange may return.
+	#[serde(skip)]
+	profile: CrossAppAccessProfile,
+	/// Backend serving the grant redemption token endpoint and policies used when connecting to it.
 	#[serde(flatten)]
 	target: SimpleBackendReferenceWithPoliciesAndPath,
 	/// Token endpoint path on the backend; defaults to "/".
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	path: String,
-	/// Client authentication used when calling the chained token endpoint.
+	/// Client authentication used when calling the grant redemption token endpoint.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	client_auth: Option<OAuthClientAuth>,
 	/// `audience` parameters naming the target services at the authorization server.
@@ -134,17 +136,17 @@ struct ChainedExchange {
 	/// `resource` parameters with the target service URIs.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	resources: Vec<String>,
-	/// Extra form parameters appended to the chained token request.
+	/// Extra form parameters appended to the grant redemption token request.
 	/// Values are CEL expressions evaluated against the incoming request.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	additional_params: BTreeMap<String, Arc<cel::Expression>>,
 }
 
-impl ChainedExchange {
+impl GrantRedemption {
 	fn validate_load(&self) -> Result<(), String> {
 		if !self.path.is_empty() && !self.path.starts_with('/') {
 			return Err(format!(
-				"chained_exchange.path {:?} must start with /",
+				"grant_redemption.path {:?} must start with /",
 				self.path
 			));
 		}
@@ -152,8 +154,8 @@ impl ChainedExchange {
 		if let Some(client_auth) = &self.client_auth {
 			client_auth.validate_load()?;
 		}
-		warn_on_invalid_resources("chained oauth token exchange", &self.resources);
-		warn_on_invalid_scopes("chained oauth token exchange scopes", &self.scopes);
+		warn_on_invalid_resources("oauth grant redemption", &self.resources);
+		warn_on_invalid_scopes("oauth grant redemption scopes", &self.scopes);
 		validate_additional_params(&self.additional_params)?;
 		Ok(())
 	}
@@ -221,17 +223,25 @@ impl OAuthTokenExchangeAuth {
 		warn_on_invalid_scopes("oauth token exchange scopes", &self.scopes);
 		validate_additional_params(&self.additional_params)?;
 
-		if let Some(chained_exchange) = &self.chained_exchange {
-			chained_exchange.validate_load()?;
+		if let Some(grant_redemption) = &self.grant_redemption {
+			grant_redemption.validate_load()?;
 			if self.grant_type != OAuthGrantType::TokenExchange {
-				return Err("chained_exchange is only valid with the token-exchange grant".into());
+				return Err("grant_redemption is only valid with the token-exchange grant".into());
 			}
-			if self.requested_token_type != Some(OAuthTokenType::IdJag) {
-				return Err("chained_exchange currently requires requested_token_type id-jag".into());
+			let profile = grant_redemption.profile;
+			if self.requested_token_type != profile.requested_token_type() {
+				return Err(format!(
+					"grant_redemption for {} requires requested_token_type {}",
+					profile.grant_name(),
+					profile
+						.requested_token_type()
+						.as_ref()
+						.map_or("to be unset", OAuthTokenType::as_str)
+				));
 			}
 		}
 		if self.requested_token_type == Some(OAuthTokenType::IdJag) {
-			if self.chained_exchange.is_none() {
+			if self.grant_redemption.is_none() {
 				return Err(
 					"requested_token_type id-jag is only supported by backendAuth.crossAppAccess".into(),
 				);
@@ -337,7 +347,7 @@ impl OAuthTokenExchangeAuth {
 			requested_token_type,
 			client_auth,
 			additional_params,
-			chained_exchange: None,
+			grant_redemption: None,
 			authorization_location,
 			cache,
 		};
@@ -350,12 +360,6 @@ impl OAuthTokenExchangeAuth {
 			OAuthGrantType::TokenExchange => self.requested_token_type.clone(),
 			OAuthGrantType::JwtBearer => None,
 		}
-	}
-
-	// We expect the authorization server to issue exactly the token type we
-	// requested, so the expected issued type mirrors the requested param.
-	fn expected_issued_token_type(&self) -> Option<OAuthTokenType> {
-		self.requested_token_type_param()
 	}
 
 	pub(super) fn cel_expressions(&self) -> impl Iterator<Item = &cel::Expression> {
@@ -411,13 +415,13 @@ impl OAuthTokenExchangeAuth {
 			debug!("oauth token exchange additional parameter evaluation failed: {e}");
 			ProxyError::InvalidRequest
 		})?;
-		let chained_extra_params = self
-			.chained_exchange
+		let grant_redemption_params = self
+			.grant_redemption
 			.as_ref()
-			.map(|chained_exchange| chained_exchange.evaluate_additional_params(req))
+			.map(|grant_redemption| grant_redemption.evaluate_additional_params(req))
 			.transpose()
 			.map_err(|e| {
-				debug!("oauth chained token exchange additional parameter evaluation failed: {e}");
+				debug!("oauth grant redemption additional parameter evaluation failed: {e}");
 				ProxyError::InvalidRequest
 			})?
 			.unwrap_or_default();
@@ -427,7 +431,7 @@ impl OAuthTokenExchangeAuth {
 			subject_token_type: self.subject_token.token_type.clone(),
 			actor,
 			extra_params,
-			chained_extra_params,
+			grant_redemption_params,
 			cache_context: vec![],
 		})
 	}
@@ -769,18 +773,8 @@ struct ExchangeRequest {
 	/// RFC 8693 delegation actor token and its token type, when configured.
 	actor: Option<(SecretString, OAuthTokenType)>,
 	extra_params: Vec<(String, String)>,
-	chained_extra_params: Vec<(String, String)>,
+	grant_redemption_params: Vec<(String, String)>,
 	cache_context: Vec<String>,
-}
-
-impl ExchangeRequest {
-	fn jwt_bearer_assertion(assertion: SecretString, extra_params: Vec<(String, String)>) -> Self {
-		Self {
-			subject_token: assertion,
-			extra_params,
-			..Default::default()
-		}
-	}
 }
 
 #[derive(Clone, Debug)]
@@ -896,13 +890,13 @@ pub(super) async fn apply_identity_assertion(
 	let oauth = auth.oauth_token_exchange();
 	let client = PolicyClient::new(inputs.clone()).with_parent(req);
 
-	trace!(audience = %auth.audience(), "performing ID-JAG identity assertion exchange");
+	trace!(audience = %auth.audience(), profile = ?auth.profile(), "performing cross app access exchange");
 	let access_token = fetch_token(&client, oauth, oauth.build_exchange_request(req)?)
 		.await
 		.map_err(FetchError::into_proxy_error)?;
 
 	let explicit = oauth.insert_exchanged_token(req, access_token.expose_secret())?;
-	trace!("attached ID-JAG exchanged access token");
+	trace!("attached cross app access exchanged access token");
 	Ok(explicit)
 }
 
@@ -1030,25 +1024,26 @@ async fn fetch_token_uncached(
 	client: &PolicyClient,
 	auth: &OAuthTokenExchangeAuth,
 	req: &ExchangeRequest,
-) -> Result<transport::TokenEndpointResponse, FetchError> {
-	let first = transport::request_token_via_backend(
-		client,
-		&transport::ConfiguredTokenEndpoint::from(auth),
-		req,
-	)
-	.await?;
-	let Some(chained_exchange) = &auth.chained_exchange else {
-		return Ok(first);
+) -> Result<transport::BackendAccessToken, FetchError> {
+	let endpoint = transport::ConfiguredTokenEndpoint::from(auth);
+	let Some(grant_redemption) = &auth.grant_redemption else {
+		return transport::request_backend_token(
+			client,
+			&endpoint,
+			req,
+			auth.requested_token_type_param().as_ref(),
+		)
+		.await;
 	};
-	let chained_req =
-		ExchangeRequest::jwt_bearer_assertion(first.access_token, req.chained_extra_params.clone());
-	transport::request_token_via_backend(
+	let grant = transport::request_grant(client, &endpoint, req, grant_redemption.profile).await?;
+	transport::request_backend_token(
 		client,
-		&transport::ConfiguredTokenEndpoint::from(chained_exchange),
-		&chained_req,
+		&transport::ConfiguredTokenEndpoint::from(grant_redemption),
+		&ExchangeRequest::redeem(grant, req.grant_redemption_params.clone()),
+		None,
 	)
 	.await
-	.map_err(FetchError::chained_exchange)
+	.map_err(FetchError::grant_redemption)
 }
 
 #[cfg(test)]
