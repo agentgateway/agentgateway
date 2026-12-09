@@ -36,9 +36,9 @@ export function llmGatewayOrigin(endpoint: RuntimeEndpoint | undefined) {
 }
 
 // The UI on the gateway it's attached to, or null when the config doesn't attach it to one.
-export function uiGatewayUrl(endpoint: RuntimeEndpoint | undefined, basePath = '') {
+export function uiGatewayUrl(endpoint: RuntimeEndpoint | undefined) {
 	if (endpoint?.kind !== 'listener') return null;
-	return `${gatewayOrigin(endpoint.port, endpoint.scheme)}${basePath}/ui/`;
+	return `${gatewayOrigin(endpoint.port, endpoint.scheme)}/ui/`;
 }
 
 export function mcpGatewayUrl(endpoint: RuntimeEndpoint | undefined, path = '/mcp') {

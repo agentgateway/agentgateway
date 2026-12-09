@@ -189,7 +189,9 @@ export function Shell() {
 				<Layout.Content className="content">
 					{runtime.data?.ui.servedByAdmin && !dumpMode && !config.isPending && (
 						<AdminPortBanner
-							url={uiGatewayUrl(sections?.endpoints.ui, config.data?.ui?.basePath ?? undefined)}
+							url={uiGatewayUrl(sections?.endpoints.ui)}
+							basePath={config.data?.ui?.basePath ?? undefined}
+							hasUiSection={sections?.ui ?? false}
 							configLoaded={config.isSuccess}
 						/>
 					)}
@@ -211,14 +213,33 @@ export function Shell() {
 	);
 }
 
-function AdminPortBanner({ url, configLoaded }: { url: string | null; configLoaded: boolean }) {
+function AdminPortBanner({
+	url,
+	basePath,
+	hasUiSection,
+	configLoaded
+}: {
+	url: string | null;
+	basePath?: string;
+	hasUiSection: boolean;
+	configLoaded: boolean;
+}) {
 	return (
 		<StatusBanner state="warn" title="Use the gateway UI">
 			The admin port still serves this UI, but it's legacy. Some features, like the playgrounds,
 			don't work here.{' '}
-			{url ? (
+			{url && basePath ? (
+				<>
+					Open it through your reverse proxy at <code>{`${basePath}/ui/`}</code>.
+				</>
+			) : url ? (
 				<>
 					Open it at <a href={url}>{url}</a>.
+				</>
+			) : hasUiSection ? (
+				<>
+					Your <code>ui</code> section isn't attached to a gateway. Set <code>ui.gateways</code>, or
+					add a gateway named <code>default</code>.
 				</>
 			) : configLoaded ? (
 				<>

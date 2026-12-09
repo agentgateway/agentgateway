@@ -34,6 +34,9 @@ export const playgroundRequestHeaders: Record<CorsTarget, string[]> = {
 	mcp: ['content-type', 'authorization', 'mcp-session-id']
 };
 
+// Browsers send these without a preflight, so allowHeaders needn't list them.
+const safelistedHeaders = new Set(['accept', 'accept-language', 'content-language']);
+
 // Mirrors the gateway's CORS policy for the playground's uncredentialed POSTs.
 // POST is a safelisted method, so allowMethods doesn't matter.
 export function corsNeedsUpdate(
@@ -43,7 +46,10 @@ export function corsNeedsUpdate(
 	extraHeaders: string[] = []
 ) {
 	if (!cors) return true;
-	const headers = [...playgroundRequestHeaders[target], ...extraHeaders];
+	const headers = [
+		...playgroundRequestHeaders[target],
+		...extraHeaders.filter(header => !safelistedHeaders.has(header.toLowerCase()))
+	];
 	return (
 		!originAllowed(cors.allowOrigins, origin) ||
 		!allows(cors.allowHeaders, headers) ||

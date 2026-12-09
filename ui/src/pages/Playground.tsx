@@ -538,8 +538,8 @@ export function PlaygroundPage() {
 						)
 					}
 				>
-					Add {currentOrigin()} to the LLM CORS policy so this playground can call the gateway from
-					the browser.
+					The LLM CORS policy blocks this playground's requests. Allow {currentOrigin()} and all
+					headers to fix it.
 				</StatusBanner>
 			) : null}
 			{needsMcpCors ? (
@@ -558,8 +558,8 @@ export function PlaygroundPage() {
 						)
 					}
 				>
-					Add {currentOrigin()} to the MCP CORS policy so the playground can list and call MCP tools
-					from the browser.
+					The MCP CORS policy blocks this playground's tool requests. Allow {currentOrigin()} and
+					all headers, and expose Mcp-Session-Id.
 				</StatusBanner>
 			) : null}
 			{!configDataLoading && !configDataError && modelOptions.length === 0 ? (

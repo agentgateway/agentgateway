@@ -2069,6 +2069,20 @@ details summary {
 	line-height: normal;
 }
 
+.status-banner.ant-alert .ant-alert-description a {
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.status-banner.ant-alert .ant-alert-description a:hover {
+	color: color-mix(in srgb, var(--accent) 85%, var(--text));
+}
+
+.status-banner.ant-alert .ant-alert-description a:active {
+	color: color-mix(in srgb, var(--accent) 70%, var(--text));
+}
+
 .status-banner.ant-alert .ant-alert-title:only-child {
 	margin-bottom: 0;
 }

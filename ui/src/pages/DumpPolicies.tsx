@@ -25,7 +25,9 @@ type TargetedPolicy = {
 
 export function DumpPoliciesPage() {
 	const mode = useConfigDumpMode();
-	const hybrid = useRuntimeInfo().data?.ui.configStoreMode === 'hybrid';
+	const runtimeUi = useRuntimeInfo().data?.ui;
+	const hybrid = runtimeUi?.configStoreMode === 'hybrid';
+	const xds = runtimeUi?.gatewayMode === 'xds';
 	const [selectedKey, setSelectedKey] = useStickyQueryParam('policy');
 	const dumpMode = mode.data?.mode === 'dump';
 	const policies = (mode.data?.dump?.policies ?? []).filter(isTargetedPolicy);
@@ -46,8 +48,12 @@ export function DumpPoliciesPage() {
 					<StatusBanner state="bad" title="Config dump unavailable">
 						{mode.error.message}
 					</StatusBanner>
+				) : !dumpMode && xds ? (
+					<StatusBanner state="bad" title="Config dump unavailable">
+						The gateway gets its config over XDS, but its config dump couldn't be read.
+					</StatusBanner>
 				) : !dumpMode ? (
-					<StatusBanner state="warn" title="Only available with XDS">
+					<StatusBanner state="info" title="Only available with XDS">
 						This gateway runs from {hybrid ? 'a config file and a database' : 'a config file'}.
 						Top-level runtime policies appear here when the gateway gets its config over XDS.
 					</StatusBanner>
