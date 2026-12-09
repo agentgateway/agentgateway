@@ -166,7 +166,7 @@ impl App {
 		}
 
 		authorization_policies.register(log.cel.ctx());
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log.cel.ctx().maybe_buffer_request_body(&mut req).await?;
 
 		// `response` is not valid here, since we run authz first
 		// MCP context is added later. The context is inserted after

@@ -99,6 +99,7 @@ impl ProxyError {
 			ProxyError::RequestLimitExceeded => ProxyResponseReason::Overload,
 			ProxyError::RequestBodyBufferFailed(_) => ProxyResponseReason::InvalidRequest,
 			ProxyError::ResponseBodyBufferFailed(_) => ProxyResponseReason::UpstreamFailure,
+			ProxyError::RequestBodyReadFailed(_) => ProxyResponseReason::RequestBodyReadFailed,
 		}
 	}
 }
@@ -127,6 +128,8 @@ pub enum ProxyResponseReason {
 	Internal,
 	/// The client supplied an invalid request
 	InvalidRequest,
+	/// The request body could not be read
+	RequestBodyReadFailed,
 	/// JWT authentication failed
 	JwtAuth,
 	/// OIDC processing failed
@@ -307,6 +310,8 @@ pub enum ProxyError {
 	RequestBodyBufferFailed(anyhow::Error),
 	#[error("response body buffering failed: {0}")]
 	ResponseBodyBufferFailed(anyhow::Error),
+	#[error("reading request body failed: {0}")]
+	RequestBodyReadFailed(anyhow::Error),
 	#[error("request upgrade failed, backend tried {1:?} but {0:?} was requested")]
 	UpgradeFailed(Option<HeaderValue>, Option<HeaderValue>),
 	#[error("mcp: {0}")]
@@ -509,6 +514,7 @@ impl ProxyError {
 			ProxyError::MethodNotAllowed => "method not allowed",
 			ProxyError::RequestBodyBufferFailed(_) => "request body too large",
 			ProxyError::ResponseBodyBufferFailed(_) => "upstream response too large",
+			ProxyError::RequestBodyReadFailed(_) => "could not read request body",
 		};
 		msg.into()
 	}
@@ -544,6 +550,7 @@ impl ProxyError {
 			ProxyError::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
 			ProxyError::RequestBodyBufferFailed(_) => StatusCode::PAYLOAD_TOO_LARGE,
 			ProxyError::ResponseBodyBufferFailed(_) => StatusCode::BAD_GATEWAY,
+			ProxyError::RequestBodyReadFailed(_) => StatusCode::BAD_REQUEST,
 
 			ProxyError::JwtAuthenticationFailure(http::jwt::TokenError::CredentialRemoval(_)) => {
 				StatusCode::INTERNAL_SERVER_ERROR
