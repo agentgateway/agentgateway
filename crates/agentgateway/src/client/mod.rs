@@ -344,7 +344,7 @@ async fn dial(
 	backend: &crate::BackendConfig,
 ) -> Result<Socket, http::Error> {
 	match target {
-		Target::UnixSocket(uds) => Socket::dial_unix(uds, backend)
+		Target::UnixSocket(uds) => Socket::dial_unix(uds)
 			.await
 			.map_err(crate::http::Error::new),
 		_ => Socket::dial(ep, backend)
@@ -377,13 +377,8 @@ impl Connector {
 		let stream = match transport {
 			Transport::Plain(_) => {
 				let mut backend_config = (*self.backend_config).clone();
-				if let Some(tcp) = tcp.as_ref() {
-					if let Some(connect_timeout) = tcp.connect_timeout {
-						backend_config.connect_timeout = connect_timeout;
-					}
-					if let Some(keepalives) = tcp.keepalives.as_ref() {
-						backend_config.keepalives = keepalives.clone();
-					}
+				if let Some(keepalives) = tcp.as_ref().and_then(|tcp| tcp.keepalives.as_ref()) {
+					backend_config.keepalives = keepalives.clone();
 				}
 				dial(&target, ep, &backend_config).await?
 			},
@@ -744,12 +739,7 @@ impl Client {
 
 			"started"
 		);
-		let upstream = self
-			.connector
-			.clone()
-			.connect(target, dest, connection, false)
-			.await
-			.map_err(ProxyError::UpstreamTCPCallFailed)?;
+		let upstream = self.connect_unpooled(target, dest, connection).await?;
 
 		agent_core::copy::copy_bidirectional(source, upstream, &agent_core::copy::ConnectionResult {})
 			.await
@@ -789,12 +779,33 @@ impl Client {
 			)?;
 		}
 		let dest = resolution.socket_addr();
-		self
-			.connector
-			.clone()
-			.connect(target, dest, connection, false)
-			.await
-			.map_err(ProxyError::UpstreamTCPCallFailed)
+		self.connect_unpooled(target, dest, connection).await
+	}
+
+	/// Establishes a connection outside the pool, bounded by the connect timeout that the pool
+	/// applies to its own connections.
+	async fn connect_unpooled(
+		&self,
+		target: Target,
+		dest: SocketAddr,
+		connection: ConnectionConfig,
+	) -> Result<Socket, ProxyError> {
+		let timeout = connection
+			.tcp
+			.as_ref()
+			.and_then(|tcp| tcp.connect_timeout)
+			.unwrap_or(self.connector.backend_config.connect_timeout);
+		let mut connector = self.connector.clone();
+		let connect = connector.connect(target, dest, connection, false);
+		match tokio::time::timeout(timeout, connect).await {
+			Ok(res) => res.map_err(ProxyError::UpstreamTCPCallFailed),
+			Err(_) => Err(ProxyError::UpstreamTCPCallFailed(http::Error::new(
+				std::io::Error::new(
+					std::io::ErrorKind::TimedOut,
+					format!("connection establishment timed out after {timeout:?}"),
+				),
+			))),
+		}
 	}
 
 	pub fn call(
@@ -902,9 +913,7 @@ impl Client {
 			let call = client.request(req.map(http::Body::into_boxed));
 
 			let map_error = |err: agent_pool::Error| {
-				if err.is_connect_timeout() {
-					ProxyError::UpstreamCallTimeout
-				} else if connect_tunnel::is_stale_assignment(&err) {
+				if connect_tunnel::is_stale_assignment(&err) {
 					ProxyError::StaleAssignment
 				} else {
 					ProxyError::UpstreamCallFailed(err)
