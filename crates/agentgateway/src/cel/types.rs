@@ -309,6 +309,13 @@ pub struct SourceContext {
 	#[serde(flatten, default, deserialize_with = "none_if_empty")]
 	#[dynamic(flatten)]
 	pub tls: Option<crate::transport::tls::TlsInfo>,
+	/// The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:
+	/// the cipher suites and key exchange groups the client offered, and the version, cipher suite
+	/// and key exchange group that were negotiated. Absent on a plaintext connection and on TLS
+	/// passed through to the backend.
+	#[serde(default, rename = "tls", skip_serializing_if = "Option::is_none")]
+	#[dynamic(rename = "tls")]
+	pub tls_handshake: Option<crate::transport::tls::TlsHandshakeInfo>,
 	/// The workload context of the downstream connection, resolved from the
 	/// workload discovery store by source IP. Available when the source pod is
 	/// known to the controller's workload discovery store.
@@ -382,6 +389,7 @@ impl SourceContext {
 			raw_address: raw_peer_addr.ip(),
 			raw_port: raw_peer_addr.port(),
 			tls,
+			tls_handshake: None,
 			unverified_workload,
 			connect_headers: http::HeaderMap::new(),
 		}
@@ -2576,6 +2584,16 @@ pub fn full_example_executor() -> ExecutorSerde {
 				subject: Default::default(),
 				subject_cn: Some("cn".into()),
 				certificate: Default::default(),
+			}),
+			tls_handshake: Some(crate::transport::tls::TlsHandshakeInfo {
+				version: Some("1.3".into()),
+				cipher_suite: Some("TLS13_AES_256_GCM_SHA384".into()),
+				key_exchange_group: Some("X25519_MLKEM768".into()),
+				offered_cipher_suites: vec![
+					"TLS13_AES_128_GCM_SHA256".into(),
+					"TLS13_AES_256_GCM_SHA384".into(),
+				],
+				offered_key_exchange_groups: vec!["X25519_MLKEM768".into(), "X25519".into()],
 			}),
 			unverified_workload: Some(WorkloadContext {
 				name: "pod-1".into(),

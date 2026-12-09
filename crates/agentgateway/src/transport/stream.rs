@@ -237,10 +237,19 @@ impl Socket {
 		let existing_src_identity = ext
 			.get::<TLSConnectionInfo>()
 			.and_then(|tls| tls.src_identity.clone());
+		// What the client offered, recorded from its ClientHello when agentgateway terminates a
+		// client's TLS. Only then is the handshake recorded: the Istio mTLS that carries HBONE, also
+		// accepted here, is not the client's handshake, and an entry for it would show through
+		// `source.tls` on every connection inside the tunnel.
+		let offered = ext.remove::<crate::transport::tls::TlsHandshakeInfo>();
 		let info = {
 			let server_name = match &tls {
 				TlsStream::Server(s) => {
 					let (_, ssl) = s.get_ref();
+					if let Some(mut handshake) = offered {
+						handshake.set_negotiated(ssl);
+						ext.insert(handshake);
+					}
 					ssl.server_name().map(|s| s.to_string())
 				},
 				_ => None,

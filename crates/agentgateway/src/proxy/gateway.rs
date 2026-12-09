@@ -920,6 +920,9 @@ impl Gateway {
 			tls.and_then(|t| t.src_identity.clone()),
 			unverified_workload,
 		);
+		src.tls_handshake = stream
+			.ext::<crate::transport::tls::TlsHandshakeInfo>()
+			.cloned();
 		let mut dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
 		dst.hostname = tls.and_then(|t| t.server_name.as_deref()).map(strng::new);
 		// Surface CONNECT tunnel headers (captured in `terminate_connect_tunnel`) on
@@ -1179,6 +1182,9 @@ impl Gateway {
 				.and_then(|tls| tls.src_identity.clone()),
 			unverified_workload,
 		);
+		source.tls_handshake = stream
+			.ext::<crate::transport::tls::TlsHandshakeInfo>()
+			.cloned();
 		if let Some(headers) = stream.ext_mut().remove::<ConnectHeaders>() {
 			source.connect_headers = headers.0;
 		} else if let Some(existing) = stream.ext::<crate::cel::SourceContext>() {
@@ -1269,7 +1275,9 @@ impl Gateway {
 				},
 			};
 			let ch = start.client_hello();
+			let offered = crate::transport::tls::TlsHandshakeInfo::offered(&ch);
 			let sni = ch.server_name().unwrap_or_default();
+			let sni_owned = sni.to_owned();
 			let egress_mode = substrate::authorize_tls(
 				&super::httpproxy::PolicyClient::new(inp.clone()),
 				&mut ext,
@@ -1303,7 +1311,18 @@ impl Gateway {
 				Some(Ok(cfg)) => {
 					let tokio_rustls::StartHandshake { accepted, io, .. } = start;
 					let start = tokio_rustls::StartHandshake::from_parts(accepted, Box::new(io.discard()));
-					let tls = start.into_stream(cfg).await?;
+					let tls = match start.into_stream(cfg).await {
+						Ok(tls) => tls,
+						Err(e) => {
+							// Keep the io::Error as the source: is_tls_unexpected_eof looks for it.
+							let msg = format!(
+								"TLS handshake failed: {e}; server name {sni_owned:?}, {}",
+								offered.offer_summary()
+							);
+							return Err(anyhow::Error::new(e).context(msg));
+						},
+					};
+					ext.insert(offered);
 					let tls_dur = tls_start.elapsed();
 					// TLS handshake duration
 					let protocol = if matches!(best.protocol, ListenerProtocol::HTTPS(_)) {

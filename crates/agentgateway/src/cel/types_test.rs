@@ -77,6 +77,7 @@ fn build_test_request() -> crate::http::Request {
 		raw_address: "127.0.0.1".parse().unwrap(),
 		raw_port: 54321,
 		tls: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
@@ -672,6 +673,7 @@ fn test_extension_or_direct_serialization() {
 		raw_address: "192.168.1.1".parse().unwrap(),
 		raw_port: 8080,
 		tls: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
@@ -711,6 +713,7 @@ fn test_source_connect_headers() {
 		raw_address: "10.0.0.1".parse().unwrap(),
 		raw_port: 12345,
 		tls: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: headers,
 	};
@@ -732,6 +735,7 @@ fn test_source_connect_headers() {
 		raw_address: "10.0.0.1".parse().unwrap(),
 		raw_port: 12345,
 		tls: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
@@ -767,6 +771,7 @@ fn test_source_connect_headers_sensitive_redacted_in_debug() {
 		raw_address: "10.0.0.1".parse().unwrap(),
 		raw_port: 12345,
 		tls: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: headers,
 	};
