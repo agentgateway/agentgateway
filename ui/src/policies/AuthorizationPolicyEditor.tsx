@@ -1,6 +1,6 @@
 import { Button, Tag } from 'antd';
 import { Braces, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
@@ -13,8 +13,8 @@ const AuthorizationRuleMonaco = lazyEditor(() =>
 );
 
 function AuthorizationRuleEditor(props: { value: string; onChange: (value: string) => void }) {
-	const focusedOnRequest = useRef(document.activeElement);
-	return <AuthorizationRuleMonaco {...props} focusedOnRequest={focusedOnRequest.current} />;
+	const [focusedOnRequest] = useState(() => document.activeElement);
+	return <AuthorizationRuleMonaco {...props} focusedOnRequest={focusedOnRequest} />;
 }
 
 type RuleEffect = 'allow' | 'deny' | 'require';

@@ -20,12 +20,14 @@ export function AuthorizationRuleMonaco(props: {
 			value={props.value}
 			onChange={value => props.onChange(value ?? '')}
 			onMount={editor => {
-				// Skip auto-focus if the user moved focus while the editor loaded.
+				// Skip auto-focus if the user moved to another control while the editor loaded.
 				const active = document.activeElement;
+				const container = editor.getContainerDomNode();
 				if (
+					!active ||
 					active === props.focusedOnRequest ||
-					active === document.body ||
-					editor.getContainerDomNode().contains(active)
+					active.contains(container) ||
+					container.contains(active)
 				) {
 					editor.focus();
 				}
