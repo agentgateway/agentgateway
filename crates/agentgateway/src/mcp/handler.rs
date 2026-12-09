@@ -52,13 +52,15 @@ struct ListCursor {
 	cursor: String,
 }
 
-fn empty_list_result(request: &ClientRequest) -> Option<ServerResult> {
+fn empty_list_result(request: &ClientRequest) -> Option<fn() -> ServerResult> {
 	Some(match request {
-		ClientRequest::ListToolsRequest(_) => ListToolsResult::default().into(),
-		ClientRequest::ListPromptsRequest(_) => ListPromptsResult::default().into(),
-		ClientRequest::ListResourcesRequest(_) => ListResourcesResult::default().into(),
-		ClientRequest::ListResourceTemplatesRequest(_) => ListResourceTemplatesResult::default().into(),
-		ClientRequest::ListSkillsRequest(_) => ListSkillsResult::default().into(),
+		ClientRequest::ListToolsRequest(_) => || ListToolsResult::default().into(),
+		ClientRequest::ListPromptsRequest(_) => || ListPromptsResult::default().into(),
+		ClientRequest::ListResourcesRequest(_) => || ListResourcesResult::default().into(),
+		ClientRequest::ListResourceTemplatesRequest(_) => {
+			|| ListResourceTemplatesResult::default().into()
+		},
+		ClientRequest::ListSkillsRequest(_) => || ListSkillsResult::default().into(),
 		_ => return None,
 	})
 }
@@ -1343,7 +1345,6 @@ impl Relay {
 			.map(|(name, con)| {
 				let r = request_for_target(name.as_str(), r);
 				let ctx = &*ctx;
-				let unsupported_list_result = unsupported_list_result.clone();
 				async move {
 					let id = r.id.clone();
 					let mut result = self.upstreams.stream(name.as_str(), &con, r, ctx).await;
@@ -1351,7 +1352,7 @@ impl Relay {
 						// An unsupporting target contributes an empty page. Preserve unrelated
 						// HTTP 404s, including a legacy upstream losing its session.
 						result = match result {
-							Err(UpstreamError::InvalidMethod(_)) => Ok(Messages::from_result(id, empty)),
+							Err(UpstreamError::InvalidMethod(_)) => Ok(Messages::from_result(id, empty())),
 							Err(UpstreamError::Http(ClientError::Status(mut response)))
 								if response.status() == StatusCode::NOT_FOUND =>
 							{
@@ -1361,7 +1362,7 @@ impl Relay {
 									&& error.id.as_ref() == Some(&id)
 									&& error.error.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND
 								{
-									Ok(Messages::from_result(id, empty))
+									Ok(Messages::from_result(id, empty()))
 								} else {
 									Err(UpstreamError::Http(ClientError::Status(response)))
 								}
@@ -1371,7 +1372,7 @@ impl Relay {
 									if error.id.as_ref() == Some(&id)
 										&& error.error.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND =>
 								{
-									ServerJsonRpcMessage::response(empty.clone(), id.clone())
+									ServerJsonRpcMessage::response(empty(), id.clone())
 								},
 								other => other,
 							})),

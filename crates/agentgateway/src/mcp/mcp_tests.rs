@@ -741,11 +741,13 @@ async fn multiplex_never_prefix_drops_ambiguous_names() {
 #[tokio::test]
 async fn multiplex_list_skips_targets_without_method() {
 	let full = mock_streamable_http_server(true).await;
-	let tools_only = mock_tools_only_streamable_http_server(rmcp::ErrorData::new(
-		rmcp::model::ErrorCode::METHOD_NOT_FOUND,
-		"Method not found",
-		None,
-	))
+	let tools_only = serve_mock_handler(mockserver::ToolsOnlyServer {
+		list_error: rmcp::ErrorData::new(
+			rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+			"Method not found",
+			None,
+		),
+	})
 	.await;
 	let t = never_prefix_proxy(
 		vec![
@@ -780,8 +782,10 @@ async fn multiplex_list_skips_targets_without_method() {
 #[tokio::test]
 async fn multiplex_list_fails_closed_on_other_target_errors() {
 	let full = mock_streamable_http_server(true).await;
-	let broken =
-		mock_tools_only_streamable_http_server(rmcp::ErrorData::internal_error("boom", None)).await;
+	let broken = serve_mock_handler(mockserver::ToolsOnlyServer {
+		list_error: rmcp::ErrorData::internal_error("boom", None),
+	})
+	.await;
 	let t = never_prefix_proxy(
 		vec![("full", full.addr, false), ("broken", broken.addr, false)],
 		true,
@@ -6389,44 +6393,6 @@ async fn serve_mock_handler<S: rmcp::ServerHandler + Clone + Send + Sync + 'stat
 
 	let service = StreamableHttpService::new(
 		move || Ok(handler.clone()),
-		LocalSessionManager::default().into(),
-		StreamableHttpServerConfig::default()
-			.with_sse_retry(None)
-			.with_sse_keep_alive(None)
-			.with_legacy_session_mode(true)
-			.with_json_response(false),
-	);
-
-	let (tx, rx) = tokio::sync::oneshot::channel();
-	let router = axum::Router::new().nest_service("/mcp", service);
-	let tcp_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let addr = tcp_listener.local_addr().unwrap();
-	tokio::spawn(async move {
-		let _ = axum::serve(tcp_listener, router)
-			.with_graceful_shutdown(async {
-				let _ = rx.await;
-			})
-			.await;
-	});
-	MockServer {
-		addr,
-		init_counter: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
-		_cancel: tx,
-	}
-}
-
-async fn mock_tools_only_streamable_http_server(list_error: rmcp::ErrorData) -> MockServer {
-	use mockserver::ToolsOnlyServer;
-	use rmcp::transport::streamable_http_server::StreamableHttpService;
-	use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-	agent_core::telemetry::testing::setup_test_logging();
-
-	let service = StreamableHttpService::new(
-		move || {
-			Ok(ToolsOnlyServer {
-				list_error: list_error.clone(),
-			})
-		},
 		LocalSessionManager::default().into(),
 		StreamableHttpServerConfig::default()
 			.with_sse_retry(None)
