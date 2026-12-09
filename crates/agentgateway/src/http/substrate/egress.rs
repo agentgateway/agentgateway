@@ -1119,6 +1119,10 @@ mod tests {
 
 	#[tokio::test]
 	async fn actor_credential_minting_times_out_when_response_body_stalls() {
+		use std::convert::Infallible;
+
+		use bytes::Bytes;
+		use http_body::Frame;
 		use hyper_util::rt::{TokioExecutor, TokioIo};
 
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1126,27 +1130,36 @@ mod tests {
 			"host": listener.local_addr().unwrap().to_string()
 		}))
 		.unwrap();
+		let bodies_started = Arc::new(tokio::sync::Semaphore::new(0));
 		let mut server = tokio::task::JoinSet::new();
-		server.spawn(async move {
-			let mut connections = tokio::task::JoinSet::new();
-			loop {
-				let (stream, _) = listener.accept().await.unwrap();
-				connections.spawn(async move {
-					let service = hyper::service::service_fn(|_| async {
-						let body = http_body_util::StreamBody::new(futures::stream::pending::<
-							Result<http_body::Frame<bytes::Bytes>, std::convert::Infallible>,
-						>());
-						Ok::<_, std::convert::Infallible>(
-							::http::Response::builder()
-								.header(::http::header::CONTENT_TYPE, "application/grpc")
-								.body(body)
-								.unwrap(),
-						)
+		server.spawn({
+			let bodies_started = bodies_started.clone();
+			async move {
+				let mut connections = tokio::task::JoinSet::new();
+				loop {
+					let (stream, _) = listener.accept().await.unwrap();
+					let bodies_started = bodies_started.clone();
+					connections.spawn(async move {
+						let service = hyper::service::service_fn(|_| {
+							let bodies_started = bodies_started.clone();
+							let body = http_body_util::StreamBody::new(futures::stream::once(async move {
+								bodies_started.add_permits(1);
+								std::future::pending::<Result<Frame<Bytes>, Infallible>>().await
+							}));
+							async move {
+								Ok::<_, Infallible>(
+									::http::Response::builder()
+										.header(::http::header::CONTENT_TYPE, "application/grpc")
+										.body(body)
+										.unwrap(),
+								)
+							}
+						});
+						hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+							.serve_connection(TokioIo::new(stream), service)
+							.await
 					});
-					hyper::server::conn::http2::Builder::new(TokioExecutor::new())
-						.serve_connection(TokioIo::new(stream), service)
-						.await
-				});
+				}
 			}
 		});
 		let client = policy_client();
@@ -1159,7 +1172,7 @@ mod tests {
 			audiences: vec!["https://example.com".into()],
 			expiration_seconds: 600,
 		};
-		let (jwt, cert) = tokio::time::timeout(Duration::from_secs(10), async {
+		let (jwt, cert, ()) = tokio::time::timeout(Duration::from_secs(10), async {
 			tokio::join!(
 				policy.actor_jwt(&client, &identity, &source, None),
 				policy.actor_client_certificate(
@@ -1167,6 +1180,12 @@ mod tests {
 					&identity,
 					protos::ateapi::ActorCertificateKeyType::EcdsaP384
 				),
+				async {
+					// Start both HTTP/2 responses before advancing the credential deadlines.
+					let _both_bodies = bodies_started.acquire_many(2).await.unwrap();
+					tokio::time::pause();
+					tokio::time::advance(CREDENTIAL_FETCH_TIMEOUT).await;
+				},
 			)
 		})
 		.await
