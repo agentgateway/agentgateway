@@ -830,6 +830,15 @@ impl TokenExchangeClient {
 				})
 			})
 			.transpose()?;
+		// An ID-JAG is a grant for an authorization server, never a backend credential.
+		if requested_token_type == Some(OAuthTokenType::IdJag) {
+			return Err(
+				BackendAuthError::local(anyhow::anyhow!(
+					"requested token type id-jag is only supported by crossAppAccess"
+				))
+				.into(),
+			);
+		}
 		let cache_context = std::iter::once(request.endpoint.to_owned())
 			.chain(audiences.iter().map(|value| format!("audience:{value}")))
 			.chain(scopes.iter().map(|value| format!("scope:{value}")))
