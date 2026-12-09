@@ -1,6 +1,4 @@
 [patch.crates-io]
-# Pending a release with https://github.com/hyperium/hyper-util/pull/356
-hyper-util = { git = "https://github.com/hyperium/hyper-util", rev = "f6ecbd4c2db0603f2f251206fd4a54316f1a9dbc" }
 schemars = { git = "https://github.com/howardjohn/schemars", rev = "f3e45a59786debf49e67d6bd6d8dcffc004d39ff" }
 http-serde = { git = "https://gitlab.com/howardjohn/http-serde", rev = "c2e482be0ddf029895ba72ef8749b9f94b388fc7" }
 wiremock = { git = "https://github.com/howardjohn/wiremock-rs", rev = "79e5f488d8bc3bce2f7b397b5791b5caef5129e6" }
@@ -130,7 +128,7 @@ http = "1.4"
 http-body = "1"
 http-body-util = "0.1.3"
 hyper = { version = "1.9", features = ["full"] }
-hyper-util = { version = "0.1", features = ["full"] }
+hyper-util = { version = "0.1.22", features = ["full"] }
 include_dir = "0.7"
 indexmap = { version = "2.13", features = ["serde"] }
 insta = { version = "1.47", features = ["json", "redactions", "filters", "yaml"] }
