@@ -4,6 +4,7 @@ import { Component, type ComponentType, lazy, type ReactNode, Suspense } from 'r
 import { EditorLoading } from '@/components/EditorLoading';
 
 const preloaders: Array<() => Promise<unknown>> = [];
+let preloadRequested = false;
 
 export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P>>) {
 	let pending: Promise<{ default: ComponentType<P> }> | undefined;
@@ -20,7 +21,7 @@ export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P
 		return pending;
 	};
 	let Editor = lazy(loadModule);
-	preloaders.push(loadModule);
+	registerPreload(loadModule);
 	return function LazyEditor(props: P) {
 		return (
 			<LazyEditorBoundary>
@@ -30,16 +31,26 @@ export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P
 	};
 }
 
+export function registerPreload(load: () => Promise<unknown>) {
+	preloaders.push(load);
+	// Modules registered by lazy routes after preloadEditors() ran still get preloaded.
+	if (preloadRequested) whenIdle(() => load().catch(() => {}));
+}
+
 // Fetch editor chunks while the browser is idle so opening one doesn't wait on the network.
 export function preloadEditors() {
-	const start = () => {
+	return whenIdle(() => {
+		preloadRequested = true;
 		for (const preload of preloaders) preload().catch(() => {});
-	};
+	});
+}
+
+function whenIdle(run: () => void) {
 	if ('requestIdleCallback' in window) {
-		const id = window.requestIdleCallback(start, { timeout: 2_000 });
+		const id = window.requestIdleCallback(run, { timeout: 2_000 });
 		return () => window.cancelIdleCallback(id);
 	}
-	const id = setTimeout(start, 1_000);
+	const id = setTimeout(run, 1_000);
 	return () => clearTimeout(id);
 }
 

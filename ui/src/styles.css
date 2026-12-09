@@ -38,6 +38,7 @@
 	box-sizing: border-box;
 }
 
+/* :root outranks Monaco's single-class rules, whose CSS loads later. */
 code,
 pre,
 kbd,
@@ -46,8 +47,8 @@ samp,
 .yaml-block,
 .mono-input,
 .target-prefix,
-.monaco-editor,
-.monaco-editor * {
+:root .monaco-editor,
+:root .monaco-editor * {
 	font-variant-ligatures: none;
 	font-feature-settings:
 		'liga' 0,
