@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "generatedAt": "2026-12-08T08:25:15Z"
+    "generatedAt": "2026-12-09T08:29:21Z"
   },
   "providers": {
     "anthropic": {
@@ -9259,32 +9259,7 @@
             "runtime"
           ]
         },
-        "stability.stable-image-control-sketch-v1:0": {
-          "tags": [
-            "runtime"
-          ]
-        },
-        "stability.stable-image-control-structure-v1:0": {
-          "tags": [
-            "runtime"
-          ]
-        },
         "stability.stable-image-core-v1:1": {
-          "tags": [
-            "runtime"
-          ]
-        },
-        "stability.stable-image-erase-object-v1:0": {
-          "tags": [
-            "runtime"
-          ]
-        },
-        "stability.stable-image-inpaint-v1:0": {
-          "tags": [
-            "runtime"
-          ]
-        },
-        "stability.stable-image-remove-background-v1:0": {
           "tags": [
             "runtime"
           ]
@@ -9295,11 +9270,6 @@
           ]
         },
         "stability.stable-image-search-replace-v1:0": {
-          "tags": [
-            "runtime"
-          ]
-        },
-        "stability.stable-image-style-guide-v1:0": {
           "tags": [
             "runtime"
           ]
@@ -11477,6 +11447,36 @@
               "max"
             ]
           }
+        },
+        "us.stability.stable-image-control-sketch-v1:0": {
+          "tags": [
+            "runtime"
+          ]
+        },
+        "us.stability.stable-image-control-structure-v1:0": {
+          "tags": [
+            "runtime"
+          ]
+        },
+        "us.stability.stable-image-erase-object-v1:0": {
+          "tags": [
+            "runtime"
+          ]
+        },
+        "us.stability.stable-image-inpaint-v1:0": {
+          "tags": [
+            "runtime"
+          ]
+        },
+        "us.stability.stable-image-remove-background-v1:0": {
+          "tags": [
+            "runtime"
+          ]
+        },
+        "us.stability.stable-image-style-guide-v1:0": {
+          "tags": [
+            "runtime"
+          ]
         },
         "us.twelvelabs.marengo-embed-3-0-v1:0": {
           "tags": [
@@ -20210,8 +20210,8 @@
           ],
           "limits": {
             "context": 256000,
-            "input": 224000,
-            "output": 128000
+            "input": 229376,
+            "output": 131072
           },
           "modalities": {
             "input": [
@@ -23923,9 +23923,9 @@
           "name": "Hy4",
           "released": "2026-11-04",
           "rates": {
-            "input": "0.834",
-            "output": "2.501",
-            "cacheRead": "0.042"
+            "input": "0.7089",
+            "output": "2.12585",
+            "cacheRead": "0.0357"
           },
           "limits": {
             "context": 1048576,
@@ -23958,9 +23958,9 @@
           "name": "Hy4 flash",
           "released": "2026-11-16",
           "rates": {
-            "input": "0.07",
-            "output": "0.281",
-            "cacheRead": "0.003"
+            "input": "0.0595",
+            "output": "0.23885",
+            "cacheRead": "0.00255"
           },
           "limits": {
             "context": 1048576,
@@ -25617,9 +25617,9 @@
           "name": "DeepSeek V4.1 Flash 1017 Spot",
           "released": "2026-10-17",
           "rates": {
-            "input": "0.15",
-            "output": "0.6",
-            "cacheRead": "0.003"
+            "input": "0.075",
+            "output": "0.3",
+            "cacheRead": "0.0015"
           },
           "limits": {
             "context": 1000000,
@@ -25965,9 +25965,9 @@
           "name": "GLM 5.3 Spot",
           "released": "2026-08-14",
           "rates": {
-            "input": "0.7",
-            "output": "2.2",
-            "cacheRead": "0.13"
+            "input": "0.35",
+            "output": "1.1",
+            "cacheRead": "0.065"
           },
           "limits": {
             "context": 1048573,
@@ -28661,6 +28661,46 @@
             ]
           }
         },
+        "gemini-nano-banana-3": {
+          "name": "Nano Banana 3",
+          "released": "2026-12-08",
+          "endpoints": [
+            "/images/generations",
+            "/images/edits"
+          ],
+          "rates": {
+            "input": "1.5",
+            "output": "7.5"
+          },
+          "limits": {
+            "context": 131072,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video"
+            ],
+            "output": [
+              "text",
+              "image"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "minimal",
+              "medium",
+              "high"
+            ]
+          }
+        },
         "gemini-omni-1.1-flash": {
           "name": "Gemini Omni 1.1 Flash",
           "status": "deprecated",
@@ -31194,6 +31234,67 @@
             ]
           }
         },
+        "gemini-nano-banana-3": {
+          "name": "Nano Banana 3",
+          "released": "2026-12-08",
+          "endpoints": [
+            "/images/generations",
+            "/images/edits"
+          ],
+          "rates": {
+            "input": "1.5",
+            "output": "7.5",
+            "cacheRead": "0.15"
+          },
+          "tiers": [
+            {
+              "serviceTier": "priority",
+              "rates": {
+                "input": "2.70",
+                "output": "13.50",
+                "cacheRead": "0.27",
+                "reasoning": "13.50"
+              }
+            },
+            {
+              "serviceTier": "flex",
+              "rates": {
+                "input": "0.75",
+                "output": "3.75",
+                "cacheRead": "0.075",
+                "reasoning": "3.75"
+              }
+            }
+          ],
+          "limits": {
+            "context": 131072,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video"
+            ],
+            "output": [
+              "text",
+              "image"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": false
+          },
+          "reasoning": {
+            "effort": [
+              "minimal",
+              "medium",
+              "high"
+            ]
+          }
+        },
         "gemini-omni-1.2-flash": {
           "name": "Gemini Omni 1.2 Flash",
           "released": "2026-11-05",
@@ -33142,9 +33243,9 @@
           "name": "Qwen3.5 9B",
           "released": "2026-02-23",
           "rates": {
-            "input": "0.083",
-            "output": "0.122",
-            "cacheRead": "0.075"
+            "input": "0.085",
+            "output": "0.125",
+            "cacheRead": "0.0765"
           },
           "limits": {
             "context": 262144,
@@ -33197,9 +33298,9 @@
           "name": "Qwen3.6 35B-A3B",
           "released": "2026-04-17",
           "rates": {
-            "input": "0.1",
-            "output": "0.89",
-            "cacheRead": "0.035"
+            "input": "0.116",
+            "output": "0.867",
+            "cacheRead": "0.104"
           },
           "limits": {
             "context": 262144,
@@ -33450,33 +33551,6 @@
             "temperature": true
           }
         },
-        "Undi95/ReMM-SLERP-L2-13B": {
-          "name": "ReMM SLERP 13B",
-          "released": "2023-07-22",
-          "rates": {
-            "input": "0.3",
-            "output": "0.5",
-            "cacheRead": "0.2"
-          },
-          "limits": {
-            "context": 6144,
-            "output": 5529
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
-            "structuredOutput": true,
-            "toolCall": false,
-            "temperature": true
-          }
-        },
         "XiaomiMiMo/MiMo-V2.6-Flash-MOPD": {
           "name": "MiMo-V2.6-Flash-MOPD",
           "released": "2026-09-27",
@@ -33519,7 +33593,7 @@
           "rates": {
             "input": "0.14",
             "output": "0.27",
-            "cacheRead": "0.0027"
+            "cacheRead": "0.003"
           },
           "limits": {
             "context": 1048576,
@@ -33585,33 +33659,6 @@
               "high",
               "xhigh"
             ]
-          }
-        },
-        "anthracite-org/magnum-v4-72b": {
-          "name": "Magnum v4 72B",
-          "released": "2024-10-22",
-          "rates": {
-            "input": "2.5",
-            "output": "5",
-            "cacheRead": "2.5"
-          },
-          "limits": {
-            "context": 32768,
-            "output": 4096
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
-            "structuredOutput": true,
-            "toolCall": false,
-            "temperature": true
           }
         },
         "deepseek-ai/DeepSeek-R1-0528": {
@@ -33924,7 +33971,7 @@
           "name": "DeepSeek V4.1 Flash",
           "released": "2026-09-10",
           "rates": {
-            "input": "0.0503",
+            "input": "0.05",
             "output": "0.48",
             "cacheRead": "0.018"
           },
@@ -34101,8 +34148,9 @@
           "name": "Gemma 3 4B IT",
           "released": "2025-03-12",
           "rates": {
-            "input": "0.05",
-            "output": "0.1"
+            "input": "0.04",
+            "output": "0.05",
+            "cacheRead": "0.02"
           },
           "limits": {
             "context": 131072,
@@ -34762,9 +34810,9 @@
           "name": "Kimi K3",
           "released": "2026-07-16",
           "rates": {
-            "input": "0.276",
-            "output": "9.6",
-            "cacheRead": "0.13"
+            "input": "1.5",
+            "output": "7.5",
+            "cacheRead": "0.15"
           },
           "limits": {
             "context": 1048576,
@@ -35024,9 +35072,9 @@
           "name": "GPT OSS 20B",
           "released": "2025-08-05",
           "rates": {
-            "input": "0.018",
-            "output": "0.09",
-            "cacheRead": "0.009"
+            "input": "0.03",
+            "output": "0.13",
+            "cacheRead": "0.03"
           },
           "limits": {
             "context": 131072,
@@ -35127,9 +35175,9 @@
           "name": "Hy4",
           "released": "2026-11-04",
           "rates": {
-            "input": "0.834",
-            "output": "2.501",
-            "cacheRead": "0.042"
+            "input": "0.7089",
+            "output": "2.12585",
+            "cacheRead": "0.0357"
           },
           "limits": {
             "context": 1048576,
@@ -35596,6 +35644,47 @@
               }
             }
           ],
+          "limits": {
+            "context": 1048576,
+            "output": 524288
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "pdf",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        },
+        "muse-ember-1.1": {
+          "name": "Muse Ember 1.1",
+          "released": "2026-12-08",
+          "rates": {
+            "input": "0.07",
+            "output": "0.35",
+            "cacheRead": "0.002"
+          },
           "limits": {
             "context": 1048576,
             "output": 524288
