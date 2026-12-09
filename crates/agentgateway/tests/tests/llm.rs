@@ -453,6 +453,50 @@ async fn llm_detect_mode_passthrough_without_rewrite() {
 }
 
 #[tokio::test]
+async fn llm_detect_mode_sends_provider_model() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let provider = agentgateway::types::local::LocalNamedAIProvider {
+		name: "default".into(),
+		provider: AIProvider::OpenAI(openai::Provider {
+			model_override: Some(strng::new("upstream-model")),
+			moderation: None,
+		}),
+		host_override: Some(Target::Address(*mock.address())),
+		path_override: None,
+		path_prefix: None,
+		tokenize: false,
+		policies: serde_json::from_value(json!({
+			"ai": {
+				"routes": {
+					"/v1/responses/compact": "detect"
+				}
+			}
+		}))
+		.unwrap(),
+	};
+	let (mock, _bind, io) = setup_llm_named_provider_mock(mock, provider, "{}");
+
+	let res = RequestBuilder::new(Method::POST, "http://lo/v1/responses/compact")
+		.header(header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			json!({"model": "public-alias", "input": "hello"}).to_string(),
+		))
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(res.status(), StatusCode::OK);
+	let _ = read_body_raw(res.into_body()).await;
+
+	let request = single_upstream_request(&mock).await;
+	let upstream_body: Value =
+		serde_json::from_slice(&request.body).expect("upstream request should be JSON");
+	assert_eq!(
+		upstream_body,
+		json!({"model": "upstream-model", "input": "hello"})
+	);
+}
+
+#[tokio::test]
 async fn llm_detect_mode_respects_model_rewrite() {
 	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
 	let provider = agentgateway::types::local::LocalNamedAIProvider {
@@ -533,6 +577,7 @@ async fn setup_local_llm_config(yaml: &str) -> TestBind {
 			normalized.binds,
 			normalized.listener_routes,
 			normalized.listener_tcp_routes,
+			normalized.listener_udp_routes,
 			normalized.policies,
 			normalized.backends,
 			normalized.route_groups,

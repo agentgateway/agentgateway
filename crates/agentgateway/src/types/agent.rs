@@ -597,7 +597,7 @@ impl ServerTLSConfig {
 		let versions = tls_versions_for_range(min_version, max_version)?;
 		let scb = ServerConfig::builder_with_provider(provider.clone())
 			.with_protocol_versions(&versions)
-			.expect("server config must be valid");
+			.map_err(|_| anyhow!("no cipher suite is usable with the configured TLS versions"))?;
 
 		let mut insecure_fallback_verifier = None;
 
@@ -748,6 +748,8 @@ pub enum ListenerProtocol {
 	TLS(Option<ServerTLSConfig>),
 	/// Opaque TCP
 	TCP,
+	/// Opaque UDP
+	UDP,
 	HBONE,
 }
 
@@ -801,6 +803,7 @@ pub enum BindProtocol {
 	// Note: TLS can be TLS (passthrough or termination) or HTTPS
 	tls,
 	tcp,
+	udp,
 	/// Auto-detect protocol by peeking at the first byte of each connection.
 	/// If the byte is 0x16 (TLS ClientHello), dispatch as `tls`; otherwise as `http`.
 	auto,
@@ -838,6 +841,7 @@ pub enum TransportProtocol {
 	hbone,
 	tcp,
 	tls,
+	udp,
 }
 
 pub type ListenerKey = Strng;
@@ -904,9 +908,6 @@ pub struct RouteName {
 }
 
 impl RouteName {
-	pub fn as_route_name(&self) -> Strng {
-		strng::format!("{}/{}", self.namespace, self.name)
-	}
 	pub fn as_route_target_ref(&self) -> PolicyTargetRef {
 		PolicyTargetRef::Route {
 			name: self.name.as_ref(),
@@ -1174,6 +1175,17 @@ pub struct TCPRoute {
 	// Can be a wildcard. Not applicable for TCP, only for TLS
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub hostnames: Vec<Strng>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub backends: Vec<TCPRouteBackendReference>,
+}
+
+#[apply(schema_ser_schema!)]
+pub struct UDPRoute {
+	// Internal name
+	pub key: RouteKey,
+	// User facing name of the route
+	#[serde(flatten)]
+	pub name: RouteName,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub backends: Vec<TCPRouteBackendReference>,
 }
@@ -1836,8 +1848,8 @@ pub type CalloutFuture<'a> = std::pin::Pin<
 	Box<dyn std::future::Future<Output = Result<crate::http::Response, ProxyError>> + Send + 'a>,
 >;
 
-/// Backend policies for an HTTP callout that supports `retry`. The fields are private so the
-/// policies can only be used through the methods below, which require a buffered request body.
+/// Backend policies for an HTTP callout that supports `retry`. Retries replay the request, so
+/// `call` takes a buffered request body.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RetryableBackendPolicies {
 	#[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1885,9 +1897,12 @@ impl RetryableBackendPolicies {
 		))
 	}
 
-	#[cfg(test)]
 	pub fn policies(&self) -> &[BackendTrafficPolicy] {
 		&self.policies
+	}
+
+	pub fn retry(&self) -> Option<&Arc<retry::Policy>> {
+		self.retry.as_ref()
 	}
 }
 
@@ -2225,6 +2240,28 @@ pub struct McpTarget {
 	pub condition: Option<Arc<crate::cel::Expression>>,
 	#[serde(flatten)]
 	pub spec: McpTargetSpec,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub list_cache: Option<McpListCache>,
+	#[serde(skip)]
+	pub list_responses: crate::mcp::ListResponses,
+}
+
+/// Caching for list pages (`tools/list`, `prompts/list`, ...) that the server does not mark as
+/// cacheable for everyone: responses with `private` cache scope, `ttlMs: 0`, or no `ttlMs`.
+/// `ttlMs: 0` is what most SDKs send by default, so it is treated like a missing hint.
+/// Pages the server marks `public` with a positive `ttlMs` are always cached for that TTL.
+#[apply(schema!)]
+pub struct McpListCache {
+	/// How long to cache a response. Capped by the server's `ttlMs` when it is positive.
+	#[serde(with = "serde_dur")]
+	#[cfg_attr(feature = "schema", schemars(with = "String"))]
+	pub ttl: Duration,
+	/// CEL expression identifying who may share a cached response. Requests that evaluate to the
+	/// same string share entries; responses are not cached for requests where it does not
+	/// evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value
+	/// such as a request header lets any client read another user's cached list. To share entries
+	/// across all requests, use a constant string such as `"'all'"`.
+	pub key: Arc<crate::cel::Expression>,
 }
 
 pub type McpTargetName = Strng;
@@ -2496,9 +2533,9 @@ impl HostnameMatch {
 	}
 }
 
-#[derive(Debug, Clone, Hash, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone)]
 pub struct SingleRouteMatch {
-	key: RouteKey,
+	route: Arc<Route>,
 	index: usize,
 }
 
@@ -2536,12 +2573,12 @@ impl RouteSet {
 	pub fn get_hostname(
 		&self,
 		hnm: &HostnameMatchRef,
-	) -> impl Iterator<Item = (Arc<Route>, &RouteMatch)> {
-		self.inner.get(hnm).into_iter().flatten().flat_map(|rl| {
-			self
-				.all
-				.get(&rl.key)
-				.map(|r| (r.clone(), r.matches.get(rl.index).expect("corrupted state")))
+	) -> impl Iterator<Item = (&Arc<Route>, &RouteMatch)> {
+		self.inner.get(hnm).into_iter().flatten().map(|rl| {
+			(
+				&rl.route,
+				rl.route.matches.get(rl.index).expect("corrupted state"),
+			)
 		})
 	}
 
@@ -2554,26 +2591,28 @@ impl RouteSet {
 			self.remove(&r.key);
 		}
 		let r = Arc::new(r);
-		// Insert the route into all HashMap first so it's available during binary search
 		self.all.insert(r.key.clone(), r.clone());
 
 		for hostname_match in Self::hostname_matchers(&r) {
 			let v = self.inner.entry(hostname_match).or_default();
 			for (idx, m) in r.matches.iter().enumerate() {
 				let to_insert = v.binary_search_by(|existing| {
-					let have = self.all.get(&existing.key).expect("corrupted state");
-					let have_match = have.matches.get(existing.index).expect("corrupted state");
+					let have_match = existing
+						.route
+						.matches
+						.get(existing.index)
+						.expect("corrupted state");
 
 					cmp::Ordering::reverse(Self::compare_route(
 						(m, &r.key),
-						(have_match, &existing.key),
+						(have_match, &existing.route.key),
 					))
 				});
 				let insert_idx = to_insert.unwrap_or_else(|pos| pos);
 				v.insert(
 					insert_idx,
 					SingleRouteMatch {
-						key: r.key.clone(),
+						route: r.clone(),
 						index: idx,
 					},
 				);
@@ -2632,7 +2671,7 @@ impl RouteSet {
 			let entry = self
 				.inner
 				.entry(hostname_match)
-				.and_modify(|v| v.retain(|r| &r.key != key));
+				.and_modify(|v| v.retain(|r| &r.route.key != key));
 			match entry {
 				hashbrown::hash_map::Entry::Occupied(v) => {
 					if v.get().is_empty() {
@@ -2832,7 +2871,7 @@ impl PolicyInheritance {
 pub struct TracingConfig {
 	/// Backend that receives exported traces and policies used when connecting to it.
 	#[serde(flatten)]
-	pub target: SimpleBackendReferenceWithPolicies,
+	pub target: RetryableBackend,
 	/// Span attributes to add, keyed by attribute name.
 	#[serde(default)]
 	pub attributes: OrderedStringMap<Arc<cel::Expression>>,
@@ -2881,6 +2920,9 @@ pub struct TracingConfig {
 	/// OTLP protocol used to export traces. Defaults to HTTP.
 	#[serde(default)]
 	pub protocol: TracingProtocol,
+	/// Batching and queueing of exported spans.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub export: Option<crate::telemetry::otlp::OtlpExport>,
 }
 
 fn default_otlp_path() -> String {
@@ -2957,13 +2999,12 @@ impl AccessLogPolicy {
 		policy_client: crate::proxy::httpproxy::PolicyClient,
 	) -> anyhow::Result<&Arc<crate::telemetry::log::OtelAccessLogger>> {
 		self.logger.get_or_try_init(|| {
-			let target = &self.config.target;
 			let logger = crate::telemetry::log::OtelAccessLogger::new(
 				policy_client,
-				target.target.as_ref().clone(),
-				target.policies.clone(),
+				&self.config.target,
 				self.config.protocol,
-				self.config.path.clone(),
+				&self.config.path,
+				self.config.export.as_ref(),
 			)?;
 			Ok(Arc::new(logger))
 		})
@@ -3168,13 +3209,14 @@ pub enum TrafficPolicy {
 	AI(Arc<llm::Policy>),
 	Authorization(Authorization),
 	LocalRateLimit(RequestPolicy<crate::http::localratelimit::RateLimits>),
+	ConcurrencyLimit(RequestPolicy<crate::http::concurrencylimit::ConcurrencyLimits>),
 	RemoteRateLimit(RequestPolicy<remoteratelimit::RemoteRateLimit>),
 	ExtAuthz(RequestPolicy<ext_authz::ExtAuthz>),
 	SubstrateEgress(RequestPolicy<crate::http::substrate::SubstrateEgress>),
 	SubstrateIngress(RequestPolicy<crate::http::substrate::SubstrateIngress>),
 	ExtProc(RequestPolicy<ext_proc::ExtProc>),
 	JwtAuth(RequestPolicy<JwtAuthentication>),
-	Oidc(RequestPolicy<crate::http::oidc::OidcPolicy>),
+	Oidc(RequestPolicy<crate::http::oidc::OidcAuthentication>),
 	BasicAuth(RequestPolicy<crate::http::basicauth::BasicAuthentication>),
 	#[serde(rename = "apiKey")]
 	APIKey(RequestPolicy<crate::http::apikey::APIKeyAuthentication>),
@@ -3569,12 +3611,11 @@ impl TryFrom<&str> for Target {
 
 impl Display for Target {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let str = match self {
-			Target::Address(addr) => addr.to_string(),
-			Target::Hostname(hostname, port) => format!("{hostname}:{port}"),
-			Target::UnixSocket(path) => format!("unix:{}", path.display()),
-		};
-		write!(f, "{str}")
+		match self {
+			Target::Address(addr) => write!(f, "{addr}"),
+			Target::Hostname(hostname, port) => write!(f, "{hostname}:{port}"),
+			Target::UnixSocket(path) => write!(f, "unix:{}", path.display()),
+		}
 	}
 }
 

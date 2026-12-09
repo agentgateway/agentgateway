@@ -1,0 +1,21 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: "response/vertex-gemini/stream_thinking_tools.json, stopped after 2 of 4 events"
+---
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":null,"role":"assistant","reasoning_content":"Comparing the cities by hemisphere and season."}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":"Lima is in summer, so it is the "}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":"warmest — café weather, 日本語 too 🚀. "}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 42,
+  "output_tokens": 0,
+  "total_tokens": 42,
+  "provider_model": "gemini-2.5-flash",
+  "response_id": "gemini-stream-thoughts"
+}

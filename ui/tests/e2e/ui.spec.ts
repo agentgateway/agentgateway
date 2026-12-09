@@ -246,16 +246,7 @@ test('hybrid settings shows file diff without applying it', async ({ page }) => 
 	const gateway = await mockGateway(page, {
 		gateways: { public: { port: 8080 } }
 	});
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.goto('/settings/ui');
 
 	await page.getByRole('combobox', { name: 'Public UI gateway' }).click();
@@ -284,17 +275,8 @@ test('hybrid settings shows file diff without applying it', async ({ page }) => 
 });
 
 test('raw configuration lists hybrid database resources with masked keys', async ({ page }) => {
-	await mockGateway(page, {});
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	const gateway = await mockGateway(page, {});
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources', route =>
 		route.fulfill({
 			status: 200,
@@ -1021,7 +1003,7 @@ test('hybrid model edits use the unified resource API', async ({ page }) => {
 	];
 	delete (llm as Record<string, unknown>).providers;
 	delete (llm as Record<string, unknown>).virtualModels;
-	await mockGateway(page, config);
+	const gateway = await mockGateway(page, config);
 	const resourceWrites: Array<Record<string, unknown>> = [];
 	const dbResource = {
 		kind: 'llm.model',
@@ -1038,32 +1020,7 @@ test('hybrid model edits use the unified resource API', async ({ page }) => {
 		updatedAt: '2026-07-10T00:00:00Z'
 	};
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {
-					version: 'test',
-					gitRevision: 'test',
-					rustVersion: 'test',
-					buildProfile: 'test',
-					buildTarget: 'test'
-				},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
-	await page.route('**/api/config/effective', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				...config,
-				llm: { ...llm, models: [...llm.models, dbResource.value] }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		if (route.request().method() === 'GET') {
 			const kind = new URL(route.request().url()).pathname.split('/').at(-1);
@@ -1180,31 +1137,7 @@ test('database-backed MCP servers are available across hybrid UI pages', async (
 	];
 	const writes: Array<Record<string, unknown>> = [];
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
-	await page.route('**/api/config/effective', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				...config,
-				mcp: {
-					port: 3000,
-					targets: [resources[0].value],
-					policies: {},
-					endpoints
-				}
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		const pathname = new URL(route.request().url()).pathname;
 		if (route.request().method() === 'GET') {
@@ -1351,16 +1284,7 @@ test('hybrid MCP settings only lock file-owned fields', async ({ page }) => {
 	const gateway = await mockGateway(page, config);
 	const writes: Array<Record<string, unknown>> = [];
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	const legacyRequests: string[] = [];
 	await page.route(/\/api\/config(?:\/(?:raw|effective))?$/, route => {
 		legacyRequests.push(new URL(route.request().url()).pathname);
@@ -1430,44 +1354,32 @@ for (const filePort of [false, true]) {
 		const config = populatedConfig();
 		const fileLlm = config.llm as Record<string, unknown>;
 		if (!filePort) delete fileLlm.port;
-		const effective = structuredClone(config);
-		Object.assign(effective.llm as Record<string, unknown>, {
-			port: 4000,
-			tls: { cert: 'cert.pem', key: 'key.pem' }
-		});
+		const settings = [
+			{
+				kind: 'llm.settings',
+				id: 'default',
+				value: { port: 4000, tls: { cert: 'cert.pem', key: 'key.pem' } },
+				source: 'database'
+			},
+			...(filePort
+				? [{ kind: 'llm.settings', id: 'default', value: { port: fileLlm.port }, source: 'file' }]
+				: [])
+		];
 		const gateway = await mockGateway(page, config);
 		const writes: Array<Record<string, unknown>> = [];
 
-		await page.route('**/api/runtime', route =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({
-					build: {},
-					ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-				})
-			})
-		);
-		await page.route('**/api/config/effective', route =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify(effective)
-			})
-		);
+		gateway.useHybridStore();
 		await page.route('**/api/config/resources**', async route => {
-			if (route.request().method() === 'GET') {
+			const { pathname } = new URL(route.request().url());
+			if (route.request().method() === 'GET' && pathname.endsWith('/llm.settings')) {
 				await route.fulfill({
 					status: 200,
 					contentType: 'application/json',
-					body: JSON.stringify({ resources: [] })
+					body: JSON.stringify({ resources: settings })
 				});
 				return;
 			}
-			if (
-				route.request().method() === 'PUT' &&
-				new URL(route.request().url()).pathname.endsWith('/llm.settings')
-			) {
+			if (route.request().method() === 'PUT' && pathname.endsWith('/llm.settings')) {
 				const request = route.request().postDataJSON() as {
 					resources: Array<{ value: Record<string, unknown> }>;
 				};
@@ -1504,16 +1416,7 @@ test('hybrid file-owned API key policy is read-only', async ({ page }) => {
 	const policies = (config.llm as Record<string, unknown>).policies as Record<string, unknown>;
 	policies.apiKey = { mode: 'strict', keys: [] };
 	const gateway = await mockGateway(page, config);
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 
 	await page.goto('/llm/keys');
 	const disablePolicy = page.getByRole('button', {
@@ -1545,26 +1448,7 @@ test('new hybrid traffic gateways save as database resources', async ({ page }) 
 	];
 	const writes: Array<Record<string, unknown>> = [];
 
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
-	await page.route('**/api/config/effective', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				...emptyConfig(),
-				gateways: { 'db-public': { port: 8080 } }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		if (route.request().method() === 'GET') {
 			await route.fulfill({
@@ -1637,34 +1521,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	];
 	const writes: Array<{ kind: string; id: string; value: unknown }> = [];
 
-	await page.route('**/api/config/effective', route => {
-		const effective = structuredClone(config);
-		for (const resource of resources) {
-			const kind = String(resource.kind);
-			if (!kind.endsWith('.policy')) continue;
-			const sectionName = kind.split('.')[0];
-			effective[sectionName] ??= {};
-			const section = effective[sectionName] as Record<string, unknown>;
-			section.policies ??= {};
-			const policies = section.policies as Record<string, unknown>;
-			policies[String(resource.id)] = resource.value;
-		}
-		return route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify(effective)
-		});
-	});
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', async route => {
 		const request = route.request();
 		if (request.method() === 'GET') {
@@ -1736,17 +1593,8 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 });
 
 test('hybrid pages surface configuration database errors', async ({ page }) => {
-	await mockGateway(page);
-	await page.route('**/api/runtime', route =>
-		route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'hybrid' }
-			})
-		})
-	);
+	const gateway = await mockGateway(page);
+	gateway.useHybridStore();
 	await page.route('**/api/config/resources**', route =>
 		route.fulfill({
 			status: 503,
@@ -1780,6 +1628,63 @@ test('warns that API key budgets require the primary database', async ({ page })
 	await page.getByRole('button', { name: /^Budgets/ }).click();
 	const warning = page.locator('.status-banner.warn').filter({ hasText: 'Database required' });
 	await expect(warning).toContainText('API key budgets require config.database to be configured.');
+});
+
+test('clearing a budget rolling window saves a budget that never resets', async ({ page }) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/llm/keys');
+
+	await page.getByRole('button', { name: 'Edit key' }).click();
+	await page.getByRole('button', { name: /^Budgets/ }).click();
+	await page.getByRole('button', { name: 'Add budget' }).click();
+	const budget = page.locator('.api-key-budget-card');
+	await budget.getByRole('textbox', { name: 'Name' }).fill('total-spend');
+	const rolling = budget.getByRole('textbox', { name: 'Rolling window' });
+	await expect(rolling).toHaveValue('30d');
+	await rolling.fill('');
+	await expect(rolling).toHaveValue('');
+	await page.getByRole('button', { name: 'Save key' }).click();
+
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		llm?: {
+			policies?: { apiKey?: { keys?: Array<{ budgets?: Array<Record<string, unknown>> }> } };
+		};
+	};
+	const budgets = saved.llm?.policies?.apiKey?.keys?.[0].budgets;
+	expect(budgets).toHaveLength(1);
+	expect(budgets?.[0]).toMatchObject({ name: 'total-spend' });
+	expect(budgets?.[0]).not.toHaveProperty('window');
+});
+
+test('removing an earlier budget keeps the later budget row', async ({ page }) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/llm/keys');
+
+	await page.getByRole('button', { name: 'Edit key' }).click();
+	await page.getByRole('button', { name: /^Budgets/ }).click();
+	const cards = page.locator('.api-key-budget-card');
+	for (const name of ['first', 'second']) {
+		await page.getByRole('button', { name: 'Add budget' }).click();
+		await cards.last().getByRole('textbox', { name: 'Name' }).fill(name);
+	}
+	// Index keys would reuse the first card for the second budget and drop the last card.
+	const second = await cards.nth(1).elementHandle();
+	await page.getByRole('button', { name: 'Remove budget 1' }).click();
+	await expect(cards).toHaveCount(1);
+	expect(await second?.evaluate(node => node.isConnected)).toBe(true);
+	await expect(cards.getByRole('textbox', { name: 'Name' })).toHaveValue('second');
+	await page.getByRole('button', { name: 'Save key' }).click();
+
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		llm?: {
+			policies?: { apiKey?: { keys?: Array<{ budgets?: Array<Record<string, unknown>> }> } };
+		};
+	};
+	expect(saved.llm?.policies?.apiKey?.keys?.[0].budgets).toEqual([
+		expect.objectContaining({ name: 'second' })
+	]);
 });
 
 test('shows a banner when the last configuration reload failed', async ({ page }) => {
@@ -2192,6 +2097,109 @@ test('edits listener and route policies from traffic drawers', async ({ page }) 
 	expect(routePolicy.binds?.[0].listeners[0].routes?.[0].policies?.cors?.allowOrigins).toContain(
 		'http://127.0.0.1:19100'
 	);
+});
+
+test('adds a route backend in the form editor', async ({ page }) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/traffic/routes');
+
+	await page.getByRole('row', { name: /api/ }).getByRole('button', { name: 'Edit route' }).click();
+	await page.getByRole('button', { name: 'Add backend' }).click();
+	await expect(page.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'false');
+	const hosts = page.locator('.route-backend-row').getByRole('textbox', { name: 'Host' });
+	await expect(hosts).toHaveCount(2);
+	await expect(hosts.nth(1)).toBeVisible();
+	await hosts.nth(1).fill('localhost:9001');
+	await page.getByRole('button', { name: 'Save route' }).click();
+
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		binds?: Array<{ listeners: Array<{ routes?: Array<{ backends?: unknown[] }> }> }>;
+	};
+	expect(saved.binds?.[0].listeners[0].routes?.[0].backends).toEqual([
+		{ host: 'localhost:9000' },
+		{ host: 'localhost:9001' }
+	]);
+});
+
+test('clearing a route method saves a route that matches any method', async ({ page }) => {
+	const config = populatedConfig();
+	const binds = config.binds as Array<{
+		listeners: Array<{ routes: Array<{ matches: Array<{ method?: string }> }> }>;
+	}>;
+	binds[0].listeners[0].routes[0].matches[0].method = 'GET';
+	const gateway = await mockGateway(page, config);
+	await page.goto('/traffic/routes');
+
+	await page.getByRole('row', { name: /api/ }).getByRole('button', { name: 'Edit route' }).click();
+	const method = page.getByRole('textbox', { name: 'Method' });
+	await expect(method).toHaveValue('GET');
+	await method.fill('');
+	await expect(method).toHaveValue('');
+	await page.getByRole('button', { name: 'Save route' }).click();
+
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		binds?: Array<{
+			listeners: Array<{ routes?: Array<{ matches?: Array<Record<string, unknown>> }> }>;
+		}>;
+	};
+	const match = saved.binds?.[0].listeners[0].routes?.[0].matches?.[0];
+	expect(match).toEqual({ path: { pathPrefix: '/api' } });
+	expect(match).not.toHaveProperty('method');
+});
+
+test('removing an earlier route backend keeps the later backend row', async ({ page }) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/traffic/routes');
+
+	await page.getByRole('row', { name: /api/ }).getByRole('button', { name: 'Edit route' }).click();
+	await page.getByRole('button', { name: 'Add backend' }).click();
+	const rows = page.locator('.route-backend-row');
+	await rows.nth(1).getByRole('textbox', { name: 'Host' }).fill('localhost:9001');
+	// Index keys would reuse the first row for the second backend and drop the last row.
+	const second = await rows.nth(1).elementHandle();
+	await rows.nth(0).getByRole('button', { name: 'Remove backend' }).click();
+	await expect(rows).toHaveCount(1);
+	expect(await second?.evaluate(node => node.isConnected)).toBe(true);
+	await expect(rows.getByRole('textbox', { name: 'Host' })).toHaveValue('localhost:9001');
+	await page.getByRole('button', { name: 'Save route' }).click();
+
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		binds?: Array<{ listeners: Array<{ routes?: Array<{ backends?: unknown[] }> }> }>;
+	};
+	expect(saved.binds?.[0].listeners[0].routes?.[0].backends).toEqual([{ host: 'localhost:9001' }]);
+});
+
+test('removing an earlier authorization rule keeps the later rule cards', async ({ page }) => {
+	const config = populatedConfig();
+	(config.llm as { policies: Record<string, unknown> }).policies.authorization = {
+		rules: [{ allow: 'first' }, { deny: 'second' }, { allow: 'third' }]
+	};
+	const gateway = await mockGateway(page, config);
+	await page.goto('/llm/policies#authorization');
+
+	const cards = page.locator('.authz-rule-card');
+	await expect(cards).toHaveCount(3);
+	// Index keys would reuse the earlier cards for the later rules and drop the last card.
+	const third = await cards.nth(2).elementHandle();
+	await cards.nth(0).getByRole('button', { name: 'Delete' }).click();
+	await expect(cards).toHaveCount(2);
+	expect(await third?.evaluate(node => node.isConnected)).toBe(true);
+	await expect(cards.locator('code')).toHaveText(['second', 'third']);
+	await page
+		.getByRole('dialog', { name: 'Authorization' })
+		.getByRole('button', { name: 'Save' })
+		.click();
+
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		llm?: { policies?: { authorization?: unknown } };
+	};
+	expect(saved.llm?.policies?.authorization).toEqual({
+		rules: [{ deny: 'second' }, { allow: 'third' }]
+	});
 });
 
 test('Playground shows Claude subscription key warning', async ({ page }) => {

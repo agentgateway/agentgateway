@@ -216,6 +216,9 @@ async fn gateway_phase_oidc_callback_authenticates_and_strips_reserved_cookies()
 			.expect("compiled gateway oidc policy")
 			.pol
 	};
+	let agentgateway::http::oidc::OidcAuthentication::Valid(oidc) = oidc.as_ref() else {
+		panic!("invalid gateway oidc policy");
+	};
 
 	let io = bind.serve_http(BIND_KEY);
 	let login = send_request(io.clone(), Method::GET, "http://lo/private").await;
@@ -327,7 +330,7 @@ fn permissive_oidc_policy(mock: &MockServer, siblings: Value) -> Value {
 }
 
 /// The compiled route-phase OIDC policy attached to the test route.
-fn compiled_route_oidc(bind: &TestBind) -> Arc<agentgateway::http::oidc::OidcPolicy> {
+fn compiled_route_oidc(bind: &TestBind) -> agentgateway::http::oidc::OidcPolicy {
 	bind
 		.pi
 		.stores
@@ -336,7 +339,12 @@ fn compiled_route_oidc(bind: &TestBind) -> Arc<agentgateway::http::oidc::OidcPol
 		.into_iter()
 		.find_map(|policy| match policy.policy.as_traffic_route_phase() {
 			Some(agentgateway::types::agent::TrafficPolicy::Oidc(oidc)) => {
-				oidc.iter().next().map(|entry| entry.pol.clone())
+				oidc.iter().next().map(|entry| match entry.pol.as_ref() {
+					agentgateway::http::oidc::OidcAuthentication::Valid(policy) => (**policy).clone(),
+					agentgateway::http::oidc::OidcAuthentication::Invalid { reason } => {
+						panic!("invalid oidc policy: {reason}")
+					},
+				})
 			},
 			_ => None,
 		})

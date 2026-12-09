@@ -267,6 +267,17 @@
             "null"
           ]
         },
+        "eccCurve": {
+          "description": "Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf\ncertificates. Defaults to P384.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EccCurve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "serviceAccount": {
           "description": "Kubernetes service account for this gateway, used in its SPIFFE identity.",
           "type": [
@@ -1085,6 +1096,14 @@
       },
       "additionalProperties": false
     },
+    "EccCurve": {
+      "description": "Elliptic curve for workload keys and CSR signatures.",
+      "type": "string",
+      "enum": [
+        "P256",
+        "P384"
+      ]
+    },
     "RawStandardAttributes": {
       "type": "object",
       "properties": {
@@ -1674,7 +1693,8 @@
           "enum": [
             "HTTP",
             "TLS",
-            "TCP"
+            "TCP",
+            "UDP"
           ]
         },
         {
@@ -1711,7 +1731,7 @@
           ]
         },
         "protocol": {
-          "description": "Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.",
+          "description": "Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.",
           "$ref": "#/$defs/LocalListenerProtocol"
         },
         "tls": {
@@ -1745,6 +1765,16 @@
             "$ref": "#/$defs/LocalTCPRoute"
           }
         },
+        "udpRoutes": {
+          "description": "UDP routes attached directly to this listener.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LocalUDPRoute"
+          }
+        },
         "policies": {
           "description": "Gateway-level policies applied to all traffic on this listener.",
           "anyOf": [
@@ -1766,6 +1796,7 @@
         "HTTPS",
         "TLS",
         "TCP",
+        "UDP",
         "HBONE"
       ]
     },
@@ -2369,7 +2400,18 @@
           "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/LocalRateLimitPolicy"
+              "$ref": "#/$defs/LocalPolicyList_RateLimitSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concurrencyLimit": {
+          "description": "Limits on in-flight requests, counted per key on this proxy instance.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalPolicyList_ConcurrencyLimit"
             },
             {
               "type": "null"
@@ -3542,7 +3584,8 @@
         "X25519",
         "P-256",
         "P-384",
-        "X25519_MLKEM768"
+        "X25519_MLKEM768",
+        "MLKEM1024"
       ]
     },
     "LocalSpiffeBackendTLS": {
@@ -6373,6 +6416,17 @@
           ],
           "format": "int32"
         },
+        "categoryThresholds": {
+          "description": "Per-category thresholds; omitted categories are never blocked.\nMutually exclusive with `severityThreshold`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CategoryThresholds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "apiVersion": {
           "description": "API version to use (default: \"2024-09-01\")",
           "type": [
@@ -6396,6 +6450,45 @@
             "boolean",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CategoryThresholds": {
+      "description": "Per-category severity thresholds. Only listed categories are checked;\nomitted categories are never blocked. Mutually exclusive with `severityThreshold`.",
+      "type": "object",
+      "properties": {
+        "hate": {
+          "description": "Hate category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "selfHarm": {
+          "description": "SelfHarm category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "sexual": {
+          "description": "Sexual category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "violence": {
+          "description": "Violence category threshold. Content at or above this level is blocked.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
         }
       },
       "additionalProperties": false
@@ -6653,7 +6746,8 @@
         }
       ]
     },
-    "LocalRateLimitPolicy": {
+    "LocalPolicyList_RateLimitSpec": {
+      "description": "A list of rules, given either as the list itself or as conditional entries that each carry\none rule.",
       "anyOf": [
         {
           "$ref": "#/$defs/LocalConditionalPolicies_RateLimitSpec"
@@ -6791,6 +6885,101 @@
       "additionalProperties": false,
       "required": [
         "fillInterval"
+      ]
+    },
+    "LocalPolicyList_ConcurrencyLimit": {
+      "description": "A list of rules, given either as the list itself or as conditional entries that each carry\none rule.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalConditionalPolicies_ConcurrencyLimit"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConcurrencyLimit"
+          }
+        }
+      ]
+    },
+    "LocalConditionalPolicies_ConcurrencyLimit": {
+      "type": "object",
+      "properties": {
+        "conditional": {
+          "description": "conditional policy entries. An entry without a condition must be the final fallback.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalConditionalPolicy_ConcurrencyLimit"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditional"
+      ]
+    },
+    "LocalConditionalPolicy_ConcurrencyLimit": {
+      "description": "Limits how many requests may be in flight at once for a key.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "description": "condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "description": "Maximum number of in-flight requests allowed per key. Requests over the limit are rejected\nwith a 429.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "key": {
+          "description": "CEL expression selecting the counter, for example `jwt.sub` or\n`jwt.sub + \"/\" + llm.requestModel`. Each distinct value gets its own counter. Requests\nwithout a key, or whose key is empty or cannot be evaluated, share one counter.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "limit"
+      ]
+    },
+    "ConcurrencyLimit": {
+      "description": "Limits how many requests may be in flight at once for a key.",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "description": "Maximum number of in-flight requests allowed per key. Requests over the limit are rejected\nwith a 429.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "key": {
+          "description": "CEL expression selecting the counter, for example `jwt.sub` or\n`jwt.sub + \"/\" + llm.requestModel`. Each distinct value gets its own counter. Requests\nwithout a key, or whose key is empty or cannot be evaluated, share one counter.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "limit"
       ]
     },
     "LocalExplicitOrConditional_RemoteRateLimit": {
@@ -7326,6 +7515,14 @@
           },
           "default": []
         },
+        "authorizationParams": {
+          "description": "Additional query parameters for the authorization request, for example\n`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the\ngateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
         "sessionTtl": {
           "description": "Lifetime of the browser session cookie. Defaults to 7 days.\nThe effective expiry is capped at the ID token's `exp`.",
           "type": [
@@ -7552,7 +7749,7 @@
               "description": "Optional metadata attached to requests authenticated with this key."
             },
             "allowedModels": {
-              "description": "Model patterns this key is allowed to access.\nOmitted means no additional constraint; an empty list denies all models.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
+              "description": "Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.\nOmitted means no additional constraint; an empty list denies all models.\nOnly enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.\nFor a virtual model, the virtual model name is checked; the models it routes to are not.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
               "type": [
                 "array",
                 "null"
@@ -7586,7 +7783,7 @@
               "description": "Optional metadata attached to requests authenticated with this key."
             },
             "allowedModels": {
-              "description": "Model patterns this key is allowed to access.\nOmitted means no additional constraint; an empty list denies all models.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
+              "description": "Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.\nOmitted means no additional constraint; an empty list denies all models.\nOnly enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.\nFor a virtual model, the virtual model name is checked; the models it routes to are not.\nOnly the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.",
               "type": [
                 "array",
                 "null"
@@ -9437,6 +9634,17 @@
               "type": "null"
             }
           ]
+        },
+        "listCache": {
+          "description": "Caching for list responses that the server does not mark as cacheable for everyone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpListCache"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -9693,6 +9901,25 @@
             "openapi"
           ]
         }
+      ]
+    },
+    "McpListCache": {
+      "description": "Caching for list pages (`tools/list`, `prompts/list`, ...) that the server does not mark as\ncacheable for everyone: responses with `private` cache scope, `ttlMs: 0`, or no `ttlMs`.\n`ttlMs: 0` is what most SDKs send by default, so it is treated like a missing hint.\nPages the server marks `public` with a positive `ttlMs` are always cached for that TTL.",
+      "type": "object",
+      "properties": {
+        "ttl": {
+          "description": "How long to cache a response. Capped by the server's `ttlMs` when it is positive.",
+          "type": "string"
+        },
+        "key": {
+          "description": "CEL expression identifying who may share a cached response. Requests that evaluate to the\nsame string share entries; responses are not cached for requests where it does not\nevaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value\nsuch as a request header lets any client read another user's cached list. To share entries\nacross all requests, use a constant string such as `\"'all'\"`.",
+          "$ref": "#/$defs/Expression"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ttl",
+        "key"
       ]
     },
     "McpStatefulMode": {
@@ -10889,6 +11116,138 @@
       },
       "additionalProperties": false
     },
+    "LocalUDPRoute": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifying this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "namespace": {
+          "description": "Namespace scoping this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ruleName": {
+          "description": "Specific rule within this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "backends": {
+          "description": "Weighted backends this UDP route forwards traffic to.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalUDPRouteBackend"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LocalUDPRouteBackend": {
+      "type": "object",
+      "properties": {
+        "weight": {
+          "description": "Relative weight for load balancing across UDP backends. Defaults to 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 1
+        }
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "description": "Resolve the dial target from downstream TLS SNI and the original destination port.",
+          "type": "object",
+          "properties": {
+            "dynamic": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "description": "CEL expression evaluated against TCP connection context to compute a\n`host:port` dial target. Available fields include `source.*` and\n`destination.*`; for TLS, `destination.hostname` is the sniffed SNI.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Expression"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "dynamic"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ]
+    },
     "LocalGatewayPolicy": {
       "type": "object",
       "properties": {
@@ -11679,13 +12038,14 @@
       ]
     },
     "OtlpLoggingConfig": {
+      "description": "A backend reference for an HTTP callout that supports `retry`.",
       "type": "object",
       "properties": {
         "policies": {
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -11722,6 +12082,17 @@
         "path": {
           "description": "OTLP HTTP path used to export logs.",
           "type": "string"
+        },
+        "export": {
+          "description": "Batching and queueing of exported logs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "unevaluatedProperties": false,
@@ -11818,6 +12189,99 @@
         }
       ]
     },
+    "OtlpExport": {
+      "description": "Batching and queueing of OTLP exports.",
+      "type": "object",
+      "properties": {
+        "batch": {
+          "description": "Limits on a single export request.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExportBatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queue": {
+          "description": "Limits on records waiting or being exported. Records over these limits are dropped.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExportQueue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concurrency": {
+          "description": "Maximum number of export requests in flight. Defaults to 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "OtlpExportBatch": {
+      "type": "object",
+      "properties": {
+        "maxRecords": {
+          "description": "Maximum number of records in one export request. Defaults to 512.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "maxBytes": {
+          "description": "Maximum encoded size of one export request, in bytes. A single larger record is sent alone.\nDefaults to 4MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1
+        },
+        "interval": {
+          "description": "Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s\nfor traces.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "OtlpExportQueue": {
+      "type": "object",
+      "properties": {
+        "maxRecords": {
+          "description": "Maximum number of records waiting or being exported. Defaults to 65536.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "maxBytes": {
+          "description": "Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "DatabaseLoggingConfig": {
       "type": "object",
       "properties": {
@@ -11864,7 +12328,7 @@
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -11945,6 +12409,17 @@
           "description": "OTLP protocol used to export traces. Defaults to HTTP.",
           "$ref": "#/$defs/TracingProtocol",
           "default": "grpc"
+        },
+        "export": {
+          "description": "Batching and queueing of exported spans.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "unevaluatedProperties": false,
@@ -14051,6 +14526,14 @@
           },
           "default": []
         },
+        "concurrencyLimit": {
+          "description": "Limits on in-flight requests, counted per key on this proxy instance.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConcurrencyLimit"
+          },
+          "default": []
+        },
         "remoteRateLimit": {
           "description": "Remote rate limit checks for incoming requests.",
           "anyOf": [
@@ -14490,6 +14973,10 @@
           "title": "localRateLimit"
         },
         {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/concurrencyLimit",
+          "title": "concurrencyLimit"
+        },
+        {
           "$ref": "#/$defs/LocalLLMPolicy/properties/remoteRateLimit",
           "title": "remoteRateLimit"
         },
@@ -14577,6 +15064,10 @@
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/localRateLimit",
           "title": "localRateLimit"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/concurrencyLimit",
+          "title": "concurrencyLimit"
         },
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/remoteRateLimit",

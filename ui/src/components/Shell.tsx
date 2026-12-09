@@ -38,7 +38,7 @@ import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { uiGatewayUrl } from '@/gatewayUrls';
-import { useConfigDumpMode, useEffectiveGatewayConfig, useRuntimeInfo } from '@/hooks';
+import { useConfigDumpMode, useRawGatewayConfig, useRuntimeInfo } from '@/hooks';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -75,7 +75,7 @@ export function Shell() {
 	const mode = useConfigDumpMode();
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
-	const config = useEffectiveGatewayConfig({
+	const config = useRawGatewayConfig({
 		enabled: Boolean(runtime.data?.ui.servedByAdmin && mode.data && !dumpMode)
 	});
 	const { theme, toggleTheme } = useTheme();

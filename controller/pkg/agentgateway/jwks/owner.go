@@ -64,6 +64,12 @@ func OwnersFromPolicy(policy *agentgateway.AgentgatewayPolicy) []RemoteJwksOwner
 		}
 	}
 
+	if policy.Spec.Traffic != nil && policy.Spec.Traffic.OIDC != nil {
+		if jwks := policy.Spec.Traffic.OIDC.Provider.JWKS; jwks != nil && jwks.Remote != nil {
+			owners = append(owners, PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *jwks.Remote))
+		}
+	}
+
 	if policy.Spec.Backend != nil && policy.Spec.Backend.MCP != nil && policy.Spec.Backend.MCP.Authentication != nil {
 		owners = append(owners, PolicyBackendMCPAuthenticationLookupOwner(
 			policy.Namespace,
@@ -103,6 +109,20 @@ func PolicyJWTProviderLookupOwner(namespace, name string, providerIndex int, pro
 		Remote:           *provider.JWKS.Remote.DeepCopy(),
 		TTL:              TTLForRemote(*provider.JWKS.Remote),
 	}, true
+}
+
+func PolicyOIDCLookupOwner(namespace, name string, remote agentgateway.RemoteJWKS) RemoteJwksOwner {
+	return RemoteJwksOwner{
+		ID: JwksOwnerID{
+			Kind:      OwnerKindPolicy,
+			Namespace: namespace,
+			Name:      name,
+			Path:      "spec.traffic.oidc.provider.jwks.remote",
+		},
+		DefaultNamespace: namespace,
+		Remote:           *remote.DeepCopy(),
+		TTL:              TTLForRemote(remote),
+	}
 }
 
 func PolicyBackendMCPAuthenticationLookupOwner(namespace, name string, remote agentgateway.RemoteJWKS) RemoteJwksOwner {

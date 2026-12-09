@@ -19,7 +19,7 @@ use super::{
 	CacheTokenConvention, LLMInfo, LLMResponse, Provider, anthropic, azure, bedrock, gemini, openai,
 	vertex,
 };
-use crate::{ModelCatalogSource, apply, schema};
+use crate::{ModelCatalogSource, apply, schema, schema_enum};
 
 mod model;
 pub mod refresh;
@@ -746,7 +746,11 @@ pub struct CacheWriteCosts {
 }
 
 fn breakdown_f64(d: Decimal) -> f64 {
-	d.to_f64().unwrap_or_default()
+	if d.is_zero() {
+		0.0
+	} else {
+		d.to_f64().unwrap_or_default()
+	}
 }
 
 impl Breakdown {
@@ -984,7 +988,8 @@ fn watch_catalog_files(
 	Ok(task.abort_handle())
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, EncodeLabelValue)]
+#[apply(schema_enum!)]
+#[derive(Default, EncodeLabelValue)]
 pub enum CostLookupStatus {
 	Exact,
 	Unpriced,
@@ -993,7 +998,7 @@ pub enum CostLookupStatus {
 	NoCatalog,
 }
 
-fn status_name(status: CostLookupStatus) -> &'static str {
+pub(crate) fn status_name(status: CostLookupStatus) -> &'static str {
 	match status {
 		CostLookupStatus::Exact => "exact",
 		CostLookupStatus::Unpriced => "unpriced",
@@ -1286,6 +1291,53 @@ mod tests {
 		// A model with rates but no tags has no entry.
 		assert!(snapshot.get_model_tags("gpt-4o").is_none());
 		assert!(snapshot.get_model_tags("unknown.model").is_none());
+	}
+
+	#[test]
+	fn bedrock_messages_disabled_thinking_follows_the_builtin_catalog() {
+		let catalog = CatalogSnapshot::parse(BUILTIN_CATALOG_JSON).unwrap();
+		let provider = agent_llm::bedrock::Provider {
+			model_override: None,
+			region: agent_core::strng::new("us-east-1"),
+			guardrail_identifier: None,
+			guardrail_version: None,
+			endpoint_preference: Default::default(),
+		};
+		let thinking_for = |model: &str| {
+			let req: agent_llm::types::messages::Request = serde_json::from_value(serde_json::json!({
+				"model": model,
+				"max_tokens": 64,
+				"thinking": {"type": "disabled"},
+				"messages": [{"role": "user", "content": "Reply with the word ok"}],
+			}))
+			.unwrap();
+			let out = agent_llm::conversion::bedrock::from_messages::translate(
+				&req,
+				&provider,
+				None,
+				None,
+				Some(&catalog),
+			)
+			.unwrap();
+			let body: serde_json::Value = serde_json::from_slice(&out.body).unwrap();
+			body["additionalModelRequestFields"]["thinking"].clone()
+		};
+		assert_eq!(
+			thinking_for("au.anthropic.claude-sonnet-5-5"),
+			serde_json::json!({"type": "between_tools"})
+		);
+		assert_eq!(
+			thinking_for("global.anthropic.claude-sonnet-5-5"),
+			serde_json::json!({"type": "between_tools"})
+		);
+		assert_eq!(
+			thinking_for("global.anthropic.claude-opus-5-5"),
+			serde_json::Value::Null
+		);
+		assert_eq!(
+			thinking_for("global.anthropic.claude-fable-5-1"),
+			serde_json::Value::Null
+		);
 	}
 
 	#[test]

@@ -517,11 +517,7 @@ fn extract_output_messages(choices: &[Choice]) -> Option<Vec<OutputMessage>> {
 						let arguments = function
 							.get("arguments")
 							.and_then(|v| v.as_str())
-							.map(|s| match serde_json::from_str(s) {
-								Ok(arguments) => arguments,
-								Err(_) if s.trim().is_empty() => serde_json::Value::Object(Default::default()),
-								Err(_) => serde_json::Value::String(s.to_owned()),
-							})
+							.map(super::logged_tool_arguments)
 							.unwrap_or(serde_json::Value::Object(Default::default()));
 
 						content.push(OutputMessagePart::ToolCall {
@@ -548,6 +544,28 @@ fn extract_output_messages(choices: &[Choice]) -> Option<Vec<OutputMessage>> {
 		.collect();
 
 	(!messages.is_empty()).then_some(messages)
+}
+
+/// The tool calls of the first choice, the only one a translated reply carries.
+pub fn typed_tool_calls(resp: &typed::Response) -> Vec<OutputMessagePart> {
+	let Some(choice) = resp.choices.first() else {
+		return Vec::new();
+	};
+	choice
+		.message
+		.tool_calls
+		.iter()
+		.flatten()
+		.filter_map(|call| match call {
+			typed::MessageToolCalls::Function(call) => Some(OutputMessagePart::ToolCall {
+				id: strng::new(&call.id),
+				name: strng::new(&call.function.name),
+				arguments: super::logged_tool_arguments(&call.function.arguments),
+			}),
+			// A real custom call does not parse yet: providers send it under `custom`, not `custom_tool`.
+			typed::MessageToolCalls::Custom(_) => None,
+		})
+		.collect()
 }
 
 /// `rest` keys preserved when a masked text run collapses; see `scan_text_runs`.
@@ -845,8 +863,7 @@ pub mod typed {
 	#[allow(deprecated_in_future)]
 	pub use async_openai::types::chat::{
 		ChatCompletionAudio, ChatCompletionFunctionCall, ChatCompletionFunctions,
-		ChatCompletionMessageCustomToolCall, ChatCompletionMessageToolCallChunk,
-		ChatCompletionNamedToolChoice as NamedToolChoice,
+		ChatCompletionMessageCustomToolCall, ChatCompletionNamedToolChoice as NamedToolChoice,
 		ChatCompletionRequestAssistantMessageAudio as RequestAssistantMessageAudio,
 		ChatCompletionRequestAssistantMessageContent as RequestAssistantMessageContent,
 		ChatCompletionRequestAssistantMessageContentPart as RequestAssistantMessageContentPart,
@@ -913,6 +930,33 @@ pub mod typed {
 					thought_signature: Some(signature),
 				}),
 			});
+		}
+	}
+
+	/// A tool call delta of a streamed response. Gemini's OpenAI-compatible endpoint sends the
+	/// thought signature in `extra_content` on the call's first delta.
+	#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+	pub struct ChatCompletionMessageToolCallChunk {
+		pub index: u32,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub id: Option<String>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub r#type: Option<FunctionType>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub function: Option<FunctionCallStream>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub extra_content: Option<ExtraContent>,
+	}
+
+	impl ChatCompletionMessageToolCallChunk {
+		pub fn thought_signature(&self) -> Option<&str> {
+			self
+				.extra_content
+				.as_ref()?
+				.google
+				.as_ref()?
+				.thought_signature
+				.as_deref()
 		}
 	}
 
@@ -984,7 +1028,7 @@ pub mod typed {
 		pub model: String,
 		/// The service tier used for processing the request. This field is only included if the `service_tier` parameter is specified in the request.
 		#[serde(skip_serializing_if = "Option::is_none")]
-		pub service_tier: Option<String>,
+		pub service_tier: Option<ServiceTier>,
 		/// This fingerprint represents the backend configuration that the model runs with.
 		///
 		/// Can be used in conjunction with the `seed` request parameter to understand when backend changes have been made that might impact determinism.
@@ -1095,7 +1139,7 @@ pub mod typed {
 		#[serde(default)]
 		pub model: String,
 		/// The service tier used for processing the request. This field is only included if the `service_tier` parameter is specified in the request.
-		pub service_tier: Option<String>,
+		pub service_tier: Option<ServiceTier>,
 		/// This fingerprint represents the backend configuration that the model runs with.
 		/// Can be used in conjunction with the `seed` request parameter to understand when backend changes have been made that might impact determinism.
 		pub system_fingerprint: Option<String>,
@@ -1276,6 +1320,59 @@ pub mod typed {
 		pub extra: Option<serde_json::Value>,
 	}
 
+	/// Chat Completions `service_tier`, in requests and replies.
+	#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+	#[serde(from = "String", into = "String")]
+	pub enum ServiceTier {
+		Auto,
+		Default,
+		Flex,
+		Scale,
+		Priority,
+		Fast,
+		Ultrafast,
+		Unknown(String),
+	}
+
+	impl ServiceTier {
+		pub fn as_str(&self) -> &str {
+			match self {
+				ServiceTier::Auto => "auto",
+				ServiceTier::Default => "default",
+				ServiceTier::Flex => "flex",
+				ServiceTier::Scale => "scale",
+				ServiceTier::Priority => "priority",
+				ServiceTier::Fast => "fast",
+				ServiceTier::Ultrafast => "ultrafast",
+				ServiceTier::Unknown(tier) => tier,
+			}
+		}
+	}
+
+	impl From<String> for ServiceTier {
+		fn from(tier: String) -> Self {
+			match tier.as_str() {
+				"auto" => ServiceTier::Auto,
+				"default" => ServiceTier::Default,
+				"flex" => ServiceTier::Flex,
+				"scale" => ServiceTier::Scale,
+				"priority" => ServiceTier::Priority,
+				"fast" => ServiceTier::Fast,
+				"ultrafast" => ServiceTier::Ultrafast,
+				_ => ServiceTier::Unknown(tier),
+			}
+		}
+	}
+
+	impl From<ServiceTier> for String {
+		fn from(tier: ServiceTier) -> Self {
+			match tier {
+				ServiceTier::Unknown(tier) => tier,
+				known => known.as_str().to_string(),
+			}
+		}
+	}
+
 	#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 	pub struct Request {
 		/// A list of messages comprising the conversation so far. Depending on the [model](https://platform.openai.com/docs/models) you use, different message types (modalities) are supported, like [text](https://platform.openai.com/docs/guides/text-generation), [images](https://platform.openai.com/docs/guides/vision), and [audio](https://platform.openai.com/docs/guides/audio).
@@ -1390,7 +1487,7 @@ pub mod typed {
 		///
 		/// When this parameter is set, the response body will include the `service_tier` utilized.
 		#[serde(skip_serializing_if = "Option::is_none")]
-		pub service_tier: Option<String>,
+		pub service_tier: Option<ServiceTier>,
 
 		/// Up to 4 sequences where the API will stop generating further tokens.
 		#[serde(skip_serializing_if = "Option::is_none")]

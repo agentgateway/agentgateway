@@ -1,0 +1,68 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-gemini_tool_signature.json
+---
+event: message_start
+data: {"type":"message_start","message":{"id":"9W7VaabzK7KPjMcPnYGiuAU","type":"message","role":"assistant","content":[],"model":"google/gemini-3.8-flash","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"function-call-1","name":"get_weather","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"city\":\"Paris\"}"}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"function-call-2","name":"get_weather","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"city\":\"Lyon\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":1}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":40,"output_tokens":36}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+
+
+{
+  "input_tokens": 40,
+  "output_tokens": 36,
+  "total_tokens": 76,
+  "reasoning_tokens": 12,
+  "provider_model": "google/gemini-3.8-flash",
+  "response_id": "9W7VaabzK7KPjMcPnYGiuAU",
+  "finish_reasons": [
+    "tool_calls"
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "function-call-1",
+          "name": "get_weather",
+          "arguments": {
+            "city": "Paris"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "function-call-2",
+          "name": "get_weather",
+          "arguments": {
+            "city": "Lyon"
+          }
+        }
+      ],
+      "finish_reason": "tool_use"
+    }
+  ]
+}

@@ -87,6 +87,7 @@ func DefaultReferenceTypes(agw *AgwCollections) ReferenceTypes {
 		wellknown.GRPCRouteGVK.GroupKind(),
 		wellknown.TCPRouteGVK.GroupKind(),
 		wellknown.TLSRouteGVK.GroupKind(),
+		wellknown.UDPRouteGVK.GroupKind(),
 		wellknown.ListenerSetGVK.GroupKind(),
 	)
 	knownToReferences := sets.New(
@@ -472,7 +473,7 @@ func (p ReferenceIndex) LookupGatewaysForTarget(ctx krt.HandlerContext, object u
 	case wellknown.GatewayGVK.Kind:
 		// Trivial case
 		return sets.New(object.NamespacedName)
-	case wellknown.HTTPRouteGVK.Kind, wellknown.GRPCRouteGVK.Kind, wellknown.TCPRouteGVK.Kind, wellknown.TLSRouteGVK.Kind:
+	case wellknown.HTTPRouteGVK.Kind, wellknown.GRPCRouteGVK.Kind, wellknown.TCPRouteGVK.Kind, wellknown.TLSRouteGVK.Kind, wellknown.UDPRouteGVK.Kind:
 		gateways := sets.New[types.NamespacedName]()
 		for _, ancestor := range p.attachments.Fetch(ctx, object) {
 			gateways.Insert(ancestor.Gateway)

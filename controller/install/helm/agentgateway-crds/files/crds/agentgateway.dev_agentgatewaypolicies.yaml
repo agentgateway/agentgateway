@@ -293,6 +293,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -306,6 +344,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -767,6 +809,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -1259,6 +1302,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -1776,6 +1820,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -2592,6 +2637,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -3116,6 +3162,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -3129,6 +3213,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -3590,6 +3678,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -4082,6 +4171,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -4911,6 +5001,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -8248,6 +8339,7 @@ spec:
                           For example: `X25519_MLKEM768,X25519`.
                         items:
                           enum:
+                          - MLKEM1024
                           - P-256
                           - P-384
                           - X25519
@@ -8842,6 +8934,96 @@ spec:
                             - message: Must have port for Service reference
                               rule: '(size(self.group) == 0 && self.kind == ''Service'')
                                 ? has(self.port) : true'
+                          export:
+                            description: Batching and queueing of exports.
+                            properties:
+                              batch:
+                                description: Limits that close a batch. A batch is
+                                  sent when any limit is reached.
+                                properties:
+                                  interval:
+                                    description: |-
+                                      Maximum time a record waits before its batch is sent. Defaults to 1s for
+                                      access logs and 5s for traces.
+                                    maxLength: 32
+                                    pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: interval must be at least 1ms
+                                      rule: duration(self) >= duration('1ms')
+                                  maxBytes:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: |-
+                                      Maximum encoded size of a batch. Defaults to 4Mi. A single record larger
+                                      than this is sent alone.
+                                    maxLength: 32
+                                    minLength: 1
+                                    pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                    x-kubernetes-int-or-string: true
+                                    x-kubernetes-validations:
+                                    - message: value must be at least 1 byte and fit
+                                        within uint32
+                                      rule: (self >= 1 && self <= 4294967295) || self.size()
+                                        > 0
+                                  maxRecords:
+                                    description: Maximum records in a batch. Defaults
+                                      to 512.
+                                    format: int32
+                                    minimum: 1
+                                    type: integer
+                                type: object
+                                x-kubernetes-validations:
+                                - message: at least one of the fields in [interval
+                                    maxBytes maxRecords] must be set
+                                  rule: '[has(self.interval),has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                    >= 1'
+                              concurrency:
+                                description: Maximum number of export requests in
+                                  flight. Defaults to 1.
+                                format: int32
+                                maximum: 64
+                                minimum: 1
+                                type: integer
+                              queue:
+                                description: |-
+                                  Limits on records buffered while waiting to be exported. Records over
+                                  these limits are dropped and counted in metrics.
+                                properties:
+                                  maxBytes:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: Maximum encoded size of the queue.
+                                      Defaults to 64Mi.
+                                    maxLength: 32
+                                    minLength: 1
+                                    pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                    x-kubernetes-int-or-string: true
+                                    x-kubernetes-validations:
+                                    - message: value must be at least 1 byte and fit
+                                        within uint32
+                                      rule: (self >= 1 && self <= 4294967295) || self.size()
+                                        > 0
+                                  maxRecords:
+                                    description: Maximum records in the queue. Defaults
+                                      to 65536.
+                                    format: int32
+                                    minimum: 1
+                                    type: integer
+                                type: object
+                                x-kubernetes-validations:
+                                - message: at least one of the fields in [maxBytes
+                                    maxRecords] must be set
+                                  rule: '[has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                    >= 1'
+                            type: object
+                            x-kubernetes-validations:
+                            - message: at least one of the fields in [batch concurrency
+                                queue] must be set
+                              rule: '[has(self.batch),has(self.concurrency),has(self.queue)].filter(x,x==true).size()
+                                >= 1'
                           filter:
                             description: |-
                               CEL expression used to filter OTLP logs. A log
@@ -8864,6 +9046,57 @@ spec:
                             - GRPC
                             - HTTP
                             type: string
+                          retry:
+                            description: |-
+                              Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+                              retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+                              504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+                            properties:
+                              attempts:
+                                default: 1
+                                description: Maximum retries per request, in addition
+                                  to the initial attempt
+                                minimum: 0
+                                type: integer
+                              backoff:
+                                description: 'Minimum duration to wait between retry
+                                  attempts, in Gateway API Duration format. Implementations
+                                  may add jitter or use exponential backoff, and must
+                                  not exceed a configured request timeout. Support:
+                                  Extended'
+                                pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                type: string
+                              codes:
+                                description: |-
+                                  Codes defines the HTTP response status codes for which a backend request
+                                  should be retried.
+
+                                  Support: Extended
+                                items:
+                                  description: HTTP status code to retry (400-599).
+                                    Retry 4xx codes with care
+                                  maximum: 599
+                                  minimum: 400
+                                  type: integer
+                                type: array
+                                x-kubernetes-list-type: set
+                              condition:
+                                description: |-
+                                  `condition` is a CEL expression evaluated against each response to decide
+                                  whether to retry. A response is retried when its status code is in `codes` or
+                                  this expression evaluates to `true`.
+                                maxLength: 16384
+                                minLength: 1
+                                type: string
+                              precondition:
+                                description: |-
+                                  CEL expression evaluated before the first attempt; `false` disables retries, for example
+                                  `request.method == "GET"`. Use it to skip buffering the request body for non-retriable
+                                  requests.
+                                maxLength: 16384
+                                minLength: 1
+                                type: string
+                            type: object
                           url:
                             description: |-
                               HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
@@ -8883,6 +9116,10 @@ spec:
                         - message: url path is only valid with protocol HTTP
                           rule: '!has(self.url) || !self.url.matches(''^https?://[^/?#]+/'')
                             || (has(self.protocol) && self.protocol == ''HTTP'')'
+                        - message: retry.precondition and retry.condition are not
+                            supported for OTLP export
+                          rule: '!has(self.retry) || (!has(self.retry.precondition)
+                            && !has(self.retry.condition))'
                         - message: exactly one of the fields in [backendRef url] must
                             be set
                           rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0) ==
@@ -9321,6 +9558,7 @@ spec:
                           For example: `X25519_MLKEM768,X25519`.
                         items:
                           enum:
+                          - MLKEM1024
                           - P-256
                           - P-384
                           - X25519
@@ -9451,6 +9689,96 @@ spec:
                         maxLength: 16384
                         minLength: 1
                         type: string
+                      export:
+                        description: Batching and queueing of exports.
+                        properties:
+                          batch:
+                            description: Limits that close a batch. A batch is sent
+                              when any limit is reached.
+                            properties:
+                              interval:
+                                description: |-
+                                  Maximum time a record waits before its batch is sent. Defaults to 1s for
+                                  access logs and 5s for traces.
+                                maxLength: 32
+                                pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                type: string
+                                x-kubernetes-validations:
+                                - message: interval must be at least 1ms
+                                  rule: duration(self) >= duration('1ms')
+                              maxBytes:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: |-
+                                  Maximum encoded size of a batch. Defaults to 4Mi. A single record larger
+                                  than this is sent alone.
+                                maxLength: 32
+                                minLength: 1
+                                pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                x-kubernetes-int-or-string: true
+                                x-kubernetes-validations:
+                                - message: value must be at least 1 byte and fit within
+                                    uint32
+                                  rule: (self >= 1 && self <= 4294967295) || self.size()
+                                    > 0
+                              maxRecords:
+                                description: Maximum records in a batch. Defaults
+                                  to 512.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: at least one of the fields in [interval maxBytes
+                                maxRecords] must be set
+                              rule: '[has(self.interval),has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                >= 1'
+                          concurrency:
+                            description: Maximum number of export requests in flight.
+                              Defaults to 1.
+                            format: int32
+                            maximum: 64
+                            minimum: 1
+                            type: integer
+                          queue:
+                            description: |-
+                              Limits on records buffered while waiting to be exported. Records over
+                              these limits are dropped and counted in metrics.
+                            properties:
+                              maxBytes:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Maximum encoded size of the queue. Defaults
+                                  to 64Mi.
+                                maxLength: 32
+                                minLength: 1
+                                pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$
+                                x-kubernetes-int-or-string: true
+                                x-kubernetes-validations:
+                                - message: value must be at least 1 byte and fit within
+                                    uint32
+                                  rule: (self >= 1 && self <= 4294967295) || self.size()
+                                    > 0
+                              maxRecords:
+                                description: Maximum records in the queue. Defaults
+                                  to 65536.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: at least one of the fields in [maxBytes maxRecords]
+                                must be set
+                              rule: '[has(self.maxBytes),has(self.maxRecords)].filter(x,x==true).size()
+                                >= 1'
+                        type: object
+                        x-kubernetes-validations:
+                        - message: at least one of the fields in [batch concurrency
+                            queue] must be set
+                          rule: '[has(self.batch),has(self.concurrency),has(self.queue)].filter(x,x==true).size()
+                            >= 1'
                       filter:
                         description: |-
                           Expression that determines whether a sampled span is exported.
@@ -9517,6 +9845,56 @@ spec:
                           - name
                           type: object
                         type: array
+                      retry:
+                        description: |-
+                          Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+                          retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+                          504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+                        properties:
+                          attempts:
+                            default: 1
+                            description: Maximum retries per request, in addition
+                              to the initial attempt
+                            minimum: 0
+                            type: integer
+                          backoff:
+                            description: 'Minimum duration to wait between retry attempts,
+                              in Gateway API Duration format. Implementations may
+                              add jitter or use exponential backoff, and must not
+                              exceed a configured request timeout. Support: Extended'
+                            pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                            type: string
+                          codes:
+                            description: |-
+                              Codes defines the HTTP response status codes for which a backend request
+                              should be retried.
+
+                              Support: Extended
+                            items:
+                              description: HTTP status code to retry (400-599). Retry
+                                4xx codes with care
+                              maximum: 599
+                              minimum: 400
+                              type: integer
+                            type: array
+                            x-kubernetes-list-type: set
+                          condition:
+                            description: |-
+                              `condition` is a CEL expression evaluated against each response to decide
+                              whether to retry. A response is retried when its status code is in `codes` or
+                              this expression evaluates to `true`.
+                            maxLength: 16384
+                            minLength: 1
+                            type: string
+                          precondition:
+                            description: |-
+                              CEL expression evaluated before the first attempt; `false` disables retries, for example
+                              `request.method == "GET"`. Use it to skip buffering the request body for non-retriable
+                              requests.
+                            maxLength: 16384
+                            minLength: 1
+                            type: string
+                        type: object
                       url:
                         description: |-
                           HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
@@ -9536,6 +9914,10 @@ spec:
                     - message: url path is only valid with protocol HTTP
                       rule: '!has(self.url) || !self.url.matches(''^https?://[^/?#]+/'')
                         || (has(self.protocol) && self.protocol == ''HTTP'')'
+                    - message: retry.precondition and retry.condition are not supported
+                        for OTLP export
+                      rule: '!has(self.retry) || (!has(self.retry.precondition) &&
+                        !has(self.retry.condition))'
                     - message: exactly one of the fields in [backendRef url] must
                         be set
                       rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0) == 1
@@ -11799,6 +12181,324 @@ spec:
                       rule: '!has(self.mcp) || size(self.providers) == 1'
                     - message: jwtAuthentication.mcp requires mode Strict
                       rule: '!has(self.mcp) || !has(self.mode) || self.mode == ''Strict'''
+                  oidc:
+                    description: Authenticates browser users with the OpenID Connect
+                      authorization code flow.
+                    properties:
+                      authorizationParams:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          Additional query parameters for the authorization request, for example
+                          `{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the
+                          gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.
+                        maxProperties: 16
+                        type: object
+                        x-kubernetes-validations:
+                        - message: authorizationParams may not set a parameter the
+                            gateway sets itself
+                          rule: self.all(k, !(k.lowerAscii() in ['response_type',
+                            'client_id', 'redirect_uri', 'scope', 'state', 'nonce',
+                            'code_challenge', 'code_challenge_method']))
+                      client:
+                        description: OAuth2 client registered with the provider.
+                        properties:
+                          id:
+                            description: Client identifier.
+                            minLength: 1
+                            type: string
+                          method:
+                            description: Token endpoint client authentication method.
+                              Defaults to `ClientSecretBasic`.
+                            enum:
+                            - ClientSecretBasic
+                            - ClientSecretPost
+                            type: string
+                          secretRef:
+                            description: |-
+                              Credential (a `Secret` by default) holding the client secret under the `clientSecret` key,
+                              or `secretRef.key`.
+                            properties:
+                              group:
+                                description: API group of the credential; empty is
+                                  the core group
+                                type: string
+                              key:
+                                description: Key within the credential; the default
+                                  depends on the field
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                              kind:
+                                description: Kind of the credential; defaults to `Secret`
+                                type: string
+                              name:
+                                description: Name of the referenced credential
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                            required:
+                            - name
+                            type: object
+                            x-kubernetes-map-type: atomic
+                            x-kubernetes-validations:
+                            - message: custom credential refs must set both group
+                                and kind
+                              rule: '(!has(self.group) || size(self.group) == 0) ?
+                                (!has(self.kind) || size(self.kind) == 0 || self.kind
+                                == ''Secret'') : (has(self.kind) && size(self.kind)
+                                > 0)'
+                        required:
+                        - id
+                        - secretRef
+                        type: object
+                      credentials:
+                        description: Credentials accepted for authentication. Defaults
+                          to `Session`.
+                        enum:
+                        - Permissive
+                        - Session
+                        - SessionOrBearer
+                        type: string
+                      login:
+                        description: |-
+                          Explicit login endpoint and pre-login redirect. If omitted, unauthenticated navigations
+                          start the login flow directly.
+                        properties:
+                          path:
+                            description: |-
+                              Local endpoint that starts the login flow, for example `/auth/login`. Point your sign-in link
+                              here, optionally with `?returnTo=/app` to choose the destination after login. `returnTo` must
+                              be a local path and defaults to `/`. This endpoint is handled by the policy and is not
+                              forwarded to the backend.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^?#]*$
+                            type: string
+                          redirect:
+                            description: |-
+                              Local page to redirect unauthenticated browser navigations to, for example `/login`. The
+                              gateway appends `returnTo` so the page can preserve it in its sign-in link to `path`.
+                              Serve this page and its assets on routes this policy does not apply to.
+                              Fetch requests receive a 401 with this destination in the `Location` header.
+                              If omitted, unauthenticated navigations start the login flow directly.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^#]*$
+                            type: string
+                        required:
+                        - path
+                        type: object
+                      logout:
+                        description: Local logout endpoint. If omitted, no logout
+                          endpoint is served.
+                        properties:
+                          path:
+                            description: |-
+                              Local endpoint that clears this policy's session cookies, for example `/auth/logout`.
+                              Submit a POST from the redirect URI's origin; requests without a matching `Origin` header
+                              are rejected. This does not log out of the provider or revoke tokens.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^?#]*$
+                            type: string
+                          redirect:
+                            description: |-
+                              Local destination for the 303 redirect after logout, for example `/signed-out`.
+                              Defaults to `login.redirect` if set, otherwise `/`. Serve the destination on a route this
+                              policy does not apply to; a protected destination can immediately start another login using
+                              the provider's existing session.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^#]*$
+                            type: string
+                        required:
+                        - path
+                        type: object
+                      provider:
+                        description: Identity provider that issues ID tokens.
+                        properties:
+                          authorizationEndpoint:
+                            description: Authorization endpoint used to start the
+                              browser login flow.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^https?://[^/?#@]+(/[^#]*)?$
+                            type: string
+                          issuer:
+                            description: Issuer identifier. ID tokens must carry it
+                              in the `iss` claim.
+                            maxLength: 256
+                            minLength: 1
+                            pattern: ^https?://[^?#]+$
+                            type: string
+                          jwks:
+                            description: JSON Web Key Set used to validate ID tokens.
+                            properties:
+                              inline:
+                                description: |-
+                                  Inline JSON Web Key Set used to validate the
+                                  signature of the JWT.
+                                maxLength: 65536
+                                minLength: 2
+                                type: string
+                              remote:
+                                description: |-
+                                  How to reach the JSON Web Key Set from a remote
+                                  address.
+                                properties:
+                                  backendRef:
+                                    description: Backend for this policy; mutually
+                                      exclusive with `url`.
+                                    properties:
+                                      group:
+                                        default: ""
+                                        description: API group of the referent; empty
+                                          selects the core API group
+                                        maxLength: 253
+                                        pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                        type: string
+                                      kind:
+                                        default: Service
+                                        description: Kind of the referent. Defaults
+                                          to `Service`
+                                        maxLength: 63
+                                        minLength: 1
+                                        pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                        type: string
+                                      name:
+                                        description: Name of the referent
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                      namespace:
+                                        description: Namespace of the referent; defaults
+                                          to the local namespace. Cross-namespace
+                                          references require a ReferenceGrant in the
+                                          target namespace
+                                        maxLength: 63
+                                        minLength: 1
+                                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                        type: string
+                                      port:
+                                        description: Destination port; required when
+                                          the referent is a `Service`
+                                        format: int32
+                                        maximum: 65535
+                                        minimum: 1
+                                        type: integer
+                                    required:
+                                    - name
+                                    type: object
+                                    x-kubernetes-validations:
+                                    - message: Must have port for Service reference
+                                      rule: '(size(self.group) == 0 && self.kind ==
+                                        ''Service'') ? has(self.port) : true'
+                                  cacheDuration:
+                                    description: |-
+                                      How long a fetched `jwks` document is used before it is re-fetched from the IdP.
+                                      Defaults to `5m`.
+                                    maxLength: 32
+                                    pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: cacheDuration must be at least 5m.
+                                      rule: duration(self) >= duration('5m')
+                                  jwksPath:
+                                    description: |-
+                                      Path to the IdP `jwks` endpoint, relative to the root, commonly
+                                      `".well-known/jwks.json"`.
+                                    maxLength: 1024
+                                    minLength: 1
+                                    type: string
+                                  url:
+                                    description: |-
+                                      HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
+                                      backend TLS. The host is used as-is, so a Service hostname gets no Service policies or load
+                                      balancing.
+                                    maxLength: 1024
+                                    minLength: 1
+                                    pattern: ^https?://[^/?#@]+(/[^?#]*)?$
+                                    type: string
+                                type: object
+                                x-kubernetes-validations:
+                                - message: jwksPath is required when backendRef is
+                                    set
+                                  rule: 'has(self.backendRef) ? has(self.jwksPath)
+                                    : true'
+                                - message: jwksPath may not be set when url is set
+                                  rule: 'has(self.url) ? !has(self.jwksPath) : true'
+                                - message: exactly one of the fields in [backendRef
+                                    url] must be set
+                                  rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0)
+                                    == 1
+                            type: object
+                            x-kubernetes-validations:
+                            - message: exactly one of the fields in [remote inline]
+                                must be set
+                              rule: (has(self.remote)?1:0)+(has(self.inline)?1:0)
+                                == 1
+                          tokenEndpoint:
+                            description: Token endpoint used to exchange the authorization
+                              code and refresh sessions.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^https?://[^/?#@]+(/[^#]*)?$
+                            type: string
+                        required:
+                        - issuer
+                        type: object
+                        x-kubernetes-validations:
+                        - message: provider discovery is not supported yet; set authorizationEndpoint,
+                            tokenEndpoint, and jwks
+                          rule: has(self.authorizationEndpoint) && has(self.tokenEndpoint)
+                            && has(self.jwks)
+                      redirectURI:
+                        description: |-
+                          Absolute callback URI handled by the gateway, for example
+                          `https://app.example.com/oauth/callback`. It must be registered with the provider, and
+                          requests for it must be routed to a target this policy applies to. The path must not be `/`.
+                        maxLength: 1024
+                        minLength: 1
+                        pattern: ^https?://[^/?#@]+/[^?#]+$
+                        type: string
+                      scopes:
+                        description: |-
+                          Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when
+                          the provider requires it to issue a refresh token; returned refresh tokens are used
+                          automatically.
+                        items:
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: set
+                      sessionTTL:
+                        description: |-
+                          Lifetime of the browser session cookie. Defaults to 7 days.
+                          The effective expiry is capped at the ID token's `exp`.
+                        maxLength: 32
+                        pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: sessionTTL must be at least 1 minute
+                          rule: duration(self) >= duration('1m')
+                    required:
+                    - client
+                    - provider
+                    - redirectURI
+                    type: object
+                    x-kubernetes-validations:
+                    - message: login.path and logout.path must differ
+                      rule: '!has(self.login) || !has(self.logout) || self.login.path
+                        != self.logout.path'
+                    - message: login.path must differ from the redirectURI path
+                      rule: '!has(self.login) || url(self.redirectURI).getEscapedPath()
+                        != self.login.path'
+                    - message: logout.path must differ from the redirectURI path
+                      rule: '!has(self.logout) || url(self.redirectURI).getEscapedPath()
+                        != self.logout.path'
                   phase:
                     description: |-
                       When to apply traffic policies. `PostRouting` is the default. `PreRouting` runs before route
@@ -11813,6 +12513,37 @@ spec:
                       Rate limiting configuration for the policy.
                       This limits the rate at which requests are processed.
                     properties:
+                      concurrency:
+                        description: |-
+                          Limits on in-flight requests, counted per key on each proxy instance.
+                          Every rule must admit the request.
+                        items:
+                          description: |-
+                            Limits how many requests may be in flight at once for a key. A slot is taken when a request is
+                            admitted and released when its response has been fully sent. Counts are kept on each proxy
+                            instance, without coordination between instances.
+                          properties:
+                            key:
+                              description: |-
+                                CEL expression selecting the counter, for example `jwt.sub` or
+                                `jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests
+                                without a key, or whose key is empty or cannot be evaluated, share one counter.
+                              maxLength: 16384
+                              minLength: 1
+                              type: string
+                            limit:
+                              description: |-
+                                Maximum number of in-flight requests allowed per key. Requests over the limit fail with a
+                                `429` error.
+                              format: int32
+                              minimum: 1
+                              type: integer
+                          required:
+                          - limit
+                          type: object
+                        maxItems: 16
+                        minItems: 1
+                        type: array
                       conditional:
                         description: |-
                           Conditional policy execution. Set this or the top-level rateLimit fields.
@@ -11830,6 +12561,37 @@ spec:
                             policy:
                               description: Policy to apply when the condition matches.
                               properties:
+                                concurrency:
+                                  description: |-
+                                    Limits on in-flight requests, counted per key on each proxy instance.
+                                    Every rule must admit the request.
+                                  items:
+                                    description: |-
+                                      Limits how many requests may be in flight at once for a key. A slot is taken when a request is
+                                      admitted and released when its response has been fully sent. Counts are kept on each proxy
+                                      instance, without coordination between instances.
+                                    properties:
+                                      key:
+                                        description: |-
+                                          CEL expression selecting the counter, for example `jwt.sub` or
+                                          `jwt.sub + "/" + llm.requestModel`. Each distinct value gets its own counter. Requests
+                                          without a key, or whose key is empty or cannot be evaluated, share one counter.
+                                        maxLength: 16384
+                                        minLength: 1
+                                        type: string
+                                      limit:
+                                        description: |-
+                                          Maximum number of in-flight requests allowed per key. Requests over the limit fail with a
+                                          `429` error.
+                                        format: int32
+                                        minimum: 1
+                                        type: integer
+                                    required:
+                                    - limit
+                                    type: object
+                                  maxItems: 16
+                                  minItems: 1
+                                  type: array
                                 global:
                                   description: Global rate limiting policy using an
                                     external service.
@@ -12049,9 +12811,9 @@ spec:
                                   type: array
                               type: object
                               x-kubernetes-validations:
-                              - message: at least one of the fields in [global local]
-                                  must be set
-                                rule: '[has(self.global),has(self.local)].filter(x,x==true).size()
+                              - message: at least one of the fields in [concurrency
+                                  global local] must be set
+                                rule: '[has(self.concurrency),has(self.global),has(self.local)].filter(x,x==true).size()
                                   >= 1'
                           required:
                           - policy
@@ -12280,12 +13042,12 @@ spec:
                         type: array
                     type: object
                     x-kubernetes-validations:
-                    - message: at least one of the fields in [conditional global local]
-                        must be set
-                      rule: '[has(self.conditional),has(self.global),has(self.local)].filter(x,x==true).size()
+                    - message: at least one of the fields in [concurrency conditional
+                        global local] must be set
+                      rule: '[has(self.concurrency),has(self.conditional),has(self.global),has(self.local)].filter(x,x==true).size()
                         >= 1'
                     - message: conditional cannot be set with any other field
-                      rule: 'has(self.conditional) ? [has(self.global),has(self.local)].filter(x,x==true).size()
+                      rule: 'has(self.conditional) ? [has(self.concurrency),has(self.global),has(self.local)].filter(x,x==true).size()
                         == 0 : true'
                   retry:
                     description: Retry policy.
@@ -12886,7 +13648,7 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: phase PreRouting only supports extAuth, authorization,
-                    transformation, extProc, jwtAuthentication, basicAuthentication,
+                    transformation, extProc, jwtAuthentication, oidc, basicAuthentication,
                     apiKeyAuthentication and cors
                   rule: 'has(self.phase) && self.phase == ''PreRouting'' ? [has(self.buffer),has(self.compression),has(self.csrf),has(self.delay),has(self.directResponse),has(self.headerModifiers),has(self.hostRewrite),has(self.rateLimit),has(self.retry),has(self.timeouts)].filter(x,x==true).size()
                     == 0 : true'

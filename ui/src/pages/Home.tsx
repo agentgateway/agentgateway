@@ -1,93 +1,147 @@
 import { Button, Modal } from 'antd';
 import { Bot, Network, Server, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import type { LlmSettingsResource } from '@/api/configResourcesApi';
+import type { ConfigResource, LlmSettingsResource } from '@/api/configResourcesApi';
 import type { RuntimeEndpoint } from '@/api/runtimeApi';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
-import { fileOwnedLlmSettingFields, fileOwnedMcpSettingFields } from '@/config';
+import { configWarnings, llmSettingsFields, mcpSettingsFields } from '@/config';
 import {
+	runtimeConfigError,
 	useConfigDumpMode,
+	useConfigResourcesByKind,
 	useEnableSurface,
-	useLlmConfigData,
-	useMcpConfigData,
-	useTrafficConfigData,
+	useRawGatewayConfig,
+	useRuntimeInfo,
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
-import { mcpServerEndpoints } from '@/mcp';
+import { mcpTargetEndpoints } from '@/mcp';
 import { McpSettingsDrawer } from '@/pages/McpServers';
 import { applyLlmSettings, LlmSettingsDrawer } from '@/pages/models/LlmSettingsDrawer';
 import { ReadonlyModeBanner, TrafficDumpOverview } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { useSchemaHelp } from '@/schemaHelp';
-import { trafficStats } from '@/traffic';
-import type { GatewayConfig } from '@/types';
+import { trafficGatewayMap, trafficStats } from '@/traffic';
+import type { GatewayConfig, LlmApiKeyPolicy } from '@/types';
 
 const uiAuthPolicyKeys = ['oidc', 'jwtAuth', 'extAuthz', 'basicAuth', 'apiKey', 'authorization'];
 export function HomePage() {
 	const mode = useConfigDumpMode();
 	const dumpMode = mode.data?.mode === 'dump';
-	const {
-		config,
-		rawConfig,
+	const enabled = Boolean(mode.data && mode.data.mode !== 'dump');
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const runtimeConfig = runtime.data?.config;
+	const rawConfig = useRawGatewayConfig({ enabled });
+	const modelQuery = useConfigResourcesByKind('llm.model', { enabled });
+	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', { enabled });
+	const providerQuery = useConfigResourcesByKind('llm.provider', { enabled });
+	const llmPolicyQuery = useConfigResourcesByKind('llm.policy', { enabled });
+	const llmSettingsQuery = useConfigResourcesByKind('llm.settings', { enabled });
+	const mcpTargetQuery = useConfigResourcesByKind('mcp.target', { enabled });
+	const mcpSettingsQuery = useConfigResourcesByKind('mcp.settings', { enabled });
+	const gatewayQuery = useConfigResourcesByKind('traffic.gateway', { enabled });
+	const routeQuery = useConfigResourcesByKind('traffic.route', { enabled });
+	const tcpRouteQuery = useConfigResourcesByKind('traffic.tcpRoute', { enabled });
+	const uiPolicyQuery = useConfigResourcesByKind('ui.policy', { enabled });
+	const queries = [
 		runtime,
-		hybrid,
+		rawConfig,
+		modelQuery,
+		virtualModelQuery,
+		providerQuery,
+		llmPolicyQuery,
+		llmSettingsQuery,
+		mcpTargetQuery,
+		mcpSettingsQuery,
+		gatewayQuery,
+		routeQuery,
+		tcpRouteQuery,
+		uiPolicyQuery
+	];
+	const pageDataLoading = queries.some(query => query.isLoading);
+	const pageDataError =
+		queries.find(query => query.error)?.error ?? runtimeConfigError(runtime.data);
+	const models = modelQuery.data?.resources.map(resource => resource.value) ?? [];
+	const virtualModels = virtualModelQuery.data?.resources ?? [];
+	const providers = providerQuery.data?.resources ?? [];
+	const mcpEndpoints = mcpTargetEndpoints(mcpTargetQuery.data?.resources);
+	const gateways = useMemo(
+		() => trafficGatewayMap(gatewayQuery.data?.resources),
+		[gatewayQuery.data]
+	);
+	const llmSettings = settingsBySource(llmSettingsQuery.data?.resources);
+	const mcpSettings = settingsBySource(mcpSettingsQuery.data?.resources);
+	const warnings = configWarnings(
 		models,
-		virtualModels,
-		providers,
-		warnings,
-		isLoading: configDataLoading,
-		error: configDataError
-	} = useLlmConfigData({
-		enabled: Boolean(mode.data && mode.data.mode !== 'dump')
-	});
-	const mcpData = useMcpConfigData({
-		enabled: Boolean(mode.data && mode.data.mode !== 'dump')
-	});
-	const trafficData = useTrafficConfigData({
-		enabled: Boolean(mode.data && mode.data.mode !== 'dump')
-	});
+		llmPolicyQuery.data?.resources.find(resource => resource.id === 'apiKey')?.value as
+			| LlmApiKeyPolicy
+			| undefined,
+		mcpEndpoints
+	);
+	const uiGateway =
+		firstGatewayRef(rawConfig.data?.ui?.gateways) ??
+		(runtimeConfig?.ui && gateways.default ? 'default' : undefined);
 	const update = useUpdateConfig();
 	const enable = useEnableSurface();
 	const upsertResource = useUpsertConfigResource();
 	const help = useSchemaHelp();
 	const [locallyEnabled, setLocallyEnabled] = useState<Set<StartupSurface>>(() => new Set());
-	const hasLlm = Boolean(
-		config.data?.llm || models.length || virtualModels.length || providers.length
+	const hasLlm = Boolean(runtimeConfig?.llm);
+	const hasMcp = Boolean(runtimeConfig?.mcp);
+	const hasTraffic = Boolean(runtimeConfig?.traffic);
+	const hasBinds = Boolean(runtimeConfig?.binds);
+	const routes = routeQuery.data?.resources ?? [];
+	const tcpRoutes = tcpRouteQuery.data?.resources ?? [];
+	const mcpServers = mcpEndpoints.flatMap(endpoint => endpoint.targets);
+	const fileOwnedLlmSettings = fileOwnedFields(llmSettingsFields, hybrid, llmSettings.file);
+	const fileOwnedMcpSettings = fileOwnedFields(mcpSettingsFields, hybrid, mcpSettings.file);
+	const uiPolicies = uiPolicyQuery.data?.resources;
+	// Unknown while the UI policies are hidden.
+	const uiGatewayNeedsAuthWarning = Boolean(
+		uiGateway &&
+			uiPolicies &&
+			!uiPolicies.some(policy => policy.value && uiAuthPolicyKeys.includes(policy.id))
 	);
-	const hasMcp = Boolean(mcpData.data?.mcp);
-	const hasTraffic = Boolean(
-		trafficData.data &&
-			(Boolean(trafficData.data.binds?.length) ||
-				'gateways' in trafficData.data ||
-				'routes' in trafficData.data ||
-				'tcpRoutes' in trafficData.data)
-	);
-	const hasBinds = Boolean(config.data?.binds?.length);
-	const mcpServers = mcpServerEndpoints(mcpData.data?.mcp).flatMap(endpoint => endpoint.targets);
-	const fileOwnedLlmSettings = fileOwnedLlmSettingFields(rawConfig.data, hybrid);
-	const fileOwnedMcpSettings = fileOwnedMcpSettingFields(rawConfig.data, hybrid);
-	const pageDataLoading = configDataLoading || mcpData.isLoading || trafficData.isLoading;
-	const pageDataError = configDataError ?? mcpData.error ?? trafficData.error;
-	const uiGatewayNeedsAuthWarning =
-		!runtime.isLoading && !runtime.isError && uiExposedWithoutAuth(config.data);
 	const callableModels = models.length + virtualModels.length;
-	const endpoints = runtime.data?.config?.endpoints;
-	const defaultGatewayPort = config.data?.gateways?.default?.port;
-	const traffic = trafficStats(trafficData.data);
+	const endpoints = runtimeConfig?.endpoints;
+	const defaultGatewayPort = gateways.default?.port;
+	const traffic = trafficStats({
+		binds: rawConfig.data?.binds,
+		gateways,
+		routes: routes.map(resource => resource.value),
+		tcpRoutes: tcpRoutes.map(resource => resource.value)
+	} as GatewayConfig);
 	const [startupEvaluated, setStartupEvaluated] = useState(false);
 	const [startupFlow, setStartupFlow] = useState(false);
 	const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 	const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
-	const showStartup = Boolean(config.data && startupFlow);
+	const showStartup = Boolean(runtimeConfig && startupFlow);
 	const anySurfaceEnabled = hasLlm || hasMcp || hasTraffic || locallyEnabled.size > 0;
 
+	// Traffic that is only the `default` gateway the UI is served on is the startup scaffold.
+	const defaultUiGatewayScaffold =
+		uiGateway === 'default' &&
+		!hasBinds &&
+		!routes.length &&
+		!tcpRoutes.length &&
+		Object.keys(gateways).join() === 'default';
+
 	useEffect(() => {
-		if (!config.data || pageDataLoading || pageDataError || startupEvaluated) return;
-		setStartupFlow(!hasLlm && !hasMcp && (!hasTraffic || isDefaultUiGatewayScaffold(config.data)));
+		if (!runtimeConfig || pageDataLoading || pageDataError || startupEvaluated) return;
+		setStartupFlow(!hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold));
 		setStartupEvaluated(true);
-	}, [config.data, pageDataError, pageDataLoading, hasLlm, hasMcp, hasTraffic, startupEvaluated]);
+	}, [
+		runtimeConfig,
+		pageDataError,
+		pageDataLoading,
+		hasLlm,
+		hasMcp,
+		hasTraffic,
+		defaultUiGatewayScaffold,
+		startupEvaluated
+	]);
 
 	async function enableSurface(surface: StartupSurface) {
 		try {
@@ -204,8 +258,15 @@ export function HomePage() {
 					title={`${warnings.length} warning${warnings.length === 1 ? '' : 's'}`}
 				>
 					<ul className="banner-warning-list">
-						{warnings.map(warning => (
-							<li key={warning}>{warning}</li>
+						{warnings.map(({ message, docsUrl }) => (
+							<li key={message}>
+								{message}{' '}
+								{docsUrl && (
+									<a href={docsUrl} target="_blank" rel="noreferrer">
+										Docs
+									</a>
+								)}
+							</li>
 						))}
 					</ul>
 				</StatusBanner>
@@ -221,90 +282,92 @@ export function HomePage() {
 				</StatusBanner>
 			) : null}
 
-			<section className="surface-overview-list" aria-label="Gateway surfaces">
-				<SurfaceRow
-					title="LLM"
-					icon={<Bot size={18} />}
-					enabled={hasLlm}
-					disabled={enable.isPending || update.isPending}
-					onEnable={() => void enableSurface('llm')}
-					setupNeeded={callableModels === 0}
-					setupText="Add a model before LLM traffic can be served."
-					setupTo="/llm/models"
-					setupHash="add=model"
-					setupLabel="Set up models"
-					overview={[
-						`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
-						`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
-						`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
-						surfaceEndpointLabel(config.data?.llm?.gateways, endpoints?.llm, defaultGatewayPort)
-					]}
-					actions={
-						<Button
-							icon={<Settings size={16} />}
-							disabled={enable.isPending || update.isPending}
-							onClick={() => setLlmSettingsOpen(true)}
-						>
-							Settings
-						</Button>
-					}
-				/>
-				<SurfaceRow
-					title="MCP"
-					icon={<Server size={18} />}
-					enabled={hasMcp}
-					disabled={enable.isPending || update.isPending}
-					onEnable={() => void enableSurface('mcp')}
-					setupNeeded={mcpServers.length === 0}
-					setupText="Add an MCP target before tools are available."
-					setupTo="/mcp/servers"
-					setupLabel="Set up servers"
-					overview={[
-						`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
-						surfaceEndpointLabel(mcpData.data?.mcp?.gateways, endpoints?.mcp, defaultGatewayPort)
-					]}
-					actions={
-						<Button
-							icon={<Settings size={16} />}
-							disabled={enable.isPending || update.isPending}
-							onClick={() => setMcpSettingsOpen(true)}
-						>
-							Settings
-						</Button>
-					}
-				/>
-				<SurfaceRow
-					title="Traffic"
-					icon={<Network size={18} />}
-					enabled={hasTraffic}
-					disabled={enable.isPending || update.isPending}
-					onEnable={() => void enableSurface('apis')}
-					setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}
-					setupText={
-						hasBinds
-							? 'Add a listener before HTTP or TCP traffic can be served.'
-							: 'Add a gateway before HTTP traffic can be served.'
-					}
-					setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
-					setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
-					overview={
-						hasBinds
-							? [
-									`${traffic.binds} ${traffic.binds === 1 ? 'bind' : 'binds'}`,
-									`${traffic.listeners} ${traffic.listeners === 1 ? 'listener' : 'listeners'}`,
-									`${traffic.httpRoutes + traffic.tcpRoutes} ${traffic.httpRoutes + traffic.tcpRoutes === 1 ? 'route' : 'routes'}`
-								]
-							: [
-									`${traffic.gateways} ${traffic.gateways === 1 ? 'gateway' : 'gateways'}`,
-									`${traffic.httpRoutes} ${traffic.httpRoutes === 1 ? 'route' : 'routes'}`
-								]
-					}
-				/>
-			</section>
+			{pageDataError ? null : (
+				<section className="surface-overview-list" aria-label="Gateway surfaces">
+					<SurfaceRow
+						title="LLM"
+						icon={<Bot size={18} />}
+						enabled={hasLlm}
+						disabled={enable.isPending || update.isPending}
+						onEnable={() => void enableSurface('llm')}
+						setupNeeded={callableModels === 0}
+						setupText="Add a model before LLM traffic can be served."
+						setupTo="/llm/models"
+						setupHash="add=model"
+						setupLabel="Set up models"
+						overview={[
+							`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
+							`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
+							`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
+							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm, defaultGatewayPort)
+						]}
+						actions={
+							<Button
+								icon={<Settings size={16} />}
+								disabled={enable.isPending || update.isPending}
+								onClick={() => setLlmSettingsOpen(true)}
+							>
+								Settings
+							</Button>
+						}
+					/>
+					<SurfaceRow
+						title="MCP"
+						icon={<Server size={18} />}
+						enabled={hasMcp}
+						disabled={enable.isPending || update.isPending}
+						onEnable={() => void enableSurface('mcp')}
+						setupNeeded={mcpServers.length === 0}
+						setupText="Add an MCP target before tools are available."
+						setupTo="/mcp/servers"
+						setupLabel="Set up servers"
+						overview={[
+							`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
+							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
+						]}
+						actions={
+							<Button
+								icon={<Settings size={16} />}
+								disabled={enable.isPending || update.isPending}
+								onClick={() => setMcpSettingsOpen(true)}
+							>
+								Settings
+							</Button>
+						}
+					/>
+					<SurfaceRow
+						title="Traffic"
+						icon={<Network size={18} />}
+						enabled={hasTraffic}
+						disabled={enable.isPending || update.isPending}
+						onEnable={() => void enableSurface('apis')}
+						setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}
+						setupText={
+							hasBinds
+								? 'Add a listener before HTTP or TCP traffic can be served.'
+								: 'Add a gateway before HTTP traffic can be served.'
+						}
+						setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
+						setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
+						overview={
+							hasBinds
+								? [
+										`${traffic.binds} ${traffic.binds === 1 ? 'bind' : 'binds'}`,
+										`${traffic.listeners} ${traffic.listeners === 1 ? 'listener' : 'listeners'}`,
+										`${traffic.httpRoutes + traffic.tcpRoutes} ${traffic.httpRoutes + traffic.tcpRoutes === 1 ? 'route' : 'routes'}`
+									]
+								: [
+										`${traffic.gateways} ${traffic.gateways === 1 ? 'gateway' : 'gateways'}`,
+										`${traffic.httpRoutes} ${traffic.httpRoutes === 1 ? 'route' : 'routes'}`
+									]
+						}
+					/>
+				</section>
+			)}
 			{llmSettingsOpen ? (
 				<LlmSettingsDrawer
-					config={config.data}
-					llm={config.data?.llm}
+					config={hybrid ? { gateways } : rawConfig.data}
+					llm={llmSettings.merged}
 					databaseBacked={hybrid}
 					readOnlyFields={fileOwnedLlmSettings}
 					help={help}
@@ -331,8 +394,8 @@ export function HomePage() {
 			) : null}
 			{mcpSettingsOpen ? (
 				<McpSettingsDrawer
-					config={mcpData.data}
-					mcp={mcpData.data?.mcp}
+					config={{ gateways }}
+					mcp={mcpSettings.merged}
 					readOnlyFields={fileOwnedMcpSettings}
 					help={help}
 					saving={update.isPending || upsertResource.isPending}
@@ -362,26 +425,27 @@ function surfaceEndpointLabel(
 	return endpoint && port != null ? `Port ${port}` : undefined;
 }
 
-function uiExposedWithoutAuth(config: GatewayConfig | null | undefined) {
-	if (!uiGateway(config)) return false;
-	const policies = config?.ui?.policies as Record<string, unknown> | undefined;
-	return !uiAuthPolicyKeys.some(key => Boolean(policies?.[key]));
+function firstGatewayRef(gateways: string | string[] | undefined) {
+	return Array.isArray(gateways) ? gateways[0] : gateways;
 }
 
-function uiGateway(config: GatewayConfig | null | undefined) {
-	const gateways = config?.ui?.gateways;
-	if (Array.isArray(gateways)) return gateways[0];
-	if (gateways) return gateways;
-	return config?.ui && config.gateways?.default ? 'default' : undefined;
+/** The shared (`default`) settings from the file and the database; file fields win. */
+function settingsBySource<K extends 'llm.settings' | 'mcp.settings'>(
+	resources: ConfigResource<K>[] | undefined
+) {
+	const shared = (resources ?? []).filter(resource => resource.id === 'default');
+	const file = shared.find(resource => resource.source === 'file')?.value;
+	const database = shared.find(resource => resource.source === 'database')?.value;
+	return { file, merged: { ...database, ...file } };
 }
 
-function isDefaultUiGatewayScaffold(config: GatewayConfig) {
-	if (!config.ui || uiGateway(config) !== 'default') return false;
-	if (config.binds?.length || config.routes?.length || config.tcpRoutes?.length) {
-		return false;
-	}
-	const gatewayNames = Object.keys(config.gateways ?? {});
-	return gatewayNames.length === 1 && gatewayNames[0] === 'default';
+function fileOwnedFields(
+	fields: readonly string[],
+	hybrid: boolean,
+	file: object | undefined
+): ReadonlySet<string> {
+	if (!hybrid) return new Set();
+	return new Set(fields.filter(field => Object.hasOwn(file ?? {}, field)));
 }
 
 type StartupSurface = 'llm' | 'mcp' | 'apis';

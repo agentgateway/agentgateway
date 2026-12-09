@@ -13,8 +13,6 @@ import (
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -69,6 +67,7 @@ type AgwCollections struct {
 	GRPCRoutesByNamespace   krt.Index[string, *gwv1.GRPCRoute]
 	TCPRoutes               krt.Collection[*gwv1.TCPRoute]
 	TLSRoutes               krt.Collection[*gwv1.TLSRoute]
+	UDPRoutes               krt.Collection[*gwv1.UDPRoute]
 	ReferenceGrants         krt.Collection[*gwv1b1.ReferenceGrant]
 	BackendTLSPolicies      krt.Collection[*gwv1.BackendTLSPolicy]
 	ListenerSets            krt.Collection[*gwv1.ListenerSet]
@@ -105,21 +104,6 @@ type AgwCollections struct {
 	IstioClusterId string
 	IstioNetwork   string
 	IstioCaAddress string
-}
-
-// servesClusterTrustBundles checks, once at startup, whether the cluster serves the ClusterTrustBundle API.
-func servesClusterTrustBundles(client apiclient.Client) bool {
-	gv := wellknown.ClusterTrustBundleGVR.GroupVersion().String()
-	resources, err := client.Kube().Discovery().ServerResourcesForGroupVersion(gv)
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			logger.Warn("failed to discover ClusterTrustBundle API, disabling ClusterTrustBundle support", "err", err)
-		}
-		return false
-	}
-	return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool {
-		return r.Name == wellknown.ClusterTrustBundleGVR.Resource
-	})
 }
 
 // NewAgwCollections initializes the core krt collections.
@@ -165,7 +149,11 @@ func NewAgwCollections(
 		krtOptions.ToOptions("informer/ConfigMaps")...,
 	)
 	var clusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle]
-	if servesClusterTrustBundles(client) {
+	servesCTB, err := apiclient.ServesResource(client, wellknown.ClusterTrustBundleGVR)
+	if err != nil {
+		logger.Warn("failed to discover ClusterTrustBundle API, disabling ClusterTrustBundle support", "err", err)
+	}
+	if servesCTB {
 		clusterTrustBundles = krt.NewInformer[*certificatesv1.ClusterTrustBundle](client, krtOptions.ToOptions("informer/ClusterTrustBundles")...)
 	}
 	meshConfig := meshconfig.NewSingleton(
@@ -241,6 +229,7 @@ func NewAgwCollections(
 		XBackends:          xBackends,
 
 		TCPRoutes:       krt.WrapClient(kclient.NewDelayedInformer[*gwv1.TCPRoute](client, wellknown.TCPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/TCPRoutes")...),
+		UDPRoutes:       krt.WrapClient(kclient.NewDelayedInformer[*gwv1.UDPRoute](client, wellknown.UDPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/UDPRoutes")...),
 		ReferenceGrants: krt.WrapClient(kclient.NewFilteredDelayed[*gwv1b1.ReferenceGrant](client, wellknown.ReferenceGrantGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/ReferenceGrants")...),
 		// BackendTrafficPolicy?
 

@@ -1,0 +1,110 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[{"kty":"EC","kid":"k1","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+        method: ClientSecretPost
+      redirectURI: https://app.example.com/oauth/callback
+      scopes:
+      - offline_access
+      authorizationParams:
+        prompt: consent
+      sessionTTL: 24h
+      credentials: SessionOrBearer
+      login:
+        path: /auth/login
+        redirect: /login
+      logout:
+        path: /auth/logout
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: oidc-client
+  namespace: default
+type: Opaque
+data:
+  clientSecret: c2VjcmV0
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      key: traffic/default/oidc:oidc:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: oidc
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+      traffic:
+        oidc:
+          authorizationEndpoint: https://idp.example.com/authorize
+          authorizationParams:
+            prompt: consent
+          clientId: my-app
+          clientSecret: secret
+          credentials: SESSION_OR_BEARER
+          issuer: https://idp.example.com
+          jwksInline: '{"keys":[{"kty":"EC","kid":"k1","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}'
+          login:
+            path: /auth/login
+            redirect: /login
+          logout:
+            path: /auth/logout
+          policyId: default/oidc
+          redirectUri: https://app.example.com/oauth/callback
+          scopes:
+          - offline_access
+          sessionTtl: 86400s
+          tokenEndpoint: https://idp.example.com/token
+          tokenEndpointAuth: CLIENT_SECRET_POST
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: oidc
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

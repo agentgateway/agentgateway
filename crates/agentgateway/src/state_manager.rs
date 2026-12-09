@@ -40,11 +40,7 @@ impl StateManager {
 		model_catalog: Arc<crate::llm::catalog::ModelCatalog>,
 	) -> anyhow::Result<Self> {
 		let xds = &config.xds;
-		let stores = Stores::new_with_dynamic_ca_cert_cache(
-			config.ipv6_enabled,
-			config.threading_mode,
-			config.dynamic_ca_cert_cache.clone(),
-		);
+		let stores = Stores::from_config(&config);
 		let resource_manager = crate::resource_manager::ResourceManager::new(client.clone())?;
 		let xds_client = if let Some(addr) = &xds.address {
 			let headers = xds
@@ -137,9 +133,20 @@ pub struct LocalClient {
 
 impl LocalClient {
 	pub async fn run(self) -> Result<(), anyhow::Error> {
+		self
+			.run_with_watch_options(crate::util::WatchFilesOptions::default())
+			.await
+	}
+
+	async fn run_with_watch_options(
+		self,
+		watch_options: crate::util::WatchFilesOptions,
+	) -> anyhow::Result<()> {
 		let next_state = self.reload_config(PreviousState::default()).await?;
 		if let ConfigSource::File(path) = &self.cfg {
-			self.watch_config_file(path, next_state).await?;
+			self
+				.watch_config_file(path, next_state, watch_options)
+				.await?;
 		} else {
 			self.watch_resource_changes(next_state);
 		}
@@ -151,8 +158,9 @@ impl LocalClient {
 		&self,
 		path: &Path,
 		mut next_state: PreviousState,
+		watch_options: crate::util::WatchFilesOptions,
 	) -> anyhow::Result<()> {
-		let watch_options = crate::util::WatchFilesOptions::default().close_on_removal(true);
+		let watch_options = watch_options.close_on_removal(true);
 		let mut watched =
 			crate::util::watch_files_with_options(vec![path.to_path_buf()], watch_options)?;
 		info!("Watching config file: {}", path.display());
@@ -273,6 +281,7 @@ impl LocalClient {
 			config.binds,
 			config.listener_routes,
 			config.listener_tcp_routes,
+			config.listener_udp_routes,
 			config.policies,
 			config.backends,
 			config.route_groups,
@@ -636,7 +645,13 @@ frontendPolicies:
 			metrics,
 		};
 
-		local_client.clone().run().await.unwrap();
+		local_client
+			.clone()
+			.run_with_watch_options(
+				crate::util::WatchFilesOptions::default().debounce(Duration::from_millis(10)),
+			)
+			.await
+			.unwrap();
 		wait_for_access_log_remove(&config, &stores, "first").await;
 		wait_for_catalog_model(&model_catalog, "first").await;
 		let first_attributes = config.logging.standard_attributes.load_full();

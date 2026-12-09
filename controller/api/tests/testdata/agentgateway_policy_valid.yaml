@@ -1464,6 +1464,40 @@ spec:
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
+  name: frontend-otlp-retry-export
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: dummy
+  frontend:
+    tracing:
+      url: http://otel.example.com:4317
+      retry:
+        attempts: 5
+        backoff: 200ms
+        codes: [429, 503]
+      export:
+        batch:
+          maxRecords: 1024
+          maxBytes: 8Mi
+          interval: 2s
+        queue:
+          maxRecords: 4096
+          maxBytes: 128Mi
+        concurrency: 4
+    accessLog:
+      otlp:
+        url: http://otel.example.com:4317
+        retry:
+          attempts: 2
+        export:
+          batch:
+            interval: 500ms
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
   name: backend-auth-jwt-sign-custom-location
 spec:
   targetRefs:
@@ -1703,3 +1737,62 @@ spec:
               retry:
                 attempts: 1
                 condition: 'json(response.body).error.retryable'
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: azure-content-safety-category-thresholds
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  backend:
+    ai:
+      promptGuard:
+        request:
+        - azureContentSafety:
+            endpoint: my-resource.cognitiveservices.azure.com
+            analyzeText:
+              categoryThresholds:
+                hate: 4
+                selfHarm: 2
+                sexual: 4
+                violence: 6
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          remote:
+            url: https://idp.example.com/jwks
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+        method: ClientSecretPost
+      redirectURI: https://app.example.com/oauth/callback
+      scopes:
+        - offline_access
+      authorizationParams:
+        access_type: offline
+        prompt: consent
+      sessionTTL: 24h
+      credentials: SessionOrBearer
+      login:
+        path: /auth/login
+        redirect: /login?from=gateway
+      logout:
+        path: /auth/logout

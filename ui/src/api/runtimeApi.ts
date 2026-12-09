@@ -29,8 +29,12 @@ export interface RuntimeInfo {
 	config?: {
 		llm: boolean;
 		mcp: boolean;
+		/** Whether the config has a ui section. */
+		ui: boolean;
 		traffic: boolean;
 		binds: boolean;
+		/** Whether config.database is set. */
+		database: boolean;
 		/** Where the browser reaches each surface. A surface the config does not set has none. */
 		endpoints: {
 			llm?: RuntimeEndpoint;

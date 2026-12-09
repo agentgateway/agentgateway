@@ -1,0 +1,50 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-gemini_tool_signature.json
+---
+data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"extra_content":{"google":{"thought_signature":"CsQBAb4+9vsig-paris"}},"function":{"arguments":"{\"city\":\"Paris\"}","name":"get_weather"},"id":"function-call-1","index":0,"type":"function"}]},"index":0}],"created":123,"id":"9W7VaabzK7KPjMcPnYGiuAU","model":"google/gemini-3.8-flash","object":"chat.completion.chunk","system_fingerprint":""}
+
+data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"city\":\"Lyon\"}","name":"get_weather"},"id":"function-call-2","index":1,"type":"function"}]},"finish_reason":"tool_calls","index":0}],"created":123,"id":"9W7VaabzK7KPjMcPnYGiuAU","model":"google/gemini-3.8-flash","object":"chat.completion.chunk","system_fingerprint":"","usage":{"completion_tokens":24,"completion_tokens_details":{"reasoning_tokens":12},"prompt_tokens":40,"total_tokens":76}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 40,
+  "output_tokens": 36,
+  "total_tokens": 76,
+  "reasoning_tokens": 12,
+  "provider_model": "google/gemini-3.8-flash",
+  "response_id": "9W7VaabzK7KPjMcPnYGiuAU",
+  "finish_reasons": [
+    "tool_calls"
+  ],
+  "completion": [
+    ""
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "function-call-1",
+          "name": "get_weather",
+          "arguments": {
+            "city": "Paris"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "function-call-2",
+          "name": "get_weather",
+          "arguments": {
+            "city": "Lyon"
+          }
+        }
+      ],
+      "finish_reason": "tool_calls"
+    }
+  ]
+}

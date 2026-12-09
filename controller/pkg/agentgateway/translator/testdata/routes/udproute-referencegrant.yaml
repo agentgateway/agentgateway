@@ -1,0 +1,185 @@
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: udp-gw
+  namespace: default
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+    - name: granted
+      protocol: UDP
+      port: 5353
+    - name: tcp-grant-only
+      protocol: UDP
+      port: 5354
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dns
+  namespace: infra
+spec:
+  ports:
+    - port: 53
+      protocol: UDP
+---
+# Permits UDPRoutes, so udp-granted resolves.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-udproutes
+  namespace: infra
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: UDPRoute
+      namespace: default
+  to:
+    - group: ""
+      kind: Service
+      name: dns
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dns
+  namespace: infra-tcp
+spec:
+  ports:
+    - port: 53
+      protocol: UDP
+---
+# Permits only TCPRoutes, so udp-tcp-grant-only is RefNotPermitted.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-tcproutes
+  namespace: infra-tcp
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: TCPRoute
+      namespace: default
+  to:
+    - group: ""
+      kind: Service
+      name: dns
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: UDPRoute
+metadata:
+  name: udp-granted
+  namespace: default
+spec:
+  parentRefs:
+    - name: udp-gw
+      sectionName: granted
+  rules:
+    - backendRefs:
+        - name: dns
+          namespace: infra
+          port: 53
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: UDPRoute
+metadata:
+  name: udp-tcp-grant-only
+  namespace: default
+spec:
+  parentRefs:
+    - name: udp-gw
+      sectionName: tcp-grant-only
+  rules:
+    - backendRefs:
+        - name: dns
+          namespace: infra-tcp
+          port: 53
+
+---
+# Output
+output:
+- gateway:
+    Name: udp-gw
+    Namespace: default
+  resource:
+    udpRoute:
+      backends:
+      - backend:
+          port: 53
+          service:
+            hostname: dns.infra.svc.cluster.local
+            namespace: infra
+        weight: 1
+      key: default/udp-granted.00.granted
+      listenerKey: default/udp-gw.granted
+      name:
+        kind: UDPRoute
+        name: udp-granted
+        namespace: default
+- gateway:
+    Name: udp-gw
+    Namespace: default
+  resource:
+    udpRoute:
+      backends:
+      - weight: 1
+      key: default/udp-tcp-grant-only.00.tcp-grant-only
+      listenerKey: default/udp-gw.tcp-grant-only
+      name:
+        kind: UDPRoute
+        name: udp-tcp-grant-only
+        namespace: default
+status:
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: UDPRoute
+  metadata:
+    name: udp-granted
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: udp-gw
+        namespace: default
+        sectionName: granted
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: UDPRoute
+  metadata:
+    name: udp-tcp-grant-only
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: backendRef infra-tcp/dns not accessible to a UDPRoute in namespace
+          "default" (missing a ReferenceGrant?)
+        reason: RefNotPermitted
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: udp-gw
+        namespace: default
+        sectionName: tcp-grant-only

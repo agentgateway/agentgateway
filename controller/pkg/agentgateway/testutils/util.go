@@ -265,6 +265,7 @@ func BuildMockCollection(t test.Failer, inputs []any) *plugins.AgwCollections {
 		GRPCRoutes:           krttest.GetMockCollection[*gwv1.GRPCRoute](mock),
 		TCPRoutes:            krttest.GetMockCollection[*gwv1.TCPRoute](mock),
 		TLSRoutes:            krttest.GetMockCollection[*gwv1.TLSRoute](mock),
+		UDPRoutes:            krttest.GetMockCollection[*gwv1.UDPRoute](mock),
 		ReferenceGrants:      krttest.GetMockCollection[*gwv1b1.ReferenceGrant](mock),
 		BackendTLSPolicies:   krttest.GetMockCollection[*gwv1.BackendTLSPolicy](mock),
 		ListenerSets:         krttest.GetMockCollection[*gwv1.ListenerSet](mock),
@@ -299,11 +300,12 @@ func BuildReferenceGrants(collections *plugins.AgwCollections) translator.Refere
 
 func BuildRemoteHTTPResolver(collections *plugins.AgwCollections) remotehttp.Resolver {
 	return remotehttp.NewResolver(remotehttp.Inputs{
-		ConfigMaps:     collections.ConfigMaps,
-		Secrets:        collections.Secrets,
-		Services:       collections.Services,
-		Backends:       collections.Backends,
-		PolicySelector: policyselection.NewSelector(collections.AgentgatewayPolicies, collections.BackendTLSPolicies),
+		ConfigMaps:          collections.ConfigMaps,
+		ClusterTrustBundles: collections.ClusterTrustBundles,
+		Secrets:             collections.Secrets,
+		Services:            collections.Services,
+		Backends:            collections.Backends,
+		PolicySelector:      policyselection.NewSelector(collections.AgentgatewayPolicies, collections.BackendTLSPolicies),
 	})
 }
 

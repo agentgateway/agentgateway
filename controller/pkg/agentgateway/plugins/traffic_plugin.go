@@ -50,6 +50,7 @@ const (
 	extprocPolicySuffix            = ":extproc"
 	rbacPolicySuffix               = ":rbac"
 	localRateLimitPolicySuffix     = ":rl-local"
+	concurrencyLimitPolicySuffix   = ":concurrency"
 	globalRateLimitPolicySuffix    = ":rl-global"
 	transformationPolicySuffix     = ":transformation"
 	csrfPolicySuffix               = ":csrf"
@@ -61,6 +62,7 @@ const (
 	timeoutPolicySuffix            = ":timeout"
 	delayPolicySuffix              = ":delay"
 	jwtPolicySuffix                = ":jwt"
+	oidcPolicySuffix               = ":oidc"
 	basicAuthPolicySuffix          = ":basicauth"
 	apiKeyPolicySuffix             = ":apikeyauth" //nolint:gosec
 	directResponseSuffix           = ":direct-response"
@@ -627,6 +629,10 @@ func translateTrafficPolicyToAgw(
 		appendPolicy("jwtAuthentication")(processJWTAuthenticationPolicy(ctx, traffic.JWTAuthentication, traffic.Phase, basePolicyName, policyName))
 	}
 
+	if traffic.OIDC != nil {
+		appendPolicy("oidc")(processOIDCPolicy(ctx, traffic.OIDC, traffic.Phase, basePolicyName, policyName))
+	}
+
 	if traffic.APIKeyAuthentication != nil {
 		appendPolicy("apiKeyAuthentication")(processAPIKeyAuthenticationPolicy(ctx, traffic.APIKeyAuthentication, traffic.Phase, basePolicyName, policyName))
 	}
@@ -850,6 +856,23 @@ func processDirectResponseTraffic(_ PolicyCtx, directResponse *agentgateway.Dire
 	return &api.Policy_Traffic{Traffic: tp}, errors.Join(errs...)
 }
 
+// validateInlineJWKS reports inline JWKS problems that make the data plane reject the key set.
+func validateInlineJWKS(inline string) []error {
+	ks, err := jwks.ParseKeySet([]byte(inline))
+	if err != nil {
+		return []error{errors.New("invalid inline JWKS")}
+	}
+	var errs []error
+	for _, k := range ks.Keys {
+		if k.KeyID == "" {
+			errs = append(errs, errors.New("inline JWKS key is missing `kid`"))
+		} else if _, symmetric := k.Key.([]byte); symmetric {
+			errs = append(errs, fmt.Errorf("inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", k.KeyID))
+		}
+	}
+	return errs
+}
+
 func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthentication, policyPhase *agentgateway.PolicyPhase, basePolicyName string, policy types.NamespacedName) (*api.Policy, error) {
 	p := &api.TrafficPolicySpec_JWT{}
 	p.AuthorizationLocation = translateAuthorizationExtractionLocation(jwt.Location)
@@ -875,17 +898,8 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 			JwtValidationOptions: translateJWTValidationOptions(pp.Validation),
 		}
 		if i := pp.JWKS.Inline; i != nil {
-			if ks, err := jwks.ParseKeySet([]byte(*i)); err != nil {
-				errs = append(errs, fmt.Errorf("provider %d (issuer %q): invalid inline JWKS", idx, pp.Issuer))
-			} else {
-				// The data plane rejects the whole provider for any of these, so surface them here.
-				for _, k := range ks.Keys {
-					if k.KeyID == "" {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key is missing `kid`", idx, pp.Issuer))
-					} else if _, symmetric := k.Key.([]byte); symmetric {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", idx, pp.Issuer, k.KeyID))
-					}
-				}
+			for _, err := range validateInlineJWKS(*i) {
+				errs = append(errs, fmt.Errorf("provider %d (issuer %q): %w", idx, pp.Issuer, err))
 			}
 			jp.JwksSource = &api.TrafficPolicySpec_JWTProvider_Inline{Inline: *i}
 			p.Providers = append(p.Providers, jp)
@@ -934,6 +948,90 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 		"agentgateway_policy", jwtPolicy.Name)
 
 	return jwtPolicy, errors.Join(errs...)
+}
+
+func processOIDCPolicy(
+	ctx PolicyCtx,
+	oidc *agentgateway.OIDC,
+	policyPhase *agentgateway.PolicyPhase,
+	basePolicyName string,
+	policy types.NamespacedName,
+) (*api.Policy, error) {
+	var errs []error
+	p := &api.TrafficPolicySpec_Oidc{
+		PolicyId:            policy.String(),
+		Issuer:              oidc.Provider.Issuer,
+		ClientId:            oidc.Client.ID,
+		RedirectUri:         oidc.RedirectURI,
+		Scopes:              oidc.Scopes,
+		AuthorizationParams: oidc.AuthorizationParams,
+		SessionTtl:          durationToProto(oidc.SessionTTL),
+	}
+
+	provider := oidc.Provider
+	if provider.AuthorizationEndpoint == nil || provider.TokenEndpoint == nil || provider.JWKS == nil {
+		errs = append(errs, fmt.Errorf("oidc provider discovery is not supported; set authorizationEndpoint, tokenEndpoint, and jwks"))
+	}
+	if provider.AuthorizationEndpoint != nil {
+		p.AuthorizationEndpoint = *provider.AuthorizationEndpoint
+	}
+	if provider.TokenEndpoint != nil {
+		p.TokenEndpoint = *provider.TokenEndpoint
+	}
+	if j := provider.JWKS; j != nil {
+		switch {
+		case j.Inline != nil:
+			for _, err := range validateInlineJWKS(*j.Inline) {
+				errs = append(errs, fmt.Errorf("oidc provider: %w", err))
+			}
+			p.JwksInline = *j.Inline
+		case j.Remote != nil:
+			// Without keys the proxy rejects every request for this policy.
+			if inline, err := resolveJWKSInlineForOwner(ctx, jwks.PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *j.Remote)); err != nil {
+				errs = append(errs, err)
+			} else {
+				p.JwksInline = inline
+			}
+		}
+	}
+
+	if m := oidc.Client.Method; m != nil && *m == agentgateway.OIDCClientAuthMethodClientSecretPost {
+		p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
+	}
+	data, key, err := ctx.ResolveCredentialKeyRef(oidc.Client.SecretRef, policy.Namespace, "clientSecret")
+	if err != nil {
+		errs = append(errs, err)
+	} else if secret, ok := data[key]; !ok {
+		errs = append(errs, fmt.Errorf("oidc client secret %v found, but doesn't contain %q key", oidc.Client.SecretRef.Name, key))
+	} else {
+		p.ClientSecret = string(secret)
+	}
+
+	if l := oidc.Login; l != nil {
+		p.Login = &api.TrafficPolicySpec_Oidc_Endpoint{Path: l.Path, Redirect: l.Redirect}
+	}
+	if l := oidc.Logout; l != nil {
+		p.Logout = &api.TrafficPolicySpec_Oidc_Endpoint{Path: l.Path, Redirect: l.Redirect}
+	}
+	if c := oidc.Credentials; c != nil {
+		switch *c {
+		case agentgateway.OIDCCredentialsSessionOrBearer:
+			p.Credentials = api.TrafficPolicySpec_Oidc_SESSION_OR_BEARER
+		case agentgateway.OIDCCredentialsPermissive:
+			p.Credentials = api.TrafficPolicySpec_Oidc_PERMISSIVE
+		}
+	}
+
+	return &api.Policy{
+		Key:  basePolicyName + oidcPolicySuffix,
+		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+		Kind: &api.Policy_Traffic{
+			Traffic: &api.TrafficPolicySpec{
+				Phase: phase(policyPhase),
+				Kind:  &api.TrafficPolicySpec_Oidc_{Oidc: p},
+			},
+		},
+	}, errors.Join(errs...)
 }
 
 func translateJWTValidationOptions(opts *agentgateway.JWTValidationOptions) *api.JWTValidationOptions {
@@ -1805,11 +1903,18 @@ func processRateLimitPolicy(
 
 	var localEntries []agentgateway.ConditionalPolicyEntry[[]agentgateway.LocalRateLimit]
 	var globalEntries []agentgateway.ConditionalPolicyEntry[agentgateway.GlobalRateLimit]
+	var concurrencyEntries []agentgateway.ConditionalPolicyEntry[[]agentgateway.ConcurrencyLimit]
 	for cond := range conditional {
 		if cond.Policy.Local != nil {
 			localEntries = append(localEntries, agentgateway.ConditionalPolicyEntry[[]agentgateway.LocalRateLimit]{
 				Condition: cond.Condition,
 				Policy:    cond.Policy.Local,
+			})
+		}
+		if cond.Policy.Concurrency != nil {
+			concurrencyEntries = append(concurrencyEntries, agentgateway.ConditionalPolicyEntry[[]agentgateway.ConcurrencyLimit]{
+				Condition: cond.Condition,
+				Policy:    cond.Policy.Concurrency,
 			})
 		}
 		if cond.Policy.Global != nil {
@@ -1833,6 +1938,15 @@ func processRateLimitPolicy(
 	}
 	if len(globalEntries) > 0 {
 		pol, err := processConditionalEntries(globalEntries, processGlobalRateLimitTraffic, globalRateLimitPolicySuffix, ctx, policyPhase, basePolicyName, policy)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if pol != nil {
+			agwPolicies = append(agwPolicies, pol)
+		}
+	}
+	if len(concurrencyEntries) > 0 {
+		pol, err := processConditionalEntries(concurrencyEntries, processConcurrencyLimitTraffic, concurrencyLimitPolicySuffix, ctx, policyPhase, basePolicyName, policy)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -1870,7 +1984,42 @@ func processConcreteRateLimitPolicy(ctx PolicyCtx, rl *agentgateway.RateLimits, 
 		}
 	}
 
+	if rl.Concurrency != nil {
+		tp, err := processConcurrencyLimitTraffic(ctx, &rl.Concurrency, policy)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if tp != nil {
+			tp.Traffic.Phase = phase(policyPhase)
+			agwPolicies = append(agwPolicies, &api.Policy{
+				Key:  basePolicyName + concurrencyLimitPolicySuffix,
+				Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+				Kind: tp,
+			})
+		}
+	}
+
 	return agwPolicies, errors.Join(errs...)
+}
+
+// processConcurrencyLimitTraffic translates in-flight request limits.
+func processConcurrencyLimitTraffic(_ PolicyCtx, limits *[]agentgateway.ConcurrencyLimit, _ types.NamespacedName) (*api.Policy_Traffic, error) {
+	var errs []error
+	rules := make([]*api.TrafficPolicySpec_ConcurrencyLimit_Rule, 0, len(*limits))
+	for _, limit := range *limits {
+		rule := &api.TrafficPolicySpec_ConcurrencyLimit_Rule{
+			Limit: uint32(limit.Limit), //nolint:gosec // G115: Limit is validated by kubebuilder to be >= 1
+		}
+		rule.Key = castCELPtr(limit.Key, func(expr agentgateway.CELExpression) {
+			errs = append(errs, fmt.Errorf("concurrency limit key is not a valid CEL expression: %s", expr))
+		})
+		rules = append(rules, rule)
+	}
+	return &api.Policy_Traffic{Traffic: &api.TrafficPolicySpec{
+		Kind: &api.TrafficPolicySpec_ConcurrencyLimit_{
+			ConcurrencyLimit: &api.TrafficPolicySpec_ConcurrencyLimit{Rules: rules},
+		},
+	}}, errors.Join(errs...)
 }
 
 // processLocalRateLimitPolicy processes local rate limiting configuration
@@ -2510,6 +2659,11 @@ func referencedBackendRefsFromPolicy(policy *agentgateway.AgentgatewayPolicy) []
 				if remote := p.JWKS.Remote; remote != nil {
 					appP(remote.BackendRef)
 				}
+			}
+		}
+		if s.Traffic.OIDC != nil {
+			if jwks := s.Traffic.OIDC.Provider.JWKS; jwks != nil && jwks.Remote != nil {
+				appP(jwks.Remote.BackendRef)
 			}
 		}
 	}

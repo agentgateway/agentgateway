@@ -28,6 +28,8 @@ func GetAgwResourceName(r *api.Resource) string {
 		return "model_route/" + t.ModelRoute.GetKey()
 	case *api.Resource_TcpRoute:
 		return "tcp_route/" + t.TcpRoute.GetKey()
+	case *api.Resource_UdpRoute:
+		return "udp_route/" + t.UdpRoute.GetKey()
 	case *api.Resource_Policy:
 		return "policy/" + t.Policy.GetKey()
 	default:

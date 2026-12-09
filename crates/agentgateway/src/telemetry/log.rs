@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_core::metrics::CustomField;
+use agent_core::metrics::{CustomField, EncodeArc, Prehashed};
 use agent_core::strng::{RichStrng, Strng};
 use agent_core::telemetry::{
 	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted, untrusted,
@@ -15,12 +15,13 @@ use frozen_collections::FzHashSet;
 use http_body::Frame;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use opentelemetry::logs::{AnyValue, LogRecord as _, Logger, LoggerProvider as _, Severity};
+use opentelemetry::KeyValue;
 use opentelemetry::trace::{SpanKind, Status};
-use opentelemetry::{Key, KeyValue};
-use opentelemetry_otlp::{WithExportConfig, WithHttpConfig};
+use opentelemetry_proto::tonic::common::v1::{
+	AnyValue as ProtoAnyValue, ArrayValue, KeyValue as ProtoKeyValue, any_value,
+};
+use opentelemetry_proto::tonic::logs::v1::{LogRecord as ProtoLogRecord, SeverityNumber};
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::logs::SdkLoggerProvider;
 use rust_decimal::prelude::ToPrimitive;
 use serde::de::DeserializeOwned;
 use serde::ser::SerializeMap;
@@ -39,8 +40,8 @@ use crate::mcp::{MCPInfo, MCPOperation};
 use crate::proxy::{ProxyResponseReason, dtrace};
 use crate::telemetry::metrics::{
 	CostCatalogLookupLabels, ErrorTypeLabel, GenAIErrorType, GenAILabels, GenAILabelsTokenUsage,
-	GenAIRequestDurationLabels, HTTPLabels, MCPCall, MCPOutcome, Metrics, OutboundCallKind,
-	OutboundCallLabels, RouteIdentifier, SubstrateRouteLabels, http_method_label,
+	GenAIRequestDurationLabels, HTTPLabels, MCPCall, MCPOutcome, Metrics, NamespacedName,
+	OutboundCallKind, OutboundCallLabels, RouteIdentifier, SubstrateRouteLabels, http_method_label,
 };
 use crate::telemetry::trc::TraceParent;
 use crate::telemetry::{log_store, semconv, trc};
@@ -433,7 +434,7 @@ pub struct MetricFields {
 
 #[derive(Clone, Debug)]
 pub struct OrderedStringMap<V> {
-	map: std::collections::HashMap<Box<str>, V>,
+	map: hashbrown::HashMap<Box<str>, V>,
 	order: Box<[Box<str>]>,
 }
 
@@ -510,7 +511,7 @@ where
 	fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
 		let items = iter.into_iter().collect_vec();
 		let order: Box<[Box<str>]> = items.iter().map(|(k, _)| k.as_ref().into()).collect();
-		let map: std::collections::HashMap<Box<str>, V> = items
+		let map: hashbrown::HashMap<Box<str>, V> = items
 			.into_iter()
 			.map(|(k, v)| (k.as_ref().into(), v))
 			.collect();
@@ -520,7 +521,7 @@ where
 
 impl LoggingFields {
 	pub fn has(&self, k: &str) -> bool {
-		self.remove.contains(k) || self.add.contains_key(k)
+		(!self.remove.is_empty() && self.remove.contains(k)) || self.add.contains_key(k)
 	}
 }
 
@@ -854,7 +855,10 @@ impl DropOnLog {
 		log: &RequestLog,
 		status: Option<crate::http::StatusCode>,
 	) -> bool {
-		if matches!(log.backend_protocol, Some(cel::BackendProtocol::tcp)) {
+		if matches!(
+			log.backend_protocol,
+			Some(cel::BackendProtocol::tcp | cel::BackendProtocol::udp)
+		) {
 			return log.backend_connect_failed;
 		}
 		status.is_none_or(|s| s.is_server_error())
@@ -947,7 +951,7 @@ impl DropOnLog {
 					.is_some()
 			});
 		let limits = &log.metrics.label_limits;
-		let gen_ai_labels = Arc::new(GenAILabels {
+		let gen_ai_labels: EncodeArc<GenAILabels> = Arc::new(GenAILabels {
 			gen_ai_operation_name: request
 				.map(|request| gen_ai_operation_name(request.input_format))
 				.map(RichStrng::from)
@@ -966,13 +970,14 @@ impl DropOnLog {
 				.into(),
 			custom: custom_metric_fields.clone(),
 			route: route_identifier.clone(),
-		});
+		})
+		.into();
 
 		log
 			.metrics
 			.gen_ai_request_duration
 			.get_or_create(&GenAIRequestDurationLabels {
-				common: gen_ai_labels.clone().into(),
+				common: gen_ai_labels.clone(),
 				error: gen_ai_operation_failed(log)
 					.then_some(ErrorTypeLabel {
 						error_type: GenAIErrorType::Other,
@@ -988,7 +993,7 @@ impl DropOnLog {
 					.cost_catalog_lookups
 					.get_or_create(&CostCatalogLookupLabels {
 						status,
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.inc();
 				// Pair the lookup metric with a debug line so an operator can see *why* a
@@ -1027,7 +1032,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(it as f64)
 			}
@@ -1037,7 +1042,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("output").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(ot as f64)
 			}
@@ -1047,7 +1052,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input_cache_read").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(crt as f64)
 			}
@@ -1057,7 +1062,7 @@ impl DropOnLog {
 					.gen_ai_token_usage
 					.get_or_create(&GenAILabelsTokenUsage {
 						gen_ai_token_type: strng::literal!("input_cache_write").into(),
-						common: gen_ai_labels.clone().into(),
+						common: gen_ai_labels.clone(),
 					})
 					.observe(cwt as f64)
 			}
@@ -1210,6 +1215,7 @@ impl RequestLog {
 			guardrails: Default::default(),
 			mcp_guardrails: Default::default(),
 			budgets: Vec::new(),
+			concurrency_permits: Vec::new(),
 			a2a_method: None,
 			a2a_response: None,
 			inference_pool: None,
@@ -1298,9 +1304,12 @@ impl RequestLog {
 			rh.times_ejected(),
 			unhealthy,
 		);
-		// A TCP connection's lifetime is not a response latency.
-		let latency = (!matches!(self.backend_protocol, Some(cel::BackendProtocol::tcp)))
-			.then(|| end_time.duration_since(&self.start));
+		// A TCP connection's or UDP session's lifetime is not a response latency.
+		let latency = (!matches!(
+			self.backend_protocol,
+			Some(cel::BackendProtocol::tcp | cel::BackendProtocol::udp)
+		))
+		.then(|| end_time.duration_since(&self.start));
 		rh.finish_request(health, latency, eviction_duration, restore_health);
 	}
 
@@ -1460,6 +1469,9 @@ pub struct RequestLog {
 	pub guardrails: GuardrailLog,
 	pub mcp_guardrails: McpGuardrailsLog,
 	pub budgets: Vec<crate::http::budget::BudgetSettlement>,
+	/// Slots taken by concurrency limits. The log lives until the response body is done, or until an
+	/// upgraded connection or CONNECT tunnel closes, so dropping it releases the slots.
+	pub concurrency_permits: Vec<crate::http::concurrencylimit::Permit>,
 
 	pub a2a_method: Option<Strng>,
 	pub a2a_response: Option<a2a::ResponseInfo>,
@@ -1582,10 +1594,20 @@ impl Drop for DropOnLog {
 				gateway: log
 					.listener_name
 					.as_ref()
-					.map(|l| l.as_gateway_name())
+					.map(|l| NamespacedName {
+						namespace: l.gateway_namespace.clone(),
+						name: l.gateway_name.clone(),
+					})
 					.into(),
 				listener: log.listener_name.as_ref().map(|l| &l.listener_name).into(),
-				route: log.route_name.as_ref().map(|l| l.as_route_name()).into(),
+				route: log
+					.route_name
+					.as_ref()
+					.map(|l| NamespacedName {
+						namespace: l.namespace.clone(),
+						name: l.name.clone(),
+					})
+					.into(),
 				route_rule: log
 					.route_name
 					.as_ref()
@@ -1593,7 +1615,10 @@ impl Drop for DropOnLog {
 					.into(),
 			};
 
-			let is_tcp = matches!(&log.backend_protocol, &Some(cel::BackendProtocol::tcp));
+			let is_tcp = matches!(
+				&log.backend_protocol,
+				&Some(cel::BackendProtocol::tcp | cel::BackendProtocol::udp)
+			);
 			// HTTP requests record a status once the final response is produced, so a missing status
 			// means the request was dropped because the client went away.
 			let downstream_disconnect = !is_tcp && log.status.is_none();
@@ -1703,6 +1728,7 @@ impl Drop for DropOnLog {
 					}),
 			);
 			http_labels.custom = custom_metric_fields.clone();
+			let http_labels = Prehashed::new(http_labels);
 			if !is_tcp {
 				log.metrics.requests.get_or_create(&http_labels).inc();
 			}
@@ -1740,7 +1766,7 @@ impl Drop for DropOnLog {
 					.inc_by(retry_count as u64);
 			}
 			if !is_tcp {
-				let labels = http_labels.into();
+				let labels = http_labels.into_inner().into();
 				if let Some(duration) = log.request_processing_duration {
 					log
 						.metrics
@@ -1827,6 +1853,11 @@ impl Drop for DropOnLog {
 						.as_ref()
 						.is_some_and(|route| route.name.as_str() == llm::LOCAL_ROUTE_NAME));
 			if !maybe_enable_log && !enable_trace && !log_store_enabled && !otlp_log_enabled {
+				return;
+			}
+			let passes_log_filter = (maybe_enable_log || log_store_enabled) && cel_exec.eval_filter();
+			let passes_otlp_filter = otlp_log_enabled && cel_exec.eval_otlp_filter();
+			if !passes_log_filter && !enable_trace && !passes_otlp_filter {
 				return;
 			}
 
@@ -1949,7 +1980,7 @@ impl Drop for DropOnLog {
 					"request.id",
 					emit_ids.then_some(log.request_id).flatten().map(Into::into),
 				),
-				("gateway", route_identifier.gateway.as_deref().map(display)),
+				("gateway", route_identifier.gateway.as_ref().map(display)),
 				(
 					"listener",
 					route_identifier.listener.as_deref().map(display),
@@ -1958,7 +1989,7 @@ impl Drop for DropOnLog {
 					"route_rule",
 					route_identifier.route_rule.as_deref().map(display),
 				),
-				("route", route_identifier.route.as_deref().map(display)),
+				("route", route_identifier.route.as_ref().map(display)),
 				("endpoint", log.endpoint.display()),
 				("src.addr", Some(display(&log.tcp_info.peer_addr))),
 				(
@@ -2205,7 +2236,8 @@ impl Drop for DropOnLog {
 					log
 						.llm_request
 						.as_ref()
-						.and_then(|l| l.params.encoding_format.untrusted()),
+						.and_then(|l| l.params.encoding_format.as_ref())
+						.map(|f| ValueBag::capture_serde1(std::array::from_ref(f))),
 				),
 				(
 					"gen_ai.request.top_p",
@@ -2260,7 +2292,7 @@ impl Drop for DropOnLog {
 
 			let mut extra_kv_capacity =
 				standard_raws.len() + trace_cost_fields.as_ref().map_or(0, |fields| fields.len());
-			if maybe_enable_log || log_store_enabled {
+			if passes_log_filter {
 				extra_kv_capacity += fields.add.len();
 			}
 			kv.reserve_exact(extra_kv_capacity);
@@ -2277,7 +2309,8 @@ impl Drop for DropOnLog {
 					crate::http::is_grpc_content_type(&request.headers)
 						.then(|| strng::new(request.path.path().trim_start_matches('/')))
 				});
-			let use_otel_stdout = maybe_enable_log
+			let use_otel_stdout = passes_log_filter
+				&& maybe_enable_log
 				&& matches!(
 					log.access_log_preset.as_ref(),
 					Some(crate::types::frontend::AccessLogPreset::Otel)
@@ -2289,7 +2322,7 @@ impl Drop for DropOnLog {
 					.as_ref()
 					.is_some_and(|span| span.is_sampled());
 
-			let needs_otel = trace_needs_otel || otlp_log_enabled || use_otel_stdout;
+			let needs_otel = trace_needs_otel || passes_otlp_filter || use_otel_stdout;
 			let http_semconv = (needs_otel && !is_tcp).then(|| HttpSemconvAttributes::new(&log));
 
 			let mut otel_kv = needs_otel.then(|| {
@@ -2334,7 +2367,7 @@ impl Drop for DropOnLog {
 				}
 			};
 			if let Some(otel) = &log.otel_logger
-				&& cel_exec.eval_otlp_filter()
+				&& passes_otlp_filter
 			{
 				let mut otlp_kv = otel_kv
 					.as_ref()
@@ -2354,11 +2387,7 @@ impl Drop for DropOnLog {
 				otel.emit(level, "request", &otlp_kv);
 			}
 
-			if maybe_enable_log || log_store_enabled {
-				let passes_log_filter = cel_exec.eval_filter();
-				if !passes_log_filter {
-					return;
-				}
+			if passes_log_filter {
 				kv.reserve(fields.add.len());
 				for (k, v) in &mut kv {
 					// Remove filtered lines, or things we are about to add
@@ -2546,13 +2575,7 @@ impl agent_http::BodyObserver for DropOnLog {
 }
 
 pub struct OtelAccessLogger {
-	inner: super::NonBlockingDrop<OtelAccessLoggerInner>,
-}
-
-#[derive(Debug)]
-struct OtelAccessLoggerInner {
-	provider: SdkLoggerProvider,
-	logger: opentelemetry_sdk::logs::SdkLogger,
+	processor: super::otlp::OtlpProcessor<super::otlp::Logs>,
 }
 
 impl std::fmt::Debug for OtelAccessLogger {
@@ -2561,116 +2584,30 @@ impl std::fmt::Debug for OtelAccessLogger {
 	}
 }
 
-fn to_any_value(v: &ValueBag) -> AnyValue {
-	if let Some(b) = v.to_str() {
-		AnyValue::String(b.to_string().into())
+fn to_any_value(v: &ValueBag) -> ProtoAnyValue {
+	let value = if let Some(b) = v.to_str() {
+		any_value::Value::StringValue(b.into_owned())
 	} else if let Some(b) = v.to_i64() {
-		AnyValue::Int(b)
+		any_value::Value::IntValue(b)
 	} else if let Some(b) = v.to_f64() {
-		AnyValue::Double(b)
+		any_value::Value::DoubleValue(b)
 	} else if let Some(b) = v.to_bool() {
-		AnyValue::Boolean(b)
+		any_value::Value::BoolValue(b)
 	} else if let Some(seq) = v.to_str_seq::<Vec<Option<std::borrow::Cow<str>>>>()
-		&& let Some(seq) = seq
+		&& let Some(values) = seq
 			.into_iter()
-			.map(|s| s.map(|s| AnyValue::String(s.into_owned().into())))
+			.map(|s| {
+				s.map(|s| ProtoAnyValue {
+					value: Some(any_value::Value::StringValue(s.into_owned())),
+				})
+			})
 			.collect::<Option<Vec<_>>>()
 	{
-		AnyValue::ListAny(Box::new(seq))
+		any_value::Value::ArrayValue(ArrayValue { values })
 	} else {
-		AnyValue::String(v.to_string().into())
-	}
-}
-
-/// Policy-aware OTLP gRPC log exporter that routes via `GrpcReferenceChannel`, ensuring
-/// backend policies are looked up and applied by `PolicyClient::call_reference`.
-#[derive(Clone)]
-struct PolicyGrpcLogExporter {
-	tonic_client:
-		opentelemetry_proto::tonic::collector::logs::v1::logs_service_client::LogsServiceClient<
-			crate::http::ext_proc::GrpcReferenceChannel,
-		>,
-	is_shutdown: Arc<bool>,
-	resource: Resource,
-	runtime: tokio::runtime::Handle,
-}
-
-impl std::fmt::Debug for PolicyGrpcLogExporter {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("PolicyGrpcLogExporter").finish()
-	}
-}
-
-impl PolicyGrpcLogExporter {
-	fn new(
-		inputs: Arc<crate::ProxyInputs>,
-		target: Arc<crate::types::agent::SimpleBackendReference>,
-		policies: Vec<crate::types::agent::BackendTrafficPolicy>,
-		runtime: tokio::runtime::Handle,
-	) -> Self {
-		use crate::http::ext_proc::GrpcReferenceChannel;
-		let channel = GrpcReferenceChannel {
-			target,
-			policies: Arc::new(policies),
-			client: crate::proxy::httpproxy::PolicyClient::new(inputs),
-		};
-		let tonic_client =
-			opentelemetry_proto::tonic::collector::logs::v1::logs_service_client::LogsServiceClient::new(
-				channel,
-			);
-		Self {
-			tonic_client,
-			is_shutdown: Arc::new(false),
-			resource: Resource::builder().build(),
-			runtime,
-		}
-	}
-}
-
-impl opentelemetry_sdk::logs::LogExporter for PolicyGrpcLogExporter {
-	fn export(
-		&self,
-		batch: opentelemetry_sdk::logs::LogBatch<'_>,
-	) -> impl std::future::Future<Output = opentelemetry_sdk::error::OTelSdkResult> + Send {
-		use opentelemetry_proto::transform::logs::tonic::group_logs_by_resource_and_scope;
-		use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
-
-		let is_shutdown = self.is_shutdown.clone();
-		let mut client = self.tonic_client.clone();
-		let resource: opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema =
-			(&self.resource).into();
-		let resource_logs = group_logs_by_resource_and_scope(&batch, &resource);
-		let handle = self.runtime.clone();
-
-		async move {
-			if *is_shutdown {
-				return Err(OTelSdkError::AlreadyShutdown);
-			}
-			let req =
-				opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest { resource_logs };
-			// Drop tonic Response inside the spawned task so guard is released on the Tokio runtime, not on
-			// the BatchProcessor OS thread which has no Tokio context.
-			handle
-				.spawn(async move {
-					client
-						.export(req)
-						.await
-						.map(|_| ())
-						.map_err(|e| e.message().to_string())
-				})
-				.await
-				.map_err(|e| OTelSdkError::InternalFailure(e.to_string()))?
-				.map_err(OTelSdkError::InternalFailure) as OTelSdkResult
-		}
-	}
-
-	fn shutdown(&self) -> opentelemetry_sdk::error::OTelSdkResult {
-		Ok(())
-	}
-
-	fn set_resource(&mut self, resource: &opentelemetry_sdk::Resource) {
-		self.resource = resource.clone();
-	}
+		any_value::Value::StringValue(v.to_string())
+	};
+	ProtoAnyValue { value: Some(value) }
 }
 
 fn build_resource(defaults: Option<&trc::GlobalResourceDefaults>) -> Resource {
@@ -2695,136 +2632,108 @@ fn build_resource(defaults: Option<&trc::GlobalResourceDefaults>) -> Resource {
 impl OtelAccessLogger {
 	pub fn new(
 		policy_client: crate::proxy::httpproxy::PolicyClient,
-		backend_ref: crate::types::agent::SimpleBackendReference,
-		policies: Vec<crate::types::agent::BackendTrafficPolicy>,
+		target: &crate::types::agent::RetryableBackend,
 		protocol: crate::types::agent::TracingProtocol,
-		path: String,
+		path: &str,
+		export: Option<&super::otlp::OtlpExport>,
 	) -> anyhow::Result<Self> {
-		let defaults = trc::global_resource_defaults();
-		let resource = build_resource(defaults);
-
+		let resource = build_resource(trc::global_resource_defaults());
 		let exporter_runtime = policy_client
 			.inputs
 			.cfg
 			.admin_runtime_handle
 			.clone()
 			.unwrap_or_else(tokio::runtime::Handle::current);
-
-		let provider = if protocol == crate::types::agent::TracingProtocol::Grpc {
-			let exporter = PolicyGrpcLogExporter::new(
-				policy_client.inputs.clone(),
-				Arc::new(backend_ref),
-				policies,
-				exporter_runtime,
-			);
-			SdkLoggerProvider::builder()
-				.with_resource(resource)
-				.with_batch_exporter(exporter)
-				.build()
-		} else {
-			let http_client = trc::PolicyOtelHttpClient {
-				policy_client,
-				backend_ref,
-				policies,
-				runtime: exporter_runtime,
-			};
-			let exporter = opentelemetry_otlp::LogExporter::builder()
-				.with_http()
-				.with_http_client(http_client)
-				.with_endpoint(path)
-				.build()?;
-			SdkLoggerProvider::builder()
-				.with_resource(resource)
-				.with_batch_exporter(exporter)
-				.build()
-		};
-
-		Ok(Self::from_provider(provider))
-	}
-
-	fn from_provider(provider: SdkLoggerProvider) -> Self {
-		let logger = provider.logger("agentgateway.access");
-		Self {
-			inner: super::NonBlockingDrop::new(OtelAccessLoggerInner { provider, logger }),
-		}
+		let processor = super::otlp::OtlpProcessor::new(
+			policy_client,
+			target,
+			protocol,
+			path,
+			export,
+			&resource,
+			exporter_runtime,
+		)?;
+		Ok(Self { processor })
 	}
 
 	pub fn shutdown(&self) {
-		let _ = self.inner.provider.shutdown();
+		let _ = self.processor.shutdown(Duration::from_secs(5));
 	}
 
 	fn emit<'v>(&self, level: &str, _target: &str, kv: &[(&str, Option<ValueBag<'v>>)]) {
-		let severity = match level {
-			"error" => Severity::Error,
-			"warn" => Severity::Warn,
-			"info" => Severity::Info,
-			"debug" => Severity::Debug,
-			"trace" => Severity::Trace,
-			_ => Severity::Info,
-		};
-		let severity_text: &'static str = match level {
-			"error" => "ERROR",
-			"warn" => "WARN",
-			"info" => "INFO",
-			"debug" => "DEBUG",
-			"trace" => "TRACE",
-			_ => "INFO",
-		};
-
-		let mut record = self.inner.logger.create_log_record();
-		record.set_severity_number(severity);
-		record.set_severity_text(severity_text);
-
-		let mut trace_id_val: Option<u128> = None;
-		let mut span_id_val: Option<u64> = None;
-		let mut method = None;
-		let mut path = None;
-		let mut status = None;
-
-		for &(k, ref v) in kv {
-			let Some(v) = v else { continue };
-
-			match k {
-				"trace.id" => {
-					if let Some(s) = v.to_str()
-						&& let Ok(id) = u128::from_str_radix(&s, 16)
-					{
-						trace_id_val = Some(id);
-					}
-				},
-				"span.id" => {
-					if let Some(s) = v.to_str()
-						&& let Ok(id) = u64::from_str_radix(&s, 16)
-					{
-						span_id_val = Some(id);
-					}
-				},
-				"http.request.method" => method = Some(v),
-				"url.path" => path = Some(v),
-				"http.response.status_code" => status = Some(v),
-				_ => {},
-			}
-			record.add_attribute(Key::new(k.to_string()), to_any_value(v));
-		}
-
-		if let Some(tid) = trace_id_val {
-			record.set_trace_context(
-				opentelemetry::trace::TraceId::from(tid),
-				span_id_val
-					.map(opentelemetry::trace::SpanId::from)
-					.unwrap_or(opentelemetry::trace::SpanId::INVALID),
-				None,
-			);
-		}
-
-		let body = [method, path, status].into_iter().flatten().join(" ");
-		if !body.is_empty() {
-			record.set_body(AnyValue::String(body.into()));
-		}
-		record.set_timestamp(std::time::SystemTime::now());
-
-		self.inner.logger.emit(record);
+		self.processor.enqueue(otlp_log_record(level, kv));
 	}
+}
+
+fn otlp_log_record(level: &str, kv: &[(&str, Option<ValueBag<'_>>)]) -> ProtoLogRecord {
+	let (severity_number, severity_text) = match level {
+		"error" => (SeverityNumber::Error, "ERROR"),
+		"warn" => (SeverityNumber::Warn, "WARN"),
+		"debug" => (SeverityNumber::Debug, "DEBUG"),
+		"trace" => (SeverityNumber::Trace, "TRACE"),
+		_ => (SeverityNumber::Info, "INFO"),
+	};
+	let now = SystemTime::now()
+		.duration_since(SystemTime::UNIX_EPOCH)
+		.map(|d| d.as_nanos() as u64)
+		.unwrap_or_default();
+	let mut record = ProtoLogRecord {
+		time_unix_nano: now,
+		observed_time_unix_nano: now,
+		severity_number: severity_number as i32,
+		severity_text: severity_text.to_string(),
+		attributes: Vec::with_capacity(kv.len()),
+		..Default::default()
+	};
+
+	let mut trace_id_val: Option<u128> = None;
+	let mut span_id_val: Option<u64> = None;
+	let mut method = None;
+	let mut path = None;
+	let mut status = None;
+
+	for &(k, ref v) in kv {
+		let Some(v) = v else { continue };
+
+		match k {
+			"trace.id" => {
+				if let Some(s) = v.to_str()
+					&& let Ok(id) = u128::from_str_radix(&s, 16)
+				{
+					trace_id_val = Some(id);
+				}
+			},
+			"span.id" => {
+				if let Some(s) = v.to_str()
+					&& let Ok(id) = u64::from_str_radix(&s, 16)
+				{
+					span_id_val = Some(id);
+				}
+			},
+			"http.request.method" => method = Some(v),
+			"url.path" => path = Some(v),
+			"http.response.status_code" => status = Some(v),
+			_ => {},
+		}
+		record.attributes.push(ProtoKeyValue {
+			key: k.to_string(),
+			value: Some(to_any_value(v)),
+			..Default::default()
+		});
+	}
+
+	if let Some(tid) = trace_id_val {
+		record.trace_id = tid.to_be_bytes().to_vec();
+		record.span_id = span_id_val.unwrap_or_default().to_be_bytes().to_vec();
+	}
+
+	let body = [method, path, status].into_iter().flatten().join(" ");
+	if !body.is_empty() {
+		record.body = Some(ProtoAnyValue {
+			value: Some(any_value::Value::StringValue(body)),
+		});
+	}
+	record
 }
 
 // SpanWriter is a construct that can start otel spans
@@ -3091,7 +3000,6 @@ mod tests {
 	use std::sync::{Arc, Mutex};
 	use std::time::Instant;
 
-	use opentelemetry::InstrumentationScope;
 	use opentelemetry::trace::SpanKind;
 	use opentelemetry_sdk::error::OTelSdkResult;
 	use opentelemetry_sdk::trace::{SimpleSpanProcessor, SpanData, SpanExporter};
@@ -3106,71 +3014,22 @@ mod tests {
 	use crate::transport::stream::TCPConnectionInfo;
 	use crate::types::frontend::{DatabaseLlmMode, LoggingPolicy};
 
-	#[derive(Clone, Debug, Default)]
-	struct RecordingLogExporter {
-		records: Arc<Mutex<Vec<(opentelemetry_sdk::logs::SdkLogRecord, InstrumentationScope)>>>,
-	}
-
-	impl opentelemetry_sdk::logs::LogExporter for RecordingLogExporter {
-		fn export(
-			&self,
-			batch: opentelemetry_sdk::logs::LogBatch<'_>,
-		) -> impl std::future::Future<Output = OTelSdkResult> + Send {
-			let mut records = self.records.lock().unwrap();
-			for (record, scope) in batch.iter() {
-				records.push((record.clone(), scope.clone()));
-			}
-			ready(Ok(()))
-		}
-	}
-
-	#[test]
-	fn otlp_access_log_scope_is_logger_name_not_tracing_target() {
-		let exporter = RecordingLogExporter::default();
-		let provider = SdkLoggerProvider::builder()
-			.with_simple_exporter(exporter.clone())
-			.build();
-		let logger = OtelAccessLogger::from_provider(provider);
-
-		let kv = [("http.request.method", Some(ValueBag::from("GET")))];
-		logger.emit("info", "request", &kv);
-		logger.inner.provider.force_flush().unwrap();
-
-		let records = exporter.records.lock().unwrap();
-		assert_eq!(records.len(), 1);
-		let (record, scope) = &records[0];
-		assert_eq!(scope.name(), "agentgateway.access");
-		// opentelemetry-proto uses a record target as the wire scope name when one is set.
-		assert!(record.target().is_none());
-	}
-
 	#[test]
 	fn otlp_access_log_carries_a_body_and_timestamp() {
-		let exporter = RecordingLogExporter::default();
-		let provider = SdkLoggerProvider::builder()
-			.with_simple_exporter(exporter.clone())
-			.build();
-		let logger = OtelAccessLogger::from_provider(provider);
-
 		let kv = [
 			("http.request.method", Some(ValueBag::from("POST"))),
 			("url.path", Some(ValueBag::from("/v1/messages"))),
 			("http.response.status_code", Some(ValueBag::from(200_i64))),
 		];
-		logger.emit("info", "request", &kv);
-		logger.inner.provider.force_flush().unwrap();
-
-		let records = exporter.records.lock().unwrap();
-		let (record, _) = &records[0];
-		match record.body() {
-			Some(AnyValue::String(body)) => assert_eq!(body.as_ref(), "POST /v1/messages 200"),
-			other => panic!("unexpected body: {other:?}"),
-		}
-		assert!(
-			record
-				.timestamp()
-				.is_some_and(|t| t > std::time::SystemTime::UNIX_EPOCH)
+		let record = otlp_log_record("info", &kv);
+		assert_eq!(
+			record.body.and_then(|b| b.value),
+			Some(any_value::Value::StringValue(
+				"POST /v1/messages 200".to_string()
+			))
 		);
+		assert!(record.time_unix_nano > 0);
+		assert_eq!(record.attributes.len(), 3);
 	}
 
 	#[derive(Clone, Debug, Default)]
@@ -4161,6 +4020,10 @@ mod tests {
 			cache_convention: llm::CacheTokenConvention::InputExcludesCache,
 			request_model: strng::literal!("claude"),
 			provider: strng::literal!("anthropic"),
+			params: llm::LLMRequestParams {
+				encoding_format: Some(strng::literal!("float")),
+				..Default::default()
+			},
 			..Default::default()
 		};
 		let response = llm::LLMResponse {
@@ -4235,6 +4098,12 @@ mod tests {
 			value("gen_ai.response.finish_reasons"),
 			Some(&opentelemetry::Value::Array(opentelemetry::Array::String(
 				vec!["end_turn".into()]
+			)))
+		);
+		assert_eq!(
+			value("gen_ai.request.encoding_formats"),
+			Some(&opentelemetry::Value::Array(opentelemetry::Array::String(
+				vec!["float".into()]
 			)))
 		);
 	}

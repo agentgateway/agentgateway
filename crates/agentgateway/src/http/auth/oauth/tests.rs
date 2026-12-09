@@ -31,6 +31,17 @@ fn policy_client() -> PolicyClient {
 	)
 }
 
+fn policy_client_with_dynamic_address_filter() -> PolicyClient {
+	let mut inputs = Arc::unwrap_or_clone(
+		crate::test_helpers::proxymock::setup_proxy_test("{}")
+			.unwrap()
+			.inputs(),
+	);
+	inputs.upstream =
+		crate::client::Client::new(&inputs.cfg.dns, None, crate::BackendConfig::default(), None);
+	PolicyClient::new(Arc::new(inputs))
+}
+
 fn token_body() -> serde_json::Value {
 	json!({
 		"access_token": "upstream-token",
@@ -235,6 +246,152 @@ fn missing_subject_token_is_invalid_request() {
 async fn sent_form_params(mock: &MockServer) -> HashMap<String, String> {
 	let req = &mock.received_requests().await.unwrap()[0];
 	form_urlencoded::parse(&req.body).into_owned().collect()
+}
+
+#[tokio::test]
+async fn token_exchange_client_sends_and_caches_the_complete_request() {
+	let first = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let second = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let audiences = vec!["audience-b".to_owned(), "audience-a".to_owned()];
+	let scopes = vec!["write".to_owned(), "read".to_owned()];
+	let resources = vec![
+		"https://resource.example/two".to_owned(),
+		"urn:resource:one".to_owned(),
+	];
+	let additional_parameters = vec![
+		("options".to_owned(), "one".to_owned()),
+		("options".to_owned(), "two".to_owned()),
+	];
+	let subject = SecretString::from("actor-jwt".to_owned());
+	let first_endpoint = format!("{}/token", first.uri());
+	exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &first_endpoint,
+				subject_token: subject.clone(),
+				audiences: &audiences,
+				scopes: &scopes,
+				resources: &resources,
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &additional_parameters,
+			},
+		)
+		.await
+		.unwrap();
+	exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &first_endpoint,
+				subject_token: subject.clone(),
+				audiences: &audiences,
+				scopes: &scopes,
+				resources: &resources,
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &additional_parameters,
+			},
+		)
+		.await
+		.unwrap();
+	let second_endpoint = format!("{}/token", second.uri());
+	exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &second_endpoint,
+				subject_token: subject,
+				audiences: &audiences,
+				scopes: &scopes,
+				resources: &resources,
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &additional_parameters,
+			},
+		)
+		.await
+		.unwrap();
+
+	let requests = first.received_requests().await.unwrap();
+	assert_eq!(requests.len(), 1);
+	let pairs = form_urlencoded::parse(&requests[0].body)
+		.into_owned()
+		.collect::<Vec<_>>();
+	for pair in [
+		("grant_type", GRANT_TYPE_TOKEN_EXCHANGE),
+		("subject_token", "actor-jwt"),
+		("subject_token_type", TOKEN_TYPE_JWT),
+		("requested_token_type", TOKEN_TYPE_ACCESS),
+		("audience", "audience-a"),
+		("audience", "audience-b"),
+		("scope", "read write"),
+		("resource", "https://resource.example/two"),
+		("resource", "urn:resource:one"),
+		("options", "one"),
+		("options", "two"),
+	] {
+		assert!(
+			pairs
+				.iter()
+				.any(|actual| actual.0 == pair.0 && actual.1 == pair.1)
+		);
+	}
+	assert_eq!(second.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn token_exchange_client_rejects_unsafe_endpoint_addresses() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client_with_dynamic_address_filter(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: None,
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(matches!(
+		error,
+		FetchError::Backend(BackendAuthError::Local(_))
+	));
+	assert!(endpoint.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn token_exchange_client_rejects_mismatched_issued_type_without_token_type() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "upstream-token",
+		"issued_token_type": TOKEN_TYPE_JWT,
+	})))
+	.await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("expected"), "got: {error}");
 }
 
 fn assert_proto_err_contains(proto: proto::OAuthTokenExchange, expected: &str) {
@@ -1769,6 +1926,7 @@ async fn appends_additional_params() {
 			("org".into(), "o2".into()),
 		],
 		chained_extra_params: vec![],
+		cache_context: vec![],
 	};
 
 	fetch_token(&policy_client(), &a, req).await.unwrap();
@@ -2290,6 +2448,7 @@ async fn sends_actor_token() {
 		actor: Some(("actor-tok".to_string().into(), OAuthTokenType::Jwt)),
 		extra_params: vec![],
 		chained_extra_params: vec![],
+		cache_context: vec![],
 	};
 
 	fetch_token(&policy_client(), &a, req).await.unwrap();

@@ -89,7 +89,8 @@
           "enum": [
             "http",
             "tls",
-            "tcp"
+            "tcp",
+            "udp"
           ]
         },
         {
@@ -184,6 +185,12 @@
           "additionalProperties": {
             "$ref": "#/$defs/TCPRoute"
           }
+        },
+        "udpRoutes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UDPRoute"
+          }
         }
       },
       "additionalProperties": false,
@@ -264,6 +271,11 @@
           "description": "Opaque TCP",
           "type": "string",
           "const": "TCP"
+        },
+        {
+          "description": "Opaque UDP",
+          "type": "string",
+          "const": "UDP"
         }
       ]
     },
@@ -817,6 +829,48 @@
     },
     "Expression": {
       "type": "string"
+    },
+    "UDPRoute": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Name identifying this route.",
+          "type": "string"
+        },
+        "namespace": {
+          "description": "Namespace scoping this route, used in fully qualified `namespace/name` references.",
+          "type": "string"
+        },
+        "ruleName": {
+          "description": "Specific rule within the route, for targeted policy references.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Resource kind used in policy target references.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TCPRouteBackendReference"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "namespace"
+      ]
     },
     "RoutesDump": {
       "type": "object",
@@ -1662,7 +1716,8 @@
         "X25519",
         "P-256",
         "P-384",
-        "X25519_MLKEM768"
+        "X25519_MLKEM768",
+        "MLKEM1024"
       ]
     },
     "LocalSpiffeBackendTLS": {

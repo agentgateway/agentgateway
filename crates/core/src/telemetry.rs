@@ -135,7 +135,14 @@ impl<T: 'static> OptionExt<T> for Option<T> {
 }
 
 pub fn display<T: Display + 'static>(value: &T) -> ValueBag {
-	ValueBag::capture_display(value)
+	let any: &dyn std::any::Any = value;
+	if let Some(s) = any.downcast_ref::<crate::strng::Strng>() {
+		ValueBag::from(s.as_str())
+	} else if let Some(s) = any.downcast_ref::<String>() {
+		ValueBag::from(s.as_str())
+	} else {
+		ValueBag::capture_display(value)
+	}
 }
 
 pub fn debug<T: Debug + 'static>(value: &T) -> ValueBag {
@@ -220,13 +227,7 @@ pub fn log(level: &str, target: &str, kv: &[(&str, Option<ValueBag>)]) {
 				buf.push(' ');
 				buf.push_str(k);
 				buf.push('=');
-				if let Some(v) = v.downcast_ref::<Untrusted<crate::strng::Strng>>() {
-					push_untrusted(buf, &v.0);
-				} else if let Some(v) = v.downcast_ref::<Untrusted<String>>() {
-					push_untrusted(buf, &v.0);
-				} else {
-					write!(buf, "{v}")?;
-				}
+				push_text_value(buf, v)?;
 			}
 			// Untrusted values are already escaped; this covers any other value.
 			escape_control_chars(buf, start);
@@ -237,6 +238,24 @@ pub fn log(level: &str, target: &str, kv: &[(&str, Option<ValueBag>)]) {
 		buf.clear();
 		Ok::<(), anyhow::Error>(())
 	});
+}
+
+fn push_text_value(buf: &mut String, v: &ValueBag) -> fmt::Result {
+	if let Some(v) = v.downcast_ref::<Untrusted<crate::strng::Strng>>() {
+		push_untrusted(buf, &v.0);
+	} else if let Some(v) = v.downcast_ref::<Untrusted<String>>() {
+		push_untrusted(buf, &v.0);
+	} else if let Some(v) = v.to_borrowed_str() {
+		buf.push_str(v);
+	} else if let Some(seq) = v.to_str_seq::<Vec<Option<std::borrow::Cow<str>>>>()
+		&& let Some(seq) = seq.into_iter().collect::<Option<Vec<_>>>()
+	{
+		// String lists can carry request data, so they get the same quoting as untrusted text.
+		push_untrusted(buf, &seq.iter().join(","));
+	} else {
+		write!(buf, "{v}")?;
+	}
+	Ok(())
 }
 
 /// Writes `s` as-is, or quoted and escaped if it contains a space, quote, backslash, or control
@@ -306,7 +325,9 @@ fn write_json_log(
 			None => {},
 			Some(i) => {
 				s.serialize_key(k)?;
-				if i.to_i64().is_none()
+				if let Some(v) = i.to_borrowed_str() {
+					s.serialize_value(v)?;
+				} else if i.to_i64().is_none()
 					&& i.to_u64().is_none()
 					&& let Some(f) = i.to_f64()
 					&& f.is_finite()
@@ -978,6 +999,20 @@ mod tests {
 		for (input, want) in cases {
 			let mut buf = String::new();
 			push_untrusted(&mut buf, input);
+			assert_eq!(buf, want, "input {input:?}");
+		}
+	}
+
+	#[test]
+	fn text_log_quotes_string_lists() {
+		let cases: [(&[&str], &str); 3] = [
+			(&["stop"], "stop"),
+			(&["stop", "length"], "stop,length"),
+			(&["x user=admin "], "\"x user=admin \""),
+		];
+		for (input, want) in cases {
+			let mut buf = String::new();
+			push_text_value(&mut buf, &ValueBag::capture_serde1(&input)).unwrap();
 			assert_eq!(buf, want, "input {input:?}");
 		}
 	}

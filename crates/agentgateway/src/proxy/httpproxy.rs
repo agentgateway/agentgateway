@@ -315,7 +315,7 @@ async fn apply_request_policies(
 		.as_ref()
 		.is_some_and(|c| c.request.as_ref().is_some_and(|r| r.decompress.is_some()))
 	{
-		l.cel.ctx().maybe_buffer_request_body(req).await;
+		l.cel.ctx().maybe_buffer_request_body(req).await?;
 	}
 	// Capture Accept-Encoding before the request header modifier may strip it for the upstream.
 	rp.response_compressor =
@@ -335,6 +335,11 @@ async fn apply_request_policies(
 	rp.llm_request_policies.remote_rate_limit = pol
 		.remote_rate_limit
 		.apply_selected("remote rate limit", c, l, req, &mut rp.rate_limit_headers)
+		.await?;
+
+	pol
+		.concurrency_limit
+		.apply_without_response("concurrency limit", c, l, req, rp.headers())
 		.await?;
 
 	rp.buffer = pol.buffer.apply("buffer", c, l, req, rp.headers()).await?;
@@ -997,7 +1002,12 @@ impl HTTPProxy {
 		gateway_policies.register_cel_expressions(log.cel.ctx());
 		// This is unfortunate but we record the request twice possibly; we want to record it as early as possible
 		// (for logging, etc) and also after we register the expressions since new fields may be available.
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log
+			.cel
+			.ctx()
+			.maybe_buffer_request_body(&mut req)
+			.await
+			.snapshot_on_err(log, &mut req)?;
 
 		apply_gateway_policies(
 			&gateway_policies,
@@ -1088,7 +1098,12 @@ impl HTTPProxy {
 				.extensions_mut()
 				.get_or_insert_with(|| crate::transport::BufferLimit::new(llm::DEFAULT_BUFFER_LIMIT));
 		}
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log
+			.cel
+			.ctx()
+			.maybe_buffer_request_body(&mut req)
+			.await
+			.snapshot_on_err(log, &mut req)?;
 		if let Ok(Some(selected_backend)) = selected_backend.as_ref() {
 			let backend = &selected_backend.backend.backend;
 			let info = backend.backend_info();
@@ -1146,7 +1161,12 @@ impl HTTPProxy {
 		)
 		.await
 		.snapshot_on_err(log, &mut req)?;
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log
+			.cel
+			.ctx()
+			.maybe_buffer_request_body(&mut req)
+			.await
+			.snapshot_on_err(log, &mut req)?;
 		log.health_policy = backend_policies.health.clone();
 		log.backend_info = Some(selected_backend.backend.backend.backend_info());
 		if let Some(bp) = selected_backend.backend.backend.backend_protocol() {
@@ -1424,6 +1444,7 @@ impl HTTPProxy {
 				.get::<WaypointService>()
 				.is_some()
 				.then_some(HboneSourceRole::Waypoint),
+			None,
 		)
 		.await?;
 		let upstream = self
@@ -1504,15 +1525,14 @@ impl HTTPProxy {
 			if let Some(f) = &tp.config.filter {
 				log.cel.cel_context.register_log_expression(f.as_ref());
 			}
-			// Re-apply request so any newly required attributes are captured before sampling
 		}
-		log.cel.ctx().maybe_buffer_request_body(req).await;
 
 		let trace_parent = trc::TraceParent::from_request(req);
-		let (trace_sampled, trace_decision) = sampler.trace_sampled(req, trace_parent.as_ref());
-		dtrace::trace(|trace| trace.trace_sampling(trace_decision));
 		// Recorded even when unsampled so the access log can still correlate by trace id
 		log.incoming_span = trace_parent.clone();
+		log.cel.ctx().maybe_buffer_request_body(req).await?;
+		let (trace_sampled, trace_decision) = sampler.trace_sampled(req, trace_parent.as_ref());
+		dtrace::trace(|trace| trace.trace_sampling(trace_decision));
 
 		// Use dynamic tracer from frontend policy if available, otherwise use static tracer
 		if trace_sampled {
@@ -1633,7 +1653,7 @@ impl HTTPProxy {
 				.extensions_mut()
 				.insert(BackendRequestTimeout(backend_timeout));
 		}
-		let upgrade_req_headers = req.headers().clone();
+		let upgrade_req_headers = req_upgrade.is_some().then(|| req.headers().clone());
 		let mut req_opt = Some(req);
 		let timeout = response_policies
 			.timeout
@@ -1708,7 +1728,7 @@ impl HTTPProxy {
 				resp.extensions_mut().insert(RealtimeGuardContext {
 					prompt_guard,
 					policy_client,
-					req_headers: upgrade_req_headers,
+					req_headers: upgrade_req_headers.unwrap_or_default(),
 					request_snapshot: log.request_snapshot.clone(),
 				});
 			}
@@ -1927,12 +1947,16 @@ fn resolve_backend_tls(
 	http_version_override: Option<::http::Version>,
 ) -> Result<VersionedBackendTLS, ProxyError> {
 	match &backend_tls.source {
-		BackendTLSSource::Static(per_alpn_config) => Ok(VersionedBackendTLS {
-			hostname_override: backend_tls.hostname_override.clone(),
-			config: per_alpn_config.config_for(http_version_override),
-			expected_identities: None,
-			peer_identity_mode: transport::tls::PeerIdentityMode::Istio,
-		}),
+		BackendTLSSource::Static(per_alpn_config) => {
+			let config = per_alpn_config.config_for(http_version_override);
+			Ok(VersionedBackendTLS {
+				hostname_override: backend_tls.hostname_override.clone(),
+				config,
+				expected_identities: None,
+				peer_identity_mode: transport::tls::PeerIdentityMode::Istio,
+				client_certificate: None,
+			})
+		},
 		BackendTLSSource::Spiffe(spiffe_tls) => {
 			let spiffe = inputs.spiffe.as_ref().ok_or_else(|| {
 				ProxyError::Processing(anyhow!(
@@ -1952,6 +1976,7 @@ fn resolve_backend_tls(
 				config,
 				expected_identities: None,
 				peer_identity_mode: transport::tls::PeerIdentityMode::Spiffe,
+				client_certificate: None,
 			})
 		},
 		BackendTLSSource::Invalid(err) => Err(ProxyError::Processing(anyhow!(
@@ -2114,7 +2139,41 @@ async fn build_backend_transport(
 	inputs: &ProxyInputs,
 	backend_call: &BackendCall,
 	hbone_source: Option<HboneSourceRole>,
+	client_certificate: Option<&http::backendtls::ClientCertificate>,
 ) -> Result<Transport, ProxyError> {
+	if let Some(certificate) = client_certificate {
+		let tls = backend_call
+			.backend_policies
+			.backend_tls
+			.as_ref()
+			.ok_or_else(|| {
+				ProxyError::SubstrateEgressDenied(
+					"provider client certificate requires HTTPS backend TLS".to_owned(),
+				)
+			})?;
+		if tls.has_client_identity() {
+			return Err(ProxyError::SubstrateEgressDenied(
+				"provider client certificate conflicts with the configured backend TLS identity".to_owned(),
+			));
+		}
+		let version = backend_call
+			.backend_policies
+			.http
+			.as_ref()
+			.and_then(|http| http.version)
+			.or(backend_call.http_version_override);
+		let tls = resolve_backend_tls(inputs, tls.clone(), version)?;
+		return build_transport(
+			inputs,
+			backend_call,
+			hbone_source,
+			None,
+			backend_call.backend_policies.tunnel.as_ref(),
+			version,
+		)
+		.await
+		.map(|transport| replace_application_tls(transport, certificate.apply_to(&tls)));
+	}
 	build_transport(
 		inputs,
 		backend_call,
@@ -2129,6 +2188,39 @@ async fn build_backend_transport(
 			.or(backend_call.http_version_override),
 	)
 	.await
+}
+
+fn replace_application_tls(transport: Transport, tls: VersionedBackendTLS) -> Transport {
+	let application = ApplicationTransport::Tls(tls);
+	match transport {
+		Transport::Plain(_) => Transport::Plain(application),
+		Transport::Tunnel(_, config) => Transport::Tunnel(application, config),
+		Transport::Hbone(_, port, identities, headers) => {
+			Transport::Hbone(application, port, identities, headers)
+		},
+		Transport::DoubleHbone {
+			gateway_address,
+			gateway_identities,
+			waypoint_identities,
+			headers,
+			..
+		} => Transport::DoubleHbone {
+			gateway_address,
+			gateway_identities,
+			waypoint_identities,
+			inner: application,
+			headers,
+		},
+		Transport::HboneWaypoint {
+			waypoint_address,
+			identities,
+			..
+		} => Transport::HboneWaypoint {
+			waypoint_address,
+			identities,
+			inner: application,
+		},
+	}
 }
 
 fn get_backend_policies(
@@ -2887,7 +2979,8 @@ async fn make_backend_call(
 				&& req.extensions().get::<EgressRequestProtocol>() == Some(&EgressRequestProtocol::Https)
 				&& policies.backend_tls.is_none()
 			{
-				// Re-originate intercepted HTTPS with TLS. Explicit settings can supply
+				// Originate TLS when the actor used HTTPS.
+				// Explicit settings can supply
 				// private roots or client identity.
 				Arc::make_mut(&mut policies).backend_tls = Some(http::backendtls::SYSTEM_TRUST.clone());
 			}
@@ -2939,7 +3032,7 @@ async fn make_backend_call(
 			))
 			.await?;
 		}
-		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await;
+		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await?;
 	}
 	set_backend_cel_context(
 		&mut req,
@@ -3245,7 +3338,11 @@ async fn make_backend_call(
 		});
 		return Ok(resp);
 	}
-	let mut transport = build_backend_transport(&inputs, &backend_call, hbone_source).await?;
+	let client_certificate = req
+		.extensions()
+		.get::<http::backendtls::ClientCertificate>();
+	let mut transport =
+		build_backend_transport(&inputs, &backend_call, hbone_source, client_certificate).await?;
 	if callout && !matches!(backend, Backend::Service(..)) {
 		transport = inputs
 			.upstream
@@ -3551,7 +3648,7 @@ pub fn build_service_call(
 		return Ok(BackendCall {
 			static_target: false,
 			target: destination.clone(),
-			span_target: Some(strng::format!("{}:{port}", svc.hostname)),
+			span_target: Some(Target::Hostname(svc.hostname.clone(), port)),
 			http_version_override,
 			transport_override: None,
 			hbone_port: agent_hbone::DEFAULT_HBONE_PORT,
@@ -3736,7 +3833,7 @@ pub fn build_service_call(
 	Ok(BackendCall {
 		static_target: false,
 		target,
-		span_target: Some(strng::format!("{}:{port}", svc.hostname)),
+		span_target: Some(Target::Hostname(svc.hostname.clone(), port)),
 		http_version_override,
 		transport_override,
 		hbone_port,
@@ -4932,16 +5029,21 @@ fn set_destination_hostname(req: &mut Request) {
 		.uri()
 		.authority()
 		.map(|authority| authority.host())
-		.and_then(normalize_hostname)
-		.map(strng::new);
+		.and_then(normalize_hostname);
 	if let Some(destination) = req.extensions_mut().get_mut::<cel::DestinationContext>() {
 		destination.hostname = hostname;
 	}
 }
 
-fn normalize_hostname(hostname: &str) -> Option<String> {
+fn normalize_hostname(hostname: &str) -> Option<Strng> {
 	let hostname = hostname.strip_suffix('.').unwrap_or(hostname);
-	(!hostname.is_empty()).then(|| hostname.to_ascii_lowercase())
+	if hostname.is_empty() {
+		None
+	} else if hostname.bytes().any(|b| b.is_ascii_uppercase()) {
+		Some(strng::new(hostname.to_ascii_lowercase()))
+	} else {
+		Some(strng::new(hostname))
+	}
 }
 
 #[cfg(test)]
@@ -5043,7 +5145,7 @@ fn apply_internal_path(req: &mut Request, internal: &InternalBackend) -> Result<
 pub struct BackendCall {
 	static_target: bool,
 	pub target: Target,
-	pub span_target: Option<Strng>,
+	pub span_target: Option<Target>,
 	pub http_version_override: Option<::http::Version>,
 	pub transport_override: Option<(InboundProtocol, Vec<Identity>)>,
 	pub hbone_port: u16,
@@ -5060,7 +5162,7 @@ impl BackendCall {
 
 	pub fn from_shared(target: Target, backend_policies: Arc<BackendPolicies>) -> Self {
 		let span_target = match &target {
-			Target::Hostname(hostname, port) => Some(strng::format!("{hostname}:{port}")),
+			Target::Hostname(..) => Some(target.clone()),
 			Target::Address(_) | Target::UnixSocket(_) => None,
 		};
 		Self {

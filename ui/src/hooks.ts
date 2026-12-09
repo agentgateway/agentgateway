@@ -1,17 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import { ApiError } from '@/api/base';
 import { getBudgetStatus } from '@/api/budgetsApi';
-import {
-	getConfig,
-	getEffectiveConfig,
-	getRawConfig,
-	writeConfig,
-	writeRawConfig
-} from '@/api/configApi';
+import { getConfig, getRawConfig, writeConfig, writeRawConfig } from '@/api/configApi';
 import { getConfigDump } from '@/api/configDumpApi';
 import {
+	type ConfigResource,
 	type ConfigResourceKind,
 	type ConfigResourceValue,
 	deleteConfigResource,
@@ -21,17 +16,12 @@ import {
 	putConfigResources,
 	updateConfigResource
 } from '@/api/configResourcesApi';
-import { getRuntimeInfo } from '@/api/runtimeApi';
-import {
-	cloneConfig,
-	configWarnings,
-	enableTrafficConfig,
-	startupLlmConfig,
-	startupMcpConfig
-} from '@/config';
+import { getRuntimeInfo, type RuntimeInfo } from '@/api/runtimeApi';
+import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
-import type { CorsPolicy, GatewayConfig, LlmApiKeyPolicy, LlmConfig } from '@/types';
+import { trafficGatewayMap } from '@/traffic';
+import type { CorsPolicy, GatewayConfig } from '@/types';
 
 let hybridFileWriteOverride = false;
 
@@ -88,13 +78,12 @@ export function useRawConfigText(options?: { enabled?: boolean }) {
 	});
 }
 
-export function useEffectiveGatewayConfig(options?: { enabled?: boolean }) {
-	return useQuery({
-		queryKey: ['effectiveConfig'],
-		queryFn: getEffectiveConfig,
-		enabled: options?.enabled ?? true,
-		retry: false
-	});
+/** Set when the runtime info loaded without `config`: the config could not be read or merged. */
+export function runtimeConfigError(runtime: RuntimeInfo | undefined) {
+	if (!runtime || runtime.config) return null;
+	return new Error(
+		runtime.configReload?.lastError ?? 'The gateway configuration could not be read.'
+	);
 }
 
 export function useRuntimeInfo() {
@@ -196,93 +185,6 @@ export function useMcpEndpoints() {
 	return { endpoints, targetsHidden: targetQuery.forbidden, corsFor };
 }
 
-export function useLlmConfigData(options?: { enabled?: boolean }) {
-	const enabled = options?.enabled ?? true;
-	const rawConfig = useRawGatewayConfig({ enabled });
-	const config = useEffectiveGatewayConfig({ enabled });
-	const runtime = useRuntimeInfo();
-	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
-	const configResources = useConfigResources({ enabled: enabled && hybrid });
-	const resources = configResources.data?.resources;
-	const filePolicies = useMemo(
-		() => rawConfig.data?.llm?.policies ?? {},
-		[rawConfig.data?.llm?.policies]
-	);
-	const policies = (config.data?.llm?.policies ?? {}) as NonNullable<LlmConfig['policies']>;
-	const models = useMemo(() => config.data?.llm?.models ?? [], [config.data?.llm?.models]);
-	const virtualModels = useMemo(
-		() => config.data?.llm?.virtualModels ?? [],
-		[config.data?.llm?.virtualModels]
-	);
-	const providers = useMemo(() => config.data?.llm?.providers ?? [], [config.data?.llm?.providers]);
-	const apiKeys = (policies.apiKey as LlmApiKeyPolicy | null | undefined)?.keys ?? [];
-	const warnings = useMemo(
-		() =>
-			config.data
-				? configWarnings(config.data, {
-						models,
-						policies
-					})
-				: [],
-		[config.data, models, policies]
-	);
-
-	return {
-		config,
-		rawConfig,
-		runtime,
-		hybrid,
-		configResources,
-		resources,
-		filePolicies,
-		models,
-		virtualModels,
-		providers,
-		policies,
-		apiKeys,
-		warnings,
-		isLoading:
-			config.isLoading || rawConfig.isLoading || runtime.isLoading || configResources.isLoading,
-		error: config.error ?? rawConfig.error ?? runtime.error ?? configResources.error
-	};
-}
-
-export function useMcpConfigData(options?: { enabled?: boolean }) {
-	const enabled = options?.enabled ?? true;
-	const rawConfig = useRawGatewayConfig({ enabled });
-	const config = useEffectiveGatewayConfig({ enabled });
-	const runtime = useRuntimeInfo();
-	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
-	const configResources = useConfigResources({ enabled: enabled && hybrid });
-	const resources = configResources.data?.resources;
-	return {
-		rawConfig,
-		resources,
-		hybrid,
-		data: config.data,
-		isLoading:
-			config.isLoading || rawConfig.isLoading || runtime.isLoading || configResources.isLoading,
-		error: config.error ?? rawConfig.error ?? runtime.error ?? configResources.error
-	};
-}
-
-export function useTrafficConfigData(options?: { enabled?: boolean }) {
-	const enabled = options?.enabled ?? true;
-	const config = useEffectiveGatewayConfig({ enabled });
-	const runtime = useRuntimeInfo();
-	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
-	const configResources = useConfigResources({ enabled: enabled && hybrid });
-	const resources = configResources.data?.resources;
-	return {
-		config,
-		resources,
-		hybrid,
-		data: config.data,
-		isLoading: config.isLoading || runtime.isLoading || configResources.isLoading,
-		error: config.error ?? runtime.error ?? configResources.error
-	};
-}
-
 export function useBudgetStatus(options?: { enabled?: boolean }) {
 	return useQuery({
 		queryKey: ['budgetStatus'],
@@ -325,7 +227,6 @@ function invalidateConfigViews(queryClient: ReturnType<typeof useQueryClient>) {
 	void queryClient.invalidateQueries({ queryKey: ['configResources'] });
 	void queryClient.invalidateQueries({ queryKey: ['config'] });
 	void queryClient.invalidateQueries({ queryKey: ['rawConfigText'] });
-	void queryClient.invalidateQueries({ queryKey: ['effectiveConfig'] });
 	void queryClient.invalidateQueries({ queryKey: ['runtime'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump_mode'] });
@@ -405,8 +306,29 @@ export function useEnableSurface() {
 				});
 				return { hybrid };
 			}
-			const current = await getEffectiveConfig();
-			if (surface !== 'traffic' && current[surface]) return { hybrid };
+			if (surface !== 'traffic' && runtime.config?.[surface]) return { hybrid };
+			const list = <K extends ConfigResourceKind>(kind: K) =>
+				queryClient.fetchQuery({
+					queryKey: ['configResources', kind],
+					queryFn: () => listConfigResourcesByKind(kind)
+				});
+			const [file, gatewayList, llmSettings, mcpSettings] = await Promise.all([
+				queryClient.fetchQuery({ queryKey: ['config'], queryFn: getConfig }),
+				list('traffic.gateway'),
+				list('llm.settings'),
+				list('mcp.settings')
+			]);
+			// The file config with the gateways and the shared LLM and MCP settings from both the file
+			// and the database: a new gateway must not take a port they use.
+			const current = cloneConfig(file);
+			if (gatewayList.resources.length) current.gateways = trafficGatewayMap(gatewayList.resources);
+			const shared = (resources: { id: string; value: object }[]) =>
+				Object.assign(
+					{},
+					...resources.filter(resource => resource.id === 'default').map(r => r.value)
+				);
+			if (runtime.config?.llm) current.llm = { ...shared(llmSettings.resources), ...current.llm };
+			if (runtime.config?.mcp) current.mcp = { ...shared(mcpSettings.resources), ...current.mcp };
 			const next = cloneConfig(current);
 			apply(next);
 			const gateways = Object.entries(next.gateways ?? {})
@@ -424,13 +346,71 @@ export function useEnableSurface() {
 	});
 }
 
+/**
+ * The row of `kind/id` as it was when its editor or dialog opened, to pass as a write's `row`.
+ * Pass no `id` while closed. Not for an editor that stays open after saving: its row goes stale.
+ */
+export function useLoadedRow(
+	resources: ConfigResource[] | undefined,
+	kind: ConfigResourceKind,
+	id: string | undefined
+) {
+	const [loaded, setLoaded] = useState<{ id: string; row?: ConfigResource }>();
+	const current = id ? resources?.find(row => row.kind === kind && row.id === id) : undefined;
+	// Reads the list once per open, or once it loads, and then ignores its refetches.
+	if (loaded?.id !== id || (current && !loaded?.row)) {
+		setLoaded(id ? { id, row: current } : undefined);
+	}
+	return loaded?.id === id ? loaded?.row : current;
+}
+
+/**
+ * The revision an item write sends as `If-Match`: that of the row the editor loaded, so a change
+ * made since then fails; else that of the lists on screen.
+ */
+function loadedRevision(
+	queryClient: QueryClient,
+	kind: ConfigResourceKind,
+	id: string,
+	row: ConfigResource | undefined
+) {
+	if (row) return row.revision;
+	return queryClient
+		.getQueriesData<{ resources: ConfigResource[] }>({
+			queryKey: ['configResources'],
+			type: 'active'
+		})
+		.flatMap(([, data]) => data?.resources ?? [])
+		.find(row => row.kind === kind && row.id === id)?.revision;
+}
+
+/** Runs an item write, refreshing the config views and explaining the failure when its revision is stale. */
+async function withStaleWriteRefresh<T>(
+	queryClient: QueryClient,
+	write: () => Promise<T>
+): Promise<T> {
+	try {
+		return await write();
+	} catch (err) {
+		if (!(err instanceof ApiError && err.status === 412)) throw err;
+		invalidateConfigViews(queryClient);
+		throw new Error(
+			'This resource changed after you opened it. Reopen it to load the latest version, then reapply your changes.'
+		);
+	}
+}
+
 export function useUpsertConfigResource() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async (input: UpsertConfigResourceInput) => {
 			await requireWritableRuntime(queryClient);
-			if (input.previousId) {
-				return updateConfigResource(input.kind, input.previousId, input.value);
+			const previousId = input.previousId;
+			if (previousId) {
+				const revision = loadedRevision(queryClient, input.kind, previousId, input.row);
+				return withStaleWriteRefresh(queryClient, () =>
+					updateConfigResource(input.kind, previousId, input.value, revision)
+				);
 			}
 			return putConfigResources(input.kind, [input.value]);
 		},
@@ -443,15 +423,20 @@ type UpsertConfigResourceInput = {
 		kind: K;
 		value: ConfigResourceValue<K>;
 		previousId?: string;
+		/** The row of `previousId` as the editor loaded it. */
+		row?: ConfigResource;
 	};
 }[ConfigResourceKind];
 
 export function useDeleteConfigResource() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: { kind: ConfigResourceKind; id: string }) => {
+		mutationFn: async (input: { kind: ConfigResourceKind; id: string; row?: ConfigResource }) => {
 			await requireWritableRuntime(queryClient);
-			return deleteConfigResource(input.kind, input.id);
+			const revision = loadedRevision(queryClient, input.kind, input.id, input.row);
+			return withStaleWriteRefresh(queryClient, () =>
+				deleteConfigResource(input.kind, input.id, revision)
+			);
 		},
 		onSuccess: () => invalidateConfigViews(queryClient)
 	});
@@ -460,9 +445,17 @@ export function useDeleteConfigResource() {
 export function useUpsertPolicyResource() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: { kind: PolicyResourceKind; id: string; value: unknown }) => {
+		mutationFn: async (input: {
+			kind: PolicyResourceKind;
+			id: string;
+			value: unknown;
+			row?: ConfigResource;
+		}) => {
 			await requireWritableRuntime(queryClient);
-			return updateConfigResource(input.kind, input.id, input.value);
+			const revision = loadedRevision(queryClient, input.kind, input.id, input.row);
+			return withStaleWriteRefresh(queryClient, () =>
+				updateConfigResource(input.kind, input.id, input.value, revision)
+			);
 		},
 		onSuccess: () => invalidateConfigViews(queryClient)
 	});

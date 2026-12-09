@@ -43,12 +43,16 @@ type InMemoryGatewayParametersConfig struct {
 
 var (
 	// ErrNoValidPorts is returned when no valid ports are found for the Gateway
-	ErrNoValidPorts = errors.New("no valid ports")
-	// ErrSessionKey is returned when the Gateway's managed session key Secret cannot be read or created
-	ErrSessionKey = errors.New("session key unavailable")
+	ErrNoValidPorts        = errors.New("no valid ports")
+	ErrResourceUnavailable = errors.New("required resource unavailable")
+	// ErrManagedKey is returned when one of the Gateway's managed key Secrets cannot be read or created
+	ErrManagedKey = fmt.Errorf("%w: managed key unavailable", ErrResourceUnavailable)
 )
 
-const sessionKeyChecksumAnnotation = "checksum/session-key"
+const (
+	sessionKeyChecksumAnnotation    = "checksum/session-key"
+	oidcCookieKeyChecksumAnnotation = "checksum/oidc-cookie-key"
+)
 
 func NewGatewayParameters(cli apiclient.Client, inputs *Inputs) *GatewayParameters {
 	gp := &GatewayParameters{
@@ -73,6 +77,7 @@ func (gp *GatewayParameters) WithHelmValuesGeneratorOverride(generator HelmValue
 func (gp *GatewayParameters) WithSessionKeyGenerator(generator func() (string, error)) *GatewayParameters {
 	if gp.agwHelmValuesGenerator != nil && generator != nil {
 		gp.agwHelmValuesGenerator.sessionKeys.SetGenerator(generator)
+		gp.agwHelmValuesGenerator.oidcCookieKeys.SetGenerator(generator)
 	}
 	return gp
 }
@@ -162,28 +167,31 @@ func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj client.
 		if err := gp.agwHelmValuesGenerator.sessionKeys.Apply(ctx, gw, rendered); err != nil {
 			return nil, err
 		}
+		if err := gp.agwHelmValuesGenerator.oidcCookieKeys.Apply(ctx, gw, rendered); err != nil {
+			return nil, err
+		}
 	}
 
 	return rendered, nil
 }
 
-// Apply creates the managed session key when the rendered workload references it
+// Apply creates the managed key when the rendered workload references it
 // and adds its checksum to the workload pod template.
 func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []client.Object) error {
-	if !referencesManagedSessionKey(rendered, SessionKeySecretName(gw.Name)) {
+	if !referencesManagedKey(rendered, s.envVar, s.secretName(gw.Name)) {
 		return nil
 	}
 
 	key, err := s.Get(ctx, gw)
 	if err != nil {
-		return fmt.Errorf("%w for Gateway %s/%s: %w", ErrSessionKey, gw.Namespace, gw.Name, err)
+		return fmt.Errorf("%w (%s) for Gateway %s/%s: %w", ErrManagedKey, s.envVar, gw.Namespace, gw.Name, err)
 	}
-	AddSessionKeyChecksum(rendered, key)
+	AddKeyChecksum(rendered, s.checksumAnnotation, key)
 	return nil
 }
 
-// AddSessionKeyChecksum annotates workload pod templates so proxies restart when the key changes.
-func AddSessionKeyChecksum(rendered []client.Object, key string) {
+// AddKeyChecksum annotates workload pod templates so proxies restart when the key changes.
+func AddKeyChecksum(rendered []client.Object, annotation, key string) {
 	sum := sha256.Sum256([]byte(key))
 	checksum := hex.EncodeToString(sum[:])
 
@@ -200,11 +208,11 @@ func AddSessionKeyChecksum(rendered []client.Object, key string) {
 		if template.Annotations == nil {
 			template.Annotations = map[string]string{}
 		}
-		template.Annotations[sessionKeyChecksumAnnotation] = checksum
+		template.Annotations[annotation] = checksum
 	}
 }
 
-func referencesManagedSessionKey(rendered []client.Object, secretName string) bool {
+func referencesManagedKey(rendered []client.Object, envVar, secretName string) bool {
 	for _, obj := range rendered {
 		var template *corev1.PodTemplateSpec
 		switch workload := obj.(type) {
@@ -217,7 +225,7 @@ func referencesManagedSessionKey(rendered []client.Object, secretName string) bo
 		}
 		for _, container := range template.Spec.Containers {
 			for _, env := range container.Env {
-				if env.Name == sessionKeyEnvVar && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil &&
+				if env.Name == envVar && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil &&
 					env.ValueFrom.SecretKeyRef.Name == secretName && env.ValueFrom.SecretKeyRef.Key == "key" {
 					return true
 				}

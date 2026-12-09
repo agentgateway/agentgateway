@@ -1,0 +1,75 @@
+---
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: udp-gw
+  namespace: default
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+    - name: dns
+      protocol: UDP
+      port: 5353
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: UDPRoute
+metadata:
+  name: udp-app
+  namespace: default
+spec:
+  parentRefs:
+    - name: udp-gw
+      sectionName: dns
+  rules:
+    - backendRefs:
+        - name: infra-backend-v1
+          port: 53
+
+---
+# Output
+output:
+- gateway:
+    Name: udp-gw
+    Namespace: default
+  resource:
+    udpRoute:
+      backends:
+      - backend:
+          port: 53
+          service:
+            hostname: infra-backend-v1.default.svc.cluster.local
+            namespace: default
+        weight: 1
+      key: default/udp-app.00.dns
+      listenerKey: default/udp-gw.dns
+      name:
+        kind: UDPRoute
+        name: udp-app
+        namespace: default
+status:
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: UDPRoute
+  metadata:
+    name: udp-app
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: udp-gw
+        namespace: default
+        sectionName: dns

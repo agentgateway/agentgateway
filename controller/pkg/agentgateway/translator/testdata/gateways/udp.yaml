@@ -1,0 +1,165 @@
+---
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: dns-gw
+  namespace: default
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+    - name: dns-tcp
+      protocol: TCP
+      port: 53
+    - name: dns-udp
+      protocol: UDP
+      port: 53
+    - name: dns-udp-dup
+      protocol: UDP
+      port: 53
+
+---
+# Output
+output:
+- gateway:
+    Name: dns-gw
+    Namespace: default
+  resource:
+    bind:
+      key: 53/default/dns-gw
+      port: 53
+      protocol: TCP
+- gateway:
+    Name: dns-gw
+    Namespace: default
+  resource:
+    bind:
+      key: 53/udp/default/dns-gw
+      port: 53
+      protocol: UDP
+- gateway:
+    Name: dns-gw
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 53/default/dns-gw
+      key: default/dns-gw.dns-tcp
+      name:
+        gatewayName: dns-gw
+        gatewayNamespace: default
+        listenerName: dns-tcp
+      protocol: TCP
+- gateway:
+    Name: dns-gw
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 53/udp/default/dns-gw
+      key: default/dns-gw.dns-udp
+      name:
+        gatewayName: dns-gw
+        gatewayNamespace: default
+        listenerName: dns-udp
+      protocol: UDP
+status:
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: Gateway
+  metadata:
+    name: dns-gw
+    namespace: default
+  spec: null
+  status:
+    attachedListenerSets: 0
+    conditions:
+    - lastTransitionTime: fake
+      message: 'Some listeners are not accepted: dns-udp-dup: Found conflicting protocols
+        on listeners, a single port can only contain listeners with compatible protocols'
+      reason: ListenersNotValid
+      status: "True"
+      type: Accepted
+    - lastTransitionTime: fake
+      message: Successfully programmed Gateway
+      reason: Programmed
+      status: "True"
+      type: Programmed
+    listeners:
+    - attachedRoutes: 0
+      conditions:
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: NoConflicts
+        status: "False"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: dns-tcp
+      supportedKinds:
+      - group: gateway.networking.k8s.io
+        kind: TCPRoute
+    - attachedRoutes: 0
+      conditions:
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: NoConflicts
+        status: "False"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: dns-udp
+      supportedKinds:
+      - group: gateway.networking.k8s.io
+        kind: UDPRoute
+    - attachedRoutes: 0
+      conditions:
+      - lastTransitionTime: fake
+        message: Found conflicting protocols on listeners, a single port can only
+          contain listeners with compatible protocols
+        reason: ProtocolConflict
+        status: "False"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Found conflicting protocols on listeners, a single port can only
+          contain listeners with compatible protocols
+        reason: ProtocolConflict
+        status: "True"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: Found conflicting protocols on listeners, a single port can only
+          contain listeners with compatible protocols
+        reason: ProtocolConflict
+        status: "False"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: dns-udp-dup
+      supportedKinds:
+      - group: gateway.networking.k8s.io
+        kind: UDPRoute

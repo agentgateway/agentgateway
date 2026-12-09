@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync/atomic"
@@ -669,6 +670,7 @@ func (s *Syncer) buildAgwResources(
 		s.agwCollections.GRPCRoutes,
 		s.agwCollections.TCPRoutes,
 		s.agwCollections.TLSRoutes,
+		s.agwCollections.UDPRoutes,
 		s.agwCollections.Models,
 		krtopts,
 	)
@@ -683,7 +685,7 @@ func (s *Syncer) buildAgwResources(
 	}
 	listeners := krt.JoinCollection(listenerCollections, krtopts.ToOptions("resources/Listeners")...)
 
-	baseAgwRoutes, routeAttachments, ancestorBackends := translator.AgwRouteCollection(s.statusCollections, s.agwCollections.HTTPRoutes, s.agwCollections.GRPCRoutes, s.agwCollections.TCPRoutes, s.agwCollections.TLSRoutes, routeInputs, krtopts)
+	baseAgwRoutes, routeAttachments, ancestorBackends := translator.AgwRouteCollection(s.statusCollections, s.agwCollections.HTTPRoutes, s.agwCollections.GRPCRoutes, s.agwCollections.TCPRoutes, s.agwCollections.TLSRoutes, s.agwCollections.UDPRoutes, routeInputs, krtopts)
 	routeCollections := []krt.Collection[agwir.AgwResource]{baseAgwRoutes}
 	modelResources, modelAttachments, modelAncestors := translator.AgwModelCollection(s.statusCollections, s.agwCollections.Models, routeInputs, krtopts)
 	routeAttachments = krt.JoinCollection([]krt.Collection[*plugins.RouteAttachment]{routeAttachments, modelAttachments}, krtopts.ToOptions("translator/RouteAttachmentsWithModels")...)
@@ -798,9 +800,9 @@ func (s *Syncer) buildBindsFromGateway(listeners []*translator.GatewayListener) 
 		tunnelProtocol api.Bind_TunnelProtocol
 		sawInternal    bool
 	}
-	byPort := map[uint32]*bindInfo{}
+	byPort := map[translator.BindPort]*bindInfo{}
 	for _, listener := range listeners {
-		port := uint32(listener.ParentInfo.Port) //nolint:gosec // G115: port is always in valid port range
+		port := translator.ListenerBindPort(listener.ParentInfo)
 		bi, ok := byPort[port]
 		if !ok {
 			// Initialize bindInfo with default zero values of protocol and tunnelProtocol enums
@@ -827,7 +829,10 @@ func (s *Syncer) buildBindsFromGateway(listeners []*translator.GatewayListener) 
 	}
 
 	binds := make([]agwir.AgwResource, 0, len(byPort))
-	for _, port := range slices.Sort(maps.Keys(byPort)) { // sorted for deterministic output
+	ports := slices.SortFunc(maps.Keys(byPort), func(a, b translator.BindPort) int { // sorted for deterministic output
+		return cmp.Or(cmp.Compare(a.Port, b.Port), cmp.Compare(a.BindKey(parentGateway), b.BindKey(parentGateway)))
+	})
+	for _, port := range ports {
 		bi := byPort[port]
 		mode := api.Bind_STANDARD
 		if bi.sawInternal {
@@ -835,8 +840,8 @@ func (s *Syncer) buildBindsFromGateway(listeners []*translator.GatewayListener) 
 		}
 		bind := translator.AgwBind{
 			Bind: &api.Bind{
-				Key:            fmt.Sprint(port) + "/" + parentGateway.String(),
-				Port:           port,
+				Key:            port.BindKey(parentGateway),
+				Port:           uint32(port.Port), //nolint:gosec // G115: port is always in valid port range
 				Protocol:       bi.protocol,
 				TunnelProtocol: bi.tunnelProtocol,
 				Mode:           mode,
@@ -857,7 +862,7 @@ func (s *Syncer) buildListenerFromGateway(obj *translator.GatewayListener) *agwi
 	l := &api.Listener{
 		Key:             obj.ResourceName(),
 		Name:            listenerName,
-		BindKey:         fmt.Sprint(obj.ParentInfo.Port) + "/" + obj.ParentGateway.Namespace + "/" + obj.ParentGateway.Name,
+		BindKey:         translator.ListenerBindPort(obj.ParentInfo).BindKey(obj.ParentGateway),
 		Hostname:        obj.ParentInfo.OriginalHostname,
 		TrafficPolicies: obj.FilterResult.Policies,
 	}
@@ -1001,6 +1006,7 @@ func (s *Syncer) Start(ctx context.Context) error {
 
 	s.ready.Store(true)
 	<-ctx.Done()
+	s.NackPublisher.Shutdown()
 	return nil
 }
 

@@ -54,15 +54,15 @@ async fn test_append_done_on_success_does_not_repoll_after_eof() {
 }
 
 #[test]
-fn test_extract_beta_headers_variants() {
+fn test_converse_betas_variants() {
 	let headers = HeaderMap::new();
-	assert!(helpers::extract_beta_headers(&headers).unwrap().is_none());
+	assert!(helpers::converse_betas(Some(&headers), None).is_empty());
 
 	let mut headers = HeaderMap::new();
 	headers.insert("anthropic-beta", "computer-use-2025-01-24".parse().unwrap());
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
-		vec![json!("computer-use-2025-01-24")]
+		helpers::converse_betas(Some(&headers), None),
+		vec!["computer-use-2025-01-24"]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -73,11 +73,8 @@ fn test_extract_beta_headers_variants() {
 			.unwrap(),
 	);
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
-		vec![
-			json!("computer-use-2025-01-24"),
-			json!("tool-examples-2025-10-29"),
-		]
+		helpers::converse_betas(Some(&headers), None),
+		vec!["computer-use-2025-01-24", "tool-examples-2025-10-29",]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -88,8 +85,8 @@ fn test_extract_beta_headers_variants() {
 			.unwrap(),
 	);
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
-		vec![json!("computer-use-2025-01-24"),]
+		helpers::converse_betas(Some(&headers), None),
+		vec!["computer-use-2025-01-24",]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -105,17 +102,10 @@ fn test_extract_beta_headers_variants() {
 		"anthropic-beta",
 		"tool-search-tool-2025-10-19".parse().unwrap(),
 	);
-	let mut beta_features = helpers::extract_beta_headers(&headers)
-		.unwrap()
-		.unwrap()
-		.into_iter()
-		.map(|v| v.as_str().unwrap().to_string())
-		.collect::<Vec<_>>();
-	beta_features.sort();
 	// Converse rejects tool search, so it is dropped even though Bedrock otherwise accepts it.
 	assert_eq!(
-		beta_features,
-		vec!["interleaved-thinking-2025-05-14".to_string()]
+		helpers::converse_betas(Some(&headers), None),
+		["interleaved-thinking-2025-05-14"]
 	);
 
 	let mut headers = HeaderMap::new();
@@ -123,7 +113,7 @@ fn test_extract_beta_headers_variants() {
 		"anthropic-beta",
 		"prompt-caching-2024-07-31".parse().unwrap(),
 	);
-	assert!(helpers::extract_beta_headers(&headers).unwrap().is_none());
+	assert!(helpers::converse_betas(Some(&headers), None).is_empty());
 }
 
 // The betas Claude Code sends to a first-party gateway. Bedrock rejects the last three: the gateway
@@ -162,6 +152,20 @@ fn test_native_beta_header_allowlist() {
 	);
 }
 
+#[rstest::rstest]
+#[case::not_sent(None, &["fast-mode-2026-02-01"])]
+#[case::sent(Some("fast-mode-2026-02-01"), &["fast-mode-2026-02-01"])]
+fn test_converse_adds_required_beta_once(#[case] sent: Option<&str>, #[case] expected: &[&str]) {
+	let mut headers = HeaderMap::new();
+	if let Some(sent) = sent {
+		headers.insert("anthropic-beta", sent.parse().unwrap());
+	}
+	assert_eq!(
+		helpers::converse_betas(Some(&headers), Some(crate::anthropic::FAST_MODE_BETA)),
+		expected
+	);
+}
+
 #[test]
 fn test_converse_drops_betas_it_rejects() {
 	let mut headers = HeaderMap::new();
@@ -172,13 +176,13 @@ fn test_converse_drops_betas_it_rejects() {
 			.unwrap(),
 	);
 	assert_eq!(
-		helpers::extract_beta_headers(&headers).unwrap().unwrap(),
+		helpers::converse_betas(Some(&headers), None),
 		vec![
-			json!("claude-code-20250219"),
-			json!("context-1m-2025-08-07"),
-			json!("interleaved-thinking-2025-05-14"),
-			json!("tool-examples-2025-10-29"),
-			json!("thinking-display-updates-2026-08-18"),
+			"claude-code-20250219",
+			"context-1m-2025-08-07",
+			"interleaved-thinking-2025-05-14",
+			"tool-examples-2025-10-29",
+			"thinking-display-updates-2026-08-18",
 		]
 	);
 }
@@ -227,6 +231,7 @@ fn test_metadata_from_header() {
 		thinking: None,
 		output_config: None,
 		cache_control: None,
+		speed: None,
 	};
 
 	let (out, _) =
@@ -280,6 +285,7 @@ fn test_output_config_effort_without_thinking_is_passed_through() {
 			format: None,
 		}),
 		cache_control: None,
+		speed: None,
 	};
 
 	let (out, _) = super::from_messages::translate_internal(req, &provider, None, None).unwrap();
@@ -335,6 +341,7 @@ fn test_explicit_empty_output_config_is_preserved() {
 			format: None,
 		}),
 		cache_control: None,
+		speed: None,
 	};
 
 	let (out, _) = super::from_messages::translate_internal(req, &provider, None, None).unwrap();
@@ -400,6 +407,7 @@ fn test_thinking_and_output_config_are_both_passed_through() {
 				format: None,
 			}),
 			cache_control: None,
+			speed: None,
 		};
 
 		let (out, _) = super::from_messages::translate_internal(
@@ -424,6 +432,118 @@ fn test_thinking_and_output_config_are_both_passed_through() {
 			}))
 		);
 	}
+}
+
+fn thinking_fields(
+	model: &str,
+	tags: &[(&str, &[&str])],
+	thinking: messages::typed::ThinkingInput,
+) -> Option<serde_json::Value> {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let req = messages::typed::Request {
+		model: model.to_string(),
+		messages: vec![messages::typed::Message {
+			role: messages::typed::Role::User,
+			content: vec![messages::typed::ContentBlock::Text(
+				messages::typed::ContentTextBlock {
+					text: "Hello".to_string(),
+					citations: None,
+					cache_control: None,
+				},
+			)],
+		}],
+		max_tokens: 64,
+		metadata: None,
+		system: None,
+		stop_sequences: vec![],
+		stream: false,
+		temperature: None,
+		top_k: None,
+		top_p: None,
+		tools: None,
+		tool_choice: None,
+		thinking: Some(thinking),
+		output_config: None,
+		cache_control: None,
+		speed: None,
+	};
+	let catalog = crate::model_catalog::TestCatalog::new(tags.iter().copied());
+	let (out, _) =
+		super::from_messages::translate_internal(req, &provider, None, Some(&catalog)).unwrap();
+	out.additional_model_request_fields
+}
+
+fn disabled_thinking_fields(model: &str, tags: &[(&str, &[&str])]) -> Option<serde_json::Value> {
+	thinking_fields(model, tags, messages::typed::ThinkingInput::Disabled {})
+}
+
+#[test]
+fn test_disabled_thinking_dropped_for_always_on_model() {
+	use crate::model_catalog::tags;
+	let model = "global.anthropic.claude-opus-5-5";
+	let fields = disabled_thinking_fields(
+		model,
+		&[(
+			model,
+			&[tags::ADAPTIVE_THINKING, tags::ALWAYS_ON_THINKING][..],
+		)],
+	);
+	assert_eq!(fields, None);
+}
+
+#[test]
+fn test_disabled_thinking_becomes_between_tools_for_tagged_model() {
+	use crate::model_catalog::tags;
+	let model = "global.anthropic.claude-sonnet-5-5";
+	let fields = disabled_thinking_fields(
+		model,
+		&[(
+			model,
+			&[tags::ADAPTIVE_THINKING, tags::BETWEEN_TOOLS_THINKING][..],
+		)],
+	);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "between_tools"}})));
+}
+
+#[test]
+fn test_disabled_thinking_kept_for_adaptive_model_without_always_on_tag() {
+	use crate::model_catalog::tags;
+	let model = "global.anthropic.claude-opus-4-7";
+	let fields = disabled_thinking_fields(model, &[(model, &[tags::ADAPTIVE_THINKING][..])]);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "disabled"}})));
+}
+
+#[test]
+fn test_disabled_thinking_kept_for_unknown_model() {
+	let fields = disabled_thinking_fields("anthropic.claude-unknown", &[]);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "disabled"}})));
+}
+
+#[test]
+fn test_between_tools_thinking_is_parsed_and_forwarded() {
+	let body = json!({
+		"model": "anthropic.claude-unknown",
+		"max_tokens": 64,
+		"messages": [{"role": "user", "content": "hi"}],
+		"thinking": {"type": "between_tools"}
+	});
+	let req: messages::typed::Request = serde_json::from_value(body).unwrap();
+	assert_eq!(
+		req.thinking,
+		Some(messages::typed::ThinkingInput::BetweenTools {})
+	);
+	let fields = thinking_fields(
+		"anthropic.claude-unknown",
+		&[],
+		messages::typed::ThinkingInput::BetweenTools {},
+	);
+	assert_eq!(fields, Some(json!({"thinking": {"type": "between_tools"}})));
 }
 
 #[test]
@@ -478,6 +598,7 @@ fn test_adaptive_thinking_preserves_sampling_and_tool_choice() {
 		thinking: Some(messages::typed::ThinkingInput::Adaptive { display: None }),
 		output_config: None,
 		cache_control: None,
+		speed: None,
 	};
 
 	let (out, _) = super::from_messages::translate_internal(req, &provider, None, None).unwrap();
@@ -601,6 +722,7 @@ fn enabled_thinking_request_with_tool_choice(
 		}),
 		output_config: None,
 		cache_control: None,
+		speed: None,
 	}
 }
 
@@ -641,6 +763,7 @@ fn test_messages_image_url_to_bedrock_returns_error() {
 		thinking: None,
 		output_config: None,
 		cache_control: None,
+		speed: None,
 	};
 
 	let err = super::from_messages::translate_internal(req, &provider, None, None).unwrap_err();
@@ -1748,6 +1871,7 @@ fn test_messages_long_tool_names_fit_bedrock_tool_config() {
 		thinking: None,
 		output_config: None,
 		cache_control: None,
+		speed: None,
 	};
 
 	let (out, tool_map) =
@@ -1808,6 +1932,7 @@ fn test_messages_long_tool_name_round_trip_response() {
 		thinking: None,
 		output_config: None,
 		cache_control: None,
+		speed: None,
 	};
 
 	let (bedrock_req, tool_map) =

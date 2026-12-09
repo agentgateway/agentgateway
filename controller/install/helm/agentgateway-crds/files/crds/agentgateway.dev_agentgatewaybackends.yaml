@@ -718,6 +718,51 @@ spec:
                                                           minItems: 1
                                                           type: array
                                                           x-kubernetes-list-type: set
+                                                        categoryThresholds:
+                                                          description: |-
+                                                            Per-category thresholds; omitted categories are never blocked.
+                                                            Mutually exclusive with severityThreshold.
+                                                          properties:
+                                                            hate:
+                                                              description: Hate category
+                                                                threshold (0-6). Content
+                                                                at or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            selfHarm:
+                                                              description: SelfHarm
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            sexual:
+                                                              description: Sexual
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            violence:
+                                                              description: Violence
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                          type: object
                                                         haltOnBlocklistHit:
                                                           description: When true,
                                                             further analysis stops
@@ -733,6 +778,12 @@ spec:
                                                           minimum: 0
                                                           type: integer
                                                       type: object
+                                                      x-kubernetes-validations:
+                                                      - message: severityThreshold
+                                                          and categoryThresholds are
+                                                          mutually exclusive
+                                                        rule: '!(has(self.severityThreshold)
+                                                          && has(self.categoryThresholds))'
                                                     detectJailbreak:
                                                       description: |-
                                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -1279,6 +1330,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -1882,6 +1934,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -2508,6 +2561,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -3479,6 +3533,7 @@ spec:
                                                             For example: `X25519_MLKEM768,X25519`.
                                                           items:
                                                             enum:
+                                                            - MLKEM1024
                                                             - P-256
                                                             - P-384
                                                             - X25519
@@ -4090,6 +4145,51 @@ spec:
                                                           minItems: 1
                                                           type: array
                                                           x-kubernetes-list-type: set
+                                                        categoryThresholds:
+                                                          description: |-
+                                                            Per-category thresholds; omitted categories are never blocked.
+                                                            Mutually exclusive with severityThreshold.
+                                                          properties:
+                                                            hate:
+                                                              description: Hate category
+                                                                threshold (0-6). Content
+                                                                at or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            selfHarm:
+                                                              description: SelfHarm
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            sexual:
+                                                              description: Sexual
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            violence:
+                                                              description: Violence
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                          type: object
                                                         haltOnBlocklistHit:
                                                           description: When true,
                                                             further analysis stops
@@ -4105,6 +4205,12 @@ spec:
                                                           minimum: 0
                                                           type: integer
                                                       type: object
+                                                      x-kubernetes-validations:
+                                                      - message: severityThreshold
+                                                          and categoryThresholds are
+                                                          mutually exclusive
+                                                        rule: '!(has(self.severityThreshold)
+                                                          && has(self.categoryThresholds))'
                                                     detectJailbreak:
                                                       description: |-
                                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -4651,6 +4757,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -5254,6 +5361,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -6240,6 +6348,7 @@ spec:
                                                             For example: `X25519_MLKEM768,X25519`.
                                                           items:
                                                             enum:
+                                                            - MLKEM1024
                                                             - P-256
                                                             - P-384
                                                             - X25519
@@ -9128,6 +9237,7 @@ spec:
                                           For example: `X25519_MLKEM768,X25519`.
                                         items:
                                           enum:
+                                          - MLKEM1024
                                           - P-256
                                           - P-384
                                           - X25519
@@ -10187,6 +10297,40 @@ spec:
                           maxLength: 16384
                           minLength: 1
                           type: string
+                        listCache:
+                          description: |-
+                            Caching for list responses (`tools/list`, `prompts/list`, ...) that the
+                            server does not mark as cacheable for everyone: responses with `private`
+                            cache scope, `ttlMs: 0`, or no `ttlMs`. `ttlMs: 0` is what most SDKs send
+                            by default, so it is treated like a missing hint. Responses the server
+                            marks `public` with a positive `ttlMs` are always cached for that TTL.
+                            With `selector`, the cache applies to each selected target.
+                          properties:
+                            key:
+                              description: |-
+                                CEL expression identifying who may share a cached response. Requests
+                                that evaluate to the same string share entries; responses are not
+                                cached for requests where it does not evaluate to a string. Use verified
+                                identity such as `jwt.sub`: a client-controlled value such as a request
+                                header lets any client read another user's cached list. To share entries
+                                across all requests, use a constant string such as `"'all'"`.
+                              maxLength: 16384
+                              minLength: 1
+                              type: string
+                            ttl:
+                              description: |-
+                                How long to cache a response. Capped by the server's `ttlMs` when it
+                                is positive.
+                              maxLength: 32
+                              pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: ttl must be positive
+                                rule: duration(self) > duration('0s')
+                          required:
+                          - key
+                          - ttl
+                          type: object
                         name:
                           description: Name of the MCP target.
                           maxLength: 253
@@ -12423,6 +12567,7 @@ spec:
                                         For example: `X25519_MLKEM768,X25519`.
                                       items:
                                         enum:
+                                        - MLKEM1024
                                         - P-256
                                         - P-384
                                         - X25519
@@ -12904,6 +13049,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -12917,6 +13100,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -13378,6 +13565,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -13870,6 +14058,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -14387,6 +14576,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -15203,6 +15393,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -15727,6 +15918,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -15740,6 +15969,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -16201,6 +16434,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -16693,6 +16927,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -17522,6 +17757,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -20859,6 +21095,7 @@ spec:
                           For example: `X25519_MLKEM768,X25519`.
                         items:
                           enum:
+                          - MLKEM1024
                           - P-256
                           - P-384
                           - X25519

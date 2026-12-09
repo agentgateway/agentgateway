@@ -749,7 +749,22 @@ spec:
               - requests: 1
                 unit: Minutes
 ---
-_err: 'at least one of the fields in [global local] must be set'
+_err: 'should be greater than or equal to 1'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: traffic-ratelimit-concurrency-zero-limit
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  traffic:
+    rateLimit:
+      concurrency:
+        - limit: 0
+---
+_err: 'at least one of the fields in [concurrency global local] must be set'
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
@@ -1716,6 +1731,20 @@ spec:
         url: https://otel.example.com:4317/v1/logs
         protocol: GRPC
 ---
+_err: 'retry.precondition and retry.condition are not supported for OTLP export'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: access-log-otlp-retry-condition
+spec:
+  frontend:
+    accessLog:
+      otlp:
+        url: http://otel.example.com:4317
+        retry:
+          attempts: 2
+          condition: response.code == 500
+---
 _err: 'url in body should match'
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
@@ -2308,3 +2337,193 @@ spec:
           policies:
             auth:
               azure: {}
+---
+_err: severityThreshold and categoryThresholds are mutually exclusive
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: azure-content-safety-thresholds-conflict
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  backend:
+    ai:
+      promptGuard:
+        request:
+        - azureContentSafety:
+            endpoint: my-resource.cognitiveservices.azure.com
+            analyzeText:
+              severityThreshold: 2
+              categoryThresholds:
+                selfHarm: 2
+---
+_err: should be less than or equal to 6
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: azure-content-safety-category-threshold-too-high
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  backend:
+    ai:
+      promptGuard:
+        request:
+        - azureContentSafety:
+            endpoint: my-resource.cognitiveservices.azure.com
+            analyzeText:
+              categoryThresholds:
+                hate: 7
+---
+_err: 'provider discovery is not supported yet'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-discovery
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'spec.traffic.oidc.redirectURI in body should match'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-root-callback
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/
+---
+_err: 'login.path and logout.path must differ'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-login-logout-collision
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+      login:
+        path: /auth
+      logout:
+        path: /auth
+---
+_err: 'login.path must differ from the redirectURI path'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-login-callback-collision
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+      login:
+        path: /oauth/callback
+---
+_err: 'spec.traffic.oidc.client.method: Unsupported value: "PrivateKeyJwt"'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-private-key-jwt
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+        method: PrivateKeyJwt
+      redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'authorizationParams may not set a parameter the gateway sets itself'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-reserved-authorization-param
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+      authorizationParams:
+        Redirect_URI: https://evil.example.com/

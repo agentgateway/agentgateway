@@ -381,6 +381,14 @@ func processAzureContentSafety(ctx PolicyCtx, namespace string, acs *agentgatewa
 			BlocklistNames:     at.BlocklistNames,
 			HaltOnBlocklistHit: at.HaltOnBlocklistHit,
 		}
+		if ct := at.CategoryThresholds; ct != nil {
+			pgACS.AnalyzeText.CategoryThresholds = &api.BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText_CategoryThresholds{
+				Hate:     ct.Hate,
+				SelfHarm: ct.SelfHarm,
+				Sexual:   ct.Sexual,
+				Violence: ct.Violence,
+			}
+		}
 	}
 	if dj := acs.DetectJailbreak; dj != nil {
 		pgACS.DetectJailbreak = &api.BackendPolicySpec_Ai_AzureContentSafety_DetectJailbreak{
@@ -422,10 +430,18 @@ func translateGuardPolicies(ctx PolicyCtx, namespace string, guardLevel *agentga
 
 // TranslateGuardRetry translates a prompt guard's retry, or returns nil if none is set.
 func TranslateGuardRetry(policies *agentgateway.PromptGuardPolicy) (*api.BackendPolicySpec, error) {
-	if policies == nil || policies.Retry == nil {
+	if policies == nil {
 		return nil, nil
 	}
-	retry, err := translateRetry(policies.Retry)
+	return translateBackendRetry(policies.Retry)
+}
+
+// translateBackendRetry translates a retry into a backend policy, or returns nil if none is set.
+func translateBackendRetry(r *agentgateway.Retry) (*api.BackendPolicySpec, error) {
+	if r == nil {
+		return nil, nil
+	}
+	retry, err := translateRetry(r)
 	if err != nil {
 		return nil, err
 	}

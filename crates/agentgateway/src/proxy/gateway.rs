@@ -31,6 +31,7 @@ use crate::proxy::{ProxyError, WaypointService, dtrace};
 use crate::store::{BindEvent, BindListeners, FrontendPolices};
 use crate::telemetry::metrics::{AdmissionLabels, TCPLabels};
 use crate::transport::BufferLimit;
+use crate::transport::linger::{LingeringClose, TrackBodyEof};
 use crate::transport::stream::{
 	ConnectAuthority, ConnectHeaders, Extension, LoggingMode, Socket, TCPConnectionInfo,
 	TLSConnectionInfo,
@@ -217,6 +218,13 @@ impl Gateway {
 				BindListeners::Single(listener) => {
 					let task = js.spawn(
 						Self::run_bind(self.pi.clone(), subdrain.clone(), config_rx, listener)
+							.in_current_span(),
+					);
+					active.insert(bind_key, ActiveBind::Task(task, config));
+				},
+				BindListeners::Udp(sockets) => {
+					let task = js.spawn(
+						super::udpproxy::run_bind(self.pi.clone(), subdrain.clone(), bind_key.clone(), sockets)
 							.in_current_span(),
 					);
 					active.insert(bind_key, ActiveBind::Task(task, config));
@@ -454,6 +462,9 @@ impl Gateway {
 				}
 			},
 			BindProtocol::tcp => Self::proxy_tcp(bind_name, inputs, None, raw_stream, drain).await,
+			BindProtocol::udp => {
+				warn!(bind=%bind_name, "stream connection cannot be served by a UDP bind");
+			},
 			BindProtocol::tls => {
 				match Self::maybe_terminate_tls(
 					inputs.clone(),
@@ -919,6 +930,7 @@ impl Gateway {
 			tls.and_then(|t| t.src_identity.clone()),
 			unverified_workload,
 		);
+		src.tls_handshake = tls.and_then(|t| t.handshake.clone());
 		let mut dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
 		dst.hostname = tls.and_then(|t| t.server_name.as_deref()).map(strng::new);
 		// Surface CONNECT tunnel headers (captured in `terminate_connect_tunnel`) on
@@ -988,15 +1000,20 @@ impl Gateway {
 		// Set once max_connection_duration is reached, asking HTTP/1 clients to close.
 		let close_connection = Arc::new(AtomicBool::new(false));
 		let service_close_connection = close_connection.clone();
+		// Set while an HTTP/1 request body has not been read to completion.
+		let body_pending = Arc::new(AtomicBool::new(false));
+		let service_body_pending = body_pending.clone();
 
 		let serve = server.serve_connection_with_upgrades(
-			TokioIo::new(stream),
+			TokioIo::new(LingeringClose::new(stream, body_pending)),
 			hyper::service::service_fn(move |mut req| {
 				let proxy = proxy.clone();
 				let connection = connection.clone();
 				let drain_observer = drain_observer.clone();
 				let close_connection = service_close_connection.clone();
 				let is_http1 = matches!(req.version(), Version::HTTP_10 | Version::HTTP_11);
+				let pending = is_http1 && !hyper::body::Body::is_end_stream(req.body());
+				service_body_pending.store(pending, Ordering::Relaxed);
 
 				// Ensure we have capacity before we allocate the large proxy future.
 				let Some(request_permit) = request_admission.requests.try_acquire(max_requests) else {
@@ -1016,7 +1033,12 @@ impl Gateway {
 				if let Some(buffer) = buffer {
 					req.extensions_mut().insert(BufferLimit::new(buffer));
 				}
-				let req = req.map(crate::http::Body::new);
+				let req = if pending {
+					let body_pending = service_body_pending.clone();
+					req.map(|b| crate::http::Body::new(TrackBodyEof::new(b, body_pending)))
+				} else {
+					req.map(crate::http::Body::new)
+				};
 
 				Either::Right(async move {
 					let mut response = telemetry::request_scope(
@@ -1156,6 +1178,7 @@ impl Gateway {
 			},
 		};
 		let tcp = stream.tcp();
+		let tls = stream.ext::<TLSConnectionInfo>();
 		let unverified_workload = crate::cel::WorkloadContext::from_stores(
 			&inputs.stores,
 			&inputs.cfg.network,
@@ -1163,11 +1186,10 @@ impl Gateway {
 		);
 		let mut source = crate::cel::SourceContext::from_tcp_connection(
 			tcp,
-			stream
-				.ext::<TLSConnectionInfo>()
-				.and_then(|tls| tls.src_identity.clone()),
+			tls.and_then(|tls| tls.src_identity.clone()),
 			unverified_workload,
 		);
+		source.tls_handshake = tls.and_then(|tls| tls.handshake.clone());
 		if let Some(headers) = stream.ext_mut().remove::<ConnectHeaders>() {
 			source.connect_headers = headers.0;
 		} else if let Some(existing) = stream.ext::<crate::cel::SourceContext>() {
@@ -1290,9 +1312,22 @@ impl Gateway {
 					Err(e)
 				},
 				Some(Ok(cfg)) => {
+					let ch = start.client_hello();
+					let mut handshake = crate::transport::tls::TlsHandshakeInfo::offered(&ch);
+					let sni = ch.server_name().unwrap_or_default().to_owned();
 					let tokio_rustls::StartHandshake { accepted, io, .. } = start;
 					let start = tokio_rustls::StartHandshake::from_parts(accepted, Box::new(io.discard()));
-					let tls = start.into_stream(cfg).await?;
+					let tls = match start.into_stream(cfg).await {
+						Ok(tls) => tls,
+						Err(e) => {
+							// Keep the io::Error as the source: is_tls_unexpected_eof looks for it.
+							let msg = format!(
+								"TLS handshake failed: {e}; server name {sni:?}, {}",
+								handshake.offer_summary()
+							);
+							return Err(anyhow::Error::new(e).context(msg));
+						},
+					};
 					let tls_dur = tls_start.elapsed();
 					// TLS handshake duration
 					let protocol = if matches!(best.protocol, ListenerProtocol::HTTPS(_)) {
@@ -1311,6 +1346,7 @@ impl Gateway {
 						})
 						.observe(tls_dur.as_secs_f64());
 					let (_, ssl) = tls.get_ref();
+					handshake.set_negotiated(ssl);
 					// Rustls doesn't give us a way to say "The client certificate was present, but not verifier,
 					// but should be allowed, but should not be used"
 					// which is the behavior we want for insecure fallback.
@@ -1318,7 +1354,13 @@ impl Gateway {
 					let include_src_identity = best.protocol.include_src_identity_for_connection(ssl);
 					Ok((
 						best,
-						Socket::from_tls_with_identity(ext, counter, tls.into(), include_src_identity)?,
+						Socket::from_tls_with_identity(
+							ext,
+							counter,
+							tls.into(),
+							include_src_identity,
+							Some(Arc::new(handshake)),
+						)?,
 					))
 				},
 				None => {

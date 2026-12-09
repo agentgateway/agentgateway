@@ -472,7 +472,20 @@ export function fileResources(config: TestConfig, filter?: string) {
 		source: 'file',
 		value
 	}));
-	const resources = [...lists, ...llmPolicies, ...apiKeys, ...mcpResources, ...gateways];
+	const frontendPolicies = Object.entries(record(config.frontendPolicies)).map(([id, value]) => ({
+		kind: 'frontend.policy',
+		id,
+		source: 'file',
+		value
+	}));
+	const resources = [
+		...lists,
+		...llmPolicies,
+		...apiKeys,
+		...mcpResources,
+		...gateways,
+		...frontendPolicies
+	];
 	return resources.filter(resource => !filter || resource.kind === filter);
 }
 
@@ -518,6 +531,7 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 	const mcpRequests: Array<Record<string, unknown>> = [];
 	const mcpUrls: string[] = [];
 	const mcpHeaders: Array<Record<string, string>> = [];
+	let configStoreMode: 'file' | 'hybrid' = 'file';
 
 	await page.route('**/api/runtime', async route => {
 		await json(route, {
@@ -528,22 +542,20 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 				buildProfile: 'test',
 				buildTarget: 'test'
 			},
-			ui: { gatewayMode: 'standalone', configStoreMode: 'file' },
+			ui: { gatewayMode: 'standalone', configStoreMode },
 			config: {
 				llm: Boolean(config.llm),
 				mcp: Boolean(config.mcp),
+				ui: 'ui' in config,
 				traffic:
 					array(config.binds).length > 0 ||
 					['gateways', 'routes', 'tcpRoutes'].some(key => key in config),
 				binds: array(config.binds).length > 0,
+				database: Boolean(record(config.config).database),
 				endpoints: runtimeEndpoints(config)
 			},
 			configReload: { synchronized: true, lastError: null }
 		});
-	});
-
-	await page.route('**/api/config/effective', async route => {
-		await json(route, config);
 	});
 
 	await page.route('**/config', async route => {
@@ -854,6 +866,10 @@ ${Array.from({ length: 24 }, (_, index) => `/workspace/path-${index + 1}`).join(
 	});
 
 	return {
+		/** Reports hybrid storage in /api/runtime; the config flags still follow the mocked config. */
+		useHybridStore() {
+			configStoreMode = 'hybrid';
+		},
 		postedConfigs,
 		postedRawConfigs,
 		chatRequests,

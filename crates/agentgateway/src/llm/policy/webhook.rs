@@ -18,6 +18,7 @@ const RESPONSE_PATH: &str = "response";
 pub(super) struct EvaluationContext<'a> {
 	request: Option<&'a RequestSnapshot>,
 	llm_request: Option<&'a serde_json::Value>,
+	llm: Option<&'a cel::LLMContext>,
 }
 
 impl<'a> EvaluationContext<'a> {
@@ -28,14 +29,30 @@ impl<'a> EvaluationContext<'a> {
 		Self {
 			request,
 			llm_request,
+			llm: None,
+		}
+	}
+
+	pub(super) fn response(
+		request: Option<&'a RequestSnapshot>,
+		llm: Option<&'a cel::LLMContext>,
+	) -> Self {
+		Self {
+			request,
+			llm_request: None,
+			llm,
 		}
 	}
 
 	fn executor(self) -> cel::Executor<'a> {
-		match self.llm_request {
+		let mut executor = match self.llm_request {
 			Some(llm_request) => cel::Executor::new_llm(self.request, llm_request),
 			None => cel::Executor::new_request_snapshot(self.request),
+		};
+		if let Some(llm) = self.llm {
+			executor.llm = cel::LLMView::Context(llm);
 		}
+		executor
 	}
 }
 
@@ -254,6 +271,9 @@ pub(super) async fn send_request(
 	);
 	let client = client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail);
 	let res = webhook.target.call(&client, whr).await?;
+	if !res.status().is_success() {
+		anyhow::bail!("webhook guardrail error: status={}", res.status());
+	}
 	let parsed = json::from_response_body(res).await?;
 	Ok(parsed)
 }
@@ -271,6 +291,9 @@ pub(super) async fn send_response(
 	);
 	let client = client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail);
 	let res = webhook.target.call(&client, whr).await?;
+	if !res.status().is_success() {
+		anyhow::bail!("webhook guardrail error: status={}", res.status());
+	}
 	let parsed = json::from_response_body(res).await?;
 	Ok(parsed)
 }
@@ -318,6 +341,45 @@ mod tests {
 			req.extensions_mut().insert(claims);
 		}
 		cel::snapshot_request(&mut req, false)
+	}
+
+	#[test]
+	fn response_webhook_headers_prefer_processed_model() {
+		let mut req = ::http::Request::builder()
+			.uri("http://example.com/v1/chat/completions")
+			.body(crate::http::Body::empty())
+			.unwrap();
+		req.extensions_mut().insert(cel::RequestModel {
+			request_model: "general".into(),
+			original_model: "general".into(),
+		});
+		let snap = cel::snapshot_request(&mut req, false);
+		let llm = cel::LLMContext::from(agent_llm::LLMRequest {
+			request_model: "specialized".into(),
+			original_model: Some("general".into()),
+			..Default::default()
+		});
+		let wh = webhook(vec![
+			(
+				HeaderOrPseudo::Header(::http::HeaderName::from_static("x-model")),
+				expr("llm.requestModel"),
+			),
+			(
+				HeaderOrPseudo::Header(::http::HeaderName::from_static("x-original-model")),
+				expr("llm.originalModel"),
+			),
+		]);
+		for (context, model) in [(Some(&llm), "specialized"), (None, "general")] {
+			let resp = build_request_for_response(
+				&wh,
+				EvaluationContext::response(Some(&snap), context),
+				&HeaderMap::new(),
+				vec![],
+			)
+			.unwrap();
+			assert_eq!(resp.headers().get("x-model").unwrap(), model);
+			assert_eq!(resp.headers().get("x-original-model").unwrap(), "general");
+		}
 	}
 
 	fn claims() -> Claims {
@@ -539,6 +601,35 @@ mod tests {
 		assert!(matches!(pass, Ok(RequestAction::Pass(_))));
 		let pass = serde_json::from_value::<ResponseAction>(serde_json::json!({}));
 		assert!(matches!(pass, Ok(ResponseAction::Pass(_))));
+	}
+
+	#[tokio::test]
+	async fn error_status_is_not_a_verdict() {
+		use wiremock::matchers::method;
+		use wiremock::{Mock, MockServer, ResponseTemplate};
+
+		use crate::types::agent::Target;
+
+		let server = MockServer::start().await;
+		Mock::given(method("POST"))
+			.respond_with(ResponseTemplate::new(503).set_body_json(serde_json::json!({"action": {}})))
+			.mount(&server)
+			.await;
+		let client = crate::test_helpers::policy_client();
+		let mut wh = webhook(vec![]);
+		wh.target = SimpleBackendReferenceWithPolicies {
+			target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
+				*server.address(),
+			))),
+			policies: vec![],
+		}
+		.into();
+
+		let ctx = || EvaluationContext::new(None, None);
+		let req = send_request(&client, &wh, ctx(), &HeaderMap::new(), vec![]).await;
+		assert!(req.unwrap_err().to_string().contains("503"));
+		let resp = send_response(&client, &wh, ctx(), &HeaderMap::new(), vec![]).await;
+		assert!(resp.unwrap_err().to_string().contains("503"));
 	}
 
 	/// The policies are honored on the wire: an https webhook is reached with

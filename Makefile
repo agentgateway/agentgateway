@@ -139,6 +139,11 @@ refresh-model-catalog:
 generate-schema:
 	@cargo xtask schema
 	@cargo xtask metrics
+	@cargo xtask tracing
+
+.PHONY: semconv-live-check
+semconv-live-check:
+	telemetry/live-check.sh
 
 # Code generation for xds apis
 .PHONY: generate-apis

@@ -30,9 +30,10 @@ import {
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
+import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy, waitForLlmCors } from '@/cors';
 import { hasKeyValue, keyLabel } from '@/credentialDisplay';
-import { llmPlaygroundEndpoint, mcpPlaygroundEndpoint } from '@/gatewayUrls';
+import { isSameOriginUrl, llmGatewayOrigin, mcpPlaygroundEndpoint } from '@/gatewayUrls';
 import {
 	useConfigResourcesByKind,
 	useLlmClientData,
@@ -157,8 +158,11 @@ export function PlaygroundPage() {
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
 	const [model, setModel] = useState(() => queryModel() ?? storedModel);
 	const endpoints = runtime.data?.config?.endpoints;
-	const llmEndpoint = llmPlaygroundEndpoint(endpoints?.llm);
-	const llmBaseUrl = llmEndpoint.baseUrl;
+	const derivedLlmBaseUrl = llmGatewayOrigin(endpoints?.llm);
+	const [baseUrlOverride, setBaseUrlOverride] = useState('');
+	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
+	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
+	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
 	const [apiKeyMode, setApiKeyMode] = useState<'saved' | 'raw'>(() => storedApiKeyMode());
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
@@ -227,7 +231,7 @@ export function PlaygroundPage() {
 	const needsCors =
 		applyCors.isPending ||
 		applyCors.isError ||
-		(llmPolicyQuery.data && !llmEndpoint.sameOrigin
+		(llmPolicyQuery.data && !llmSameOrigin
 			? corsNeedsUpdate(
 					llmCors,
 					'llm',
@@ -248,6 +252,7 @@ export function PlaygroundPage() {
 		apiKeyMode,
 		virtualKeysCount: rawVirtualKeys.length
 	});
+	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
 	if (applyCors.isPending || applyCors.isError)
 		sendBlockers.push('Waiting for the LLM CORS policy.');
 	const corsSaving = upsertPolicy.isPending || applyCors.isPending;
@@ -506,6 +511,7 @@ export function PlaygroundPage() {
 		}
 	}
 
+	const messageKeys = contentKeys(messages.map(message => message.role));
 	return (
 		<div className="page-stack">
 			<PageHeader title="LLM Playground" description="Send test requests through the gateway." />
@@ -588,6 +594,21 @@ export function PlaygroundPage() {
 						<h3>Configuration</h3>
 					</div>
 					<div className="playground-setup-bar">
+						<div className="playground-control-row">
+							<Field
+								label="Gateway base URL"
+								hint="Requests are sent to /v1/chat/completions under this URL."
+							>
+								<Input
+									value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
+									onChange={event => {
+										setBaseUrlTouched(true);
+										setBaseUrlOverride(event.target.value);
+									}}
+									placeholder={derivedLlmBaseUrl}
+								/>
+							</Field>
+						</div>
 						<div className="playground-control-row">
 							<FieldGroup label="Model">
 								<Dropdown
@@ -725,13 +746,7 @@ export function PlaygroundPage() {
 							<div className="chat-empty">No messages yet.</div>
 						) : (
 							messages.map((message, index) => (
-								<ChatMessageView
-									message={message}
-									key={`${message.role}-${
-										// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-										index
-									}`}
-								/>
+								<ChatMessageView message={message} key={messageKeys[index]} />
 							))
 						)}
 						{loading ? (
@@ -912,16 +927,11 @@ function MessageMetaChips(props: { meta: MessageMeta }) {
 }
 
 function RunTimeline(props: { steps: RunStep[] }) {
+	const keys = contentKeys(props.steps.map(step => step.label));
 	return (
 		<div className="playground-run-timeline">
 			{props.steps.map((step, index) => (
-				<div
-					className={`run-step ${step.state}`}
-					key={`${
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						index
-					}-${step.label}`}
-				>
+				<div className={`run-step ${step.state}`} key={keys[index]}>
 					<span className="run-step-dot">
 						{step.state === 'active' ? <Loader2 className="spin" size={12} /> : null}
 					</span>

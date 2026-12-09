@@ -1723,6 +1723,87 @@ async fn anthropic_count_tokens_preserves_upstream_errors() {
 	assert_eq!(resp.into_body().collect().await.unwrap().to_bytes(), body);
 }
 
+const BEDROCK_COUNT_TOKENS_BODY: &[u8] = br#"{
+	"model": "global.anthropic.claude-opus-5-5",
+	"system": "You are terse.",
+	"messages": [{"role": "user", "content": "Count the tokens in this sentence, please."}]
+}"#;
+
+async fn bedrock_count_tokens(
+	endpoint_preference: bedrock::BedrockEndpointPreference,
+) -> RequestResult {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let provider = AIProvider::bedrock(bedrock::Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference,
+	});
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from(("bedrock-runtime.us-east-1.amazonaws.com", 443)),
+		inputs: setup_proxy_test("{}").unwrap().pi,
+	};
+	let req = ::http::Request::builder()
+		.uri("/v1/messages/count_tokens")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.body(Body::from(bytes::Bytes::from_static(
+			BEDROCK_COUNT_TOKENS_BODY,
+		)))
+		.unwrap();
+	provider
+		.process_count_tokens_request(&backend_info, req, None, &mut None, None)
+		.await
+		.expect("count_tokens request should process")
+}
+
+#[tokio::test]
+async fn bedrock_runtime_count_tokens_answers_locally() {
+	let RequestResult::DirectResponse(resp) =
+		bedrock_count_tokens(bedrock::BedrockEndpointPreference::RuntimeOnly).await
+	else {
+		panic!("Runtime count_tokens must not go upstream");
+	};
+
+	assert_eq!(resp.status(), ::http::StatusCode::OK);
+	let json: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes())
+		.expect("response should be JSON");
+	let count = json["input_tokens"].as_u64().expect("input_tokens");
+	assert!(count > 0, "local count must be non-zero");
+	let req: types::count_tokens::Request =
+		serde_json::from_slice(BEDROCK_COUNT_TOKENS_BODY).expect("count_tokens body");
+	assert_eq!(count, local_token_count(&req));
+}
+
+#[tokio::test]
+async fn bedrock_mantle_count_tokens_forwards_native_request() {
+	let RequestResult::Success {
+		request,
+		upstream_route_type,
+		llm_request,
+		..
+	} = bedrock_count_tokens(bedrock::BedrockEndpointPreference::MantleOnly).await
+	else {
+		panic!("Mantle count_tokens must go upstream");
+	};
+
+	assert_eq!(upstream_route_type, RouteType::AnthropicTokenCount);
+	assert_eq!(
+		llm_request.request_model,
+		"global.anthropic.claude-opus-5-5"
+	);
+	let body: Value = serde_json::from_slice(&request.collect().await.unwrap().to_bytes())
+		.expect("forwarded body should be JSON");
+	assert_eq!(
+		body,
+		serde_json::from_slice::<Value>(BEDROCK_COUNT_TOKENS_BODY).unwrap()
+	);
+}
+
 #[tokio::test]
 async fn vertex_anthropic_messages_prepares_vertex_body() {
 	use crate::http::auth::BackendInfo;
@@ -1775,6 +1856,123 @@ async fn vertex_anthropic_messages_prepares_vertex_body() {
 		forwarded_json["anthropic_version"],
 		json!("vertex-2023-10-16")
 	);
+}
+
+#[tokio::test]
+async fn vertex_anthropic_fast_mode_keeps_speed_without_unsupported_beta() {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let provider = AIProvider::Vertex(vertex::Provider {
+		model_override: None,
+		region: Some(strng::new("us-central1")),
+		project_id: strng::new("test-project"),
+	});
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from(("us-central1-aiplatform.googleapis.com", 443)),
+		inputs: setup_proxy_test("{}").unwrap().pi,
+	};
+	let req = ::http::Request::builder()
+		.uri("http://localhost/v1/messages")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.header("anthropic-beta", "claude-code-20250219")
+		.body(Body::from(
+			br#"{
+				"model": "claude-haiku-4-5-20251001",
+				"max_tokens": 64,
+				"speed": "fast",
+				"messages": [{"role": "user", "content": "say hi"}]
+			}"#
+				.to_vec(),
+		))
+		.unwrap();
+
+	let RequestResult::Success {
+		request: mut forwarded,
+		llm_request,
+		upstream_route_type,
+	} = provider
+		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.await
+		.expect("Vertex Anthropic messages request should process")
+	else {
+		panic!("expected forwarded request");
+	};
+	provider
+		.setup_request(
+			&mut forwarded,
+			upstream_route_type,
+			Some(&llm_request),
+			None,
+			None,
+			false,
+			None,
+			None,
+		)
+		.expect("setup_request should succeed");
+
+	let betas: Vec<_> = forwarded
+		.headers()
+		.get_all("anthropic-beta")
+		.iter()
+		.collect();
+	assert_eq!(betas, ["claude-code-20250219"]);
+	let body = forwarded.into_body().collect().await.unwrap().to_bytes();
+	let json: Value = serde_json::from_slice(&body).expect("forwarded body should be JSON");
+	assert_eq!(json["speed"], "fast", "{json}");
+}
+
+#[rstest::rstest]
+#[case::priority("priority", "claude-code-20250219,fast-mode-2026-02-01")]
+#[case::ultrafast("ultrafast", "claude-code-20250219,fast-mode-2026-02-01")]
+#[case::default("default", "claude-code-20250219")]
+#[tokio::test]
+async fn completions_to_anthropic_adds_fast_mode_beta_for_service_tier(
+	#[case] service_tier: &str,
+	#[case] expected: &str,
+) {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from(("api.anthropic.com", 443)),
+		inputs: setup_proxy_test("{}").unwrap().pi,
+	};
+	let body = json!({
+		"model": "claude-haiku-4-5-20251001",
+		"service_tier": service_tier,
+		"messages": [{"role": "user", "content": "say hi"}]
+	});
+	let req = ::http::Request::builder()
+		.uri("/v1/chat/completions")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.header("anthropic-beta", "claude-code-20250219")
+		.body(Body::from(serde_json::to_vec(&body).unwrap()))
+		.unwrap();
+
+	let RequestResult::Success {
+		request: forwarded, ..
+	} = provider
+		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.await
+		.expect("completions request should process")
+	else {
+		panic!("expected forwarded request");
+	};
+
+	let betas: Vec<_> = forwarded
+		.headers()
+		.get_all("anthropic-beta")
+		.iter()
+		.collect();
+	assert_eq!(betas, [expected]);
 }
 
 #[test]
@@ -2415,8 +2613,8 @@ fn test_completions_reasoning_effort_maps_to_enabled_thinking_budget() {
 
 	let translated = conversion::messages::from_completions::translate(&request, None, None)
 		.expect("completions->messages translation");
-	let translated: Value =
-		serde_json::from_slice(&translated).expect("translated request should be valid json");
+	let translated =
+		serde_json::to_value(translated).expect("translated request should be valid json");
 
 	assert_eq!(
 		translated["thinking"],
@@ -2452,8 +2650,8 @@ fn test_completions_json_schema_response_format_maps_to_anthropic_output_config(
 
 	let translated = conversion::messages::from_completions::translate(&request, None, None)
 		.expect("completions->messages translation");
-	let translated: Value =
-		serde_json::from_slice(&translated).expect("translated request should be valid json");
+	let translated =
+		serde_json::to_value(translated).expect("translated request should be valid json");
 
 	assert_eq!(
 		translated["output_config"]["format"],

@@ -1,0 +1,5 @@
+[live-check]
+# live-check.sh decides failure, against telemetry/live-check-allowlist.txt.
+fail_on = "none"
+# Check attributes against every convention in the dependencies, not only the ones this registry declares.
+search_all_attributes = true

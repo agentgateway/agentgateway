@@ -3,7 +3,7 @@ use std::fmt::Debug;
 pub use agent_core::metrics::OutboundCallSubtype;
 use agent_core::metrics::{
 	CustomField, DefaultedUnknown, EncodeArc, EncodeDebug, EncodeDisplay, MetricRegistry,
-	OptionallyEncode,
+	OptionallyEncode, Prehashed,
 };
 use agent_core::strng::{self, RichStrng, Strng};
 use agent_core::version;
@@ -26,10 +26,35 @@ use crate::types::agent::TransportProtocol;
 #[derive(Clone, Hash, Default, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct RouteIdentifier {
 	pub bind: DefaultedUnknown<RichStrng>,
-	pub gateway: DefaultedUnknown<RichStrng>,
+	pub gateway: DefaultedUnknown<NamespacedName>,
 	pub listener: DefaultedUnknown<RichStrng>,
-	pub route: DefaultedUnknown<RichStrng>,
+	pub route: DefaultedUnknown<NamespacedName>,
 	pub route_rule: DefaultedUnknown<RichStrng>,
+}
+
+/// A `namespace/name` label value, joined only when encoded.
+#[derive(Clone, Hash, Debug, PartialEq, Eq)]
+pub struct NamespacedName {
+	pub namespace: Strng,
+	pub name: Strng,
+}
+
+impl std::fmt::Display for NamespacedName {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{}/{}", self.namespace, self.name)
+	}
+}
+
+impl prometheus_client::encoding::EncodeLabelValue for NamespacedName {
+	fn encode(
+		&self,
+		encoder: &mut prometheus_client::encoding::LabelValueEncoder,
+	) -> Result<(), std::fmt::Error> {
+		use std::fmt::Write;
+		encoder.write_str(&self.namespace)?;
+		encoder.write_str("/")?;
+		encoder.write_str(&self.name)
+	}
 }
 
 #[derive(
@@ -199,6 +224,55 @@ pub enum MCPOutcome {
 	unknown,
 }
 
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum TelemetrySignal {
+	logs,
+	traces,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum ExportOutcome {
+	exported,
+	/// Dropped because the export queue was full.
+	queue_full,
+	/// Rejected by the receiver in a partial success response.
+	rejected,
+	/// Dropped after a non-retryable export failure.
+	non_retryable,
+	/// Dropped after the last retry failed.
+	retries_exhausted,
+	/// Dropped because the exporter was shutting down.
+	shutdown,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum ExportResult {
+	ok,
+	retry,
+	fatal,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct ExportRecordLabels {
+	pub signal: TelemetrySignal,
+	pub outcome: ExportOutcome,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct ExportRequestLabels {
+	pub signal: TelemetrySignal,
+	pub result: ExportResult,
+}
+
 #[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct TCPLabels {
 	pub bind: DefaultedUnknown<RichStrng>,
@@ -267,7 +341,7 @@ pub struct OutboundCallLabels {
 	pub subtype: OutboundCallSubtype,
 }
 
-type Counter = Family<HTTPLabels, counter::Counter>;
+type Counter = Family<Prehashed<HTTPLabels>, counter::Counter>;
 type Histogram<T> = Family<T, PromHistogram, HistogramConstructor>;
 type TCPCounter = Family<TCPLabels, counter::Counter>;
 
@@ -300,20 +374,20 @@ pub struct BuildLabel {
 pub struct Metrics {
 	pub requests: Counter,
 	pub requests_active: Family<BackendLabels, Gauge>,
-	pub request_duration: Histogram<HTTPLabels>,
+	pub request_duration: Histogram<Prehashed<HTTPLabels>>,
 	pub request_processing_duration: Histogram<MinimalHTTPLabels>,
 	pub substrate_route_duration: Histogram<SubstrateRouteLabels>,
 	pub response_processing_duration: Histogram<MinimalHTTPLabels>,
-	pub response_bytes: Family<HTTPLabels, counter::Counter>,
+	pub response_bytes: Family<Prehashed<HTTPLabels>, counter::Counter>,
 
 	pub mcp_requests: Family<MCPCall, counter::Counter>,
 
 	pub gen_ai_token_usage: Histogram<GenAILabelsTokenUsage>,
-	pub gen_ai_cost: Family<GenAILabels, counter::Counter<f64>>,
+	pub gen_ai_cost: Family<EncodeArc<GenAILabels>, counter::Counter<f64>>,
 	pub gen_ai_request_duration: Histogram<GenAIRequestDurationLabels>,
-	pub gen_ai_time_per_output_token: Histogram<GenAILabels>,
-	pub gen_ai_time_to_first_token: Histogram<GenAILabels>,
-	pub gen_ai_inter_chunk_latency: Histogram<GenAILabels>,
+	pub gen_ai_time_per_output_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_time_to_first_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_inter_chunk_latency: Histogram<EncodeArc<GenAILabels>>,
 
 	pub tls_handshake_duration: Histogram<TCPLabels>,
 
@@ -334,6 +408,9 @@ pub struct Metrics {
 
 	// metrics for request retries
 	pub retries: Counter,
+
+	pub telemetry_export_records: Family<ExportRecordLabels, counter::Counter>,
+	pub telemetry_export_requests: Family<ExportRequestLabels, counter::Counter>,
 
 	// Number of requests currently waiting for a Substrate actor to become routable.
 	pub substrate_request_parking_active: Gauge,
@@ -534,7 +611,7 @@ impl Metrics {
 			gen_ai_token_usage.clone(),
 		);
 
-		let gen_ai_cost = Family::<GenAILabels, _>::default();
+		let gen_ai_cost = Family::<EncodeArc<GenAILabels>, _>::default();
 		registry.register_with_unit(
 			"gen_ai_client_cost",
 			"Cumulative USD cost of generative AI requests",
@@ -616,7 +693,7 @@ impl Metrics {
 			downstream_connection: build(
 				&mut registry,
 				"downstream_connections",
-				"The total number of downstream connections established",
+				"The total number of downstream connections and UDP sessions established",
 			),
 			downstream_connections_shed: build(
 				&mut registry,
@@ -643,7 +720,7 @@ impl Metrics {
 			gen_ai_inter_chunk_latency,
 
 			response_bytes: {
-				let m = Family::<HTTPLabels, _>::default();
+				let m = Family::<Prehashed<HTTPLabels>, _>::default();
 				registry.register_with_unit(
 					"response",
 					"Total HTTP response bytes received",
@@ -696,7 +773,7 @@ impl Metrics {
 				let m = Family::<TCPLabels, _>::default();
 				registry.register_with_unit(
 					"downstream_received",
-					"Total TCP bytes received per connection labels",
+					"Total bytes received from downstream TCP connections and UDP sessions",
 					Unit::Bytes,
 					m.clone(),
 				);
@@ -706,7 +783,7 @@ impl Metrics {
 				let m = Family::<TCPLabels, _>::default();
 				registry.register_with_unit(
 					"downstream_sent",
-					"Total TCP bytes transmitted per connection labels",
+					"Total bytes sent to downstream TCP connections and UDP sessions",
 					Unit::Bytes,
 					m.clone(),
 				);
@@ -756,6 +833,24 @@ impl Metrics {
 				"retries",
 				"The total number of request retries",
 			),
+			telemetry_export_records: {
+				let m = Family::<ExportRecordLabels, _>::default();
+				registry.register(
+					"telemetry_export_records",
+					"Total number of OTLP log and span records by export outcome",
+					m.clone(),
+				);
+				m
+			},
+			telemetry_export_requests: {
+				let m = Family::<ExportRequestLabels, _>::default();
+				registry.register(
+					"telemetry_export_requests",
+					"Total number of OTLP export requests by result",
+					m.clone(),
+				);
+				m
+			},
 		}
 	}
 }
@@ -866,7 +961,7 @@ mod tests {
 			let metrics = Metrics::new(&mut registry, Default::default(), mode);
 			metrics
 				.request_duration
-				.get_or_create(&HTTPLabels::default())
+				.get_or_create(&Prehashed::new(HTTPLabels::default()))
 				.observe(1.0);
 
 			let families = prometheus_protobuf::encode(&registry).expect("protobuf encoding succeeds");

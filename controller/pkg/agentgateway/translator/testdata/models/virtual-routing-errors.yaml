@@ -87,6 +87,26 @@ spec:
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayModel
 metadata:
+  name: conditional-invalid-when
+  namespace: default
+spec:
+  parentRefs:
+  - name: virtual-model-errors
+    sectionName: llm
+  virtualModel:
+    conditional:
+      targets:
+      - modelRef:
+          name: wildcard-model
+        model: gpt-premium
+        when: request.headers["x-tier" == "premium"
+      - modelRef:
+          name: wildcard-model
+        model: gpt-working
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
   name: callout-cross-namespace-without-grant
   namespace: default
 spec:
@@ -151,6 +171,23 @@ output:
         callout:
           transformation:
             model: callout.body.model
+- gateway:
+    Name: virtual-model-errors
+    Namespace: default
+  resource:
+    modelRoute:
+      key: default/conditional-invalid-when.llm
+      listenerKey: default/virtual-model-errors.llm
+      match:
+        model: conditional-invalid-when
+      virtualModel:
+        conditional:
+          targets:
+          - model: gpt-premium
+            route: default/wildcard-model.llm
+            when: request.headers["x-tier" == "premium"
+          - model: gpt-working
+            route: default/wildcard-model.llm
 - gateway:
     Name: virtual-model-errors
     Namespace: default
@@ -235,6 +272,33 @@ status:
       - lastTransitionTime: fake
         message: 'failed to build callout: backendRef other/router not accessible
           to an AgentgatewayModel in namespace "default" (missing a ReferenceGrant?)'
+        reason: Invalid
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: virtual-model-errors
+        namespace: default
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: conditional-invalid-when
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: '''when'' is not a valid CEL expression: request.headers["x-tier"
+          == "premium"'
         reason: Invalid
         status: "False"
         type: ResolvedRefs
@@ -370,7 +434,7 @@ status:
       status: "True"
       type: Programmed
     listeners:
-    - attachedRoutes: 5
+    - attachedRoutes: 6
       conditions:
       - lastTransitionTime: fake
         message: No errors found

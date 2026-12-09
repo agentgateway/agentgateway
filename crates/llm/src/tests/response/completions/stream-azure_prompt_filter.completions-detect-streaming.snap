@@ -1,0 +1,23 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-azure_prompt_filter.json
+---
+data: {"choices":[],"created":123,"id":"","model":"","object":"","prompt_filter_results":[{"prompt_index":0,"content_filter_results":{}}]}
+
+data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}],"created":123,"id":"chatcmpl-1","model":"gpt-5-2025-08-07","object":"chat.completion.chunk","service_tier":"flex"}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"created":123,"id":"chatcmpl-1","model":"gpt-5-2025-08-07","object":"chat.completion.chunk","service_tier":"flex"}
+
+data: {"choices":[],"created":123,"id":"chatcmpl-1","model":"gpt-5-2025-08-07","object":"chat.completion.chunk","service_tier":"flex","usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 3,
+  "output_tokens": 1,
+  "total_tokens": 4,
+  "service_tier": "flex",
+  "provider_model": "gpt-5-2025-08-07"
+}

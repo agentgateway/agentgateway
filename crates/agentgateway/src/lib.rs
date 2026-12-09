@@ -204,6 +204,9 @@ pub struct RawConfig {
 	additional_trust_domains: Option<String>,
 	/// When true, skip SPIFFE trust-domain verification on inbound HBONE connections.
 	skip_validate_trust_domain: Option<bool>,
+	/// Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf
+	/// certificates. Defaults to P384.
+	ecc_curve: Option<crate::control::caclient::EccCurve>,
 	/// Kubernetes service account for this gateway, used in its SPIFFE identity.
 	service_account: Option<String>,
 	/// Identifier for the cluster this gateway runs in. Defaults to "Kubernetes".
@@ -367,6 +370,7 @@ pub struct DynamicCaCertCacheConfig {
 	#[serde(with = "serde_dur")]
 	pub ttl: Duration,
 	pub capacity: usize,
+	pub ecc_curve: control::caclient::EccCurve,
 }
 
 impl Default for DynamicCaCertCacheConfig {
@@ -374,6 +378,7 @@ impl Default for DynamicCaCertCacheConfig {
 		Self {
 			ttl: Duration::from_secs(300),
 			capacity: 256,
+			ecc_curve: Default::default(),
 		}
 	}
 }
