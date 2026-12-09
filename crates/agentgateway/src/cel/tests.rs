@@ -146,7 +146,7 @@ async fn log_only_request_body_records_without_buffering() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(5));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert!(req.body().inspection().is_none());
 	assert!(req.body().recorded().is_some());
@@ -182,7 +182,7 @@ async fn request_body_expression_buffers_before_log() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(5));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert!(req.body().known_bytes().is_some());
 	assert!(req.body().recorded().is_none());
@@ -210,7 +210,7 @@ async fn request_body_expression_fails_when_body_exceeds_buffer_limit() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(4));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert!(matches!(
 		req.body().inspection(),
@@ -235,7 +235,7 @@ async fn request_body_expression_fails_when_body_read_fails() {
 		])))
 		.unwrap();
 
-	let err = cb.try_buffer_request_body(&mut req).await.unwrap_err();
+	let err = cb.maybe_buffer_request_body(&mut req).await.unwrap_err();
 
 	assert!(
 		matches!(err, crate::proxy::ProxyError::RequestBodyReadFailed(_)),
@@ -264,7 +264,7 @@ async fn request_body_prefix_is_available_when_body_exceeds_buffer_limit() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(4));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert_eq!(
 		helpers::value_as_byte_or_json(Executor::new_request(&req).eval(&exp).unwrap()).unwrap(),

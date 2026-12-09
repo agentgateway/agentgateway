@@ -135,10 +135,7 @@ impl ContextBuilder {
 			None
 		}
 	}
-	pub async fn maybe_buffer_request_body(&self, req: &mut crate::http::Request) {
-		let _ = self.try_buffer_request_body(req).await;
-	}
-	pub async fn try_buffer_request_body(
+	pub async fn maybe_buffer_request_body(
 		&self,
 		req: &mut crate::http::Request,
 	) -> Result<(), crate::proxy::ProxyError> {
