@@ -68,6 +68,44 @@ fn records_completions_request_drops() {
 }
 
 #[test]
+fn tool_result_with_only_image_has_nonempty_completions_content() {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [{
+				"type": "tool_result",
+				"tool_use_id": "call_1",
+				"content": [{
+					"type": "image",
+					"source": {
+						"type": "base64",
+						"media_type": "image/png",
+						"data": "aGVsbG8=",
+					},
+				}],
+			}],
+		}],
+	}))
+	.expect("failed to parse request");
+	let (request, dropped) = translate_completions(&request).expect("translates");
+	let wire = serde_json::to_value(request).expect("completions request serializes");
+
+	assert_eq!(
+		wire["messages"][0]["content"][0]["text"],
+		"Non-text tool result content is unavailable to this model."
+	);
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![("messages[0].content[0].content[0]", DropReason::Unsupported)]
+	);
+}
+
+#[test]
 fn records_unmatched_gemini_signature() {
 	let signature = crate::conversion::GeminiThoughtSignature::encode("missing_call", "signature");
 	let request = serde_json::from_value(json!({

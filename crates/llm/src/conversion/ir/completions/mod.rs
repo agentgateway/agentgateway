@@ -949,6 +949,7 @@ pub mod request {
 				ToolResultContent::Parts(parts) => parts,
 			};
 			let mut values = Vec::with_capacity(parts.len());
+			let mut dropped_non_text = false;
 			for (index, part) in parts.into_iter().enumerate() {
 				let part_path = || format!("{}.content[{index}]", path());
 				match part {
@@ -962,6 +963,7 @@ pub mod request {
 					ToolResultPart::Image { cache, .. }
 					| ToolResultPart::Document(Document { cache, .. }) => {
 						self.dropped.unsupported(part_path);
+						dropped_non_text = true;
 						if !trailing && self.supports_cache && cache.is_some() {
 							trailing = true;
 						}
@@ -972,6 +974,12 @@ pub mod request {
 						}
 					},
 				}
+			}
+			if values.is_empty() && dropped_non_text {
+				values.push(wire::RequestMessageContentPartText {
+					text: "Non-text tool result content is unavailable to this model.".to_owned(),
+					prompt_cache_breakpoint: None,
+				});
 			}
 
 			if trailing {
