@@ -3704,6 +3704,33 @@ async fn stateless_to_stateless() {
 }
 
 #[tokio::test]
+async fn stateless_initialized_notification_skips_upstreams() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend(
+			"mcp",
+			vec![("a", mock_a.addr, false), ("b", mock_b.addr, false)],
+			false,
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let resp = mcp_json_post(
+		&reqwest::Client::new(),
+		&format!("http://{io}/mcp"),
+		&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+	)
+	.send()
+	.await
+	.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::ACCEPTED);
+	assert_eq!(mock_a.init_count().await, 0);
+	assert_eq!(mock_b.init_count().await, 0);
+}
+
+#[tokio::test]
 async fn stream_to_stream_single_tls() {
 	let mock = mock_streamable_http_server(true).await;
 	let (_bind, io) = setup_proxy_policies(
