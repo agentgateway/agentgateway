@@ -8,6 +8,7 @@ import { useTheme } from '@/theme';
 export function AuthorizationRuleMonaco(props: {
 	value: string;
 	onChange: (value: string) => void;
+	focusedOnRequest: Element | null;
 }) {
 	const { theme } = useTheme();
 	return (
@@ -18,7 +19,17 @@ export function AuthorizationRuleMonaco(props: {
 			theme={monacoTheme(theme)}
 			value={props.value}
 			onChange={value => props.onChange(value ?? '')}
-			onMount={editor => editor.focus()}
+			onMount={editor => {
+				// Skip auto-focus if the user moved focus while the editor loaded.
+				const active = document.activeElement;
+				if (
+					active === props.focusedOnRequest ||
+					active === document.body ||
+					editor.getContainerDomNode().contains(active)
+				) {
+					editor.focus();
+				}
+			}}
 			options={{
 				...celEditorOptions,
 				lineNumbers: 'off',

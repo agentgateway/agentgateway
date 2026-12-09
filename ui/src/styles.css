@@ -5498,7 +5498,8 @@ textarea {
 }
 
 .editor-loading.editor-load-error {
-	gap: 10px;
+	flex-wrap: wrap;
+	gap: 4px 10px;
 	padding: 0 12px;
 	text-align: center;
 }

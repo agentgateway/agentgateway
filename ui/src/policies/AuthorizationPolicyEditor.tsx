@@ -1,6 +1,6 @@
 import { Button, Tag } from 'antd';
 import { Braces, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
@@ -11,6 +11,11 @@ import type { AuthorizationDraft } from '@/policies/types';
 const AuthorizationRuleMonaco = lazyEditor(() =>
 	import('@/policies/AuthorizationRuleMonaco').then(module => module.AuthorizationRuleMonaco)
 );
+
+function AuthorizationRuleEditor(props: { value: string; onChange: (value: string) => void }) {
+	const focusedOnRequest = useRef(document.activeElement);
+	return <AuthorizationRuleMonaco {...props} focusedOnRequest={focusedOnRequest.current} />;
+}
 
 type RuleEffect = 'allow' | 'deny' | 'require';
 type AuthzRule = {
@@ -206,7 +211,7 @@ export function AuthorizationPolicyEditor(props: {
 								</div>
 								{editing ? (
 									<div className={errors[index] ? 'editor-wrap mini invalid' : 'editor-wrap mini'}>
-										<AuthorizationRuleMonaco
+										<AuthorizationRuleEditor
 											value={rule.expression}
 											onChange={value => updateRule(index, value)}
 										/>
