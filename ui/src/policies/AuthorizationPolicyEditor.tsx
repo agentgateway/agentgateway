@@ -12,11 +12,6 @@ const AuthorizationRuleMonaco = lazyEditor(() =>
 	import('@/policies/AuthorizationRuleMonaco').then(module => module.AuthorizationRuleMonaco)
 );
 
-function AuthorizationRuleEditor(props: { value: string; onChange: (value: string) => void }) {
-	const [focusedOnRequest] = useState(() => document.activeElement);
-	return <AuthorizationRuleMonaco {...props} focusedOnRequest={focusedOnRequest} />;
-}
-
 type RuleEffect = 'allow' | 'deny' | 'require';
 type AuthzRule = {
 	effect: RuleEffect;
@@ -242,6 +237,11 @@ export function pendingCelExpression() {
 	const expression = localStorage.getItem(celPlaygroundExpressionKey);
 	if (expression !== null) localStorage.removeItem(celPlaygroundExpressionKey);
 	return expression;
+}
+
+function AuthorizationRuleEditor(props: { value: string; onChange: (value: string) => void }) {
+	const [focusedOnRequest] = useState(() => document.activeElement);
+	return <AuthorizationRuleMonaco {...props} focusedOnRequest={focusedOnRequest} />;
 }
 
 function initialRules(authorization: AuthorizationDraft | null | undefined): AuthzRule[] {
