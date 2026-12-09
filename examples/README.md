@@ -21,6 +21,7 @@ span more than one agentgateway traffic type.
 ### MCP
 
 * [mcp-basic](mcp-basic/README.md): the simplest way to get started with agentgateway, exposing a single MCP server over Stdio.
+* [mcp-floo](mcp-floo/README.md): proxy a remote MCP server, Floo, over Streamable HTTP with Bearer passthrough.
 * [mcp-multiplex](mcp-multiplex/README.md): multiplex multiple MCP targets on a single listener.
 * [mcp-keyed-rate-limit](mcp-keyed-rate-limit/README.md): allow each client its own allowance for each tool on each server.
 * [mcp-guardrails/expression](mcp-guardrails/expression/README.md): deny MCP calls and mask request/response text with CEL guardrails.

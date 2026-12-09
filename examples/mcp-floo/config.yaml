@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+mcp:
+  port: 3000
+  policies:
+    cors:
+      allowOrigins:
+      - "*"
+      allowHeaders:
+      - mcp-protocol-version
+      - content-type
+      - cache-control
+      - mcp-session-id
+      exposeHeaders:
+      - "Mcp-Session-Id"
+    # Forward the client's Authorization header to Floo. Clients send
+    # `Authorization: Bearer <FLOO_KEY>` (or an OAuth access token for Floo),
+    # and the gateway passes that credential through to the remote server.
+    backendAuth:
+      passthrough: {}
+  targets:
+  - name: floo
+    mcp:
+      host: https://api.getfloo.com/mcp
