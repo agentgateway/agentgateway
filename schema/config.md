@@ -7971,7 +7971,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth.assertionAudience`|string||
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
-|`<BackendAuth>.crossAppAccess.resourceAuthorizationServer`|object|The resource authorization server, which exchanges the ID-JAG for an access token.<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.crossAppAccess.resourceAuthorizationServer`|object|Authorization server that redeems the grant for an access token.<br>Exactly one of service, host, or backend may be set.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.service`|object|Service reference. Service must be defined in the top level services list.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.service.port`|integer|Port on the target Service to route to.|
@@ -7995,10 +7995,11 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth.assertionAudience`|string||
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
-|`<BackendAuth>.crossAppAccess.audience`|string|Identifier of the resource authorization server. The issued ID-JAG is bound to this audience.|
-|`<BackendAuth>.crossAppAccess.resources`|[]string|`resource` parameters naming the protected resource APIs.|
-|`<BackendAuth>.crossAppAccess.scopes`|[]string|`scope` values requested when obtaining the ID-JAG from the identity provider, sent<br>space-delimited.|
-|`<BackendAuth>.crossAppAccess.accessTokenScopes`|[]string|`scope` values requested when exchanging the ID-JAG for an access token. When unset,<br>inherits `scopes`. When empty, omits `scope`.|
+|`<BackendAuth>.crossAppAccess.audience`|string|Grant audience, set to the resource authorization server's identifier.|
+|`<BackendAuth>.crossAppAccess.profile`|enum|Grant profile for the first exchange. Defaults to `idJag`.<br>Possible values: `idJag`, `identityChaining`.|
+|`<BackendAuth>.crossAppAccess.resources`|[]string|`resource` parameters naming the protected resource APIs. Sent to the identity provider for<br>`idJag`, and when redeeming the grant for `identityChaining`.|
+|`<BackendAuth>.crossAppAccess.scopes`|[]string|Scopes requested from the identity provider for the grant.|
+|`<BackendAuth>.crossAppAccess.accessTokenScopes`|[]string|Scopes for grant redemption. Defaults to `scopes`. An empty list omits `scope`.|
 |`<BackendAuth>.crossAppAccess.subjectToken`|object|Subject token sent to the identity provider. Defaults to an OpenID Connect ID token read<br>from the Authorization Bearer header.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source`|object|Where to read the subject token. Defaults to the Authorization Bearer header.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.header`|object|Read the credential from an HTTP header.|
