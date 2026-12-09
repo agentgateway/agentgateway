@@ -152,14 +152,6 @@ impl Drop for WatcherHandle {
 	}
 }
 
-fn store_into(
-	data: &ArcSwap<PerAlpnConfigData>,
-	config: Arc<ClientConfig>,
-	allow_custom_alpn: bool,
-) {
-	data.store(Arc::new(PerAlpnConfigData::new(config, allow_custom_alpn)));
-}
-
 impl PerAlpnConfig {
 	pub fn new(config: Arc<ClientConfig>, allow_custom_alpn: bool) -> Self {
 		Self {
@@ -633,6 +625,19 @@ fn reload_client_config(
 	build_client_config(files.read()?, settings)
 }
 
+fn reload_and_publish(
+	data: &ArcSwap<PerAlpnConfigData>,
+	files: &FileSources,
+	settings: &TlsSettings,
+) -> anyhow::Result<()> {
+	let (config, allow_custom_alpn) = reload_client_config(files, settings)?;
+	data.store(Arc::new(PerAlpnConfigData::new(
+		Arc::new(config),
+		allow_custom_alpn,
+	)));
+	Ok(())
+}
+
 /// Reloads the config when the files change; rotation doesn't produce a new xDS resource.
 fn spawn_cert_file_watcher(
 	config: &PerAlpnConfig,
@@ -671,9 +676,8 @@ fn spawn_cert_file_watcher(
 					warn!("backend TLS cert/key/root file watch closed unexpectedly, re-establishing");
 					break;
 				};
-				match reload_client_config(&files, &settings) {
-					Ok((cc, allow_custom_alpn)) => {
-						store_into(&data, Arc::new(cc), allow_custom_alpn);
+				match reload_and_publish(&data, &files, &settings) {
+					Ok(()) => {
 						info!("reloaded backend TLS config after cert/key/root file change");
 					},
 					Err(e) => {
@@ -974,24 +978,36 @@ mod hot_reload_tests {
 	}
 
 	#[cfg(unix)]
-	#[tokio::test]
-	async fn reload_keeps_previous_config_if_a_file_is_not_allowed() {
+	#[test]
+	fn reload_keeps_previous_config_if_a_file_is_not_allowed() {
 		let dir = tempfile::tempdir().unwrap();
 		let outside = tempfile::tempdir().unwrap();
 		let (cert_path, key_path) = write_cert_key(dir.path());
-		let (outside_cert, _) = write_cert_key(outside.path());
-		let allow = FileAccess {
-			allow: vec![dir.path().to_path_buf()],
+		let outside_cert = outside.path().join("cert.pem");
+		std::fs::copy(&cert_path, &outside_cert).unwrap();
+		let files = FileSources {
+			cert: Some(cert_path.clone()),
+			key: Some(key_path),
+			root: None,
+			file_access: Arc::new(FileAccess {
+				allow: vec![dir.path().to_path_buf()],
+				..Default::default()
+			}),
+		};
+		let settings = TlsSettings {
+			insecure: true,
 			..Default::default()
 		};
-		let tls = from_files(allow, &cert_path, &key_path).unwrap();
-		let before = tls.base_config().config;
-		tokio::time::sleep(Duration::from_millis(300)).await;
+		let (config, allow_custom_alpn) = reload_client_config(&files, &settings).unwrap();
+		let tls = PerAlpnConfig::new(Arc::new(config), allow_custom_alpn);
+		let before = tls.config_for(None);
 
 		std::fs::remove_file(&cert_path).unwrap();
 		std::os::unix::fs::symlink(&outside_cert, &cert_path).unwrap();
 
-		let after = next_config(&tls, &before).await;
+		let error = reload_and_publish(&tls.data_handle(), &files, &settings).unwrap_err();
+		assert!(error.to_string().contains("config.fileAccess"), "{error}");
+		let after = tls.config_for(None);
 		assert!(
 			Arc::ptr_eq(&before, &after),
 			"a disallowed file must not be loaded"
