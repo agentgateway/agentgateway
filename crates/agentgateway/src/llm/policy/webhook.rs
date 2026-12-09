@@ -271,6 +271,9 @@ pub(super) async fn send_request(
 	);
 	let client = client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail);
 	let res = webhook.target.call(&client, whr).await?;
+	if !res.status().is_success() {
+		anyhow::bail!("webhook guardrail error: status={}", res.status());
+	}
 	let parsed = json::from_response_body(res).await?;
 	Ok(parsed)
 }
@@ -288,6 +291,9 @@ pub(super) async fn send_response(
 	);
 	let client = client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail);
 	let res = webhook.target.call(&client, whr).await?;
+	if !res.status().is_success() {
+		anyhow::bail!("webhook guardrail error: status={}", res.status());
+	}
 	let parsed = json::from_response_body(res).await?;
 	Ok(parsed)
 }
@@ -595,6 +601,35 @@ mod tests {
 		assert!(matches!(pass, Ok(RequestAction::Pass(_))));
 		let pass = serde_json::from_value::<ResponseAction>(serde_json::json!({}));
 		assert!(matches!(pass, Ok(ResponseAction::Pass(_))));
+	}
+
+	#[tokio::test]
+	async fn error_status_is_not_a_verdict() {
+		use wiremock::matchers::method;
+		use wiremock::{Mock, MockServer, ResponseTemplate};
+
+		use crate::types::agent::Target;
+
+		let server = MockServer::start().await;
+		Mock::given(method("POST"))
+			.respond_with(ResponseTemplate::new(503).set_body_json(serde_json::json!({"action": {}})))
+			.mount(&server)
+			.await;
+		let client = crate::test_helpers::policy_client();
+		let mut wh = webhook(vec![]);
+		wh.target = SimpleBackendReferenceWithPolicies {
+			target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
+				*server.address(),
+			))),
+			policies: vec![],
+		}
+		.into();
+
+		let ctx = || EvaluationContext::new(None, None);
+		let req = send_request(&client, &wh, ctx(), &HeaderMap::new(), vec![]).await;
+		assert!(req.unwrap_err().to_string().contains("503"));
+		let resp = send_response(&client, &wh, ctx(), &HeaderMap::new(), vec![]).await;
+		assert!(resp.unwrap_err().to_string().contains("503"));
 	}
 
 	/// The policies are honored on the wire: an https webhook is reached with
