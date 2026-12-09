@@ -1001,6 +1001,23 @@ llm:
       baseUrl: http://{0}/v1
     transformation:
       model: llmRequest.model.stripPrefix("pre/")
+  - name: mystery
+    provider: openAI
+    authorization:
+      rules:
+      - 'llm.costStatus != "missing"'
+    params:
+      baseUrl: http://{0}/v1
+  - name: suffixed
+    provider: openAI
+    authorization:
+      rules:
+      - 'llm.costStatus != "missing"'
+    params:
+      model: priced
+      baseUrl: http://{0}/v1
+    transformation:
+      model: llmRequest.model + "-v2"
   - name: "*"
     provider: openAI
     authorization:
@@ -1045,7 +1062,7 @@ llm:
 	for model in ["fast", "free", "priced", "pre/priced"] {
 		assert!(models.iter().any(|m| m == model), "{model} listed");
 	}
-	for model in ["unknown", "unlisted"] {
+	for model in ["unknown", "unlisted", "mystery", "suffixed"] {
 		assert!(!models.iter().any(|m| m == model), "{model} not listed");
 	}
 	let res = send_request(io.clone(), Method::GET, "http://lo/v1/models/unknown").await;
@@ -1059,6 +1076,8 @@ llm:
 		("pre/priced", StatusCode::OK),
 		("pre/priced-2024-08-06", StatusCode::OK),
 		("pre/unknown", StatusCode::FORBIDDEN),
+		("mystery", StatusCode::FORBIDDEN),
+		("suffixed", StatusCode::FORBIDDEN),
 		("weighted", StatusCode::OK),
 		("failover-priced", StatusCode::OK),
 		("failover-missing", StatusCode::FORBIDDEN),

@@ -947,7 +947,7 @@ fn cost_status(
 	catalog: &llm::catalog::CatalogSnapshot,
 ) -> Option<llm::catalog::CostLookupStatus> {
 	let discovery = model.discovery.as_ref()?;
-	Some(catalog.cost_status(&discovery.provider, &discovery.catalog_model(name, catalog)))
+	Some(catalog.cost_status(&discovery.provider, &discovery.upstream_model(name)))
 }
 
 pub(crate) fn provider_cost_status(
@@ -964,10 +964,7 @@ pub(crate) fn provider_cost_status(
 			.and_then(|p| p.get("model"))
 			.map(AsRef::as_ref),
 	)?;
-	Some(catalog.cost_status(
-		&discovery.provider,
-		&discovery.catalog_model(&model, catalog),
-	))
+	Some(catalog.cost_status(&discovery.provider, &discovery.upstream_model(&model)))
 }
 
 fn api_key_model_authorized(req: &Request, model: &str) -> bool {

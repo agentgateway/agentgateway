@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use agent_core::prelude::Strng;
 
 use crate::llm::catalog::CatalogSnapshot;
@@ -54,16 +56,22 @@ impl ModelDiscovery {
 		self.model.is_none() && name.contains('*')
 	}
 
+	/// The model sent upstream for a served name.
+	pub fn upstream_model<'a>(&'a self, served: &'a str) -> Cow<'a, str> {
+		// A fixed model replaces the served name before the transformation runs.
+		self
+			.transformation
+			.unapply(self.model.as_deref().unwrap_or(served))
+	}
+
 	/// Finds the catalog model ID backing a served name.
 	pub fn catalog_model(&self, served: &str, catalog: &CatalogSnapshot) -> String {
-		// A fixed model replaces the served name before the transformation runs.
-		let target = self.model.as_deref().unwrap_or(served);
 		// A name the catalog cannot resolve is kept as is.
-		let id = self.transformation.unapply(target);
+		let id = self.upstream_model(served);
 		if catalog.model(&self.provider, &id).is_some() {
 			id.into_owned()
 		} else {
-			target.to_string()
+			self.model.as_deref().unwrap_or(served).to_string()
 		}
 	}
 
