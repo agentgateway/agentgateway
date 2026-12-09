@@ -5501,8 +5501,14 @@ textarea {
 .editor-loading.editor-load-error {
 	flex-wrap: wrap;
 	gap: 4px 10px;
-	padding: 0 12px;
+	padding: 4px 12px;
 	text-align: center;
+}
+
+/* Let the shortest editor grow so a wrapped error row isn't clipped. */
+.editor-wrap.mini.remote-entry-expression:has(> .editor-load-error) {
+	height: auto;
+	min-height: 48px;
 }
 
 .editor-wrap.short {
