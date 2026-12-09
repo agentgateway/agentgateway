@@ -611,7 +611,7 @@ impl Relay {
 				(ResolveKind::Tool, ServerResult::ListToolsResult(_))
 					| (ResolveKind::Prompt, ServerResult::ListPromptsResult(_))
 			) {
-				return Err(UpstreamError::InvalidRequest(format!(
+				return Err(UpstreamError::Unavailable(format!(
 					"upstream returned a result incompatible with `{}`",
 					match kind {
 						ResolveKind::Tool => "tools/list",
@@ -627,7 +627,7 @@ impl Relay {
 				return Ok(false);
 			}
 		}
-		Err(UpstreamError::InvalidRequest(format!(
+		Err(UpstreamError::Unavailable(format!(
 			"exceeded {MAX_LIST_PAGES} pages listing {}s",
 			kind.as_str()
 		)))
@@ -644,7 +644,7 @@ impl Relay {
 					if err.error.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND {
 						return Ok(None);
 					}
-					return Err(UpstreamError::InvalidRequest(err.error.message.to_string()));
+					return Err(UpstreamError::Unavailable(err.error.message.to_string()));
 				},
 				Ok(_) => {},
 				Err(e) => return Err(e.into()),

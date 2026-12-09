@@ -440,10 +440,11 @@ impl Session {
 				Err(mcp::Error::UpstreamError(Box::new(http::SyncResponse::new(*resp))).into())
 			},
 			Err(UpstreamError::Proxy(p)) => Err(p),
-			// Preserve backend-auth and unknown-session classification, and responses from backend
+			// Preserve backend-auth, authorization and unknown-session classification, and responses from backend
 			// policies (such as an ext_authz deny), through the MCP HTTP transport.
 			Err(UpstreamError::Http(ClientError::Proxy(
 				p @ (ProxyError::InvalidRequest
+				| ProxyError::AuthorizationFailed
 				| ProxyError::BackendAuthenticationFailed(_)
 				| ProxyError::JwtAuthenticationFailure(_)
 				| ProxyError::McpAuthenticationFailure(_, _)
@@ -469,7 +470,7 @@ impl Session {
 				}
 				.into(),
 			),
-			Err(UpstreamError::InvalidRequest(message)) if req_id.is_some() && downstream_modern => {
+			Err(UpstreamError::InvalidRequest(message)) if req_id.is_some() => {
 				Err(mcp::Error::InvalidParams(req_id, message).into())
 			},
 			Err(UpstreamError::Unavailable(message)) if req_id.is_some() && downstream_modern => {
