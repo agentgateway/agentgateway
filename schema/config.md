@@ -7704,6 +7704,8 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.jwtSign.kid`|string|Optional JWS key ID header.|
 |`<BackendAuth>.jwtSign.claims`|object|Static claims added to every token (e.g. iss, sub, aud). Values may be<br>any JSON value (e.g. a string, number, bool, or array). `iat`, `exp`,<br>and `nbf` are reserved for the signer and cannot be configured here.|
 |`<BackendAuth>.jwtSign.claims.*`|any||
+|`<BackendAuth>.jwtSign.claimExpressions`|object|Per-request claims from CEL over the request, keyed by claim name<br>(e.g. `jwt.sub` from frontend JWT validation). Results may be any JSON<br>value; names must not appear in `claims`, and `iat`/`exp`/`nbf` are reserved.|
+|`<BackendAuth>.jwtSign.requiredClaims`|[]string|Claims that must be present; a required expression claim that fails or<br>yields null rejects the request. Static claims are always present, even if null.|
 |`<BackendAuth>.jwtSign.ttl`|string|Token lifetime used for `exp`. Defaults to 300s.|
 |`<BackendAuth>.jwtSign.location`|object|Where the signed token is written. Defaults to the Authorization<br>header with a `Bearer ` prefix.|
 |`<BackendAuth>.jwtSign.location.header`|object|Read the credential from an HTTP header.|

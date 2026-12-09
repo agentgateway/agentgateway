@@ -6628,6 +6628,24 @@ spec:
                             - RS384
                             - RS512
                             type: string
+                          claimExpressions:
+                            additionalProperties:
+                              description: A Common Expression Language (CEL) expression.
+                              maxLength: 16384
+                              minLength: 1
+                              type: string
+                            description: |-
+                              Per-request claims from CEL over the request, keyed by claim name.
+                              Names must not appear in claims; iat, exp, and nbf are reserved.
+                            maxProperties: 64
+                            minProperties: 1
+                            type: object
+                            x-kubernetes-validations:
+                            - message: claimExpressions may not set reserved claims
+                                iat, exp, or nbf
+                              rule: self.all(k, !(k in ['iat', 'exp', 'nbf']))
+                            - message: claimExpressions names must not be empty
+                              rule: self.all(k, k != '')
                           claims:
                             additionalProperties:
                               x-kubernetes-preserve-unknown-fields: true
@@ -6685,6 +6703,19 @@ spec:
                                 cookie] must be set
                               rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
                                 == 1
+                          requiredClaims:
+                            description: |-
+                              Claims that must be present in the token; a required claim whose
+                              expression fails or yields null rejects the request. Each entry must
+                              name a claim configured in claims or claimExpressions.
+                            items:
+                              type: string
+                            maxItems: 64
+                            type: array
+                            x-kubernetes-validations:
+                            - message: requiredClaims may not list reserved claims
+                                iat, exp, or nbf
+                              rule: self.all(k, !(k in ['iat', 'exp', 'nbf']))
                           signingKeyRef:
                             description: Secret providing the `signingKey` key with
                               a PEM-encoded RSA or EC private key.
