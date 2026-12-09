@@ -243,7 +243,7 @@ async fn request_body_expression_fails_when_body_read_fails() {
 	);
 	assert_eq!(
 		err.as_reason(),
-		crate::proxy::ProxyResponseReason::DownstreamDisconnect
+		crate::proxy::ProxyResponseReason::RequestBodyReadFailed
 	);
 }
 

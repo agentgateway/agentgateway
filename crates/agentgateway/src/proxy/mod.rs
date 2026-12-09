@@ -99,7 +99,7 @@ impl ProxyError {
 			ProxyError::RequestLimitExceeded => ProxyResponseReason::Overload,
 			ProxyError::RequestBodyBufferFailed(_) => ProxyResponseReason::InvalidRequest,
 			ProxyError::ResponseBodyBufferFailed(_) => ProxyResponseReason::UpstreamFailure,
-			ProxyError::RequestBodyReadFailed(_) => ProxyResponseReason::DownstreamDisconnect,
+			ProxyError::RequestBodyReadFailed(_) => ProxyResponseReason::RequestBodyReadFailed,
 		}
 	}
 }
@@ -128,6 +128,8 @@ pub enum ProxyResponseReason {
 	Internal,
 	/// The client supplied an invalid request
 	InvalidRequest,
+	/// The request body could not be read
+	RequestBodyReadFailed,
 	/// JWT authentication failed
 	JwtAuth,
 	/// OIDC processing failed
@@ -512,7 +514,7 @@ impl ProxyError {
 			ProxyError::MethodNotAllowed => "method not allowed",
 			ProxyError::RequestBodyBufferFailed(_) => "request body too large",
 			ProxyError::ResponseBodyBufferFailed(_) => "upstream response too large",
-			ProxyError::RequestBodyReadFailed(_) => "invalid request body",
+			ProxyError::RequestBodyReadFailed(_) => "could not read request body",
 		};
 		msg.into()
 	}
