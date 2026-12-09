@@ -5,7 +5,7 @@ const MiniMonaco = lazyEditor(() =>
 	import('@/components/MiniMonaco').then(module => module.MiniMonaco)
 );
 
-export type MiniEditorProps = MiniMonacoProps & {
+type MiniEditorProps = MiniMonacoProps & {
 	className?: string;
 	invalid?: boolean;
 };

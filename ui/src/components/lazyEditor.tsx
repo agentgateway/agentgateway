@@ -37,7 +37,7 @@ export function registerPreload(load: () => Promise<unknown>) {
 	if (preloadRequested) whenIdle(() => load().catch(() => {}));
 }
 
-// Fetch editor chunks while the browser is idle so opening one doesn't wait on the network.
+// Start fetching editor chunks once the browser is idle so opening one doesn't wait on the network.
 export function preloadEditors() {
 	return whenIdle(() => {
 		preloadRequested = true;

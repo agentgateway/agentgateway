@@ -6,7 +6,7 @@ const SchemaYamlMonaco = lazyEditor(() =>
 	import('@/components/SchemaYamlMonaco').then(module => module.SchemaYamlMonaco)
 );
 
-export type SchemaYamlEditorProps = SchemaYamlMonacoProps & {
+type SchemaYamlEditorProps = SchemaYamlMonacoProps & {
 	className?: string;
 	invalid?: boolean;
 };
