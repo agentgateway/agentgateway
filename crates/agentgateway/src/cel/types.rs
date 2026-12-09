@@ -503,6 +503,7 @@ pub enum BackendProtocol {
 	#[default]
 	http,
 	tcp,
+	udp,
 	a2a,
 	mcp,
 	llm,

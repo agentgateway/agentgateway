@@ -1693,7 +1693,8 @@
           "enum": [
             "HTTP",
             "TLS",
-            "TCP"
+            "TCP",
+            "UDP"
           ]
         },
         {
@@ -1730,7 +1731,7 @@
           ]
         },
         "protocol": {
-          "description": "Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.",
+          "description": "Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.",
           "$ref": "#/$defs/LocalListenerProtocol"
         },
         "tls": {
@@ -1764,6 +1765,16 @@
             "$ref": "#/$defs/LocalTCPRoute"
           }
         },
+        "udpRoutes": {
+          "description": "UDP routes attached directly to this listener.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LocalUDPRoute"
+          }
+        },
         "policies": {
           "description": "Gateway-level policies applied to all traffic on this listener.",
           "anyOf": [
@@ -1785,6 +1796,7 @@
         "HTTPS",
         "TLS",
         "TCP",
+        "UDP",
         "HBONE"
       ]
     },
@@ -11103,6 +11115,138 @@
         }
       },
       "additionalProperties": false
+    },
+    "LocalUDPRoute": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifying this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "namespace": {
+          "description": "Namespace scoping this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ruleName": {
+          "description": "Specific rule within this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "backends": {
+          "description": "Weighted backends this UDP route forwards traffic to.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalUDPRouteBackend"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LocalUDPRouteBackend": {
+      "type": "object",
+      "properties": {
+        "weight": {
+          "description": "Relative weight for load balancing across UDP backends. Defaults to 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 1
+        }
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "description": "Resolve the dial target from downstream TLS SNI and the original destination port.",
+          "type": "object",
+          "properties": {
+            "dynamic": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "description": "CEL expression evaluated against TCP connection context to compute a\n`host:port` dial target. Available fields include `source.*` and\n`destination.*`; for TLS, `destination.hostname` is the sniffed SNI.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Expression"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "dynamic"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ]
     },
     "LocalGatewayPolicy": {
       "type": "object",

@@ -762,6 +762,26 @@ impl Client {
 		Ok(())
 	}
 
+	pub async fn resolve(
+		&self,
+		target: &Target,
+		dynamic_backend: bool,
+	) -> Result<SocketAddr, ProxyError> {
+		let resolution = self.connector.resolve_target(false, target).await?;
+		if dynamic_backend && !self.allow_dynamic_loopback {
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.connector.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
+		}
+		match resolution {
+			TargetResolution::Resolved(addr) => Ok(addr),
+			TargetResolution::Deferred => Err(ProxyError::ProcessingString(format!(
+				"target {target} cannot be resolved to a socket address"
+			))),
+		}
+	}
+
 	pub async fn connect_raw(
 		&self,
 		target: Target,

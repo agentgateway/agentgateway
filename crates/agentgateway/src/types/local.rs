@@ -35,7 +35,8 @@ use crate::types::agent::{
 	RouteBackendReference, RouteBackendTarget, RouteGroupKey, RouteMatch, RouteName, ServerTLSConfig,
 	SimpleBackend, SimpleBackendReference, SimpleBackendWithPolicies, SseTargetSpec,
 	StreamableHTTPTargetSpec, TCPRoute, TCPRouteBackendReference, Target, TargetedPolicy,
-	TracingConfig, TrafficPolicy, TunnelProtocol, TypedResourceName, validate_mcp_target_name,
+	TracingConfig, TrafficPolicy, TunnelProtocol, TypedResourceName, UDPRoute,
+	validate_mcp_target_name,
 };
 use crate::types::discovery::{NamespacedHostname, Service};
 use crate::types::{backend, frontend};
@@ -349,6 +350,8 @@ pub struct NormalizedLocalConfig {
 	pub binds: Vec<BindSnapshot>,
 	pub listener_routes: Vec<(ListenerKey, Vec<Route>)>,
 	pub listener_tcp_routes: Vec<(ListenerKey, Vec<TCPRoute>)>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub listener_udp_routes: Vec<(ListenerKey, Vec<UDPRoute>)>,
 	pub policies: Vec<TargetedPolicy>,
 	pub backends: Vec<BackendWithPolicies>,
 	pub route_groups: Vec<(RouteGroupKey, Vec<Route>)>,
@@ -1322,6 +1325,15 @@ struct LocalBind {
 }
 
 impl LocalBind {
+	/// UDP binds open a UDP socket, so they may share a port number with a TCP bind.
+	fn is_udp(&self) -> bool {
+		matches!(self.protocol, Some(LocalBindProtocol::UDP))
+			|| self
+				.listeners
+				.iter()
+				.any(|l| matches!(l.protocol, LocalListenerProtocol::UDP))
+	}
+
 	fn key_and_port(&self) -> anyhow::Result<(Strng, u16)> {
 		// A standard bind requires a numeric port; an internal bind may omit the port to act as
 		// the wildcard fallback that serves any destination port via in-process routing.
@@ -1335,6 +1347,8 @@ impl LocalBind {
 		let is_wildcard = self.mode == BindMode::Internal && bind_port == 0;
 		let bind_name = if is_wildcard {
 			strng::literal!("bind/wildcard")
+		} else if self.is_udp() {
+			strng::format!("bind/{bind_port}/udp")
 		} else {
 			strng::format!("bind/{bind_port}")
 		};
@@ -1358,6 +1372,7 @@ enum LocalBindProtocol {
 	HTTP,
 	TLS,
 	TCP,
+	UDP,
 	/// EXPERIMENTAL: Detects TLS, plaintext HTTP, or opaque TCP from the first bytes of each
 	/// connection and chooses the appropriate listener. Use an explicit protocol whenever
 	/// possible. AUTO requires client-first opaque protocols that look like a TLS or HTTP request.
@@ -1370,6 +1385,7 @@ impl From<LocalBindProtocol> for BindProtocol {
 			LocalBindProtocol::HTTP => BindProtocol::http,
 			LocalBindProtocol::TLS => BindProtocol::tls,
 			LocalBindProtocol::TCP => BindProtocol::tcp,
+			LocalBindProtocol::UDP => BindProtocol::udp,
 			LocalBindProtocol::AUTO => BindProtocol::auto,
 		}
 	}
@@ -1392,7 +1408,7 @@ struct LocalListener {
 	name: LocalListenerName,
 	/// Can be a wildcard
 	hostname: Option<Strng>,
-	/// Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.
+	/// Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.
 	#[serde(default)]
 	protocol: LocalListenerProtocol,
 	/// TLS configuration, used with the HTTPS and TLS protocols.
@@ -1401,6 +1417,8 @@ struct LocalListener {
 	routes: Option<Vec<LocalRoute>>,
 	/// TCP routes attached directly to this listener.
 	tcp_routes: Option<Vec<LocalTCPRoute>>,
+	/// UDP routes attached directly to this listener.
+	udp_routes: Option<Vec<LocalUDPRoute>>,
 	/// Gateway-level policies applied to all traffic on this listener.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	policies: Option<LocalGatewayPolicy>,
@@ -1416,6 +1434,7 @@ enum LocalListenerProtocol {
 	HTTPS,
 	TLS,
 	TCP,
+	UDP,
 	HBONE,
 }
 
@@ -2346,6 +2365,24 @@ struct LocalTCPRoute {
 	/// Weighted backends this TCP route forwards traffic to.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	backends: Vec<LocalTCPRouteBackend>,
+}
+
+#[apply(schema_de!)]
+struct LocalUDPRoute {
+	#[serde(flatten)]
+	name: LocalRouteName,
+	/// Weighted backends this UDP route forwards traffic to.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	backends: Vec<LocalUDPRouteBackend>,
+}
+
+#[apply(schema_de!)]
+struct LocalUDPRouteBackend {
+	/// Relative weight for load balancing across UDP backends. Defaults to 1.
+	#[serde(default = "default_weight")]
+	weight: usize,
+	#[serde(flatten)]
+	backend: LocalTCPBackend,
 }
 
 #[apply(schema_de!)]
@@ -3375,6 +3412,7 @@ async fn convert(
 	let mut all_binds = vec![];
 	let mut all_listener_routes = vec![];
 	let mut all_listener_tcp_routes = vec![];
+	let mut all_listener_udp_routes = vec![];
 	let gateway_refs = Box::pin(convert_gateways(
 		resources,
 		config,
@@ -3388,9 +3426,10 @@ async fn convert(
 	.await?;
 	for b in binds {
 		let (bind_name, bind_port) = b.key_and_port()?;
+		let is_udp = b.is_udp();
 		let mut ls = ListenerSet::default();
 		for (idx, l) in b.listeners.into_iter().enumerate() {
-			let (l, routes, tcp_routes, pol, backends) = Box::pin(convert_listener(
+			let (l, routes, tcp_routes, udp_routes, pol, backends) = Box::pin(convert_listener(
 				resources,
 				config,
 				idx,
@@ -3401,9 +3440,21 @@ async fn convert(
 			.await?;
 			all_listener_routes.push((l.key.clone(), routes));
 			all_listener_tcp_routes.push((l.key.clone(), tcp_routes));
+			if !udp_routes.is_empty() {
+				all_listener_udp_routes.push((l.key.clone(), udp_routes));
+			}
 			all_policies.extend_from_slice(&pol);
 			all_backends.extend_from_slice(&backends);
 			ls.insert(l)
+		}
+		if is_udp
+			&& (!matches!(b.protocol, None | Some(LocalBindProtocol::UDP))
+				|| ls.iter().count() != 1
+				|| !ls
+					.iter()
+					.all(|l| matches!(l.protocol, ListenerProtocol::UDP)))
+		{
+			bail!("{bind_name}: a UDP bind must have exactly one listener, with protocol UDP");
 		}
 		let b = BindSnapshot {
 			bind: Arc::new(Bind {
@@ -3673,6 +3724,7 @@ async fn convert(
 		binds: all_binds,
 		listener_routes: all_listener_routes,
 		listener_tcp_routes: all_listener_tcp_routes,
+		listener_udp_routes: all_listener_udp_routes,
 		policies: all_policies,
 		backends: all_backends.into_iter().collect(),
 		route_groups: all_route_groups,
@@ -3750,8 +3802,17 @@ fn validate_local_listener_ports(config: &LocalConfig) -> anyhow::Result<()> {
 		}
 		Ok(())
 	};
+	let mut udp_ports = HashMap::new();
 	let mut wildcard_binds = Vec::new();
 	for (idx, bind) in config.binds.iter().enumerate() {
+		if bind.is_udp() {
+			if let Some(port) = bind.port
+				&& let Some(existing) = udp_ports.insert(port, idx)
+			{
+				bail!("port {port} is configured by both binds[{existing}] and binds[{idx}] as UDP");
+			}
+			continue;
+		}
 		// An internal bind whose effective port is 0 (port omitted or explicitly `0`) is the
 		// wildcard fallback, which opens no socket (so there is no port to deconflict). There can be
 		// at most one, since lookups would otherwise resolve the wildcard ambiguously. Everything
@@ -4092,7 +4153,9 @@ fn gateway_route_kind(protocol: LocalGatewayProtocol) -> GatewayRouteKind {
 fn gateway_listener_route_kind(protocol: &ListenerProtocol) -> GatewayRouteKind {
 	match protocol {
 		ListenerProtocol::HTTP | ListenerProtocol::HTTPS(_) => GatewayRouteKind::Http,
-		ListenerProtocol::TCP | ListenerProtocol::TLS(_) => GatewayRouteKind::Tcp,
+		ListenerProtocol::TCP | ListenerProtocol::TLS(_) | ListenerProtocol::UDP => {
+			GatewayRouteKind::Tcp
+		},
 		ListenerProtocol::HBONE => GatewayRouteKind::Tcp,
 	}
 }
@@ -5528,6 +5591,12 @@ async fn convert_mcp_config(
 fn detect_bind_protocol(listeners: &ListenerSet) -> BindProtocol {
 	if listeners
 		.iter()
+		.any(|l| matches!(l.protocol, ListenerProtocol::UDP))
+	{
+		return BindProtocol::udp;
+	}
+	if listeners
+		.iter()
 		.any(|l| matches!(l.protocol, ListenerProtocol::HTTPS(_)))
 	{
 		return BindProtocol::tls;
@@ -5558,6 +5627,7 @@ async fn convert_listener(
 	Listener,
 	Vec<Route>,
 	Vec<TCPRoute>,
+	Vec<UDPRoute>,
 	Vec<TargetedPolicy>,
 	Vec<BackendWithPolicies>,
 )> {
@@ -5569,6 +5639,7 @@ async fn convert_listener(
 		tls,
 		routes,
 		tcp_routes,
+		udp_routes,
 	} = l;
 
 	let protocol = match protocol {
@@ -5608,11 +5679,22 @@ async fn convert_listener(
 			}
 			ListenerProtocol::TCP
 		},
+		LocalListenerProtocol::UDP => {
+			if udp_routes.is_none() {
+				bail!("protocol UDP requires 'udpRoutes'")
+			}
+			ListenerProtocol::UDP
+		},
 		LocalListenerProtocol::HBONE => ListenerProtocol::HBONE,
 	};
 
-	if tcp_routes.is_some() && routes.is_some() {
-		bail!("only 'routes' or 'tcpRoutes' may be set");
+	if [routes.is_some(), tcp_routes.is_some(), udp_routes.is_some()]
+		.into_iter()
+		.filter(|set| *set)
+		.count()
+		> 1
+	{
+		bail!("only one of 'routes', 'tcpRoutes', or 'udpRoutes' may be set");
 	}
 
 	let listener_name = name
@@ -5653,6 +5735,13 @@ async fn convert_listener(
 		trs.push(route)
 	}
 
+	let mut urs = Vec::new();
+	for (idx, l) in udp_routes.into_iter().flatten().enumerate() {
+		let (route, backends) = Box::pin(convert_udp_route(l, idx, key.clone(), resources)).await?;
+		all_backends.extend_from_slice(&backends);
+		urs.push(route)
+	}
+
 	if let Some(pol) = policies {
 		let listener_policy_id = strng::format!("listener/{key}");
 		let pols = split_policies(
@@ -5682,7 +5771,7 @@ async fn convert_listener(
 		protocol,
 		..Default::default()
 	};
-	Ok((l, rs, trs, all_policies, all_backends))
+	Ok((l, rs, trs, urs, all_policies, all_backends))
 }
 
 pub async fn convert_route(
@@ -6204,6 +6293,40 @@ pub(crate) async fn split_policies_for_target(
 		route_policies.push(oidc);
 	}
 	Ok(resolved)
+}
+
+async fn convert_udp_route(
+	lr: LocalUDPRoute,
+	idx: usize,
+	listener_key: ListenerKey,
+	resources: &crate::resource_manager::ResourceFetcher,
+) -> anyhow::Result<(UDPRoute, Vec<BackendWithPolicies>)> {
+	let LocalUDPRoute { mut name, backends } = lr;
+	name
+		.name
+		.get_or_insert_with(|| strng::format!("udproute{idx}"));
+	let tcp = LocalTCPRoute {
+		name,
+		hostnames: vec![],
+		policies: None,
+		backends: backends
+			.into_iter()
+			.map(|b| LocalTCPRouteBackend {
+				weight: b.weight,
+				backend: b.backend,
+				policies: None,
+			})
+			.collect(),
+	};
+	let (route, _, backends) = convert_tcp_route(tcp, idx, listener_key, resources).await?;
+	Ok((
+		UDPRoute {
+			key: route.key,
+			name: route.name,
+			backends: route.backends,
+		},
+		backends,
+	))
 }
 
 async fn convert_tcp_route(

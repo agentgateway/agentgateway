@@ -281,6 +281,7 @@ impl LocalClient {
 			config.binds,
 			config.listener_routes,
 			config.listener_tcp_routes,
+			config.listener_udp_routes,
 			config.policies,
 			config.backends,
 			config.route_groups,

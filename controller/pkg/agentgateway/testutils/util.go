@@ -265,6 +265,7 @@ func BuildMockCollection(t test.Failer, inputs []any) *plugins.AgwCollections {
 		GRPCRoutes:           krttest.GetMockCollection[*gwv1.GRPCRoute](mock),
 		TCPRoutes:            krttest.GetMockCollection[*gwv1.TCPRoute](mock),
 		TLSRoutes:            krttest.GetMockCollection[*gwv1.TLSRoute](mock),
+		UDPRoutes:            krttest.GetMockCollection[*gwv1.UDPRoute](mock),
 		ReferenceGrants:      krttest.GetMockCollection[*gwv1b1.ReferenceGrant](mock),
 		BackendTLSPolicies:   krttest.GetMockCollection[*gwv1.BackendTLSPolicy](mock),
 		ListenerSets:         krttest.GetMockCollection[*gwv1.ListenerSet](mock),

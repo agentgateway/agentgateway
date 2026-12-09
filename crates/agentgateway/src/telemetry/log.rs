@@ -855,7 +855,10 @@ impl DropOnLog {
 		log: &RequestLog,
 		status: Option<crate::http::StatusCode>,
 	) -> bool {
-		if matches!(log.backend_protocol, Some(cel::BackendProtocol::tcp)) {
+		if matches!(
+			log.backend_protocol,
+			Some(cel::BackendProtocol::tcp | cel::BackendProtocol::udp)
+		) {
 			return log.backend_connect_failed;
 		}
 		status.is_none_or(|s| s.is_server_error())
@@ -1301,9 +1304,12 @@ impl RequestLog {
 			rh.times_ejected(),
 			unhealthy,
 		);
-		// A TCP connection's lifetime is not a response latency.
-		let latency = (!matches!(self.backend_protocol, Some(cel::BackendProtocol::tcp)))
-			.then(|| end_time.duration_since(&self.start));
+		// A TCP connection's or UDP session's lifetime is not a response latency.
+		let latency = (!matches!(
+			self.backend_protocol,
+			Some(cel::BackendProtocol::tcp | cel::BackendProtocol::udp)
+		))
+		.then(|| end_time.duration_since(&self.start));
 		rh.finish_request(health, latency, eviction_duration, restore_health);
 	}
 
@@ -1609,7 +1615,10 @@ impl Drop for DropOnLog {
 					.into(),
 			};
 
-			let is_tcp = matches!(&log.backend_protocol, &Some(cel::BackendProtocol::tcp));
+			let is_tcp = matches!(
+				&log.backend_protocol,
+				&Some(cel::BackendProtocol::tcp | cel::BackendProtocol::udp)
+			);
 			// HTTP requests record a status once the final response is produced, so a missing status
 			// means the request was dropped because the client went away.
 			let downstream_disconnect = !is_tcp && log.status.is_none();

@@ -6,6 +6,7 @@ pub mod policy_host;
 pub mod proxy_protocol;
 pub mod request_builder;
 pub mod tcpproxy;
+pub mod udpproxy;
 
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
@@ -86,7 +87,8 @@ impl ProxyError {
 			| ProxyError::BackendAuthenticationFailed(
 				http::auth::BackendAuthError::CredentialProvider(_),
 			)
-			| ProxyError::UpstreamTCPProxy(_) => ProxyResponseReason::UpstreamFailure,
+			| ProxyError::UpstreamTCPProxy(_)
+			| ProxyError::UpstreamUDPSocket(_) => ProxyResponseReason::UpstreamFailure,
 			ProxyError::RequestTimeout | ProxyError::UpstreamCallTimeout => ProxyResponseReason::Timeout,
 			ProxyError::ExtProc(_) => ProxyResponseReason::ExtProc,
 			ProxyError::RateLimitFailed
@@ -250,6 +252,8 @@ pub enum ProxyError {
 	UpstreamTCPCallFailed(http::Error),
 	#[error("upstream tcp proxy failed: {0}")]
 	UpstreamTCPProxy(agent_core::copy::CopyError),
+	#[error("upstream udp socket failed: {0}")]
+	UpstreamUDPSocket(std::io::Error),
 	#[error("request timeout")]
 	RequestTimeout,
 	#[error("processing failed: {0}")]
@@ -503,7 +507,9 @@ impl ProxyError {
 			ProxyError::UpstreamCallFailed(e) => external_upstream_message(e),
 			ProxyError::UpstreamCallTimeout | ProxyError::RequestTimeout => "request timeout",
 			ProxyError::UpstreamTCPCallFailed(e) => external_upstream_message(e),
-			ProxyError::UpstreamTCPProxy(_) => "upstream connection failed",
+			ProxyError::UpstreamTCPProxy(_) | ProxyError::UpstreamUDPSocket(_) => {
+				"upstream connection failed"
+			},
 			ProxyError::Http(_) => "invalid http",
 			ProxyError::ExtProc(_) => "external processing failed",
 			ProxyError::RateLimitExceeded { .. } => "rate limit exceeded",
@@ -629,6 +635,7 @@ impl ProxyError {
 			// Shouldn't happen on this path
 			ProxyError::UpstreamTCPCallFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::UpstreamTCPProxy(_) => StatusCode::INTERNAL_SERVER_ERROR,
+			ProxyError::UpstreamUDPSocket(_) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::MCP(mcp::Error::MethodNotAllowed) => StatusCode::METHOD_NOT_ALLOWED,
 			ProxyError::MCP(mcp::Error::GetStreamNotSupported) => StatusCode::METHOD_NOT_ALLOWED,
 			ProxyError::MCP(mcp::Error::InvalidAccept) => StatusCode::NOT_ACCEPTABLE,

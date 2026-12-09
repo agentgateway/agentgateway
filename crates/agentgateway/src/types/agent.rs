@@ -748,6 +748,8 @@ pub enum ListenerProtocol {
 	TLS(Option<ServerTLSConfig>),
 	/// Opaque TCP
 	TCP,
+	/// Opaque UDP
+	UDP,
 	HBONE,
 }
 
@@ -801,6 +803,7 @@ pub enum BindProtocol {
 	// Note: TLS can be TLS (passthrough or termination) or HTTPS
 	tls,
 	tcp,
+	udp,
 	/// Auto-detect protocol by peeking at the first byte of each connection.
 	/// If the byte is 0x16 (TLS ClientHello), dispatch as `tls`; otherwise as `http`.
 	auto,
@@ -838,6 +841,7 @@ pub enum TransportProtocol {
 	hbone,
 	tcp,
 	tls,
+	udp,
 }
 
 pub type ListenerKey = Strng;
@@ -1171,6 +1175,17 @@ pub struct TCPRoute {
 	// Can be a wildcard. Not applicable for TCP, only for TLS
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub hostnames: Vec<Strng>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub backends: Vec<TCPRouteBackendReference>,
+}
+
+#[apply(schema_ser_schema!)]
+pub struct UDPRoute {
+	// Internal name
+	pub key: RouteKey,
+	// User facing name of the route
+	#[serde(flatten)]
+	pub name: RouteName,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub backends: Vec<TCPRouteBackendReference>,
 }

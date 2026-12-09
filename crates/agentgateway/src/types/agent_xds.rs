@@ -1606,6 +1606,7 @@ fn listener_protocol_from_proto(
 		// TLS passthrough
 		(Protocol::Tls, None) => Ok(ListenerProtocol::TLS(None)),
 		(Protocol::Tcp, None) => Ok(ListenerProtocol::TCP),
+		(Protocol::Udp, None) => Ok(ListenerProtocol::UDP),
 		(Protocol::Hbone, None) => Ok(ListenerProtocol::HBONE),
 		(proto, tls) => Err(ProtoError::Generic(format!(
 			"protocol {:?} is incompatible with {}",
@@ -1637,6 +1638,7 @@ impl Bind {
 				proto::agent::bind::Protocol::Http => BindProtocol::http,
 				proto::agent::bind::Protocol::Tcp => BindProtocol::tcp,
 				proto::agent::bind::Protocol::Tls => BindProtocol::tls,
+				proto::agent::bind::Protocol::Udp => BindProtocol::udp,
 			},
 			tunnel_protocol: match proto::agent::bind::TunnelProtocol::try_from(s.tunnel_protocol)? {
 				proto::agent::bind::TunnelProtocol::Direct => TunnelProtocol::Direct,
@@ -1720,6 +1722,29 @@ impl TCPRoute {
 					inline_policies: Vec::new(),
 				})
 				.collect::<Vec<_>>(),
+		};
+		Ok((r, strng::new(&s.listener_key)))
+	}
+}
+
+impl UDPRoute {
+	pub fn from_xds(s: &proto::agent::UdpRoute) -> Result<(Self, ListenerKey), ProtoError> {
+		let r = UDPRoute {
+			key: strng::new(&s.key),
+			name: s
+				.name
+				.as_ref()
+				.ok_or(ProtoError::MissingRequiredField)?
+				.into(),
+			backends: s
+				.backends
+				.iter()
+				.map(|b| TCPRouteBackendReference {
+					weight: b.weight as usize,
+					backend: resolve_reference(b.backend.as_ref()),
+					inline_policies: Vec::new(),
+				})
+				.collect(),
 		};
 		Ok((r, strng::new(&s.listener_key)))
 	}

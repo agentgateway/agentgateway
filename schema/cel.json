@@ -1522,6 +1522,7 @@
           "enum": [
             "http",
             "tcp",
+            "udp",
             "a2a",
             "mcp",
             "llm"

@@ -67,6 +67,7 @@ type AgwCollections struct {
 	GRPCRoutesByNamespace   krt.Index[string, *gwv1.GRPCRoute]
 	TCPRoutes               krt.Collection[*gwv1.TCPRoute]
 	TLSRoutes               krt.Collection[*gwv1.TLSRoute]
+	UDPRoutes               krt.Collection[*gwv1.UDPRoute]
 	ReferenceGrants         krt.Collection[*gwv1b1.ReferenceGrant]
 	BackendTLSPolicies      krt.Collection[*gwv1.BackendTLSPolicy]
 	ListenerSets            krt.Collection[*gwv1.ListenerSet]
@@ -228,6 +229,7 @@ func NewAgwCollections(
 		XBackends:          xBackends,
 
 		TCPRoutes:       krt.WrapClient(kclient.NewDelayedInformer[*gwv1.TCPRoute](client, wellknown.TCPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/TCPRoutes")...),
+		UDPRoutes:       krt.WrapClient(kclient.NewDelayedInformer[*gwv1.UDPRoute](client, wellknown.UDPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/UDPRoutes")...),
 		ReferenceGrants: krt.WrapClient(kclient.NewFilteredDelayed[*gwv1b1.ReferenceGrant](client, wellknown.ReferenceGrantGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/ReferenceGrants")...),
 		// BackendTrafficPolicy?
 
