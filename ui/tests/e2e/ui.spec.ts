@@ -705,11 +705,15 @@ test('cost catalog checkbox adds and removes only its authorization rule', async
 		.click();
 	await page.getByRole('button', { name: /Advanced/ }).click();
 	await page.getByRole('button', { name: /Model policies/ }).click();
+	// A rule added but not yet applied survives ticking the checkbox.
+	await page.getByRole('button', { name: 'Add rule' }).click();
 	await checkbox.check();
+	await page.getByRole('button', { name: 'Apply authorization' }).click();
 	await page.getByRole('button', { name: 'Save model' }).click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
 	expect(savedRules(0)).toEqual([
 		{ allow: 'jwt.sub == "alice"' },
+		{ allow: 'request.path.startsWith("/v1/")' },
 		{ require: 'llm.costStatus != "missing"' }
 	]);
 
@@ -721,9 +725,13 @@ test('cost catalog checkbox adds and removes only its authorization rule', async
 	await page.getByRole('button', { name: /Model policies/ }).click();
 	await expect(checkbox).toBeChecked();
 	await checkbox.uncheck();
+	await page.getByRole('button', { name: 'Apply authorization' }).click();
 	await page.getByRole('button', { name: 'Save model' }).click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
-	expect(savedRules(1)).toEqual([{ allow: 'jwt.sub == "alice"' }]);
+	expect(savedRules(1)).toEqual([
+		{ allow: 'jwt.sub == "alice"' },
+		{ allow: 'request.path.startsWith("/v1/")' }
+	]);
 });
 
 test('cost catalog checkbox reads grouped authorization rules', async ({ page }) => {
@@ -741,6 +749,7 @@ test('cost catalog checkbox reads grouped authorization rules', async ({ page })
 	await page.getByRole('button', { name: /Advanced/ }).click();
 	await page.getByRole('button', { name: /Model policies/ }).click();
 	await page.getByRole('checkbox', { name: 'Block models missing from the cost catalog' }).check();
+	await page.getByRole('button', { name: 'Apply authorization' }).click();
 	await page.getByRole('button', { name: 'Save model' }).click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);

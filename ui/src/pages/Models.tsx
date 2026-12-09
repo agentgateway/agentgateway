@@ -1,5 +1,5 @@
 import { createLink } from '@tanstack/react-router';
-import { Button, Checkbox, Input, InputNumber, Table, Tag } from 'antd';
+import { Button, Input, InputNumber, Table, Tag } from 'antd';
 import {
 	Activity,
 	FileText,
@@ -101,10 +101,7 @@ import {
 	virtualModelSummary
 } from '@/pages/models/virtualModelUtils';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
-import {
-	AuthorizationPolicyEditor,
-	authorizationRules
-} from '@/policies/AuthorizationPolicyEditor';
+import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { cleanEmpty, parseYamlText, toYamlText } from '@/policies/policyUtils';
@@ -1149,19 +1146,10 @@ function ModelPoliciesInline(props: {
 					defaultOpen={Boolean(props.model.authorization)}
 				>
 					<div className="policy-editor-stack compact">
-						<Checkbox
-							checked={hasCostCatalogRule(props.authorization)}
-							onChange={event =>
-								props.setAuthorization(
-									withCostCatalogRule(props.authorization, event.target.checked)
-								)
-							}
-						>
-							Block models missing from the cost catalog
-						</Checkbox>
 						<AuthorizationPolicyEditor
 							key={JSON.stringify(props.authorization ?? null)}
 							authorization={props.authorization}
+							ruleToggle={costCatalogToggle}
 							saving={false}
 							onSave={props.setAuthorization}
 						/>
@@ -1992,21 +1980,10 @@ function expressionMap(value: LlmModel['transformation']): Record<string, string
 }
 
 // Require, not allow: an allow rule would admit requests the model's other allow rules reject.
-const costCatalogRule = { require: 'llm.costStatus != "missing"' };
-
-function hasCostCatalogRule(value: AuthorizationDraft | null) {
-	return authorizationRules(value).some(
-		rule => typeof rule === 'object' && rule.require === costCatalogRule.require
-	);
-}
-
-function withCostCatalogRule(value: AuthorizationDraft | null, enabled: boolean) {
-	const rules = authorizationRules(value).filter(
-		rule => typeof rule !== 'object' || rule.require !== costCatalogRule.require
-	);
-	if (enabled) rules.push(costCatalogRule);
-	return rules.length ? { ...value, rules } : null;
-}
+const costCatalogToggle = {
+	label: 'Block models missing from the cost catalog',
+	rule: { effect: 'require', expression: 'llm.costStatus != "missing"' }
+} as const;
 
 function authorizationSummary(value: AuthorizationDraft | null | undefined) {
 	const rules = Array.isArray(value?.rules) ? value.rules : [];

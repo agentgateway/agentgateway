@@ -1,5 +1,5 @@
 import Editor from '@monaco-editor/react';
-import { Button, Tag } from 'antd';
+import { Button, Checkbox, Tag } from 'antd';
 import { Braces, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import type * as Monaco from 'monaco-editor';
 import { useState } from 'react';
@@ -40,6 +40,8 @@ export function AuthorizationPolicyEditor(props: {
 	formId?: string;
 	authorization: AuthorizationDraft | null | undefined;
 	newRuleExpression?: string;
+	/** A checkbox that adds or removes one fixed rule from the draft. */
+	ruleToggle?: { label: string; rule: AuthzRule };
 	saving: boolean;
 	onSave: (authorization: AuthorizationDraft) => void;
 }) {
@@ -50,6 +52,13 @@ export function AuthorizationPolicyEditor(props: {
 	const [summaryError, setSummaryError] = useState<string | null>(null);
 	const merged = useMergedEdits(props.authorization, buildAuthorization(rules));
 	const rows = useRowKeys(rules.length);
+	const toggle = props.ruleToggle;
+	const toggleIndex = toggle
+		? rules.findIndex(
+				rule =>
+					rule.effect === toggle.rule.effect && rule.expression.trim() === toggle.rule.expression
+			)
+		: -1;
 
 	function addRule() {
 		setRules(current => [
@@ -123,6 +132,18 @@ export function AuthorizationPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
+			{toggle ? (
+				<Checkbox
+					checked={toggleIndex >= 0}
+					onChange={event => {
+						if (!event.target.checked) return removeRule(toggleIndex);
+						setRules(current => [...current, toggle.rule]);
+						setSummaryError(null);
+					}}
+				>
+					{toggle.label}
+				</Checkbox>
+			) : null}
 			<div className="authz-rule-toolbar">
 				<div>
 					<strong>
@@ -283,11 +304,6 @@ function initialRules(authorization: AuthorizationDraft | null | undefined): Aut
 			expression
 		}))
 	];
-}
-
-/** The rules in list form, whether saved as a list or grouped by effect. */
-export function authorizationRules(authorization: AuthorizationDraft | null | undefined) {
-	return buildAuthorization(initialRules(authorization)).rules;
 }
 
 function buildAuthorization(rules: AuthzRule[]): AuthorizationDraft {
