@@ -271,7 +271,7 @@ pub fn parse_config(
 			.unwrap_or(false);
 		Some(caclient::Config {
 			address: addr,
-			secret_ttl: Duration::from_secs(86400),
+			secret_ttl: parse_duration("SECRET_TTL")?.unwrap_or(Duration::from_secs(86400)),
 			identity: Identity::Spiffe {
 				trust_domain: td.into(),
 				namespace: ns.into(),

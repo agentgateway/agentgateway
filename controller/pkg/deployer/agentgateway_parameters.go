@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"istio.io/istio/pkg/kube/kclient"
@@ -74,8 +75,9 @@ func istioEnabledForGateway(gtw *AgentgatewayHelmGateway, cols *agwplugins.AgwCo
 
 // ResolveIstioIntegration finalizes the gateway's Istio block. It runs after AGWP params are applied
 // so per-gateway spec.istio values take precedence. When integration is enabled it seeds any unset
-// control-plane mesh values (cluster ID, network, CA address) and infers the trust domain from mesh
-// config; when disabled it clears the block so the deployment renders without Istio.
+// control-plane mesh values (cluster ID, network, CA address), infers the trust domain from mesh
+// config and sets the mesh proxyMetadata as env vars unless the params set them; when disabled it
+// clears the block so the deployment renders without Istio.
 func ResolveIstioIntegration(gtw *AgentgatewayHelmGateway, cols *agwplugins.AgwCollections) {
 	if gtw == nil || cols == nil {
 		return
@@ -104,12 +106,27 @@ func ResolveIstioIntegration(gtw *AgentgatewayHelmGateway, cols *agwplugins.AgwC
 		}
 	}
 
-	// Inherit the mesh trust domain only when the params didn't set one.
-	if gtw.Istio.TrustDomain == "" && cols.MeshConfig != nil {
-		if mc := cols.MeshConfig.Get(); mc != nil && mc.MeshConfig != nil {
-			gtw.Istio.TrustDomain = mc.MeshConfig.GetTrustDomain()
-		}
+	if cols.MeshConfig == nil {
+		return
 	}
+	mc := cols.MeshConfig.Get()
+	if mc == nil || mc.MeshConfig == nil {
+		return
+	}
+	// Inherit the mesh trust domain only when the params didn't set one.
+	if gtw.Istio.TrustDomain == "" {
+		gtw.Istio.TrustDomain = mc.MeshConfig.GetTrustDomain()
+	}
+	gtw.Env = mergeEnvVars(proxyMetadataEnv(mc.MeshConfig.GetDefaultConfig().GetProxyMetadata()), gtw.Env)
+}
+
+// proxyMetadataEnv turns the mesh proxyMetadata into env vars, sorted by name.
+func proxyMetadataEnv(metadata map[string]string) []corev1.EnvVar {
+	env := make([]corev1.EnvVar, 0, len(metadata))
+	for _, name := range slices.Sorted(maps.Keys(metadata)) {
+		env = append(env, corev1.EnvVar{Name: name, Value: metadata[name]})
+	}
+	return env
 }
 
 // ResolveSpiffeIntegration finalizes the gateway's SPIFFE block. It runs after AGWP params are

@@ -144,6 +144,8 @@ spec:
           value: cluster-1
         - name: NETWORK
           value: network-1
+        - name: SECRET_TTL
+          value: 5m
         image: cr.agentgateway.dev/agentgateway:99.99.99
         name: agentgateway
         ports:
