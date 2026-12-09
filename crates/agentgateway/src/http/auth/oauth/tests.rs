@@ -394,6 +394,89 @@ async fn token_exchange_client_rejects_mismatched_issued_type_without_token_type
 	assert!(error.to_string().contains("expected"), "got: {error}");
 }
 
+#[tokio::test]
+async fn token_exchange_client_rejects_id_jag_requested_type() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "id-jag-assertion",
+		"token_type": "N_A",
+		"issued_token_type": TOKEN_TYPE_ID_JAG,
+	})))
+	.await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: Some(TOKEN_TYPE_ID_JAG),
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(error, FetchError::Backend(BackendAuthError::Local(_))),
+		"got: {error:?}"
+	);
+	assert!(endpoint.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn token_exchange_client_rejects_issued_id_jag_without_requested_type() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "id-jag-assertion",
+		"issued_token_type": TOKEN_TYPE_ID_JAG,
+	})))
+	.await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: None,
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(
+		error.to_string().contains("not a backend credential"),
+		"got: {error}"
+	);
+}
+
+#[tokio::test]
+async fn oauth_token_exchange_rejects_issued_id_jag_labeled_bearer() {
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "id-jag-assertion",
+		"token_type": "Bearer",
+		"issued_token_type": TOKEN_TYPE_ID_JAG,
+	})))
+	.await;
+	let error = fetch_token(
+		&policy_client(),
+		&auth(endpoint(&mock)),
+		exchange_req("subj-jwt", TOKEN_TYPE_ACCESS),
+	)
+	.await
+	.unwrap_err();
+	assert!(
+		error.to_string().contains("not a backend credential"),
+		"got: {error}"
+	);
+}
+
 fn assert_proto_err_contains(proto: proto::OAuthTokenExchange, expected: &str) {
 	let err = OAuthTokenExchangeAuth::from_proto(proto, &mut Diagnostics::default()).unwrap_err();
 	assert!(

@@ -171,6 +171,19 @@ impl TokenResponse {
 					);
 				}
 			}
+			if self
+				.issued_token_type
+				.as_deref()
+				.and_then(OAuthTokenType::from_urn)
+				== Some(OAuthTokenType::IdJag)
+			{
+				return Err(
+					BackendAuthError::credential_provider(anyhow!(
+						"token exchange returned an id-jag, which is not a backend credential"
+					))
+					.into(),
+				);
+			}
 			if let (Some(expected), Some(issued)) = (expected_issued_token_type, &self.issued_token_type)
 			{
 				let issued = OAuthTokenType::from_urn(issued).ok_or_else(|| {
