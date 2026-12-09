@@ -58,6 +58,7 @@ pub struct TLSConnectionInfo {
 	pub src_identity: Option<super::tls::TlsInfo>,
 	pub server_name: Option<String>,
 	pub negotiated_alpn: Option<Alpn>,
+	pub handshake: Option<Arc<super::tls::TlsHandshakeInfo>>,
 }
 
 #[derive(Debug, Clone)]
@@ -223,6 +224,7 @@ impl Socket {
 			metrics,
 			tls,
 			Some(crate::transport::tls::PeerIdentityMode::Istio),
+			None,
 		)
 	}
 
@@ -231,6 +233,7 @@ impl Socket {
 		metrics: Metrics,
 		tls: TlsStream<Box<SocketType>>,
 		peer_identity: Option<crate::transport::tls::PeerIdentityMode>,
+		handshake: Option<Arc<crate::transport::tls::TlsHandshakeInfo>>,
 	) -> anyhow::Result<Self> {
 		// Nested TLS termination must not replace an identity authenticated by an
 		// outer layer, such as the Istio mTLS connection carrying HBONE.
@@ -252,6 +255,7 @@ impl Socket {
 				}),
 				negotiated_alpn: ssl.alpn_protocol().map(Alpn::from),
 				server_name,
+				handshake,
 			}
 		};
 		ext.insert(info);

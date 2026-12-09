@@ -308,7 +308,14 @@ pub struct SourceContext {
 	/// The (Istio SPIFFE) identity of the downstream connection, if available.
 	#[serde(flatten, default, deserialize_with = "none_if_empty")]
 	#[dynamic(flatten)]
-	pub tls: Option<crate::transport::tls::TlsInfo>,
+	pub tls_info: Option<crate::transport::tls::TlsInfo>,
+	/// The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:
+	/// the cipher suites and key exchange groups the client offered, and the version, cipher suite
+	/// and key exchange group that were negotiated. Absent on a plaintext connection and on TLS
+	/// passed through to the backend.
+	#[serde(default, rename = "tls", skip_serializing_if = "Option::is_none")]
+	#[dynamic(rename = "tls")]
+	pub tls_handshake: Option<Arc<crate::transport::tls::TlsHandshakeInfo>>,
 	/// The workload context of the downstream connection, resolved from the
 	/// workload discovery store by source IP. Available when the source pod is
 	/// known to the controller's workload discovery store.
@@ -372,7 +379,7 @@ pub struct WorkloadContext {
 impl SourceContext {
 	pub fn from_tcp_connection(
 		tcp: &crate::transport::stream::TCPConnectionInfo,
-		tls: Option<crate::transport::tls::TlsInfo>,
+		tls_info: Option<crate::transport::tls::TlsInfo>,
 		unverified_workload: Option<WorkloadContext>,
 	) -> Self {
 		let raw_peer_addr = tcp.raw_peer_addr.unwrap_or(tcp.peer_addr);
@@ -381,7 +388,8 @@ impl SourceContext {
 			port: tcp.peer_addr.port(),
 			raw_address: raw_peer_addr.ip(),
 			raw_port: raw_peer_addr.port(),
-			tls,
+			tls_info,
+			tls_handshake: None,
 			unverified_workload,
 			connect_headers: http::HeaderMap::new(),
 		}
@@ -2568,7 +2576,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 			port: 12345,
 			raw_address: "127.0.0.1".parse().unwrap(),
 			raw_port: 12345,
-			tls: Some(TlsInfo {
+			tls_info: Some(TlsInfo {
 				identity: None,
 				spiffe_id: None,
 				subject_alt_names: vec!["san".into()],
@@ -2577,6 +2585,16 @@ pub fn full_example_executor() -> ExecutorSerde {
 				subject_cn: Some("cn".into()),
 				certificate: Default::default(),
 			}),
+			tls_handshake: Some(Arc::new(crate::transport::tls::TlsHandshakeInfo {
+				version: Some("1.3".into()),
+				cipher_suite: Some("TLS13_AES_256_GCM_SHA384".into()),
+				key_exchange_group: Some("X25519_MLKEM768".into()),
+				offered_cipher_suites: vec![
+					"TLS13_AES_128_GCM_SHA256".into(),
+					"TLS13_AES_256_GCM_SHA384".into(),
+				],
+				offered_key_exchange_groups: vec!["X25519_MLKEM768".into(), "X25519".into()],
+			})),
 			unverified_workload: Some(WorkloadContext {
 				name: "pod-1".into(),
 				namespace: "ns-1".into(),

@@ -166,6 +166,12 @@
 |`source.subject`|string|The subject from the downstream certificate, if available.|
 |`source.subjectCn`|string|The CN of the subject from the downstream certificate, if available.|
 |`source.certificate`|string|PEM of the downstream client certificate. Present only when the client presented a certificate during the TLS handshake.|
+|`source.tls`|object|The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:<br>the cipher suites and key exchange groups the client offered, and the version, cipher suite<br>and key exchange group that were negotiated. Absent on a plaintext connection and on TLS<br>passed through to the backend.|
+|`source.tls.version`|string|The negotiated protocol version: `1.3` or `1.2`.|
+|`source.tls.cipherSuite`|string|The negotiated cipher suite, such as `TLS13_AES_256_GCM_SHA384` or<br>`TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`.|
+|`source.tls.keyExchangeGroup`|string|The negotiated key exchange group, such as `X25519_MLKEM768` or `X25519`. Absent when the<br>handshake ran no key exchange, as when a TLS 1.2 session is resumed.|
+|`source.tls.offeredCipherSuites`|[]string|The cipher suites the client offered, in the client's order of preference, without GREASE<br>values, and at most the first 64. A client that offers TLS 1.3 lists at least one TLS 1.3<br>suite, one whose name starts with `TLS13_`.|
+|`source.tls.offeredKeyExchangeGroups`|[]string|The key exchange groups the client offered (its `supported_groups` extension), in the<br>client's order of preference, without GREASE values, and at most the first 64.|
 |`source.unverifiedWorkload`|object|The workload context of the downstream connection, resolved from the<br>workload discovery store by source IP. Available when the source pod is<br>known to the controller's workload discovery store.<br><br>Fields are nested under `unverified` to signal that they are derived<br>from the source IP (not cryptographically authenticated). Policy<br>authors should prefer `source.identity.*` for trust-sensitive checks.|
 |`source.unverifiedWorkload.name`|string|The pod name of the source workload.|
 |`source.unverifiedWorkload.namespace`|string|The namespace of the source workload.|
