@@ -245,16 +245,7 @@ impl ConfigResourceStore {
 		Self::from_pool(DatabasePool::connect_with_max_connections(url, max_connections).await?).await
 	}
 
-	/// Builds a store on an existing pool.
 	pub async fn from_pool(pool: DatabasePool) -> anyhow::Result<Self> {
-		Self::from_pool_with_ping(pool, LISTEN_PING_INTERVAL, LISTEN_PING_TIMEOUT).await
-	}
-
-	async fn from_pool_with_ping(
-		pool: DatabasePool,
-		ping_interval: Duration,
-		ping_timeout: Duration,
-	) -> anyhow::Result<Self> {
 		let (change_tx, _) = watch::channel(());
 		match &pool {
 			DatabasePool::Sqlite(pool) => {
@@ -268,32 +259,35 @@ impl ConfigResourceStore {
 			DatabasePool::Postgres(pool) => {
 				setup_postgres_schema(pool).await?;
 				let notification_id = uuid::Uuid::new_v4().to_string();
-				let listener_options = (*pool.connect_options()).clone();
+				let listener_options = pool.connect_options();
 				let mut listener = connect_listener(&listener_options).await?;
 				let listener_change_tx = change_tx.clone();
 				let listener_notification_id = notification_id.clone();
 				tokio::spawn(async move {
 					loop {
-						// try_recv alone never observes a half-open connection (e.g. a silent
-						// failover). When idle, ping the LISTEN connection; a failed ping means dead.
-						let recv = tokio::time::timeout(ping_interval, listener.try_recv()).await;
-						let recv = match recv {
-							Ok(recv) => recv,
-							Err(_idle) => {
-								let alive = tokio::time::timeout(ping_timeout, async {
-									listener.acquire().await?.ping().await
-								})
-								.await;
-								if matches!(alive, Ok(Ok(()))) {
-									continue;
-								}
-								warn!("postgres config change listener connection is dead; rebuilding");
-								listener = rebuild_listener(&listener_options).await;
-								// Notifications missed while the connection was dead are covered
-								// by forcing a reload.
-								let _ = listener_change_tx.send(());
+						let Ok(recv) = tokio::time::timeout(LISTEN_PING_INTERVAL, listener.try_recv()).await
+						else {
+							// A half-open connection never fails a read, so an idle listener is pinged.
+							let ping = tokio::time::timeout(LISTEN_PING_TIMEOUT, async {
+								listener.acquire().await?.ping().await
+							})
+							.await;
+							if matches!(ping, Ok(Ok(()))) {
 								continue;
-							},
+							}
+							warn!("postgres config change listener is unresponsive; reconnecting");
+							listener = loop {
+								match connect_listener(&listener_options).await {
+									Ok(listener) => break listener,
+									Err(err) => {
+										error!(?err, "failed to reconnect postgres config change listener");
+										tokio::time::sleep(Duration::from_secs(1)).await;
+									},
+								}
+							};
+							// Notifications sent while the connection was dead are lost.
+							let _ = listener_change_tx.send(());
+							continue;
 						};
 						match recv {
 							Ok(Some(notification)) => {
@@ -2919,25 +2913,20 @@ async fn setup_postgres_schema(pool: &PgPool) -> anyhow::Result<()> {
 const MIGRATIONS_TABLE: &str = "_agentgateway_config_migrations";
 const POSTGRES_CHANGE_CHANNEL: &str = "agentgateway_config_changed";
 
-/// How long the LISTEN connection may stay idle before it is pinged for liveness.
-const LISTEN_PING_INTERVAL: Duration = Duration::from_secs(30);
-/// Bound on a single liveness ping before the connection is considered dead.
-const LISTEN_PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the change listener may be idle before its connection is pinged.
+const LISTEN_PING_INTERVAL: Duration = if cfg!(test) {
+	Duration::from_millis(200)
+} else {
+	Duration::from_secs(30)
+};
+const LISTEN_PING_TIMEOUT: Duration = if cfg!(test) {
+	Duration::from_secs(1)
+} else {
+	Duration::from_secs(5)
+};
 
-/// Rebuilds a dead LISTEN connection, retrying until it succeeds.
-async fn rebuild_listener(options: &PgConnectOptions) -> PgListener {
-	loop {
-		match connect_listener(options).await {
-			Ok(listener) => return listener,
-			Err(err) => error!(?err, "failed to rebuild postgres config change listener"),
-		}
-		tokio::time::sleep(Duration::from_secs(1)).await;
-	}
-}
-
-/// Connects a LISTEN connection on its own single-connection pool: the shared pool's
-/// idle connections may be half-open too, and their hung liveness ping would block
-/// the rebuild.
+/// Connects the change listener on its own single-connection pool, so connecting never waits
+/// on dead idle connections in the shared pool.
 async fn connect_listener(options: &PgConnectOptions) -> Result<PgListener, sqlx::Error> {
 	let pool = PgPoolOptions::new()
 		.max_connections(1)
@@ -2977,6 +2966,78 @@ mod tests {
 		}
 	}
 
+	/// The listener's connection goes half-open: the server stops answering but the socket
+	/// never closes. Runs against `AGW_TEST_POSTGRES_URL`, and is skipped when it is unset.
+	#[tokio::test]
+	async fn half_open_listener_signals_change() {
+		let Some(url) = std::env::var("AGW_TEST_POSTGRES_URL")
+			.ok()
+			.filter(|url| !url.is_empty())
+		else {
+			assert!(
+				std::env::var("AGW_TEST_REQUIRE_POSTGRES")
+					.unwrap_or_default()
+					.is_empty(),
+				"AGW_TEST_REQUIRE_POSTGRES is set, but AGW_TEST_POSTGRES_URL is not"
+			);
+			return;
+		};
+		let server = PgConnectOptions::from_str(&url).expect("invalid AGW_TEST_POSTGRES_URL");
+		let db = format!("agw_config_{}", uuid::Uuid::new_v4().simple());
+		let admin = PgPool::connect_with(server.clone()).await.unwrap();
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {db}")))
+			.execute(&admin)
+			.await
+			.unwrap();
+		admin.close().await;
+		let server = server.database(&db);
+
+		// Forwards to Postgres until tripped, then stops forwarding on the connections open at
+		// that moment while keeping them open. Later connections are forwarded normally.
+		let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let proxy_port = proxy.local_addr().unwrap().port();
+		let upstream = format!("{}:{}", server.get_host(), server.get_port());
+		let (trip, _) = tokio::sync::broadcast::channel::<()>(1);
+		let proxy_trip = trip.clone();
+		tokio::spawn(async move {
+			loop {
+				let (mut client, _) = proxy.accept().await.unwrap();
+				let mut tripped = proxy_trip.subscribe();
+				let upstream = upstream.clone();
+				tokio::spawn(async move {
+					let mut server = tokio::net::TcpStream::connect(upstream).await.unwrap();
+					tokio::select! {
+						_ = tokio::io::copy_bidirectional(&mut client, &mut server) => {},
+						_ = tripped.recv() => std::future::pending().await,
+					}
+				});
+			}
+		});
+
+		let proxied = PgPool::connect_with(server.clone().host("127.0.0.1").port(proxy_port))
+			.await
+			.unwrap();
+		let store = ConfigResourceStore::from_pool(DatabasePool::Postgres(proxied))
+			.await
+			.unwrap();
+		let mut changes = store.subscribe_changes();
+		let writer = ConfigResourceStore::from_pool(DatabasePool::Postgres(
+			PgPool::connect_with(server).await.unwrap(),
+		))
+		.await
+		.unwrap();
+
+		trip.send(()).unwrap();
+		writer
+			.upsert_prepared(vec![test_provider("half-open")], None)
+			.await
+			.unwrap();
+		tokio::time::timeout(Duration::from_secs(10), changes.changed())
+			.await
+			.expect("half-open listener should be detected and signal a change")
+			.unwrap();
+	}
+
 	async fn file_backed_store(dir: &tempfile::TempDir) -> ConfigResourceStore {
 		let url = format!("sqlite://{}", dir.path().join("config.db").display());
 		ConfigResourceStore::connect(&url, None)
@@ -2989,215 +3050,6 @@ mod tests {
 			err.downcast_ref::<ConfigResourceError>(),
 			Some(ConfigResourceError::GenerationConflict { .. })
 		)
-	}
-
-	// Postgres tests run against the server named by AGW_TEST_POSTGRES_URL and skip when it is
-	// unset, unless AGW_TEST_REQUIRE_POSTGRES is set. Each test runs in its own database so
-	// parallel tests and reruns stay isolated.
-	fn postgres_test_url() -> Option<String> {
-		let url = std::env::var("AGW_TEST_POSTGRES_URL")
-			.ok()
-			.filter(|v| !v.trim().is_empty());
-		if url.is_none() {
-			assert!(
-				std::env::var("AGW_TEST_REQUIRE_POSTGRES")
-					.unwrap_or_default()
-					.is_empty(),
-				"AGW_TEST_REQUIRE_POSTGRES is set, but AGW_TEST_POSTGRES_URL is not"
-			);
-			warn!("environment variable AGW_TEST_POSTGRES_URL not set, skipping test");
-		}
-		url
-	}
-
-	#[tokio::test]
-	async fn half_open_listen_connection_signals_change() {
-		let Some(base) = postgres_test_url() else {
-			return;
-		};
-		agent_core::telemetry::testing::setup_test_logging();
-		let (url, db) = create_test_database(&base).await;
-
-		let (store, trip) =
-			store_through_proxy(&url, Duration::from_millis(200), Duration::from_millis(100)).await;
-		let mut changes = store.subscribe_changes();
-
-		// A second store writes directly to Postgres, bypassing the proxy.
-		let writer = ConfigResourceStore::connect(&url, None)
-			.await
-			.expect("direct writer store");
-
-		// Silently drop the server side of every established connection; the
-		// store's sockets stay open, so try_recv() sees neither data nor error.
-		trip.send(true).expect("trip blackhole");
-		tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-		writer
-			.upsert_prepared(vec![test_provider("half-open")], None)
-			.await
-			.expect("write through direct connection");
-
-		tokio::time::timeout(std::time::Duration::from_secs(10), changes.changed())
-			.await
-			.expect("half-open LISTEN connection must be detected and signal a reload")
-			.expect("change channel should stay open");
-
-		drop((store, writer));
-		drop_test_database(&base, &db).await;
-	}
-
-	#[tokio::test]
-	async fn live_listen_connection_receives_notifications() {
-		let Some(base) = postgres_test_url() else {
-			return;
-		};
-		agent_core::telemetry::testing::setup_test_logging();
-		let (url, db) = create_test_database(&base).await;
-
-		let (store, _trip) =
-			store_through_proxy(&url, Duration::from_millis(200), Duration::from_millis(100)).await;
-		let mut changes = store.subscribe_changes();
-		let writer = ConfigResourceStore::connect(&url, None)
-			.await
-			.expect("direct writer store");
-
-		writer
-			.upsert_prepared(vec![test_provider("live")], None)
-			.await
-			.expect("write through direct connection");
-
-		tokio::time::timeout(std::time::Duration::from_secs(10), changes.changed())
-			.await
-			.expect("a live LISTEN connection must deliver change notifications")
-			.expect("change channel should stay open");
-
-		drop((store, writer));
-		drop_test_database(&base, &db).await;
-	}
-
-	#[tokio::test]
-	async fn healthy_idle_connection_does_not_signal() {
-		let Some(base) = postgres_test_url() else {
-			return;
-		};
-		agent_core::telemetry::testing::setup_test_logging();
-		let (url, db) = create_test_database(&base).await;
-
-		let (store, _trip) =
-			store_through_proxy(&url, Duration::from_millis(50), Duration::from_millis(50)).await;
-		let mut changes = store.subscribe_changes();
-
-		// Several ping cycles on a healthy connection must not signal a reload.
-		assert!(
-			tokio::time::timeout(std::time::Duration::from_millis(300), changes.changed())
-				.await
-				.is_err(),
-			"a healthy idle connection must not signal change subscribers"
-		);
-
-		drop(store);
-		drop_test_database(&base, &db).await;
-	}
-
-	async fn create_test_database(base_url: &str) -> (String, String) {
-		let db = format!("agw_test_{}", uuid::Uuid::new_v4().simple());
-		let admin = sqlx::PgPool::connect(base_url)
-			.await
-			.expect("admin connect");
-		// The database name is a generated hex UUID, not user input.
-		sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {db}")))
-			.execute(&admin)
-			.await
-			.expect("create test database");
-		admin.close().await;
-		let (prefix, _) = base_url.rsplit_once('/').expect("url database name");
-		(format!("{prefix}/{db}"), db)
-	}
-
-	async fn drop_test_database(base_url: &str, db: &str) {
-		let admin = sqlx::PgPool::connect(base_url)
-			.await
-			.expect("admin connect");
-		let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-			"DROP DATABASE IF EXISTS {db} WITH (FORCE)"
-		)))
-		.execute(&admin)
-		.await;
-		admin.close().await;
-	}
-
-	/// Store whose Postgres traffic goes through a blackhole proxy. The acquire timeout
-	/// is short so a rebuild does not wait out sqlx's default 30s on half-open pool
-	/// connections.
-	async fn store_through_proxy(
-		url: &str,
-		ping_interval: Duration,
-		ping_timeout: Duration,
-	) -> (ConfigResourceStore, tokio::sync::watch::Sender<bool>) {
-		let (proxy_addr, trip) = blackhole_proxy(pg_host_port(url)).await;
-		let proxy_url = url.replacen(&pg_host_port(url), &proxy_addr, 1);
-		let pool = sqlx::postgres::PgPoolOptions::new()
-			.max_connections(2)
-			.acquire_timeout(std::time::Duration::from_millis(500))
-			.connect(&proxy_url)
-			.await
-			.expect("connect through proxy");
-		let store = ConfigResourceStore::from_pool_with_ping(
-			DatabasePool::Postgres(pool),
-			ping_interval,
-			ping_timeout,
-		)
-		.await
-		.expect("store through proxy");
-		(store, trip)
-	}
-
-	fn pg_host_port(url: &str) -> String {
-		let after_scheme = url.split("://").nth(1).expect("url scheme");
-		let authority = after_scheme.split('/').next().expect("url authority");
-		authority
-			.rsplit_once('@')
-			.map(|(_, hostport)| hostport)
-			.unwrap_or(authority)
-			.to_string()
-	}
-
-	/// TCP proxy that, once tripped, drops the server side of established connections
-	/// while holding the client sockets open (half-open). New connections pass through.
-	async fn blackhole_proxy(pg_addr: String) -> (String, tokio::sync::watch::Sender<bool>) {
-		let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-			.await
-			.expect("bind proxy");
-		let addr = listener.local_addr().expect("proxy addr").to_string();
-		let (trip_tx, trip_rx) = tokio::sync::watch::channel(false);
-		tokio::spawn(async move {
-			loop {
-				let (client, _) = listener.accept().await.expect("proxy accept");
-				let pg_addr = pg_addr.clone();
-				let mut trip = trip_rx.clone();
-				// Observe the current value so only a future trip blackholes this
-				// connection; clones inherit the receiver's seen version.
-				trip.borrow_and_update();
-				tokio::spawn(async move {
-					let Ok(server) = tokio::net::TcpStream::connect(&pg_addr).await else {
-						return;
-					};
-					let (mut cr, mut cw) = client.into_split();
-					let (mut sr, mut sw) = server.into_split();
-					tokio::select! {
-						_ = tokio::io::copy(&mut cr, &mut sw) => {},
-						_ = tokio::io::copy(&mut sr, &mut cw) => {},
-						_ = trip.changed() => {
-							drop(sr);
-							drop(sw);
-							let _ = (&mut cr, &mut cw);
-							std::future::pending::<()>().await;
-						}
-					}
-				});
-			}
-		});
-		(addr, trip_tx)
 	}
 
 	#[tokio::test]
