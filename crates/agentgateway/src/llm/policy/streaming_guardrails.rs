@@ -363,6 +363,7 @@ impl GuardedSseBody {
 		if let Some(choices) = v.get("choices").and_then(|c| c.as_array()) {
 			for delta in choices.iter().filter_map(|c| c.get("delta")) {
 				out.text.extend(str_at(delta, "content"));
+				out.text.extend(str_at(delta, "refusal"));
 				out.reasoning.extend(str_at(delta, "reasoning"));
 				out.reasoning.extend(str_at(delta, "reasoning_content"));
 				for detail in delta
@@ -1061,5 +1062,25 @@ mod tests {
 			mode: FailureMode::FailOpen,
 		})];
 		assert!(evaluate_window(&mut evs, "some text").await.is_none());
+	}
+
+	#[tokio::test]
+	async fn test_refusal_delta_is_evaluated_by_streaming_guardrail() {
+		let chunk = sse_bytes(
+			r#"{"id":"resp_1","object":"chat.completion.chunk","created":1,"model":"gpt-5","choices":[{"index":0,"delta":{"role":"assistant","refusal":"secret token leaked"},"finish_reason":null}]}"#,
+		);
+		let done = sse_bytes("[DONE]");
+		let body = make_body(vec![chunk, done]);
+
+		let guarded = GuardedSseBody::new(
+			body,
+			vec![Box::new(pattern_evaluator("secret token"))],
+			1024 * 1024,
+			None,
+		);
+
+		let bytes = guarded.collect().await.unwrap().to_bytes();
+		assert!(contains(&bytes, b"guardrail_blocked"));
+		assert!(!contains(&bytes, b"secret token"));
 	}
 }

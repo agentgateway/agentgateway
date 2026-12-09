@@ -1,0 +1,88 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/responses/custom-tool.json
+info:
+  id: resp_123
+  status: completed
+  model: gpt-5.6-luna
+  output:
+    - type: custom_tool_call
+      id: ctc_123
+      call_id: call_123
+      name: exec
+      input: "{\"cmd\":\"echo\"}"
+  usage:
+    input_tokens: 10
+    input_tokens_details:
+      cached_tokens: 4
+    output_tokens: 5
+    output_tokens_details:
+      reasoning_tokens: 0
+    total_tokens: 15
+---
+{
+  "response": {
+    "model": "gpt-5.6-luna",
+    "usage": {
+      "prompt_tokens": 10,
+      "completion_tokens": 5,
+      "total_tokens": 15,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens_details": {
+        "cached_tokens": 4
+      }
+    },
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_123",
+              "type": "custom",
+              "custom": {
+                "name": "exec",
+                "input": "{\"cmd\":\"echo\"}"
+              }
+            }
+          ]
+        },
+        "index": 0,
+        "finish_reason": "tool_calls"
+      }
+    ],
+    "id": "[id]",
+    "object": "chat.completion",
+    "created": "[date]"
+  },
+  "parsed": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "total_tokens": 15,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 4,
+    "provider_model": "gpt-5.6-luna",
+    "response_id": "resp_123",
+    "finish_reasons": [
+      "tool_calls"
+    ],
+    "output_messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_call",
+            "id": "call_123",
+            "name": "exec",
+            "arguments": {
+              "cmd": "echo"
+            }
+          }
+        ],
+        "finish_reason": "tool_calls"
+      }
+    ]
+  }
+}

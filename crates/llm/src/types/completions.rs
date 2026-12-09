@@ -507,15 +507,21 @@ fn extract_output_messages(choices: &[Choice]) -> Option<Vec<OutputMessage>> {
 				.and_then(|v| v.as_array())
 			{
 				for (idx, tc_item) in tc_array.iter().enumerate() {
-					if let Some(function) = tc_item.get("function").and_then(|v| v.as_object()) {
+					let call = tc_item
+						.get("function")
+						.map(|call| (call, "arguments"))
+						.or_else(|| tc_item.get("custom").map(|call| (call, "input")));
+					if let Some((call, payload)) = call
+						&& let Some(call) = call.as_object()
+					{
 						let id = tc_item
 							.get("id")
 							.and_then(|v| v.as_str())
 							.map(strng::new)
 							.unwrap_or_else(|| format!("tool_call_{idx}").into());
-						let name = function.get("name").and_then(|v| v.as_str()).unwrap_or("");
-						let arguments = function
-							.get("arguments")
+						let name = call.get("name").and_then(|v| v.as_str()).unwrap_or("");
+						let arguments = call
+							.get(payload)
 							.and_then(|v| v.as_str())
 							.map(super::logged_tool_arguments)
 							.unwrap_or(serde_json::Value::Object(Default::default()));
@@ -760,9 +766,18 @@ impl super::RequestType for Request {
 						PRESERVED_REST_KEYS,
 						&mut |text| f(content, text),
 					);
+					for part in parts.iter_mut() {
+						super::visit_json_at(&mut part.rest, &["refusal"], scope, &mut |scope, text| {
+							f(scope.into(), text)
+						});
+					}
 				},
 				None => {},
 			}
+
+			super::visit_json_at(&mut msg.rest, &["refusal"], scope, &mut |scope, text| {
+				f(scope.into(), text)
+			});
 
 			let mut tool_text = |scope: ContentScope, text: &mut String| f(scope.into(), text);
 			// in completions API, tool call args are json-in-json

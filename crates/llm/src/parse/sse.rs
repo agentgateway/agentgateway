@@ -10,21 +10,70 @@ use super::passthrough::parser as passthrough_parser;
 use super::sse_decoder::{SseDecoder, SseError, SseFrame};
 use super::transform::{TransformEvent, parser as transform_parser};
 
+type SseByteStream = BoxStream<'static, Result<Bytes, axum_core::Error>>;
+
+/// Status of a translated OpenAI SSE stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SseTermination {
+	/// Stream is still active; keep polling upstream.
+	Continue,
+	/// Terminal success chunk has been emitted; emit `[DONE]` and close immediately.
+	Complete,
+	/// Terminal error chunk has been emitted; close immediately without `[DONE]`.
+	Abort,
+}
+
 /// Append an OpenAI `[DONE]` event after a body closes successfully.
 pub fn append_done_on_success(body: Body) -> Body {
-	body.transform_stream(|body| {
+	append_done_until(body, || SseTermination::Continue, true)
+}
+
+/// Drive an OpenAI SSE body until EOF or an early terminal status from `termination`.
+///
+/// When `termination` returns [`SseTermination::Complete`], `[DONE]` is emitted immediately
+/// after the current frame and the upstream body is dropped without waiting for EOF.
+/// When it returns [`SseTermination::Abort`], the stream closes immediately without `[DONE]`.
+pub fn finish_sse_stream(
+	body: Body,
+	termination: impl Fn() -> SseTermination + Send + 'static,
+) -> Body {
+	append_done_until(body, termination, false)
+}
+
+fn append_done_until(
+	body: Body,
+	termination: impl Fn() -> SseTermination + Send + 'static,
+	append_on_eof: bool,
+) -> Body {
+	body.transform_stream(move |body| {
 		let done = crate::parse::encode_sse_event("", Bytes::from_static(b"[DONE]"));
 		let stream = stream::unfold(
-			(Some(body.into_data_stream().boxed()), Some(done)),
-			|(stream, done): (
-				Option<BoxStream<'static, Result<Bytes, axum_core::Error>>>,
+			(
+				Some(body.into_data_stream().boxed()),
+				Some(done),
+				false,
+				termination,
+			),
+			move |(stream, done, send_done_next, termination): (
+				Option<SseByteStream>,
 				Option<Bytes>,
+				bool,
+				_,
 			)| async move {
+				if send_done_next {
+					return done.map(|done| (Ok(done), (None, None, false, termination)));
+				}
 				let mut stream = stream?;
 				match stream.next().await {
-					Some(Ok(chunk)) => Some((Ok(chunk), (Some(stream), done))),
-					Some(Err(err)) => Some((Err(err), (None, None))),
-					None => done.map(|done| (Ok(done), (None, None))),
+					Some(Ok(chunk)) => match termination() {
+						SseTermination::Continue => Some((Ok(chunk), (Some(stream), done, false, termination))),
+						SseTermination::Complete => Some((Ok(chunk), (None, done, true, termination))),
+						SseTermination::Abort => Some((Ok(chunk), (None, None, false, termination))),
+					},
+					Some(Err(err)) => Some((Err(err), (None, None, false, termination))),
+					None => done
+						.filter(|_| append_on_eof)
+						.map(|done| (Ok(done), (None, None, false, termination))),
 				}
 			},
 		)

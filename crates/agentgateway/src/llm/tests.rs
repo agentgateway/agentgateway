@@ -386,6 +386,292 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	);
 }
 
+#[test]
+fn completions_input_uses_responses_only_as_a_fallback() {
+	let responses_only = custom_provider(custom::ProviderFormat::Responses);
+	assert_eq!(
+		responses_only
+			.chat_translation(InputFormat::Completions, "gpt-5", None)
+			.expect("Responses-only backend should accept Chat Completions input")
+			.output,
+		ChatFormat::OpenAIResponses
+	);
+
+	let completions = custom_provider(custom::ProviderFormat::Completions);
+	assert_eq!(
+		completions
+			.chat_translation(InputFormat::Completions, "gpt-5", None)
+			.expect("native Chat Completions should remain supported")
+			.output,
+		ChatFormat::OpenAICompletions
+	);
+
+	// Providers that also advertise Messages must not silently reroute to Responses.
+	let messages_and_responses = AIProvider::Custom(custom::Provider {
+		model_override: None,
+		provider_override: None,
+		formats: vec![
+			custom::ProviderFormatConfig {
+				format: custom::ProviderFormat::Responses,
+				path: None,
+			},
+			custom::ProviderFormatConfig {
+				format: custom::ProviderFormat::Messages,
+				path: None,
+			},
+		],
+	});
+	assert_eq!(
+		messages_and_responses
+			.chat_translation(InputFormat::Completions, "gpt-5", None)
+			.expect("Messages should win over Responses fallback")
+			.output,
+		ChatFormat::AnthropicMessages
+	);
+
+	// Bedrock Runtime models supporting Responses + Converse without Completions stay on Converse.
+	let bedrock = AIProvider::Bedrock(BedrockProvider::new(bedrock::Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: bedrock::BedrockEndpointPreference::RuntimeOnly,
+	}));
+	let catalog = crate::llm::catalog::ModelCatalog::from_json(
+		r#"{"providers":{"aws.bedrock":{"models":{"custom.responses-model":{"tags":["openai_responses"]}}}}}"#,
+	);
+	assert_eq!(
+		bedrock
+			.chat_translation(
+				InputFormat::Completions,
+				"custom.responses-model",
+				Some(catalog.as_handle()),
+			)
+			.expect("Bedrock Runtime should stay on Converse")
+			.output,
+		ChatFormat::BedrockConverse
+	);
+}
+
+#[tokio::test]
+async fn custom_provider_completions_inbound_renders_responses_and_translates_response() {
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	let provider = custom_provider(custom::ProviderFormat::Responses);
+	let req = ::http::Request::builder()
+		.uri("/v1/chat/completions")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			serde_json::to_vec(&json!({
+				"model": "gpt-5",
+				"reasoning_effort": "high",
+				"messages": [{"role": "user", "content": "hello"}],
+				"tools": [{"type": "function", "function": {"name": "ping", "parameters": {"type": "object"}}}]
+			}))
+			.unwrap(),
+		))
+		.unwrap();
+
+	let RequestResult::Success {
+		request: mut forwarded,
+		llm_request,
+		upstream_route_type,
+	} = provider
+		.process_completions_request(
+			&openai_test_backend_info(),
+			None,
+			req,
+			false,
+			&mut None,
+			None,
+		)
+		.await
+		.expect("completions request should process")
+	else {
+		panic!("expected forwarded request");
+	};
+
+	assert_eq!(upstream_route_type, RouteType::Responses);
+
+	provider
+		.setup_request(
+			&mut forwarded,
+			upstream_route_type,
+			Some(&llm_request),
+			None,
+			None,
+			false,
+			None,
+			None,
+		)
+		.expect("setup_request should succeed");
+	assert_eq!(forwarded.uri().path(), "/v1/responses");
+
+	let body = forwarded.into_body().collect().await.unwrap().to_bytes();
+	let forwarded_json: Value = serde_json::from_slice(&body).expect("forwarded JSON");
+	assert_eq!(forwarded_json["store"], false);
+	assert_eq!(forwarded_json["reasoning"]["effort"], "high");
+	assert_eq!(forwarded_json["tools"][0]["strict"], false);
+	assert!(forwarded_json.get("input").is_some());
+	assert!(forwarded_json.get("messages").is_none());
+
+	let upstream_resp = ::http::Response::builder()
+		.status(::http::StatusCode::OK)
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			serde_json::to_vec(&json!({
+				"id": "resp_e2e",
+				"created_at": 123,
+				"model": "gpt-5",
+				"status": "completed",
+				"output": [{
+					"type": "message",
+					"role": "assistant",
+					"phase": "final_answer",
+					"content": [{"type": "output_text", "text": "pong"}]
+				}],
+				"usage": {
+					"input_tokens": 5,
+					"output_tokens": 2,
+					"total_tokens": 7,
+					"input_tokens_details": {
+						"cached_tokens": 1,
+						"cache_write_tokens_details": {"ttl_12h_tokens": 4}
+					},
+					"output_tokens_details": {"reasoning_tokens": 1}
+				}
+			}))
+			.unwrap(),
+		))
+		.unwrap();
+
+	let client = PolicyClient::new(setup_proxy_test("{}").unwrap().pi);
+	let response = provider
+		.process_response(
+			client,
+			llm_request,
+			LLMResponsePolicies::default(),
+			None,
+			Default::default(),
+			None,
+			upstream_resp,
+		)
+		.await
+		.expect("process_response should translate Responses body to Chat Completions");
+
+	assert_eq!(response.status(), ::http::StatusCode::OK);
+	let translated: Value =
+		serde_json::from_slice(&response.collect().await.unwrap().to_bytes()).unwrap();
+	assert_eq!(translated["object"], "chat.completion");
+	assert_eq!(translated["choices"][0]["message"]["content"], "pong");
+	assert_eq!(translated["choices"][0]["finish_reason"], "stop");
+	assert_eq!(translated["usage"]["total_tokens"], 7);
+}
+
+#[tokio::test]
+async fn custom_provider_completions_inbound_streams_responses_and_rejects_copilot_limit_conflict()
+{
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	// Streaming end-to-end through a Responses-only custom provider.
+	let provider = custom_provider(custom::ProviderFormat::Responses);
+	let req = ::http::Request::builder()
+		.uri("/v1/chat/completions")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			serde_json::to_vec(&json!({
+				"model": "gpt-5",
+				"stream": true,
+				"messages": [{"role": "user", "content": "hi"}]
+			}))
+			.unwrap(),
+		))
+		.unwrap();
+	let RequestResult::Success {
+		llm_request,
+		upstream_route_type,
+		..
+	} = provider
+		.process_completions_request(
+			&openai_test_backend_info(),
+			None,
+			req,
+			false,
+			&mut None,
+			None,
+		)
+		.await
+		.expect("streaming completions request should process")
+	else {
+		panic!("expected forwarded request");
+	};
+	assert_eq!(upstream_route_type, RouteType::Responses);
+
+	let sse = concat!(
+		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_s\",\"model\":\"gpt-5\",\"created_at\":123}}\n\n",
+		"data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello\"}\n\n",
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_s\",\"model\":\"gpt-5\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"total_tokens\":5}}}\n\n",
+	);
+	let upstream_resp = ::http::Response::builder()
+		.status(::http::StatusCode::OK)
+		.header(::http::header::CONTENT_TYPE, "text/event-stream")
+		.body(Body::from(sse))
+		.unwrap();
+	let response = provider
+		.process_response(
+			PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+			llm_request,
+			LLMResponsePolicies::default(),
+			None,
+			Default::default(),
+			None,
+			upstream_resp,
+		)
+		.await
+		.expect("streaming Responses body should translate to Chat Completions SSE");
+	let text = String::from_utf8(response.collect().await.unwrap().to_bytes().to_vec()).unwrap();
+	assert!(
+		text.contains("\"object\":\"chat.completion.chunk\""),
+		"{text}"
+	);
+	assert!(text.contains("\"content\":\"hello\""), "{text}");
+	assert!(text.contains("data: [DONE]"), "{text}");
+
+	// Copilot Responses-only model must not erase conflicting max_tokens/max_completion_tokens
+	// before Responses translation validates them.
+	let copilot = AIProvider::Copilot(copilot::Provider {
+		model_override: None,
+	});
+	let conflicting = ::http::Request::builder()
+		.uri("/v1/chat/completions")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			serde_json::to_vec(&json!({
+				"model": "gpt-5.3-codex",
+				"max_tokens": 50,
+				"max_completion_tokens": 100,
+				"messages": [{"role": "user", "content": "hi"}]
+			}))
+			.unwrap(),
+		))
+		.unwrap();
+	let err = copilot
+		.process_completions_request(
+			&openai_test_backend_info(),
+			None,
+			conflicting,
+			false,
+			&mut None,
+			None,
+		)
+		.await
+		.expect_err("conflicting token limits should fail on Copilot Responses-only model");
+	assert!(
+		matches!(err, AIError::UnsupportedConversion(_)),
+		"expected UnsupportedConversion, got {err:?}"
+	);
+}
+
 #[tokio::test]
 async fn custom_provider_completions_inbound_renders_native_gemini() {
 	// With generateContent declared, the CHAT_TRANSLATIONS quirk applies to custom providers
