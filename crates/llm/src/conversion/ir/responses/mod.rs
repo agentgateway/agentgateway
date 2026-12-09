@@ -715,10 +715,13 @@ pub mod reply {
 					}
 				},
 				wire::OutputItem::FunctionCall(call) => {
-					if call.namespace.is_some() || call.caller.is_some() {
-						return unsupported(
-							"responses namespaced/caller function calls cannot be represented by messages",
-						);
+					// A completed reply can still hold program-called calls marked in progress while the
+					// program waits on them, so drop those before refusing in-progress calls.
+					if call.namespace.is_some()
+						|| matches!(call.caller, Some(wire::ToolCallCaller::Program(_)))
+					{
+						dropped.unsupported(|| format!("output[{index}]"));
+						continue;
 					}
 					if matches!(call.status, Some(wire::OutputStatus::InProgress)) {
 						return unsupported(
@@ -735,7 +738,7 @@ pub mod reply {
 				wire::OutputItem::Reasoning(_) => {
 					dropped.unread(|| format!("output[{index}]"));
 				},
-				_ => return unsupported("responses output item cannot be represented by messages"),
+				_ => dropped.unsupported(|| format!("output[{index}]")),
 			}
 		}
 
