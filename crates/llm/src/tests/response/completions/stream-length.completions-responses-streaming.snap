@@ -1,0 +1,115 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-length.json
+---
+event: event
+data: {"type":"response.created","sequence_number":1,"response":{"created_at":123,"id":"","model":"gpt-5-mini-2025-08-07","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.in_progress","sequence_number":2,"response":{"created_at":123,"id":"","model":"gpt-5-mini-2025-08-07","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":3,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"in_progress"}}
+
+event: event
+data: {"type":"response.content_part.added","sequence_number":4,"item_id":"","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":null,"text":""}}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":5,"item_id":"","output_index":0,"content_index":0,"delta":"Paris"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":6,"item_id":"","output_index":0,"content_index":0,"delta":","}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":7,"item_id":"","output_index":0,"content_index":0,"delta":" a"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":8,"item_id":"","output_index":0,"content_index":0,"delta":" city"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":9,"item_id":"","output_index":0,"content_index":0,"delta":" whose"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":10,"item_id":"","output_index":0,"content_index":0,"delta":" history"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":11,"item_id":"","output_index":0,"content_index":0,"delta":" stretches"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":12,"item_id":"","output_index":0,"content_index":0,"delta":" from"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":13,"item_id":"","output_index":0,"content_index":0,"delta":" ancient"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":14,"item_id":"","output_index":0,"content_index":0,"delta":" settlement"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":15,"item_id":"","output_index":0,"content_index":0,"delta":" to"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":16,"item_id":"","output_index":0,"content_index":0,"delta":" global"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":17,"item_id":"","output_index":0,"content_index":0,"delta":" metropolis"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":18,"item_id":"","output_index":0,"content_index":0,"delta":","}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":19,"item_id":"","output_index":0,"content_index":0,"delta":" began"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":20,"item_id":"","output_index":0,"content_index":0,"delta":" as"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":21,"item_id":"","output_index":0,"content_index":0,"delta":" the"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":22,"item_id":"","output_index":0,"content_index":0,"delta":" Roman"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":23,"item_id":"","output_index":0,"content_index":0,"delta":" Lut"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":24,"item_id":"","output_index":0,"content_index":0,"delta":"et"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":25,"item_id":"","output_index":0,"content_index":0,"delta":"ia"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":26,"item_id":"","output_index":0,"content_index":0,"delta":" on"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":27,"item_id":"","output_index":0,"content_index":0,"delta":" the"}
+
+event: event
+data: {"type":"response.output_text.done","sequence_number":28,"item_id":"","output_index":0,"content_index":0,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the","logprobs":null}
+
+event: event
+data: {"type":"response.content_part.done","sequence_number":29,"item_id":"","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":30,"output_index":0,"item":{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}],"id":"","role":"assistant","status":"completed"}}
+
+event: event
+data: {"type":"response.incomplete","sequence_number":31,"response":{"created_at":123,"id":"","incomplete_details":{"reason":"max_tokens"},"model":"gpt-5-mini-2025-08-07","object":"response","output":[{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}],"id":"","role":"assistant","status":"completed"}],"status":"incomplete","usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":8},"total_tokens":72}}}
+
+
+
+{
+  "input_tokens": 32,
+  "output_tokens": 40,
+  "total_tokens": 72,
+  "reasoning_tokens": 8,
+  "cached_input_tokens": 0,
+  "service_tier": "default",
+  "provider_model": "gpt-5-mini-2025-08-07",
+  "response_id": "chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU",
+  "finish_reasons": [
+    "length"
+  ],
+  "completion": [
+    "Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"
+  ]
+}

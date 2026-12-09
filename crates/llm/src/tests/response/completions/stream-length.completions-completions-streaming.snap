@@ -1,0 +1,78 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-length.json
+---
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"role":"assistant","content":"","refusal":null},"finish_reason":null}],"usage":null,"obfuscation":"zRYc6"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":"Paris"},"finish_reason":null}],"usage":null,"obfuscation":"K3"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":","},"finish_reason":null}],"usage":null,"obfuscation":"EtbH0a"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" a"},"finish_reason":null}],"usage":null,"obfuscation":"v7D78"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" city"},"finish_reason":null}],"usage":null,"obfuscation":"Wz"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" whose"},"finish_reason":null}],"usage":null,"obfuscation":"r"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" history"},"finish_reason":null}],"usage":null,"obfuscation":"zHfWckhfgrwdRhE"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" stretches"},"finish_reason":null}],"usage":null,"obfuscation":"N6W2ddn9N079n"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" from"},"finish_reason":null}],"usage":null,"obfuscation":"8D"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" ancient"},"finish_reason":null}],"usage":null,"obfuscation":"jQFfvSRrgezR7Er"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" settlement"},"finish_reason":null}],"usage":null,"obfuscation":"aATYs9UtdlNL"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" to"},"finish_reason":null}],"usage":null,"obfuscation":"wvAx"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" global"},"finish_reason":null}],"usage":null,"obfuscation":""}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" metropolis"},"finish_reason":null}],"usage":null,"obfuscation":"vnONM7YaXyXj"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":","},"finish_reason":null}],"usage":null,"obfuscation":"rslBUE"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" began"},"finish_reason":null}],"usage":null,"obfuscation":"d"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" as"},"finish_reason":null}],"usage":null,"obfuscation":"xPl9"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}],"usage":null,"obfuscation":"VdG"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" Roman"},"finish_reason":null}],"usage":null,"obfuscation":"k"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" Lut"},"finish_reason":null}],"usage":null,"obfuscation":"t0O"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":"et"},"finish_reason":null}],"usage":null,"obfuscation":"ahNoW"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":"ia"},"finish_reason":null}],"usage":null,"obfuscation":"SSFjz"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" on"},"finish_reason":null}],"usage":null,"obfuscation":"AqJi"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}],"usage":null,"obfuscation":"KkH"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":null,"obfuscation":"aovIwN56JKG1DRk"}
+
+data: {"id":"chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU","object":"chat.completion.chunk","created":123,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[],"usage":{"prompt_tokens":32,"completion_tokens":40,"total_tokens":72,"prompt_tokens_details":{"cached_tokens":0,"audio_tokens":0},"completion_tokens_details":{"reasoning_tokens":8,"audio_tokens":0,"accepted_prediction_tokens":0,"rejected_prediction_tokens":0}},"obfuscation":"KmKtiy"}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 32,
+  "input_audio_tokens": 0,
+  "output_tokens": 40,
+  "output_audio_tokens": 0,
+  "total_tokens": 72,
+  "reasoning_tokens": 8,
+  "cached_input_tokens": 0,
+  "service_tier": "default",
+  "provider_model": "gpt-5-mini-2025-08-07",
+  "response_id": "chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU",
+  "finish_reasons": [
+    "length"
+  ],
+  "completion": [
+    "Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"
+  ]
+}

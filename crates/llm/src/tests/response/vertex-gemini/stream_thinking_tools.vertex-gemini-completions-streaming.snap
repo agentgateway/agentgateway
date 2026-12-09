@@ -1,0 +1,55 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/stream_thinking_tools.json
+---
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":null,"role":"assistant","reasoning_content":"Comparing the cities by hemisphere and season."}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":"Lima is in summer, so it is the "}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":"warmest — café weather, 日本語 too 🚀. "}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"id":"call_gemini-stream-thoughts_0__thought__c2lnLWNhbGwtMQ==","type":"function","function":{"name":"get_weather","arguments":"{\"location\":\"Lima\"}"}},{"index":1,"id":"call_gemini-stream-thoughts_1","type":"function","function":{"name":"get_time","arguments":"{\"location\":\"Lima\"}"}}]},"finish_reason":"tool_calls"}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":42,"completion_tokens":49,"total_tokens":91,"completion_tokens_details":{"reasoning_tokens":18},"prompt_tokens_details":{"cached_tokens":12}}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 42,
+  "output_tokens": 49,
+  "total_tokens": 91,
+  "reasoning_tokens": 18,
+  "cached_input_tokens": 12,
+  "provider_model": "gemini-2.5-flash",
+  "response_id": "gemini-stream-thoughts",
+  "finish_reasons": [
+    "STOP"
+  ],
+  "completion": [
+    "Lima is in summer, so it is the warmest — café weather, 日本語 too 🚀. "
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "call_gemini-stream-thoughts_0__thought__c2lnLWNhbGwtMQ==",
+          "name": "get_weather",
+          "arguments": {
+            "location": "Lima"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "call_gemini-stream-thoughts_1",
+          "name": "get_time",
+          "arguments": {
+            "location": "Lima"
+          }
+        }
+      ],
+      "finish_reason": "tool_calls"
+    }
+  ]
+}

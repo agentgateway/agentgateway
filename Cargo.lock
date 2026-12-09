@@ -150,6 +150,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "rand 0.10.4",
+ "regex",
  "rstest",
  "schemars 1.2.1",
  "serde",

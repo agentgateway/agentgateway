@@ -1,0 +1,82 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/responses/stream-truncated_tool_call.json
+---
+event: response.created
+data: {"type":"response.created","response":{"id":"","object":"response","created_at":123,"status":"in_progress","access_programs":null,"background":false,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":16,"max_tool_calls":null,"model":"gpt-4.1-mini-2025-04-14","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"auto","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":{"type":"function","name":"get_weather"},"tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Weather for a city","name":"get_weather","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true},{"type":"function","description":"Local time for a city","name":"get_time","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":0}
+
+event: response.in_progress
+data: {"type":"response.in_progress","response":{"id":"","object":"response","created_at":123,"status":"in_progress","access_programs":null,"background":false,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":16,"max_tool_calls":null,"model":"gpt-4.1-mini-2025-04-14","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"auto","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":{"type":"function","name":"get_weather"},"tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Weather for a city","name":"get_weather","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true},{"type":"function","description":"Local time for a city","name":"get_time","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":1}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","type":"function_call","status":"in_progress","arguments":"","call_id":"call_A4ilocH9Mv7I6qhsn1NCyeQ9","name":"get_weather"},"output_index":0,"sequence_number":2}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"{\"","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"7qU5CALkWSpMf4","output_index":0,"sequence_number":3}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"location","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"l1o2VpQj","output_index":0,"sequence_number":4}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"\":\"","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"QlFfmcw04nIQo","output_index":0,"sequence_number":5}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"L","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"1lpmrSmqTYIeude","output_index":0,"sequence_number":6}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"lan","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"3eVWBxekTmXrS","output_index":0,"sequence_number":7}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"fair","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"9NNm2Lcjssju","output_index":0,"sequence_number":8}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"pw","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"dn9rIjIwG3b2Wg","output_index":0,"sequence_number":9}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"ll","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"a1SqoTkhMWFEaZ","output_index":0,"sequence_number":10}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"g","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"bnrsEC78XONiJ57","output_index":0,"sequence_number":11}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"wy","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"jHIwdHIMD8nkXJ","output_index":0,"sequence_number":12}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"ng","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"uMsjNfLVgE0KcP","output_index":0,"sequence_number":13}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"yll","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"P5QcrjK1UVELk","output_index":0,"sequence_number":14}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"g","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"LqHnr5mlrNjm0W8","output_index":0,"sequence_number":15}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"og","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"K4wLzyBAaopo2i","output_index":0,"sequence_number":16}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"ery","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"gXmULbfIxbcih","output_index":0,"sequence_number":17}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"ch","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","obfuscation":"KTTFhOWBHGWFCq","output_index":0,"sequence_number":18}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","arguments":"{\"location\":\"Llanfairpwllgwyngyllgogerych","item_id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","output_index":0,"sequence_number":19}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","type":"function_call","status":"incomplete","arguments":"{\"location\":\"Llanfairpwllgwyngyllgogerych","call_id":"call_A4ilocH9Mv7I6qhsn1NCyeQ9","name":"get_weather"},"output_index":0,"sequence_number":20}
+
+event: response.incomplete
+data: {"type":"response.incomplete","response":{"id":"","object":"response","created_at":123,"status":"incomplete","access_programs":null,"background":false,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":{"reason":"max_output_tokens"},"input_transformations":[],"instructions":null,"max_output_tokens":16,"max_tool_calls":null,"model":"gpt-4.1-mini-2025-04-14","moderation":null,"output":[{"id":"fc_039cb89ceb23ee7b016b0fadeb0e6887d2836d0f2ea6da61ec","type":"function_call","status":"incomplete","arguments":"{\"location\":\"Llanfairpwllgwyngyllgogerych","call_id":"call_A4ilocH9Mv7I6qhsn1NCyeQ9","name":"get_weather"}],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"default","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":{"type":"function","name":"get_weather"},"tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Weather for a city","name":"get_weather","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true},{"type":"function","description":"Local time for a city","name":"get_time","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":{"input_tokens":97,"input_tokens_details":{"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_12h_tokens":0,"ttl_30m_tokens":0},"cached_tokens":0},"output_tokens":16,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":113},"user":null,"metadata":{}},"sequence_number":21}
+
+
+
+{
+  "input_tokens": 97,
+  "output_tokens": 16,
+  "total_tokens": 113,
+  "reasoning_tokens": 0,
+  "cache_creation_input_tokens": 0,
+  "cache_creation_12h_input_tokens": 0,
+  "cached_input_tokens": 0,
+  "service_tier": "default"
+}
