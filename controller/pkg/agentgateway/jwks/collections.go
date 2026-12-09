@@ -110,6 +110,7 @@ func CollapseJwksSources(grouped krt.IndexObject[remotehttp.FetchKey, JwksSource
 
 	shared := SharedJwksRequest{
 		RequestKey:     grouped.Key,
+		Kind:           sources[0].Kind,
 		Target:         sources[0].Target,
 		TLSConfig:      sources[0].TLSConfig,
 		ProxyTLSConfig: sources[0].ProxyTLSConfig,
