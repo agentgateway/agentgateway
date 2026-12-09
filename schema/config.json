@@ -183,7 +183,7 @@
           ]
         },
         "fileAccess": {
-          "description": "Restricts which resource files configuration API validation and xDS backend TLS may use.\nThe longest matching prefix wins. A tie goes to `deny`.",
+          "description": "Restricts which resource files configuration API validation, xDS backend TLS, and xDS `anthropicWorkloadIdentity` token files may use.\nThe longest matching prefix wins. A tie goes to `deny`.",
           "anyOf": [
             {
               "$ref": "#/$defs/FileAccess"
@@ -1061,7 +1061,7 @@
       ]
     },
     "FileAccess": {
-      "description": "Restricts which resource files configuration API validation and xDS backend TLS may use.\n\nThe longest matching prefix wins. A tie goes to `deny`.",
+      "description": "Restricts which resource files configuration API validation, xDS backend TLS, and xDS `anthropicWorkloadIdentity` token files may use.\n\nThe longest matching prefix wins. A tie goes to `deny`.",
       "type": "object",
       "properties": {
         "allow": {
@@ -3763,6 +3763,18 @@
               "required": [
                 "crossAppAccess"
               ]
+            },
+            {
+              "description": "Exchange the gateway's workload identity token for an Anthropic access token\n(Anthropic Workload Identity Federation).",
+              "type": "object",
+              "properties": {
+                "anthropicWorkloadIdentity": {
+                  "$ref": "#/$defs/AnthropicWorkloadIdentityAuth"
+                }
+              },
+              "required": [
+                "anthropicWorkloadIdentity"
+              ]
             }
           ],
           "required": [
@@ -4999,6 +5011,49 @@
       },
       "additionalProperties": false
     },
+    "AnthropicWorkloadIdentityAuth": {
+      "description": "Authenticate to the Claude API with Anthropic Workload Identity Federation.\n\nThe gateway reads an OIDC identity token (JWT) issued to its own workload,\nexchanges it for a short-lived Anthropic access token bound to an Anthropic\nservice account, and sends that token as `Authorization: Bearer`. The access\ntoken is shared by all requests that use the same settings and is refreshed\nbefore it expires.",
+      "type": "object",
+      "properties": {
+        "identityTokenFile": {
+          "description": "Path to a file holding the workload's OIDC identity token, for example a\nKubernetes projected service-account token. The file is read again on every\nexchange, so a rotated token is picked up. Anthropic rejects an identity\ntoken with a `jti` claim that has already been exchanged, so the file must\nbe rotated more often than the access token lifetime.",
+          "type": "string"
+        },
+        "federationRuleId": {
+          "description": "ID of the federation rule (`fdrl_...`) that the identity token is matched against.",
+          "type": "string"
+        },
+        "organizationId": {
+          "description": "ID of the Anthropic organization (a UUID).",
+          "type": "string"
+        },
+        "serviceAccountId": {
+          "description": "ID of the service account (`svac_...`) the access token acts as.",
+          "type": "string"
+        },
+        "workspaceId": {
+          "description": "ID of the workspace (`wrkspc_...`) the access token is scoped to. Required\nwhen the federation rule applies to more than one workspace.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokenEndpoint": {
+          "description": "URL of the token endpoint. Defaults to `https://api.anthropic.com/v1/oauth/token`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "identityTokenFile",
+        "federationRuleId",
+        "organizationId",
+        "serviceAccountId"
+      ]
+    },
     "BackendAuth": {
       "oneOf": [
         {
@@ -5158,6 +5213,19 @@
           },
           "required": [
             "crossAppAccess"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Exchange the gateway's workload identity token for an Anthropic access token\n(Anthropic Workload Identity Federation).",
+          "type": "object",
+          "properties": {
+            "anthropicWorkloadIdentity": {
+              "$ref": "#/$defs/AnthropicWorkloadIdentityAuth"
+            }
+          },
+          "required": [
+            "anthropicWorkloadIdentity"
           ],
           "additionalProperties": false
         }

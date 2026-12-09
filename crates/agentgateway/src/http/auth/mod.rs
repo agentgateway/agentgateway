@@ -1,3 +1,4 @@
+pub mod anthropic;
 pub mod aws;
 pub mod azure;
 mod copilot;
@@ -10,6 +11,7 @@ use std::borrow::Cow;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ::http::HeaderValue;
+pub use anthropic::AnthropicWorkloadIdentityAuth;
 use anyhow::Context;
 pub use aws::{AwsAssumeRole, AwsAuth};
 pub use azure::AzureAuth;
@@ -105,6 +107,9 @@ pub enum BackendAuthKind {
 	/// Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.
 	#[serde(rename = "crossAppAccess")]
 	CrossAppAccess(Box<CrossAppAccessAuth>),
+	/// Exchange the gateway's workload identity token for an Anthropic access token.
+	#[serde(rename = "anthropicWorkloadIdentity")]
+	AnthropicWorkloadIdentity(Box<AnthropicWorkloadIdentityAuth>),
 	/// Configuration that could not be loaded. Requests using it are rejected.
 	Invalid {
 		/// The configured auth kind, such as `oauthTokenExchange`.
@@ -409,6 +414,9 @@ async fn apply_backend_auth_kind(
 			req
 				.extensions_mut()
 				.insert(AppliedBackendAuthLocation { explicit });
+		},
+		BackendAuthKind::AnthropicWorkloadIdentity(auth) => {
+			anthropic::apply(&backend_info.inputs, auth, req).await?;
 		},
 		BackendAuthKind::Invalid { kind, .. } => {
 			return Err(

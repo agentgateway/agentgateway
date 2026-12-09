@@ -13,7 +13,11 @@ const MAX_TTL: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
 /// Bounded cache of remotely fetched values, each with its own TTL.
 /// Shortly before an entry expires, a single caller is elected to refresh it while
 /// everyone else keeps getting the cached value.
-pub struct ExpiringCache<K, V>(Arc<Cache<K, Entry<V>>>);
+pub struct ExpiringCache<K, V> {
+	entries: Arc<Cache<K, Entry<V>>>,
+	/// How long before expiry an entry with the given TTL becomes eligible for refresh.
+	refresh_window: fn(Duration) -> Duration,
+}
 
 #[derive(Clone)]
 struct Entry<V> {
@@ -46,36 +50,46 @@ impl<V: Clone> Entry<V> {
 
 impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 	pub fn new(capacity: usize) -> Self {
-		Self(Arc::new(Cache::new(capacity)))
+		Self::with_refresh_window(capacity, default_refresh_window)
+	}
+
+	/// Like [`ExpiringCache::new`], with `refresh_window` deciding how long before
+	/// expiry an entry with a given TTL becomes eligible for refresh. The window is
+	/// capped at the TTL.
+	pub fn with_refresh_window(capacity: usize, refresh_window: fn(Duration) -> Duration) -> Self {
+		Self {
+			entries: Arc::new(Cache::new(capacity)),
+			refresh_window,
+		}
 	}
 
 	pub fn capacity(&self) -> u64 {
-		self.0.capacity()
+		self.entries.capacity()
 	}
 
 	pub fn lookup(&self, key: &K) -> Lookup<V> {
-		let Some(entry) = self.0.get(key) else {
+		let Some(entry) = self.entries.get(key) else {
 			return Lookup::Vacant;
 		};
 		let now = Instant::now();
 		let lookup = entry.lookup(now);
 		if matches!(lookup, Lookup::Expired) {
-			self.0.remove_if(key, |entry| entry.expires_at <= now);
+			self.entries.remove_if(key, |entry| entry.expires_at <= now);
 		}
 		lookup
 	}
 
 	pub fn remove(&self, key: &K) {
-		self.0.remove(key);
+		self.entries.remove(key);
 	}
 
 	/// Removes every entry for which `f` returns false.
 	pub fn retain(&self, f: impl Fn(&K, &V) -> bool) {
-		self.0.retain(|key, entry| f(key, &entry.value));
+		self.entries.retain(|key, entry| f(key, &entry.value));
 	}
 
 	pub fn insert(&self, key: K, value: V, ttl: Duration) {
-		self.0.insert(key, new_entry(value, ttl));
+		self.entries.insert(key, self.new_entry(value, ttl));
 	}
 
 	/// Returns the cached value, or fetches it. Concurrent misses for the same key share
@@ -89,7 +103,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 	{
 		let now = Instant::now();
 		let guard = match self
-			.0
+			.entries
 			.entry_async(&key, |_, entry| match entry.lookup(now) {
 				Lookup::Hit(value) => EntryAction::Retain(Ok(value)),
 				Lookup::Refresh => EntryAction::Retain(Err(entry.value.clone())),
@@ -117,30 +131,35 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 		};
 		let (value, ttl) = fetch().await?;
 		if let Some(ttl) = ttl {
-			let _ = guard.insert(new_entry(value.clone(), ttl));
+			let _ = guard.insert(self.new_entry(value.clone(), ttl));
 		}
 		Ok(value)
 	}
 }
 
-fn new_entry<V>(value: V, ttl: Duration) -> Entry<V> {
-	let ttl = ttl.min(MAX_TTL);
-	let now = Instant::now();
-	Entry {
-		value,
-		refresh_at: now + ttl - refresh_window(ttl),
-		expires_at: now + ttl,
-		refreshing: Arc::new(AtomicBool::new(false)),
+impl<K, V> ExpiringCache<K, V> {
+	fn new_entry(&self, value: V, ttl: Duration) -> Entry<V> {
+		let ttl = ttl.min(MAX_TTL);
+		let now = Instant::now();
+		Entry {
+			value,
+			refresh_at: now + ttl - (self.refresh_window)(ttl).min(ttl),
+			expires_at: now + ttl,
+			refreshing: Arc::new(AtomicBool::new(false)),
+		}
 	}
 }
 
-fn refresh_window(ttl: Duration) -> Duration {
+fn default_refresh_window(ttl: Duration) -> Duration {
 	std::cmp::min(ttl / 10, Duration::from_secs(5))
 }
 
 impl<K, V> Clone for ExpiringCache<K, V> {
 	fn clone(&self) -> Self {
-		Self(self.0.clone())
+		Self {
+			entries: self.entries.clone(),
+			refresh_window: self.refresh_window,
+		}
 	}
 }
 
@@ -157,7 +176,7 @@ mod tests {
 	// Inserts an entry already inside its refresh window.
 	fn refreshable(cache: &ExpiringCache<&'static str, i32>, value: i32) {
 		let now = Instant::now();
-		cache.0.insert(
+		cache.entries.insert(
 			"k",
 			Entry {
 				value,
@@ -178,6 +197,17 @@ mod tests {
 		cache.insert("k", 2, Duration::ZERO);
 		assert!(matches!(cache.lookup(&"k"), Lookup::Expired));
 		assert!(matches!(cache.lookup(&"k"), Lookup::Vacant));
+	}
+
+	#[test]
+	fn custom_refresh_window() {
+		let cache = ExpiringCache::with_refresh_window(8, |_| Duration::from_secs(30));
+		cache.insert("long", 1, Duration::from_secs(60));
+		assert!(matches!(cache.lookup(&"long"), Lookup::Hit(1)));
+
+		// The window is capped at the TTL, so the entry is refreshable immediately.
+		cache.insert("short", 2, Duration::from_secs(10));
+		assert!(matches!(cache.lookup(&"short"), Lookup::Refresh));
 	}
 
 	#[tokio::test]

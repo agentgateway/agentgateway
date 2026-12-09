@@ -2632,6 +2632,12 @@ impl LocalBackendAuth {
 			Some(LocalBackendAuthKind::CrossAppAccess(auth)) => {
 				Some(BackendAuthKind::CrossAppAccess(auth))
 			},
+			Some(LocalBackendAuthKind::AnthropicWorkloadIdentity(auth)) => {
+				auth
+					.validate()
+					.map_err(|e| e.context("backendAuth.anthropicWorkloadIdentity"))?;
+				Some(BackendAuthKind::AnthropicWorkloadIdentity(auth))
+			},
 			None => None,
 		};
 		let mut credentials = Vec::with_capacity(self.credentials.len());
@@ -2731,6 +2737,10 @@ enum LocalBackendAuthKind {
 	/// Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.
 	#[serde(rename = "crossAppAccess")]
 	CrossAppAccess(Box<crate::http::auth::CrossAppAccessAuth>),
+	/// Exchange the gateway's workload identity token for an Anthropic access token
+	/// (Anthropic Workload Identity Federation).
+	#[serde(rename = "anthropicWorkloadIdentity")]
+	AnthropicWorkloadIdentity(Box<crate::http::auth::AnthropicWorkloadIdentityAuth>),
 }
 
 #[apply(schema_de!)]

@@ -2378,3 +2378,57 @@ spec:
             analyzeText:
               categoryThresholds:
                 hate: 7
+---
+_err: 'identityTokenFile must be an absolute path'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: anthropic-workload-identity-relative-path
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  backend:
+    auth:
+      anthropicWorkloadIdentity:
+        identityTokenFile: token
+        federationRuleId: fdrl_test
+        organizationId: org
+        serviceAccountId: svac_test
+---
+_err: 'may be set'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: anthropic-workload-identity-with-key
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  backend:
+    auth:
+      key: sk-ant-api03-test
+      anthropicWorkloadIdentity:
+        identityTokenFile: /var/run/secrets/anthropic.com/token
+        federationRuleId: fdrl_test
+        organizationId: 00000000-0000-0000-0000-000000000000
+        serviceAccountId: svac_test
+---
+_err: 'spec.backend.auth.anthropicWorkloadIdentity.federationRuleId: Required value'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: anthropic-workload-identity-missing-rule
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  backend:
+    auth:
+      anthropicWorkloadIdentity:
+        identityTokenFile: /var/run/secrets/anthropic.com/token
+        organizationId: org
+        serviceAccountId: svac_test

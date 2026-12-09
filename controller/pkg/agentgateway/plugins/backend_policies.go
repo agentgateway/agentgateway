@@ -1093,6 +1093,8 @@ func translateBackendAuth(ctx PolicyCtx, policy *agentgateway.AgentgatewayPolicy
 			}
 		}
 		translatedAuth = jwtSignAuth
+	} else if auth.AnthropicWorkloadIdentity != nil {
+		translatedAuth = buildAnthropicWorkloadIdentityAuthPolicy(auth.AnthropicWorkloadIdentity)
 	} else if auth.Passthrough != nil {
 		translatedAuth = &api.BackendAuthPolicy{
 			Kind: &api.BackendAuthPolicy_Passthrough{
@@ -1927,6 +1929,20 @@ func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api
 		}
 	}
 	return gcp, errors.Join(errs...)
+}
+
+func buildAnthropicWorkloadIdentityAuthPolicy(auth *agentgateway.AnthropicWorkloadIdentityAuth) *api.BackendAuthPolicy {
+	return &api.BackendAuthPolicy{
+		Kind: &api.BackendAuthPolicy_AnthropicWorkloadIdentity{
+			AnthropicWorkloadIdentity: &api.AnthropicWorkloadIdentity{
+				IdentityTokenFile: auth.IdentityTokenFile,
+				FederationRuleId:  auth.FederationRuleID,
+				OrganizationId:    auth.OrganizationID,
+				ServiceAccountId:  auth.ServiceAccountID,
+				WorkspaceId:       auth.WorkspaceID,
+			},
+		},
+	}
 }
 
 func buildJwtSignAuthPolicy(ctx PolicyCtx, auth *agentgateway.JwtSignAuth, namespace string) (*api.BackendAuthPolicy, error) {

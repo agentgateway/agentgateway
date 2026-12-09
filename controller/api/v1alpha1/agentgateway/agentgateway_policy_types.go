@@ -1561,8 +1561,8 @@ const (
 	HostnameRewriteModeNone HostnameRewriteMode = "None"
 )
 
-// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;crossAppAccess;jwtSign
-// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.crossAppAccess) || has(self.jwtSign)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/crossAppAccess/jwtSign (credentials may be combined with a primary auth kind)"
+// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;crossAppAccess;jwtSign;anthropicWorkloadIdentity
+// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.crossAppAccess) || has(self.jwtSign) || has(self.anthropicWorkloadIdentity)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/crossAppAccess/jwtSign/anthropicWorkloadIdentity (credentials may be combined with a primary auth kind)"
 // +kubebuilder:validation:XValidation:rule="has(self.location) ? has(self.key) || has(self.secretRef) || has(self.passthrough) : true",message="location may only be set for key, secretRef, or passthrough auth"
 type BackendAuth struct {
 	// Inline key to use as the value of the
@@ -1617,6 +1617,12 @@ type BackendAuth struct {
 	// (e.g. the Snowflake SQL API) rather than a static credential.
 	// +optional
 	JwtSign *JwtSignAuth `json:"jwtSign,omitempty"`
+
+	// Exchanges the gateway's own workload identity token for a short-lived
+	// Anthropic access token (Anthropic Workload Identity Federation), so no
+	// static Anthropic API key is needed.
+	// +optional
+	AnthropicWorkloadIdentity *AnthropicWorkloadIdentityAuth `json:"anthropicWorkloadIdentity,omitempty"`
 
 	// Where backend credentials are inserted.
 	// If omitted, credentials are written to the `Authorization` header with the `Bearer ` prefix.
@@ -2127,6 +2133,44 @@ type JwtSignAuth struct {
 	// Defaults to the Authorization header with a "Bearer " prefix.
 	// +optional
 	Location *AuthorizationLocation `json:"location,omitempty"`
+}
+
+// AnthropicWorkloadIdentityAuth authenticates to the Claude API with Anthropic
+// Workload Identity Federation. The proxy reads an OIDC identity token issued
+// to its own workload, such as a Kubernetes projected service-account token,
+// exchanges it at https://api.anthropic.com/v1/oauth/token for a short-lived
+// access token, and sends that token as `Authorization: Bearer`. The access
+// token is shared by all requests with the same settings and refreshed before
+// it expires.
+type AnthropicWorkloadIdentityAuth struct {
+	// Absolute path, inside the proxy pod, of a file holding the identity token
+	// (a JWT), for example a projected service-account token with audience
+	// `https://api.anthropic.com`. The file is read on every exchange and must be
+	// allowed by the proxy's `fileAccess` settings. Anthropic rejects an identity
+	// token with a `jti` claim that was already exchanged, so the file must be
+	// rotated more often than the access token lifetime.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:XValidation:rule="self.startsWith('/')",message="identityTokenFile must be an absolute path"
+	IdentityTokenFile string `json:"identityTokenFile"`
+
+	// ID of the federation rule (`fdrl_...`) the identity token is matched against.
+	// +required
+	FederationRuleID TinyString `json:"federationRuleId"`
+
+	// ID of the Anthropic organization.
+	// +required
+	OrganizationID TinyString `json:"organizationId"`
+
+	// ID of the service account (`svac_...`) the access token acts as.
+	// +required
+	ServiceAccountID TinyString `json:"serviceAccountId"`
+
+	// ID of the workspace (`wrkspc_...`) the access token is scoped to. Required
+	// when the federation rule applies to more than one workspace.
+	// +optional
+	WorkspaceID *TinyString `json:"workspaceId,omitempty"`
 }
 
 type OAuthTokenCache struct {
