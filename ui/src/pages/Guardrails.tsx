@@ -530,7 +530,7 @@ function AddGuardModal(props: {
 
 	return (
 		<Drawer
-			title={t('Add {phase} guard', { phase: props.phase })}
+			title={props.phase === 'request' ? t('Add request guard') : t('Add response guard')}
 			onClose={props.onClose}
 			dirty={guard != null}
 			raw={{

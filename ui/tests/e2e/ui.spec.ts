@@ -134,6 +134,21 @@ test('simplified Chinese covers the management pages and sign-in', async ({ page
 	for (const [path, heading] of headings) {
 		if (path !== '/') await page.locator(`.sidebar .nav-list a[href="${path}"]`).click();
 		await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+		if (path === '/llm/guardrails') {
+			for (const [section, title] of [
+				['请求护栏', '添加请求护栏'],
+				['响应护栏', '添加响应护栏']
+			]) {
+				await page
+					.locator('.guardrail-section')
+					.filter({ has: page.getByRole('heading', { name: section, exact: true }) })
+					.getByRole('button', { name: '添加护栏' })
+					.click();
+				const drawer = page.getByRole('dialog', { name: title });
+				await expect(drawer).toBeVisible();
+				await drawer.getByRole('button', { name: '关闭' }).click();
+			}
+		}
 		if (path === '/raw-config') {
 			await expect(page.getByRole('textbox', { name: '编辑器内容' })).toBeVisible();
 		}
