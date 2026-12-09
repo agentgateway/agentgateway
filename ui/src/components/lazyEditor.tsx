@@ -3,17 +3,24 @@ import { Component, type ComponentType, lazy, type ReactNode, Suspense } from 'r
 
 import { EditorLoading } from '@/components/EditorLoading';
 
+const preloaders: Array<() => Promise<unknown>> = [];
+
 export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P>>) {
-	const loadModule = () =>
-		load().then(
-			Editor => ({ default: Editor }),
+	let pending: Promise<{ default: ComponentType<P> }> | undefined;
+	const loadModule = () => {
+		pending ??= load().then(
+			component => ({ default: component }),
 			(error: unknown) => {
 				// Let editors mounted later try the import again.
+				pending = undefined;
 				Editor = lazy(loadModule);
 				throw error;
 			}
 		);
+		return pending;
+	};
 	let Editor = lazy(loadModule);
+	preloaders.push(loadModule);
 	return function LazyEditor(props: P) {
 		return (
 			<LazyEditorBoundary>
@@ -21,6 +28,19 @@ export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P
 			</LazyEditorBoundary>
 		);
 	};
+}
+
+// Fetch editor chunks while the browser is idle so opening one doesn't wait on the network.
+export function preloadEditors() {
+	const start = () => {
+		for (const preload of preloaders) preload().catch(() => {});
+	};
+	if ('requestIdleCallback' in window) {
+		const id = window.requestIdleCallback(start, { timeout: 2_000 });
+		return () => window.cancelIdleCallback(id);
+	}
+	const id = setTimeout(start, 1_000);
+	return () => clearTimeout(id);
 }
 
 class LazyEditorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
