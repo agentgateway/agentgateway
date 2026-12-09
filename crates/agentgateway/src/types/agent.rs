@@ -597,7 +597,7 @@ impl ServerTLSConfig {
 		let versions = tls_versions_for_range(min_version, max_version)?;
 		let scb = ServerConfig::builder_with_provider(provider.clone())
 			.with_protocol_versions(&versions)
-			.expect("server config must be valid");
+			.map_err(|_| anyhow!("no cipher suite is usable with the configured TLS versions"))?;
 
 		let mut insecure_fallback_verifier = None;
 
