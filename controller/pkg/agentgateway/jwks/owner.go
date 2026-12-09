@@ -149,6 +149,22 @@ func PolicyOIDCDiscoveryLookupOwner(namespace, name, issuer string) RemoteJwksOw
 	}
 }
 
+// PolicyOIDCDiscoveredJWKSLookupOwner fetches the JWKS named by the jwks_uri of an OIDC discovery
+// document.
+func PolicyOIDCDiscoveredJWKSLookupOwner(namespace, name, jwksURI string) RemoteJwksOwner {
+	return RemoteJwksOwner{
+		ID: JwksOwnerID{
+			Kind:      OwnerKindPolicy,
+			Namespace: namespace,
+			Name:      name,
+			Path:      "spec.traffic.oidc.provider.issuer.jwks_uri",
+		},
+		DefaultNamespace: namespace,
+		Remote:           agentgateway.RemoteJWKS{URL: &jwksURI},
+		TTL:              TTLForRemote(agentgateway.RemoteJWKS{}),
+	}
+}
+
 func PolicyBackendMCPAuthenticationLookupOwner(namespace, name string, remote agentgateway.RemoteJWKS) RemoteJwksOwner {
 	return RemoteJwksOwner{
 		ID: JwksOwnerID{

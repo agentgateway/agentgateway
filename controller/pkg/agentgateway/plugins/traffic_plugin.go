@@ -856,6 +856,49 @@ func processDirectResponseTraffic(_ PolicyCtx, directResponse *agentgateway.Dire
 	return &api.Policy_Traffic{Traffic: tp}, errors.Join(errs...)
 }
 
+// applyOIDCDiscovery fills in the provider endpoints, JWKS, and default client authentication
+// method from the provider's persisted discovery document. On error p is left unchanged, so the
+// proxy rejects requests for the policy.
+func applyOIDCDiscovery(ctx PolicyCtx, p *api.TrafficPolicySpec_Oidc, oidc *agentgateway.OIDC, policy types.NamespacedName) error {
+	if ctx.JWKSLookup == nil {
+		return errors.New("jwks lookup is not configured")
+	}
+	issuer := oidc.Provider.Issuer
+	raw, err := ctx.JWKSLookup.InlineForOwner(ctx.Krt, jwks.PolicyOIDCDiscoveryLookupOwner(policy.Namespace, policy.Name, issuer))
+	if err != nil {
+		return fmt.Errorf("oidc discovery document for %q: %w", issuer, err)
+	}
+	document, err := jwks.ParseOIDCDiscovery([]byte(raw))
+	if err != nil {
+		return err
+	}
+	if document.Issuer != issuer {
+		return fmt.Errorf("oidc discovery issuer mismatch: expected %q, got %q", issuer, document.Issuer)
+	}
+
+	auth := p.TokenEndpointAuth
+	if oidc.Client.Method == nil {
+		methods := document.TokenEndpointAuthMethodsSupported
+		switch {
+		case len(methods) == 0 || slices.Contains(methods, "client_secret_basic"):
+		case slices.Contains(methods, "client_secret_post"):
+			auth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
+		default:
+			return fmt.Errorf("oidc provider supports neither client_secret_basic nor client_secret_post (supports %v)", methods)
+		}
+	}
+	inline, err := ctx.JWKSLookup.InlineForOwner(ctx.Krt, jwks.PolicyOIDCDiscoveredJWKSLookupOwner(policy.Namespace, policy.Name, document.JwksURI))
+	if err != nil {
+		return err
+	}
+
+	p.AuthorizationEndpoint = document.AuthorizationEndpoint
+	p.TokenEndpoint = document.TokenEndpoint
+	p.TokenEndpointAuth = auth
+	p.JwksInline = inline
+	return nil
+}
+
 // validateInlineJWKS reports inline JWKS problems that make the data plane reject the key set.
 func validateInlineJWKS(inline string) []error {
 	ks, err := jwks.ParseKeySet([]byte(inline))
@@ -969,17 +1012,11 @@ func processOIDCPolicy(
 	}
 
 	provider := oidc.Provider
-	if provider.AuthorizationEndpoint == nil || provider.TokenEndpoint == nil || provider.JWKS == nil {
-		errs = append(errs, fmt.Errorf("oidc provider discovery is not supported; set authorizationEndpoint, tokenEndpoint, and jwks"))
-	}
-	if provider.AuthorizationEndpoint != nil {
+	switch {
+	case provider.AuthorizationEndpoint != nil && provider.TokenEndpoint != nil && provider.JWKS != nil:
 		p.AuthorizationEndpoint = *provider.AuthorizationEndpoint
-	}
-	if provider.TokenEndpoint != nil {
 		p.TokenEndpoint = *provider.TokenEndpoint
-	}
-	if j := provider.JWKS; j != nil {
-		switch {
+		switch j := provider.JWKS; {
 		case j.Inline != nil:
 			for _, err := range validateInlineJWKS(*j.Inline) {
 				errs = append(errs, fmt.Errorf("oidc provider: %w", err))
@@ -993,6 +1030,12 @@ func processOIDCPolicy(
 				p.JwksInline = inline
 			}
 		}
+	case provider.AuthorizationEndpoint == nil && provider.TokenEndpoint == nil && provider.JWKS == nil:
+		if err := applyOIDCDiscovery(ctx, p, oidc, policy); err != nil {
+			errs = append(errs, err)
+		}
+	default:
+		errs = append(errs, errors.New("oidc provider: authorizationEndpoint, tokenEndpoint, and jwks must either all be set or all be omitted"))
 	}
 
 	if m := oidc.Client.Method; m != nil && *m == agentgateway.OIDCClientAuthMethodClientSecretPost {

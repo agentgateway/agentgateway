@@ -1796,3 +1796,22 @@ spec:
         redirect: /login?from=gateway
       logout:
         path: /auth/logout
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-discovery
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://accounts.google.com
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback

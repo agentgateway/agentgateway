@@ -222,9 +222,11 @@ func BuildMockPolicyContext(t test.Failer, inputs []any) plugins.PolicyCtx {
 	collections := BuildMockCollection(t, inputs)
 	resolver := BuildRemoteHTTPResolver(collections)
 	grants := BuildReferenceGrants(collections)
+	persistedJWKS := jwks.NewPersistedEntriesFromCollection(collections.ConfigMaps, jwks.DefaultJwksStorePrefix, collections.SystemNamespace, collections.KrtOpts.ToOptions("jwks/PersistedEntries")...)
 	jwksCollections := jwks.NewCollections(jwks.CollectionInputs{
 		AgentgatewayPolicies: collections.AgentgatewayPolicies,
 		Backends:             collections.Backends,
+		Persisted:            persistedJWKS,
 		Resolver:             jwks.NewResolver(resolver, grants, collections.Settings.BackendRefGrantMode),
 		KrtOpts:              collections.KrtOpts,
 	})
@@ -235,10 +237,7 @@ func BuildMockPolicyContext(t test.Failer, inputs []any) plugins.PolicyCtx {
 		Grants:      grants,
 		References:  plugins.BuildReferenceIndex(nil, nil, plugins.DefaultReferenceTypes(collections)),
 		Resolver:    resolver,
-		JWKSLookup: jwks.NewLookup(
-			jwks.NewPersistedEntriesFromCollection(collections.ConfigMaps, jwks.DefaultJwksStorePrefix, collections.SystemNamespace, collections.KrtOpts.ToOptions("jwks/PersistedEntries")...),
-			jwksCollections.ResolvedOwners,
-		),
+		JWKSLookup:  jwks.NewLookup(persistedJWKS, jwksCollections.ResolvedOwners),
 
 		CredentialResolver: plugins.DefaultCredentialResolverFactory(collections),
 	}
@@ -313,6 +312,7 @@ func BuildJWKSLookup(collections *plugins.AgwCollections) jwks.Lookup {
 	jwksCollections := jwks.NewCollections(jwks.CollectionInputs{
 		AgentgatewayPolicies: collections.AgentgatewayPolicies,
 		Backends:             collections.Backends,
+		Persisted:            persistedJWKS,
 		Resolver: jwks.NewResolver(
 			BuildRemoteHTTPResolver(collections),
 			BuildReferenceGrants(collections),

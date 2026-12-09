@@ -1,0 +1,167 @@
+# Endpoints, JWKS, and the client authentication method come from the persisted discovery document.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-discovery
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+---
+# Shares the discovery document URL, but the document names a different issuer.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-issuer-mismatch
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com/
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/component: jwks-store
+  name: jwks-store-597a340a580753b593f03a0f5b10a0adaa4d5da75ddf3ad2f19ff532602976ca
+  namespace: agentgateway-system
+data:
+  jwks-store: '{"requestKey":"bf8f659b1cb84d6f85f01aa5485f77d5df2b22ad9f773ea642389d1c31168ca6","kind":"OIDCDiscovery","url":"https://idp.example.com/.well-known/openid-configuration","fetchedAt":"0001-01-01T00:00:00Z","jwks":"{\"issuer\":\"https://idp.example.com\",\"authorization_endpoint\":\"https://idp.example.com/authorize\",\"token_endpoint\":\"https://idp.example.com/token\",\"jwks_uri\":\"https://idp.example.com/jwks\",\"token_endpoint_auth_methods_supported\":[\"client_secret_post\"]}"}'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/component: jwks-store
+  name: jwks-store-0531d53fbdedf695845e9e4cdd6eddad7d4fad374a445400c816b69c5b83db2e
+  namespace: agentgateway-system
+data:
+  jwks-store: '{"requestKey":"39620a3503cb662fb34b6d160be82e2bfbd3f29de20ec24294dfe26f22085678","url":"https://idp.example.com/jwks","fetchedAt":"0001-01-01T00:00:00Z","jwks":"{\"keys\":[{\"kty\":\"EC\",\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\"}]}"}'
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: oidc-client
+  namespace: default
+type: Opaque
+data:
+  clientSecret: c2VjcmV0
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      key: traffic/default/oidc-discovery:oidc:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: oidc-discovery
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+      traffic:
+        oidc:
+          authorizationEndpoint: https://idp.example.com/authorize
+          clientId: my-app
+          clientSecret: secret
+          issuer: https://idp.example.com
+          jwksInline: '{"keys":[{"kty":"EC","kid":"k1","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}'
+          policyId: default/oidc-discovery
+          redirectUri: https://app.example.com/oauth/callback
+          tokenEndpoint: https://idp.example.com/token
+          tokenEndpointAuth: CLIENT_SECRET_POST
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      key: traffic/default/oidc-issuer-mismatch:oidc:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: oidc-issuer-mismatch
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+      traffic:
+        oidc:
+          clientId: my-app
+          clientSecret: secret
+          issuer: https://idp.example.com/
+          policyId: default/oidc-issuer-mismatch
+          redirectUri: https://app.example.com/oauth/callback
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: oidc-discovery
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: oidc-issuer-mismatch
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: 'oidc discovery issuer mismatch: expected "https://idp.example.com/",
+          got "https://idp.example.com"'
+        reason: PartiallyValid
+        status: "True"
+        type: Accepted
+      controllerName: agentgateway.dev/agentgateway

@@ -18,8 +18,10 @@ var FetchKeyIndexCollectionFunc = krt.WithIndexCollectionFromString(func(s strin
 type CollectionInputs struct {
 	AgentgatewayPolicies krt.Collection[*agentgateway.AgentgatewayPolicy]
 	Backends             krt.Collection[*agentgateway.AgentgatewayBackend]
-	Resolver             Resolver
-	KrtOpts              krtutil.KrtOptions
+	// Persisted documents, read to find the JWKS of providers that use OIDC discovery.
+	Persisted *PersistedEntries
+	Resolver  Resolver
+	KrtOpts   krtutil.KrtOptions
 }
 
 type Collections struct {
@@ -52,7 +54,26 @@ func NewCollections(inputs CollectionInputs) Collections {
 	backendOwners := krt.NewManyCollection(inputs.Backends, func(kctx krt.HandlerContext, backend *agentgateway.AgentgatewayBackend) []RemoteJwksOwner {
 		return OwnersFromBackend(backend)
 	}, inputs.KrtOpts.ToOptions("jwks/BackendOwners")...)
-	owners := krt.JoinCollection([]krt.Collection[RemoteJwksOwner]{policyOwners, backendOwners}, inputs.KrtOpts.ToOptions("jwks/Owners")...)
+	persisted := newKeysetCache(inputs.Persisted)
+	discoveredOwners := krt.NewManyCollection(policyOwners, func(kctx krt.HandlerContext, owner RemoteJwksOwner) []RemoteJwksOwner {
+		if owner.DocumentKind != DocumentKindOIDCDiscovery {
+			return nil
+		}
+		resolved, err := inputs.Resolver.ResolveOwner(kctx, owner)
+		if err != nil {
+			return nil
+		}
+		keyset, ok := persisted.Get(kctx, requestKey(owner.DocumentKind, resolved.Target.Key))
+		if !ok {
+			return nil
+		}
+		document, err := ParseOIDCDiscovery([]byte(keyset.JwksJSON))
+		if err != nil {
+			return nil
+		}
+		return []RemoteJwksOwner{PolicyOIDCDiscoveredJWKSLookupOwner(owner.ID.Namespace, owner.ID.Name, document.JwksURI)}
+	}, inputs.KrtOpts.ToOptions("jwks/DiscoveredOwners")...)
+	owners := krt.JoinCollection([]krt.Collection[RemoteJwksOwner]{policyOwners, discoveredOwners, backendOwners}, inputs.KrtOpts.ToOptions("jwks/Owners")...)
 
 	resolvedOwners := krt.NewCollection(owners, func(kctx krt.HandlerContext, owner RemoteJwksOwner) *ResolvedOwner {
 		result := &ResolvedOwner{Owner: owner}
