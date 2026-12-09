@@ -349,11 +349,19 @@ export function Tooltip(props: {
 		const onFocus = (event: FocusEvent) =>
 			setFocused((event.target as HTMLElement).matches(':focus-visible'));
 		const onBlur = () => setFocused(false);
+		// A button focused by mouse becomes focus-visible on its first key press.
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape' && (event.target as HTMLElement).matches(':focus-visible')) {
+				setFocused(true);
+			}
+		};
 		wrap.addEventListener('focusin', onFocus);
 		wrap.addEventListener('focusout', onBlur);
+		wrap.addEventListener('keydown', onKey);
 		return () => {
 			wrap.removeEventListener('focusin', onFocus);
 			wrap.removeEventListener('focusout', onBlur);
+			wrap.removeEventListener('keydown', onKey);
 		};
 	}, []);
 	return (
@@ -364,7 +372,10 @@ export function Tooltip(props: {
 			arrow={false}
 			trigger={['hover']}
 			open={hovered || focused}
-			onOpenChange={setHovered}
+			onOpenChange={open => {
+				setHovered(open);
+				if (!open) setFocused(false);
+			}}
 		>
 			<span ref={wrapRef} className="tooltip-wrap">
 				{props.children}
@@ -571,7 +582,8 @@ export function Drawer(props: {
 
 	// A nested drawer gets its own transparent mask, so outside clicks close only it.
 	const nested = props.variant === 'nested';
-	const onBack = props.onBack;
+	const onBack = nested ? props.onBack : undefined;
+	// A back arrow replaces the close button; Escape and outside clicks go back one drawer.
 	return (
 		<>
 			<AntDrawer
@@ -585,7 +597,7 @@ export function Drawer(props: {
 				closable={false}
 				title={
 					<div className="drawer-title">
-						{nested && onBack ? (
+						{onBack ? (
 							<Tooltip content={props.backLabel ?? 'Back'}>
 								<Button
 									aria-label={props.backLabel ?? 'Back'}
@@ -597,7 +609,7 @@ export function Drawer(props: {
 						<h3>{props.title}</h3>
 					</div>
 				}
-				onClose={requestClose}
+				onClose={onBack ? () => requestExit(onBack) : requestClose}
 				classNames={{
 					section: nested ? 'drawer nested' : 'drawer',
 					header: 'drawer-header',
@@ -620,9 +632,11 @@ export function Drawer(props: {
 								/>
 							</Tooltip>
 						) : null}
-						<Tooltip content="Close">
-							<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
-						</Tooltip>
+						{onBack ? null : (
+							<Tooltip content="Close">
+								<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
+							</Tooltip>
+						)}
 					</div>
 				}
 				footer={

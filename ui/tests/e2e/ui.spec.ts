@@ -1987,7 +1987,11 @@ test('edits listener and route policies from traffic drawers', async ({ page }) 
 	await page.getByRole('button', { name: /CORS/ }).click();
 	await page.getByRole('button', { name: 'Add current origin' }).click();
 	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Save' }).click();
-	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Close' }).click();
+	await page
+		.locator('.drawer.nested')
+		.last()
+		.getByRole('button', { name: 'Back', exact: true })
+		.click();
 	await page.getByRole('button', { name: 'Save listener' }).click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
@@ -2006,7 +2010,11 @@ test('edits listener and route policies from traffic drawers', async ({ page }) 
 	await page.getByRole('button', { name: /CORS/ }).click();
 	await page.getByRole('button', { name: 'Add current origin' }).click();
 	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Save' }).click();
-	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Close' }).click();
+	await page
+		.locator('.drawer.nested')
+		.last()
+		.getByRole('button', { name: 'Back', exact: true })
+		.click();
 	await page.getByRole('button', { name: 'Save route' }).click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
@@ -2048,6 +2056,16 @@ test('nested policy drawers go back to the drawer underneath', async ({ page }) 
 	await nested.getByRole('button', { name: 'Back', exact: true }).click();
 	await expect(nested).toHaveCount(0);
 	await expect(routeDrawer.getByRole('button', { name: 'Save route' })).toBeVisible();
+
+	// The back arrow replaces the close button, and Escape goes back one drawer at a time.
+	await page.getByText('Route policies').click();
+	await page.getByRole('button', { name: /CORS/ }).click();
+	await expect(nested.getByRole('button', { name: 'Close' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(nested.getByRole('heading', { name: 'Route policies' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(nested).toHaveCount(0);
+	await expect(routeDrawer.getByRole('button', { name: 'Save route' })).toBeVisible();
 });
 
 test('multiple listeners is available again after switching a gateway back to HTTP', async ({
@@ -2087,7 +2105,9 @@ test('multiple listeners is available again after switching a gateway back to HT
 test('multiple listeners is available on a loaded gateway that sets protocol HTTP', async ({
 	page
 }) => {
-	await mockGateway(page, { gateways: { legacy: { port: 8080, protocol: 'HTTP' } } });
+	await mockGateway(page, {
+		gateways: { legacy: { port: 8080, bindAddress: '127.0.0.1', protocol: 'HTTP' } }
+	});
 	await page.goto('/traffic/gateways');
 	await page.getByRole('button', { name: 'Edit gateway' }).first().click();
 	await expect(page.getByRole('checkbox', { name: /Multiple listeners/ })).toBeEnabled();

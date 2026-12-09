@@ -1269,6 +1269,7 @@ function gatewayPolicies(gateway: TrafficGateway) {
 		listeners: _listeners,
 		port: _port,
 		tls: _tls,
+		bindAddress: _bindAddress,
 		protocol: _protocol,
 		...policies
 	} = gateway;
@@ -1282,6 +1283,7 @@ function withoutGatewayPolicies(gateway: TrafficGateway): TrafficGateway {
 	return {
 		listeners: gateway.listeners,
 		port: gateway.port,
+		bindAddress: gateway.bindAddress,
 		protocol: gateway.protocol,
 		tls: gateway.tls
 	};
