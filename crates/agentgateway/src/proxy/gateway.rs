@@ -920,9 +920,7 @@ impl Gateway {
 			tls.and_then(|t| t.src_identity.clone()),
 			unverified_workload,
 		);
-		src.tls_handshake = stream
-			.ext::<crate::transport::tls::TlsHandshakeInfo>()
-			.cloned();
+		src.tls_handshake = tls.and_then(|t| t.handshake.clone());
 		let mut dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
 		dst.hostname = tls.and_then(|t| t.server_name.as_deref()).map(strng::new);
 		// Surface CONNECT tunnel headers (captured in `terminate_connect_tunnel`) on
@@ -1170,6 +1168,7 @@ impl Gateway {
 			},
 		};
 		let tcp = stream.tcp();
+		let tls = stream.ext::<TLSConnectionInfo>();
 		let unverified_workload = crate::cel::WorkloadContext::from_stores(
 			&inputs.stores,
 			&inputs.cfg.network,
@@ -1177,14 +1176,10 @@ impl Gateway {
 		);
 		let mut source = crate::cel::SourceContext::from_tcp_connection(
 			tcp,
-			stream
-				.ext::<TLSConnectionInfo>()
-				.and_then(|tls| tls.src_identity.clone()),
+			tls.and_then(|tls| tls.src_identity.clone()),
 			unverified_workload,
 		);
-		source.tls_handshake = stream
-			.ext::<crate::transport::tls::TlsHandshakeInfo>()
-			.cloned();
+		source.tls_handshake = tls.and_then(|tls| tls.handshake.clone());
 		if let Some(headers) = stream.ext_mut().remove::<ConnectHeaders>() {
 			source.connect_headers = headers.0;
 		} else if let Some(existing) = stream.ext::<crate::cel::SourceContext>() {
@@ -1275,9 +1270,7 @@ impl Gateway {
 				},
 			};
 			let ch = start.client_hello();
-			let offered = crate::transport::tls::TlsHandshakeInfo::offered(&ch);
 			let sni = ch.server_name().unwrap_or_default();
-			let sni_owned = sni.to_owned();
 			let egress_mode = substrate::authorize_tls(
 				&super::httpproxy::PolicyClient::new(inp.clone()),
 				&mut ext,
@@ -1309,6 +1302,9 @@ impl Gateway {
 					Err(e)
 				},
 				Some(Ok(cfg)) => {
+					let ch = start.client_hello();
+					let mut handshake = crate::transport::tls::TlsHandshakeInfo::offered(&ch);
+					let sni = ch.server_name().unwrap_or_default().to_owned();
 					let tokio_rustls::StartHandshake { accepted, io, .. } = start;
 					let start = tokio_rustls::StartHandshake::from_parts(accepted, Box::new(io.discard()));
 					let tls = match start.into_stream(cfg).await {
@@ -1316,13 +1312,12 @@ impl Gateway {
 						Err(e) => {
 							// Keep the io::Error as the source: is_tls_unexpected_eof looks for it.
 							let msg = format!(
-								"TLS handshake failed: {e}; server name {sni_owned:?}, {}",
-								offered.offer_summary()
+								"TLS handshake failed: {e}; server name {sni:?}, {}",
+								handshake.offer_summary()
 							);
 							return Err(anyhow::Error::new(e).context(msg));
 						},
 					};
-					ext.insert(offered);
 					let tls_dur = tls_start.elapsed();
 					// TLS handshake duration
 					let protocol = if matches!(best.protocol, ListenerProtocol::HTTPS(_)) {
@@ -1341,6 +1336,7 @@ impl Gateway {
 						})
 						.observe(tls_dur.as_secs_f64());
 					let (_, ssl) = tls.get_ref();
+					handshake.set_negotiated(ssl);
 					// Rustls doesn't give us a way to say "The client certificate was present, but not verifier,
 					// but should be allowed, but should not be used"
 					// which is the behavior we want for insecure fallback.
@@ -1348,7 +1344,13 @@ impl Gateway {
 					let include_src_identity = best.protocol.include_src_identity_for_connection(ssl);
 					Ok((
 						best,
-						Socket::from_tls_with_identity(ext, counter, tls.into(), include_src_identity)?,
+						Socket::from_tls_with_identity(
+							ext,
+							counter,
+							tls.into(),
+							include_src_identity,
+							Some(Arc::new(handshake)),
+						)?,
 					))
 				},
 				None => {

@@ -58,6 +58,7 @@ pub struct TLSConnectionInfo {
 	pub src_identity: Option<super::tls::TlsInfo>,
 	pub server_name: Option<String>,
 	pub negotiated_alpn: Option<Alpn>,
+	pub handshake: Option<Arc<super::tls::TlsHandshakeInfo>>,
 }
 
 #[derive(Debug, Clone)]
@@ -223,6 +224,7 @@ impl Socket {
 			metrics,
 			tls,
 			Some(crate::transport::tls::PeerIdentityMode::Istio),
+			None,
 		)
 	}
 
@@ -231,25 +233,17 @@ impl Socket {
 		metrics: Metrics,
 		tls: TlsStream<Box<SocketType>>,
 		peer_identity: Option<crate::transport::tls::PeerIdentityMode>,
+		handshake: Option<Arc<crate::transport::tls::TlsHandshakeInfo>>,
 	) -> anyhow::Result<Self> {
 		// Nested TLS termination must not replace an identity authenticated by an
 		// outer layer, such as the Istio mTLS connection carrying HBONE.
 		let existing_src_identity = ext
 			.get::<TLSConnectionInfo>()
 			.and_then(|tls| tls.src_identity.clone());
-		// What the client offered, recorded from its ClientHello when agentgateway terminates a
-		// client's TLS. Only then is the handshake recorded: the Istio mTLS that carries HBONE, also
-		// accepted here, is not the client's handshake, and an entry for it would show through
-		// `source.tls` on every connection inside the tunnel.
-		let offered = ext.remove::<crate::transport::tls::TlsHandshakeInfo>();
 		let info = {
 			let server_name = match &tls {
 				TlsStream::Server(s) => {
 					let (_, ssl) = s.get_ref();
-					if let Some(mut handshake) = offered {
-						handshake.set_negotiated(ssl);
-						ext.insert(handshake);
-					}
 					ssl.server_name().map(|s| s.to_string())
 				},
 				_ => None,
@@ -261,6 +255,7 @@ impl Socket {
 				}),
 				negotiated_alpn: ssl.alpn_protocol().map(Alpn::from),
 				server_name,
+				handshake,
 			}
 		};
 		ext.insert(info);
