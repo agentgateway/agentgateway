@@ -186,7 +186,8 @@ pub mod from_messages {
 	use types::messages::typed as messages;
 	use types::responses::typed as responses;
 
-	use crate::conversion::{ToolCallSource, ir};
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
 	use crate::{
@@ -202,8 +203,8 @@ pub mod from_messages {
 		req: &types::messages::Request,
 	) -> Result<types::responses::Request, AIError> {
 		let mut dropped = ir::Drops::logged("messages request fields not sent to responses");
-		let request = ir::messages::request::parse(req, &mut dropped)?;
-		let request = ir::responses::request::render(request, &mut dropped)?;
+		let request = req.into_ir(&mut dropped)?;
+		let request = types::responses::Request::from_ir(request, &mut dropped)?;
 		Ok(request)
 	}
 
@@ -227,9 +228,10 @@ pub mod from_messages {
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons = types::responses::typed_finish_reason(&resp).map(|r| vec![r]);
 		let mut dropped = ir::Drops::logged("responses reply fields not sent to messages");
-		let reply = ir::responses::reply::parse(resp, &mut dropped)?;
+		let reply = resp.into_ir(&mut dropped)?;
+		let Ok(response) = messages::MessagesResponse::from_ir(reply, ());
 		Ok(Box::new(super::super::ProviderResponse {
-			response: ir::messages::reply::render(reply),
+			response,
 			usage: provider_usage,
 			id,
 			finish_reasons,
@@ -867,10 +869,10 @@ pub mod from_messages {
 							.incomplete_details
 							.as_ref()
 							.and_then(|details| {
-								ir::responses::reply::parse_incomplete_reason(&details.reason).ok()
+								ir::responses::reply::read_incomplete_reason(&details.reason).ok()
 							})
 							// Only a completed turn looks at the parts.
-							.map(|reason| ir::messages::reply::render_stop_reason(reason, &[]));
+							.map(|reason| ir::messages::reply::write_stop_reason(&reason, &[]));
 						flush_message_end(
 							&mut state,
 							&mut events,
@@ -971,9 +973,7 @@ pub mod from_messages {
 	fn translate_delta_usage(
 		usage: Option<&responses::ResponseUsage>,
 	) -> messages::MessageDeltaUsage {
-		let usage = usage.map_or_default(|usage| {
-			ir::messages::reply::render_usage(ir::responses::reply::parse_usage(usage))
-		});
+		let usage = usage.map_or_default(|usage| messages::Usage::from(ir::Usage::from(usage)));
 		messages::MessageDeltaUsage {
 			input_tokens: Some(usage.input_tokens),
 			output_tokens: Some(usage.output_tokens),

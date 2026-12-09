@@ -13,8 +13,22 @@ pub mod completions;
 pub mod messages;
 pub mod responses;
 
+/// Reads a wire value into an IR request or reply using the source format's context.
+pub trait ReadIntoIr<Ir>: Sized {
+	type Context<'a>;
+	type Error;
+	fn into_ir(self, ctx: Self::Context<'_>) -> Result<Ir, Self::Error>;
+}
+
+/// Writes an IR value to a wire format using the destination's context.
+pub trait WriteFromIr<Ir>: Sized {
+	type Context<'a>;
+	type Error;
+	fn from_ir(value: Ir, ctx: Self::Context<'_>) -> Result<Self, Self::Error>;
+}
+
 /// A chat request, as the client asked for it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Request {
 	/// `None` when the client left the model to the gateway or provider.
 	pub model: Option<String>,
@@ -95,7 +109,7 @@ pub enum ItemKind {
 
 impl ItemKind {
 	/// Which side of the conversation the entry is on, for grouping entries into turns.
-	pub fn side(&self) -> Side {
+	pub const fn side(&self) -> Side {
 		match self {
 			Self::Message {
 				role: Role::User, ..
@@ -122,6 +136,25 @@ pub enum Side {
 	User,
 	Assistant,
 	System,
+}
+
+struct Turn {
+	side: Side,
+	items: Vec<Item>,
+}
+
+/// Groups consecutive history entries from the same side into turns.
+fn turns(history: impl IntoIterator<Item = Item>) -> impl Iterator<Item = Turn> {
+	let mut history = history.into_iter().peekable();
+	std::iter::from_fn(move || {
+		let item = history.next()?;
+		let side = item.kind.side();
+		let mut items = vec![item];
+		while let Some(next) = history.next_if(|next| next.kind.side() == side) {
+			items.push(next);
+		}
+		Some(Turn { side, items })
+	})
 }
 
 /// Where a history entry or part sits in the client's request, for drop paths.
@@ -202,6 +235,16 @@ pub struct TextPart {
 	pub text: String,
 	pub citations: Option<Value>,
 	pub cache: Option<CacheMark>,
+}
+
+impl From<String> for TextPart {
+	fn from(text: String) -> Self {
+		Self {
+			text,
+			citations: None,
+			cache: None,
+		}
+	}
 }
 
 /// A document given to the model, such as a PDF or plain text.
@@ -476,29 +519,38 @@ impl Drops {
 		)
 	}
 
-	pub fn unsupported(&mut self, path: impl FnOnce() -> String) {
+	pub fn unsupported(&mut self, path: impl DropPath) {
 		self.record(DropReason::Unsupported, path);
 	}
 
-	pub fn unread(&mut self, path: impl FnOnce() -> String) {
+	pub fn unread(&mut self, path: impl DropPath) {
 		self.record(DropReason::Unread, path);
 	}
 
-	/// Notes a drop at the path `path` builds.
-	pub fn record(&mut self, reason: DropReason, path: impl FnOnce() -> String) {
+	pub fn record(&mut self, reason: DropReason, path: impl DropPath) {
 		if self.recording {
 			self.list.push(Dropped {
-				path: path(),
+				path: path.build(),
 				reason,
 			});
 		}
 	}
+}
 
-	/// Runs `record` only while recording, for drops that take work to find.
-	pub fn when_recording(&mut self, record: impl FnOnce(&mut Self)) {
-		if self.recording {
-			record(self);
-		}
+/// The path of a dropped field: a fixed name, or a closure that builds it only while recording.
+pub trait DropPath {
+	fn build(self) -> String;
+}
+
+impl DropPath for &'static str {
+	fn build(self) -> String {
+		self.to_string()
+	}
+}
+
+impl<F: FnOnce() -> String> DropPath for F {
+	fn build(self) -> String {
+		self()
 	}
 }
 
@@ -516,6 +568,31 @@ pub enum DropReason {
 	Unread,
 	/// The model holds it, but the destination cannot express it.
 	Unsupported,
+}
+
+fn base64_data_url(media_type: &str, data: &str) -> String {
+	format!("data:{media_type};base64,{data}")
+}
+
+/// Whether a cache mark becomes a breakpoint, for destinations that take breakpoints without a
+/// lifetime. Records what the destination cannot keep.
+fn keep_cache(
+	cache: Option<CacheMark>,
+	supports_cache: bool,
+	dropped: &mut Drops,
+	path: impl FnOnce() -> String,
+) -> bool {
+	let Some(CacheMark { ttl }) = cache else {
+		return false;
+	};
+	if !supports_cache {
+		dropped.unsupported(|| format!("{}.cache_control", path()));
+		return false;
+	}
+	if ttl.is_some() {
+		dropped.unsupported(|| format!("{}.cache_control.ttl", path()));
+	}
+	true
 }
 
 #[cfg(test)]
