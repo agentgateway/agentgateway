@@ -230,10 +230,20 @@ impl StreamableHttpService {
 		message: ClientJsonRpcMessage,
 		protocol: RequestProtocol,
 	) -> Result<Response, ProxyError> {
+		let initialize_upstream = protocol.uses_sessions();
+		// Each stateless request performs its own upstream handshake, so the client's
+		// handshake completion has no upstream session to apply to.
+		if initialize_upstream
+			&& let ClientJsonRpcMessage::Notification(n) = &message
+			&& let ClientNotification::InitializedNotification(init) = &n.notification
+		{
+			let (log, _) = mcp::handler::setup_request_log(&part);
+			log.non_atomic_mutate(|l| l.method_name = Some(init.method.as_str().into()));
+			return Ok(accepted_response());
+		}
 		let relay = inputs.build(&part, None)?;
 		// Use stateless session - not registered in session manager
 		let mut session = self.session_manager.create_stateless_session(relay);
-		let initialize_upstream = protocol.uses_sessions();
 		let needs_cleanup = initialize_upstream || session.has_connection_teardown();
 		// Teardown is needed when the synthetic upstream initialize may open upstream sessions,
 		// or when stdio/SSE targets hold per-connection state. Modern requests (no synthetic
