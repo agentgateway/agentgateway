@@ -25,6 +25,9 @@ response/completions/stream-azure_prompt_filter.json
 response/completions/stream-content_filter.json
   completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
 
+response/completions/stream-empty_no_finish_reason.json
+  completion[0]: "" (completions-completions) | - (completions-messages, completions-responses)
+
 response/completions/stream-gemini_thinking.json
   completion[0]: "Neptune was found by mathematics." (completions-completions, completions-responses) | - (completions-messages)
   output_tokens: 50 (completions-completions, completions-messages, completions-responses) | 30 (completions-detect)

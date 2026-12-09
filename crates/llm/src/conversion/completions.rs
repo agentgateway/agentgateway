@@ -354,25 +354,10 @@ pub mod from_messages {
 			if state.sent_message_stop {
 				return;
 			}
-			let stop_reason = match state.pending_stop_reason.take() {
-				Some(stop_reason) => stop_reason,
-				None if force => messages::StopReason::EndTurn,
-				None => return,
-			};
-			let usage = match state.pending_usage.take() {
-				Some(usage) => Some(usage),
-				None if force => None,
-				None => {
-					state.pending_stop_reason = Some(stop_reason);
-					return;
-				},
-			};
-			let finish_reason = crate::types::serialize_str(&stop_reason);
-
-			close_thinking_block(state, events);
-			close_text_block(state, events);
-			close_all_tool_blocks(state, events);
-
+			if !force && (state.pending_stop_reason.is_none() || state.pending_usage.is_none()) {
+				return;
+			}
+			let usage = state.pending_usage.take();
 			let cache_creation_input_tokens = usage.as_ref().and_then(|u| {
 				u.prompt_tokens_details
 					.as_ref()
@@ -387,6 +372,47 @@ pub mod from_messages {
 					.or(u.cache_read_input_tokens)
 					.map(|tokens| tokens as usize)
 			});
+			if let Some(usage) = &usage {
+				log.update(|r| {
+					r.response.input_tokens = Some(usage.prompt_tokens as u64);
+					r.response.output_tokens = Some(usage.output_tokens() as u64);
+					r.response.total_tokens = Some(usage.total_tokens as u64);
+					r.response.reasoning_tokens = usage
+						.completion_tokens_details
+						.as_ref()
+						.and_then(|d| d.reasoning_tokens);
+					r.response.cache_creation_input_tokens =
+						cache_creation_input_tokens.map(|tokens| tokens as u64);
+					r.response.cached_input_tokens = cache_read_input_tokens.map(|tokens| tokens as u64);
+				});
+			}
+
+			let stop_reason = match state.pending_stop_reason.take() {
+				Some(stop_reason) => stop_reason,
+				None if state.next_block_index > 0 => messages::StopReason::EndTurn,
+				None => {
+					tracing::warn!(
+						"Completions stream ended without content or a finish reason during messages translation; emitting error event"
+					);
+					push_event(
+						events,
+						messages::MessagesStreamEvent::Error {
+							error: messages::MessagesError {
+								r#type: "api_error".to_string(),
+								message: crate::conversion::EMPTY_STREAM_ERROR.to_string(),
+							},
+						},
+					);
+					state.sent_message_stop = true;
+					return;
+				},
+			};
+			let finish_reason = crate::types::serialize_str(&stop_reason);
+
+			close_thinking_block(state, events);
+			close_text_block(state, events);
+			close_all_tool_blocks(state, events);
+
 			let (input_tokens, output_tokens) = usage
 				.as_ref()
 				.map(|u| {
@@ -417,21 +443,6 @@ pub mod from_messages {
 			);
 			push_event(events, messages::MessagesStreamEvent::MessageStop);
 			state.sent_message_stop = true;
-
-			if let Some(usage) = usage {
-				log.update(|r| {
-					r.response.input_tokens = Some(usage.prompt_tokens as u64);
-					r.response.output_tokens = Some(usage.output_tokens() as u64);
-					r.response.total_tokens = Some(usage.total_tokens as u64);
-					r.response.reasoning_tokens = usage
-						.completion_tokens_details
-						.as_ref()
-						.and_then(|d| d.reasoning_tokens);
-					r.response.cache_creation_input_tokens =
-						cache_creation_input_tokens.map(|tokens| tokens as u64);
-					r.response.cached_input_tokens = cache_read_input_tokens.map(|tokens| tokens as u64);
-				});
-			}
 
 			if log_tool_calls
 				&& let Some(tool_parts) = super::finalize_streaming_tool_calls(
