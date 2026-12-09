@@ -2378,3 +2378,126 @@ spec:
             analyzeText:
               categoryThresholds:
                 hate: 7
+---
+_err: 'provider discovery is not supported yet'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-discovery
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'spec.traffic.oidc.redirectURI in body should match'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-root-callback
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/
+---
+_err: 'login.path and logout.path must differ'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-login-logout-collision
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+      login:
+        path: /auth
+      logout:
+        path: /auth
+---
+_err: 'login.path must differ from the redirectURI path'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-login-callback-collision
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+      redirectURI: https://app.example.com/oauth/callback
+      login:
+        path: /oauth/callback
+---
+_err: 'spec.traffic.oidc.client.method: Unsupported value: "PrivateKeyJwt"'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-private-key-jwt
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[]}'
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+        method: PrivateKeyJwt
+      redirectURI: https://app.example.com/oauth/callback

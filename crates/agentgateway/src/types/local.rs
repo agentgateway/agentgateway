@@ -4492,7 +4492,11 @@ async fn convert_attached_ui(
 					.into_policy_inners()
 					.into_iter()
 					.map(|mut entry| {
-						let policy = Arc::make_mut(&mut entry.pol);
+						let crate::http::oidc::OidcAuthentication::Valid(policy) =
+							Arc::make_mut(&mut entry.pol)
+						else {
+							return entry;
+						};
 						// The IdP calls the public URL, but the proxy forwards it without the prefix.
 						let callback = strip_ui_base_path(policy.redirect_uri.callback_path.path(), &base_path);
 						if let Ok(callback) = callback.parse() {
@@ -6095,9 +6099,11 @@ pub(crate) async fn split_policies_for_target(
 			));
 		};
 		Some(TrafficPolicy::Oidc(RequestPolicy::single(
-			oidc
-				.compile(resources, oidc_policy_id, oidc_cookie_encoder)
-				.await?,
+			crate::http::oidc::OidcAuthentication::Valid(Box::new(
+				oidc
+					.compile(resources, oidc_policy_id, oidc_cookie_encoder)
+					.await?,
+			)),
 		)))
 	} else {
 		None

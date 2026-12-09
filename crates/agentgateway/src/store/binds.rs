@@ -111,6 +111,7 @@ pub struct Store {
 	ipv6_enabled: bool,
 	core_ids: Option<Vec<core_affinity::CoreId>>,
 	dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
+	oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
 	binds: HashMap<BindKey, Arc<Bind>>,
 	resources: HashMap<Strng, ResourceKind>,
 
@@ -401,7 +402,7 @@ pub struct RoutePolicies {
 	pub remote_rate_limit: RequestPolicy<remoteratelimit::RemoteRateLimit>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
 	pub api_key: RequestPolicy<http::apikey::APIKeyAuthentication>,
 	pub budget: RequestPolicy<http::budget::BudgetPolicy>,
@@ -434,7 +435,7 @@ pub struct RoutePolicies {
 pub struct GatewayPolicies {
 	pub cors: RequestPolicy<http::cors::Cors>,
 	pub ext_proc: RequestPolicy<ext_proc::ExtProc>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
 	pub ext_authz: RequestPolicy<ext_authz::ExtAuthz>,
@@ -668,6 +669,7 @@ impl Store {
 			ipv6_enabled,
 			crate::ThreadingMode::Multithreaded,
 			Default::default(),
+			None,
 		)
 	}
 
@@ -675,12 +677,14 @@ impl Store {
 		ipv6_enabled: bool,
 		threading_mode: crate::ThreadingMode,
 		dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
+		oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
 	) -> Self {
 		let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 		let (listener_change_tx, listener_change_rx) = watch::channel(0);
 		Self {
 			ipv6_enabled,
 			dynamic_ca_cert_cache,
+			oidc_cookie_encoder,
 			core_ids: match threading_mode {
 				crate::ThreadingMode::Multithreaded => None,
 				crate::ThreadingMode::ThreadPerCore => {
@@ -2016,8 +2020,12 @@ impl Store {
 		raw: XdsListener,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let (lis, bind_name) =
-			Listener::from_xds(&raw, diagnostics, self.dynamic_ca_cert_cache.clone())?;
+		let (lis, bind_name) = Listener::from_xds(
+			&raw,
+			diagnostics,
+			self.dynamic_ca_cert_cache.clone(),
+			self.oidc_cookie_encoder.as_ref(),
+		)?;
 		self.insert_listener(lis, bind_name);
 		Ok(())
 	}
@@ -2026,7 +2034,8 @@ impl Store {
 		raw: XdsRoute,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let (route, listener_name, rgk) = Route::from_xds(&raw, diagnostics)?;
+		let (route, listener_name, rgk) =
+			Route::from_xds(&raw, self.oidc_cookie_encoder.as_ref(), diagnostics)?;
 		if let Some(rgk) = rgk {
 			// use group over service key here, the leaf route has a service key for policy
 			self.insert_route_into_group(route, rgk);
@@ -2096,7 +2105,11 @@ impl Store {
 		raw: XdsPolicy,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let policy = crate::types::agent_xds::targeted_policy_from_proto(&raw, diagnostics)?;
+		let policy = crate::types::agent_xds::targeted_policy_from_proto(
+			&raw,
+			self.oidc_cookie_encoder.as_ref(),
+			diagnostics,
+		)?;
 		self.insert_policy(policy);
 		Ok(())
 	}

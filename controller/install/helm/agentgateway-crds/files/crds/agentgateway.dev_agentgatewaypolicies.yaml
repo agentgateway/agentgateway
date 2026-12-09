@@ -12181,6 +12181,309 @@ spec:
                       rule: '!has(self.mcp) || size(self.providers) == 1'
                     - message: jwtAuthentication.mcp requires mode Strict
                       rule: '!has(self.mcp) || !has(self.mode) || self.mode == ''Strict'''
+                  oidc:
+                    description: Authenticates browser users with the OpenID Connect
+                      authorization code flow.
+                    properties:
+                      client:
+                        description: OAuth2 client registered with the provider.
+                        properties:
+                          id:
+                            description: Client identifier.
+                            minLength: 1
+                            type: string
+                          method:
+                            description: Token endpoint client authentication method.
+                              Defaults to `ClientSecretBasic`.
+                            enum:
+                            - ClientSecretBasic
+                            - ClientSecretPost
+                            type: string
+                          secretRef:
+                            description: |-
+                              Credential (a `Secret` by default) holding the client secret under the `clientSecret` key,
+                              or `secretRef.key`.
+                            properties:
+                              group:
+                                description: API group of the credential; empty is
+                                  the core group
+                                type: string
+                              key:
+                                description: Key within the credential; the default
+                                  depends on the field
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                              kind:
+                                description: Kind of the credential; defaults to `Secret`
+                                type: string
+                              name:
+                                description: Name of the referenced credential
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                            required:
+                            - name
+                            type: object
+                            x-kubernetes-map-type: atomic
+                            x-kubernetes-validations:
+                            - message: custom credential refs must set both group
+                                and kind
+                              rule: '(!has(self.group) || size(self.group) == 0) ?
+                                (!has(self.kind) || size(self.kind) == 0 || self.kind
+                                == ''Secret'') : (has(self.kind) && size(self.kind)
+                                > 0)'
+                        required:
+                        - id
+                        - secretRef
+                        type: object
+                      credentials:
+                        description: Credentials accepted for authentication. Defaults
+                          to `Session`.
+                        enum:
+                        - Permissive
+                        - Session
+                        - SessionOrBearer
+                        type: string
+                      login:
+                        description: |-
+                          Explicit login endpoint and pre-login redirect. If omitted, unauthenticated navigations
+                          start the login flow directly.
+                        properties:
+                          path:
+                            description: |-
+                              Local endpoint that starts the login flow, for example `/auth/login`. Point your sign-in link
+                              here, optionally with `?returnTo=/app` to choose the destination after login. `returnTo` must
+                              be a local path and defaults to `/`. This endpoint is handled by the policy and is not
+                              forwarded to the backend.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^?#]*$
+                            type: string
+                          redirect:
+                            description: |-
+                              Local page to redirect unauthenticated browser navigations to, for example `/login`. The
+                              gateway appends `returnTo` so the page can preserve it in its sign-in link to `path`.
+                              Serve this page and its assets on routes this policy does not apply to.
+                              Fetch requests receive a 401 with this destination in the `Location` header.
+                              If omitted, unauthenticated navigations start the login flow directly.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^#]*$
+                            type: string
+                        required:
+                        - path
+                        type: object
+                      logout:
+                        description: Local logout endpoint. If omitted, no logout
+                          endpoint is served.
+                        properties:
+                          path:
+                            description: |-
+                              Local endpoint that clears this policy's session cookies, for example `/auth/logout`.
+                              Submit a POST from the redirect URI's origin; requests without a matching `Origin` header
+                              are rejected. This does not log out of the provider or revoke tokens.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^?#]*$
+                            type: string
+                          redirect:
+                            description: |-
+                              Local destination for the 303 redirect after logout, for example `/signed-out`.
+                              Defaults to `login.redirect` if set, otherwise `/`. Serve the destination on a route this
+                              policy does not apply to; a protected destination can immediately start another login using
+                              the provider's existing session.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^/[^#]*$
+                            type: string
+                        required:
+                        - path
+                        type: object
+                      provider:
+                        description: Identity provider that issues ID tokens.
+                        properties:
+                          authorizationEndpoint:
+                            description: Authorization endpoint used to start the
+                              browser login flow.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^https?://[^/?#@]+(/[^#]*)?$
+                            type: string
+                          issuer:
+                            description: Issuer identifier. ID tokens must carry it
+                              in the `iss` claim.
+                            maxLength: 256
+                            minLength: 1
+                            pattern: ^https?://[^?#]+$
+                            type: string
+                          jwks:
+                            description: JSON Web Key Set used to validate ID tokens.
+                            properties:
+                              inline:
+                                description: |-
+                                  Inline JSON Web Key Set used to validate the
+                                  signature of the JWT.
+                                maxLength: 65536
+                                minLength: 2
+                                type: string
+                              remote:
+                                description: |-
+                                  How to reach the JSON Web Key Set from a remote
+                                  address.
+                                properties:
+                                  backendRef:
+                                    description: Backend for this policy; mutually
+                                      exclusive with `url`.
+                                    properties:
+                                      group:
+                                        default: ""
+                                        description: API group of the referent; empty
+                                          selects the core API group
+                                        maxLength: 253
+                                        pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                        type: string
+                                      kind:
+                                        default: Service
+                                        description: Kind of the referent. Defaults
+                                          to `Service`
+                                        maxLength: 63
+                                        minLength: 1
+                                        pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                        type: string
+                                      name:
+                                        description: Name of the referent
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                      namespace:
+                                        description: Namespace of the referent; defaults
+                                          to the local namespace. Cross-namespace
+                                          references require a ReferenceGrant in the
+                                          target namespace
+                                        maxLength: 63
+                                        minLength: 1
+                                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                        type: string
+                                      port:
+                                        description: Destination port; required when
+                                          the referent is a `Service`
+                                        format: int32
+                                        maximum: 65535
+                                        minimum: 1
+                                        type: integer
+                                    required:
+                                    - name
+                                    type: object
+                                    x-kubernetes-validations:
+                                    - message: Must have port for Service reference
+                                      rule: '(size(self.group) == 0 && self.kind ==
+                                        ''Service'') ? has(self.port) : true'
+                                  cacheDuration:
+                                    description: |-
+                                      How long a fetched `jwks` document is used before it is re-fetched from the IdP.
+                                      Defaults to `5m`.
+                                    maxLength: 32
+                                    pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: cacheDuration must be at least 5m.
+                                      rule: duration(self) >= duration('5m')
+                                  jwksPath:
+                                    description: |-
+                                      Path to the IdP `jwks` endpoint, relative to the root, commonly
+                                      `".well-known/jwks.json"`.
+                                    maxLength: 1024
+                                    minLength: 1
+                                    type: string
+                                  url:
+                                    description: |-
+                                      HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
+                                      backend TLS. The host is used as-is, so a Service hostname gets no Service policies or load
+                                      balancing.
+                                    maxLength: 1024
+                                    minLength: 1
+                                    pattern: ^https?://[^/?#@]+(/[^?#]*)?$
+                                    type: string
+                                type: object
+                                x-kubernetes-validations:
+                                - message: jwksPath is required when backendRef is
+                                    set
+                                  rule: 'has(self.backendRef) ? has(self.jwksPath)
+                                    : true'
+                                - message: jwksPath may not be set when url is set
+                                  rule: 'has(self.url) ? !has(self.jwksPath) : true'
+                                - message: exactly one of the fields in [backendRef
+                                    url] must be set
+                                  rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0)
+                                    == 1
+                            type: object
+                            x-kubernetes-validations:
+                            - message: exactly one of the fields in [remote inline]
+                                must be set
+                              rule: (has(self.remote)?1:0)+(has(self.inline)?1:0)
+                                == 1
+                          tokenEndpoint:
+                            description: Token endpoint used to exchange the authorization
+                              code and refresh sessions.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^https?://[^/?#@]+(/[^#]*)?$
+                            type: string
+                        required:
+                        - issuer
+                        type: object
+                        x-kubernetes-validations:
+                        - message: provider discovery is not supported yet; set authorizationEndpoint,
+                            tokenEndpoint, and jwks
+                          rule: has(self.authorizationEndpoint) && has(self.tokenEndpoint)
+                            && has(self.jwks)
+                      redirectURI:
+                        description: |-
+                          Absolute callback URI handled by the gateway, for example
+                          `https://app.example.com/oauth/callback`. It must be registered with the provider, and
+                          requests for it must be routed to a target this policy applies to. The path must not be `/`.
+                        maxLength: 1024
+                        minLength: 1
+                        pattern: ^https?://[^/?#@]+/[^?#]+$
+                        type: string
+                      scopes:
+                        description: |-
+                          Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when
+                          the provider requires it to issue a refresh token; returned refresh tokens are used
+                          automatically.
+                        items:
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: set
+                      sessionTTL:
+                        description: |-
+                          Lifetime of the browser session cookie. Defaults to 7 days.
+                          The effective expiry is capped at the ID token's `exp`.
+                        maxLength: 32
+                        pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: sessionTTL must be at least 1 minute
+                          rule: duration(self) >= duration('1m')
+                    required:
+                    - client
+                    - provider
+                    - redirectURI
+                    type: object
+                    x-kubernetes-validations:
+                    - message: login.path and logout.path must differ
+                      rule: '!has(self.login) || !has(self.logout) || self.login.path
+                        != self.logout.path'
+                    - message: login.path must differ from the redirectURI path
+                      rule: '!has(self.login) || url(self.redirectURI).getEscapedPath()
+                        != self.login.path'
+                    - message: logout.path must differ from the redirectURI path
+                      rule: '!has(self.logout) || url(self.redirectURI).getEscapedPath()
+                        != self.logout.path'
                   phase:
                     description: |-
                       When to apply traffic policies. `PostRouting` is the default. `PreRouting` runs before route
@@ -13330,7 +13633,7 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: phase PreRouting only supports extAuth, authorization,
-                    transformation, extProc, jwtAuthentication, basicAuthentication,
+                    transformation, extProc, jwtAuthentication, oidc, basicAuthentication,
                     apiKeyAuthentication and cors
                   rule: 'has(self.phase) && self.phase == ''PreRouting'' ? [has(self.buffer),has(self.compression),has(self.csrf),has(self.delay),has(self.directResponse),has(self.headerModifiers),has(self.hostRewrite),has(self.rateLimit),has(self.retry),has(self.timeouts)].filter(x,x==true).size()
                     == 0 : true'

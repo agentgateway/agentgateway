@@ -912,7 +912,7 @@ func TestAddSessionKeyChecksum(t *testing.T) {
 	deployment := &appsv1.Deployment{}
 	daemonSet := &appsv1.DaemonSet{}
 
-	AddSessionKeyChecksum([]client.Object{deployment, daemonSet}, testSessionKey)
+	AddKeyChecksum([]client.Object{deployment, daemonSet}, sessionKeyChecksumAnnotation, testSessionKey)
 	checksum := "2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737"
 	require.NotNil(t, deployment.Spec.Template.Annotations)
 	assert.Equal(t, checksum, deployment.Spec.Template.Annotations[sessionKeyChecksumAnnotation])

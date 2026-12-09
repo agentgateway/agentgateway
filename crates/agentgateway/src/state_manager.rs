@@ -40,11 +40,7 @@ impl StateManager {
 		model_catalog: Arc<crate::llm::catalog::ModelCatalog>,
 	) -> anyhow::Result<Self> {
 		let xds = &config.xds;
-		let stores = Stores::new_with_dynamic_ca_cert_cache(
-			config.ipv6_enabled,
-			config.threading_mode,
-			config.dynamic_ca_cert_cache.clone(),
-		);
+		let stores = Stores::from_config(&config);
 		let resource_manager = crate::resource_manager::ResourceManager::new(client.clone())?;
 		let xds_client = if let Some(addr) = &xds.address {
 			let headers = xds

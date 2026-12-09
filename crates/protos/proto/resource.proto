@@ -1180,6 +1180,40 @@ message TrafficPolicySpec {
     bool preserve_token = 5;
   }
 
+  // Browser OIDC authentication. Provider metadata is fully resolved.
+  message Oidc {
+    enum TokenEndpointAuth {
+      CLIENT_SECRET_BASIC = 0;
+      CLIENT_SECRET_POST = 1;
+    }
+    enum Credentials {
+      SESSION = 0;
+      SESSION_OR_BEARER = 1;
+      PERMISSIVE = 2;
+    }
+    message Endpoint {
+      string path = 1;
+      optional string redirect = 2;
+    }
+
+    // Identifies the policy across targets and replicas. Session cookie names are derived from it.
+    string policy_id = 1;
+    string issuer = 2;
+    string authorization_endpoint = 3;
+    string token_endpoint = 4;
+    TokenEndpointAuth token_endpoint_auth = 5;
+    // JWKS JSON used to validate ID tokens.
+    string jwks_inline = 6;
+    string client_id = 7;
+    string client_secret = 8;
+    string redirect_uri = 9;
+    repeated string scopes = 10;
+    google.protobuf.Duration session_ttl = 11;
+    Endpoint login = 12;
+    Endpoint logout = 13;
+    Credentials credentials = 14;
+  }
+
   // Basic authentication configuration using htpasswd file
   message BasicAuthentication {
     // Validation mode for basic authentication
@@ -1383,6 +1417,7 @@ message TrafficPolicySpec {
     Delay delay = 23;
     Compression compression = 24;
     ConcurrencyLimit concurrency_limit = 26;
+    Oidc oidc = 27;
   }
 }
 
