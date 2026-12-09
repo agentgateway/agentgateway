@@ -1002,7 +1002,12 @@ impl HTTPProxy {
 		gateway_policies.register_cel_expressions(log.cel.ctx());
 		// This is unfortunate but we record the request twice possibly; we want to record it as early as possible
 		// (for logging, etc) and also after we register the expressions since new fields may be available.
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log
+			.cel
+			.ctx()
+			.try_buffer_request_body(&mut req)
+			.await
+			.snapshot_on_err(log, &mut req)?;
 
 		apply_gateway_policies(
 			&gateway_policies,

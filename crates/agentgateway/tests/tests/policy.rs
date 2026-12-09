@@ -602,3 +602,171 @@ async fn inline_backend_policies() {
 		b"backend-route-req"
 	);
 }
+
+#[tokio::test]
+async fn request_body_routing_reports_client_abort_as_downstream_disconnect() {
+	let mock = simple_mock().await;
+	let (gw, stats_port) = body_routing_gateway(&mock).await;
+
+	let res = gw
+		.send_request_json("http://localhost/", json!({"model": "model-a"}))
+		.await;
+	assert_eq!(res.status(), StatusCode::OK);
+
+	let mut client = TcpStream::connect(("127.0.0.1", gw.port())).await.unwrap();
+	client
+		.write_all(
+			b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"model\":\"mo",
+		)
+		.await
+		.unwrap();
+	drop(client);
+
+	assert_downstream_disconnect_recorded(stats_port).await;
+	assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+
+	gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn request_body_routing_reports_h2_stream_reset_as_downstream_disconnect() {
+	let mock = simple_mock().await;
+	let (gw, stats_port) = body_routing_gateway(&mock).await;
+	let mut client = h2_client(gw.port()).await;
+
+	let (_res, mut aborted) = client.send_request(h2_post(), false).unwrap();
+	aborted
+		.send_data(bytes::Bytes::from_static(b"{\"model\":\"mo"), false)
+		.unwrap();
+	aborted.send_reset(h2::Reason::CANCEL);
+	assert_downstream_disconnect_recorded(stats_port).await;
+	assert!(mock.received_requests().await.unwrap().is_empty());
+
+	// Aborting one stream leaves the connection usable for others.
+	let mut client = client.ready().await.unwrap();
+	let (res, mut send) = client.send_request(h2_post(), false).unwrap();
+	send
+		.send_data(bytes::Bytes::from_static(MODEL_A_BODY), true)
+		.unwrap();
+	assert_eq!(res.await.unwrap().status(), StatusCode::OK);
+	assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+
+	gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn request_body_routing_routes_h2_body_ended_cleanly() {
+	let mock = simple_mock().await;
+	let (gw, stats_port) = body_routing_gateway(&mock).await;
+	let mut client = h2_client(gw.port()).await;
+
+	// END_STREAM on the last data frame.
+	let (res, mut send) = client.send_request(h2_post(), false).unwrap();
+	send
+		.send_data(bytes::Bytes::from_static(MODEL_A_BODY), true)
+		.unwrap();
+	assert_eq!(res.await.unwrap().status(), StatusCode::OK);
+
+	// END_STREAM on a separate empty data frame.
+	let mut client = client.ready().await.unwrap();
+	let (res, mut send) = client.send_request(h2_post(), false).unwrap();
+	send
+		.send_data(bytes::Bytes::from_static(MODEL_A_BODY), false)
+		.unwrap();
+	send.send_data(bytes::Bytes::new(), true).unwrap();
+	assert_eq!(res.await.unwrap().status(), StatusCode::OK);
+
+	assert_eq!(mock.received_requests().await.unwrap().len(), 2);
+	let metrics = scrape_metrics(stats_port).await;
+	assert!(
+		!metrics.contains("reason=\"DownstreamDisconnect\""),
+		"cleanly ended request was recorded as a downstream disconnect:\n{metrics}"
+	);
+
+	gw.shutdown().await;
+}
+
+const MODEL_A_BODY: &[u8] = b"{\"model\":\"model-a\"}";
+
+// Routes on a header that a listener transformation sets from the request body.
+async fn body_routing_gateway(mock: &MockServer) -> (crate::common::gateway::AgentGateway, u16) {
+	let stats_port = TcpListener::bind("127.0.0.1:0")
+		.await
+		.unwrap()
+		.local_addr()
+		.unwrap()
+		.port();
+	let config = format!(
+		r#"config:
+  statsAddr: 127.0.0.1:{stats_port}
+binds:
+- port: $PORT
+  listeners:
+  - name: default
+    protocol: HTTP
+    policies:
+      transformations:
+        request:
+          set:
+            x-model: 'json(request.body).model'
+    routes:
+    - name: model-a
+      matches:
+      - headers:
+        - name: x-model
+          value:
+            exact: model-a
+      backends:
+      - host: {}
+"#,
+		mock.address()
+	);
+	let gw = crate::common::gateway::AgentGateway::new(config)
+		.await
+		.unwrap();
+	(gw, stats_port)
+}
+
+async fn h2_client(port: u16) -> h2::client::SendRequest<bytes::Bytes> {
+	let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+	let (client, conn) = h2::client::handshake(tcp).await.unwrap();
+	tokio::spawn(conn);
+	client.ready().await.unwrap()
+}
+
+fn h2_post() -> http::Request<()> {
+	http::Request::post("http://localhost/")
+		.header(header::CONTENT_TYPE, "application/json")
+		.body(())
+		.unwrap()
+}
+
+async fn assert_downstream_disconnect_recorded(stats_port: u16) {
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+	let metrics = loop {
+		let metrics = scrape_metrics(stats_port).await;
+		if metrics.contains("reason=\"DownstreamDisconnect\"") {
+			break metrics;
+		}
+		assert!(
+			tokio::time::Instant::now() < deadline,
+			"aborted request was not recorded as a downstream disconnect:\n{metrics}"
+		);
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	};
+	assert!(
+		!metrics.contains("reason=\"NotFound\""),
+		"aborted request was recorded as route not found:\n{metrics}"
+	);
+}
+
+async fn scrape_metrics(port: u16) -> String {
+	let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+	stream
+		.write_all(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+		.await
+		.unwrap();
+	let mut body = String::new();
+	stream.read_to_string(&mut body).await.unwrap();
+	body
+}

@@ -222,6 +222,32 @@ async fn request_body_expression_fails_when_body_exceeds_buffer_limit() {
 }
 
 #[tokio::test]
+async fn request_body_expression_fails_when_body_read_fails() {
+	let exp = Expression::new_strict("request.body").unwrap();
+	let mut cb = ContextBuilder::new();
+	cb.register_expression(&exp);
+	let mut req = ::http::Request::builder()
+		.method(Method::POST)
+		.uri("http://example.com")
+		.body(Body::from_stream(tokio_stream::iter([
+			Ok("hel"),
+			Err(std::io::Error::other("body stream broke")),
+		])))
+		.unwrap();
+
+	let err = cb.try_buffer_request_body(&mut req).await.unwrap_err();
+
+	assert!(
+		matches!(err, crate::proxy::ProxyError::RequestBodyReadFailed(_)),
+		"expected RequestBodyReadFailed, got {err:?}"
+	);
+	assert_eq!(
+		err.as_reason(),
+		crate::proxy::ProxyResponseReason::DownstreamDisconnect
+	);
+}
+
+#[tokio::test]
 async fn request_body_prefix_is_available_when_body_exceeds_buffer_limit() {
 	let exp = Expression::new_strict("request.bodyPrefix").unwrap();
 	let mut cb = ContextBuilder::new();
