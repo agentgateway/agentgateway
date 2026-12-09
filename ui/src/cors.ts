@@ -1,3 +1,4 @@
+import { gatewayFetch } from '@/api/playgroundApi';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type CorsTarget = 'llm' | 'mcp';
@@ -11,7 +12,7 @@ export async function waitForLlmCors(baseUrl: string) {
 	while (!signal.aborted) {
 		try {
 			// An empty model request checks POST CORS without invoking a provider.
-			const response = await fetch(`${baseUrl.replace(/\/$/, '')}/v1/models`, {
+			const response = await gatewayFetch(`${baseUrl.replace(/\/$/, '')}/v1/models`, {
 				method: 'POST',
 				credentials: 'omit',
 				headers: { 'Content-Type': 'application/json', Authorization: 'Bearer cors-probe' },

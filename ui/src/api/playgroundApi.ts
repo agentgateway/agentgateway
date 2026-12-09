@@ -1,3 +1,12 @@
+import { ApiError } from '@/api/base';
+import { isMockBackend } from '@/embed/embedMode';
+
+/** Fetches from a gateway listener, or from the in-browser mock gateway in mock mode. */
+export async function gatewayFetch(url: string, init?: RequestInit) {
+	if (isMockBackend()) return (await import('@/embed/mockBackend')).mockFetch(url, init);
+	return fetch(url, init);
+}
+
 export async function sendChatCompletion(args: {
 	baseUrl: string;
 	model: string;
@@ -13,7 +22,7 @@ export async function sendChatCompletion(args: {
 		'Content-Type': 'application/json'
 	};
 	if (args.apiKey) headers.Authorization = `Bearer ${args.apiKey}`;
-	const response = await fetch(url, {
+	const response = await gatewayFetch(url, {
 		method: 'POST',
 		credentials: 'omit',
 		headers,
@@ -26,7 +35,7 @@ export async function sendChatCompletion(args: {
 	});
 	const text = await response.text();
 	if (!response.ok) {
-		throw new Error(text || `${response.status} ${response.statusText}`);
+		throw new ApiError(text || `${response.status} ${response.statusText}`, response.status);
 	}
 	return parseJsonOrText(text);
 }
@@ -53,7 +62,7 @@ export async function sendMcpJsonRpc(args: {
 	if (args.bearerToken?.trim()) headers.Authorization = `Bearer ${args.bearerToken.trim()}`;
 	let response: Response;
 	try {
-		response = await fetch(args.baseUrl, {
+		response = await gatewayFetch(args.baseUrl, {
 			method: 'POST',
 			credentials: 'omit',
 			headers,

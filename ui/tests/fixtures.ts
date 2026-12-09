@@ -461,6 +461,12 @@ export function fileResources(config: TestConfig, filter?: string) {
 		source: 'file',
 		value
 	}));
+	const routes = array(config.routes).map(value => ({
+		kind: 'traffic.route',
+		id: stringValue(record(value).name),
+		source: 'file',
+		value
+	}));
 	// As the gateway does, the API key policy lists its keys as resources of their own.
 	const llmPolicies = Object.entries(record(llm.policies)).map(([id, value]) => {
 		const { keys: _keys, ...policy } = record(value);
@@ -484,6 +490,7 @@ export function fileResources(config: TestConfig, filter?: string) {
 		...apiKeys,
 		...mcpResources,
 		...gateways,
+		...routes,
 		...frontendPolicies
 	];
 	return resources.filter(resource => !filter || resource.kind === filter);
@@ -940,7 +947,8 @@ function upsertFileConfigResource(
 		if (kind === 'llm.policy' && policyId === 'apiKey') {
 			value.keys = record(policies.apiKey).keys ?? [];
 		}
-		policies[policyId] = value;
+		// Some policies are lists, such as localRateLimit.
+		policies[policyId] = Array.isArray(input) ? structuredClone(input) : value;
 		return;
 	}
 	if (kind === 'llm.apiKey') {

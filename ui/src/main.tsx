@@ -33,6 +33,7 @@ import { UiSettingsPage } from '@/pages/settings/UiSettings';
 import { TrafficGatewaysPage } from '@/pages/TrafficGateways';
 import { TrafficListenersPage } from '@/pages/TrafficListeners';
 import { TrafficRoutesPage } from '@/pages/TrafficRoutes';
+import { QuickstartPage, validateQuickstartSearch } from '@/quickstart/QuickstartPage';
 import { ThemeProvider } from '@/theme';
 import '@fontsource/geist-sans/latin-400.css';
 import '@fontsource/geist-sans/latin-500.css';
@@ -66,6 +67,13 @@ const indexRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/',
 	component: HomePage
+});
+
+const quickstartRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/quickstart',
+	validateSearch: validateQuickstartSearch,
+	component: QuickstartPage
 });
 
 const dumpPoliciesRoute = createRoute({
@@ -246,6 +254,7 @@ const router = createRouter({
 		loginRoute,
 		appRoute.addChildren([
 			indexRoute,
+			quickstartRoute,
 			dumpPoliciesRoute,
 			llmGetStartedRoute,
 			modelsRoute,

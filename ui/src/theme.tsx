@@ -2,6 +2,8 @@ import { App as AntApp, theme as antdTheme, ConfigProvider, type ThemeConfig } f
 import type { ReactNode } from 'react';
 import { createContext, useContext, useEffect, useState } from 'react';
 
+import { embedTheme } from '@/embed/embedMode';
+
 export type ThemeMode = 'light' | 'dark';
 
 // Mirrors the :root and [data-theme='dark'] vars in styles.css. `primary` is the fill (white text on
@@ -252,6 +254,8 @@ function themeConfig(mode: ThemeMode): ThemeConfig {
 }
 
 function initialTheme(): ThemeMode {
+	const embedded = embedTheme();
+	if (embedded) return embedded;
 	const stored = localStorage.getItem('theme');
 	if (stored === 'light' || stored === 'dark') return stored;
 	return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';

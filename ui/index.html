@@ -8,9 +8,11 @@
 		<!-- Sets the theme before the app loads, so the page doesn't flash the wrong background. -->
 		<script>
 		(() => {
-			let theme = null;
+			let theme = new URLSearchParams(location.search).get('theme');
 			try {
-				theme = localStorage.getItem('theme');
+				theme ||=
+					JSON.parse(sessionStorage.getItem('agentgateway.quickstart.embed.params') || '{}')
+						.theme || localStorage.getItem('theme');
 			} catch {}
 			if (theme !== 'light' && theme !== 'dark') {
 				theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';

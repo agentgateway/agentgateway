@@ -21,6 +21,7 @@ import {
 	Moon,
 	Network,
 	Play,
+	Rocket,
 	Route,
 	ScrollText,
 	Server,
@@ -37,6 +38,8 @@ import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
+import { isQuickstartOnly } from '@/embed/embedMode';
+import { QuickstartOnlyShell } from '@/embed/QuickstartOnlyShell';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
 import { useTheme } from '@/theme';
 
@@ -68,6 +71,10 @@ const projectLinks = [
 ] as const;
 
 export function Shell() {
+	return isQuickstartOnly() ? <QuickstartOnlyShell /> : <AppShell />;
+}
+
+function AppShell() {
 	const router = useRouterState();
 	const navigate = useNavigate();
 	const runtime = useRuntimeInfo();
@@ -268,7 +275,10 @@ function navigationGroups(options: {
 	const groups: Array<{ title: string; items: readonly NavItemConfig[] }> = [
 		{
 			title: 'Gateway',
-			items: [{ to: '/', label: 'Home', icon: Home }]
+			items: [
+				{ to: '/', label: 'Home', icon: Home },
+				{ to: '/quickstart', label: 'Quickstart', icon: Rocket }
+			]
 		}
 	];
 	if (!options.dumpMode) {

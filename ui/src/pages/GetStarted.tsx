@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from 'antd';
 import { useEffect, useState } from 'react';
 
@@ -173,6 +173,9 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 					)}
 					<ButtonLink to="/">Back to home</ButtonLink>
 				</div>
+				<p className="muted-copy">
+					Prefer a guided setup? <Link to="/quickstart">Open the Quickstart.</Link>
+				</p>
 			</Panel>
 		</div>
 	);

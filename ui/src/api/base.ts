@@ -1,7 +1,10 @@
 import { defaultApiBase } from '@/basePath';
+import { isMockBackend, isQuickstartOnly } from '@/embed/embedMode';
 import { withBasePath } from '@/uiBase';
 
-export const apiBase = import.meta.env.VITE_AGENTGATEWAY_API ?? defaultApiBase();
+// Empty outside a browser, where Playwright fixtures load this module through `@/mcp`.
+export const apiBase =
+	typeof window === 'undefined' ? '' : (import.meta.env.VITE_AGENTGATEWAY_API ?? defaultApiBase());
 
 /** A failed API request, with the HTTP status the server answered with. */
 export class ApiError extends Error {
@@ -17,6 +20,7 @@ let redirecting = false;
 let hasSuccessfulRequest = false;
 
 export async function requestApi(path: string, init?: RequestInit): Promise<Response> {
+	if (isMockBackend()) return (await import('@/embed/mockBackend')).mockFetch(path, init);
 	// Authentication must use document navigation; fetch cannot follow cross-origin login redirects.
 	const response = await fetch(`${apiBase}${path}`, {
 		...init,
@@ -27,7 +31,7 @@ export async function requestApi(path: string, init?: RequestInit): Promise<Resp
 		const location = response.headers.get('location');
 		const uiLogin =
 			location?.startsWith('/') && !location.startsWith('//') && !location.includes('\\');
-		if (!uiLogin && !hasSuccessfulRequest) {
+		if ((!uiLogin && !hasSuccessfulRequest) || isQuickstartOnly()) {
 			throw new Error('Authentication required. Please sign in and reload the page.');
 		}
 		if (!redirecting) {

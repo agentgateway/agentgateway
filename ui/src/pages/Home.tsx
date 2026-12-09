@@ -1,4 +1,4 @@
-import { Button, Modal } from 'antd';
+import { Button } from 'antd';
 import { Bot, Network, Server, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
@@ -21,6 +21,7 @@ import { mcpTargetEndpoints } from '@/mcp';
 import { McpSettingsDrawer } from '@/pages/McpServers';
 import { applyLlmSettings, LlmSettingsDrawer } from '@/pages/models/LlmSettingsDrawer';
 import { ReadonlyModeBanner, TrafficDumpOverview } from '@/pages/traffic/TrafficConfigDumpPanel';
+import { QuickstartHeaderButton, QuickstartWelcome } from '@/quickstart/QuickstartEntries';
 import { useSchemaHelp } from '@/schemaHelp';
 import { trafficGatewayMap, trafficStats } from '@/traffic';
 import type { GatewayConfig, LlmApiKeyPolicy } from '@/types';
@@ -174,71 +175,69 @@ export function HomePage() {
 
 	if (showStartup) {
 		return (
-			<Modal
-				open
-				className="startup-modal"
-				width={560}
-				closable={false}
-				title={<h2>Welcome to Agentgateway</h2>}
-				onCancel={() => setStartupFlow(false)}
-				footer={
-					anySurfaceEnabled ? (
-						<Button type="primary" onClick={() => setStartupFlow(false)}>
-							Continue
-						</Button>
-					) : (
-						<Button onClick={() => setStartupFlow(false)}>Skip setup</Button>
-					)
-				}
-			>
-				<p className="startup-intro">
-					Choose what this gateway will serve. Anything skipped can be enabled later.
-				</p>
+			<div className="page-stack">
+				<QuickstartWelcome
+					manualSetup={
+						<>
+							<p className="startup-intro">
+								Choose what this gateway will serve. Anything skipped can be enabled later.
+							</p>
+							{pageDataError ? (
+								<StatusBanner state="bad" title="Configuration API unavailable">
+									{pageDataError.message}
+								</StatusBanner>
+							) : null}
+							{enable.isError || update.isError ? (
+								<StatusBanner state="bad" title="Save failed">
+									{enable.error?.message ?? update.error?.message}
+								</StatusBanner>
+							) : null}
 
-				{pageDataError ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
-						{pageDataError.message}
-					</StatusBanner>
-				) : null}
-				{enable.isError || update.isError ? (
-					<StatusBanner state="bad" title="Save failed">
-						{enable.error?.message ?? update.error?.message}
-					</StatusBanner>
-				) : null}
-
-				<div className="startup-chip-grid">
-					<StartupChip
-						label="LLM"
-						description="Models, providers, and API keys."
-						enabled={hasLlm || locallyEnabled.has('llm')}
-						disabled={enable.isPending || update.isPending}
-						icon={<Bot size={24} />}
-						onClick={() => void enableSurface('llm')}
-					/>
-					<StartupChip
-						label="MCP"
-						description="MCP servers and tools."
-						enabled={hasMcp || locallyEnabled.has('mcp')}
-						disabled={enable.isPending || update.isPending}
-						icon={<Server size={24} />}
-						onClick={() => void enableSurface('mcp')}
-					/>
-					<StartupChip
-						label="Traffic"
-						description="HTTP and TCP routes and backends."
-						enabled={hasTraffic || locallyEnabled.has('apis')}
-						disabled={enable.isPending || update.isPending}
-						icon={<Network size={24} />}
-						onClick={() => void enableSurface('apis')}
-					/>
-				</div>
-			</Modal>
+							<div className="startup-chip-grid">
+								<StartupChip
+									label="LLM"
+									description="Models, providers, and API keys."
+									enabled={hasLlm || locallyEnabled.has('llm')}
+									disabled={enable.isPending || update.isPending}
+									icon={<Bot size={24} />}
+									onClick={() => void enableSurface('llm')}
+								/>
+								<StartupChip
+									label="MCP"
+									description="MCP servers and tools."
+									enabled={hasMcp || locallyEnabled.has('mcp')}
+									disabled={enable.isPending || update.isPending}
+									icon={<Server size={24} />}
+									onClick={() => void enableSurface('mcp')}
+								/>
+								<StartupChip
+									label="Traffic"
+									description="HTTP and TCP routes and backends."
+									enabled={hasTraffic || locallyEnabled.has('apis')}
+									disabled={enable.isPending || update.isPending}
+									icon={<Network size={24} />}
+									onClick={() => void enableSurface('apis')}
+								/>
+							</div>
+							<div className="button-row">
+								{anySurfaceEnabled ? (
+									<Button type="primary" onClick={() => setStartupFlow(false)}>
+										Continue
+									</Button>
+								) : (
+									<Button onClick={() => setStartupFlow(false)}>Skip setup</Button>
+								)}
+							</div>
+						</>
+					}
+				/>
+			</div>
 		);
 	}
 
 	return (
 		<div className="page-stack">
-			<PageHeader title="Gateway Overview" />
+			<PageHeader title="Gateway Overview" actions={<QuickstartHeaderButton />} />
 
 			{enable.isError || update.isError ? (
 				<StatusBanner state="bad" title="Save failed">
