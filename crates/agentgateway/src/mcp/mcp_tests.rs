@@ -2057,7 +2057,7 @@ async fn authorization_by_method_name_allows_tasks_get_denies_tasks_cancel() {
 }
 
 #[tokio::test]
-async fn legacy_multiplex_invalid_target_keeps_internal_error() {
+async fn legacy_multiplex_invalid_target_returns_invalid_params() {
 	let first = mock_streamable_http_server(true).await;
 	let second = mock_streamable_http_server(true).await;
 	let t = setup_proxy_test("{}")
@@ -2109,14 +2109,11 @@ async fn legacy_multiplex_invalid_target_keeps_internal_error() {
 		.send()
 		.await
 		.unwrap();
-	assert_eq!(
-		response.status(),
-		reqwest::StatusCode::INTERNAL_SERVER_ERROR
-	);
+	assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
 	let json: serde_json::Value = response.json().await.unwrap();
 	assert!(
 		is_json_subset(
-			&serde_json::json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32603}}),
+			&serde_json::json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32602}}),
 			&json
 		),
 		"unexpected body: {json}"
@@ -4052,8 +4049,9 @@ async fn stateful_session_reuse_applies_route_backend_policies(#[case] legacy_ss
 	let allowed = read_response_message(send("/a").await.unwrap()).await;
 	assert!(allowed.get("result").is_some(), "{allowed}");
 
+	// A backend authorization deny is a policy decision, not a gateway fault.
 	let reused = send("/b").await.unwrap();
-	assert_eq!(reused.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+	assert_eq!(reused.status(), reqwest::StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
