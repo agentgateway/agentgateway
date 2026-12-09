@@ -43,12 +43,12 @@ Name|Version|License
 [istio.io/api](https://istio.io/api)|v1.32.0-alpha.0.0.20261130232941-0b6d841b7a80|Apache License 2.0
 [istio.io/client-go](https://istio.io/client-go)|v1.32.0-alpha.0.0.20261130233341-e4c9ab5d963f|Apache License 2.0
 [istio.io/istio](https://istio.io/istio)|v0.0.0-20261203004201-f36614deb086|Apache License 2.0
-[k8s.io/api](https://k8s.io/api)|v0.37.1|Apache License 2.0
-[k8s.io/apiextensions-apiserver](https://k8s.io/apiextensions-apiserver)|v0.37.1|Apache License 2.0
-[k8s.io/apimachinery](https://k8s.io/apimachinery)|v0.37.1|Apache License 2.0
-[k8s.io/client-go](https://k8s.io/client-go)|v0.37.1|Apache License 2.0
+[k8s.io/api](https://k8s.io/api)|v0.37.4|Apache License 2.0
+[k8s.io/apiextensions-apiserver](https://k8s.io/apiextensions-apiserver)|v0.37.4|Apache License 2.0
+[k8s.io/apimachinery](https://k8s.io/apimachinery)|v0.37.4|Apache License 2.0
+[k8s.io/client-go](https://k8s.io/client-go)|v0.37.4|Apache License 2.0
 [klog/v2](https://k8s.io/klog/v2)|v2.140.0|Apache License 2.0
-[k8s.io/streaming](https://k8s.io/streaming)|v0.37.1|Apache License 2.0
+[k8s.io/streaming](https://k8s.io/streaming)|v0.37.4|Apache License 2.0
 [k8s.io/utils](https://k8s.io/utils)|v0.0.0-20260707023825-cf1189d6abe3|Apache License 2.0
 [sigs.k8s.io/controller-runtime](https://sigs.k8s.io/controller-runtime)|v0.25.2|Apache License 2.0
 [sigs.k8s.io/controller-tools](https://sigs.k8s.io/controller-tools)|v0.22.0|Apache License 2.0
