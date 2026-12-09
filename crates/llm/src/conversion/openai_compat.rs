@@ -528,6 +528,35 @@ pub mod to_responses {
 	type LoggedToolCall = (Option<String>, Option<String>, String);
 	type LoggedToolCalls = HashMap<u32, LoggedToolCall>;
 
+	#[derive(serde::Deserialize)]
+	struct StreamChunk {
+		id: String,
+		#[serde(default)]
+		model: String,
+		service_tier: Option<completions::ServiceTier>,
+		usage: Option<completions::Usage>,
+		choices: Vec<StreamChoice>,
+	}
+
+	#[derive(serde::Deserialize)]
+	struct StreamChoice {
+		#[serde(default)]
+		index: u32,
+		#[serde(default)]
+		delta: completions::StreamResponseDelta,
+		finish_reason: Option<StreamFinishReason>,
+	}
+
+	/// Copilot can send `"error"` in a stream chunk. Parse it here to emit
+	/// `response.failed` and retain usage from the chunk.
+	#[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+	#[serde(rename_all = "snake_case")]
+	enum StreamFinishReason {
+		Error,
+		#[serde(untagged)]
+		Standard(completions::FinishReason),
+	}
+
 	/// Translate an OpenAI-compatible chat completions response into an OpenAI Responses response.
 	pub fn translate_response(
 		bytes: &Bytes,
@@ -735,18 +764,21 @@ pub mod to_responses {
 		// The full text, for `output_text.done` and the finished items: clients
 		// (the SDKs' `get_final_response()`) read those, not the deltas.
 		let mut text = String::new();
-		let mut pending_stop_reason: Option<completions::FinishReason> = None;
+		let mut pending_stop_reason = None;
 		let mut pending_usage: Option<completions::Usage> = None;
 
-		parse::sse::json_transform_multi::<completions::StreamResponse, ResponseStreamEvent, _>(
+		parse::sse::json_transform_multi::<StreamChunk, ResponseStreamEvent, _>(
 			b,
 			buffer_limit,
 			move |evt| {
 				let mut events: Vec<(&'static str, ResponseStreamEvent)> = Vec::new();
 
 				match evt {
-					SseJsonEvent::Eof | SseJsonEvent::Error => return events,
-					SseJsonEvent::Done => {
+					SseJsonEvent::Error => return events,
+					SseJsonEvent::Eof if pending_stop_reason != Some(StreamFinishReason::Error) => {
+						return events;
+					},
+					SseJsonEvent::Done | SseJsonEvent::Eof => {
 						// Fall through to namespace restoration for the terminal events too.
 						if !flushed {
 							flushed = true;
@@ -1133,7 +1165,7 @@ pub mod to_responses {
 		tool_calls: &mut HashMap<u32, (String, String, String, u32)>,
 		signature_items: &mut Vec<(u32, responses::OutputItem)>,
 		reasoning: &mut Option<(String, u32, String)>,
-		pending_stop_reason: &mut Option<completions::FinishReason>,
+		pending_stop_reason: &mut Option<StreamFinishReason>,
 		pending_usage: &mut Option<completions::Usage>,
 		message_item_id: &str,
 		message_output_index: &mut Option<u32>,
@@ -1157,12 +1189,19 @@ pub mod to_responses {
 		let stop_reason = pending_stop_reason.take();
 		let usage = pending_usage.take();
 		let response_status = match stop_reason.as_ref() {
-			Some(completions::FinishReason::Stop)
-			| Some(completions::FinishReason::ToolCalls)
-			| Some(completions::FinishReason::FunctionCall)
+			Some(StreamFinishReason::Standard(
+				completions::FinishReason::Stop
+				| completions::FinishReason::ToolCalls
+				| completions::FinishReason::FunctionCall,
+			))
 			| None => responses::Status::Completed,
-			Some(completions::FinishReason::Length) => responses::Status::Incomplete,
-			Some(completions::FinishReason::ContentFilter) => responses::Status::Failed,
+			Some(StreamFinishReason::Standard(completions::FinishReason::Length)) => {
+				responses::Status::Incomplete
+			},
+			Some(
+				StreamFinishReason::Standard(completions::FinishReason::ContentFilter)
+				| StreamFinishReason::Error,
+			) => responses::Status::Failed,
 		};
 		let finish_reason = crate::types::serialize_str(&response_status);
 		let tool_parts = logged_tool_calls.as_mut().and_then(|logged_tool_calls| {
@@ -1221,13 +1260,15 @@ pub mod to_responses {
 			output.push((output_index, item));
 		}
 
-		let message_output_index = open_message(
-			events,
-			sequence_number,
-			message_output_index,
-			next_output_index,
-			message_item_id,
-		);
+		if stop_reason != Some(StreamFinishReason::Error) {
+			open_message(
+				events,
+				sequence_number,
+				message_output_index,
+				next_output_index,
+				message_item_id,
+			);
+		}
 
 		let mut sorted_tools: Vec<_> = tool_calls.drain().collect();
 		sorted_tools.sort_by_key(|(_, (_, _, _, output_index))| *output_index);
@@ -1269,59 +1310,61 @@ pub mod to_responses {
 			output.push((output_index, item));
 		}
 
-		let mut content = Vec::new();
-		if *sent_content_part {
-			*sequence_number += 1;
-			events.push((
-				"event",
-				ResponseStreamEvent::ResponseOutputTextDone(ResponseTextDoneEvent {
-					sequence_number: *sequence_number,
-					item_id: message_item_id.to_string(),
-					output_index: message_output_index,
-					content_index: 0,
-					text: text.to_string(),
-					logprobs: None,
-				}),
-			));
-			*sequence_number += 1;
-			events.push((
-				"event",
-				ResponseStreamEvent::ResponseContentPartDone(ResponseContentPartDoneEvent {
-					sequence_number: *sequence_number,
-					item_id: message_item_id.to_string(),
-					output_index: message_output_index,
-					content_index: 0,
-					part: OutputContent::OutputText(OutputTextContent {
-						annotations: Vec::new(),
-						logprobs: None,
+		if let Some(message_output_index) = *message_output_index {
+			let mut content = Vec::new();
+			if *sent_content_part {
+				*sequence_number += 1;
+				events.push((
+					"event",
+					ResponseStreamEvent::ResponseOutputTextDone(ResponseTextDoneEvent {
+						sequence_number: *sequence_number,
+						item_id: message_item_id.to_string(),
+						output_index: message_output_index,
+						content_index: 0,
 						text: text.to_string(),
+						logprobs: None,
 					}),
+				));
+				*sequence_number += 1;
+				events.push((
+					"event",
+					ResponseStreamEvent::ResponseContentPartDone(ResponseContentPartDoneEvent {
+						sequence_number: *sequence_number,
+						item_id: message_item_id.to_string(),
+						output_index: message_output_index,
+						content_index: 0,
+						part: OutputContent::OutputText(OutputTextContent {
+							annotations: Vec::new(),
+							logprobs: None,
+							text: text.to_string(),
+						}),
+					}),
+				));
+				content.push(OutputMessageContent::OutputText(OutputTextContent {
+					annotations: Vec::new(),
+					logprobs: None,
+					text: text.to_string(),
+				}));
+			}
+
+			let message = OutputItem::Message(OutputMessage {
+				content,
+				id: message_item_id.to_string(),
+				role: AssistantRole::Assistant,
+				phase: None,
+				status: OutputStatus::Completed,
+			});
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
+					sequence_number: *sequence_number,
+					output_index: message_output_index,
+					item: message.clone(),
 				}),
 			));
-			content.push(OutputMessageContent::OutputText(OutputTextContent {
-				annotations: Vec::new(),
-				logprobs: None,
-				text: text.to_string(),
-			}));
+			output.push((message_output_index, message));
 		}
-
-		let message = OutputItem::Message(OutputMessage {
-			content,
-			id: message_item_id.to_string(),
-			role: AssistantRole::Assistant,
-			phase: None,
-			status: OutputStatus::Completed,
-		});
-		*sequence_number += 1;
-		events.push((
-			"event",
-			ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
-				sequence_number: *sequence_number,
-				output_index: message_output_index,
-				item: message.clone(),
-			}),
-		));
-		output.push((message_output_index, message));
 		output.sort_by_key(|(output_index, _)| *output_index);
 		let output: Vec<OutputItem> = output.into_iter().map(|(_, item)| item).collect();
 
@@ -1375,23 +1418,39 @@ pub mod to_responses {
 
 		*sequence_number += 1;
 		let mut done_event = match stop_reason {
-			Some(completions::FinishReason::Stop)
-			| Some(completions::FinishReason::ToolCalls)
-			| Some(completions::FinishReason::FunctionCall)
+			Some(StreamFinishReason::Standard(
+				completions::FinishReason::Stop
+				| completions::FinishReason::ToolCalls
+				| completions::FinishReason::FunctionCall,
+			))
 			| None => response_builder.completed_event(*sequence_number, usage_obj),
-			Some(completions::FinishReason::Length) => response_builder.incomplete_event(
-				*sequence_number,
-				usage_obj,
-				IncompleteDetails {
-					reason: "max_tokens".to_string(),
-				},
-			),
-			Some(completions::FinishReason::ContentFilter) => response_builder.failed_event(
+			Some(StreamFinishReason::Standard(completions::FinishReason::Length)) => response_builder
+				.incomplete_event(
+					*sequence_number,
+					usage_obj,
+					IncompleteDetails {
+						reason: "max_tokens".to_string(),
+					},
+				),
+			Some(StreamFinishReason::Standard(completions::FinishReason::ContentFilter)) => {
+				response_builder.failed_event(
+					*sequence_number,
+					usage_obj,
+					ResponseError {
+						code: responses::ResponseErrorCode::Other("content_filter".to_string()),
+						message: "Content filtered".to_string(),
+						misalignment: None,
+						param: None,
+						r#type: None,
+					},
+				)
+			},
+			Some(StreamFinishReason::Error) => response_builder.failed_event(
 				*sequence_number,
 				usage_obj,
 				ResponseError {
-					code: responses::ResponseErrorCode::Other("content_filter".to_string()),
-					message: "Content filtered".to_string(),
+					code: responses::ResponseErrorCode::ServerError,
+					message: "Upstream chat completion ended with finish_reason: error".to_string(),
 					misalignment: None,
 					param: None,
 					r#type: None,
