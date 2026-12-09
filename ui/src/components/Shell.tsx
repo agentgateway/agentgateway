@@ -75,9 +75,10 @@ export function Shell() {
 	const mode = useConfigDumpMode();
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
-	const config = useRawGatewayConfig({
-		enabled: Boolean(runtime.data?.ui.servedByAdmin && mode.data && !dumpMode)
-	});
+	const adminPortBanner = Boolean(
+		runtime.data?.ui.servedByAdmin && runtime.data.ui.gatewayMode !== 'xds'
+	);
+	const config = useRawGatewayConfig({ enabled: adminPortBanner });
 	const { theme, toggleTheme } = useTheme();
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
@@ -187,7 +188,7 @@ export function Shell() {
 					</div>
 				</Layout.Header>
 				<Layout.Content className="content">
-					{runtime.data?.ui.servedByAdmin && !dumpMode && !config.isPending && (
+					{adminPortBanner && !config.isPending && (
 						<AdminPortBanner
 							url={uiGatewayUrl(sections?.endpoints.ui)}
 							basePath={config.data?.ui?.basePath ?? undefined}
