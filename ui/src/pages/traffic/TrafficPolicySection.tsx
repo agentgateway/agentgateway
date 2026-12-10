@@ -140,6 +140,8 @@ export function TrafficPolicySection(props: {
 	title: string;
 	schemaRoot: TrafficPolicySchemaRoot;
 	policies?: Record<string, unknown> | null;
+	// Policies edited elsewhere in the enclosing form.
+	exclude?: string[];
 	onChange: (policies: Record<string, unknown> | null) => void;
 }) {
 	const help = useSchemaHelp();
@@ -148,7 +150,11 @@ export function TrafficPolicySection(props: {
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [selected, setSelected] = useState<string | null>(null);
 	const catalog = useMemo(() => {
-		return help.objectProperties(['$defs', props.schemaRoot]).map(key => {
+		const exclude = new Set(props.exclude);
+		const keys = help
+			.objectProperties(['$defs', props.schemaRoot])
+			.filter(key => !exclude.has(key));
+		return keys.map(key => {
 			const ui = (
 				policyUi as Record<
 					string,
@@ -170,7 +176,7 @@ export function TrafficPolicySection(props: {
 				customEditor: ui?.customEditor
 			};
 		});
-	}, [help, props.schemaRoot]);
+	}, [help, props.schemaRoot, props.exclude]);
 	const items = useMemo(() => {
 		return catalog.map(policy => ({
 			...policy,

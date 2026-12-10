@@ -1,5 +1,6 @@
 import {
 	ArrowLeftRight,
+	Ban,
 	FileCode2,
 	FileSignature,
 	KeyRound,
@@ -118,7 +119,7 @@ const fits: Partial<Record<Method, (value: unknown) => boolean>> = {
 		!isRecord(value) ||
 		(endpointFits(value.identityProvider) && endpointFits(value.resourceAuthorizationServer))
 };
-type AuthKind = Method | 'raw';
+export type AuthKind = Method | 'raw' | 'none';
 type Drafts = { [M in Method]: ReturnType<(typeof methods)[M]['from']> };
 
 const kindOptions: Array<
@@ -178,6 +179,13 @@ const kindOptions: Array<
 	}
 ];
 
+const noneOption: Omit<EnumSelectorOption<AuthKind>, 'description'> & { description?: string } = {
+	value: 'none',
+	label: 'None',
+	description: 'Send requests without credentials.',
+	icon: <Ban size={16} />
+};
+
 export function BackendAuthPolicyEditor(props: {
 	formId?: string;
 	backendAuth: BackendAuth | null | undefined;
@@ -185,40 +193,18 @@ export function BackendAuthPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: BackendAuth) => void;
 }) {
-	const [kind, setKind] = useState<AuthKind>(() => kindOf(props.backendAuth));
-	const [drafts, setDrafts] = useState<Drafts>(() => draftsFrom(props.backendAuth));
-	const [yamlText, setYamlText] = useState(() => initialYamlText(props.backendAuth));
+	const [draft, setDraft] = useState(() => backendAuthDraft(props.backendAuth));
 	const [error, setError] = useState<string | null>(null);
-
-	// Validates against the canonical BackendAuth schema, which flags the legacy
-	// `key: <string|{file}>` shorthand the gateway still accepts.
-	const schema = props.help.node(['$defs', 'BackendAuth']);
-	const options = kindOptions.map(option => ({
-		...option,
-		description:
-			option.description ?? firstSentence(props.help.variant('BackendAuth', option.value))
-	}));
-	const overview =
-		kind === 'raw'
-			? undefined
-			: kind in methodDefinitions
-				? plainDescription(
-						props.help.definition(methodDefinitions[kind as keyof typeof methodDefinitions]) ?? ''
-					)
-				: firstSentence(props.help.variant('BackendAuth', kind));
-	const merged = useMergedEdits(
-		props.backendAuth,
-		kind === 'raw' ? parseOrUndefined(yamlText) : authValue(kind, drafts)
-	);
+	const merged = useMergedEdits(props.backendAuth, backendAuthDraftValue(draft));
 
 	function save() {
-		if (kind !== 'raw') {
+		if (draft.kind !== 'raw') {
 			props.onSave(merged.value as BackendAuth);
 			return;
 		}
 		try {
 			setError(null);
-			const parsed = parseSchemaYamlEditorValue(yamlText);
+			const parsed = parseSchemaYamlEditorValue(draft.yamlText);
 			if (isEmptyValue(parsed)) {
 				setError('Backend auth cannot be empty.');
 				return;
@@ -238,7 +224,80 @@ export function BackendAuthPolicyEditor(props: {
 				save();
 			}}
 		>
-			{kind === 'raw' ? null : <LostFieldsWarning lost={merged.lost} />}
+			{draft.kind === 'raw' ? null : <LostFieldsWarning lost={merged.lost} />}
+			<BackendAuthFields
+				draft={draft}
+				help={props.help}
+				error={error}
+				onSaveRaw={save}
+				onChange={next => {
+					setDraft(next);
+					setError(null);
+					// The YAML is the whole value, so it replaces the original.
+					if (next.kind === 'raw' && next.yamlText !== draft.yamlText) {
+						const parsed = parseOrUndefined(next.yamlText);
+						if (parsed !== undefined) merged.reset(parsed);
+					}
+				}}
+			/>
+		</form>
+	);
+}
+
+export type BackendAuthDraft = { kind: AuthKind; drafts: Drafts; yamlText: string };
+
+// With `optional`, an unset value opens on "None" rather than passthrough.
+export function backendAuthDraft(value: unknown, optional?: boolean): BackendAuthDraft {
+	return {
+		kind: optional && (value === null || value === undefined) ? 'none' : kindOf(value),
+		drafts: draftsFrom(value),
+		yamlText: initialYamlText(value)
+	};
+}
+
+// The configured value; undefined for "None" or YAML that does not parse.
+export function backendAuthDraftValue(draft: BackendAuthDraft): unknown {
+	if (draft.kind === 'none') return undefined;
+	if (draft.kind === 'raw') return parseOrUndefined(draft.yamlText);
+	return authValue(draft.kind, draft.drafts);
+}
+
+// The method picker and the chosen method's fields. `methods` lists the methods offered, in
+// order, and may include "none"; the current method is always offered.
+export function BackendAuthFields(props: {
+	draft: BackendAuthDraft;
+	help: SchemaHelp;
+	methods?: AuthKind[];
+	error?: string | null;
+	onSaveRaw?: () => void;
+	onChange: (draft: BackendAuthDraft) => void;
+}) {
+	const { kind, drafts, yamlText } = props.draft;
+	// Validates against the canonical BackendAuth schema, which flags the legacy
+	// `key: <string|{file}>` shorthand the gateway still accepts.
+	const schema = props.help.node(['$defs', 'BackendAuth']);
+	const all = [noneOption, ...kindOptions];
+	const offered = props.methods
+		? props.methods
+				.concat(props.methods.includes(kind) ? [] : [kind])
+				.flatMap(method => all.filter(option => option.value === method))
+		: kindOptions;
+	const options = offered.map(option => ({
+		...option,
+		description:
+			option.description ?? firstSentence(props.help.variant('BackendAuth', option.value))
+	}));
+	const overview =
+		kind === 'raw' || kind === 'none'
+			? undefined
+			: kind in methodDefinitions
+				? plainDescription(
+						props.help.definition(methodDefinitions[kind as keyof typeof methodDefinitions]) ?? ''
+					)
+				: firstSentence(props.help.variant('BackendAuth', kind));
+
+	return (
+		<>
 			<FieldGroup
 				label="Auth method"
 				tooltip={props.help.definition(
@@ -251,18 +310,15 @@ export function BackendAuthPolicyEditor(props: {
 					ariaLabel="Auth method"
 					value={kind}
 					options={options}
-					onChange={next => {
-						setKind(next);
-						setError(null);
-					}}
+					onChange={next => props.onChange({ ...props.draft, kind: next })}
 				/>
 			</FieldGroup>
 
-			{kind === 'raw' ? (
+			{kind === 'none' ? null : kind === 'raw' ? (
 				<>
-					{error ? (
+					{props.error ? (
 						<StatusBanner state="bad" title="Invalid YAML">
-							{error}
+							{props.error}
 						</StatusBanner>
 					) : null}
 					<FieldGroup label="Backend auth YAML">
@@ -270,16 +326,10 @@ export function BackendAuthPolicyEditor(props: {
 							path="agentgateway-policy-backend-auth-raw.yaml"
 							schema={schema ?? {}}
 							showLineNumbers={false}
-							invalid={Boolean(error)}
+							invalid={Boolean(props.error)}
 							value={yamlText}
-							onChange={value => {
-								setYamlText(value);
-								if (error) setError(null);
-								// The YAML is the whole value, so it replaces the original.
-								const parsed = parseOrUndefined(value);
-								if (parsed !== undefined) merged.reset(parsed);
-							}}
-							onSave={save}
+							onChange={value => props.onChange({ ...props.draft, yamlText: value })}
+							onSave={props.onSaveRaw}
 						/>
 					</FieldGroup>
 				</>
@@ -288,10 +338,10 @@ export function BackendAuthPolicyEditor(props: {
 					kind={kind}
 					drafts={drafts}
 					help={props.help}
-					onChange={next => setDrafts(current => ({ ...current, [kind]: next }))}
+					onChange={next => props.onChange({ ...props.draft, drafts: { ...drafts, [kind]: next } })}
 				/>
 			)}
-		</form>
+		</>
 	);
 }
 

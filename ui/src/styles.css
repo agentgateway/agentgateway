@@ -1425,6 +1425,10 @@ details summary {
 	margin-top: 18px;
 }
 
+.drawer-content > .policy-form-section + .traffic-policy-section {
+	margin-top: 18px;
+}
+
 .policy-form-section-header {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
