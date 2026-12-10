@@ -354,7 +354,7 @@ const modelsAbout: Intent = {
 			'about',
 			() => [
 				text(
-					"A model is a name your apps ask for, like `gpt-4o`. It points at a provider and holds that provider's API key. Apps call the gateway by model name."
+					"A model is a name your apps ask for. It points at a provider and holds that provider's API key. Apps call the gateway by model name."
 				),
 				links(['models'], 'llm/about/')
 			],
