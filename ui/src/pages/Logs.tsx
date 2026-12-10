@@ -90,6 +90,12 @@ import {
 	mergeAnalyticsFilterOptions
 } from '@/pages/analytics/AnalyticsCharts';
 import {
+	ANALYTICS_MEASURES,
+	analyticsMeasureLabel,
+	isAnalyticsMeasure,
+	isAverageMeasure
+} from '@/pages/analytics/measures';
+import {
 	type AnalyticsTokenUsage,
 	formatCacheHitRate,
 	sumAnalyticsTokenUsage,
@@ -692,7 +698,7 @@ function writeAnalyticsUrlState(state: AnalyticsUrlState) {
 
 function readAnalyticsMetric(params: URLSearchParams): AnalyticsMetric {
 	const value = params.get('metric');
-	return value === 'cost' || value === 'requests' || value === 'tokens' ? value : 'tokens';
+	return isAnalyticsMeasure(value) ? value : 'tokens';
 }
 
 function readAnalyticsTimeRange(params: URLSearchParams): LogTimeRange {
@@ -920,11 +926,7 @@ export function AnalyticsPage() {
 							<EnumSelector
 								ariaLabel="Measure"
 								value={metric}
-								options={[
-									{ value: 'tokens', label: 'Tokens' },
-									{ value: 'cost', label: 'Cost' },
-									{ value: 'requests', label: 'Requests' }
-								]}
+								options={ANALYTICS_MEASURES}
 								onChange={setMetric}
 							/>
 						</FieldGroup>
@@ -959,8 +961,8 @@ export function AnalyticsPage() {
 						<h3>Breakdown</h3>
 						<p>
 							{selectedGroupBy.length
-								? `${analyticsMetricLabel(metric)} by ${selectedGroupBy.map(dimension => ANALYTICS_DIMENSIONS.find(item => item.value === dimension)?.label.toLowerCase()).join(', ')}`
-								: `${analyticsMetricLabel(metric)} total`}
+								? `${analyticsMeasureLabel(metric)} by ${selectedGroupBy.map(dimension => ANALYTICS_DIMENSIONS.find(item => item.value === dimension)?.label.toLowerCase()).join(', ')}`
+								: `${analyticsMeasureLabel(metric)} ${isAverageMeasure(metric) ? 'average' : 'total'}`}
 						</p>
 					</div>
 				</div>
@@ -1171,12 +1173,6 @@ function analyticsCsvGroupValue(group: Record<string, unknown>, dimension: Analy
 function csvCell(value: unknown) {
 	const text = value == null ? '' : String(value);
 	return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
-function analyticsMetricLabel(metric: AnalyticsMetric) {
-	if (metric === 'requests') return 'Requests';
-	if (metric === 'cost') return 'Cost';
-	return 'Tokens';
 }
 
 function formatCost(value: number, minimumFractionDigits = 0) {

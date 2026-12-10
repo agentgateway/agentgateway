@@ -2281,6 +2281,53 @@ test('analytics splits tokens into input, prompt cache and output', async ({ pag
 	await expect(rows.nth(1).getByRole('cell').nth(6)).toHaveText('0%');
 });
 
+test('analytics charts input, output and speed measures', async ({ page }) => {
+	const groups = [
+		{
+			group: { requestModel: 'glm' },
+			requests: 4,
+			totalTokens: 5000,
+			inputTokens: 4500,
+			outputTokens: 500,
+			ttftRequests: 4,
+			ttftMs: 2000,
+			generationTokens: 500,
+			generationMs: 10000
+		},
+		{
+			group: { requestModel: 'qwen' },
+			requests: 1,
+			totalTokens: 300,
+			inputTokens: 200,
+			outputTokens: 100
+		}
+	];
+	await mockGateway(page);
+	await page.route('**/api/logs/analytics/summary', route =>
+		route.fulfill({
+			json: {
+				timeRange: { from: '2025-01-01T00:00:00Z', to: '2025-01-01T01:00:00Z' },
+				bucketSeconds: 900,
+				buckets: groups.map(group => ({ ...group, start: '2025-01-01T00:30:00Z' })),
+				groups
+			}
+		})
+	);
+
+	await page.goto('/llm/analytics?groupBy=model&metric=outputTokens');
+	await expect(page.getByText('Output tokens by model')).toBeVisible();
+
+	await page.goto('/llm/analytics?groupBy=model&metric=ttft');
+	await expect(page.getByText('Time to first token by model')).toBeVisible();
+	// qwen has no timing data, so it has no average to show.
+	const breakdown = page.locator('.analytics-breakdown-chart');
+	await expect(breakdown.locator('.analytics-breakdown-axis-label title')).toHaveText(['glm']);
+	await expect(breakdown.getByText('500 ms')).toBeVisible();
+
+	await page.goto('/llm/analytics?metric=decodeRate');
+	await expect(page.getByText('Decode speed average')).toBeVisible();
+});
+
 test('group by collapses extra values into a +n tag without clipping', async ({ page }) => {
 	await mockGateway(page);
 	const summary = page.waitForResponse('**/api/logs/analytics/summary');
