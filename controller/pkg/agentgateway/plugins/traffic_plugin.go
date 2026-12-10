@@ -345,6 +345,12 @@ func PolicyConditionMap(err error, hasTranslatedPolicies bool) map[string]*Condi
 				Reason:  agentgateway.PolicyReasonPartiallyValid,
 				Message: err.Error(),
 			}
+			// The translated part is attached and enforced.
+			conds[agentgateway.PolicyConditionAttached] = &Condition{
+				Status:  metav1.ConditionTrue,
+				Reason:  agentgateway.PolicyReasonAttached,
+				Message: reporter.PolicyAttachedMsg,
+			}
 		} else {
 			// No policies produced and error present -> invalid
 			conds[agentgateway.PolicyConditionAccepted] = &Condition{
