@@ -224,6 +224,7 @@ spec:
                           - ImageGeneration
                           - ImageVariation
                           - Messages
+                          - NvidiaRanking
                           - OCR
                           - Realtime
                           - Rerank

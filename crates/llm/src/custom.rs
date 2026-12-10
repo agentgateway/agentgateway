@@ -248,6 +248,7 @@ pub enum ProviderFormat {
 	ImageEdit,
 	ImageVariation,
 	Ocr,
+	NvidiaRanking,
 }
 
 impl ProviderFormat {
@@ -278,6 +279,7 @@ impl ProviderFormat {
 			Self::ImageEdit => "/images/edits",
 			Self::ImageVariation => "/images/variations",
 			Self::Ocr => "/ocr",
+			Self::NvidiaRanking => "/ranking",
 			_ => return None,
 		})
 	}
@@ -301,7 +303,8 @@ impl ProviderFormat {
 			| Self::ImageGeneration
 			| Self::ImageEdit
 			| Self::ImageVariation
-			| Self::Ocr => RouteType::Detect,
+			| Self::Ocr
+			| Self::NvidiaRanking => RouteType::Detect,
 		}
 	}
 }

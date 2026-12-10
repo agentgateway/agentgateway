@@ -23,7 +23,8 @@ const formats: ProviderFormat[] = [
 	'imageGeneration',
 	'imageEdit',
 	'imageVariation',
-	'ocr'
+	'ocr',
+	'nvidiaRanking'
 ];
 
 const formatLabels: Record<ProviderFormat, string> = {
@@ -44,7 +45,8 @@ const formatLabels: Record<ProviderFormat, string> = {
 	imageGeneration: 'Image generation (/images/generations)',
 	imageEdit: 'Image edit (/images/edits)',
 	imageVariation: 'Image variation (/images/variations)',
-	ocr: 'OCR (/ocr)'
+	ocr: 'OCR (/ocr)',
+	nvidiaRanking: 'NVIDIA ranking (/ranking)'
 };
 
 export function CustomFormats(props: {

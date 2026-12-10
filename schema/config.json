@@ -10525,7 +10525,8 @@
         "imageGeneration",
         "imageEdit",
         "imageVariation",
-        "ocr"
+        "ocr",
+        "nvidiaRanking"
       ]
     },
     "LocalBackendPolicies": {

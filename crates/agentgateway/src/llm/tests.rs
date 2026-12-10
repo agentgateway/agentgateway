@@ -3179,6 +3179,7 @@ fn setup_request_custom_detect_replaces_v1_with_path_prefix(
 #[case::nested("/tenant/v1/audio/speech", "/custom/tts")]
 #[case::unversioned("/audio/speech", "/custom/tts")]
 #[case::other_format("/v1/ocr", "/v1/ocr")]
+#[case::nvidia_ranking("/v1/ranking", "/custom/ranking")]
 fn setup_request_custom_detect_uses_format_path(
 	#[case] request_path: &str,
 	#[case] expected_path: &str,
@@ -3192,10 +3193,16 @@ fn setup_request_custom_detect_uses_format_path(
 	AIProvider::Custom(custom::Provider {
 		model_override: None,
 		provider_override: None,
-		formats: vec![custom::ProviderFormatConfig {
-			format: custom::ProviderFormat::Speech,
-			path: Some(strng::literal!("/custom/tts")),
-		}],
+		formats: vec![
+			custom::ProviderFormatConfig {
+				format: custom::ProviderFormat::Speech,
+				path: Some(strng::literal!("/custom/tts")),
+			},
+			custom::ProviderFormatConfig {
+				format: custom::ProviderFormat::NvidiaRanking,
+				path: Some(strng::literal!("/custom/ranking")),
+			},
+		],
 	})
 	.setup_request(
 		&mut req,

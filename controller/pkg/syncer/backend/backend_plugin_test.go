@@ -562,6 +562,7 @@ func TestBuildAIBackend(t *testing.T) {
 								Formats: []agentgateway.ProviderFormatConfig{
 									{Type: agentgateway.ProviderFormatCompletions},
 									{Type: agentgateway.ProviderFormatResponses, Path: "/v1/responses"},
+									{Type: agentgateway.ProviderFormatNvidiaRanking},
 								},
 							},
 							Host: "llm.example.com",
