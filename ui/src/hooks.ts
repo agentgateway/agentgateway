@@ -400,6 +400,13 @@ async function withStaleWriteRefresh<T>(
 	}
 }
 
+// Saved without a previous ID even when they exist; other kinds are created that way.
+const singletonKinds = new Set<ConfigResourceKind>([
+	'modelCatalog',
+	'llm.settings',
+	'mcp.settings'
+]);
+
 export function useUpsertConfigResource() {
 	const queryClient = useQueryClient();
 	return useMutation({
@@ -412,7 +419,7 @@ export function useUpsertConfigResource() {
 					updateConfigResource(input.kind, previousId, input.value, revision)
 				);
 			}
-			return putConfigResources(input.kind, [input.value]);
+			return putConfigResources(input.kind, [input.value], !singletonKinds.has(input.kind));
 		},
 		onSuccess: () => invalidateConfigViews(queryClient)
 	});

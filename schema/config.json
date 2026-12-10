@@ -4386,6 +4386,23 @@
           "additionalProperties": true,
           "default": {}
         },
+        "claimExpressions": {
+          "description": "Per-request claims from CEL over the request, keyed by claim name\n(e.g. `jwt.sub` from frontend JWT validation). Results may be any JSON\nvalue; names must not appear in `claims`, and `iat`/`exp`/`nbf` are reserved.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          },
+          "default": {}
+        },
+        "requiredClaims": {
+          "description": "Claims that must be present; a required expression claim that fails or\nyields null rejects the request. Static claims are always present, even if null.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "ttl": {
           "description": "Token lifetime used for `exp`. Defaults to 300s.",
           "type": [

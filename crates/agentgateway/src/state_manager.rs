@@ -173,13 +173,14 @@ impl LocalClient {
 			.as_ref()
 			.map(config_store::ConfigResourceStore::subscribe_changes);
 		tokio::task::spawn(async move {
+			let mut retry_at = None;
 			loop {
 				tokio::select! {
 					changed = watched.changed_invalidated() => {
 						let Some(invalidated) = changed else {
 							break;
 						};
-						next_state = lc.reload_config_after_change(next_state).await;
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
 						if invalidated {
 							match crate::util::watch_files_with_options(vec![path.clone()], watch_options) {
 								Ok(new_watched) => watched = new_watched,
@@ -196,7 +197,7 @@ impl LocalClient {
 						}
 						let resource = resource_changes.borrow().resource.clone();
 						info!(resource, "resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state).await;
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
 					}
 					changed = async {
 						match &mut config_store_changes {
@@ -208,7 +209,11 @@ impl LocalClient {
 							break;
 						}
 						info!("config resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state).await;
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+					}
+					_ = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
+						warn!("retrying config reload after a config store error");
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
 					}
 				}
 			}
@@ -225,6 +230,7 @@ impl LocalClient {
 			.as_ref()
 			.map(config_store::ConfigResourceStore::subscribe_changes);
 		tokio::task::spawn(async move {
+			let mut retry_at = None;
 			loop {
 				tokio::select! {
 					changed = resource_changes.changed() => {
@@ -233,7 +239,7 @@ impl LocalClient {
 						}
 						let resource = resource_changes.borrow().resource.clone();
 						info!(resource, "resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state).await;
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
 					}
 					changed = async {
 						match &mut config_store_changes {
@@ -245,7 +251,11 @@ impl LocalClient {
 							break;
 						}
 						info!("config resource changed, reloading");
-						next_state = lc.reload_config_after_change(next_state).await;
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+					}
+					_ = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
+						warn!("retrying config reload after a config store error");
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
 					}
 				}
 			}
@@ -314,9 +324,22 @@ impl LocalClient {
 		crate::types::local::expand_env(&self.cfg.read_to_string().await?)
 	}
 
-	async fn reload_config_after_change(&self, prev: PreviousState) -> PreviousState {
+	/// Reloads the config. A reload that fails on a config store error sets `retry_at`, since
+	/// the store may recover without sending another change.
+	async fn reload_config_after_change(
+		&self,
+		prev: PreviousState,
+		retry_at: &mut Option<tokio::time::Instant>,
+	) -> PreviousState {
 		debug!("Config dependency changed, reloading...");
-		match self.reload_config(prev.clone()).await {
+		let result = self.reload_config(prev.clone()).await;
+		*retry_at = match &result {
+			Err(e) if e.chain().any(|c| c.is::<sqlx::Error>()) => {
+				Some(tokio::time::Instant::now() + CONFIG_STORE_RETRY_DELAY)
+			},
+			_ => None,
+		};
+		match result {
 			Ok(nxt) => {
 				self.metrics.config_synchronized.set(1);
 				debug!("Config reloaded successfully");
@@ -334,6 +357,8 @@ impl LocalClient {
 		}
 	}
 }
+
+const CONFIG_STORE_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default)]
 pub struct PreviousState {
@@ -748,7 +773,9 @@ frontendPolicies:
 		// A rejected reload records its error alongside the config_synchronized metric.
 		let invalid = local_config("invalid").replace("'\"invalid\"'", "'('");
 		fs_err::tokio::write(&path, invalid).await.unwrap();
-		let _ = local_client.reload_config_after_change(prev.clone()).await;
+		let _ = local_client
+			.reload_config_after_change(prev.clone(), &mut None)
+			.await;
 		assert!(
 			config
 				.config_reload_status
@@ -761,7 +788,9 @@ frontendPolicies:
 		fs_err::tokio::write(&path, local_config("second"))
 			.await
 			.unwrap();
-		let _ = local_client.reload_config_after_change(prev).await;
+		let _ = local_client
+			.reload_config_after_change(prev, &mut None)
+			.await;
 		assert!(config.config_reload_status.last_error().is_none());
 	}
 }

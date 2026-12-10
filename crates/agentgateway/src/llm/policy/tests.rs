@@ -376,6 +376,61 @@ fn azure_empty_category_thresholds_is_valid() {
 	prompt_guard_with_azure_request(at).validate().unwrap();
 }
 
+#[cfg(test)]
+fn azure_analyze_defaults() -> AnalyzeTextConfig {
+	AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: None,
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	}
+}
+
+// An endpoint-only guard would load and silently inspect nothing.
+#[test]
+fn azure_guard_without_a_check_is_rejected() {
+	let mut pg = prompt_guard_with_azure_request(azure_analyze_defaults());
+	let RequestGuardKind::AzureContentSafety(acs) = &mut pg.request[0].kind else {
+		unreachable!()
+	};
+	acs.analyze_text = None;
+	let err = pg.validate().unwrap_err();
+	assert!(err.contains("at least one of"), "{err}");
+
+	// detectJailbreak alone is a working request guard.
+	let RequestGuardKind::AzureContentSafety(acs) = &mut pg.request[0].kind else {
+		unreachable!()
+	};
+	acs.detect_jailbreak = Some(DetectJailbreakConfig { api_version: None });
+	pg.validate().unwrap();
+}
+
+// detectJailbreak never runs on responses, so it can't be the only (or any) response check.
+#[test]
+fn azure_response_guard_requires_analyze_text_only() {
+	let response_guard = |acs| PromptGuard {
+		streaming: Default::default(),
+		request: vec![],
+		response: vec![ResponseGuard {
+			rejection: Default::default(),
+			scope: vec![],
+			kind: ResponseGuardKind::AzureContentSafety(acs),
+		}],
+	};
+	let mut acs = azure_guard_with_analyze(azure_analyze_defaults());
+	response_guard(acs.clone()).validate().unwrap();
+
+	acs.detect_jailbreak = Some(DetectJailbreakConfig { api_version: None });
+	let err = response_guard(acs.clone()).validate().unwrap_err();
+	assert!(err.contains("only supported on request guards"), "{err}");
+
+	acs.detect_jailbreak = None;
+	acs.analyze_text = None;
+	let err = response_guard(acs).validate().unwrap_err();
+	assert!(err.contains("analyzeText must be set"), "{err}");
+}
+
 #[test]
 fn azure_category_thresholds_serde_camel_case_and_unknown_rejected() {
 	let at: AnalyzeTextConfig =

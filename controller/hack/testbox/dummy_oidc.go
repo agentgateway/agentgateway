@@ -16,7 +16,9 @@ import (
 // nonce from the gateway's authorization redirect and pass it back as the code, so the token
 // endpoint can stay stateless and still return an id_token bound to that login.
 const (
-	oidcIssuer   = "https://dummy-idp.default"
+	// Served on the plaintext port, so the discovery document at
+	// <issuer>/.well-known/openid-configuration is reachable without TLS configuration.
+	oidcIssuer   = "http://dummy-idp.default:8088/oidc"
 	oidcClientID = "agentgateway-oidc-e2e"
 	// nolint: gosec // Test code only
 	oidcClientSecret = "oidc-e2e-secret"
@@ -36,6 +38,15 @@ func registerOIDC(mux *http.ServeMux) error {
 		Use:       "sig",
 	}}}
 
+	mux.HandleFunc("GET /oidc/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		sendJSONResponse(w, r, map[string]any{
+			"issuer":                                oidcIssuer,
+			"authorization_endpoint":                oidcIssuer + "/authorize",
+			"token_endpoint":                        oidcIssuer + "/token",
+			"jwks_uri":                              oidcIssuer + "/keys",
+			"token_endpoint_auth_methods_supported": []string{"client_secret_basic"},
+		}, http.StatusOK)
+	})
 	mux.HandleFunc("GET /oidc/keys", func(w http.ResponseWriter, r *http.Request) {
 		sendJSONResponse(w, r, jwks, http.StatusOK)
 	})
