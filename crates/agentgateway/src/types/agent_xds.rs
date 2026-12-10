@@ -1308,6 +1308,7 @@ fn gcp_auth_from_proto(g: proto::agent::Gcp, diagnostics: &mut Diagnostics) -> G
 
 fn jwt_sign_from_proto(
 	mut jwt_sign: proto::agent::JwtSign,
+	diagnostics: &mut Diagnostics,
 ) -> Result<auth::jwt_sign::JwtSignAuth, String> {
 	if let Some(error) = jwt_sign.translation_error.take() {
 		let error = if error.trim().is_empty() {
@@ -1331,12 +1332,24 @@ fn jwt_sign_from_proto(
 			(key, value)
 		})
 		.collect();
+	let claim_expressions = jwt_sign
+		.claim_expressions
+		.into_iter()
+		.map(|(name, expression)| {
+			let expression =
+				permissive_cel_expression_arc(diagnostics, format!("jwtSign claim {:?}", name), expression);
+			(name, expression)
+		})
+		.collect();
+	let required_claims = jwt_sign.required_claims.into_iter().collect();
 
 	auth::jwt_sign::JwtSignAuth::try_new(
 		jwt_sign.signing_key.trim(),
 		alg,
 		jwt_sign.kid,
 		claims,
+		claim_expressions,
+		required_claims,
 		ttl,
 		location,
 	)
@@ -1565,7 +1578,7 @@ fn backend_auth_kind_from_proto(
 			}
 		},
 		Some(proto::agent::backend_auth_policy::Kind::JwtSign(jwt_sign)) => {
-			let jwt_sign = match jwt_sign_from_proto(jwt_sign) {
+			let jwt_sign = match jwt_sign_from_proto(jwt_sign, diagnostics) {
 				Ok(jwt_sign) => jwt_sign,
 				Err(error) => {
 					// Match invalid TLS handling: accept the xDS resource with a warning,
@@ -5207,6 +5220,14 @@ mod tests {
 		jwt_sign
 	}
 
+	// Test-only ES256 key, shared with the http::auth jwtSign tests.
+	const TEST_JWT_SIGN_EC_KEY: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
+7OtwJIZ/dpm8ygE2MBTjPCY3hgahRANCAARYzu50EeBrT0rELmTGroaGtn0zdjxL
+1lOGr9fGw5wOGcXO0+Gn5F5sIxGyTM0FwnUHFNz2SoixZR5dtxhNc+Lo
+-----END PRIVATE KEY-----
+";
+
 	fn jwt_sign_proto_for_test() -> proto::agent::JwtSign {
 		proto::agent::JwtSign {
 			signing_key: "not a PEM key".to_string(),
@@ -6177,6 +6198,46 @@ mod tests {
 			assert_eq!(warnings.len(), 1, "{name} should produce one warning");
 			assert!(warnings[0].contains(expected));
 		}
+	}
+
+	#[test]
+	fn jwt_sign_claim_expressions_from_proto() {
+		let mut proto = jwt_sign_proto_for_test();
+		proto.signing_key = TEST_JWT_SIGN_EC_KEY.to_string();
+		proto.claim_expressions =
+			HashMap::from([("sub".to_string(), r#"request.headers["user"]"#.to_string())]);
+		proto.required_claims = vec!["sub".to_string()];
+		let mut diagnostics = Diagnostics::default();
+		let jwt_sign = jwt_sign_from_proto_for_test(proto, &mut diagnostics);
+		let exprs: Vec<_> = jwt_sign.cel_expressions().collect();
+		assert_eq!(exprs.len(), 1);
+		assert_eq!(exprs[0].original_expression, r#"request.headers["user"]"#);
+		let serialized = serde_json::to_value(jwt_sign).expect("jwtSign should serialize");
+		assert_eq!(
+			serialized["claimExpressions"],
+			json!({"sub": r#"request.headers["user"]"#})
+		);
+		assert_eq!(serialized["requiredClaims"], json!(["sub"]));
+		assert!(diagnostics.is_empty(), "valid expressions must not warn");
+	}
+
+	#[test]
+	fn jwt_sign_bad_claim_expression_warns_and_serializes() {
+		let mut proto = jwt_sign_proto_for_test();
+		proto.signing_key = TEST_JWT_SIGN_EC_KEY.to_string();
+		proto.claim_expressions = HashMap::from([("sub".to_string(), "this is not cel".to_string())]);
+		let mut diagnostics = Diagnostics::default();
+		let jwt_sign = jwt_sign_from_proto_for_test(proto, &mut diagnostics);
+		// Permissive compile keeps the original expression but fails closed when signing.
+		let serialized = serde_json::to_value(jwt_sign).expect("jwtSign should serialize");
+		assert_eq!(
+			serialized["claimExpressions"]["sub"],
+			json!("this is not cel")
+		);
+		let warnings = diagnostics.into_warnings();
+		assert_eq!(warnings.len(), 1, "bad expression must warn");
+		assert!(warnings[0].contains("jwtSign claim \"sub\""));
+		assert!(warnings[0].contains("always fails"));
 	}
 
 	#[test]

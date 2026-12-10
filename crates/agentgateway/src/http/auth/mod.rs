@@ -160,9 +160,14 @@ impl BackendAuth {
 			Some(BackendAuthKind::Aws(aws)) => Some(aws.cel_expressions()),
 			_ => None,
 		};
+		let jwt_sign = match self.kind.as_ref() {
+			Some(BackendAuthKind::JwtSign(cfg)) => Some(cfg.cel_expressions()),
+			_ => None,
+		};
 		kind
 			.into_iter()
 			.chain(aws.into_iter().flatten())
+			.chain(jwt_sign.into_iter().flatten())
 			.chain(self.credentials.iter().filter_map(|c| match &c.source {
 				BackendAuthCredentialSource::Key(value) => value.expression(),
 				BackendAuthCredentialSource::Gcp(_) => None,
@@ -390,7 +395,7 @@ async fn apply_backend_auth_kind(
 				.map_err(BackendAuthError::local)?;
 		},
 		BackendAuthKind::JwtSign(cfg) => {
-			let token = cfg.sign().map_err(BackendAuthError::local)?;
+			let token = cfg.sign(req).map_err(BackendAuthError::local)?;
 			let explicit = cfg.location().is_some();
 			let resolved = cfg.location().unwrap_or(&DEFAULT_AUTHORIZATION_LOCATION);
 			insert_local_auth(resolved, req, &token)?;

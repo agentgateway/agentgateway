@@ -188,3 +188,98 @@ func TestJwtSignInvalidClaimErrorsAreDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestJwtSignClaimExpressionsTranslated(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t, jwtSignSecret(map[string][]byte{
+		"signingKey": []byte("pem-value"),
+	}))
+	policy := jwtSignTestPolicy(&agentgateway.JwtSignAuth{
+		SigningKeyRef: agentgateway.LocalSecretObjectRef{Name: "jwt-sign-secret"},
+		Claims:        map[string]apiextensionsv1.JSON{"iss": {Raw: []byte(`"gw"`)}},
+		ClaimExpressions: map[string]agentgateway.CELExpression{
+			"sub":  `request.headers["user"]`,
+			"path": `request.path`,
+		},
+		RequiredClaims: []string{"sub", "iss"},
+	})
+	p, err := translateBackendAuth(ctx, policy, "default/jwt-sign")
+	if err != nil {
+		t.Fatalf("translateBackendAuth() error = %v, want nil", err)
+	}
+	jwtSign := translatedJwtSign(t, p)
+	if len(jwtSign.ClaimExpressions) != 2 ||
+		jwtSign.ClaimExpressions["sub"] != `request.headers["user"]` ||
+		jwtSign.ClaimExpressions["path"] != `request.path` {
+		t.Fatalf("ClaimExpressions = %v", jwtSign.ClaimExpressions)
+	}
+	// Required claims may name expression-derived or static claims.
+	if len(jwtSign.RequiredClaims) != 2 ||
+		jwtSign.RequiredClaims[0] != "sub" ||
+		jwtSign.RequiredClaims[1] != "iss" {
+		t.Fatalf("RequiredClaims = %v", jwtSign.RequiredClaims)
+	}
+}
+
+func TestJwtSignClaimExpressionValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		auth *agentgateway.JwtSignAuth
+		want string
+	}{
+		{
+			name: "reserved claim expression",
+			auth: &agentgateway.JwtSignAuth{
+				ClaimExpressions: map[string]agentgateway.CELExpression{"exp": `1`},
+			},
+			want: "reserved",
+		},
+		{
+			name: "empty claim expression name",
+			auth: &agentgateway.JwtSignAuth{
+				ClaimExpressions: map[string]agentgateway.CELExpression{"": `request.path`},
+			},
+			want: "must not be empty",
+		},
+		{
+			name: "claim in both claims and claimExpressions",
+			auth: &agentgateway.JwtSignAuth{
+				Claims:           map[string]apiextensionsv1.JSON{"sub": {Raw: []byte(`"x"`)}},
+				ClaimExpressions: map[string]agentgateway.CELExpression{"sub": `request.path`},
+			},
+			want: "both",
+		},
+		{
+			name: "required claim not configured",
+			auth: &agentgateway.JwtSignAuth{
+				RequiredClaims: []string{"sub"},
+			},
+			want: "required",
+		},
+		{
+			name: "required reserved claim",
+			auth: &agentgateway.JwtSignAuth{
+				RequiredClaims: []string{"nbf"},
+			},
+			want: "reserved",
+		},
+		{
+			name: "invalid CEL",
+			auth: &agentgateway.JwtSignAuth{
+				ClaimExpressions: map[string]agentgateway.CELExpression{"sub": `this is not cel`},
+			},
+			want: "CEL",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := oauthTestPolicyCtx(t, jwtSignSecret(map[string][]byte{
+				"signingKey": []byte("pem-value"),
+			}))
+			tc.auth.SigningKeyRef = agentgateway.LocalSecretObjectRef{Name: "jwt-sign-secret"}
+			_, err := translateBackendAuth(ctx, jwtSignTestPolicy(tc.auth), "default/jwt-sign")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}

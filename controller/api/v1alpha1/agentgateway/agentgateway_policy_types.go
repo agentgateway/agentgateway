@@ -2275,6 +2275,8 @@ const (
 // JwtSignAuth signs a short-lived JWT with a private key on each request and
 // sends it to the backend, for upstreams that require per-request keypair
 // JWTs (e.g. the Snowflake SQL API) rather than a static credential.
+// The claims map is invisible to CEL; the controller enforces cross-map
+// overlap and requiredClaims membership at translation time.
 type JwtSignAuth struct {
 	// Secret providing the `signingKey` key with a PEM-encoded RSA or EC private key.
 	// +required
@@ -2294,6 +2296,23 @@ type JwtSignAuth struct {
 	// controller rejects them at translation time.
 	// +optional
 	Claims map[string]apiextensionsv1.JSON `json:"claims,omitempty"`
+
+	// Per-request claims from CEL over the request, keyed by claim name.
+	// Names must not appear in claims; iat, exp, and nbf are reserved.
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['iat', 'exp', 'nbf']))",message="claimExpressions may not set reserved claims iat, exp, or nbf"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k != '')",message="claimExpressions names must not be empty"
+	// +optional
+	ClaimExpressions map[string]CELExpression `json:"claimExpressions,omitempty"`
+
+	// Claims that must be present in the token; a required claim whose
+	// expression fails or yields null rejects the request. Each entry must
+	// name a claim configured in claims or claimExpressions.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['iat', 'exp', 'nbf']))",message="requiredClaims may not list reserved claims iat, exp, or nbf"
+	// +optional
+	RequiredClaims []string `json:"requiredClaims,omitempty"`
 
 	// Token lifetime used for exp. Defaults to 300s.
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="ttl must be at least 1 second"
