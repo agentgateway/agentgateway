@@ -10,6 +10,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { routerBasePath } from '@/basePath';
+import { registerPreload } from '@/components/lazyEditor';
 import { Shell } from '@/components/Shell';
 import { CelPage } from '@/pages/Cel';
 import { ClientSetupPage } from '@/pages/ClientSetup';
@@ -41,8 +42,11 @@ import '@fontsource/geist-sans/latin-700.css';
 import '@/styles.css';
 import '@/styles/analytics.css';
 
+const loadRawConfigPage = () => import('@/pages/RawConfig');
+// Loading the page module registers its editor, so preloading it preloads the editor too.
+registerPreload(loadRawConfigPage);
 const LazyRawConfigPage = React.lazy(() =>
-	import('@/pages/RawConfig').then(module => ({
+	loadRawConfigPage().then(module => ({
 		default: module.RawConfigPage
 	}))
 );

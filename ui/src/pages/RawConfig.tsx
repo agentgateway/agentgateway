@@ -1,11 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
 import { Button, Table, Tabs } from 'antd';
 import { Download, FileText, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffDrawer, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
+import { lazyEditor } from '@/components/lazyEditor';
 import {
 	ConfirmDialog,
 	JsonBlock,
@@ -29,10 +30,8 @@ import { detectLineEnding } from '@/lineEnding';
 import { parseYamlText } from '@/policies/policyUtils';
 import type { GatewayConfig } from '@/types';
 
-const LazyRawConfigEditor = lazy(() =>
-	import('@/components/RawConfigEditor').then(module => ({
-		default: module.RawConfigEditor
-	}))
+const LazyRawConfigEditor = lazyEditor(() =>
+	import('@/components/RawConfigEditor').then(module => module.RawConfigEditor)
 );
 
 export function RawConfigPage() {
@@ -172,19 +171,18 @@ function RawConfigEditorPage() {
 
 			{view === 'file' ? (
 				<Panel>
-					<Suspense
-						fallback={
-							<div className="editor-wrap raw-config-editor loading-panel">Loading editor...</div>
+					<div
+						className={
+							error ? 'editor-wrap raw-config-editor invalid' : 'editor-wrap raw-config-editor'
 						}
 					>
 						<LazyRawConfigEditor
-							invalid={Boolean(error)}
 							lineEnding={detectLineEnding(initialText)}
 							value={text}
 							onChange={updateText}
 							onSave={() => void save()}
 						/>
-					</Suspense>
+					</div>
 				</Panel>
 			) : (
 				<DatabaseResourcesPanel
