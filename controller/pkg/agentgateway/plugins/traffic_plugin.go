@@ -785,29 +785,31 @@ func translateRetry(retry *agentgateway.Retry) (*api.Retry, error) {
 	translatedRetry := &api.Retry{}
 	var errs []error
 
-	if retry.Codes != nil {
-		for _, c := range retry.Codes {
-			translatedRetry.RetryStatusCodes = append(translatedRetry.RetryStatusCodes, int32(c)) //nolint:gosec // G115: HTTP status codes are always positive integers (100-599)
+	if r := retry.HTTPRouteRetry; r != nil {
+		if r.Codes != nil {
+			for _, c := range r.Codes {
+				translatedRetry.RetryStatusCodes = append(translatedRetry.RetryStatusCodes, int32(c)) //nolint:gosec // G115: HTTP status codes are always positive integers (100-599)
+			}
 		}
-	}
 
-	if retry.Backoff != nil {
-		// This SHOULD be impossible due to CEL validation
-		// In the unlikely event its not, we use no backoff
-		d, err := time.ParseDuration(string(*retry.Backoff))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("failed to parse retries backoff: %w", err))
-		} else {
-			translatedRetry.Backoff = durationpb.New(d)
+		if r.Backoff != nil {
+			// This SHOULD be impossible due to CEL validation
+			// In the unlikely event its not, we use no backoff
+			d, err := time.ParseDuration(string(*r.Backoff))
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to parse retries backoff: %w", err))
+			} else {
+				translatedRetry.Backoff = durationpb.New(d)
+			}
 		}
-	}
 
-	if a := retry.Attempts; a != nil {
-		if *a < 0 {
-			errs = append(errs, fmt.Errorf("failed to parse retry attempts should be positive int32 (%d)", *a))
-		} else {
-			// Agentgateway stores this as a u8 so has a max of 255
-			translatedRetry.Attempts = new(int32(min(*retry.Attempts, 255))) //nolint:gosec // G115: max 255 so cannot fail
+		if a := r.Attempts; a != nil {
+			if *a < 0 {
+				errs = append(errs, fmt.Errorf("failed to parse retry attempts should be positive int32 (%d)", *a))
+			} else {
+				// Agentgateway stores this as a u8 so has a max of 255
+				translatedRetry.Attempts = new(int32(min(*r.Attempts, 255))) //nolint:gosec // G115: max 255 so cannot fail
+			}
 		}
 	}
 
@@ -1432,7 +1434,8 @@ func processHeaderModifierPolicy(headerModifier *agentgateway.HeaderModifiers, b
 	return policies
 }
 
-func processCorsPolicy(cors *agentgateway.CORS, policyPhase *agentgateway.PolicyPhase, basePolicyName string, policy types.NamespacedName) *api.Policy {
+func processCorsPolicy(c *agentgateway.CORS, policyPhase *agentgateway.PolicyPhase, basePolicyName string, policy types.NamespacedName) *api.Policy {
+	cors := ptr.OrEmpty(c.HTTPCORSFilter)
 	corsPolicy := &api.Policy{
 		Key:  basePolicyName + corsPolicySuffix,
 		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
