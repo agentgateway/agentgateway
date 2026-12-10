@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 
 import { mockGateway } from '../fixtures';
 
-test('a failed editor chunk is not retried in a loop and recovers with try again', async ({ page }) => {
+test('a failed editor chunk is not retried in a loop and recovers with try again', async ({
+	page
+}) => {
 	let block = true;
 	let blocked = 0;
 	await page.route(/\/assets\/RawConfigEditor-.*\.js$/, async route => {
