@@ -93,17 +93,7 @@ function blocksText(blocks: Block[]) {
 // #region Matching
 
 test('each phrase keeps a word that means something', () => {
-	const generic = new Set([
-		'what',
-		'where',
-		'why',
-		'which',
-		'when',
-		'who',
-		'this',
-		'that',
-		'there'
-	]);
+	const generic = new Set(normalise('what where why which when who this that there'));
 	for (const intent of registry.intents) {
 		for (const phrase of intent.phrases) {
 			const words = normalise(phrase);
@@ -266,6 +256,8 @@ test('the next step follows the rule ladder', () => {
 		[{ logCount: 0 }, 'playground.try'],
 		[{ keys: 0 }, 'keys.create'],
 		[{ keyMode: 'optional' }, 'keys.require'],
+		[{ keyMode: null }, 'keys.require'],
+		[{ keyMode: undefined, guardrails: false }, 'guardrails.add'],
 		[{ models: null, logCount: 0 }, 'client.connect'],
 		[{ guardrails: false }, 'guardrails.add'],
 		[{ logStore: false, logCount: null }, 'logs.enable'],

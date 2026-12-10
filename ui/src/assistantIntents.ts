@@ -1649,15 +1649,17 @@ const trouble403: Intent = {
 			'about',
 			() => [
 				text(
-					'The gateway turned the request down. A key may not be allowed that model, or an authorization rule said no.'
+					'The gateway turned the request down. A guardrail may have blocked the prompt, the key may not be allowed to use that model, or an authorization rule said no.'
 				),
-				text("Check the key's Model access and your LLM Policies. Logs show which rule said no."),
+				text(
+					"Check your guardrails, the key's Model access and your LLM Policies. Logs show which rule said no."
+				),
 				links(
-					['keys', 'llmPolicies', 'logs'],
-					'configuration/security/authentication/apikey-authn/'
+					['guardrails', 'keys', 'models', 'llmPolicies', 'logs'],
+					'llm/prompt-guards/overview/'
 				)
 			],
-			['logs.see', 'trouble.401']
+			['logs.see', 'trouble.blocked', 'trouble.401']
 		)
 	]
 };
@@ -2273,7 +2275,7 @@ const nextSteps: NextRule[] = [
 		]
 	},
 	{
-		when: ctx => has(ctx.keys) && ctx.keyMode != null && ctx.keyMode !== 'strict',
+		when: ctx => has(ctx.keys) && ctx.keyMode !== undefined && ctx.keyMode !== 'strict',
 		intent: 'keys.require',
 		edits: true,
 		blocks: ctx => [
