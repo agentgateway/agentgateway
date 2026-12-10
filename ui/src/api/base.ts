@@ -63,8 +63,8 @@ export async function requestText(path: string, init?: RequestInit): Promise<str
 
 async function requestOk(path: string, init?: RequestInit): Promise<Response> {
 	const response = await requestApi(path, {
-		headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-		...init
+		...init,
+		headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) }
 	});
 	if (!response.ok) {
 		let message = `${response.status} ${response.statusText}`;
