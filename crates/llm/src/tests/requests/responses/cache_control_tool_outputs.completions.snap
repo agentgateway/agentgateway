@@ -61,6 +61,11 @@ info:
             }
           }
         ]
+      },
+      {
+        "role": "tool",
+        "content": "notes.txt",
+        "tool_call_id": "call_2"
       }
     ],
     "model": "gpt-5",

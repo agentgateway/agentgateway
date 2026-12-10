@@ -48,6 +48,9 @@ pub mod from_responses {
 
 		let mut messages: Vec<completions::RequestMessage> = Vec::new();
 		let mut gemini_signatures = std::collections::HashMap::new();
+		// Chat Completions tool messages carry only text, so media from tool outputs is sent in a
+		// user message after the consecutive tool messages.
+		let mut tool_media: Vec<completions::RequestUserMessageContentPart> = Vec::new();
 
 		if let Some(instructions) = &req.instructions {
 			messages.push(completions::RequestMessage::Developer(
@@ -71,6 +74,13 @@ pub mod from_responses {
 		};
 
 		for item in items {
+			if matches!(
+				item,
+				InputItem::EasyMessage(_)
+					| InputItem::Item(Item::Message(_) | Item::FunctionCall(_) | Item::CustomToolCall(_))
+			) {
+				flush_tool_media(&mut messages, &mut tool_media);
+			}
 			match item {
 				InputItem::EasyMessage(msg) => match msg.role {
 					ResponsesRole::User => {
@@ -251,14 +261,9 @@ pub mod from_responses {
 						};
 						let output_text = match output.output {
 							responses::FunctionCallOutput::Text(text) => text,
-							responses::FunctionCallOutput::Content(parts) => parts
-								.iter()
-								.filter_map(|part| match part {
-									InputContent::InputText(t) => Some(t.text.clone()),
-									_ => None,
-								})
-								.collect::<Vec<_>>()
-								.join("\n"),
+							responses::FunctionCallOutput::Content(parts) => {
+								split_tool_output(parts, &mut tool_media)?
+							},
 						};
 						messages.push(completions::RequestMessage::Tool(
 							completions::RequestToolMessage {
@@ -291,14 +296,16 @@ pub mod from_responses {
 						}
 					},
 					Item::CustomToolCallOutput(output) => {
-						let text = match &output.output {
-							responses::CustomToolCallOutputOutput::Text(t) => t.clone(),
-							_ => continue,
+						let text = match output.output {
+							responses::CustomToolCallOutputOutput::Text(text) => text,
+							responses::CustomToolCallOutputOutput::List(parts) => {
+								split_tool_output(parts, &mut tool_media)?
+							},
 						};
 						messages.push(completions::RequestMessage::Tool(
 							completions::RequestToolMessage {
 								content: completions::RequestToolMessageContent::Text(text),
-								tool_call_id: output.call_id.clone(),
+								tool_call_id: output.call_id,
 							},
 						));
 					},
@@ -306,6 +313,7 @@ pub mod from_responses {
 				},
 			}
 		}
+		flush_tool_media(&mut messages, &mut tool_media);
 
 		let tools: Option<Vec<completions::Tool>> = req.tools.as_ref().map(|tools| {
 			tools
@@ -436,60 +444,96 @@ pub mod from_responses {
 		})
 	}
 
+	/// Returns the text parts of a tool output joined by newlines and moves its media to `media`.
+	fn split_tool_output(
+		parts: Vec<responses::InputContent>,
+		media: &mut Vec<completions::RequestUserMessageContentPart>,
+	) -> Result<String, AIError> {
+		let mut text = Vec::new();
+		for part in parts {
+			match part {
+				responses::InputContent::InputText(t) => text.push(t.text),
+				part => media.push(translate_user_part(part)?),
+			}
+		}
+		Ok(text.join("\n"))
+	}
+
+	fn flush_tool_media(
+		messages: &mut Vec<completions::RequestMessage>,
+		media: &mut Vec<completions::RequestUserMessageContentPart>,
+	) {
+		if media.is_empty() {
+			return;
+		}
+		messages.push(completions::RequestMessage::User(
+			completions::RequestUserMessage {
+				content: completions::RequestUserMessageContent::Array(std::mem::take(media)),
+				name: None,
+			},
+		));
+	}
+
 	fn translate_user_content(
 		content: Vec<responses::InputContent>,
 	) -> Result<completions::RequestUserMessageContent, AIError> {
+		let parts = content
+			.into_iter()
+			.map(translate_user_part)
+			.collect::<Result<Vec<_>, _>>()?;
+		Ok(completions::RequestUserMessageContent::Array(parts))
+	}
+
+	fn translate_user_part(
+		part: responses::InputContent,
+	) -> Result<completions::RequestUserMessageContentPart, AIError> {
 		use completions::RequestUserMessageContentPart;
 
-		let mut parts = Vec::with_capacity(content.len());
-		for part in content {
-			parts.push(match part {
-				responses::InputContent::InputText(text) => {
-					RequestUserMessageContentPart::Text(completions::RequestMessageContentPartText {
-						text: text.text,
-						prompt_cache_breakpoint: cache_breakpoint(text.prompt_cache_breakpoint),
-					})
-				},
-				responses::InputContent::InputImage(image) => {
-					let url = image
-						.image_url
-						.filter(|url| !url.is_empty())
-						.ok_or_else(|| {
-							AIError::UnsupportedConversion(agent_core::strng::literal!(
-								"Responses input_image requires image_url for Chat Completions"
-							))
-						})?;
-					RequestUserMessageContentPart::ImageUrl(completions::RequestMessageContentPartImage {
-						image_url: completions::ImageUrl {
-							url,
-							detail: Some(image.detail),
-						},
-						prompt_cache_breakpoint: cache_breakpoint(image.prompt_cache_breakpoint),
-					})
-				},
-				responses::InputContent::InputFile(file) => {
-					let file_data = file
-						.file_data
-						.filter(|data| !data.is_empty())
-						.or_else(|| file.file_url.filter(|url| url.starts_with("data:")));
-					let file_id = file.file_id.filter(|id| !id.is_empty());
-					if file_data.is_none() && file_id.is_none() {
-						return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
-							"Responses input_file requires file_data, file_id, or a data URL in file_url for Chat Completions"
-						)));
-					}
-					RequestUserMessageContentPart::File(completions::RequestMessageContentPartFile {
-						file: completions::FileObject {
-							file_data,
-							file_id,
-							filename: file.filename,
-						},
-						prompt_cache_breakpoint: cache_breakpoint(file.prompt_cache_breakpoint),
-					})
-				},
-			});
-		}
-		Ok(completions::RequestUserMessageContent::Array(parts))
+		Ok(match part {
+			responses::InputContent::InputText(text) => {
+				RequestUserMessageContentPart::Text(completions::RequestMessageContentPartText {
+					text: text.text,
+					prompt_cache_breakpoint: cache_breakpoint(text.prompt_cache_breakpoint),
+				})
+			},
+			responses::InputContent::InputImage(image) => {
+				let url = image
+					.image_url
+					.filter(|url| !url.is_empty())
+					.ok_or_else(|| {
+						AIError::UnsupportedConversion(agent_core::strng::literal!(
+							"Responses input_image requires image_url for Chat Completions"
+						))
+					})?;
+				RequestUserMessageContentPart::ImageUrl(completions::RequestMessageContentPartImage {
+					image_url: completions::ImageUrl {
+						url,
+						detail: Some(image.detail),
+					},
+					prompt_cache_breakpoint: cache_breakpoint(image.prompt_cache_breakpoint),
+				})
+			},
+			responses::InputContent::InputFile(file) => {
+				let file_data = file
+					.file_data
+					.filter(|data| !data.is_empty())
+					.or_else(|| file.file_url.filter(|url| url.starts_with("data:")));
+				let file_id = file.file_id.filter(|id| !id.is_empty());
+				if file_data.is_none() && file_id.is_none() {
+					return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+						"Responses input_file requires file_data, file_id, or a data URL in file_url for Chat Completions"
+					)));
+				}
+				RequestUserMessageContentPart::File(completions::RequestMessageContentPartFile {
+					file: completions::FileObject {
+						file_data,
+						file_id,
+						filename: file.filename,
+					},
+					prompt_cache_breakpoint: cache_breakpoint(file.prompt_cache_breakpoint),
+				})
+			},
+		})
 	}
 
 	fn translate_text_content(
