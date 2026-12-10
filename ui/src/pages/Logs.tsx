@@ -45,6 +45,7 @@ import {
 import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { MultiCheckboxDropdown } from '@/components/MultiCheckboxDropdown';
+import { FlowBanner } from '@/components/NextSteps';
 import {
 	Drawer,
 	EmptyState,
@@ -342,6 +343,7 @@ export function LogsPage() {
 					</div>
 				}
 			/>
+			<FlowBanner />
 			{configDataLoading ? (
 				<StatusBanner state="loading" title="Loading LLM configuration" />
 			) : configDataError ? (

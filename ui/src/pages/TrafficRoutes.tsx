@@ -12,6 +12,7 @@ import {
 	useRowKeys
 } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
+import { FlowBanner } from '@/components/NextSteps';
 import {
 	ButtonLink,
 	ConfirmDialog,
@@ -238,6 +239,7 @@ function TrafficRoutesEditorPage() {
 				</StatusBanner>
 			) : null}
 			{update.isSuccess ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			<FlowBanner />
 			{stats.invalidListeners ? (
 				<StatusBanner state="warn" title="Some listeners mix HTTP and TCP routes">
 					Split mixed listeners before using the route form.
@@ -518,6 +520,7 @@ function GatewayRoutesEditorPage() {
 				</StatusBanner>
 			) : null}
 			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			<FlowBanner />
 
 			<Panel>
 				{isLoading ? (

@@ -1,7 +1,28 @@
+import { useRouterState } from '@tanstack/react-router';
 import { Button } from 'antd';
-import { BarChart3, BookOpen, Cable, KeyRound, Play, ScrollText } from 'lucide-react';
+import {
+	BarChart3,
+	Bolt,
+	BookOpen,
+	Bot,
+	Cable,
+	KeyRound,
+	type LucideIcon,
+	Play,
+	Route,
+	ScrollText,
+	Server,
+	Shield,
+	ShieldCheck,
+	X
+} from 'lucide-react';
 
-import { ButtonLink } from '@/components/Primitives';
+import { flowIcons, stepTarget, useFlow } from '@/components/FlowMenu';
+import { ButtonLink, StatusBanner } from '@/components/Primitives';
+import { flows } from '@/flows';
+
+// Shows the "Step 2 of 3" count above a goal's next step.
+const showStepCount = true;
 
 // Icons match the sidebar entries they open.
 const destinations = {
@@ -15,31 +36,117 @@ const destinations = {
 
 export type NextStep = keyof typeof destinations;
 
-/** Links to the pages that usually come next, shown after a save. */
+const stepIcons: Record<string, LucideIcon> = {
+	'/llm/models': Bot,
+	'/llm/playground': Play,
+	'/llm/logs': ScrollText,
+	'/llm/guardrails': Shield,
+	'/llm/keys': KeyRound,
+	'/llm/policies': Bolt,
+	'/mcp/servers': Server,
+	'/mcp/policies': ShieldCheck,
+	'/mcp/playground': Play,
+	'/traffic/routes': Route
+};
+
+/** Links to the pages that usually come next; an active goal's next step leads. */
 export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
+	const { flow, progress, start, end } = useFlow();
+	const nextStep = flow && progress && progress.next >= 0 ? flow.steps[progress.next] : undefined;
+	const others = props.steps.filter(step => destinations[step].to !== nextStep?.to);
+
 	return (
-		<div className="next-steps">
-			<span>Next:</span>
-			{props.steps.map(step => {
-				const { to, label, icon: Icon } = destinations[step];
-				return (
-					<ButtonLink key={step} size="small" icon={<Icon size={14} />} to={to}>
-						{label}
-					</ButtonLink>
-				);
-			})}
-			{props.docs ? (
-				<Button
-					size="small"
-					type="link"
-					icon={<BookOpen size={14} />}
-					href={`https://agentgateway.dev/docs/standalone/latest/${props.docs}`}
-					target="_blank"
-					rel="noreferrer"
-				>
-					Docs
-				</Button>
+		<div className="next-steps-stack">
+			{flow && progress ? (
+				<div className="next-steps-goal">
+					<span>
+						{progress.next < 0
+							? `Done · ${flow.title}`
+							: showStepCount
+								? `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`
+								: flow.title}
+					</span>
+					<Button
+						size="small"
+						type="text"
+						aria-label="Dismiss goal"
+						icon={<X size={14} />}
+						onClick={end}
+					/>
+				</div>
 			) : null}
+			<div className="next-steps">
+				<span>Next:</span>
+				{nextStep ? (
+					<ButtonLink
+						size="small"
+						color="primary"
+						variant="solid"
+						icon={<StepIcon to={nextStep.to} />}
+						{...stepTarget(nextStep)}
+					>
+						{nextStep.label}
+					</ButtonLink>
+				) : null}
+				{flow && progress?.next === -1
+					? flows
+							.filter(item => item.id !== flow.id)
+							.map(item => {
+								const Icon = flowIcons[item.id];
+								return (
+									<Button
+										key={item.id}
+										size="small"
+										icon={<Icon size={14} />}
+										onClick={() => start(item)}
+									>
+										{item.title}
+									</Button>
+								);
+							})
+					: null}
+				{others.map(step => {
+					const { to, label, icon: Icon } = destinations[step];
+					return (
+						<ButtonLink key={step} size="small" icon={<Icon size={14} />} to={to}>
+							{label}
+						</ButtonLink>
+					);
+				})}
+				{props.docs ? (
+					<Button
+						size="small"
+						type="link"
+						icon={<BookOpen size={14} />}
+						href={`https://agentgateway.dev/docs/standalone/latest/${props.docs}`}
+						target="_blank"
+						rel="noreferrer"
+					>
+						Docs
+					</Button>
+				) : null}
+			</div>
 		</div>
 	);
+}
+
+/** A goal's banner on pages without a save of their own, such as Logs. */
+export function FlowBanner() {
+	const { flow, progress } = useFlow();
+	const pathname = useRouterState({ select: state => state.location.pathname });
+	// Hidden while the next step is this page; its form is the guide.
+	if (!flow || !progress || flow.steps[progress.next]?.to === pathname) return null;
+	return (
+		<StatusBanner
+			state={progress.next < 0 ? 'ok' : 'info'}
+			title={progress.next < 0 ? 'Goal done' : 'Next step'}
+		>
+			<NextSteps steps={[]} />
+		</StatusBanner>
+	);
+}
+
+function StepIcon(props: { to: string }) {
+	const Icon = stepIcons[props.to] ?? Play;
+	return <Icon size={14} />;
 }

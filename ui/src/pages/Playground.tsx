@@ -17,7 +17,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { sendChatCompletion, sendMcpJsonRpc } from '@/api/playgroundApi';
 import { claudeSubscriptionWarning } from '@/claudeSubscription';
-import { NextSteps } from '@/components/NextSteps';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import {
 	ButtonLink,
 	Dropdown,
@@ -589,7 +589,9 @@ export function PlaygroundPage() {
 						docs="documentation/observability/access-logs/view/"
 					/>
 				</StatusBanner>
-			) : null}
+			) : (
+				<FlowBanner />
+			)}
 			<section className="playground-shell">
 				<Panel className="playground-config-panel">
 					<div className="section-heading">

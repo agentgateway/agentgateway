@@ -11,10 +11,17 @@ const empty: FlowConfig = {
 	mcpPolicies: 0,
 	routes: 0
 };
-const flow = (id: string) => flows.find(flow => flow.id === id)!;
+const flow = (id: string) => {
+	const found = flows.find(flow => flow.id === id);
+	assert.ok(found);
+	return found;
+};
 
 test('a goal starts at its first step', () => {
-	assert.deepEqual(flowProgress(flow('model'), empty, []), { done: [false, false, false], next: 0 });
+	assert.deepEqual(flowProgress(flow('model'), empty, []), {
+		done: [false, false, false],
+		next: 0
+	});
 	assert.equal(flowProgress(flow('model'), undefined, []).next, 0);
 });
 

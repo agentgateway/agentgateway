@@ -690,6 +690,44 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 	await expect(page.getByRole('heading', { name: 'LLM Playground' })).toBeVisible();
 });
 
+test('walks the Try a model goal from Home to Logs', async ({ page }) => {
+	const config = populatedConfig() as { llm: Record<string, unknown> };
+	config.llm = { ...config.llm, models: [], virtualModels: [] };
+	const gateway = await mockGateway(page, config);
+	await page.goto('/');
+
+	await page
+		.getByRole('region', { name: 'What do you want to do?' })
+		.getByRole('button', { name: 'Try a model' })
+		.click();
+	await expect(page).toHaveURL(/\/llm\/models#add=model/);
+	await page.locator('.provider-tile', { hasText: 'openai-shared' }).click();
+	await page.getByRole('button', { name: 'Continue' }).click();
+	await page
+		.locator('label')
+		.filter({ has: page.getByRole('radio', { name: 'Custom', exact: true }) })
+		.click();
+	await page.getByLabel('Incoming model match').fill('my-model');
+	await page.getByRole('button', { name: 'Save model' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+
+	await expect(page.locator('.next-steps-goal')).toHaveText('Step 2 of 3 · Try a model');
+	const primary = page.locator('.next-steps .ant-btn-variant-solid');
+	await expect(primary).toHaveText('Chat Playground');
+	await primary.click();
+
+	await expect(page.getByRole('heading', { name: 'LLM Playground' })).toBeVisible();
+	await expect(page.locator('.next-steps-goal')).toHaveText('Step 3 of 3 · Try a model');
+	await page.locator('.next-steps .ant-btn-variant-solid', { hasText: 'Logs' }).click();
+
+	await expect(page).toHaveURL(/\/llm\/logs/);
+	await expect(page.locator('.next-steps-goal')).toHaveText('Done · Try a model');
+	await expect(
+		page.locator('.next-steps').getByRole('button', { name: 'Secure model access' })
+	).toBeVisible();
+	expect(await page.evaluate(() => localStorage.getItem('agentgateway.flow'))).toBeNull();
+});
+
 test('XDS mode lists models from the config dump as read-only', async ({ page }) => {
 	const gateway = await mockXdsGateway(page);
 	await page.goto('/llm/models');

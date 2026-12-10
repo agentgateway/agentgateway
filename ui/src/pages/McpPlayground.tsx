@@ -5,6 +5,7 @@ import { type KeyboardEvent, useEffect, useState } from 'react';
 import { sendMcpJsonRpc } from '@/api/playgroundApi';
 import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
+import { FlowBanner } from '@/components/NextSteps';
 import {
 	ButtonLink,
 	Dropdown,
@@ -181,6 +182,7 @@ export function McpPlaygroundPage() {
 				title="MCP Playground"
 				description="List and call tools through the MCP gateway."
 			/>
+			<FlowBanner />
 			{needsCors ? (
 				<StatusBanner
 					state="warn"
