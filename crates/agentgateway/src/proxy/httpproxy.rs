@@ -2045,6 +2045,7 @@ pub async fn build_transport(
 			token,
 			connect_headers: backend_call.connect_headers.clone(),
 			connect: tun.mode == backend::TunnelMode::Connect,
+			dynamic_backend: call.dynamic_backend,
 		};
 		return Ok(Transport::Tunnel(app_transport, tc));
 	}
@@ -2374,7 +2375,9 @@ fn resolve_tunnel_backend_call(
 			expr,
 			|| target_from_request(req),
 		)?;
-		return Ok(BackendCall::new(target, policies));
+		let mut call = BackendCall::new(target, policies);
+		call.dynamic_backend = true;
+		return Ok(call);
 	}
 	TCPProxy::build_backend_call(&mut None, None, inputs, &backend.backend, policies, None)
 }
@@ -3656,6 +3659,7 @@ pub fn build_service_call(
 			advanced_routing: None,
 			backend_policies,
 			tunnel_proxy: None,
+			dynamic_backend: false,
 		});
 	}
 
@@ -3841,6 +3845,7 @@ pub fn build_service_call(
 		advanced_routing: BackendCallAdvancedRouting::new(network_gateway, waypoint),
 		backend_policies,
 		tunnel_proxy: None,
+		dynamic_backend: false,
 	})
 }
 
@@ -5153,6 +5158,8 @@ pub struct BackendCall {
 	advanced_routing: Option<Box<BackendCallAdvancedRouting>>,
 	pub backend_policies: Arc<BackendPolicies>,
 	tunnel_proxy: Option<Box<BackendCall>>,
+	/// The target came from a dynamic backend, so loopback destinations are rejected unless allowed.
+	pub(super) dynamic_backend: bool,
 }
 
 impl BackendCall {
@@ -5176,6 +5183,7 @@ impl BackendCall {
 			advanced_routing: None,
 			backend_policies,
 			tunnel_proxy: None,
+			dynamic_backend: false,
 		}
 	}
 

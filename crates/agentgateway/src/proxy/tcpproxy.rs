@@ -357,7 +357,10 @@ fn resolve_tunnel_backend_call(
 ) -> Result<BackendCall, ProxyError> {
 	let backend = super::resolve_tunnel_backend(&tunnel.proxy, inputs)?;
 	let policies = get_backend_policies(inputs, &backend, &tunnel.policies, None);
-	TCPProxy::build_backend_call(log, destination, inputs, &backend.backend, policies, None)
+	let mut call =
+		TCPProxy::build_backend_call(log, destination, inputs, &backend.backend, policies, None)?;
+	call.dynamic_backend = matches!(backend.backend, Backend::Dynamic(_, _));
+	Ok(call)
 }
 
 // Preserve TLS metadata authenticated by an outer transport layer while recording
