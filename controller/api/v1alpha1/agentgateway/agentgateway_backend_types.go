@@ -65,6 +65,8 @@ type AgentgatewayBackendSpec struct {
 	A2A *A2ABackend `json:"a2a,omitempty"`
 
 	// LLM backend.
+	// This field is discouraged. Use AgentgatewayModel for new configurations.
+	// Clients can then select a model by name on shared LLM endpoints.
 	// +optional
 	AI *AIBackend `json:"ai,omitempty"`
 
