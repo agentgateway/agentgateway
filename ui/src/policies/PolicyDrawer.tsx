@@ -9,6 +9,7 @@ import type {
 	Buffer,
 	Compression,
 	DirectResponse,
+	LocalHealthPolicy,
 	LoggingPolicy,
 	RetryPolicy,
 	TimeoutPolicy,
@@ -25,6 +26,7 @@ import { DirectResponsePolicyEditor } from '@/policies/DirectResponsePolicyEdito
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
 import { ExtProcPolicyEditor } from '@/policies/ExtProcPolicyEditor';
 import { GenericPolicyEditor } from '@/policies/GenericPolicyEditor';
+import { HealthPolicyEditor } from '@/policies/HealthPolicyEditor';
 import { JwtPolicyEditor } from '@/policies/JwtPolicyEditor';
 import { LocalRateLimitPolicyEditor } from '@/policies/LocalRateLimitPolicyEditor';
 import { McpAuthenticationPolicyEditor } from '@/policies/McpAuthenticationPolicyEditor';
@@ -61,6 +63,7 @@ export type PolicyEditorKind =
 	| 'directResponse'
 	| 'extAuthz'
 	| 'extProc'
+	| 'health'
 	| 'jwtAuth'
 	| 'localRateLimit'
 	| 'mcpAuthentication'
@@ -307,6 +310,14 @@ function CustomPolicyEditor(
 					<ExtProcPolicyEditor
 						formId={props.formId}
 						extProc={props.policyValue as ExtProcDraft | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'health' ? (
+					<HealthPolicyEditor
+						formId={props.formId}
+						health={props.policyValue as LocalHealthPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

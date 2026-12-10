@@ -43,6 +43,7 @@ export const policyUi: Partial<
 				| 'directResponse'
 				| 'extAuthz'
 				| 'extProc'
+				| 'health'
 				| 'jwtAuth'
 				| 'localRateLimit'
 				| 'mcpAuthentication'
@@ -88,6 +89,7 @@ export const policyUi: Partial<
 		customEditor: 'extProc'
 	},
 	guardrails: { title: 'Guardrails', icon: ShieldAlert },
+	health: { title: 'Health', icon: Activity, customEditor: 'health' },
 	jwtAuth: { title: 'JWT auth', icon: FileKey2, customEditor: 'jwtAuth' },
 	localRateLimit: {
 		title: 'Local rate limit',
