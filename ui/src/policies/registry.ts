@@ -1,6 +1,7 @@
 import {
 	Activity,
 	Braces,
+	Cable,
 	CircuitBoard,
 	Clock3,
 	Cookie,
@@ -36,6 +37,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'backendTunnel'
 				| 'backendTLS'
 				| 'http'
 				| 'tcp'
@@ -79,6 +81,7 @@ export const policyUi: Partial<
 		customEditor: 'backendAuth'
 	},
 	backendTLS: { title: 'Backend TLS', icon: FileKey2, customEditor: 'backendTLS' },
+	backendTunnel: { title: 'Backend tunnel', icon: Cable, customEditor: 'backendTunnel' },
 	basicAuth: { title: 'Basic auth', icon: UserLock, customEditor: 'basicAuth' },
 	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
 	compression: { title: 'Compression', icon: FoldVertical, customEditor: 'compression' },

@@ -19,7 +19,8 @@ import type {
 	RetryPolicy,
 	TCP,
 	TimeoutPolicy,
-	TracingConfig
+	TracingConfig,
+	Tunnel
 } from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
@@ -27,6 +28,7 @@ import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor'
 import { BackendHttpPolicyEditor } from '@/policies/BackendHttpPolicyEditor';
 import { BackendTcpPolicyEditor } from '@/policies/BackendTcpPolicyEditor';
 import { BackendTlsPolicyEditor } from '@/policies/BackendTlsPolicyEditor';
+import { BackendTunnelPolicyEditor } from '@/policies/BackendTunnelPolicyEditor';
 import { BasicAuthPolicyEditor } from '@/policies/BasicAuthPolicyEditor';
 import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
@@ -66,6 +68,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'backendTunnel'
 	| 'backendTLS'
 	| 'http'
 	| 'tcp'
@@ -442,6 +445,14 @@ function CustomPolicyEditor(
 					<BackendTlsPolicyEditor
 						formId={props.formId}
 						backendTLS={props.policyValue as LocalBackendTLS | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'backendTunnel' ? (
+					<BackendTunnelPolicyEditor
+						formId={props.formId}
+						backendTunnel={props.policyValue as Tunnel | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
