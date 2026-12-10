@@ -1,0 +1,105 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/iterations.json
+info:
+  id: msg_iterations
+  type: message
+  role: assistant
+  model: claude-sonnet-4-6
+  content:
+    - type: text
+      text: Done
+  stop_reason: end_turn
+  stop_sequence: ~
+  usage:
+    input_tokens: 23
+    output_tokens: 10
+    cache_creation_input_tokens: 0
+    cache_read_input_tokens: 0
+    iterations:
+      - type: compaction
+        input_tokens: 100
+        output_tokens: 20
+        cache_creation_input_tokens: 0
+        cache_read_input_tokens: 50
+      - type: advisor_message
+        model: claude-opus-4-6
+        input_tokens: 40
+        output_tokens: 200
+      - type: message
+        input_tokens: 23
+        output_tokens: 10
+        cache_creation_input_tokens: 0
+        cache_read_input_tokens: 0
+    service_tier: standard
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "completed",
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": "Done"
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "completed"
+      }
+    ],
+    "model": "claude-sonnet-4-6",
+    "usage": {
+      "input_tokens": 213,
+      "output_tokens": 230,
+      "input_tokens_details": {
+        "cached_tokens": 50,
+        "cache_write_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 443
+    },
+    "created_at": "[date]",
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 163,
+    "output_tokens": 230,
+    "total_tokens": 393,
+    "reasoning_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "cached_input_tokens": 50,
+    "service_tier": "standard",
+    "provider_model": "claude-sonnet-4-6",
+    "response_id": "msg_iterations",
+    "finish_reasons": [
+      "end_turn"
+    ],
+    "usage_lines": [
+      {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_creation_input_tokens": 0,
+        "cached_input_tokens": 50
+      },
+      {
+        "model": "claude-opus-4-6",
+        "input_tokens": 40,
+        "output_tokens": 200
+      },
+      {
+        "input_tokens": 23,
+        "output_tokens": 10,
+        "cache_creation_input_tokens": 0,
+        "cached_input_tokens": 0
+      }
+    ]
+  }
+}

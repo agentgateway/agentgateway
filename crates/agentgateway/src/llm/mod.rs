@@ -379,7 +379,8 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		// Responses
 		chat(InputFormat::Responses, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Responses, ChatFormat::BedrockConverse),
-		// Missing: Responses -> Messages
+		// Buffered only: streamed requests are refused until the event stream is translated.
+		chat(InputFormat::Responses, ChatFormat::AnthropicMessages),
 	]
 });
 
@@ -493,6 +494,7 @@ fn render_anthropic_messages(
 	req: types::ChatRequest,
 	ctx: &ChatRequestContext<'_>,
 ) -> Result<RenderedChatRequest, AIError> {
+	let mut provider_state = None;
 	let (body, fast) = match req {
 		types::ChatRequest::Completions(req) => {
 			let xlated =
@@ -513,10 +515,21 @@ fn render_anthropic_messages(
 				fast,
 			)
 		},
-		types::ChatRequest::Responses(_) => {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"responses to messages"
-			)));
+		types::ChatRequest::Responses(req) => {
+			let conversion::messages::from_responses::TranslatedRequest {
+				request,
+				namespaces,
+			} = conversion::messages::from_responses::translate(&req, ctx.prompt_caching, ctx.catalog)?;
+			if !namespaces.is_empty() {
+				provider_state = Some(ProviderState::AnthropicMessages {
+					namespaces: Arc::new(namespaces),
+				});
+			}
+			let fast = request.speed == Some(types::messages::typed::Speed::Fast);
+			(
+				serde_json::to_vec(&request).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
 		},
 		types::ChatRequest::Gemini(_) => {
 			return Err(AIError::UnsupportedConversion(strng::literal!(
@@ -528,7 +541,7 @@ fn render_anthropic_messages(
 	// client format had no place to carry it (#4076).
 	Ok(RenderedChatRequest {
 		body,
-		provider_state: None,
+		provider_state,
 		needs_fast_mode_beta: fast,
 	})
 }
@@ -697,6 +710,9 @@ impl ChatTranslation {
 				InputFormat::Messages => AIProvider::parse_response::<types::messages::Response>(bytes),
 				InputFormat::Completions => {
 					conversion::messages::from_completions::translate_response(bytes)
+				},
+				InputFormat::Responses => {
+					conversion::messages::from_responses::translate_response(bytes, ctx.namespaces)
 				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
@@ -929,6 +945,7 @@ impl ChatTranslation {
 					InputFormat::Completions => {
 						conversion::messages::from_completions::translate_error(bytes)
 					},
+					InputFormat::Responses => conversion::messages::from_responses::translate_error(bytes),
 					_ => unsupported(),
 				},
 				ChatErrorFormat::OpenAI => match self.input {
@@ -1154,8 +1171,8 @@ impl AIProvider {
 
 			// Claude: Completions is translated to native Messages rather than sent to Databricks'
 			// OpenAI-compatible API, which keeps prompt caching, thinking and cache-token usage intact.
-			// Responses still passes through to that API only because there is no Responses -> Messages
-			// translation; once one exists, drop OpenAIResponses here and Responses from
+			// Responses still passes through to that API only because streamed Responses -> Messages
+			// is not translated yet; once it is, drop OpenAIResponses here and Responses from
 			// supported_formats so Claude always uses Messages.
 			AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
 				vec![ChatFormat::AnthropicMessages, ChatFormat::OpenAIResponses]
@@ -3827,7 +3844,9 @@ fn namespace_tool_map(
 ) -> Option<&Arc<conversion::namespace_tools::NamespaceToolMap>> {
 	match &req.provider_state {
 		Some(
-			ProviderState::Bedrock { namespaces, .. } | ProviderState::OpenAICompletions { namespaces },
+			ProviderState::Bedrock { namespaces, .. }
+			| ProviderState::OpenAICompletions { namespaces }
+			| ProviderState::AnthropicMessages { namespaces },
 		) => Some(namespaces),
 		_ => None,
 	}
