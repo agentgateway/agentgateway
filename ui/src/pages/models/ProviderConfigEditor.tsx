@@ -342,9 +342,9 @@ export function ProviderConfigEditor(props: {
 						</div>
 					) : null}
 					{provider === 'custom' &&
-						props.provider &&
-						typeof props.provider !== 'string' &&
-						'custom' in props.provider ? (
+					props.provider &&
+					typeof props.provider !== 'string' &&
+					'custom' in props.provider ? (
 						<CustomProviderSettings
 							provider={props.provider}
 							params={props.params}
@@ -471,10 +471,10 @@ function AwsCredentials(props: {
 		// Ambient credentials keep the region, service, and assumed role.
 		const implicit = aws
 			? cleanEmpty({
-				region: aws.region,
-				serviceName: aws.serviceName,
-				assumeRole: 'assumeRole' in aws ? aws.assumeRole : undefined
-			})
+					region: aws.region,
+					serviceName: aws.serviceName,
+					assumeRole: 'assumeRole' in aws ? aws.assumeRole : undefined
+				})
 			: undefined;
 		props.onChange?.(
 			isRecord(implicit) && Object.keys(implicit).length
@@ -576,10 +576,10 @@ function GcpCredentials(props: {
 	const gcp = canonicalAuth(props.value, 'gcp')?.gcp ?? null;
 	const file =
 		gcp &&
-			'credential' in gcp &&
-			typeof gcp.credential === 'object' &&
-			gcp.credential &&
-			'file' in gcp.credential
+		'credential' in gcp &&
+		typeof gcp.credential === 'object' &&
+		gcp.credential &&
+		'file' in gcp.credential
 			? gcp.credential.file
 			: '';
 	const [mode, setMode] = useState<GcpCredentialMode>(file ? 'file' : 'ambient');
@@ -640,10 +640,10 @@ function AzureCredentials(props: {
 	const azure = canonicalAuth(props.auth, 'azure')?.azure ?? null;
 	const managed =
 		azure &&
-			'explicitConfig' in azure &&
-			typeof azure.explicitConfig === 'object' &&
-			azure.explicitConfig !== null &&
-			'managedIdentity' in azure.explicitConfig
+		'explicitConfig' in azure &&
+		typeof azure.explicitConfig === 'object' &&
+		azure.explicitConfig !== null &&
+		'managedIdentity' in azure.explicitConfig
 			? azure.explicitConfig.managedIdentity
 			: null;
 	const [mode, setMode] = useState<AzureCredentialMode>(
