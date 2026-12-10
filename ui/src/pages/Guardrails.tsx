@@ -44,7 +44,7 @@ import {
 	useUpsertPolicyResource
 } from '@/hooks';
 import { deepEqual, mergeEdits } from '@/mergeEdits';
-import { BackendPoliciesField } from '@/policies/PolicyFormControls';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { cleanEmpty } from '@/policies/policyUtils';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig, LlmGuardrail } from '@/types';
@@ -745,11 +745,11 @@ function GuardFields(props: {
 			{props.guard.kind !== 'builtin' && props.guard.kind !== 'regex' ? (
 				<>
 					<RemoteGuardFields help={props.help} guard={props.guard} onChange={patch} />
-					<BackendPoliciesField
-						key={props.guard.kind}
-						help={props.help}
-						value={props.guard.policies}
-						onChange={policies => patch({ policies })}
+					<TrafficPolicySection
+						title="Backend policies"
+						schemaRoot="SimpleLocalBackendPolicies"
+						policies={props.guard.policies as Record<string, unknown> | null | undefined}
+						onChange={policies => patch({ policies: policies ?? undefined })}
 					/>
 					{props.guard.action === 'reject' ? (
 						<RejectionFields

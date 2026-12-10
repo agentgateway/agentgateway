@@ -2,11 +2,10 @@ import { Button, Checkbox, Input, type InputRef, Radio } from 'antd';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 
-import { Field, FieldGroup, StatusBanner } from '@/components/Primitives';
-import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
-import { isRecord, toYamlMappingText } from '@/policies/policyUtils';
+import { Field, FieldGroup } from '@/components/Primitives';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
+import { isRecord } from '@/policies/policyUtils';
 import type { TargetDraft } from '@/policies/types';
-import type { SchemaHelp } from '@/schemaHelp';
 
 export type TargetMode = 'host' | 'service' | 'backend';
 
@@ -24,7 +23,6 @@ export function hasUnsupportedTarget(value: unknown) {
 
 export function TargetEditor(props: {
 	value: TargetDraft;
-	help: SchemaHelp;
 	tooltip?: string;
 	onChange: (value: TargetDraft) => void;
 }) {
@@ -47,10 +45,11 @@ export function TargetEditor(props: {
 						placeholder="host:port or unix:/path/to/socket"
 					/>
 				</Field>
-				<BackendPoliciesField
-					help={props.help}
-					value={props.value.policies}
-					onChange={policies => props.onChange({ ...props.value, policies })}
+				<TrafficPolicySection
+					title="Backend policies"
+					schemaRoot="SimpleLocalBackendPolicies"
+					policies={props.value.policies as Record<string, unknown> | null | undefined}
+					onChange={policies => props.onChange({ ...props.value, policies: policies ?? undefined })}
 				/>
 			</div>
 		</div>
@@ -163,68 +162,6 @@ export function targetFrom(value: unknown, fallbackHost = '127.0.0.1:9000'): Tar
 		host: typeof target.host === 'string' ? target.host : fallbackHost,
 		policies: target.policies
 	};
-}
-
-const backendPoliciesExample = `# Example:
-# backendAuth:
-#   key:
-#     value: <api-key>
-# backendTLS: {}`;
-
-// Edits SimpleLocalBackendPolicies (backendAuth, backendTLS, ...) used when the
-// gateway calls an external service. Invalid YAML keeps the last valid value.
-export function BackendPoliciesField(props: {
-	help: SchemaHelp;
-	value: unknown;
-	onChange: (value: unknown) => void;
-}) {
-	const [text, setText] = useState(() => toYamlMappingText(props.value));
-	const [error, setError] = useState<string | null>(null);
-
-	function update(next: string) {
-		setText(next);
-		try {
-			const parsed = parseSchemaYamlEditorValue(next);
-			if (!isRecord(parsed)) throw new Error('Backend policies must be a YAML mapping.');
-			setError(null);
-			props.onChange(Object.keys(parsed).length ? parsed : undefined);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Invalid YAML');
-		}
-	}
-
-	return (
-		<FieldGroup
-			label="Backend policies"
-			tooltip={props.help.definition(
-				'SimpleLocalBackendPolicies',
-				'Policies applied when connecting to this service.'
-			)}
-			hint="Optional. Settings the gateway uses when it calls this service, such as an API key or TLS."
-		>
-			{error ? (
-				<StatusBanner state="bad" title="Invalid YAML">
-					{error}
-				</StatusBanner>
-			) : null}
-			<div className="yaml-editor-with-placeholder">
-				<SchemaYamlEditor
-					className="short"
-					path="agentgateway-backend-policies.yaml"
-					schema={props.help.node(['$defs', 'SimpleLocalBackendPolicies']) ?? {}}
-					showLineNumbers={false}
-					invalid={Boolean(error)}
-					value={text}
-					onChange={update}
-				/>
-				{text.trim() ? null : (
-					<pre className="yaml-editor-placeholder" aria-hidden="true">
-						{backendPoliciesExample}
-					</pre>
-				)}
-			</div>
-		</FieldGroup>
-	);
 }
 
 // A bordered checkbox row with a bold title and an optional muted description.

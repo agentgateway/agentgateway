@@ -5716,24 +5716,6 @@ textarea {
 	height: 130px;
 }
 
-.yaml-editor-with-placeholder {
-	position: relative;
-}
-
-.yaml-editor-placeholder {
-	position: absolute;
-	top: 1px;
-	left: 1px;
-	margin: 0;
-	padding: 0 0 0 22px;
-	color: var(--muted);
-	font-family: Menlo, Monaco, 'Courier New', monospace;
-	font-size: 13px;
-	line-height: 18px;
-	pointer-events: none;
-	opacity: 0.75;
-}
-
 .editor-wrap.mini {
 	height: 170px;
 	margin-top: 12px;

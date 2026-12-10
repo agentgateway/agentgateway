@@ -36,7 +36,7 @@ import {
 	useUpsertConfigResource
 } from '@/hooks';
 import { splitMcpResourceId, trimTrailingSlash } from '@/mcp';
-import { BackendPoliciesField } from '@/policies/PolicyFormControls';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { CollapsiblePolicySection, PolicySection } from '@/policies/PolicyLayout';
 import { parseYamlText, toYamlMappingText } from '@/policies/policyUtils';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
@@ -1189,10 +1189,13 @@ function McpServerEditor(props: {
 						</>
 					) : null}
 					{backendReference ? null : (
-						<BackendPoliciesField
-							help={props.help}
-							value={policies}
-							onChange={value => update({ policies: value as McpTarget['policies'] })}
+						<TrafficPolicySection
+							title="Backend policies"
+							schemaRoot="SimpleLocalBackendPolicies"
+							policies={policies as Record<string, unknown> | null | undefined}
+							onChange={value =>
+								update({ policies: (value ?? undefined) as McpTarget['policies'] })
+							}
 						/>
 					)}
 				</>
