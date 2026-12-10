@@ -234,7 +234,7 @@ info:
         "parts": [
           {
             "functionCall": {
-              "name": "",
+              "name": "run_sql",
               "args": {}
             }
           }
@@ -245,7 +245,7 @@ info:
         "parts": [
           {
             "functionResponse": {
-              "name": "",
+              "name": "run_sql",
               "response": {
                 "content": "1"
               }
