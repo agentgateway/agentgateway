@@ -22,6 +22,7 @@ import {
 	StatusBanner,
 	YamlBlock
 } from '@/components/Primitives';
+import { ProviderOptionIcon } from '@/components/ProviderIcon';
 import { setLlmGuardrails } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type {
@@ -165,32 +166,28 @@ const requestGuardKinds: Array<EnumSelectorOption<GuardKind>> = [
 	{
 		value: 'openAIModeration',
 		label: 'OpenAI Moderation',
-		icon: <GuardrailProviderIcon src={openAiIcon} alt="" />
+		icon: <ProviderOptionIcon src={openAiIcon} />
 	},
 	{
 		value: 'bedrockGuardrails',
 		label: 'Bedrock Guardrails',
-		icon: <GuardrailProviderIcon src={bedrockIcon} alt="" />
+		icon: <ProviderOptionIcon src={bedrockIcon} />
 	},
 	{
 		value: 'googleModelArmor',
 		label: 'Google Model Armor',
-		icon: <GuardrailProviderIcon src={googleCloudIcon} alt="" />
+		icon: <ProviderOptionIcon src={googleCloudIcon} />
 	},
 	{
 		value: 'azureContentSafety',
 		label: 'Azure Content Safety',
-		icon: <GuardrailProviderIcon src={azureIcon} alt="" />
+		icon: <ProviderOptionIcon src={azureIcon} />
 	}
 ];
 
 const responseGuardKinds: Array<EnumSelectorOption<GuardKind>> = requestGuardKinds.filter(
 	kind => kind.value !== 'openAIModeration'
 );
-
-function GuardrailProviderIcon(props: { src: string; alt: string }) {
-	return <img className="guardrail-provider-icon" src={props.src} alt={props.alt} />;
-}
 
 export function GuardrailsPage() {
 	const runtime = useRuntimeInfo();

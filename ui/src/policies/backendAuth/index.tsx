@@ -1,20 +1,21 @@
 import {
 	ArrowLeftRight,
-	Bot,
-	Cloud,
-	CloudCog,
 	FileCode2,
 	FileSignature,
 	KeyRound,
 	Network,
-	Server,
 	ShieldCheck
 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
+import azureIcon from '@/assets/providers/azure.svg';
+import bedrockIcon from '@/assets/providers/bedrock.svg';
+import copilotIcon from '@/assets/providers/copilot.svg';
+import googleCloudIcon from '@/assets/providers/googlecloud.svg';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
+import { ProviderOptionIcon } from '@/components/ProviderIcon';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
 import { AwsFields, awsDraftFrom, awsDraftToValue } from '@/policies/backendAuth/aws';
@@ -136,17 +137,17 @@ const kindOptions: Array<
 	{
 		value: 'gcp',
 		label: 'Google Cloud',
-		icon: <Cloud size={16} />
+		icon: <ProviderOptionIcon src={googleCloudIcon} />
 	},
 	{
 		value: 'aws',
 		label: 'AWS',
-		icon: <Server size={16} />
+		icon: <ProviderOptionIcon src={bedrockIcon} />
 	},
 	{
 		value: 'azure',
 		label: 'Azure',
-		icon: <CloudCog size={16} />
+		icon: <ProviderOptionIcon src={azureIcon} />
 	},
 	{
 		value: 'jwtSign',
@@ -166,7 +167,7 @@ const kindOptions: Array<
 	{
 		value: 'copilot',
 		label: 'GitHub Copilot',
-		icon: <Bot size={16} />
+		icon: <ProviderOptionIcon src={copilotIcon} mono />
 	},
 	{
 		value: 'raw',
