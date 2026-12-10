@@ -416,7 +416,6 @@ pub mod request {
 						}
 						(call.id, call.function.name, call.function.arguments, false)
 					},
-					// A custom call carries free-form text, which stays as the call's arguments.
 					completions::MessageToolCalls::Custom(call) => {
 						(call.id, call.custom.name, call.custom.input, true)
 					},
@@ -542,14 +541,14 @@ pub mod request {
 				mode: Some(ReasoningField::new(
 					ReasoningMode::Budget {
 						tokens: ReasoningField::new(tokens, "thinking_budget_tokens"),
-						fallback_effort: effort.map_or_else(
+						fallback_effort: effort.as_ref().map_or_else(
 							|| types::anthropic_effort_for_thinking_budget(tokens).into(),
 							|effort| effort.value,
 						),
 					},
 					"thinking_budget_tokens",
 				)),
-				effort: None,
+				effort,
 				display: None,
 			},
 			(None, Some(effort)) => Reasoning {
@@ -731,7 +730,7 @@ pub mod request {
 				parallel_tool_calls,
 				service_tier: service_tier
 					.map(completions::ServiceTier::from)
-					.or(speed.map(completions::ServiceTier::from)),
+					.or_else(|| speed.map(completions::ServiceTier::from)),
 				..Self::default()
 			})
 		}

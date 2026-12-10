@@ -241,7 +241,9 @@ info:
             "toolUse": {
               "toolUseId": "call_c",
               "name": "run_sql",
-              "input": {}
+              "input": {
+                "input": "select 1"
+              }
             }
           }
         ]

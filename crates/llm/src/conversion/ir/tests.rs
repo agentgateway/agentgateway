@@ -120,6 +120,56 @@ fn joins_consecutive_assistant_messages_for_completions() {
 	assert_eq!(wire["messages"].as_array().map(Vec::len), Some(2));
 }
 
+/// Fields and items with no IR meaning are recorded, not silently ignored.
+#[test]
+fn records_responses_request_reads() {
+	let request: types::responses::typed::CreateResponse = serde_json::from_value(json!({
+		"model": "gpt-5",
+		"store": false,
+		"metadata": {"team": "a"},
+		"previous_response_id": "resp_1",
+		"reasoning": {"effort": "low", "summary": "auto"},
+		"tools": [{"type": "web_search"}],
+		"input": [
+			{"type": "item_reference", "id": "msg_1"},
+			{"type": "function_call_output", "output": "orphan"},
+			{
+				"type": "message",
+				"id": "msg_2",
+				"role": "assistant",
+				"status": "completed",
+				"content": [{"type": "output_text", "text": "hi", "annotations": [{"type": "file_citation", "file_id": "f", "filename": "f", "index": 0}]}],
+			},
+			{
+				"type": "reasoning",
+				"summary": [{"type": "summary_text", "text": "thought"}],
+				"encrypted_content": "opaque",
+			},
+		],
+	}))
+	.expect("valid responses request");
+	let mut dropped = ir::Drops::new(true);
+	request.into_ir(&mut dropped).expect("reads");
+	let dropped = dropped
+		.list
+		.iter()
+		.map(|dropped| (dropped.path.as_str(), dropped.reason))
+		.collect::<Vec<_>>();
+	let unread = |path| (path, DropReason::Unread);
+	assert_eq!(
+		dropped,
+		vec![
+			unread("previous_response_id"),
+			unread("store"),
+			unread("input[0]"),
+			unread("input[1]"),
+			unread("input[2].content[0].annotations"),
+			unread("input[3]"),
+			unread("reasoning.summary"),
+		]
+	);
+}
+
 #[test]
 fn records_responses_to_completions_request_drops() {
 	let request: responses::CreateResponse = serde_json::from_value(json!({
@@ -186,7 +236,7 @@ fn records_messages_to_bedrock_request_drops() {
 		region: agent_core::strng::new("us-east-1"),
 		guardrail_identifier: None,
 		guardrail_version: None,
-		endpoint_preference: Default::default(),
+		endpoint_preference: crate::bedrock::BedrockEndpointPreference::default(),
 	};
 	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
 	types::bedrock::ConverseRequest::from_ir(
@@ -850,7 +900,7 @@ fn completions_to_bedrock(request: Value) -> (Value, Vec<Dropped>) {
 		region: agent_core::strng::new("us-east-1"),
 		guardrail_identifier: None,
 		guardrail_version: None,
-		endpoint_preference: Default::default(),
+		endpoint_preference: crate::bedrock::BedrockEndpointPreference::default(),
 	};
 	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
 	let request = types::bedrock::ConverseRequest::from_ir(
@@ -1343,17 +1393,16 @@ fn reply(output: Value, usage: Value) -> responses::Response {
 	serde_json::from_value(reply).expect("failed to parse reply")
 }
 
-/// Converse can stop for a tool use without a tool call the gateway can send on; the client still
-/// hears that it stopped for a tool, as it does when streaming.
+/// Match streaming when Converse reports a tool-use stop without a tool call.
 #[rstest]
 #[case::completions(bedrock_reply_to_completions, "/choices/0/finish_reason", "tool_calls")]
 #[case::messages(bedrock_reply_to_messages, "/stop_reason", "tool_use")]
 fn keeps_bedrock_tool_use_stop(
-	#[case] translate: fn(Value) -> Value,
+	#[case] translate: fn(&Value) -> Value,
 	#[case] pointer: &str,
 	#[case] expected: &str,
 ) {
-	let reply = translate(json!({
+	let reply = translate(&json!({
 		"output": {"message": {"role": "assistant", "content": [{"text": "ok"}]}},
 		"stopReason": "tool_use",
 	}));
@@ -1362,7 +1411,7 @@ fn keeps_bedrock_tool_use_stop(
 
 #[test]
 fn sends_bedrock_image_to_messages() {
-	let reply = bedrock_reply_to_messages(json!({
+	let reply = bedrock_reply_to_messages(&json!({
 		"output": {"message": {"role": "assistant", "content": [
 			{"image": {"format": "png", "source": {"bytes": "aGk="}}},
 		]}},
@@ -1379,7 +1428,7 @@ fn sends_bedrock_image_to_messages() {
 
 #[test]
 fn joins_bedrock_reasoning_for_completions_as_streamed() {
-	let reply = bedrock_reply_to_completions(json!({
+	let reply = bedrock_reply_to_completions(&json!({
 		"output": {"message": {"role": "assistant", "content": [
 			{"reasoningContent": {"reasoningText": {"text": "signed", "signature": "sig"}}},
 			{"reasoningContent": {"reasoningText": {"text": "unsigned"}}},
@@ -1393,15 +1442,85 @@ fn joins_bedrock_reasoning_for_completions_as_streamed() {
 	assert!(message.get("reasoning_signature").is_none());
 }
 
-fn bedrock_reply_to_messages(response: Value) -> Value {
-	let bytes = bytes::Bytes::from(serde_json::to_vec(&response).expect("serializes"));
+/// Match streaming's output item order.
+#[test]
+fn keeps_bedrock_reply_order_for_responses() {
+	let reply = bedrock_reply_to_responses(&json!({
+		"output": {"message": {"role": "assistant", "content": [
+			{"text": "first"},
+			{"reasoningContent": {"reasoningText": {"text": "thinking", "signature": "sig"}}},
+			{"text": "second"},
+			{"toolUse": {"toolUseId": "call_1", "name": "lookup", "input": {"q": "x"}}},
+		]}},
+		"stopReason": "tool_use",
+	}));
+	let items = reply["output"]
+		.as_array()
+		.expect("output is a list")
+		.iter()
+		.map(|item| item["type"].as_str().expect("items have a type"))
+		.collect::<Vec<_>>();
+	assert_eq!(items, ["message", "reasoning", "message", "function_call"]);
+	assert_eq!(reply["status"], "completed");
+}
+
+#[test]
+fn records_responses_reply_drops() {
+	let reply = ir::Reply {
+		id: "resp_1".to_string(),
+		model: "model".to_string(),
+		parts: vec![
+			ir::ReplyPart::Text {
+				text: "cited".to_string(),
+				citations: vec![ir::Citation {
+					url: "https://example.com".to_string(),
+					title: "Example".to_string(),
+				}],
+			},
+			ir::ReplyPart::Image {
+				media_type: "image/png".to_string(),
+				data: "aGk=".to_string(),
+			},
+		],
+		stop_reason: ir::StopReason::StopSequence(Some("END".to_string())),
+		usage: None,
+		speed: None,
+		service_tier: Some("turbo".to_string()),
+	};
+	let mut dropped = ir::Drops::new(true);
+	let Ok(_) = responses::Response::from_ir(reply, &mut dropped);
+	assert_eq!(
+		dropped
+			.list
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		[
+			("citations", DropReason::Unsupported),
+			("image", DropReason::Unsupported),
+			("stop_sequence", DropReason::Unsupported),
+			("service_tier", DropReason::Unsupported),
+		]
+	);
+}
+
+fn bedrock_reply_to_responses(response: &Value) -> Value {
+	let bytes = bytes::Bytes::from(serde_json::to_vec(response).expect("serializes"));
+	let reply =
+		crate::conversion::bedrock::from_responses::translate_response(&bytes, "model", None, None)
+			.expect("translates");
+	serde_json::from_slice(&reply.serialize().expect("serializes")).expect("is JSON")
+}
+
+fn bedrock_reply_to_messages(response: &Value) -> Value {
+	let bytes = bytes::Bytes::from(serde_json::to_vec(response).expect("serializes"));
 	let reply = crate::conversion::bedrock::from_messages::translate_response(&bytes, "model", None)
 		.expect("translates");
 	serde_json::from_slice(&reply.serialize().expect("serializes")).expect("is JSON")
 }
 
-fn bedrock_reply_to_completions(response: Value) -> Value {
-	let bytes = bytes::Bytes::from(serde_json::to_vec(&response).expect("serializes"));
+fn bedrock_reply_to_completions(response: &Value) -> Value {
+	let bytes = bytes::Bytes::from(serde_json::to_vec(response).expect("serializes"));
 	let reply =
 		crate::conversion::bedrock::from_completions::translate_response(&bytes, "model", None)
 			.expect("translates");

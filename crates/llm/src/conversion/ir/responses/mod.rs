@@ -181,19 +181,35 @@ pub mod request {
 			reasoning: responses::ReasoningItem,
 			location: Location,
 		) -> Vec<ItemKind> {
-			let Some(encrypted) = reasoning.encrypted_content else {
-				self.dropped.unread(|| location.to_string());
-				return Vec::new();
-			};
-			if GeminiThoughtSignature::decode(&encrypted).is_some() {
+			let encrypted = reasoning.encrypted_content;
+			if let Some(encrypted) = encrypted
+				.as_ref()
+				.filter(|encrypted| GeminiThoughtSignature::decode(encrypted).is_some())
+			{
 				return vec![ItemKind::Reasoning {
 					text: String::new(),
-					signature: encrypted,
+					signature: encrypted.clone(),
 				}];
 			}
-			let Some(blocks) = ReasoningCarrier::decode(&encrypted) else {
-				self.dropped.unread(|| location.to_string());
-				return Vec::new();
+			// Signed reasoning replays from `encrypted_content` alone, as clients may drop `content`.
+			// Reasoning a provider did not sign replays from its text.
+			let Some(blocks) = encrypted.as_deref().and_then(ReasoningCarrier::decode) else {
+				let unsigned: Vec<_> = reasoning
+					.content
+					.unwrap_or_default()
+					.into_iter()
+					.map(|content| {
+						let responses::ReasoningItemContent::ReasoningText(content) = content;
+						ItemKind::Reasoning {
+							text: content.text,
+							signature: String::new(),
+						}
+					})
+					.collect();
+				if unsigned.is_empty() {
+					self.dropped.unread(|| location.to_string());
+				}
+				return unsigned;
 			};
 			blocks
 				.into_iter()
@@ -239,7 +255,7 @@ pub mod request {
 						},
 						responses::EasyInputContent::ContentList(parts) => ItemKind::Message {
 							role,
-							parts: self.read_content(role, parts, location)?,
+							parts: self.read_content(parts, location)?,
 							plain: false,
 						},
 					};
@@ -267,7 +283,7 @@ pub mod request {
 					};
 					ItemKind::Message {
 						role,
-						parts: self.read_content(role, content, location)?,
+						parts: self.read_content(content, location)?,
 						plain: false,
 					}
 				},
@@ -343,7 +359,6 @@ pub mod request {
 
 		fn read_content(
 			&mut self,
-			role: Role,
 			content: Vec<responses::InputContent>,
 			location: Location,
 		) -> Result<Vec<(Location, Part)>, AIError> {
@@ -362,13 +377,6 @@ pub mod request {
 						citations: None,
 						cache: prompt_cache_breakpoint.map(CacheMark::from),
 					}),
-					responses::InputContent::InputImage(_) | responses::InputContent::InputFile(_)
-						if role != Role::User =>
-					{
-						return unsupported(
-							"responses image and file inputs are allowed only in user messages",
-						);
-					},
 					responses::InputContent::InputImage(responses::InputImageContent {
 						detail,
 						file_id,
@@ -390,6 +398,11 @@ pub mod request {
 						if detail.is_some() {
 							self.dropped.unread(|| format!("{location}.detail"));
 						}
+						// A `data:` URL is inline data, whichever field the client put it in.
+						let (file_data, file_url) = match (file_data, file_url) {
+							(None, Some(url)) if url.starts_with("data:") => (Some(url), None),
+							other => other,
+						};
 						Part::File(File {
 							data: file_data,
 							id: file_id,
@@ -505,23 +518,20 @@ pub mod request {
 				},
 				None => None,
 			};
+			let effort = self
+				.read_effort(effort)
+				.map(|effort| ReasoningField::new(effort, "reasoning.effort"));
 			Reasoning {
-				mode: None,
-				effort: self
-					.read_effort(effort)
-					.map(|effort| ReasoningField::new(effort, "reasoning.effort")),
+				mode: effort
+					.as_ref()
+					.map(|effort| ReasoningField::new(ReasoningMode::Effort, effort.path)),
+				effort,
 				display,
 			}
 		}
 
 		fn read_effort(&mut self, effort: Option<responses::ReasoningEffort>) -> Option<ir::Effort> {
-			match effort? {
-				responses::ReasoningEffort::None => {
-					self.dropped.unread("reasoning.effort");
-					None
-				},
-				effort => Some(effort.into()),
-			}
+			effort.map(Into::into)
 		}
 
 		fn read_tools(&mut self, tools: Vec<responses::Tool>) -> Result<Vec<Tool>, AIError> {
@@ -1751,7 +1761,7 @@ pub mod reply {
 		}
 	}
 
-	fn mark_incomplete(item: &mut responses::OutputItem) {
+	pub fn mark_incomplete(item: &mut responses::OutputItem) {
 		let incomplete = responses::OutputStatus::Incomplete;
 		match item {
 			responses::OutputItem::Message(message) => message.status = incomplete,

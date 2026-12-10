@@ -22,14 +22,13 @@ pub mod request {
 	use crate::conversion::ir::messages::request::write_effort;
 	use crate::conversion::ir::{
 		self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
-		Location, OutputFormat, Part, Reasoning, ReasoningField, ReasoningMode, Side, Source, TextPart,
-		Tool, ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
+		Location, OutputFormat, Part, Reasoning, ReasoningMode, Role, Side, Source, TextPart, Tool,
+		ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
 	};
 	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::model_catalog::{self, Catalog};
-	use crate::types::bedrock;
 	use crate::types::messages::typed as messages;
-	use crate::types::thinking_budget_for_anthropic_effort;
+	use crate::types::{bedrock, thinking_budget_for_anthropic_effort};
 
 	/// What a Converse request needs beyond the IR.
 	pub struct RequestContext<'a> {
@@ -87,6 +86,7 @@ pub mod request {
 				tool_names,
 				cache_points_used: 0,
 				document_names: HashSet::new(),
+				anthropic: is_anthropic(&model),
 			};
 
 			// Definitions claim their names first, so a call in the history cannot take one.
@@ -150,15 +150,14 @@ pub mod request {
 			};
 
 			let mut fields = Map::new();
-			for (field, value) in thinking.fields {
+			if let Some((field, value)) = thinking.model_field {
 				fields.insert(field.to_string(), value);
 			}
 			if let Some(top_k) = top_k {
 				fields.insert("top_k".to_string(), top_k.into());
 			}
-			// A client that names a tier gets Bedrock's tier, not Anthropic's speed derived from it.
-			let service_tier = service_tier.map(|tier| writer.service_tier(&tier));
 			let speed = speed.filter(|_| service_tier.is_none());
+			let service_tier = service_tier.and_then(|tier| writer.service_tier(&tier));
 			// Fast is the only Anthropic speed above standard.
 			if speed.is_some() {
 				fields.insert("speed".to_string(), "fast".into());
@@ -204,7 +203,7 @@ pub mod request {
 				request_metadata: helpers::extract_metadata_from_headers(headers)
 					.filter(|metadata| !metadata.is_empty()),
 				performance_config: None,
-				service_tier: service_tier.flatten(),
+				service_tier,
 			};
 			helpers::ensure_tool_config_for_history(&mut request);
 			Ok(request)
@@ -217,13 +216,12 @@ pub mod request {
 		cache_points_used: usize,
 		/// Converse requires each document's name to be unique within a request.
 		document_names: HashSet<String>,
+		anthropic: bool,
 	}
 
-	/// Anthropic thinking for `additionalModelRequestFields`.
 	#[derive(Default)]
 	struct Thinking {
-		/// Fields for `additionalModelRequestFields`, such as Anthropic's `thinking`.
-		fields: Vec<(&'static str, Value)>,
+		model_field: Option<(&'static str, Value)>,
 		/// Anthropic's `output_config.effort`.
 		effort: Option<messages::ThinkingEffort>,
 		/// Thinking with a token budget, which rules out custom sampling.
@@ -246,15 +244,22 @@ pub mod request {
 				display,
 			} = reasoning;
 			let capabilities = model_catalog::anthropic_thinking_capabilities(model, catalog);
-			if let Some(ReasoningField {
-				value: ReasoningMode::Effort,
-				..
-			}) = mode
-			{
-				if let Some(display) = display {
-					self.dropped.unsupported(display.path);
-				}
-				return effort_reasoning(model, effort.map(|effort| effort.value), capabilities);
+			match mode.as_ref().map(|mode| &mode.value) {
+				Some(ReasoningMode::Effort) => {
+					if let Some(display) = display {
+						self.dropped.unsupported(display.path);
+					}
+					return effort_reasoning(model, effort.map(|effort| effort.value), capabilities);
+				},
+				// A model that takes an effort, not a budget, reasons at the client's own effort.
+				Some(ReasoningMode::Budget { tokens, .. }) if reasons_by_effort(model) => {
+					self.dropped.unsupported(tokens.path);
+					if let Some(display) = display {
+						self.dropped.unsupported(display.path);
+					}
+					return effort_reasoning(model, effort.map(|effort| effort.value), capabilities);
+				},
+				_ => {},
 			}
 			let mut effort = effort.and_then(|effort| write_effort(effort.value));
 			let mut extended = false;
@@ -291,10 +296,7 @@ pub mod request {
 				}
 			}
 			Ok(Thinking {
-				fields: thinking
-					.map(|thinking| ("thinking", thinking))
-					.into_iter()
-					.collect(),
+				model_field: thinking.map(|thinking| ("thinking", thinking)),
 				effort,
 				extended,
 			})
@@ -470,16 +472,27 @@ pub mod request {
 			let Item { location, kind } = item;
 			let path = || location.to_string();
 			match kind {
-				ItemKind::Message { parts, .. } => {
+				ItemKind::Message {
+					role,
+					parts,
+					plain: _,
+				} => {
 					let mut system = system;
 					for (location, part) in parts {
+						let part = if role == Role::User {
+							part
+						} else {
+							self.user_only(part, &location)
+						};
 						self.part(location, part, content, messages, system.as_deref_mut())?;
 					}
 				},
 				// An Anthropic model refuses replayed reasoning without the signature it issued, and
-				// another provider's signature means nothing to it.
+				// another provider's signature means nothing to any model.
 				ItemKind::Reasoning { text, signature } => {
-					if signature.is_empty() || GeminiThoughtSignature::decode(&signature).is_some() {
+					if GeminiThoughtSignature::decode(&signature).is_some()
+						|| (signature.is_empty() && self.anthropic)
+					{
 						self.dropped.unsupported(path);
 						return Ok(());
 					}
@@ -487,7 +500,7 @@ pub mod request {
 						bedrock::ReasoningContentBlock::Structured {
 							reasoning_text: bedrock::ReasoningText {
 								text,
-								signature: Some(signature),
+								signature: (!signature.is_empty()).then_some(signature),
 							},
 						},
 					));
@@ -503,17 +516,20 @@ pub mod request {
 					id,
 					name,
 					arguments,
-					custom: _,
+					custom,
 					cache,
 				} => {
-					let input = match conversion::tool_arguments_to_input(&arguments) {
-						input @ Value::Object(_) => input,
-						// Converse rejects a tool use whose input is not an object, such as arguments
-						// cut off by the token limit.
-						_ => {
-							self.dropped.unsupported(|| format!("{location}.arguments"));
-							json!({})
-						},
+					// Converse requires tool inputs to be JSON objects.
+					let input = if custom {
+						json!({ "input": arguments })
+					} else {
+						match conversion::tool_arguments_to_input(&arguments) {
+							input @ Value::Object(_) => input,
+							_ => {
+								self.dropped.unsupported(|| format!("{location}.arguments"));
+								json!({})
+							},
+						}
 					};
 					content.push(bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
 						tool_use_id: id,
@@ -550,7 +566,7 @@ pub mod request {
 					if citations.is_some() {
 						self.dropped.unsupported(|| format!("{location}.citations"));
 					}
-					// Converse rejects blank text. The breakpoint stays on what is sent before it.
+					// Converse rejects blank text.
 					if text.trim().is_empty() {
 						self.dropped.unsupported(path);
 						insert_cache_point_on_retained_prefix(
@@ -589,8 +605,6 @@ pub mod request {
 					if citations.is_some() {
 						self.dropped.unsupported(|| format!("{location}.citations"));
 					}
-					// Converse reads only inline document bytes. The breakpoint stays on what is sent
-					// before the document.
 					let Source::Base64 { media_type, data } = source else {
 						self.dropped.unsupported(path);
 						insert_cache_point_on_retained_prefix(
@@ -611,7 +625,6 @@ pub mod request {
 					content.push(block);
 					maybe_insert_cache_point(content, cache, &mut self.cache_points_used);
 				},
-				// The breakpoint stays on what is sent before the block.
 				Part::Unread { cache } => insert_cache_point_on_retained_prefix(
 					content,
 					messages,
@@ -624,6 +637,19 @@ pub mod request {
 		}
 
 		/// Converse reads a file only from inline data; it cannot fetch an OpenAI file or a URL.
+		/// Converse takes images and documents only from the user. Another author's media is dropped,
+		/// and its breakpoint stays on what is sent before it.
+		fn user_only(&mut self, part: Part, location: &Location) -> Part {
+			let cache = match part {
+				Part::Image { cache, .. }
+				| Part::Document(Document { cache, .. })
+				| Part::File(File { cache, .. }) => cache,
+				Part::Text(_) | Part::Unread { .. } => return part,
+			};
+			self.dropped.unsupported(|| location.to_string());
+			Part::Unread { cache }
+		}
+
 		fn file(
 			&mut self,
 			file: File,
@@ -636,10 +662,14 @@ pub mod request {
 				filename,
 				cache,
 			} = file;
-			let Some((media_type, data)) = data
-				.as_deref()
-				.and_then(conversion::completions::parse_data_url)
-			else {
+			// Raw base64 without a `data:` wrapper takes its format from the filename.
+			let inline = match data.as_deref() {
+				Some(raw) if !raw.starts_with("data:") => Some((None, raw)),
+				data => data
+					.and_then(conversion::completions::parse_data_url)
+					.map(|(media_type, data)| (Some(media_type), data)),
+			};
+			let Some((media_type, data)) = inline else {
 				return Err(match id {
 					Some(id) => AIError::UnsupportedConversion(strng::format!(
 						"bedrock path cannot resolve OpenAI file_id ({id}); send file.file_data as an inline data: URI"
@@ -652,7 +682,7 @@ pub mod request {
 			if url.is_some() {
 				self.dropped.unsupported(|| format!("{location}.url"));
 			}
-			let format = derive_doc_format(Some(media_type), filename.as_deref())?;
+			let format = derive_doc_format(media_type, filename.as_deref())?;
 			let block = self.document(format, filename.as_deref(), data.to_string());
 			Ok((block, cache))
 		}
@@ -664,10 +694,12 @@ pub mod request {
 			data: String,
 		) -> bedrock::ContentBlock {
 			let base = sanitize_doc_name(filename);
-			let name = std::iter::once(base.clone())
-				.chain((2..).map(|index| format!("{base} [{index}]")))
-				.find(|name| self.document_names.insert(name.clone()))
-				.expect("some suffix is unused");
+			let mut name = base.clone();
+			let mut index = 1;
+			while !self.document_names.insert(name.clone()) {
+				index += 1;
+				name = format!("{base} [{index}]");
+			}
 			bedrock::ContentBlock::Document(bedrock::DocumentBlock {
 				format: format.to_string(),
 				name,
@@ -711,13 +743,7 @@ pub mod request {
 							},
 							ToolResultPart::Image { source, cache } => {
 								inner = cache.or(inner);
-								let image = match source {
-									Source::Base64 { media_type, data } => {
-										CanonicalImage::from_media_type_and_base64(&media_type, &data).ok()
-									},
-									_ => None,
-								};
-								match image {
+								match image(source).ok() {
 									Some(image) => blocks.push(bedrock::ToolResultContentBlock::Image(
 										image.into_bedrock_image_block(),
 									)),
@@ -738,9 +764,12 @@ pub mod request {
 				bedrock::ToolResultBlock {
 					tool_use_id: call_id,
 					content: blocks,
-					status: is_error.map(|is_error| match is_error {
-						true => bedrock::ToolResultStatus::Error,
-						false => bedrock::ToolResultStatus::Success,
+					status: is_error.map(|is_error| {
+						if is_error {
+							bedrock::ToolResultStatus::Error
+						} else {
+							bedrock::ToolResultStatus::Success
+						}
 					}),
 				},
 			));
@@ -786,7 +815,6 @@ pub mod request {
 			out
 		}
 
-		/// Converse has no choice that forbids tools.
 		/// `auto` leaves the choice to Bedrock. A tier Bedrock lacks is served at its default.
 		fn service_tier(&mut self, tier: &str) -> Option<bedrock::ServiceTier> {
 			let tier_type = match tier {
@@ -809,7 +837,7 @@ pub mod request {
 				ToolChoice::Tool(name) => Some(bedrock::ToolChoice::Tool {
 					name: self.tool_names.register(&name),
 				}),
-				// Converse has neither a choice of no tool nor custom tools, which are dropped.
+				// Converse has no tool choice for disabling tools or selecting a custom tool.
 				ToolChoice::None | ToolChoice::Custom(_) => {
 					self.dropped.unsupported("tool_choice");
 					None
@@ -874,6 +902,14 @@ pub mod request {
 		model.contains("anthropic.") || model.contains("claude")
 	}
 
+	/// Models of these families take an effort in their own field and no token budget.
+	pub fn reasons_by_effort(model: &str) -> bool {
+		let model = model.to_ascii_lowercase();
+		["gpt-oss", "deepseek", "openai.", "amazon.nova-2-"]
+			.iter()
+			.any(|family| model.contains(family))
+	}
+
 	/// A model of another family takes the effort in its own field. An Anthropic model reasons
 	/// adaptively when the catalog says it can, and otherwise within a budget matched to the effort.
 	fn effort_reasoning(
@@ -909,23 +945,23 @@ pub mod request {
 			};
 			if capabilities.adaptive {
 				return Ok(Thinking {
-					fields: vec![("thinking", json!({ "type": "adaptive" }))],
+					model_field: Some(("thinking", json!({ "type": "adaptive" }))),
 					effort: Some(effort),
 					extended: false,
 				});
 			}
 			let budget_tokens = thinking_budget_for_anthropic_effort(effort);
 			return Ok(Thinking {
-				fields: vec![(
+				model_field: Some((
 					"thinking",
 					json!({ "type": "enabled", "budget_tokens": budget_tokens }),
-				)],
+				)),
 				effort: None,
 				extended: true,
 			});
 		};
 		Ok(Thinking {
-			fields: vec![field],
+			model_field: Some(field),
 			effort: None,
 			extended: false,
 		})
@@ -1066,7 +1102,7 @@ pub mod reply {
 }
 
 /// Converse does not say which stop sequence matched.
-fn read_stop_reason(reason: bedrock::StopReason) -> ir::StopReason {
+const fn read_stop_reason(reason: bedrock::StopReason) -> ir::StopReason {
 	match reason {
 		bedrock::StopReason::EndTurn => ir::StopReason::Completed,
 		bedrock::StopReason::ToolUse => ir::StopReason::ToolUse,
