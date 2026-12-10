@@ -34,6 +34,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'basicAuth'
 				| 'accessLog'
 				| 'authorization'
 				| 'backendAuth'
@@ -70,7 +71,7 @@ export const policyUi: Partial<
 		icon: LockKeyhole,
 		customEditor: 'backendAuth'
 	},
-	basicAuth: { title: 'Basic auth', icon: UserLock },
+	basicAuth: { title: 'Basic auth', icon: UserLock, customEditor: 'basicAuth' },
 	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
 	compression: { title: 'Compression', icon: FoldVertical, customEditor: 'compression' },
 	concurrencyLimit: { title: 'Concurrency limit', icon: Layers },

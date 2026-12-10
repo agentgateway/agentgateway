@@ -9,6 +9,7 @@ import type {
 	Buffer,
 	Compression,
 	DirectResponse,
+	LocalBasicAuth,
 	LocalHealthPolicy,
 	LoggingPolicy,
 	RetryPolicy,
@@ -18,6 +19,7 @@ import type {
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { BasicAuthPolicyEditor } from '@/policies/BasicAuthPolicyEditor';
 import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
 import { CompressionPolicyEditor } from '@/policies/CompressionPolicyEditor';
@@ -54,6 +56,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'basicAuth'
 	| 'accessLog'
 	| 'authorization'
 	| 'backendAuth'
@@ -374,6 +377,14 @@ function CustomPolicyEditor(
 					<RemoteRateLimitPolicyEditor
 						formId={props.formId}
 						remoteRateLimit={props.policyValue as RemoteRateLimitDraft | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'basicAuth' ? (
+					<BasicAuthPolicyEditor
+						formId={props.formId}
+						basicAuth={props.policyValue as LocalBasicAuth | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
