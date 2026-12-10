@@ -2317,6 +2317,61 @@ test('login loads without protected API requests and preserves the return destin
 	await expect(page.getByText('OAuth started')).toBeVisible();
 });
 
+test('analytics splits tokens into input, prompt cache and output', async ({ page }) => {
+	const totals = (model: string, values: Record<string, number>) => ({
+		group: { requestModel: model },
+		totalTokens: values.inputTokens + values.outputTokens,
+		...values
+	});
+	const groups = [
+		totals('claude-sonnet', {
+			requests: 5,
+			inputTokens: 10000,
+			outputTokens: 1000,
+			cacheReadTokens: 7000,
+			cacheWriteTokens: 2000,
+			reasoningTokens: 200,
+			cost: 0.05
+		}),
+		totals('gpt-4o', { requests: 2, inputTokens: 2000, outputTokens: 500, cost: 0.01 })
+	];
+	await mockGateway(page);
+	await page.route('**/api/logs/analytics/summary', route =>
+		route.fulfill({
+			json: {
+				timeRange: { from: '2025-01-01T00:00:00Z', to: '2025-01-01T01:00:00Z' },
+				bucketSeconds: 900,
+				buckets: groups.map(group => ({ ...group, start: '2025-01-01T00:30:00Z' })),
+				groups
+			}
+		})
+	);
+	await page.goto('/llm/analytics?groupBy=model');
+
+	const panel = page.locator('.analytics-token-usage');
+	const stat = (label: string) => panel.locator('.log-stat', { hasText: label });
+	await expect(stat('Input').locator('.log-stat-value')).toHaveText('12,000');
+	await expect(stat('Input').locator('.log-stat-sub')).toHaveText('3,000 uncached');
+	await expect(stat('Cache read').locator('.log-stat-value')).toHaveText('7,000');
+	await expect(stat('Cache write').locator('.log-stat-value')).toHaveText('2,000');
+	await expect(stat('Output').locator('.log-stat-sub')).toHaveText('200 reasoning');
+	await expect(stat('Cache hit').locator('.log-stat-value')).toHaveText('58%');
+
+	const rows = panel.locator('.analytics-token-table tbody tr.ant-table-row');
+	await expect(rows).toHaveCount(2);
+	await expect(rows.nth(0).getByRole('cell')).toHaveText([
+		'claude-sonnet',
+		'5',
+		'1,000',
+		'7,000',
+		'2,000',
+		'1,000',
+		'70%',
+		'$0.0500'
+	]);
+	await expect(rows.nth(1).getByRole('cell').nth(6)).toHaveText('0%');
+});
+
 test('group by collapses extra values into a +n tag without clipping', async ({ page }) => {
 	await mockGateway(page);
 	const summary = page.waitForResponse('**/api/logs/analytics/summary');
