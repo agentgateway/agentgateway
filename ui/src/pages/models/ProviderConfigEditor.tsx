@@ -13,6 +13,8 @@ import {
 	providerReferenceName,
 	visibleProviderNames
 } from '@/config';
+import type { AwsAssumeRole } from '@/gateway-config';
+import { AssumeRoleSetting } from '@/pages/models/AssumeRoleSetting';
 import { CustomFormats } from '@/pages/models/CustomFormats';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
 import { canonicalProviderName } from '@/providerName';
@@ -159,7 +161,7 @@ export function ProviderConfigEditor(props: {
 			{props.section !== 'provider' && props.provider && !providerReference ? (
 				<>
 					{provider === 'bedrock' ? (
-						<AwsCredentials value={props.auth} onChange={props.onAuthChange} />
+						<AwsCredentials value={props.auth} help={props.help} onChange={props.onAuthChange} />
 					) : provider === 'vertex' ? (
 						<GcpCredentials value={props.auth} onChange={props.onAuthChange} />
 					) : provider === 'azure' ? (
@@ -449,6 +451,7 @@ function canonicalAuth<K extends ProviderAuthKey>(
 
 function AwsCredentials(props: {
 	value?: ProviderAuth | null;
+	help: SchemaHelp;
 	onChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const aws = canonicalAuth(props.value, 'aws')?.aws ?? null;
@@ -458,22 +461,26 @@ function AwsCredentials(props: {
 	const [secretAccessKey, setSecretAccessKey] = useState(staticAws?.secretAccessKey ?? '');
 	const [sessionToken, setSessionToken] = useState(staticAws?.sessionToken ?? '');
 	const [showSecret, setShowSecret] = useState(false);
+	// Static keys can't assume a role; hold it so switching back to Ambient restores it.
+	const [droppedRole, setDroppedRole] = useState<AwsAssumeRole | null>(null);
+	const assumeRole = aws && 'assumeRole' in aws ? (aws.assumeRole ?? null) : null;
+
+	function saveAmbient(role: AwsAssumeRole | null) {
+		// Ambient credentials keep the region, service, and assumed role.
+		const implicit = cleanEmpty({ region: aws?.region, serviceName: aws?.serviceName });
+		const next = { ...(isRecord(implicit) ? implicit : {}), ...(role ? { assumeRole: role } : {}) };
+		const credentials = isRecord(props.value) ? props.value.credentials : undefined;
+		props.onChange?.(
+			Object.keys(next).length || credentials
+				? ({ aws: next, ...(credentials ? { credentials } : {}) } as CanonicalProviderAuth)
+				: null
+		);
+	}
 
 	function setAmbient() {
 		setMode('ambient');
-		// Ambient credentials keep the region, service, and assumed role.
-		const implicit = aws
-			? cleanEmpty({
-					region: aws.region,
-					serviceName: aws.serviceName,
-					assumeRole: 'assumeRole' in aws ? aws.assumeRole : undefined
-				})
-			: undefined;
-		props.onChange?.(
-			isRecord(implicit) && Object.keys(implicit).length
-				? ({ aws: implicit } as CanonicalProviderAuth)
-				: null
-		);
+		saveAmbient(assumeRole ?? droppedRole);
+		setDroppedRole(null);
 	}
 
 	function saveStatic(next: {
@@ -520,6 +527,7 @@ function AwsCredentials(props: {
 							return;
 						}
 						setMode('static');
+						if (assumeRole) setDroppedRole(assumeRole);
 						saveStatic({});
 					}}
 				/>
@@ -558,6 +566,14 @@ function AwsCredentials(props: {
 					</div>
 				) : null}
 			</div>
+			{mode === 'ambient' ? (
+				<AssumeRoleSetting value={assumeRole} help={props.help} onChange={saveAmbient} />
+			) : droppedRole ? (
+				<small>
+					Static keys can't assume an IAM role, so the role is removed. Switch back to Ambient to
+					restore it.
+				</small>
+			) : null}
 		</FieldGroup>
 	);
 }

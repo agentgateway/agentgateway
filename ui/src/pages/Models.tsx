@@ -68,6 +68,7 @@ import {
 import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
+import { awsCredentialSummary } from '@/pages/models/awsAssumeRole';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
@@ -102,6 +103,7 @@ import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { cleanEmpty, parseYamlText, toYamlText } from '@/policies/policyUtils';
 import type { AuthorizationDraft } from '@/policies/types';
+import { canonicalProviderName } from '@/providerName';
 import { randomUuid } from '@/randomUuid';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { LlmModel, LlmProvider, LlmVirtualModel, ProviderName } from '@/types';
@@ -1163,12 +1165,20 @@ function ModelStep(props: {
 	);
 }
 
+function editableAwsSummary(model: LlmModel) {
+	return canonicalProviderName(providerLabel(model.provider)) === 'bedrock'
+		? awsCredentialSummary(model.auth)
+		: null;
+}
+
 function credentialSummary(model: LlmModel) {
 	const reference = providerReferenceName(model.provider);
 	if (reference) return `Uses ${reference} credentials`;
 	const key = model.params?.apiKey;
 	if (typeof key === 'string') return key.startsWith('$') ? `Env var ${key.slice(1)}` : 'API key';
 	if (key && typeof key === 'object' && 'file' in key) return `File ${key.file}`;
+	const aws = editableAwsSummary(model);
+	if (aws) return aws;
 	if (model.auth) return 'Custom credentials';
 	return 'No API key';
 }
@@ -2068,7 +2078,7 @@ function ModelPolicyState(props: { model: LlmModel; warnings: number }) {
 		props.model.promptCaching ? 'promptCaching' : null
 	].filter(Boolean);
 	if (props.warnings > 0) return <Tag color="warning">{props.warnings} warnings</Tag>;
-	if (props.model.auth) return <Tag>Custom auth detected</Tag>;
+	if (props.model.auth && !editableAwsSummary(props.model)) return <Tag>Custom auth detected</Tag>;
 	if (policies.length > 0)
 		return (
 			<Tag color="success">

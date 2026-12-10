@@ -1615,6 +1615,12 @@ details summary {
 	gap: 12px;
 }
 
+.assume-role-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
 .compact-action {
 	white-space: nowrap;
 }
