@@ -177,6 +177,14 @@ mod requests {
 		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
 		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		(
+			"system-reminder-between-parallel-tool-results",
+			&[ANTHROPIC, VERTEX_GEMINI],
+		),
+		(
+			"system-reminder-mid-conversation",
+			&[ANTHROPIC, VERTEX_GEMINI],
+		),
 		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
 		("service-tier-priority", &[ANTHROPIC, BEDROCK]),
 	];

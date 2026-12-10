@@ -483,8 +483,6 @@ pub mod request {
 		type Context<'a> = (Catalog<'a>, &'a mut Drops);
 		type Error = AIError;
 
-		/// Writes a Messages request. System and developer turns join the system prompt, and blank
-		/// text is left out because Messages rejects it.
 		fn from_ir(
 			req: ir::Request,
 			(catalog, dropped): Self::Context<'_>,
@@ -512,10 +510,7 @@ pub mod request {
 			let model = model.unwrap_or_default();
 			let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
 
-			let (system_turns, history): (Vec<_>, Vec<_>) = history
-				.into_iter()
-				.partition(|item| item.kind.side() == Side::System);
-			let system = writer.system(instructions, system_turns);
+			let system = writer.system(instructions);
 			let messages = writer.messages(history)?;
 			let tools = writer.tools(tools, tool_choice.as_ref())?;
 			let tool_choice = writer.tool_choice(tool_choice, parallel_tool_calls, !tools.is_empty());
@@ -555,11 +550,7 @@ pub mod request {
 
 	impl Writer<'_> {
 		/// One string unless a block keeps a cache mark, which needs the block form.
-		fn system(
-			&mut self,
-			instructions: Option<Instructions>,
-			turns: Vec<Item>,
-		) -> Option<messages::SystemPrompt> {
+		fn system(&mut self, instructions: Option<Instructions>) -> Option<messages::SystemPrompt> {
 			let mut blocks = Vec::new();
 			match instructions {
 				None => {},
@@ -571,19 +562,6 @@ pub mod request {
 						self.system_block(part, || format!("system[{index}]"), &mut blocks);
 					}
 				},
-			}
-			for item in turns {
-				let ItemKind::Message { parts, .. } = item.kind else {
-					unreachable!("only messages are on the system side");
-				};
-				for (location, part) in parts {
-					match part {
-						Part::Text(text) => self.system_block(text, || location.to_string(), &mut blocks),
-						Part::Image { .. } | Part::Document(_) | Part::File(_) => {
-							self.dropped.unsupported(|| location.to_string());
-						},
-					}
-				}
 			}
 			if blocks.is_empty() {
 				return None;
@@ -625,20 +603,87 @@ pub mod request {
 			});
 		}
 
-		/// Consecutive entries from one side form one message.
 		fn messages(&mut self, history: Vec<Item>) -> Result<Vec<messages::Message>, AIError> {
 			let mut out = Vec::new();
 			for Turn { side, items } in turns(history) {
 				let (role, content) = match side {
 					Side::User => (messages::Role::User, self.user_turn(items)?),
 					Side::Assistant => (messages::Role::Assistant, self.assistant_turn(items)),
-					Side::System => unreachable!("system turns join the system prompt"),
+					Side::System => (messages::Role::User, self.system_reminder_turn(items)),
 				};
 				if !content.is_empty() {
-					out.push(messages::Message { role, content });
+					Self::push_or_merge_message(&mut out, messages::Message { role, content });
 				}
 			}
 			Ok(out)
+		}
+
+		fn system_reminder_turn(&mut self, turn: Vec<Item>) -> Vec<messages::ContentBlock> {
+			let mut content = Vec::new();
+			for Item { kind, .. } in turn {
+				let ItemKind::Message { parts, .. } = kind else {
+					unreachable!("system turns contain only messages");
+				};
+				for (location, part) in parts {
+					let path = || location.to_string();
+					match part {
+						Part::Text(mut text) => {
+							text.text = format!("<system-reminder>\n{}\n</system-reminder>", text.text);
+							content.extend(self.text(text, path));
+						},
+						Part::Image { .. } | Part::Document(_) | Part::File(_) => {
+							self.dropped.unsupported(path);
+						},
+					}
+				}
+			}
+			content
+		}
+
+		fn push_or_merge_message(
+			messages: &mut Vec<messages::Message>,
+			msg: messages::Message,
+		) {
+			if let Some(last) = messages.last_mut()
+				&& last.role == msg.role
+			{
+				if last.role == messages::Role::User {
+					let incoming_has_tool_result = msg
+						.content
+						.iter()
+						.any(|block| matches!(block, messages::ContentBlock::ToolResult { .. }));
+					let last_has_non_tool_result = last
+						.content
+						.iter()
+						.any(|block| !matches!(block, messages::ContentBlock::ToolResult { .. }));
+					if incoming_has_tool_result && last_has_non_tool_result {
+						let mut tool_results = Vec::new();
+						let mut other_blocks = Vec::new();
+						for block in last.content.drain(..).chain(msg.content) {
+							if matches!(block, messages::ContentBlock::ToolResult { .. }) {
+								tool_results.push(block);
+							} else {
+								other_blocks.push(block);
+							}
+						}
+						tool_results.extend(other_blocks);
+						last.content = tool_results;
+						return;
+					}
+					let last_only_has_tool_results = last
+						.content
+						.iter()
+						.all(|block| matches!(block, messages::ContentBlock::ToolResult { .. }));
+					if !(incoming_has_tool_result && last_only_has_tool_results) {
+						last.content.extend(msg.content);
+						return;
+					}
+				} else {
+					last.content.extend(msg.content);
+					return;
+				}
+			}
+			messages.push(msg);
 		}
 
 		/// Messages requires the results of the previous turn's calls ahead of any other block.
