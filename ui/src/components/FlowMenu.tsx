@@ -71,7 +71,7 @@ function parseFlow(raw: string | null): StoredFlow | null {
 	}
 }
 
-function useFlowConfig(enabled: boolean): FlowConfig | undefined {
+function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined {
 	const options = { enabled };
 	const models = useConfigResourcesByKind('llm.model', options);
 	const virtualModels = useConfigResourcesByKind('llm.virtualModel', options);
@@ -80,9 +80,10 @@ function useFlowConfig(enabled: boolean): FlowConfig | undefined {
 	const mcpTargets = useConfigResourcesByKind('mcp.target', options);
 	const mcpPolicies = useConfigResourcesByKind('mcp.policy', options);
 	const routes = useConfigResourcesByKind('traffic.route', options);
+	const tcpRoutes = useConfigResourcesByKind('traffic.tcpRoute', options);
 	const loading =
 		!enabled ||
-		[models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes].some(
+		[models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes, tcpRoutes].some(
 			query => query.isLoading
 		);
 	// A kind that can't be read stays unset, so its step falls back to the visit.
@@ -112,7 +113,11 @@ function useFlowConfig(enabled: boolean): FlowConfig | undefined {
 							r => r.value && mcpAccessPolicies.includes(splitMcpResourceId(r.id).name)
 						).length
 				),
-				routes: readable(routes, () => routes.data?.resources.length ?? 0)
+				// Binds keep their routes on listeners, which these kinds don't list.
+				routes:
+					binds || (unread(routes) && unread(tcpRoutes))
+						? undefined
+						: (routes.data?.resources.length ?? 0) + (tcpRoutes.data?.resources.length ?? 0)
 			};
 	// Keyed on the values, so the visit effect reruns only when a count changes.
 	const key = JSON.stringify(config);
@@ -148,11 +153,13 @@ function useOpenPage() {
 		}
 	}
 
+	/** Opens the page; false when a blocker kept the user where they were. */
 	async function go(target: PageTarget) {
 		const samePage = router.state.location.pathname === target.to;
 		await navigate(target);
 		// Pages read their form state on load or popstate, which a same-page navigation skips.
 		if (samePage) window.dispatchEvent(new PopStateEvent('popstate'));
+		return router.state.location.pathname === target.to;
 	}
 
 	async function open(surface: Flow['surface'], target: PageTarget) {
@@ -179,16 +186,20 @@ export function useFlow(loadConfig = false) {
 	// Goals need a writable config, so dump and read-only modes hide them.
 	const mode = useConfigDumpMode();
 	const runtime = useRuntimeInfo();
-	const available = mode.data?.mode === 'local' && runtime.data?.ui.configStoreMode !== 'readOnly';
+	const available = Boolean(
+		mode.data?.mode === 'local' && runtime.data && runtime.data.ui.configStoreMode !== 'readOnly'
+	);
 	const config = useFlowConfig(
-		available && (loadConfig || Boolean(stored) || Boolean(finishedHere))
+		available && (loadConfig || Boolean(stored) || Boolean(finishedHere)),
+		Boolean(runtime.data?.config?.binds)
 	);
 	const { enable, ensureSurface, go, open } = useOpenPage();
 	const flow = available
 		? flows.find(item => item.id === (stored?.id ?? finishedHere?.id))
 		: undefined;
+	// Unset until the config loads, so a reload doesn't flash an earlier step.
 	const progress = stored
-		? flow && flowProgress(flow, config, stored.visited)
+		? flow && config && flowProgress(flow, config, stored.visited)
 		: flow && { done: flow.steps.map(() => true), next: -1 };
 
 	// Opening the next step's page marks it done when the config can't tell; the last step ends the goal.
@@ -214,10 +225,9 @@ export function useFlow(loadConfig = false) {
 		const first = flowProgress(next, config, []).next;
 		// A goal that is already done shows as done on its first page, with no form open.
 		const target = first === -1 ? { to: next.steps[0].to } : stepTarget(next.steps[first]);
-		if (!(await ensureSurface(next.surface))) return;
-		finished = first === -1 ? { id: next.id, path: target.to, seen: target.to === pathname } : null;
+		if (!(await ensureSurface(next.surface)) || !(await go(target))) return;
+		finished = first === -1 ? { id: next.id, path: target.to, seen: true } : null;
 		saveFlow(first === -1 ? null : { id: next.id, visited: [] });
-		await go(target);
 	}
 
 	function end() {

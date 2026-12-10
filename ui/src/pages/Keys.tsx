@@ -118,6 +118,8 @@ export function KeysPage() {
 	// A new key needs API key auth, so `key=new` opens its settings until auth is on.
 	const advancedOpen = keyDrawer === 'settings' || (keyDrawer === 'new' && !policy);
 	const saving = upsertResource.isPending || upsertPolicy.isPending || deleteResource.isPending;
+	// Any other drawer or dialog replaces the Key created banner.
+	if (keyCreated && (keyDrawer || deleteKey)) setKeyCreated(false);
 	const saveError =
 		upsertResource.error?.message ??
 		upsertPolicy.error?.message ??
@@ -491,7 +493,8 @@ export function KeysPage() {
 					readOnly={policyReadOnly}
 					keyCount={keys.length}
 					help={help}
-					saving={saving}
+					// From `key=new`, stay busy until the saved policy loads and the key form opens.
+					saving={saving || (upsertPolicy.isSuccess && keyDrawer === 'new' && !policy)}
 					saveError={saveError}
 					onClose={closeKeyDrawer}
 					onDisable={disablePolicy}
