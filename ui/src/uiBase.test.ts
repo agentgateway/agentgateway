@@ -10,8 +10,8 @@ test('absolute builds keep their configured base', () => {
 });
 
 test('relative builds served at the root', () => {
-	assert.equal(uiBaseFrom('./', 'http://localhost:15000/ui/'), '/ui/');
-	assert.equal(apiBaseFrom('./', 'http://localhost:15000/ui/'), '');
+	assert.equal(uiBaseFrom('./', 'http://localhost:4000/ui/'), '/ui/');
+	assert.equal(apiBaseFrom('./', 'http://localhost:4000/ui/'), '');
 });
 
 test('builds served under a base path', () => {
@@ -32,5 +32,5 @@ test('login returnTo gets the base path once', () => {
 		withBasePath('/team/agentgateway/ui/llm', '/team/agentgateway'),
 		'/team/agentgateway/ui/llm'
 	);
-	assert.equal(withBasePath('/ui', 'http://localhost:15000'), '/ui');
+	assert.equal(withBasePath('/ui', 'http://localhost:4000'), '/ui');
 });

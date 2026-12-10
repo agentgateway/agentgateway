@@ -245,34 +245,87 @@ fn add_cors_layer() -> CorsLayer {
 }
 
 pub(crate) async fn handle_dashboard(_req: Request) -> Response {
-	let apis = &[
+	dashboard("")
+}
+
+/// The admin index page, with `notice` HTML above the endpoint list.
+pub(crate) fn dashboard(notice: &str) -> Response {
+	let mut apis = vec![
 		(
-			"debug/pprof/profile",
-			"build profile using the pprof profiler (if supported). Use ?seconds=N to specify duration (1-300s, default: 10s) and ?frequency=N the sampling rate in Hz (1-1000, default: 100)",
+			"memory",
+			"Shows memory use for agentgateway and its allocator.",
+		),
+		("quitquitquit", "Send a POST to shut down agentgateway."),
+		(
+			"config_dump",
+			"Shows the config agentgateway is running, as JSON.",
 		),
 		(
-			"debug/pprof/heap",
-			"collect heap profiling data (if supported)",
+			"logging",
+			"Shows current log levels. Send a POST with <code>?level=debug</code> to change them.",
 		),
-		("memory", "dump allocator and process memory statistics"),
-		("quitquitquit", "shut down the server"),
-		("config_dump", "dump the current agentgateway configuration"),
-		("logging", "query/changing logging levels"),
 	];
+	// The CPU profile route only exists on Linux; elsewhere it's listed as unavailable.
+	let profile = (
+		"debug/pprof/profile",
+		"Records a CPU profile. Set the length with <code>?seconds=N</code> (1-300, default 10) \
+		and the sample rate with <code>?frequency=N</code> (1-1000 Hz, default 100).",
+	);
+	let mut unavailable = Vec::new();
+	if cfg!(target_os = "linux") {
+		apis.insert(0, profile);
+	} else {
+		unavailable.push((
+			profile.0,
+			"Records a CPU profile. Only available when agentgateway runs on Linux.",
+		));
+	}
+	// Heap profiling matches the allocator setup in agentgateway-app: Linux, except musl on aarch64.
+	let heap = (
+		"debug/pprof/heap",
+		"Downloads a heap profile you can open with pprof.",
+	);
+	if cfg!(all(
+		target_os = "linux",
+		not(all(target_env = "musl", target_arch = "aarch64"))
+	)) {
+		apis.insert(1, heap);
+	} else {
+		unavailable.push((
+			heap.0,
+			"Downloads a heap profile. Not available in this build of agentgateway.",
+		));
+	}
 
 	let mut api_rows = String::new();
 
-	for (index, (path, description)) in apis.iter().copied().enumerate() {
+	for (path, description) in apis {
 		api_rows.push_str(&format!(
-            "<tr class=\"{row_class}\"><td class=\"home-data\"><a href=\"{path}\">{path}</a></td><td class=\"home-data\">{description}</td></tr>\n",
-            row_class = if index % 2 == 1 { "gray" } else { "vert-space" },
-            path = path,
-            description = description
-        ));
+			"<tr><td class=\"home-data\"><a href=\"/{path}\">/{path}</a></td><td class=\"home-data\">{description}</td></tr>\n"
+		));
 	}
+	let unavailable = if unavailable.is_empty() {
+		String::new()
+	} else {
+		let rows: String = unavailable
+			.into_iter()
+			.map(|(path, description)| {
+				format!(
+					"<tr><td class=\"home-data\">/{path}</td><td class=\"home-data\">{description}</td></tr>"
+				)
+			})
+			.collect();
+		format!(
+			"<h3>Not available in this agentgateway build</h3><table class=\"home-table\"><thead><tr>\
+			<th class=\"home-data\">Endpoint</th><th class=\"home-data\">Why</th></tr></thead><tbody>{rows}</tbody></table>"
+		)
+	};
 
 	let html_str = include_str!("../assets/dashboard.html");
-	let html_str = html_str.replace("<!--API_ROWS_PLACEHOLDER-->", &api_rows);
+	let html_str = html_str
+		.replace("<!--NOTICE_PLACEHOLDER-->", notice)
+		.replace("<!--API_ROWS_PLACEHOLDER-->", &api_rows)
+		.replace("<!--UNAVAILABLE_PLACEHOLDER-->", &unavailable);
 
 	let mut response = plaintext_response(hyper::StatusCode::OK, html_str);
 	response.headers_mut().insert(

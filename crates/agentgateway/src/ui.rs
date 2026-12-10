@@ -148,6 +148,10 @@ pub fn router(
 			app.clone(),
 			authorize_route,
 		))
+		.layer(axum::middleware::from_fn_with_state(
+			(app.clone(), !assets_dir.entries().is_empty()),
+			admin_listener_guard,
+		))
 		.with_state(app)
 }
 
@@ -214,6 +218,104 @@ async fn authorize_route(
 	)
 }
 
+/// The admin listener serves no UI: pages point to the gateway UI and the API is not found.
+async fn admin_listener_guard(
+	State((app, has_ui)): State<(App, bool)>,
+	request: axum::extract::Request,
+	next: axum::middleware::Next,
+) -> Response {
+	if request.extensions().get::<AdminListener>().is_none() {
+		return next.run(request).await;
+	}
+	let path = request.uri().path();
+	let page = path == "/" || path == "/ui" || path.starts_with("/ui/");
+	if !page {
+		return (
+			StatusCode::NOT_FOUND,
+			"The UI API is served on the gateway, not the admin port.\n",
+		)
+			.into_response();
+	}
+	// A build without the UI has nothing to point to: keep the plain admin index.
+	if !has_ui {
+		return next.run(request).await;
+	}
+	// Stale asset and route requests get a plain 404 without reading the config.
+	if !matches!(path, "/" | "/ui" | "/ui/") {
+		return StatusCode::NOT_FOUND.into_response();
+	}
+	// The Host header becomes part of the link, so only plain hostname characters pass.
+	let host = request
+		.headers()
+		.get(http::header::HOST)
+		.and_then(|host| host.to_str().ok())
+		.and_then(|host| host.parse::<http::uri::Authority>().ok())
+		.map(|authority| authority.host().to_owned())
+		.filter(|host| {
+			host
+				.chars()
+				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+		})
+		.unwrap_or_else(|| "localhost".to_owned());
+	let xds = app.state.xds.address.is_some();
+	let config = if xds {
+		None
+	} else {
+		loaded_config(&app.state, app.config_resource_store.as_ref())
+			.await
+			.ok()
+	};
+	let docs = "Learn more in the <a href=\"https://agentgateway.dev/docs/standalone/latest/documentation/setup/ui/\">UI docs</a>.";
+	let base_path = config
+		.as_ref()
+		.and_then(|config| config["ui"]["basePath"].as_str())
+		.filter(|path| !path.is_empty())
+		.map(html_escape);
+	let body = if xds {
+		"This gateway gets its config over XDS, so there's no UI to open here.".to_owned()
+	} else if let Some((port, scheme)) = config.as_ref().and_then(runtime_endpoints::ui_listener) {
+		match base_path {
+			Some(base_path) => format!(
+				"Your config has a <code>ui</code> section, so the gateway serves the UI. \
+				Open it through your reverse proxy at <code>{base_path}/ui/</code>. {docs}"
+			),
+			None => {
+				let url = format!("{scheme}://{host}:{port}/ui/");
+				format!(
+					"Your config has a <code>ui</code> section, so the gateway serves the UI at \
+					<a href=\"{url}\">{url}</a>. {docs}"
+				)
+			},
+		}
+	} else if config
+		.as_ref()
+		.is_some_and(|config| !config["ui"].is_null())
+	{
+		format!(
+			"Your <code>ui</code> section isn't attached to a gateway. Set <code>ui.gateways</code>, \
+			or add a gateway named <code>default</code>. {docs}"
+		)
+	} else {
+		format!(
+			"Your config has no <code>ui</code> section, so no gateway serves the UI. \
+			Add <code>ui: {{}}</code> to your config, \
+			and the <code>default</code> gateway serves the UI at <code>/ui/</code>. {docs}"
+		)
+	};
+	crate::management::admin::dashboard(&format!(
+		"<section class=\"panel\"><h2>agentgateway UI</h2><p>{body}</p></section>"
+	))
+	.map(axum::body::Body::new)
+}
+
+fn html_escape(text: &str) -> String {
+	text
+		.replace('&', "&amp;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
+		.replace('"', "&quot;")
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RuntimeInfo {
@@ -274,8 +376,6 @@ struct RuntimeBuildInfo {
 struct RuntimeUiInfo {
 	gateway_mode: GatewayRuntimeMode,
 	config_store_mode: ConfigStoreMode,
-	/// True when the request reached the admin listener rather than a gateway route.
-	served_by_admin: bool,
 }
 
 #[derive(Serialize)]
@@ -461,7 +561,6 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 					GatewayRuntimeMode::Standalone
 				},
 				config_store_mode: app.state.storage.mode,
-				served_by_admin: req.extensions().get::<AdminListener>().is_some(),
 			},
 			config,
 			config_reload: {
@@ -504,7 +603,55 @@ async fn serve_ui_asset(
 		.map(|response| response.map(axum::body::Body::new))
 }
 
-/// Marks requests that arrived on the admin listener, which serves the UI but no gateway routes.
+/// The config as the gateway loads it, env vars expanded, for the admin page and startup log only.
+/// They print ports and an escaped basePath, so expanded secrets never leave this function.
+async fn loaded_config(
+	config: &Config,
+	store: Option<&ConfigResourceStore>,
+) -> anyhow::Result<Value> {
+	let source = config
+		.xds
+		.local_config
+		.as_ref()
+		.ok_or_else(|| anyhow::anyhow!("local config not setup"))?;
+	let text = match store {
+		Some(store) if config.storage.mode == ConfigStoreMode::Hybrid => {
+			crate::config_store::materialize_hybrid_config(source, store).await?
+		},
+		_ => crate::types::local::expand_env(&source.read_to_string().await?)?,
+	};
+	yaml::from_str(&text)
+}
+
+/// The startup log line for where the UI is served, from the config the gateway loads.
+pub(crate) async fn startup_ui_message(
+	config: &Config,
+	store: Option<&ConfigResourceStore>,
+) -> Option<String> {
+	if config.xds.address.is_some() {
+		return None;
+	}
+	let local = loaded_config(config, store).await.ok()?;
+	let base_path = local["ui"]["basePath"]
+		.as_str()
+		.filter(|path| !path.is_empty());
+	Some(match (runtime_endpoints::ui_listener(&local), base_path) {
+		(Some(_), Some(base_path)) => {
+			format!("serving UI through your reverse proxy at {base_path}/ui/")
+		},
+		(Some((port, scheme)), None) => format!("serving UI at {scheme}://localhost:{port}/ui/"),
+		(None, _) if local["ui"].is_null() => {
+			"not serving the UI: add `ui: {}` to the config to serve it on the default gateway".to_owned()
+		},
+		(None, _) => {
+			"not serving the UI: the ui section isn't attached to a gateway. Set ui.gateways, \
+			or add a gateway named default"
+				.to_owned()
+		},
+	})
+}
+
+/// Marks requests that arrived on the admin listener, which serves no UI.
 #[derive(Clone)]
 pub(crate) struct AdminListener;
 
@@ -2039,20 +2186,7 @@ mod tests {
 				})
 				.unwrap_or(Value::Null);
 			assert_eq!(runtime["user"], expected, "expression: {expression:?}");
-			assert_eq!(runtime["ui"]["servedByAdmin"], false);
 		}
-
-		let mut req = axum::extract::Request::builder()
-			.uri("http://localhost/api/runtime")
-			.body(axum::body::Body::empty())
-			.unwrap();
-		req.extensions_mut().insert(AdminListener);
-		let response = get_runtime(State(app), req).await.into_response();
-		let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-			.await
-			.unwrap();
-		let runtime: Value = serde_json::from_slice(&body).unwrap();
-		assert_eq!(runtime["ui"]["servedByAdmin"], true);
 	}
 
 	#[tokio::test]
@@ -2143,6 +2277,194 @@ mod tests {
 			let (status, _, body) = get("/ui/assets/index.js").await;
 			assert_eq!(status, StatusCode::OK);
 			assert_eq!(body, "console.log(1)");
+		}
+	}
+
+	#[tokio::test]
+	async fn admin_listener_serves_no_ui() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		let mut app = test_app(false);
+		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path.clone()));
+		let router = router(
+			app.state.clone(),
+			app.model_catalog.clone(),
+			None,
+			app.resource_manager.clone(),
+			&TEST_UI_ASSETS,
+		);
+		let get = |uri: &'static str, admin: bool| {
+			let router = router.clone();
+			async move {
+				let mut req = axum::extract::Request::builder()
+					.uri(uri)
+					.header(http::header::HOST, "127.0.0.1:15000")
+					.body(axum::body::Body::empty())
+					.unwrap();
+				if admin {
+					req.extensions_mut().insert(AdminListener);
+				}
+				let response = router.oneshot(req).await.unwrap();
+				let status = response.status();
+				let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+					.await
+					.unwrap();
+				(status, String::from_utf8(body.to_vec()).unwrap())
+			}
+		};
+
+		fs_err::write(&path, "gateways:\n  default:\n    port: 4000\nui: {}\n").unwrap();
+		for uri in ["/", "/ui", "/ui/"] {
+			let (status, body) = get(uri, true).await;
+			assert_eq!(status, StatusCode::OK, "{uri}");
+			assert!(
+				body.contains("<a href=\"http://127.0.0.1:4000/ui/\">"),
+				"{uri}: {body}"
+			);
+			assert!(body.contains("config_dump"), "{uri}: {body}");
+		}
+		for uri in ["/ui/llm/models", "/ui/assets/index.js"] {
+			assert_eq!(
+				get(uri, true).await,
+				(StatusCode::NOT_FOUND, String::new()),
+				"{uri}"
+			);
+		}
+		for uri in ["/api/runtime", "/api/config", "/cel"] {
+			assert_eq!(get(uri, true).await.0, StatusCode::NOT_FOUND, "{uri}");
+		}
+		// The gateway reaches the same router in memory, without the marker.
+		let (status, body) = get("/api/runtime", false).await;
+		assert_eq!(status, StatusCode::OK);
+		assert!(body.contains("\"gatewayMode\""), "{body}");
+
+		fs_err::write(&path, "gateways:\n  default:\n    port: 4000\n").unwrap();
+		let (status, body) = get("/ui/", true).await;
+		assert_eq!(status, StatusCode::OK);
+		assert!(
+			body.contains("Add <code>ui: {}</code> to your config"),
+			"{body}"
+		);
+		assert!(body.contains("https://agentgateway.dev/docs/standalone/latest/"));
+
+		fs_err::write(
+			&path,
+			"gateways:\n  default:\n    port: ${AGW_TEST_UI_PORT_UNSET:-4100}\nui: {}\n",
+		)
+		.unwrap();
+		let (_, body) = get("/ui/", true).await;
+		assert!(
+			body.contains("<a href=\"http://127.0.0.1:4100/ui/\">"),
+			"{body}"
+		);
+
+		fs_err::write(&path, "gateways:\n  web:\n    port: 4000\nui: {}\n").unwrap();
+		let (_, body) = get("/ui/", true).await;
+		assert!(body.contains("isn't attached to a gateway"), "{body}");
+		fs_err::write(
+			&path,
+			"gateways:\n  default:\n    port: 4000\nui:\n  basePath: /agw\n",
+		)
+		.unwrap();
+		let (_, body) = get("/ui/", true).await;
+		assert!(
+			body.contains("reverse proxy at <code>/agw/ui/</code>"),
+			"{body}"
+		);
+
+		// A build without the UI keeps the plain admin index.
+		let no_ui = super::router(
+			app.state.clone(),
+			app.model_catalog.clone(),
+			None,
+			app.resource_manager.clone(),
+			&EMPTY_ASSETS_DIR,
+		);
+		for (uri, status) in [
+			("/", StatusCode::OK),
+			("/ui/", StatusCode::NOT_FOUND),
+			("/api/runtime", StatusCode::NOT_FOUND),
+		] {
+			let response = no_ui
+				.clone()
+				.oneshot(
+					axum::extract::Request::builder()
+						.uri(uri)
+						.extension(AdminListener)
+						.body(axum::body::Body::empty())
+						.unwrap(),
+				)
+				.await
+				.unwrap();
+			assert_eq!(response.status(), status, "{uri}");
+			let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+				.await
+				.unwrap();
+			assert!(
+				!String::from_utf8_lossy(&body).contains("agentgateway UI"),
+				"{uri}"
+			);
+		}
+
+		let mut xds = test_app(false);
+		Arc::get_mut(&mut xds.state).unwrap().xds.address = Some("http://xds.invalid:15010".into());
+		let response = super::router(
+			xds.state.clone(),
+			xds.model_catalog.clone(),
+			None,
+			xds.resource_manager.clone(),
+			&TEST_UI_ASSETS,
+		)
+		.oneshot(
+			axum::extract::Request::builder()
+				.uri("/ui/")
+				.extension(AdminListener)
+				.body(axum::body::Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+		let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+			.await
+			.unwrap();
+		let body = String::from_utf8(body.to_vec()).unwrap();
+		assert!(body.contains("gets its config over XDS"), "{body}");
+		assert!(!body.contains("ui: {}"), "{body}");
+	}
+
+	#[tokio::test]
+	async fn startup_log_names_the_gateway_ui() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		let mut app = test_app(false);
+		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path.clone()));
+		for (config, expected) in [
+			(
+				"gateways:\n  default:\n    port: ${AGW_TEST_UI_PORT_UNSET:-4100}\nui: {}\n",
+				"serving UI at http://localhost:4100/ui/",
+			),
+			(
+				"gateways:\n  web:\n    port: 4000\nui: {}\n",
+				"not serving the UI: the ui section isn't attached to a gateway. Set ui.gateways, or add a gateway named default",
+			),
+			(
+				"gateways:\n  default:\n    port: 4000\nui: {}\n",
+				"serving UI at http://localhost:4000/ui/",
+			),
+			(
+				"gateways:\n  default:\n    port: 4000\nui:\n  basePath: /agw\n",
+				"serving UI through your reverse proxy at /agw/ui/",
+			),
+			(
+				"gateways:\n  default:\n    port: 4000\n",
+				"not serving the UI: add `ui: {}` to the config to serve it on the default gateway",
+			),
+		] {
+			fs_err::write(&path, config).unwrap();
+			assert_eq!(
+				startup_ui_message(&app.state, None).await.as_deref(),
+				Some(expected)
+			);
 		}
 	}
 

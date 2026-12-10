@@ -300,7 +300,7 @@
           ]
         },
         "adminAddr": {
-          "description": "Admin UI address in the format \"ip:port\", \"localhost:port\", \"unix:/path/to/socket\", or \"off\"",
+          "description": "Admin endpoints address in the format \"ip:port\", \"localhost:port\", \"unix:/path/to/socket\", or \"off\"",
           "type": [
             "string",
             "null"

@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-const defaultAddress = "http://localhost:15000"
+const defaultAddress = "http://localhost:4000"
 
 // kinds is in dependency order; apply writes kinds in this order so that references
 // (e.g. a model's provider, or API keys requiring llm.policy/apiKey) already exist.
@@ -94,14 +94,14 @@ func Command() *cobra.Command {
 	var address, gateway string
 	c := &client{http: &http.Client{
 		Timeout: 10 * time.Second,
-		// The admin API never redirects on success; redirects are login flows, reported as errors.
+		// The UI API never redirects on success; redirects are login flows, reported as errors.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 	cmd := &cobra.Command{
 		Use:     "standalone",
 		Aliases: []string{"s"},
 		Short:   "Manage a standalone agentgateway",
-		Long: `Manage configuration resources through a standalone agentgateway admin API.
+		Long: `Manage configuration resources through the UI API of a standalone agentgateway.
 
 The gateway address is taken from --gateway, --address, $AGCTL_STANDALONE_ADDRESS,
 the current gateway in the config file, or ` + defaultAddress + `, in that order.
@@ -113,7 +113,7 @@ authenticate with a kubectl credential plugin, using the kubeconfig exec schema:
   current: prod
   gateways:
     local:
-      url: http://localhost:15000
+      url: http://localhost:4000
     prod:
       url: https://agw.example.com
       exec:

@@ -514,11 +514,7 @@ export function runtimeEndpoints(config: TestConfig) {
 			scheme: (own.length ? gateway.tls : tls) ? 'https' : 'http'
 		};
 	};
-	const uiGateway = record(gateways[uiGateways[0]?.split('/')[0]]);
-	const uiEndpoint = uiGateways.length
-		? { kind: 'listener', port: uiGateway.port, scheme: uiGateway.tls ? 'https' : 'http' }
-		: undefined;
-	return { llm: endpoint('llm', 4000), mcp: endpoint('mcp', 3000), ui: uiEndpoint };
+	return { llm: endpoint('llm', 4000), mcp: endpoint('mcp', 3000) };
 }
 
 export async function mockGateway(page: Page, initialConfig: TestConfig = populatedConfig()) {

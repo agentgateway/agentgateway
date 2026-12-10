@@ -214,7 +214,7 @@ pub struct RawConfig {
 	/// Network name for this gateway, used for locality-aware routing.
 	network: Option<String>,
 
-	/// Admin UI address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"
+	/// Admin endpoints address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"
 	admin_addr: Option<String>,
 	/// Standard request log attributes populated for database-backed local runtime features.
 	standard_attributes: Option<RawStandardAttributes>,

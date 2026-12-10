@@ -1,62 +1,464 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<title>Agentgateway Admin</title>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentgateway admin</title>
+<script>
+// Sets the theme before the page draws, as the web UI does.
+(() => {
+  let theme = null;
+  try {
+    theme = localStorage.getItem("theme");
+  } catch {}
+  if (theme !== "light" && theme !== "dark") {
+    theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  document.documentElement.dataset.theme = theme;
+})();
+</script>
 <style>
+/* Colors and fonts match the web UI's themes. */
+:root {
+  --primary: #8023c3;
+  --primary-strong: #681aa2;
+  --primary-press: #521481;
+  --link: #8023c3;
+  --link-hover: #681aa2;
+  --link-press: #521481;
+  --table-head: #f2f3f6;
+  --row-alt: #fafbfc;
+  --pill-off: #4b5563;
+  --tag-on: #067647;
+  --tag-on-bg: #dcfae6;
+  --tag-on-line: #75e0a7;
+  --tag-off: #344054;
+  --tag-off-bg: #f2f4f7;
+  --tag-off-line: #d0d5dd;
+  --bg: #f8f9fb;
+  --surface: #ffffff;
+  --surface-2: #f3f4f6;
+  --text: #151927;
+  --muted: #667085;
+  --line: #e5e7eb;
+  --button-border: #d1d5db;
+  --info: #175cd3;
+  --info-bg: #eff8ff;
+  --info-line: #b2ddff;
+  --code-bg: rgba(21, 25, 39, 0.07);
+  --mono: 'DejaVu Sans Mono', 'Liberation Mono', 'SFMono-Regular', 'Cascadia Code', Consolas, monospace;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #9333ea;
+  --primary-strong: #7e22ce;
+  --primary-press: #6b21a8;
+  --link: #c084fc;
+  --link-hover: #d8b4fe;
+  --link-press: #e9d5ff;
+  --bg: #030712;
+  --surface: #10141f;
+  --surface-2: #1c2029;
+  --text: #f2f5f8;
+  --muted: #9ca3af;
+  --line: #1f2937;
+  --button-border: #374151;
+  --info: #84caff;
+  --info-bg: #102235;
+  --info-line: #1e3a5f;
+  --code-bg: rgba(242, 245, 248, 0.07);
+  --table-head: #1a1e29;
+  --row-alt: #141925;
+  --pill-off: #d1d5db;
+  --tag-on: #75e0a7;
+  --tag-on-bg: #0f2a1c;
+  --tag-on-line: #1f6b44;
+  --tag-off: #d1d5db;
+  --tag-off-bg: #1c2029;
+  --tag-off-line: #3a4150;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font: 14px/1.55 'Geist Sans', 'Aptos', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  color: var(--link-hover);
+}
+
+a:active {
+  color: var(--link-press);
+}
+
+code {
+  font: 12.5px/1.4 var(--mono);
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar svg {
+  width: 26px;
+  height: 30px;
+  fill: var(--link);
+}
+
+.topbar strong {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.topbar span {
+  color: var(--muted);
+}
+
+.theme-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--button-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  color: var(--link);
+  border-color: var(--link);
+}
+
+.theme-toggle:active {
+  color: var(--link-press);
+  border-color: var(--link-press);
+}
+
+.theme-toggle svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:root[data-theme="dark"] .icon-moon,
+:root:not([data-theme="dark"]) .icon-sun {
+  display: none;
+}
+
+main {
+  max-width: 960px;
+  padding: 24px;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.035);
+  padding: 20px 24px;
+  margin: 0 0 16px;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 14px;
+}
+
+h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 24px 0 8px;
+}
+
+.panel p {
+  margin: 0 0 14px;
+}
+
+.ui-info {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: baseline;
+  gap: 10px 16px;
+  margin: 0 0 16px;
+}
+
+.ui-info dt {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.ui-info dd {
+  margin: 0;
+}
+
+.ui-info dd:has(.ui-status) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.ui-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  color: var(--tag-off);
+  background: var(--tag-off-bg);
+  border: 1px solid var(--tag-off-line);
+  border-radius: 6px;
+  padding: 1px 8px;
+}
+
+.ui-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ui-status.ui-on {
+  color: var(--tag-on);
+  background: var(--tag-on-bg);
+  border-color: var(--tag-on-line);
+}
+
+.ui-status-text {
+  font-style: italic;
+}
+
+.preview {
+  margin: 0 0 16px;
+}
+
+.preview summary {
+  cursor: pointer;
+  color: var(--link);
+  font-weight: 500;
+  width: fit-content;
+}
+
+.preview summary:hover {
+  color: var(--link-hover);
+}
+
+.preview summary:active {
+  color: var(--link-press);
+}
+
+.preview .ui-note {
+  margin: 12px 0 0;
+}
+
+.diff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin: 12px 0 0;
+}
+
+.diff h4 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+
+.diff pre {
+  font: 12.5px/1.5 var(--mono);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  margin: 0;
+  overflow: auto;
+}
+
+.info {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--info-bg);
+  border: 1px solid var(--info-line);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin: 16px 0 0;
+}
+
+.info-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--info);
+  color: var(--surface);
+  font: italic 600 12px/18px Georgia, serif;
+  text-align: center;
+}
+
+.ui-help p {
+  margin: 0 0 8px;
+}
+
+.ui-help p:last-child {
+  margin: 0;
+}
+
+.ui-help ul {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+.ui-help li {
+  margin: 0 0 4px;
+}
+
+.ui-action {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.ui-toggle {
+  font: inherit;
+  font-weight: 500;
+  min-width: 7.5em;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #fff;
+  background: var(--primary);
+  border: 1px solid var(--primary);
+}
+
+.ui-toggle:hover {
+  background: var(--primary-strong);
+  border-color: var(--primary-strong);
+}
+
+.ui-toggle:active {
+  background: var(--primary-press);
+  border-color: var(--primary-press);
+}
+
+.ui-toggle[data-action="disable"] {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--button-border);
+}
+
+.ui-toggle[data-action="disable"]:hover {
+  color: var(--link);
+  border-color: var(--link);
+}
+
+.ui-toggle[data-action="disable"]:active {
+  color: var(--link-press);
+  border-color: var(--link-press);
+}
+
 .home-table {
-  font-family: sans-serif;
-  font-size: medium;
+  width: 100%;
   border-collapse: collapse;
-  border-spacing: 0;
 }
 
 .home-data {
   text-align: left;
-  padding: 4px;
+  vertical-align: top;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
 }
 
-.home-form {
-  margin-bottom: 0;
+th.home-data {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pill-off);
+  background: var(--table-head);
 }
 
-.button-as-link {
-  background: none!important;
-  border: none;
-  padding: 0!important;
-  font-family: sans-serif;
-  font-size: medium;
-  color: #069;
-  text-decoration: underline;
-  cursor: pointer;
+tbody tr:nth-child(even) {
+  background: var(--row-alt);
 }
 
-.gray {
-  background-color: #dddddd;
-}
-
-.vert-space {
-  height: 4px;
-}
-
-.option {
-  padding-bottom: 4px;
-  padding-top: 4px;
-  padding-right: 4px;
-  padding-left: 20px;
-  text-align: right;
+td.home-data:first-child {
+  white-space: nowrap;
 }
 </style>
 </head>
-<body cz-shortcut-listen="true">
+<body>
+<header class="topbar">
+<svg viewBox="285 245 495 575" aria-hidden="true"><path d="M532.86 391.221C571.684 391.221 603.157 359.871 603.157 321.198C603.157 282.526 571.684 251.176 532.86 251.176C494.036 251.176 462.562 282.526 462.562 321.198C462.562 359.871 494.036 391.221 532.86 391.221Z"/><path d="M532.86 602.659C571.684 602.659 603.157 571.308 603.157 532.636C603.157 493.964 571.684 462.613 532.86 462.613C494.036 462.613 462.562 493.964 462.562 532.636C462.562 571.308 494.036 602.659 532.86 602.659Z"/><path d="M573.109 426.82C573.109 401.589 580.374 377.922 592.745 357.776L532.855 321.004L472.965 357.776C485.336 377.922 492.601 401.393 492.601 426.82C492.601 452.248 485.336 475.719 472.965 495.865L532.855 532.637L592.745 495.865C580.374 475.719 573.109 452.248 573.109 426.82Z"/><path d="M705.453 496.842C744.277 496.842 775.75 465.492 775.75 426.82C775.75 388.147 744.277 356.797 705.453 356.797C666.629 356.797 635.156 388.147 635.156 426.82C635.156 465.492 666.629 496.842 705.453 496.842Z"/><path d="M705.453 708.28C744.277 708.28 775.75 676.93 775.75 638.257C775.75 599.585 744.277 568.234 705.453 568.234C666.629 568.234 635.156 599.585 635.156 638.257C635.156 676.93 666.629 708.28 705.453 708.28Z"/><path d="M745.703 532.637C745.703 507.405 752.968 483.738 765.339 463.592L705.449 426.82L645.559 463.592C657.929 483.738 665.195 507.209 665.195 532.637C665.195 558.064 657.929 581.535 645.559 601.681L705.449 638.453L765.339 601.681C752.968 581.535 745.703 558.064 745.703 532.637Z"/><path d="M360.059 496.842C398.883 496.842 430.356 465.492 430.356 426.82C430.356 388.147 398.883 356.797 360.059 356.797C321.235 356.797 289.762 388.147 289.762 426.82C289.762 465.492 321.235 496.842 360.059 496.842Z"/><path d="M360.059 708.278C398.883 708.278 430.356 676.928 430.356 638.255C430.356 599.583 398.883 568.232 360.059 568.232C321.235 568.232 289.762 599.583 289.762 638.255C289.762 676.928 321.235 708.278 360.059 708.278Z"/><path d="M400.308 532.635C400.308 507.403 407.573 483.736 419.944 463.59L360.054 426.818L300.164 463.59C312.535 483.736 319.8 507.208 319.8 532.635C319.8 558.062 312.535 581.533 300.164 601.679L360.054 638.451L419.944 601.679C407.573 581.533 400.308 558.062 400.308 532.635Z"/><path d="M532.86 813.901C571.684 813.901 603.157 782.551 603.157 743.878C603.157 705.206 571.684 673.855 532.86 673.855C494.036 673.855 462.562 705.206 462.562 743.878C462.562 782.551 494.036 813.901 532.86 813.901Z"/></svg>
+<strong>agentgateway</strong><span>admin</span>
+<button type="button" class="theme-toggle" aria-label="Toggle theme" title="Toggle theme" onclick="toggleTheme()">
+<svg class="icon-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+<svg class="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+</button>
+<script>
+function toggleTheme() {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem("theme", theme);
+  } catch {}
+}
+</script>
+</header>
+<main>
+<!--NOTICE_PLACEHOLDER-->
+<section class="panel">
+<h2>Admin interface</h2>
+<p>This port serves these endpoints for local debugging. See the <a href="https://agentgateway.dev/docs/standalone/latest/documentation/operations/debug/">admin interface docs</a>.</p>
 <table class="home-table">
-<tr><th class="home-data">Command</th><th class="home-data">Description</th></tr>
+<thead><tr><th class="home-data">Endpoint</th><th class="home-data">What it does</th></tr></thead>
 <tbody>
-<tr class="vert-space">
-    <td></td>
-    <td></td>
-</tr>
 <!--API_ROWS_PLACEHOLDER-->
 </tbody>
 </table>
+<!--UNAVAILABLE_PLACEHOLDER-->
+</section>
+</main>
 </body>
 </html>

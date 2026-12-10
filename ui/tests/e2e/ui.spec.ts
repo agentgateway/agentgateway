@@ -4,11 +4,9 @@ import {
 	configWithClaudeSubscriptionKey,
 	emptyConfig,
 	fileResources,
-	json,
 	mockGateway,
 	mockXdsGateway,
 	populatedConfig,
-	runtimeEndpoints,
 	sameOriginGatewayConfig,
 	xdsDump,
 	xdsDumpModels,
@@ -1913,37 +1911,6 @@ test('MCP playground uses relative requests when UI shares the gateway', async (
 	expect(requestUrl.origin).toBe(pageOrigin);
 	expect(requestUrl.pathname).toBe('/mcp');
 });
-
-for (const servedByAdmin of [false, true]) {
-	test(`admin port banner points to the gateway UI (servedByAdmin=${servedByAdmin})`, async ({
-		page
-	}) => {
-		await mockGateway(page, sameOriginGatewayConfig());
-		await page.route('**/api/runtime', route =>
-			json(route, {
-				build: {},
-				ui: { gatewayMode: 'standalone', configStoreMode: 'file', servedByAdmin },
-				config: {
-					llm: true,
-					mcp: true,
-					traffic: true,
-					binds: false,
-					endpoints: runtimeEndpoints(sameOriginGatewayConfig())
-				},
-				// A failed reload banner renders from the same response, so its presence proves the page read it.
-				configReload: { synchronized: false, lastError: 'bad config' }
-			})
-		);
-		await page.goto('/llm/playground');
-
-		await expect(page.getByText('Configuration reload failed')).toBeVisible();
-		const banner = page.locator('.status-banner', { hasText: 'Use the gateway UI' });
-		await expect(banner).toHaveCount(servedByAdmin ? 1 : 0);
-		if (servedByAdmin) {
-			await expect(banner.getByRole('link')).toHaveAttribute('href', 'http://127.0.0.1:8080/ui/');
-		}
-	});
-}
 
 test('edits top-level MCP policies', async ({ page }) => {
 	const gateway = await mockGateway(page, emptyConfig());

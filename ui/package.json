@@ -10,7 +10,7 @@
 		"build": "node scripts/generate-schema.mjs && tsc -b && vite build",
 		"check": "biome check .",
 		"check:fix": "biome check --write .",
-		"dev": "pnpm build && VITE_AGENTGATEWAY_API=http://localhost:15000 vite",
+		"dev": "pnpm build && VITE_AGENTGATEWAY_API=http://localhost:4000 vite",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"generate-schema": "node scripts/generate-schema.mjs",

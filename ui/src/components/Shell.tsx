@@ -37,8 +37,7 @@ import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
-import { uiGatewayUrl } from '@/gatewayUrls';
-import { useConfigDumpMode, useRawGatewayConfig, useRuntimeInfo } from '@/hooks';
+import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -75,10 +74,6 @@ export function Shell() {
 	const mode = useConfigDumpMode();
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
-	const adminPortBanner = Boolean(
-		runtime.data?.ui.servedByAdmin && runtime.data.ui.gatewayMode !== 'xds'
-	);
-	const config = useRawGatewayConfig({ enabled: adminPortBanner });
 	const { theme, toggleTheme } = useTheme();
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
@@ -188,14 +183,6 @@ export function Shell() {
 					</div>
 				</Layout.Header>
 				<Layout.Content className="content">
-					{adminPortBanner && !config.isPending && (
-						<AdminPortBanner
-							url={uiGatewayUrl(sections?.endpoints.ui)}
-							basePath={config.data?.ui?.basePath ?? undefined}
-							hasUiSection={sections?.ui ?? false}
-							configLoaded={config.isSuccess}
-						/>
-					)}
 					{runtime.data?.configReload && !runtime.data.configReload.synchronized && (
 						<StatusBanner state="warn" title="Configuration reload failed">
 							The last configuration reload was rejected, so the gateway is still running the
@@ -211,44 +198,6 @@ export function Shell() {
 				</Layout.Content>
 			</Layout>
 		</Layout>
-	);
-}
-
-function AdminPortBanner({
-	url,
-	basePath,
-	hasUiSection,
-	configLoaded
-}: {
-	url: string | null;
-	basePath?: string;
-	hasUiSection: boolean;
-	configLoaded: boolean;
-}) {
-	return (
-		<StatusBanner state="warn" title="Use the gateway UI">
-			The admin port still serves this UI, but it's legacy. Some features, like the playgrounds,
-			don't work here.{' '}
-			{url && basePath ? (
-				<>
-					Open it through your reverse proxy at <code>{`${basePath}/ui/`}</code>.
-				</>
-			) : url ? (
-				<>
-					Open it at <a href={url}>{url}</a>.
-				</>
-			) : hasUiSection ? (
-				<>
-					Your <code>ui</code> section isn't attached to a gateway. Set <code>ui.gateways</code>, or
-					add a gateway named <code>default</code>.
-				</>
-			) : configLoaded ? (
-				<>
-					To serve it on a gateway, add a <code>ui</code> section to your config. See the{' '}
-					<a href="https://agentgateway.dev/docs/standalone/latest/">docs</a>.
-				</>
-			) : null}
-		</StatusBanner>
 	);
 }
 

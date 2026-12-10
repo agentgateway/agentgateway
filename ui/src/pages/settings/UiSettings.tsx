@@ -123,8 +123,8 @@ function UiGatewayPanel(props: {
 						{props.gatewaysForbidden
 							? 'Gateways are hidden: you do not have access to list traffic gateways.'
 							: gatewayOptions.length
-								? 'Serve the UI on a traffic gateway in addition to the admin interface.'
-								: 'Add a traffic gateway to serve the UI outside the admin interface.'}
+								? 'Pick which gateway serves the UI.'
+								: 'Add a gateway first. The UI needs one.'}
 					</p>
 				</div>
 				<div className="settings-row-control">
@@ -173,10 +173,7 @@ function UiGatewayPanel(props: {
 						accessing the UI through that gateway, you will lose access to this page.
 					</p>
 					{draftGateway === noneGateway ? (
-						<p>
-							The UI will only be reachable on the admin interface, which listens on localhost by
-							default and may not be reachable when running in a container.
-						</p>
+						<p>The UI stops working once no gateway serves it.</p>
 					) : (
 						<p>
 							The UI will be served on <strong>{draftGateway}</strong> instead.
