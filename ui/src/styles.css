@@ -2143,11 +2143,6 @@ details summary {
 	padding: 18px;
 }
 
-.surface-row.compact {
-	min-height: 58px;
-	padding: 10px 14px;
-}
-
 .surface-row.needs-setup {
 	border-color: color-mix(in srgb, var(--warn) 26%, var(--line));
 }
@@ -2221,57 +2216,6 @@ details summary {
 }
 
 /* Home, playgrounds, raw config (antd) */
-.startup-modal h2 {
-	margin: 0;
-	font-size: 20px;
-	line-height: 1.15;
-}
-
-.startup-intro {
-	color: var(--muted);
-	margin: 0 0 18px;
-}
-
-.startup-chip-grid {
-	display: grid;
-	gap: 8px;
-}
-
-.startup-chip.ant-btn {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	align-items: center;
-	justify-items: start;
-	column-gap: 12px;
-	row-gap: 2px;
-	height: auto;
-	padding: 12px 14px;
-	text-align: left;
-	white-space: normal;
-}
-
-.startup-chip svg {
-	grid-row: span 2;
-}
-
-.startup-chip strong {
-	font-size: 14px;
-}
-
-.startup-chip span {
-	color: var(--muted);
-	font-size: 13px;
-	line-height: 1.45;
-}
-
-.startup-chip.enabled.ant-btn:disabled {
-	border-color: var(--primary);
-	background: var(--accent-soft);
-	color: var(--primary-strong);
-	cursor: default;
-	opacity: 1;
-}
-
 .option-checkbox.ant-checkbox-wrapper {
 	align-items: flex-start;
 	width: 100%;

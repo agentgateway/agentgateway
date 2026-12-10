@@ -1,7 +1,8 @@
-import { Button, Modal } from 'antd';
-import { Bot, Network, Server, Settings } from 'lucide-react';
+import { useNavigate } from '@tanstack/react-router';
+import { Button } from 'antd';
+import { BookOpen, Bot, Network, Server, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { ConfigResource, LlmSettingsResource } from '@/api/configResourcesApi';
 import type { RuntimeEndpoint } from '@/api/runtimeApi';
@@ -87,7 +88,7 @@ export function HomePage() {
 	const enable = useEnableSurface();
 	const upsertResource = useUpsertConfigResource();
 	const help = useSchemaHelp();
-	const [locallyEnabled, setLocallyEnabled] = useState<Set<StartupSurface>>(() => new Set());
+	const navigate = useNavigate();
 	const hasLlm = Boolean(runtimeConfig?.llm);
 	const hasMcp = Boolean(runtimeConfig?.mcp);
 	const hasTraffic = Boolean(runtimeConfig?.traffic);
@@ -113,12 +114,8 @@ export function HomePage() {
 		routes: routes.map(resource => resource.value),
 		tcpRoutes: tcpRoutes.map(resource => resource.value)
 	} as GatewayConfig);
-	const [startupEvaluated, setStartupEvaluated] = useState(false);
-	const [startupFlow, setStartupFlow] = useState(false);
 	const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 	const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
-	const showStartup = Boolean(runtimeConfig && startupFlow);
-	const anySurfaceEnabled = hasLlm || hasMcp || hasTraffic || locallyEnabled.size > 0;
 
 	// Traffic that is only the `default` gateway the UI is served on is the startup scaffold.
 	const defaultUiGatewayScaffold =
@@ -127,28 +124,17 @@ export function HomePage() {
 		!routes.length &&
 		!tcpRoutes.length &&
 		Object.keys(gateways).join() === 'default';
+	const firstRun = !hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold);
 
-	useEffect(() => {
-		if (!runtimeConfig || pageDataLoading || pageDataError || startupEvaluated) return;
-		setStartupFlow(!hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold));
-		setStartupEvaluated(true);
-	}, [
-		runtimeConfig,
-		pageDataError,
-		pageDataLoading,
-		hasLlm,
-		hasMcp,
-		hasTraffic,
-		defaultUiGatewayScaffold,
-		startupEvaluated
-	]);
-
-	async function enableSurface(surface: StartupSurface) {
+	// Enables the surface, then opens the page where its first resource is added.
+	async function enableSurface(
+		surface: 'llm' | 'mcp' | 'traffic',
+		to: string,
+		target?: { hash?: string; search?: Record<string, string> }
+	) {
 		try {
-			await enable.mutateAsync({
-				surface: surface === 'apis' ? 'traffic' : surface
-			});
-			setLocallyEnabled(current => new Set(current).add(surface));
+			await enable.mutateAsync({ surface });
+			void navigate({ to, ...target });
 		} catch {
 			// The enable mutation exposes the save error.
 		}
@@ -172,73 +158,16 @@ export function HomePage() {
 		);
 	}
 
-	if (showStartup) {
-		return (
-			<Modal
-				open
-				className="startup-modal"
-				width={560}
-				closable={false}
-				title={<h2>Welcome to Agentgateway</h2>}
-				onCancel={() => setStartupFlow(false)}
-				footer={
-					anySurfaceEnabled ? (
-						<Button type="primary" onClick={() => setStartupFlow(false)}>
-							Continue
-						</Button>
-					) : (
-						<Button onClick={() => setStartupFlow(false)}>Skip setup</Button>
-					)
-				}
-			>
-				<p className="startup-intro">
-					Choose what this gateway will serve. Anything skipped can be enabled later.
-				</p>
-
-				{pageDataError ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
-						{pageDataError.message}
-					</StatusBanner>
-				) : null}
-				{enable.isError || update.isError ? (
-					<StatusBanner state="bad" title="Save failed">
-						{enable.error?.message ?? update.error?.message}
-					</StatusBanner>
-				) : null}
-
-				<div className="startup-chip-grid">
-					<StartupChip
-						label="LLM"
-						description="Models, providers, and API keys."
-						enabled={hasLlm || locallyEnabled.has('llm')}
-						disabled={enable.isPending || update.isPending}
-						icon={<Bot size={24} />}
-						onClick={() => void enableSurface('llm')}
-					/>
-					<StartupChip
-						label="MCP"
-						description="MCP servers and tools."
-						enabled={hasMcp || locallyEnabled.has('mcp')}
-						disabled={enable.isPending || update.isPending}
-						icon={<Server size={24} />}
-						onClick={() => void enableSurface('mcp')}
-					/>
-					<StartupChip
-						label="Traffic"
-						description="HTTP and TCP routes and backends."
-						enabled={hasTraffic || locallyEnabled.has('apis')}
-						disabled={enable.isPending || update.isPending}
-						icon={<Network size={24} />}
-						onClick={() => void enableSurface('apis')}
-					/>
-				</div>
-			</Modal>
-		);
-	}
-
 	return (
 		<div className="page-stack">
-			<PageHeader title="Gateway Overview" />
+			{firstRun ? (
+				<PageHeader
+					title="Welcome to Agentgateway"
+					description="Pick what to set up first. You can add the rest later."
+				/>
+			) : (
+				<PageHeader title="Gateway Overview" />
+			)}
 
 			{enable.isError || update.isError ? (
 				<StatusBanner state="bad" title="Save failed">
@@ -289,12 +218,14 @@ export function HomePage() {
 						icon={<Bot size={18} />}
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('llm')}
+						onEnable={() => void enableSurface('llm', '/llm/models', { hash: 'add=model' })}
+						description="Send requests to any model through one endpoint."
+						docs="documentation/quickstart/llm/"
 						setupNeeded={callableModels === 0}
 						setupText="Add a model before LLM traffic can be served."
 						setupTo="/llm/models"
 						setupHash="add=model"
-						setupLabel="Set up models"
+						setupLabel="Add a model"
 						overview={[
 							`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
 							`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
@@ -316,11 +247,16 @@ export function HomePage() {
 						icon={<Server size={18} />}
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('mcp')}
+						onEnable={() =>
+							void enableSurface('mcp', '/mcp/servers', { search: { server: 'new' } })
+						}
+						description="Serve tools from your MCP servers on one endpoint."
+						docs="documentation/quickstart/mcp/"
 						setupNeeded={mcpServers.length === 0}
 						setupText="Add an MCP target before tools are available."
 						setupTo="/mcp/servers"
-						setupLabel="Set up servers"
+						setupSearch={{ server: 'new' }}
+						setupLabel="Add an MCP server"
 						overview={[
 							`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
 							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
@@ -340,7 +276,9 @@ export function HomePage() {
 						icon={<Network size={18} />}
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('apis')}
+						onEnable={() => void enableSurface('traffic', '/traffic/routes')}
+						enableLabel="Set up traffic"
+						description="Route HTTP and TCP traffic to your backends."
 						setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}
 						setupText={
 							hasBinds
@@ -448,32 +386,12 @@ function fileOwnedFields(
 	return new Set(fields.filter(field => Object.hasOwn(file ?? {}, field)));
 }
 
-type StartupSurface = 'llm' | 'mcp' | 'apis';
-
-function StartupChip(props: {
+function SurfaceRow(props: {
 	description: string;
 	disabled: boolean;
+	docs?: string;
 	enabled: boolean;
-	icon: ReactNode;
-	label: string;
-	onClick: () => void;
-}) {
-	return (
-		<Button
-			className={props.enabled ? 'startup-chip enabled' : 'startup-chip'}
-			disabled={props.disabled || props.enabled}
-			onClick={props.onClick}
-		>
-			{props.icon}
-			<strong>{props.enabled ? `${props.label} enabled` : `Enable ${props.label}`}</strong>
-			<span>{props.description}</span>
-		</Button>
-	);
-}
-
-function SurfaceRow(props: {
-	disabled: boolean;
-	enabled: boolean;
+	enableLabel?: string;
 	icon: ReactNode;
 	actions?: ReactNode;
 	onEnable: () => void;
@@ -482,19 +400,38 @@ function SurfaceRow(props: {
 	setupNeeded: boolean;
 	setupText: string;
 	setupHash?: string;
+	setupSearch?: Record<string, string>;
 	setupTo: string;
 	title: string;
 }) {
+	const docsLink = props.docs ? (
+		<Button
+			type="link"
+			icon={<BookOpen size={16} />}
+			href={`https://agentgateway.dev/docs/standalone/latest/${props.docs}`}
+			target="_blank"
+			rel="noreferrer"
+		>
+			Docs
+		</Button>
+	) : null;
+
 	if (!props.enabled) {
 		return (
-			<div className="surface-row compact">
-				<div className="surface-row-title">
-					{props.icon}
-					<strong>{props.title}</strong>
+			<div className="surface-row">
+				<div className="surface-row-main">
+					<div className="surface-row-title">
+						{props.icon}
+						<strong>{props.title}</strong>
+					</div>
+					<p>{props.description}</p>
 				</div>
-				<Button disabled={props.disabled} onClick={props.onEnable}>
-					Enable {props.title}
-				</Button>
+				<div className="surface-row-actions">
+					{docsLink}
+					<Button type="primary" disabled={props.disabled} onClick={props.onEnable}>
+						{props.enableLabel ?? props.setupLabel}
+					</Button>
+				</div>
 			</div>
 		);
 	}
@@ -517,8 +454,14 @@ function SurfaceRow(props: {
 				)}
 			</div>
 			<div className="surface-row-actions">
-				{props.setupNeeded ? null : props.actions}
-				<ButtonLink color="primary" variant="solid" to={props.setupTo} hash={props.setupHash}>
+				{props.setupNeeded ? docsLink : props.actions}
+				<ButtonLink
+					color="primary"
+					variant="solid"
+					to={props.setupTo}
+					hash={props.setupHash}
+					search={props.setupSearch}
+				>
 					{props.setupLabel}
 				</ButtonLink>
 			</div>
