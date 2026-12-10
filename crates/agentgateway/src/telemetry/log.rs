@@ -529,9 +529,23 @@ impl LoggingFields {
 		if self.remove.is_empty() && self.add.is_empty() {
 			return false;
 		}
-		self.has(k)
-			|| semconv::legacy_attribute(k).is_some_and(|legacy| self.has(legacy))
-			|| semconv::latest_attribute(k).is_some_and(|latest| self.has(latest))
+		self.has(k) || semconv::latest_attribute(k).is_some_and(|latest| self.has(latest))
+	}
+}
+
+fn rename_otel_log_attributes<'a>(
+	names: semconv::OtelAttributeNames,
+	duration: Duration,
+	attributes: &mut Vec<(&'a str, Option<ValueBag<'a>>)>,
+) {
+	if names == semconv::OtelAttributeNames::Legacy {
+		return;
+	}
+	semconv::apply_otel_attributes(names, attributes);
+	for (key, value) in attributes {
+		if *key == semconv::attribute::AGW_DURATION && value.is_some() {
+			*value = Some(duration.as_secs_f64().into());
+		}
 	}
 }
 
@@ -2336,6 +2350,7 @@ impl Drop for DropOnLog {
 					.is_some_and(|span| span.is_sampled());
 
 			let needs_otel = trace_needs_otel || passes_otlp_filter || use_otel_stdout;
+			let otel_names = log.cel.otel_attribute_names;
 			let http_semconv = (needs_otel && !is_tcp).then(|| HttpSemconvAttributes::new(&log));
 
 			let mut otel_kv = needs_otel.then(|| {
@@ -2343,12 +2358,6 @@ impl Drop for DropOnLog {
 
 				if let Some(http_semconv) = &http_semconv {
 					http_semconv.apply(&mut otel_kv);
-				}
-				semconv::apply_otel_attributes(log.cel.otel_attribute_names, &mut otel_kv);
-				for (key, value) in &mut otel_kv {
-					if *key == semconv::attribute::AGW_DURATION {
-						*value = Some(duration.as_secs_f64().into());
-					}
 				}
 
 				otel_kv
@@ -2402,11 +2411,14 @@ impl Drop for DropOnLog {
 						*v = None;
 					}
 				}
+				rename_otel_log_attributes(otel_names, duration, &mut otlp_kv);
 				let otlp_raws = cel_exec.eval_otlp_additions();
-				for (k, v) in &otlp_raws {
-					let eval = v.as_ref().map(json_value_to_value_bag);
-					otlp_kv.push((k, eval));
-				}
+				let mut additions = otlp_raws
+					.iter()
+					.map(|(k, v)| (k.as_ref(), v.as_ref().map(json_value_to_value_bag)))
+					.collect_vec();
+				semconv::apply_otel_attributes(otel_names, &mut additions);
+				otlp_kv.extend(additions);
 				otel.emit(level, "request", &otlp_kv);
 			}
 
@@ -2442,11 +2454,14 @@ impl Drop for DropOnLog {
 								*v = None;
 							}
 						}
+						rename_otel_log_attributes(otel_names, duration, &mut stdout_kv);
 
-						for (k, v) in &raws {
-							let eval = v.as_ref().map(json_value_to_value_bag);
-							stdout_kv.push((k, eval));
-						}
+						let mut additions = raws
+							.iter()
+							.map(|(k, v)| (k.as_ref(), v.as_ref().map(json_value_to_value_bag)))
+							.collect_vec();
+						semconv::apply_otel_attributes(otel_names, &mut additions);
+						stdout_kv.extend(additions);
 
 						agent_core::telemetry::log(level, "request", &stdout_kv);
 					} else {
@@ -4556,6 +4571,62 @@ mod tests {
 					"{rule} {names:?}"
 				);
 			}
+		}
+	}
+
+	#[test]
+	fn sni_rule_applies_to_renamed_sni() {
+		let fields = LoggingFields {
+			remove: Arc::new(FzHashSet::new(vec!["tls.sni".to_string()])),
+			add: Default::default(),
+		};
+		for names in [
+			semconv::OtelAttributeNames::Legacy,
+			semconv::OtelAttributeNames::Duplicate,
+			semconv::OtelAttributeNames::Latest,
+		] {
+			let attributes = export_request_span(names, fields.clone(), renamed_request);
+			assert_eq!(span_value(&attributes, "tls.sni"), None, "{names:?}");
+			assert_eq!(span_value(&attributes, "server.address"), None, "{names:?}");
+
+			let attributes = export_request_span(names, fields.clone(), |log| {
+				renamed_request(log);
+				log.host = Some("api.example.com".into());
+			});
+			assert_eq!(
+				span_value(&attributes, "server.address"),
+				Some(&opentelemetry::Value::String("api.example.com".into())),
+				"{names:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn field_overrides_use_selected_attribute_names() {
+		let fields = LoggingFields {
+			remove: Default::default(),
+			add: Arc::new(OrderedStringMap::from_iter([(
+				"route",
+				Arc::new(cel::Expression::new_strict("'override'").unwrap()),
+			)])),
+		};
+		let overridden = Some(opentelemetry::Value::String("override".into()));
+		for (names, route, agw_route) in [
+			(semconv::OtelAttributeNames::Legacy, true, false),
+			(semconv::OtelAttributeNames::Duplicate, true, true),
+			(semconv::OtelAttributeNames::Latest, false, true),
+		] {
+			let attributes = export_request_span(names, fields.clone(), |_| {});
+			assert_eq!(
+				span_value(&attributes, "route").cloned(),
+				route.then(|| overridden.clone()).flatten(),
+				"{names:?}"
+			);
+			assert_eq!(
+				span_value(&attributes, "agw.route").cloned(),
+				agw_route.then(|| overridden.clone()).flatten(),
+				"{names:?}"
+			);
 		}
 	}
 

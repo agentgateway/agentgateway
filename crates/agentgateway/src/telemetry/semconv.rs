@@ -64,6 +64,7 @@ macro_rules! renames {
 			}
 		}
 
+		#[cfg(any(test, feature = "schema"))]
 		pub(crate) fn legacy_attribute(key: &str) -> Option<&'static str> {
 			match key {
 				$($latest => Some($legacy),)*
