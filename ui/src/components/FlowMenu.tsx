@@ -170,9 +170,13 @@ function useOpenPage() {
 			// Some pages change the hash behind the router, so a same-page open writes the URL itself.
 			// The popstate makes the router and the page's form re-read it.
 			const url = new URL(window.location.href);
-			url.search = new URLSearchParams(target.search).toString();
+			for (const [name, value] of Object.entries(target.search ?? {})) {
+				url.searchParams.set(name, value);
+			}
 			url.hash = target.hash ?? '';
-			History.prototype.pushState.call(window.history, window.history.state, '', url);
+			if (url.href !== window.location.href) {
+				History.prototype.pushState.call(window.history, window.history.state, '', url);
+			}
 			window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
 			return true;
 		}

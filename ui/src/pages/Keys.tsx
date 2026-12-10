@@ -105,6 +105,8 @@ export function KeysPage() {
 	const [createdKey, setCreatedKey] = useState<string | null>(null);
 	// The next steps wait until the key dialog closes, so leaving can't lose the key.
 	const [keyCreated, setKeyCreated] = useState(false);
+	// A replaced key value on an edit shows the same dialog, but not the next steps.
+	const [createdKeyIsNew, setCreatedKeyIsNew] = useState(false);
 	const [disablePolicyOpen, setDisablePolicyOpen] = useState(false);
 	const [keyDrawer, setKeyDrawer] = useStickyQueryParam('key');
 	const linkedKey = linkedVirtualKey(keyDrawer, keys);
@@ -174,8 +176,10 @@ export function KeysPage() {
 					const generated =
 						saved && hasKeyValue(saved) && 'keyHash' in saved ? saved.key : undefined;
 					const created = createdRawKey ?? generated;
-					if (created) setCreatedKey(created);
-					else if (!previousKey) setKeyCreated(true);
+					if (created) {
+						setCreatedKey(created);
+						setCreatedKeyIsNew(!previousKey);
+					} else if (!previousKey) setKeyCreated(true);
 				}
 			}
 		);
@@ -465,7 +469,7 @@ export function KeysPage() {
 					onCancel={() => {}}
 					onConfirm={() => {
 						setCreatedKey(null);
-						setKeyCreated(true);
+						setKeyCreated(createdKeyIsNew);
 					}}
 				>
 					<p>This key will not be shown again. Copy it now.</p>
