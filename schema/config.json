@@ -3508,14 +3508,14 @@
           ]
         },
         "root": {
-          "description": "Root certificate bundle used to verify the backend certificate.",
+          "description": "Root certificate bundle used to verify the backend certificate. If unset, the system trust\nstore is used.",
           "type": [
             "string",
             "null"
           ]
         },
         "hostname": {
-          "description": "Server name to use for TLS verification and SNI.",
+          "description": "Server name to use for TLS verification and SNI. If unset, the backend hostname is used.",
           "type": [
             "string",
             "null"

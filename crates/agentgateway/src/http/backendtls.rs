@@ -435,9 +435,10 @@ pub struct LocalBackendTLS {
 	cert: Option<PathBuf>,
 	/// Private key file for the client certificate.
 	key: Option<PathBuf>,
-	/// Root certificate bundle used to verify the backend certificate.
+	/// Root certificate bundle used to verify the backend certificate. If unset, the system trust
+	/// store is used.
 	root: Option<PathBuf>,
-	/// Server name to use for TLS verification and SNI.
+	/// Server name to use for TLS verification and SNI. If unset, the backend hostname is used.
 	hostname: Option<String>,
 	/// Skip certificate trust verification for the backend connection.
 	#[serde(default)]

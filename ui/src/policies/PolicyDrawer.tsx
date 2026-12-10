@@ -11,6 +11,7 @@ import type {
 	DelayPolicy,
 	DirectResponse,
 	HTTP,
+	LocalBackendTLS,
 	LocalBasicAuth,
 	LocalHealthPolicy,
 	LocalPolicyList_ConcurrencyLimit,
@@ -25,6 +26,7 @@ import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
 import { BackendHttpPolicyEditor } from '@/policies/BackendHttpPolicyEditor';
 import { BackendTcpPolicyEditor } from '@/policies/BackendTcpPolicyEditor';
+import { BackendTlsPolicyEditor } from '@/policies/BackendTlsPolicyEditor';
 import { BasicAuthPolicyEditor } from '@/policies/BasicAuthPolicyEditor';
 import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
@@ -64,6 +66,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'backendTLS'
 	| 'http'
 	| 'tcp'
 	| 'delay'
@@ -431,6 +434,14 @@ function CustomPolicyEditor(
 					<BackendHttpPolicyEditor
 						formId={props.formId}
 						http={props.policyValue as HTTP | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'backendTLS' ? (
+					<BackendTlsPolicyEditor
+						formId={props.formId}
+						backendTLS={props.policyValue as LocalBackendTLS | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

@@ -36,6 +36,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'backendTLS'
 				| 'http'
 				| 'tcp'
 				| 'delay'
@@ -77,6 +78,7 @@ export const policyUi: Partial<
 		icon: LockKeyhole,
 		customEditor: 'backendAuth'
 	},
+	backendTLS: { title: 'Backend TLS', icon: FileKey2, customEditor: 'backendTLS' },
 	basicAuth: { title: 'Basic auth', icon: UserLock, customEditor: 'basicAuth' },
 	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
 	compression: { title: 'Compression', icon: FoldVertical, customEditor: 'compression' },
