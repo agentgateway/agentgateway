@@ -32,6 +32,7 @@ export function HomePage() {
 	const enabled = Boolean(mode.data && mode.data.mode !== 'dump');
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const readOnly = runtime.data?.ui.configStoreMode === 'readOnly';
 	const runtimeConfig = runtime.data?.config;
 	const rawConfig = useRawGatewayConfig({ enabled });
 	const modelQuery = useConfigResourcesByKind('llm.model', { enabled });
@@ -123,7 +124,7 @@ export function HomePage() {
 		!routes.length &&
 		!tcpRoutes.length &&
 		Object.keys(gateways).join() === 'default';
-	const firstRun = !hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold);
+	const firstRun = !readOnly && !hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold);
 
 	if (mode.isLoading || (!dumpMode && pageDataLoading)) {
 		return (
@@ -196,7 +197,7 @@ export function HomePage() {
 				</StatusBanner>
 			) : null}
 
-			{pageDataError ? null : <FlowMenu compact={!firstRun} flow={flow} />}
+			{pageDataError || readOnly ? null : <FlowMenu compact={!firstRun} flow={flow} />}
 			{pageDataError ? null : (
 				<section className="surface-overview-list" aria-label="Gateway surfaces">
 					<SurfaceRow

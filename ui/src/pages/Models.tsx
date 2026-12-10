@@ -261,6 +261,7 @@ function ModelsEditorPage() {
 	useEffect(() => {
 		function syncSelectedFromUrl() {
 			resetFinishedSaves(upsertResource, deleteResource);
+			setCreated(false);
 			setEditing(null);
 			setEditingVirtual(null);
 			setModelHashState(modelHashFromUrl());

@@ -21,9 +21,6 @@ import { flowIcons, stepTarget, useFlow } from '@/components/FlowMenu';
 import { ButtonLink, StatusBanner } from '@/components/Primitives';
 import { flows } from '@/flows';
 
-// Shows the "Step 2 of 3" count above a goal's next step.
-const showStepCount = true;
-
 // Icons match the sidebar entries they open.
 const destinations = {
 	playground: { to: '/llm/playground', label: 'Chat Playground', icon: Play },
@@ -51,7 +48,8 @@ const stepIcons: Record<string, LucideIcon> = {
 
 /** Links to the pages that usually come next; an active goal's next step leads. */
 export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
-	const { flow, progress, start, end } = useFlow();
+	const { flow, progress, go, start, end } = useFlow();
+	const pathname = useRouterState({ select: state => state.location.pathname });
 	const nextStep = flow && progress && progress.next >= 0 ? flow.steps[progress.next] : undefined;
 	const others = props.steps.filter(step => destinations[step].to !== nextStep?.to);
 
@@ -62,9 +60,7 @@ export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
 					<span>
 						{progress.next < 0
 							? `Done · ${flow.title}`
-							: showStepCount
-								? `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`
-								: flow.title}
+							: `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`}
 					</span>
 					<Button
 						size="small"
@@ -77,7 +73,17 @@ export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
 			) : null}
 			<div className="next-steps">
 				<span>Next:</span>
-				{nextStep ? (
+				{nextStep?.to === pathname ? (
+					<Button
+						size="small"
+						color="primary"
+						variant="solid"
+						icon={<StepIcon to={nextStep.to} />}
+						onClick={() => void go(stepTarget(nextStep))}
+					>
+						{nextStep.label}
+					</Button>
+				) : nextStep ? (
 					<ButtonLink
 						size="small"
 						color="primary"
@@ -98,7 +104,7 @@ export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
 										key={item.id}
 										size="small"
 										icon={<Icon size={14} />}
-										onClick={() => start(item)}
+										onClick={() => void start(item)}
 									>
 										{item.title}
 									</Button>

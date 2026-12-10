@@ -42,6 +42,12 @@ test('pages without config are done once visited', () => {
 	assert.equal(flowProgress(flow('model'), config, ['/llm/playground']).next, 2);
 	assert.equal(flowProgress(flow('model'), config, ['/llm/playground', '/llm/logs']).next, -1);
 	assert.equal(flowProgress(flow('traffic'), { ...empty, routes: 1 }, []).next, -1);
+	// A kind the user can't read falls back to the visit.
+	assert.equal(flowProgress(flow('traffic'), { ...empty, routes: undefined }, []).next, 0);
+	assert.equal(
+		flowProgress(flow('traffic'), { ...empty, routes: undefined }, ['/traffic/routes']).next,
+		-1
+	);
 });
 
 test('a re-run goal keeps its done steps', () => {

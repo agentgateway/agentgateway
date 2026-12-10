@@ -172,7 +172,7 @@ test('onboards all surfaces from a completely empty config', async ({ page }) =>
 	await page.goto('/');
 
 	await expect(page.getByRole('heading', { name: 'Welcome to Agentgateway' })).toBeVisible();
-	await expect(page.locator('.surface-overview-list .ant-btn-variant-solid')).toHaveCount(0);
+	await expectQuietSurfaces(page);
 	await goal(page, 'Route traffic').click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
@@ -349,7 +349,7 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	await page.goto('/');
 
 	await expect(page.getByRole('heading', { name: 'Welcome to Agentgateway' })).toBeVisible();
-	await expect(page.locator('.surface-overview-list .ant-btn-variant-solid')).toHaveCount(0);
+	await expectQuietSurfaces(page);
 
 	await goal(page, 'Try a model').click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
@@ -2207,6 +2207,17 @@ test('Playground shows Claude subscription key warning', async ({ page }) => {
 	await expect(page.getByText('Claude subscription key detected')).toBeVisible();
 	await expect(page.getByText('sk-ant-oat')).toBeVisible();
 });
+
+// On first run the goal cards carry the actions, so the surface rows show only docs links.
+async function expectQuietSurfaces(page: Page) {
+	const surfaces = page.getByRole('region', { name: 'Gateway surfaces' });
+	await expect(
+		surfaces.getByText('Send requests to any model through one endpoint.')
+	).toBeVisible();
+	await expect(
+		surfaces.getByRole('button', { name: /Add a model|Add an MCP server|Set up traffic/ })
+	).toHaveCount(0);
+}
 
 function goal(page: Page, title: string) {
 	return page

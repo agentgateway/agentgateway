@@ -222,7 +222,10 @@ export function GuardrailsPage() {
 		deleteResource.mutate(
 			{ kind: 'llm.policy', id: 'guardrails' },
 			{
-				onSuccess: () => setRemoveAllOpen(false)
+				onSuccess: () => {
+					setRemoveAllOpen(false);
+					upsertPolicy.reset();
+				}
 			}
 		);
 	}

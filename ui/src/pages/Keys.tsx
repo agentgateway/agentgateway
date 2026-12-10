@@ -113,7 +113,8 @@ export function KeysPage() {
 			: linkedKey
 				? { previousKey: keyValue(linkedKey), key: structuredClone(linkedKey) }
 				: null);
-	const advancedOpen = keyDrawer === 'settings';
+	// A new key needs API key auth, so `key=new` opens its settings until auth is on.
+	const advancedOpen = keyDrawer === 'settings' || (keyDrawer === 'new' && !policy);
 	const saving = upsertResource.isPending || upsertPolicy.isPending || deleteResource.isPending;
 	const saveError =
 		upsertResource.error?.message ??

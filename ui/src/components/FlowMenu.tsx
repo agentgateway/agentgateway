@@ -1,4 +1,5 @@
-import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { Button, Dropdown } from 'antd';
 import {
 	Bot,
@@ -13,8 +14,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import { type Flow, type FlowConfig, type FlowStep, flowProgress, flows } from '@/flows';
-import { useConfigResourcesByKind, useEnableSurface, useRuntimeInfo } from '@/hooks';
+import { getRuntimeInfo } from '@/api/runtimeApi';
+import { type Flow, type FlowConfig, type FlowStep, flowProgress, flows, stepCheck } from '@/flows';
+import { useConfigDumpMode, useConfigResourcesByKind, useEnableSurface } from '@/hooks';
 import { mcpTargetEndpoints, splitMcpResourceId } from '@/mcp';
 
 // Icons match the sidebar.
@@ -31,7 +33,7 @@ const mcpAccessPolicies = ['mcpAuthorization', 'authorization'];
 const storageKey = 'agentgateway.flow';
 const listeners = new Set<() => void>();
 // A finished goal stays on screen until its last page is left.
-let finished: { id: string; path: string } | null = null;
+let finished: { id: string; path: string; seen: boolean } | null = null;
 
 type StoredFlow = { id: string; visited: string[] };
 
@@ -53,13 +55,20 @@ function saveFlow(value: StoredFlow | null) {
 function parseFlow(raw: string | null): StoredFlow | null {
 	try {
 		const value = raw ? JSON.parse(raw) : null;
-		return value && typeof value.id === 'string' && Array.isArray(value.visited) ? value : null;
+		return value &&
+			flows.some(flow => flow.id === value.id) &&
+			Array.isArray(value.visited) &&
+			value.visited.every((path: unknown) => typeof path === 'string')
+			? value
+			: null;
 	} catch {
 		return null;
 	}
 }
 
-function useFlowConfig(enabled: boolean): FlowConfig | undefined {
+function useFlowConfig(load: boolean): FlowConfig | undefined {
+	const mode = useConfigDumpMode();
+	const enabled = load && mode.data?.mode === 'local';
 	const options = { enabled };
 	const models = useConfigResourcesByKind('llm.model', options);
 	const virtualModels = useConfigResourcesByKind('llm.virtualModel', options);
@@ -68,37 +77,78 @@ function useFlowConfig(enabled: boolean): FlowConfig | undefined {
 	const mcpTargets = useConfigResourcesByKind('mcp.target', options);
 	const mcpPolicies = useConfigResourcesByKind('mcp.policy', options);
 	const routes = useConfigResourcesByKind('traffic.route', options);
-	const queries = [models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes];
-	if (!enabled || queries.some(query => query.isLoading)) return undefined;
-	return {
-		models: (models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0),
-		apiKeys: apiKeys.data?.resources.length ?? 0,
-		llmPolicies: (llmPolicies.data?.resources ?? []).filter(r => r.value).map(r => r.id),
-		mcpServers: mcpTargetEndpoints(mcpTargets.data?.resources).flatMap(e => e.targets).length,
-		mcpPolicies: (mcpPolicies.data?.resources ?? []).filter(
-			r => r.value && mcpAccessPolicies.includes(splitMcpResourceId(r.id).name)
-		).length,
-		routes: routes.data?.resources.length ?? 0
-	};
+	const loading =
+		!enabled ||
+		[models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes].some(
+			query => query.isLoading
+		);
+	// A kind the user can't read stays unset, so its step falls back to the visit.
+	const readable = <T,>(query: { forbidden: boolean }, value: () => T) =>
+		query.forbidden ? undefined : value();
+	const config: FlowConfig | undefined = loading
+		? undefined
+		: {
+				models:
+					models.forbidden && virtualModels.forbidden
+						? undefined
+						: (models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0),
+				apiKeys: readable(apiKeys, () => apiKeys.data?.resources.length ?? 0),
+				llmPolicies: readable(llmPolicies, () =>
+					(llmPolicies.data?.resources ?? []).filter(r => r.value).map(r => r.id)
+				),
+				mcpServers: readable(
+					mcpTargets,
+					() => mcpTargetEndpoints(mcpTargets.data?.resources).flatMap(e => e.targets).length
+				),
+				mcpPolicies: readable(
+					mcpPolicies,
+					() =>
+						(mcpPolicies.data?.resources ?? []).filter(
+							r => r.value && mcpAccessPolicies.includes(splitMcpResourceId(r.id).name)
+						).length
+				),
+				routes: readable(routes, () => routes.data?.resources.length ?? 0)
+			};
+	// Keyed on the values, so the visit effect reruns only when a count changes.
+	const key = JSON.stringify(config);
+	return useMemo(() => (key === undefined ? undefined : (JSON.parse(key) as FlowConfig)), [key]);
 }
 
-/** Enables a surface when it is off, then opens the page. */
+type PageTarget = { to: string; hash?: string; search?: Record<string, string> };
+
+/** Enables a surface when it is off, and opens pages so their forms read the new URL. */
 function useOpenPage() {
-	const runtime = useRuntimeInfo();
+	const queryClient = useQueryClient();
 	const enable = useEnableSurface();
 	const navigate = useNavigate();
-	async function open(
-		surface: Flow['surface'],
-		target: { to: string; hash?: string; search?: Record<string, string> }
-	) {
+	const router = useRouter();
+
+	async function ensureSurface(surface: Flow['surface']) {
 		try {
-			if (!runtime.data?.config?.[surface]) await enable.mutateAsync({ surface });
-			void navigate(target);
+			const runtime = await queryClient.ensureQueryData({
+				queryKey: ['runtime'],
+				queryFn: getRuntimeInfo
+			});
+			if (!runtime.config?.[surface]) await enable.mutateAsync({ surface });
+			return true;
 		} catch {
 			// The enable mutation exposes the save error.
+			return false;
 		}
 	}
-	return { enable, open };
+
+	async function go(target: PageTarget) {
+		const samePage = router.state.location.pathname === target.to;
+		await navigate(target);
+		// Pages read their form state on load or popstate, which a same-page navigation skips.
+		if (samePage) window.dispatchEvent(new PopStateEvent('popstate'));
+	}
+
+	async function open(surface: Flow['surface'], target: PageTarget) {
+		if (await ensureSurface(surface)) await go(target);
+	}
+
+	return { enable, ensureSurface, go, open };
 }
 
 export function stepTarget(step: FlowStep) {
@@ -112,35 +162,42 @@ export function stepTarget(step: FlowStep) {
 export function useFlow(loadConfig = false) {
 	const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(storageKey));
 	const stored = useMemo(() => parseFlow(raw), [raw]);
-	const config = useFlowConfig(loadConfig || Boolean(stored));
-	const { enable, open } = useOpenPage();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const finishedHere = finished?.path === pathname ? finished : null;
+	const config = useFlowConfig(loadConfig || Boolean(stored) || Boolean(finishedHere));
+	const { enable, ensureSurface, go, open } = useOpenPage();
 	const flow = flows.find(item => item.id === (stored?.id ?? finishedHere?.id));
 	const progress = stored
 		? flow && flowProgress(flow, config, stored.visited)
 		: flow && { done: flow.steps.map(() => true), next: -1 };
 
-	// Visiting a step with no config marks it done; the last step ends the goal.
+	// Opening the next step's page marks it done when the config can't tell; the last step ends the goal.
 	useEffect(() => {
+		if (finished?.path === pathname) finished.seen = true;
+		else if (finished?.seen) finished = null;
 		const active = flows.find(item => item.id === stored?.id);
 		if (!stored || !active || !config) return;
-		const visit = active.steps.some(step => !step.done && step.to === pathname);
+		const step = active.steps[flowProgress(active, config, stored.visited).next];
 		const visited =
-			visit && !stored.visited.includes(pathname) ? [...stored.visited, pathname] : stored.visited;
+			step?.to === pathname && stepCheck(step, config) === undefined
+				? [...stored.visited, pathname]
+				: stored.visited;
 		if (flowProgress(active, config, visited).next === -1) {
-			finished = { id: active.id, path: pathname };
+			finished = { id: active.id, path: pathname, seen: true };
 			saveFlow(null);
 		} else if (visited !== stored.visited) {
 			saveFlow({ ...stored, visited });
 		}
 	}, [stored, config, pathname]);
 
-	function start(next: Flow) {
-		finished = null;
-		saveFlow({ id: next.id, visited: [] });
+	async function start(next: Flow) {
 		const first = flowProgress(next, config, []).next;
-		void open(next.surface, stepTarget(next.steps[Math.max(first, 0)]));
+		const target = stepTarget(next.steps[Math.max(first, 0)]);
+		if (!(await ensureSurface(next.surface))) return;
+		// A goal that is already done shows as done on its first page.
+		finished = first === -1 ? { id: next.id, path: target.to, seen: false } : null;
+		saveFlow(first === -1 ? null : { id: next.id, visited: [] });
+		await go(target);
 	}
 
 	function end() {
@@ -148,7 +205,7 @@ export function useFlow(loadConfig = false) {
 		saveFlow(null);
 	}
 
-	return { flow, progress, config, enable, open, start, end };
+	return { flow, progress, config, enable, go, open, start, end };
 }
 
 /** The "What do you want to do?" goals on Home: a full section, or a compact row. */
@@ -165,7 +222,7 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 							key={flow.id}
 							icon={<Icon size={16} />}
 							disabled={enable.isPending}
-							onClick={() => start(flow)}
+							onClick={() => void start(flow)}
 						>
 							{flow.title}
 						</Button>
@@ -185,15 +242,19 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 						<Button
 							key={flow.id}
 							className="flow-card"
+							aria-label={flow.title}
+							aria-describedby={`flow-${flow.id}-description flow-${flow.id}-steps`}
 							disabled={enable.isPending}
-							onClick={() => start(flow)}
+							onClick={() => void start(flow)}
 						>
 							<span className="flow-card-title">
 								<Icon size={18} />
 								<strong>{flow.title}</strong>
 							</span>
-							<span className="flow-card-description">{flow.description}</span>
-							<span className="flow-card-steps">
+							<span id={`flow-${flow.id}-description`} className="flow-card-description">
+								{flow.description}
+							</span>
+							<span id={`flow-${flow.id}-steps`} className="flow-card-steps">
 								{flow.steps.map((step, index) => (
 									<span key={step.label} className={done[index] ? 'done' : undefined}>
 										{done[index] ? <Check size={12} aria-label="Done" /> : null}
@@ -235,11 +296,11 @@ export function FlowMenuButton() {
 					onClick: ({ key }) => {
 						const flow = flows.find(item => item.id === key);
 						enable.reset();
-						if (flow) start(flow);
+						if (flow) void start(flow);
 					}
 				}}
 			>
-				<Button className="flow-menu-trigger" aria-label="What do you want to do?">
+				<Button className="flow-menu-trigger" aria-label="Goals: what do you want to do?">
 					<Compass size={16} />
 					<span>Goals</span>
 					<ChevronDown size={14} />

@@ -173,7 +173,9 @@ export function Shell() {
 						)}
 					</div>
 					<div className="topbar-controls">
-						{mode.data && !dumpMode && <FlowMenuButton />}
+						{mode.data && !dumpMode && runtime.data?.ui.configStoreMode !== 'readOnly' && (
+							<FlowMenuButton />
+						)}
 						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
 						<Tooltip content="Toggle theme">
 							<Button

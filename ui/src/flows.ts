@@ -1,12 +1,12 @@
-// Counts from the live config that tell which goal steps are done.
+// Counts from the live config that tell which goal steps are done; unset when the kind is hidden.
 export type FlowConfig = {
-	models: number;
-	apiKeys: number;
-	llmPolicies: string[];
-	mcpServers: number;
+	models?: number;
+	apiKeys?: number;
+	llmPolicies?: string[];
+	mcpServers?: number;
 	// Authorization and tool access policies only.
-	mcpPolicies: number;
-	routes: number;
+	mcpPolicies?: number;
+	routes?: number;
 };
 
 export type FlowStep = {
@@ -14,9 +14,11 @@ export type FlowStep = {
 	label: string;
 	hash?: string;
 	search?: Record<string, string>;
-	// Without a check, the step is done once visited during the goal.
-	done?: (config: FlowConfig) => boolean;
+	// Without a check, or when it returns undefined, the step is done once visited during the goal.
+	done?: (config: FlowConfig) => boolean | undefined;
 };
+
+const some = (count: number | undefined) => (count === undefined ? undefined : count > 0);
 
 export type Flow = {
 	id: string;
@@ -33,7 +35,7 @@ export const flows: Flow[] = [
 		description: 'Connect a model and send it a prompt.',
 		surface: 'llm',
 		steps: [
-			{ to: '/llm/models', hash: 'add=model', label: 'Models', done: c => c.models > 0 },
+			{ to: '/llm/models', hash: 'add=model', label: 'Models', done: c => some(c.models) },
 			{ to: '/llm/playground', label: 'Chat Playground' },
 			{ to: '/llm/logs', label: 'Logs' }
 		]
@@ -48,19 +50,19 @@ export const flows: Flow[] = [
 				to: '/llm/guardrails',
 				search: { guard: 'request:new' },
 				label: 'Guardrails',
-				done: c => c.llmPolicies.includes('guardrails')
+				done: c => c.llmPolicies?.includes('guardrails')
 			},
 			{
 				to: '/llm/keys',
 				search: { key: 'new' },
 				label: 'Virtual API Keys',
-				done: c => c.apiKeys > 0
+				done: c => some(c.apiKeys)
 			},
 			{
 				to: '/llm/policies',
 				hash: 'localRateLimit',
 				label: 'Rate limit',
-				done: c => c.llmPolicies.includes('localRateLimit')
+				done: c => c.llmPolicies?.includes('localRateLimit')
 			},
 			{ to: '/llm/playground', label: 'Chat Playground' }
 		]
@@ -75,13 +77,13 @@ export const flows: Flow[] = [
 				to: '/mcp/servers',
 				search: { server: 'new' },
 				label: 'MCP Servers',
-				done: c => c.mcpServers > 0
+				done: c => some(c.mcpServers)
 			},
 			{
 				to: '/mcp/policies',
 				hash: 'mcpAuthorization',
 				label: 'MCP Policies',
-				done: c => c.mcpPolicies > 0
+				done: c => some(c.mcpPolicies)
 			},
 			{ to: '/mcp/playground', label: 'Tool Playground' }
 		]
@@ -91,14 +93,19 @@ export const flows: Flow[] = [
 		title: 'Route traffic',
 		description: 'Send HTTP traffic to your backends.',
 		surface: 'traffic',
-		steps: [{ to: '/traffic/routes', label: 'Routes', done: c => c.routes > 0 }]
+		steps: [{ to: '/traffic/routes', label: 'Routes', done: c => some(c.routes) }]
 	}
 ];
 
 /** Which steps are done, and the index of the first one left (-1 once all are done). */
 export function flowProgress(flow: Flow, config: FlowConfig | undefined, visited: string[]) {
-	const done = flow.steps.map(step =>
-		step.done ? Boolean(config && step.done(config)) : visited.includes(step.to)
+	const done = flow.steps.map(
+		step => stepCheck(step, config) ?? (!step.done || config ? visited.includes(step.to) : false)
 	);
 	return { done, next: done.indexOf(false) };
+}
+
+/** The step's config check, or undefined when it has none or the config can't tell. */
+export function stepCheck(step: FlowStep, config: FlowConfig | undefined) {
+	return step.done && config ? step.done(config) : undefined;
 }
