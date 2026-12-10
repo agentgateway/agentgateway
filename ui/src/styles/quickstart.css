@@ -728,6 +728,10 @@ textarea.qs-yaml-input {
 	overflow-x: auto;
 }
 
+.qs-table-wrap .qs-table {
+	min-width: 0;
+}
+
 .qs-table {
 	width: 100%;
 	border-collapse: collapse;
@@ -745,6 +749,12 @@ textarea.qs-yaml-input {
 .qs-table th {
 	color: var(--muted);
 	font-weight: 500;
+}
+
+@media (max-width: 900px) {
+	.qs-table .qs-wide-only {
+		display: none;
+	}
 }
 
 .qs-notice {

@@ -117,26 +117,26 @@ export function LogsPanel() {
 						<thead>
 							<tr>
 								<th>Time</th>
-								<th>Model</th>
-								<th>Provider</th>
 								<th>Status</th>
+								<th>Model</th>
 								<th>Tokens</th>
 								<th>Duration</th>
+								<th className="qs-wide-only">Provider</th>
 							</tr>
 						</thead>
 						<tbody>
 							{(logs.data?.logs ?? []).map(log => (
 								<tr key={log.id}>
 									<td>{formatRelativeTime(log.startedAt)}</td>
-									<td>{log.genAi.requestModel ?? '–'}</td>
-									<td>{log.genAi.providerName ?? '–'}</td>
 									<td>
 										<span className={`qs-tag ${(log.httpStatus ?? 0) < 400 ? 'ok' : 'warn'}`}>
 											{log.httpStatus ?? '–'}
 										</span>
 									</td>
+									<td>{log.genAi.requestModel ?? '–'}</td>
 									<td>{formatNumber(log.usage.totalTokens ?? 0)}</td>
 									<td>{log.durationMs} ms</td>
+									<td className="qs-wide-only">{log.genAi.providerName ?? '–'}</td>
 								</tr>
 							))}
 						</tbody>
