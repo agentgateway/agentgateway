@@ -34,6 +34,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'delay'
 				| 'concurrencyLimit'
 				| 'basicAuth'
 				| 'accessLog'
@@ -78,7 +79,7 @@ export const policyUi: Partial<
 	concurrencyLimit: { title: 'Concurrency limit', icon: Layers, customEditor: 'concurrencyLimit' },
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
 	csrf: { title: 'CSRF', icon: Cookie },
-	delay: { title: 'Delay', icon: Hourglass },
+	delay: { title: 'Delay', icon: Hourglass, customEditor: 'delay' },
 	directResponse: { title: 'Direct response', icon: Send, customEditor: 'directResponse' },
 	extAuthz: {
 		title: 'External authz',

@@ -8,6 +8,7 @@ import type {
 	BackendAuth,
 	Buffer,
 	Compression,
+	DelayPolicy,
 	DirectResponse,
 	LocalBasicAuth,
 	LocalHealthPolicy,
@@ -26,6 +27,7 @@ import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
 import { CompressionPolicyEditor } from '@/policies/CompressionPolicyEditor';
 import { ConcurrencyLimitPolicyEditor } from '@/policies/ConcurrencyLimitPolicyEditor';
 import { CorsPolicyEditor } from '@/policies/CorsPolicyEditor';
+import { DelayPolicyEditor } from '@/policies/DelayPolicyEditor';
 import { DirectResponsePolicyEditor } from '@/policies/DirectResponsePolicyEditor';
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
 import { ExtProcPolicyEditor } from '@/policies/ExtProcPolicyEditor';
@@ -58,6 +60,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'delay'
 	| 'concurrencyLimit'
 	| 'basicAuth'
 	| 'accessLog'
@@ -398,6 +401,14 @@ function CustomPolicyEditor(
 						concurrencyLimit={
 							props.policyValue as LocalPolicyList_ConcurrencyLimit | null | undefined
 						}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'delay' ? (
+					<DelayPolicyEditor
+						formId={props.formId}
+						delay={props.policyValue as DelayPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
