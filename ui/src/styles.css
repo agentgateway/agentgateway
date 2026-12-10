@@ -6556,3 +6556,444 @@ textarea {
 	justify-content: flex-start;
 	margin-top: 12px;
 }
+
+/* Guide panel. Hover is the pressed tint at half strength; nothing animates in. */
+.assistant-panel {
+	--assistant-hover: color-mix(in srgb, var(--primary) 8%, transparent);
+	--assistant-pressed: color-mix(in srgb, var(--primary) 16%, transparent);
+	position: fixed;
+	top: 66px;
+	right: 16px;
+	z-index: 900;
+	display: flex;
+	flex-direction: column;
+	width: 400px;
+	height: min(640px, calc(100dvh - 82px));
+	border: 1px solid var(--line-strong);
+	border-radius: 10px;
+	background: var(--surface);
+	box-shadow: var(--shadow-popover);
+	overflow: hidden;
+}
+
+/* The header comes last in tab order but shows first. */
+.assistant-header {
+	order: -1;
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	height: 44px;
+	padding: 0 8px 0 14px;
+	border-bottom: 1px solid var(--line);
+}
+
+.assistant-header h2 {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.assistant-header h2 svg {
+	color: var(--primary);
+}
+
+/* Open keeps the pressed tint; hover is half of it. */
+.assistant-launcher.ant-btn.ant-btn-variant-outlined:not(:disabled) {
+	transition: background-color 80ms;
+}
+
+.assistant-launcher.ant-btn.ant-btn-variant-outlined:not(:disabled):hover {
+	border-color: var(--ant-button-default-border-color);
+	background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+	color: var(--text);
+}
+
+.assistant-launcher.ant-btn.ant-btn-variant-outlined:not(:disabled):active,
+.assistant-launcher.ant-btn.ant-btn-variant-outlined[aria-expanded='true'] {
+	border-color: var(--ant-button-default-border-color);
+	background: color-mix(in srgb, var(--primary) 16%, var(--surface));
+	color: var(--text);
+}
+
+.assistant-header-button.ant-btn.ant-btn-variant-text:not(:disabled) {
+	color: var(--muted);
+	transition: background-color 80ms;
+}
+
+.assistant-header-button.ant-btn.ant-btn-variant-text:not(:disabled):hover {
+	background: var(--assistant-hover);
+	color: var(--text);
+}
+
+.assistant-header-button.ant-btn.ant-btn-variant-text:not(:disabled):active {
+	background: var(--assistant-pressed);
+	color: var(--text);
+}
+
+.assistant-log {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 12px;
+	min-height: 0;
+	padding: 14px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.assistant-reply {
+	display: grid;
+	gap: 10px;
+}
+
+.assistant-text,
+.assistant-steps {
+	margin: 0;
+	line-height: 1.5;
+}
+
+.assistant-steps {
+	padding-left: 20px;
+}
+
+.assistant-steps li + li {
+	margin-top: 4px;
+}
+
+.assistant-panel code {
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	background: var(--surface-2);
+	font-family: var(--mono);
+	font-size: 12px;
+	padding: 1px 5px;
+	overflow-wrap: anywhere;
+}
+
+.assistant-user {
+	align-self: flex-end;
+	max-width: 85%;
+	margin: 0;
+	padding: 7px 11px;
+	border-radius: 8px;
+	background: var(--accent-soft);
+	color: var(--text);
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+
+.assistant-skeleton {
+	height: 20px;
+	width: 60%;
+	border-radius: 6px;
+	background: var(--surface-2);
+}
+
+.assistant-card {
+	display: flex;
+	gap: 9px;
+	padding: 10px 12px;
+	border: 1px solid;
+	border-radius: 8px;
+	line-height: 1.45;
+}
+
+.assistant-card > svg {
+	flex: none;
+	margin-top: 2px;
+}
+
+.assistant-card p {
+	margin: 2px 0 0;
+	color: var(--text);
+}
+
+.assistant-card.ok {
+	border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
+	background: var(--ok-bg);
+	color: var(--ok);
+}
+
+.assistant-card.warn {
+	border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
+	background: var(--warn-bg);
+	color: var(--warn-text);
+}
+
+.assistant-card.bad {
+	border-color: color-mix(in srgb, var(--bad) 35%, var(--line));
+	background: var(--bad-bg);
+	color: var(--bad);
+}
+
+.assistant-card.info {
+	border-color: color-mix(in srgb, var(--info) 35%, var(--line));
+	background: var(--info-bg);
+	color: var(--info);
+}
+
+.assistant-panel .next-steps {
+	margin-top: 0;
+}
+
+.assistant-checklist,
+.assistant-stats,
+.assistant-diagram {
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface-2);
+}
+
+.assistant-checklist ul {
+	margin: 0;
+	padding: 4px;
+	list-style: none;
+}
+
+.assistant-check-row {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-height: 32px;
+	padding: 0 8px;
+	border-radius: 6px;
+	color: var(--text);
+	transition: background-color 80ms;
+}
+
+a.assistant-check-row:hover {
+	background: var(--assistant-hover);
+}
+
+a.assistant-check-row:active {
+	background: var(--assistant-pressed);
+}
+
+.assistant-check-row span {
+	flex: 1;
+}
+
+.assistant-checklist li.done .assistant-check-row span {
+	color: var(--muted);
+}
+
+.assistant-check-done {
+	color: var(--ok);
+}
+
+.assistant-check-open,
+.assistant-check-page {
+	color: var(--muted);
+}
+
+.assistant-checklist-footer {
+	margin: 0;
+	padding: 6px 12px 8px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.assistant-stats {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+	gap: 4px;
+	padding: 4px;
+}
+
+.assistant-stat {
+	display: grid;
+	align-content: start;
+	justify-items: start;
+	gap: 2px;
+	min-height: 64px;
+	line-height: 1.3;
+	padding: 8px 10px;
+	border-radius: 6px;
+	color: var(--muted);
+	font-size: 12px;
+	transition: background-color 80ms;
+}
+
+.assistant-stat strong {
+	color: var(--text);
+	font-size: 18px;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.2;
+}
+
+a.assistant-stat:hover {
+	background: var(--assistant-hover);
+}
+
+a.assistant-stat:active {
+	background: var(--assistant-pressed);
+}
+
+.assistant-diagram {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	row-gap: 8px;
+	margin: 0;
+	padding: 10px;
+	list-style: none;
+}
+
+.assistant-diagram li {
+	display: flex;
+	align-items: center;
+}
+
+.assistant-diagram-arrow {
+	margin: 0 3px;
+	color: var(--muted);
+}
+
+.assistant-diagram-node {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 8px;
+	border: 1px solid var(--line-strong);
+	border-radius: 6px;
+	background: var(--surface);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.assistant-diagram-node svg {
+	color: var(--primary);
+}
+
+/* Not set up yet: dashed and muted, so the state never rests on colour alone. */
+.assistant-diagram li.off .assistant-diagram-node {
+	border-style: dashed;
+	color: var(--muted);
+}
+
+.assistant-diagram li.off .assistant-diagram-node svg {
+	color: var(--muted);
+}
+
+.assistant-choices {
+	display: grid;
+	gap: 4px;
+}
+
+.assistant-choice,
+.assistant-chip {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border: 1px solid var(--line-strong);
+	background: var(--surface);
+	color: var(--text);
+	font-size: 13px;
+	text-align: left;
+	transition: background-color 80ms;
+}
+
+.assistant-choice {
+	min-height: 34px;
+	padding: 6px 10px;
+	border-radius: 6px;
+}
+
+.assistant-choice svg,
+.assistant-chip svg {
+	flex: none;
+	color: var(--primary);
+}
+
+.assistant-choice:hover,
+.assistant-chip:hover {
+	background: var(--assistant-hover);
+}
+
+.assistant-choice:active,
+.assistant-chip:active {
+	background: var(--assistant-pressed);
+}
+
+.assistant-choice:focus-visible,
+.assistant-chip:focus-visible,
+.assistant-check-row:focus-visible,
+.assistant-stat:focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: 1px;
+}
+
+.assistant-suggestions {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 0 14px;
+}
+
+.assistant-suggestions:not(:empty) {
+	padding-top: 10px;
+	border-top: 1px solid var(--line);
+}
+
+.assistant-chip {
+	max-width: 100%;
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 14px;
+	white-space: nowrap;
+}
+
+.assistant-chip span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.assistant-input {
+	display: flex;
+	flex: none;
+	gap: 8px;
+	padding: 10px 14px 14px;
+}
+
+.assistant-suggestions:empty + .assistant-input {
+	border-top: 1px solid var(--line);
+}
+
+.assistant-panel .sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+@media (max-height: 559px) {
+	.assistant-panel {
+		height: calc(100dvh - 66px);
+	}
+
+	.assistant-suggestions {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: thin;
+	}
+}
+
+@media (max-width: 680px) {
+	.assistant-panel {
+		inset: 58px 0 0 0;
+		width: auto;
+		height: auto;
+		border-width: 1px 0 0;
+		border-radius: 0;
+	}
+}

@@ -36,6 +36,8 @@ import { apiBase } from '@/api/base';
 import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
+import { feedbackUrl } from '@/assistant';
+import { AssistantLauncher, AssistantPanel } from '@/components/Assistant';
 import { preloadEditors } from '@/components/lazyEditor';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
@@ -63,7 +65,7 @@ const projectLinks = [
 	},
 	{
 		label: 'Feedback',
-		href: 'https://github.com/agentgateway/agentgateway/issues/new?title=UI%20feedback%3A%20&body=Thanks%20for%20trying%20the%20agentgateway%20UI.%0A%0AWhat%20happened%3F%0A%0AWhat%20did%20you%20expect%20instead%3F%0A%0AAny%20screenshots%2C%20logs%2C%20or%20config%20that%20would%20help%3F',
+		href: feedbackUrl,
 		icon: MessageSquarePlus
 	}
 ] as const;
@@ -175,6 +177,7 @@ export function Shell() {
 					</div>
 					<div className="topbar-controls">
 						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
+						<AssistantLauncher />
 						<Tooltip content="Toggle theme">
 							<Button
 								aria-label="Toggle theme"
@@ -198,6 +201,7 @@ export function Shell() {
 					)}
 					<Outlet />
 				</Layout.Content>
+				<AssistantPanel />
 			</Layout>
 		</Layout>
 	);
