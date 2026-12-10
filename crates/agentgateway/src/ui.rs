@@ -230,19 +230,32 @@ async fn admin_listener_guard(
 	let path = request.uri().path();
 	let page = path == "/" || path == "/ui" || path.starts_with("/ui/");
 	if !page {
-		return (
-			StatusCode::NOT_FOUND,
-			"The UI API is served on the gateway, not the admin port.\n",
-		)
-			.into_response();
+		if path == "/cel" || path.starts_with("/api/") {
+			return (
+				StatusCode::NOT_FOUND,
+				"The UI API is served on the gateway, not the admin port.\n",
+			)
+				.into_response();
+		}
+		return StatusCode::NOT_FOUND.into_response();
 	}
 	// A build without the UI has nothing to point to: keep the plain admin index.
 	if !has_ui {
 		return next.run(request).await;
 	}
+	if request.method() == http::Method::POST && matches!(path, "/ui/enable" | "/ui/disable") {
+		let enable = path == "/ui/enable";
+		return match toggle_ui(&app, request.headers(), enable).await {
+			Ok(status) => status.into_response(),
+			Err(e) => e.into_response(),
+		};
+	}
 	// Stale asset and route requests get a plain 404 without reading the config.
 	if !matches!(path, "/" | "/ui" | "/ui/") {
 		return StatusCode::NOT_FOUND.into_response();
+	}
+	if !matches!(*request.method(), http::Method::GET | http::Method::HEAD) {
+		return StatusCode::METHOD_NOT_ALLOWED.into_response();
 	}
 	// The Host header becomes part of the link, so only plain hostname characters pass.
 	let host = request
@@ -258,52 +271,239 @@ async fn admin_listener_guard(
 		})
 		.unwrap_or_else(|| "localhost".to_owned());
 	let xds = app.state.xds.address.is_some();
-	let config = if xds {
-		None
+	let (file, config) = if xds {
+		(None, None)
 	} else {
-		loaded_config(&app.state, app.config_resource_store.as_ref())
-			.await
-			.ok()
+		(
+			read_file_config(&app)
+				.await
+				.inspect_err(|e| tracing::warn!("admin page: reading the config file: {e}"))
+				.ok(),
+			loaded_config(&app.state, app.config_resource_store.as_ref())
+				.await
+				.inspect_err(|e| tracing::warn!("admin page: loading the config: {e}"))
+				.ok(),
+		)
 	};
-	let docs = "Learn more in the <a href=\"https://agentgateway.dev/docs/standalone/latest/documentation/setup/ui/\">UI docs</a>.";
+	// Buttons and the config preview only render for a local Host (loopback or the admin address),
+	// the same rule the button routes enforce.
+	let local = request
+		.headers()
+		.get(http::header::HOST)
+		.and_then(|host| host.to_str().ok())
+		.is_some_and(|host| is_local_host(&app, host));
+	let toggle = match file.as_ref().zip(config.as_ref()) {
+		Some((file, config)) if local => ui_toggle(&app, file, config).await,
+		_ => None,
+	};
 	let base_path = config
 		.as_ref()
 		.and_then(|config| config["ui"]["basePath"].as_str())
 		.filter(|path| !path.is_empty())
 		.map(html_escape);
-	let body = if xds {
-		"This gateway gets its config over XDS, so there's no UI to open here.".to_owned()
+	// Where the UI would be served once `ui: {}` is added.
+	let enable_url = config.as_ref().and_then(|config| {
+		let mut config = config.clone();
+		config["ui"] = serde_json::json!({});
+		runtime_endpoints::ui_listener(&config)
+			.map(|(port, scheme)| format!("{scheme}://{host}:{port}/ui/"))
+	});
+	let enable_hint = format!(
+		"Enable UI adds <code>ui: {{}}</code> to the config file. \
+		The UI is then served by the <code>default</code> gateway at {}.",
+		enable_url.as_ref().map_or_else(
+			|| "<code>/ui/</code>".to_owned(),
+			|url| format!("<a href=\"{url}\">{url}</a>")
+		)
+	);
+	// Each state is a status line and a few labelled rows, plus an optional button with a note on what it changes.
+	let status = |on: bool, badge: &str, text: &str| {
+		let class = if on { "ui-status ui-on" } else { "ui-status" };
+		format!("<span class=\"{class}\">{badge}</span><span class=\"ui-status-text\">{text}</span>")
+	};
+	let (rows, button): (Vec<(&str, String)>, _) = if xds {
+		(
+			vec![(
+				"Status",
+				status(
+					false,
+					"Not available",
+					"This gateway gets its config over XDS.",
+				),
+			)],
+			None,
+		)
+	} else if config.is_none() {
+		(
+			vec![(
+				"Status",
+				status(
+					false,
+					"Unknown",
+					"Couldn't load the config. See the agentgateway logs for why.",
+				),
+			)],
+			None,
+		)
 	} else if let Some((port, scheme)) = config.as_ref().and_then(runtime_endpoints::ui_listener) {
-		match base_path {
-			Some(base_path) => format!(
-				"Your config has a <code>ui</code> section, so the gateway serves the UI. \
-				Open it through your reverse proxy at <code>{base_path}/ui/</code>. {docs}"
+		let (open, url) = match base_path {
+			Some(base_path) => (
+				format!("<code>{base_path}/ui/</code> through your reverse proxy"),
+				format!("{base_path}/ui/"),
 			),
 			None => {
 				let url = format!("{scheme}://{host}:{port}/ui/");
-				format!(
-					"Your config has a <code>ui</code> section, so the gateway serves the UI at \
-					<a href=\"{url}\">{url}</a>. {docs}"
-				)
+				(format!("<a href=\"{url}\">{url}</a>"), url)
 			},
+		};
+		let mut rows = vec![(
+			"Status",
+			status(true, "Enabled", &format!("The UI is served at {open}.")),
+		)];
+		let button = (toggle == Some(UiToggle::Disable)).then(|| {
+			(
+				"disable",
+				"Disable UI",
+				format!(
+					"Remove the ui section from your config file? The gateway stops serving the UI at {url}."
+				),
+				"Disable UI removes the <code>ui</code> section from the config file. The UI then stops being served.".to_owned(),
+			)
+		});
+		if button.is_none() {
+			rows.push((
+				"Turn it off",
+				"Remove the <code>ui</code> section from your config file.".to_owned(),
+			));
 		}
+		(rows, button)
 	} else if config
 		.as_ref()
 		.is_some_and(|config| !config["ui"].is_null())
 	{
-		format!(
-			"Your <code>ui</code> section isn't attached to a gateway. Set <code>ui.gateways</code>, \
-			or add a gateway named <code>default</code>. {docs}"
+		(
+			vec![
+				(
+					"Status",
+					status(
+						false,
+						"Disabled",
+						"Your <code>ui</code> section doesn't match an HTTP gateway in your config file.",
+					),
+				),
+				(
+					"Fix",
+					"List an HTTP gateway in <code>ui.gateways</code>, or add one named <code>default</code>."
+						.to_owned(),
+				),
+			],
+			None,
 		)
 	} else {
-		format!(
-			"Your config has no <code>ui</code> section, so no gateway serves the UI. \
-			Add <code>ui: {{}}</code> to your config, \
-			and the <code>default</code> gateway serves the UI at <code>/ui/</code>. {docs}"
-		)
+		let mut rows = vec![(
+			"Status",
+			status(
+				false,
+				"Disabled",
+				"The UI isn't served. The config file has no <code>ui</code> section.",
+			),
+		)];
+		let button = (toggle == Some(UiToggle::Enable)).then(|| {
+			(
+				"enable",
+				"Enable UI",
+				format!(
+					"Add the ui section to your config file? The gateway starts serving the UI at {}.",
+					enable_url.as_deref().unwrap_or("/ui/")
+				),
+				enable_hint.clone(),
+			)
+		});
+		if button.is_none() {
+			rows.push((
+				"Turn it on",
+				if enable_url.is_some() {
+					"Add <code>ui: {}</code> to your config file."
+				} else {
+					"Add an HTTP gateway named <code>default</code>, then add <code>ui: {}</code> to your config file."
+				}
+				.to_owned(),
+			));
+		}
+		(rows, button)
+	};
+	let rows: String = rows
+		.into_iter()
+		.map(|(label, value)| format!("<dt>{label}</dt><dd>{value}</dd>"))
+		.collect();
+	let ui_docs = "<a href=\"https://agentgateway.dev/docs/standalone/latest/documentation/setup/ui/\">UI docs</a>";
+	let help = format!(
+		"<div class=\"info ui-help\"><span class=\"info-icon\" aria-hidden=\"true\">i</span><div><p>With <code>ui: {{}}</code>, the UI is served by the gateway named <code>default</code>.</p>\
+		<p>These properties are optional:</p><ul>\
+		<li><code>gateways</code>: the gateways that serve the UI. The gateway named <code>default</code> is used when it's not set.</li>\
+		<li><code>basePath</code>: the path prefix a reverse proxy strips, such as <code>/agentgateway</code>.</li>\
+		<li><code>policies</code>: access rules for the UI, such as OIDC, JWT or API keys.</li>\
+		</ul><p>See the {ui_docs} for more information.</p></div></div>"
+	);
+	// The file's `ui` section now, and after the button's change, in a collapsed panel.
+	let ui_yaml = |ui: &Value| {
+		if ui.is_null() {
+			"# No ui section".to_owned()
+		} else {
+			yaml::to_string(&serde_json::json!({ "ui": ui })).map_or_else(
+				|_| "# Couldn't show the ui section".to_owned(),
+				|text| html_escape(text.trim_end()),
+			)
+		}
+	};
+	let now = file
+		.as_ref()
+		.filter(|_| local)
+		.map(|file| format!("<div><h4>Now</h4><pre>{}</pre></div>", ui_yaml(&file["ui"])));
+	// The custom header makes a cross-origin request preflight, which the admin CORS policy rejects.
+	let button = match button {
+		Some((action, label, confirm, hint)) => {
+			let (summary, after) = if action == "enable" {
+				("What enabling the UI does", ui_yaml(&serde_json::json!({})))
+			} else {
+				("What disabling the UI does", ui_yaml(&Value::Null))
+			};
+			let now = now.unwrap_or_default();
+			format!(
+				"<details class=\"preview\"><summary>{summary}</summary><p class=\"ui-note\">{hint}</p>\
+				<div class=\"diff\">{now}<div><h4>After {label}</h4><pre>{after}</pre></div></div>{help}</details>\
+				<div class=\"ui-action\"><button type=\"button\" class=\"ui-toggle\" data-action=\"{action}\" \
+				data-confirm=\"{confirm}\">{label}</button></div>\
+				<script>document.querySelector('.ui-toggle').addEventListener('click', async (event) => {{\
+				const button = event.currentTarget;\
+				if (button.disabled || !confirm(button.dataset.confirm)) return;\
+				button.disabled = true;\
+				try {{\
+				const res = await fetch('/ui/' + button.dataset.action, {{ method: 'POST', headers: {{ 'X-Agentgateway-Admin': '1' }} }});\
+				if (res.ok) return location.reload();\
+				alert(await res.text());\
+				}} catch {{\
+				alert('Couldn\\'t reach agentgateway.');\
+				}}\
+				button.disabled = false;\
+				}});</script>"
+			)
+		},
+		None => now.map_or_else(String::new, |now| {
+			format!(
+				"<details class=\"preview\"><summary>Your config file's <code>ui</code> section</summary>\
+				<div class=\"diff\">{now}</div>{help}</details>"
+			)
+		}),
+	};
+	let info = if xds {
+		format!("<p>See the {ui_docs}.</p>")
+	} else {
+		String::new()
 	};
 	crate::management::admin::dashboard(&format!(
-		"<section class=\"panel\"><h2>agentgateway UI</h2><p>{body}</p></section>"
+		"<section class=\"panel\"><h2>agentgateway UI</h2><dl class=\"ui-info\">{rows}</dl>{info}\
+		{button}</section>"
 	))
 	.map(axum::body::Body::new)
 }
@@ -314,6 +514,168 @@ fn html_escape(text: &str) -> String {
 		.replace('<', "&lt;")
 		.replace('>', "&gt;")
 		.replace('"', "&quot;")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum UiToggle {
+	Enable,
+	Disable,
+}
+
+/// The change the admin page offers: only for a standalone, writable config file whose edit validates.
+async fn ui_toggle(app: &App, file: &Value, config: &Value) -> Option<UiToggle> {
+	let toggle = toggle_state(app, file, config).ok()?;
+	let content = file_config_content(app, &toggled(file, toggle)?)
+		.await
+		.ok()?;
+	validate_file_text(app, &content).await.ok()?;
+	Some(toggle)
+}
+
+/// Which button applies, before the edit is validated. The error says why neither does.
+fn toggle_state(app: &App, file: &Value, config: &Value) -> Result<UiToggle, &'static str> {
+	if app.state.xds.address.is_some()
+		|| app.state.storage.mode == ConfigStoreMode::ReadOnly
+		|| !matches!(app.cfg(), Ok(ConfigSource::File(_)))
+	{
+		return Err("the config isn't a writable config file");
+	}
+	// Only the file holds the `ui` section the buttons edit; gateways may also come from the database.
+	if !file["ui"].is_null() {
+		return runtime_endpoints::ui_listener(config)
+			.map(|_| UiToggle::Disable)
+			.ok_or("the ui section isn't attached to an HTTP gateway");
+	}
+	let mut attached = config.clone();
+	attached["ui"] = Value::Object(Default::default());
+	if !config["ui"].is_null() {
+		Err("the loaded config already has a ui section")
+	} else if runtime_endpoints::ui_listener(&attached).is_some() {
+		Ok(UiToggle::Enable)
+	} else {
+		Err("there's no HTTP gateway named default to serve the UI")
+	}
+}
+
+/// The config file with `ui: {}` added, or `ui` removed.
+fn toggled(file: &Value, toggle: UiToggle) -> Option<Value> {
+	let mut file = if file.is_null() {
+		Value::Object(Default::default())
+	} else {
+		file.clone()
+	};
+	let map = file.as_object_mut()?;
+	match toggle {
+		UiToggle::Enable => map.insert("ui".to_owned(), Value::Object(Default::default())),
+		UiToggle::Disable => map.remove("ui"),
+	};
+	Some(file)
+}
+
+/// Whether a Host is this machine: a loopback name or address, or the admin listener's own IP.
+fn is_local_host(app: &App, host: &str) -> bool {
+	let Ok(authority) = host.parse::<http::uri::Authority>() else {
+		return false;
+	};
+	let host = authority.host();
+	if host.eq_ignore_ascii_case("localhost") {
+		return true;
+	}
+	let Ok(ip) = host
+		.trim_start_matches('[')
+		.trim_end_matches(']')
+		.parse::<std::net::IpAddr>()
+	else {
+		return false;
+	};
+	ip.is_loopback()
+		|| matches!(app.state.admin_addr, crate::Address::SocketAddr(addr) if addr.ip() == ip)
+}
+
+/// Adds `ui: {}` to, or removes `ui` from, the config file for the admin page's buttons.
+async fn toggle_ui(
+	app: &App,
+	headers: &HeaderMap,
+	enable: bool,
+) -> Result<StatusCode, (StatusCode, String)> {
+	// Any site can POST to localhost, so require a header that forces a preflight and a same-origin
+	// Origin. A loopback Host stops DNS rebinding from making a foreign name same-origin.
+	let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+	let host = header(http::header::HOST).filter(|host| is_local_host(app, host));
+	let same_origin = host
+		.zip(header(http::header::ORIGIN))
+		.is_some_and(|(host, origin)| {
+			origin
+				.strip_prefix("http://")
+				.or_else(|| origin.strip_prefix("https://"))
+				== Some(host)
+		});
+	if header(http::HeaderName::from_static("x-agentgateway-admin")) != Some("1") || !same_origin {
+		return Err((
+			StatusCode::FORBIDDEN,
+			"Send this request from the admin page.".to_owned(),
+		));
+	}
+	let plain = |e: ErrorResponse| {
+		let message = e.to_string();
+		(e.into_response().status(), message)
+	};
+	let conflict = || {
+		let action = if enable { "enable" } else { "disable" };
+		(
+			StatusCode::CONFLICT,
+			format!("This config can't {action} the UI. See the agentgateway logs for why."),
+		)
+	};
+	let wanted = if enable {
+		UiToggle::Enable
+	} else {
+		UiToggle::Disable
+	};
+	let file = read_file_config(app).await.map_err(plain)?;
+	let config = loaded_config(&app.state, app.config_resource_store.as_ref())
+		.await
+		.map_err(|e| {
+			// The error can quote env-expanded values, so it stays in the log.
+			tracing::warn!("admin UI toggle: loading config: {e}");
+			(
+				StatusCode::INTERNAL_SERVER_ERROR,
+				"Couldn't read the config.".to_string(),
+			)
+		})?;
+	match toggle_state(app, &file, &config) {
+		Ok(toggle) if toggle == wanted => {},
+		Ok(_) => {
+			let state = if enable { "on" } else { "off" };
+			tracing::warn!("admin UI toggle: the UI is already {state}");
+			return Err(conflict());
+		},
+		Err(reason) => {
+			tracing::warn!("admin UI toggle: {reason}");
+			return Err(conflict());
+		},
+	}
+	let next = toggled(&file, wanted).ok_or_else(conflict)?;
+	let content = file_config_content(app, &next).await.map_err(plain)?;
+	validate_file_text(app, &content).await.map_err(|e| {
+		tracing::warn!("admin UI toggle: validating config: {e}");
+		conflict()
+	})?;
+	fs_err::tokio::write(config_file_path(app).map_err(plain)?, content)
+		.await
+		.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+/// Validates config file text as the gateway loads it, with database resources merged in hybrid mode.
+async fn validate_file_text(app: &App, content: &str) -> anyhow::Result<()> {
+	let expanded = match &app.config_resource_store {
+		Some(store) if app.state.storage.mode == ConfigStoreMode::Hybrid => {
+			crate::config_store::materialize_runtime_config(content, store.list(None).await?)?
+		},
+		_ => crate::types::local::expand_env(content)?,
+	};
+	validate_config_in_task(app, expanded).await
 }
 
 #[derive(Serialize)]
@@ -784,8 +1146,13 @@ async fn write_raw_config(
 }
 
 async fn persist_file_config(app: &App, config_json: &Value) -> Result<(), ErrorResponse> {
-	let file_path = config_file_path(app)?;
-	let current = fs_err::tokio::read_to_string(&file_path)
+	let yaml_file_content = file_config_content(app, config_json).await?;
+	write_validated_config(app, &config_file_path(app)?, yaml_file_content).await
+}
+
+/// The config file text with `config_json` applied, keeping comments where possible.
+async fn file_config_content(app: &App, config_json: &Value) -> Result<String, ErrorResponse> {
+	let current = fs_err::tokio::read_to_string(config_file_path(app)?)
 		.await
 		.map_err(anyhow::Error::from)?;
 	let yaml_file_content = {
@@ -806,7 +1173,7 @@ async fn persist_file_config(app: &App, config_json: &Value) -> Result<(), Error
 			format!("{CONFIG_SCHEMA_HEADER}{content}")
 		}
 	};
-	write_validated_config(app, &file_path, yaml_file_content).await
+	Ok(yaml_file_content)
 }
 
 const RAW_CONFIG_CONTENT_TYPE: &str = "application/yaml";
@@ -2330,6 +2697,46 @@ mod tests {
 				"{uri}"
 			);
 		}
+		// Another Host still gets the link but no buttons, and no site may frame the page.
+		let response = router
+			.clone()
+			.oneshot(
+				axum::extract::Request::builder()
+					.uri("/ui/")
+					.header(http::header::HOST, "gw.example:15000")
+					.extension(AdminListener)
+					.body(axum::body::Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.headers()["x-frame-options"], "DENY");
+		assert_eq!(
+			response.headers()["content-security-policy"],
+			"frame-ancestors 'none'"
+		);
+		let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+			.await
+			.unwrap();
+		let body = String::from_utf8(body.to_vec()).unwrap();
+		assert!(body.contains("http://gw.example:4000/ui/"), "{body}");
+		assert!(!body.contains("class=\"ui-toggle\""), "{body}");
+		// The config preview can show secrets, so only a local Host sees it.
+		assert!(!body.contains("<h4>Now</h4>"), "{body}");
+		assert!(get("/ui/", true).await.1.contains("<h4>Now</h4>"));
+		let response = router
+			.clone()
+			.oneshot(
+				axum::extract::Request::builder()
+					.method(http::Method::POST)
+					.uri("/ui/")
+					.extension(AdminListener)
+					.body(axum::body::Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 		for uri in ["/api/runtime", "/api/config", "/cel"] {
 			assert_eq!(get(uri, true).await.0, StatusCode::NOT_FOUND, "{uri}");
 		}
@@ -2342,10 +2749,11 @@ mod tests {
 		let (status, body) = get("/ui/", true).await;
 		assert_eq!(status, StatusCode::OK);
 		assert!(
-			body.contains("Add <code>ui: {}</code> to your config"),
+			body.contains("Enable UI adds <code>ui: {}</code>"),
 			"{body}"
 		);
 		assert!(body.contains("https://agentgateway.dev/docs/standalone/latest/"));
+		assert!(body.contains("data-action=\"enable\""), "{body}");
 
 		fs_err::write(
 			&path,
@@ -2360,7 +2768,13 @@ mod tests {
 
 		fs_err::write(&path, "gateways:\n  web:\n    port: 4000\nui: {}\n").unwrap();
 		let (_, body) = get("/ui/", true).await;
-		assert!(body.contains("isn't attached to a gateway"), "{body}");
+		assert!(body.contains("doesn't match an HTTP gateway"), "{body}");
+		assert!(!body.contains("class=\"ui-toggle\""), "{body}");
+
+		// A file that doesn't parse isn't reported as having no ui section.
+		fs_err::write(&path, "gateways: [\n").unwrap();
+		let (_, body) = get("/ui/", true).await;
+		assert!(body.contains("Couldn't load the config"), "{body}");
 		fs_err::write(
 			&path,
 			"gateways:\n  default:\n    port: 4000\nui:\n  basePath: /agw\n",
@@ -2368,9 +2782,83 @@ mod tests {
 		.unwrap();
 		let (_, body) = get("/ui/", true).await;
 		assert!(
-			body.contains("reverse proxy at <code>/agw/ui/</code>"),
+			body.contains("<code>/agw/ui/</code> through your reverse proxy"),
 			"{body}"
 		);
+		assert!(body.contains("data-action=\"disable\""), "{body}");
+		// A default gateway without an HTTP listener cannot serve the UI.
+		fs_err::write(
+			&path,
+			"gateways:\n  default:\n    port: 4000\n    listeners:\n    - protocol: TCP\n",
+		)
+		.unwrap();
+		let (_, body) = get("/ui/", true).await;
+		assert!(!body.contains("class=\"ui-toggle\""), "{body}");
+		fs_err::write(&path, "gateways:\n  default:\n    port: 4000\n").unwrap();
+
+		let post = |uri: &'static str, header: bool, origin: &'static str| {
+			let router = router.clone();
+			async move {
+				let mut req = axum::extract::Request::builder()
+					.method(http::Method::POST)
+					.uri(uri)
+					.header(http::header::HOST, "localhost:15000")
+					.header(http::header::ORIGIN, origin)
+					.extension(AdminListener);
+				if header {
+					req = req.header("x-agentgateway-admin", "1");
+				}
+				let req = req.body(axum::body::Body::empty()).unwrap();
+				router.oneshot(req).await.unwrap().status()
+			}
+		};
+		let ok_origin = "http://localhost:15000";
+		assert_eq!(
+			post("/ui/enable", false, ok_origin).await,
+			StatusCode::FORBIDDEN
+		);
+		assert_eq!(
+			post("/ui/enable", true, "http://evil.example").await,
+			StatusCode::FORBIDDEN
+		);
+		assert_eq!(
+			post("/ui/disable", true, ok_origin).await,
+			StatusCode::CONFLICT
+		);
+		assert_eq!(
+			post("/ui/enable", true, ok_origin).await,
+			StatusCode::NO_CONTENT
+		);
+		let written: Value = yaml::from_str(&fs_err::read_to_string(&path).unwrap()).unwrap();
+		assert_eq!(written["ui"], serde_json::json!({}));
+		let (_, body) = get("/ui/", true).await;
+		assert!(body.contains("data-action=\"disable\""), "{body}");
+		assert_eq!(
+			post("/ui/enable", true, ok_origin).await,
+			StatusCode::CONFLICT
+		);
+		assert_eq!(
+			post("/ui/disable", true, ok_origin).await,
+			StatusCode::NO_CONTENT
+		);
+		let written: Value = yaml::from_str(&fs_err::read_to_string(&path).unwrap()).unwrap();
+		assert!(written.get("ui").is_none(), "{written}");
+		let (status, message) = toggle_ui(&app, &HeaderMap::new(), true).await.unwrap_err();
+		assert_eq!(status, StatusCode::FORBIDDEN);
+		assert_eq!(message, "Send this request from the admin page.");
+		// DNS rebinding makes a foreign name same-origin, so its Host is refused.
+		let mut headers = HeaderMap::new();
+		headers.insert(
+			http::header::HOST,
+			"attacker.example:15000".parse().unwrap(),
+		);
+		headers.insert(
+			http::header::ORIGIN,
+			"http://attacker.example:15000".parse().unwrap(),
+		);
+		headers.insert("x-agentgateway-admin", "1".parse().unwrap());
+		let (status, _) = toggle_ui(&app, &headers, true).await.unwrap_err();
+		assert_eq!(status, StatusCode::FORBIDDEN);
 
 		// A build without the UI keeps the plain admin index.
 		let no_ui = super::router(
@@ -2429,7 +2917,90 @@ mod tests {
 			.unwrap();
 		let body = String::from_utf8(body.to_vec()).unwrap();
 		assert!(body.contains("gets its config over XDS"), "{body}");
-		assert!(!body.contains("ui: {}"), "{body}");
+		assert!(
+			!body.contains("ui: {}") && !body.contains("class=\"ui-toggle\""),
+			"{body}"
+		);
+	}
+
+	#[tokio::test]
+	async fn admin_toggles_validate_the_hybrid_config() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		fs_err::write(&path, "{}\n").unwrap();
+		let mut app = test_app(false);
+		let state = Arc::get_mut(&mut app.state).unwrap();
+		state.storage.mode = ConfigStoreMode::Hybrid;
+		state.xds.local_config = Some(ConfigSource::File(path.clone()));
+		app.config_resource_store = Some(
+			crate::config_store::setup(&crate::database::DatabaseConfig {
+				url: format!("sqlite://{}", dir.path().join("config.db").display()),
+				max_connections: None,
+			})
+			.await
+			.unwrap(),
+		);
+		let router = router(
+			app.state.clone(),
+			app.model_catalog.clone(),
+			app.config_resource_store.clone(),
+			app.resource_manager.clone(),
+			&TEST_UI_ASSETS,
+		);
+		let send = |method: &'static str, uri: &'static str, body: &'static str, admin: bool| {
+			let router = router.clone();
+			async move {
+				let mut req = axum::extract::Request::builder()
+					.method(method)
+					.uri(uri)
+					.header(http::header::HOST, "localhost:15000")
+					.header(http::header::ORIGIN, "http://localhost:15000")
+					.header("x-agentgateway-admin", "1")
+					.header("content-type", "application/json")
+					.body(axum::body::Body::from(body))
+					.unwrap();
+				if admin {
+					req.extensions_mut().insert(AdminListener);
+				}
+				let response = router.oneshot(req).await.unwrap();
+				let status = response.status();
+				let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+					.await
+					.unwrap();
+				(status, String::from_utf8(body.to_vec()).unwrap())
+			}
+		};
+
+		// The default gateway lives only in the database; the merged config can still attach the UI.
+		let (status, body) = send(
+			"PUT",
+			"/api/config/resources/traffic.gateway",
+			r#"{"resources":[{"value":{"name":"default","port":4000}}]}"#,
+			false,
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		let (_, body) = send("GET", "/ui/", "", true).await;
+		assert!(body.contains("data-action=\"enable\""), "{body}");
+		let (status, body) = send("POST", "/ui/enable", "", true).await;
+		assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+		// Database UI policies need the file's ui section, so it cannot be removed.
+		let (status, body) = send(
+			"PUT",
+			"/api/config/resources/ui.policy/csrf",
+			r#"{"value":{}}"#,
+			false,
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		let (_, body) = send("GET", "/ui/", "", true).await;
+		assert!(body.contains("The UI is served at"), "{body}");
+		assert!(!body.contains("class=\"ui-toggle\""), "{body}");
+		let (status, _) = send("POST", "/ui/disable", "", true).await;
+		assert_eq!(status, StatusCode::CONFLICT);
+		let written: Value = yaml::from_str(&fs_err::read_to_string(&path).unwrap()).unwrap();
+		assert_eq!(written["ui"], serde_json::json!({}));
 	}
 
 	#[tokio::test]

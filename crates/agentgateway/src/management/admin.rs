@@ -332,6 +332,14 @@ pub(crate) fn dashboard(notice: &str) -> Response {
 		CONTENT_TYPE,
 		HeaderValue::from_static("text/html; charset=utf-8"),
 	);
+	// The page has buttons that change config, so no other site may frame it.
+	response
+		.headers_mut()
+		.insert("x-frame-options", HeaderValue::from_static("DENY"));
+	response.headers_mut().insert(
+		"content-security-policy",
+		HeaderValue::from_static("frame-ancestors 'none'"),
+	);
 
 	response
 }
