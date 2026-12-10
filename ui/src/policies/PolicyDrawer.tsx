@@ -15,12 +15,14 @@ import type {
 	LocalPolicyList_ConcurrencyLimit,
 	LoggingPolicy,
 	RetryPolicy,
+	TCP,
 	TimeoutPolicy,
 	TracingConfig
 } from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { BackendTcpPolicyEditor } from '@/policies/BackendTcpPolicyEditor';
 import { BasicAuthPolicyEditor } from '@/policies/BasicAuthPolicyEditor';
 import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
@@ -60,6 +62,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'tcp'
 	| 'delay'
 	| 'concurrencyLimit'
 	| 'basicAuth'
@@ -409,6 +412,14 @@ function CustomPolicyEditor(
 					<DelayPolicyEditor
 						formId={props.formId}
 						delay={props.policyValue as DelayPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'tcp' ? (
+					<BackendTcpPolicyEditor
+						formId={props.formId}
+						tcp={props.policyValue as TCP | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

@@ -11,6 +11,7 @@ import {
 	KeyRound,
 	Layers,
 	LockKeyhole,
+	Plug,
 	Repeat,
 	ScrollText,
 	Send,
@@ -34,6 +35,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'tcp'
 				| 'delay'
 				| 'concurrencyLimit'
 				| 'basicAuth'
@@ -121,6 +123,7 @@ export const policyUi: Partial<
 		customEditor: 'remoteRateLimit'
 	},
 	retry: { title: 'Retry', icon: Repeat, customEditor: 'retry' },
+	tcp: { title: 'TCP', icon: Plug, customEditor: 'tcp' },
 	timeout: { title: 'Timeout', icon: Clock3, customEditor: 'timeout' },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
 	transformations: {
