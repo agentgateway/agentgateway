@@ -1767,6 +1767,7 @@ impl Route {
 			service_port: u16::try_from(s.service_port)
 				.map_err(|_| ProtoError::Generic(format!("invalid service_port {}", s.service_port)))?,
 			name,
+			description: None,
 			hostnames: s.hostnames.iter().map(strng::new).collect(),
 			matches: s
 				.matches

@@ -204,6 +204,7 @@ fn admin_router(state: Arc<AdminState>, ui_assets: &'static include_dir::Dir<'st
 		.route("/debug/tasks", get(handle_tokio_tasks))
 		.route("/debug/trace", post(handle_debug_trace))
 		.route("/config_dump", get(handle_config_dump))
+		.route("/mcp_routes", get(handle_mcp_routes))
 		.route("/logging", post(handle_logging))
 		.with_state(state.clone());
 
@@ -262,6 +263,7 @@ pub(crate) async fn handle_dashboard(_req: Request) -> Response {
 		("memory", "dump allocator and process memory statistics"),
 		("quitquitquit", "shut down the server"),
 		("config_dump", "dump the current agentgateway configuration"),
+		("mcp_routes", "list configured MCP routes and metadata"),
 		("logging", "query/changing logging levels"),
 	];
 
@@ -515,6 +517,20 @@ async fn handle_tokio_tasks(
 		::http::Response::builder()
 			.status(hyper::StatusCode::INTERNAL_SERVER_ERROR)
 			.body("task dump is not available".into())
+			.expect("builder with known status code should not fail"),
+	)
+}
+
+async fn handle_mcp_routes(
+	AxumState(state): AxumState<Arc<AdminState>>,
+) -> Result<Response, AdminError> {
+	let routes = state.stores.read_binds().mcp_routes();
+	let body = serde_json::to_string_pretty(&serde_json::json!({ "routes": routes }))?;
+	Ok(
+		::http::Response::builder()
+			.status(hyper::StatusCode::OK)
+			.header(hyper::header::CONTENT_TYPE, "application/json")
+			.body(body.into())
 			.expect("builder with known status code should not fail"),
 	)
 }

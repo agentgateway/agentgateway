@@ -261,6 +261,7 @@ pub fn basic_named_route(target: Strng) -> Route {
 			rule_name: None,
 			kind: None,
 		},
+		description: None,
 		hostnames: Default::default(),
 		matches: vec![RouteMatch {
 			headers: vec![],
