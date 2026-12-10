@@ -141,7 +141,7 @@ pub mod request {
 				top_k: None,
 				stop_sequences,
 				stream: stream.unwrap_or_default(),
-				speed: service_tier.and_then(|tier| reader.read_speed(tier)),
+				speed: service_tier.and_then(|tier| reader.read_speed(&tier)),
 				reasoning: Reasoning {
 					mode: None,
 					effort: reasoning_effort
@@ -152,7 +152,8 @@ pub mod request {
 				tools,
 				tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
 				parallel_tool_calls,
-				metadata: user.map_or_default(|user| BTreeMap::from([("user_id".to_string(), user)])),
+				user_id: user,
+				metadata: BTreeMap::new(),
 				cache: None,
 			})
 		}
@@ -219,20 +220,24 @@ pub mod request {
 					if name.is_some() {
 						self.dropped.unread(name_path);
 					}
-					let parts = match content {
+					let (parts, plain) = match content {
 						completions::RequestSystemMessageContent::Text(text) => {
-							vec![plain_part(location, text)]
+							(vec![plain_part(location, text)], true)
 						},
-						completions::RequestSystemMessageContent::Array(parts) => text_parts(
-							location,
-							parts
-								.into_iter()
-								.map(|completions::RequestSystemMessageContentPart::Text(text)| text),
+						completions::RequestSystemMessageContent::Array(parts) => (
+							text_parts(
+								location,
+								parts
+									.into_iter()
+									.map(|completions::RequestSystemMessageContentPart::Text(text)| text),
+							),
+							false,
 						),
 					};
 					ItemKind::Message {
 						role: Role::System,
 						parts,
+						plain,
 					}
 				},
 				completions::RequestMessage::Developer(completions::RequestDeveloperMessage {
@@ -242,35 +247,42 @@ pub mod request {
 					if name.is_some() {
 						self.dropped.unread(name_path);
 					}
-					let parts = match content {
+					let (parts, plain) = match content {
 						completions::RequestDeveloperMessageContent::Text(text) => {
-							vec![plain_part(location, text)]
+							(vec![plain_part(location, text)], true)
 						},
-						completions::RequestDeveloperMessageContent::Array(parts) => text_parts(
-							location,
-							parts
-								.into_iter()
-								.map(|completions::RequestDeveloperMessageContentPart::Text(text)| text),
+						completions::RequestDeveloperMessageContent::Array(parts) => (
+							text_parts(
+								location,
+								parts
+									.into_iter()
+									.map(|completions::RequestDeveloperMessageContentPart::Text(text)| text),
+							),
+							false,
 						),
 					};
 					ItemKind::Message {
 						role: Role::Developer,
 						parts,
+						plain,
 					}
 				},
 				completions::RequestMessage::User(completions::RequestUserMessage { content, name }) => {
 					if name.is_some() {
 						self.dropped.unread(name_path);
 					}
-					let parts = match content {
-						completions::RequestUserMessageContent::Text(text) => vec![plain_part(location, text)],
+					let (parts, plain) = match content {
+						completions::RequestUserMessageContent::Text(text) => {
+							(vec![plain_part(location, text)], true)
+						},
 						completions::RequestUserMessageContent::Array(parts) => {
-							self.read_user_parts(location, parts)
+							(self.read_user_parts(location, parts), false)
 						},
 					};
 					ItemKind::Message {
 						role: Role::User,
 						parts,
+						plain,
 					}
 				},
 				completions::RequestMessage::Assistant(message) => {
@@ -307,6 +319,7 @@ pub mod request {
 					ItemKind::Message {
 						role: Role::User,
 						parts: vec![plain_part(location, text)],
+						plain: true,
 					}
 				},
 			};
@@ -353,6 +366,10 @@ pub mod request {
 				});
 			}
 
+			let plain = matches!(
+				content,
+				Some(completions::RequestAssistantMessageContent::Text(_))
+			) && refusal.is_none();
 			let mut parts = match content {
 				None => Vec::new(),
 				Some(completions::RequestAssistantMessageContent::Text(text)) => {
@@ -382,12 +399,13 @@ pub mod request {
 					kind: ItemKind::Message {
 						role: Role::Assistant,
 						parts,
+						plain,
 					},
 				});
 			}
 
 			for call in tool_calls.into_iter().flatten() {
-				let (id, name, arguments) = match call {
+				let (id, name, arguments, custom) = match call {
 					completions::MessageToolCalls::Function(call) => {
 						// A Gemini thought signature rides in a reasoning item placed before its tool call.
 						if let Some(signature) = call.thought_signature() {
@@ -399,11 +417,11 @@ pub mod request {
 								},
 							});
 						}
-						(call.id, call.function.name, call.function.arguments)
+						(call.id, call.function.name, call.function.arguments, false)
 					},
 					// A custom call carries free-form text, which stays as the call's arguments.
 					completions::MessageToolCalls::Custom(call) => {
-						(call.id, call.custom.name, call.custom.input)
+						(call.id, call.custom.name, call.custom.input, true)
 					},
 				};
 				history.push(Item {
@@ -412,6 +430,7 @@ pub mod request {
 						id,
 						name,
 						arguments,
+						custom,
 						cache: None,
 					},
 				});
@@ -469,8 +488,8 @@ pub mod request {
 			out
 		}
 
-		fn read_speed(&mut self, tier: completions::ServiceTier) -> Option<Speed> {
-			let speed = super::read_speed(&tier);
+		fn read_speed(&mut self, tier: &completions::ServiceTier) -> Option<Speed> {
+			let speed = super::read_speed(tier);
 			if speed.is_none() {
 				self.dropped.unread("service_tier");
 			}
@@ -490,10 +509,10 @@ pub mod request {
 				},
 				completions::ToolChoiceOption::Function(completions::NamedToolChoice {
 					function: completions::FunctionName { name },
-				})
-				| completions::ToolChoiceOption::Custom(ChatCompletionNamedToolChoiceCustom {
-					custom: CustomName { name },
 				}) => ToolChoice::Tool(name),
+				completions::ToolChoiceOption::Custom(ChatCompletionNamedToolChoiceCustom {
+					custom: CustomName { name },
+				}) => ToolChoice::Custom(name),
 				completions::ToolChoiceOption::AllowedTools(_) => {
 					self.dropped.unread("tool_choice");
 					return None;
@@ -574,15 +593,31 @@ pub mod request {
 		})
 	}
 
+	#[derive(Debug, Clone, Copy, Default)]
+	pub struct RequestOptions {
+		/// Bypass model and part restrictions on cache breakpoints.
+		pub keep_cache_breakpoints: bool,
+		pub separate_assistant_messages: bool,
+		/// Bypass model and tool-use restrictions on reasoning effort.
+		pub keep_reasoning_effort: bool,
+	}
+
 	impl WriteFromIr<ir::Request> for completions::Request {
-		type Context<'a> = &'a mut Drops;
+		type Context<'a> = (RequestOptions, &'a mut Drops);
 		type Error = AIError;
 
 		/// Instructions become a leading system message, preserving plain text or separate parts.
-		fn from_ir(req: ir::Request, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
+		fn from_ir(
+			req: ir::Request,
+			(options, dropped): Self::Context<'_>,
+		) -> Result<Self, Self::Error> {
 			let mut writer = Writer {
 				dropped,
-				supports_cache: supports_prompt_cache_breakpoint(req.model.as_deref().unwrap_or_default()),
+				supports_cache: options.keep_cache_breakpoints
+					|| supports_prompt_cache_breakpoint(req.model.as_deref().unwrap_or_default()),
+				keep_cache_breakpoints: options.keep_cache_breakpoints,
+				separate_assistant_messages: options.separate_assistant_messages,
+				keep_reasoning_effort: options.keep_reasoning_effort,
 			};
 			let ir::Request {
 				model,
@@ -595,7 +630,8 @@ pub mod request {
 				stream,
 				reasoning,
 				output_format,
-				mut metadata,
+				user_id,
+				metadata,
 				tools,
 				tool_choice,
 				parallel_tool_calls,
@@ -604,12 +640,17 @@ pub mod request {
 				speed,
 			} = req;
 
-			let request_messages = writer.messages(instructions, history);
+			let request_messages = writer.messages(instructions, history)?;
 			let tools = writer.tools(tools, tool_choice.as_ref())?;
 			let model_name = model.as_deref().unwrap_or_default();
-			let tools_require_no_reasoning =
-				!tools.is_empty() && conversion::chat_completions_tools_require_no_reasoning(model_name);
+			let tools_require_no_reasoning = !writer.keep_reasoning_effort
+				&& !tools.is_empty()
+				&& conversion::chat_completions_tools_require_no_reasoning(model_name);
 			let reasoning_effort = writer.reasoning(model_name, reasoning, tools_require_no_reasoning);
+
+			for key in metadata.keys() {
+				writer.dropped.unsupported(|| format!("metadata.{key}"));
+			}
 
 			let max_completion_tokens = max_output_tokens
 				.map(|tokens| {
@@ -620,8 +661,6 @@ pub mod request {
 					})
 				})
 				.transpose()?;
-
-			let user = metadata.remove("user_id");
 
 			// OpenAI rejects `tool_choice` and `parallel_tool_calls` without tools. A choice that
 			// requires a tool is still sent, so the provider reports the error.
@@ -649,9 +688,6 @@ pub mod request {
 			if cache.is_some() {
 				writer.dropped.unsupported("cache_control");
 			}
-			for key in metadata.keys() {
-				writer.dropped.unsupported(|| format!("metadata.{key}"));
-			}
 
 			Ok(Self {
 				model,
@@ -659,7 +695,7 @@ pub mod request {
 				temperature,
 				top_p,
 				max_completion_tokens,
-				user,
+				user: user_id,
 				stop: (!stop_sequences.is_empty())
 					.then_some(completions::Stop::StringArray(stop_sequences)),
 				stream: Some(stream),
@@ -681,6 +717,9 @@ pub mod request {
 	struct Writer<'a> {
 		dropped: &'a mut Drops,
 		supports_cache: bool,
+		keep_cache_breakpoints: bool,
+		separate_assistant_messages: bool,
+		keep_reasoning_effort: bool,
 	}
 
 	impl Writer<'_> {
@@ -688,12 +727,18 @@ pub mod request {
 			&mut self,
 			instructions: Option<Instructions>,
 			history: Vec<Item>,
-		) -> Vec<completions::RequestMessage> {
+		) -> Result<Vec<completions::RequestMessage>, AIError> {
 			let mut out = Vec::with_capacity(usize::from(instructions.is_some()) + history.len());
 			out.extend(instructions.map(|instructions| self.instructions(instructions)));
+			// TODO(mk): Preserve Gemini call signatures across intervening user turns.
 			for Turn { side, items } in turns(history) {
 				match side {
-					Side::User => self.user_turn(items, &mut out),
+					Side::User => self.user_turn(items, &mut out)?,
+					Side::Assistant if self.separate_assistant_messages => {
+						for items in separate_messages(items) {
+							self.assistant_turn(items, &mut out);
+						}
+					},
 					Side::Assistant => self.assistant_turn(items, &mut out),
 					Side::System => {
 						for item in items {
@@ -702,7 +747,7 @@ pub mod request {
 					},
 				}
 			}
-			out
+			Ok(out)
 		}
 
 		/// Keeps the client's shape: a string stays a string, blocks stay separate parts.
@@ -784,7 +829,7 @@ pub mod request {
 					Some(effort.unwrap_or_else(|| ReasoningField::new(*fallback_effort, tokens.path)))
 				},
 			};
-			if !conversion::supports_reasoning_effort(model) {
+			if !self.keep_reasoning_effort && !conversion::supports_reasoning_effort(model) {
 				// The display belongs to the mode, so it needs no drop of its own.
 				if let Some(mode) = mode {
 					self.dropped.unsupported(mode.path);
@@ -842,9 +887,15 @@ pub mod request {
 					},
 				}
 			}
-			// A choice of a tool the client never declared is left for the provider to refuse.
+			// Leave undeclared names to the provider. A surviving function can share a dropped tool's name.
 			let forced_tool_dropped = match choice {
-				Some(ToolChoice::Tool(name)) => dropped_names.contains(name),
+				Some(ToolChoice::Tool(name)) => {
+					dropped_names.contains(name)
+						&& !out.iter().any(
+							|tool| matches!(tool, completions::Tool::Function(tool) if tool.function.name == *name),
+						)
+				},
+				Some(ToolChoice::Custom(_)) => true,
 				Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
 				Some(ToolChoice::Auto | ToolChoice::None) | None => false,
 			};
@@ -858,11 +909,15 @@ pub mod request {
 
 		/// Tool results become tool messages ahead of the user's own messages, so each follows the
 		/// assistant turn that made the call.
-		fn user_turn(&mut self, turn: Vec<Item>, out: &mut Vec<completions::RequestMessage>) {
+		fn user_turn(
+			&mut self,
+			turn: Vec<Item>,
+			out: &mut Vec<completions::RequestMessage>,
+		) -> Result<(), AIError> {
 			let mut messages = Vec::new();
 			for Item { location, kind } in turn {
 				match kind {
-					ItemKind::Message { parts, .. } => messages.push(parts),
+					ItemKind::Message { parts, plain, .. } => messages.push((parts, plain)),
 					ItemKind::ToolResult {
 						call_id,
 						content,
@@ -884,16 +939,27 @@ pub mod request {
 					| ItemKind::ToolCall { .. } => unreachable!("assistant items are not in a user turn"),
 				}
 			}
-			for parts in messages {
-				self.user_message(parts, out);
+			for (parts, plain) in messages {
+				self.user_message(parts, plain, out)?;
 			}
+			Ok(())
 		}
 
 		fn user_message(
 			&mut self,
 			parts: Vec<(Location, Part)>,
+			plain: bool,
 			out: &mut Vec<completions::RequestMessage>,
-		) {
+		) -> Result<(), AIError> {
+			if let Some(text) = plain_text(plain, &parts) {
+				out.push(completions::RequestMessage::User(
+					completions::RequestUserMessage {
+						content: completions::RequestUserMessageContent::Text(text),
+						name: None,
+					},
+				));
+				return Ok(());
+			}
 			let mut content = Vec::with_capacity(parts.len());
 			for (location, part) in parts {
 				let path = || location.to_string();
@@ -903,26 +969,43 @@ pub mod request {
 							self.text(text, path),
 						));
 					},
-					Part::Image { source, cache, .. } => {
+					Part::Image {
+						source,
+						detail,
+						cache,
+					} => {
 						// OpenAI rejects cache breakpoints on image parts, though the schema has one.
-						if cache.is_some() {
-							self
-								.dropped
-								.unsupported(|| format!("{location}.cache_control"));
-						}
+						let prompt_cache_breakpoint = if self.keep_cache_breakpoints {
+							self.breakpoint(cache, || format!("{location}.cache_control"))
+						} else {
+							if cache.is_some() {
+								self
+									.dropped
+									.unsupported(|| format!("{location}.cache_control"));
+							}
+							None
+						};
 						match image_url(source) {
 							Some(url) => content.push(completions::RequestUserMessageContentPart::ImageUrl(
 								completions::RequestMessageContentPartImage {
-									image_url: completions::ImageUrl { url, detail: None },
-									prompt_cache_breakpoint: None,
+									image_url: completions::ImageUrl {
+										url,
+										detail: detail.map(Into::into),
+									},
+									prompt_cache_breakpoint,
 								},
 							)),
 							None => self.dropped.unsupported(path),
 						}
 					},
-					Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
+					Part::Document(_) => self.dropped.unsupported(path),
+					Part::File(file) => {
+						let part = self.file(file, path)?;
+						content.push(completions::RequestUserMessageContentPart::File(part));
+					},
 				}
 			}
+			// TODO(mk): Preserve empty user messages on the Responses route.
 			if !content.is_empty() {
 				out.push(completions::RequestMessage::User(
 					completions::RequestUserMessage {
@@ -931,6 +1014,38 @@ pub mod request {
 					},
 				));
 			}
+			Ok(())
+		}
+
+		fn file(
+			&mut self,
+			file: File,
+			path: impl FnOnce() -> String,
+		) -> Result<completions::RequestMessageContentPartFile, AIError> {
+			let File {
+				data,
+				id,
+				url,
+				filename,
+				cache,
+			} = file;
+			let data = data
+				.filter(|data| !data.is_empty())
+				.or_else(|| url.filter(|url| url.starts_with("data:")));
+			let id = id.filter(|id| !id.is_empty());
+			if data.is_none() && id.is_none() {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"input_file requires file_data, file_id, or a data URL in file_url for completions"
+				)));
+			}
+			Ok(completions::RequestMessageContentPartFile {
+				file: completions::FileObject {
+					file_data: data,
+					file_id: id,
+					filename,
+				},
+				prompt_cache_breakpoint: self.breakpoint(cache, path),
+			})
 		}
 
 		/// A string result stays a string unless it keeps a cache mark. Media and unread parts are
@@ -1009,29 +1124,55 @@ pub mod request {
 		}
 
 		fn system_message(&mut self, item: Item, out: &mut Vec<completions::RequestMessage>) {
-			let ItemKind::Message { parts, .. } = item.kind else {
+			let ItemKind::Message { role, parts, plain } = item.kind else {
 				unreachable!("only messages are on the system side");
 			};
+			let text = plain_text(plain, &parts);
 			let mut content = Vec::with_capacity(parts.len());
-			for (location, part) in parts {
-				let path = || location.to_string();
-				match part {
-					Part::Text(text) => {
-						content.push(completions::RequestSystemMessageContentPart::Text(
-							self.text(text, path),
-						));
-					},
-					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
+			if text.is_none() {
+				for (location, part) in parts {
+					let path = || location.to_string();
+					match part {
+						Part::Text(text) => content.push(self.text(text, path)),
+						Part::Image { .. } | Part::Document(_) | Part::File(_) => {
+							self.dropped.unsupported(path);
+						},
+					}
+				}
+				if content.is_empty() {
+					return;
 				}
 			}
-			if !content.is_empty() {
-				out.push(completions::RequestMessage::System(
-					completions::RequestSystemMessage {
-						content: completions::RequestSystemMessageContent::Array(content),
+			let message = match role {
+				Role::Developer => {
+					completions::RequestMessage::Developer(completions::RequestDeveloperMessage {
+						content: match text {
+							Some(text) => completions::RequestDeveloperMessageContent::Text(text),
+							None => completions::RequestDeveloperMessageContent::Array(
+								content
+									.into_iter()
+									.map(completions::RequestDeveloperMessageContentPart::Text)
+									.collect(),
+							),
+						},
 						name: None,
+					})
+				},
+				Role::System => completions::RequestMessage::System(completions::RequestSystemMessage {
+					content: match text {
+						Some(text) => completions::RequestSystemMessageContent::Text(text),
+						None => completions::RequestSystemMessageContent::Array(
+							content
+								.into_iter()
+								.map(completions::RequestSystemMessageContentPart::Text)
+								.collect(),
+						),
 					},
-				));
-			}
+					name: None,
+				}),
+				Role::User | Role::Assistant => unreachable!("only system and developer turns are here"),
+			};
+			out.push(message);
 		}
 
 		/// One assistant message for the whole turn. Chat Completions carries one reasoning text per
@@ -1044,10 +1185,21 @@ pub mod request {
 			let mut tool_calls = Vec::new();
 			let mut reasoning_content: Option<String> = None;
 			let mut signatures = Vec::new();
+			let mut plain_content = None;
+			let message_count = turn
+				.iter()
+				.filter(|item| matches!(item.kind, ItemKind::Message { .. }))
+				.count();
 			for Item { location, kind } in turn {
 				let path = || location.to_string();
 				match kind {
-					ItemKind::Message { parts, .. } => {
+					ItemKind::Message { parts, plain, .. } => {
+						if message_count == 1
+							&& let Some(text) = plain_text(plain, &parts)
+						{
+							plain_content = Some(text);
+							continue;
+						}
 						for (location, part) in parts {
 							let path = || location.to_string();
 							match part {
@@ -1066,6 +1218,7 @@ pub mod request {
 						id,
 						name,
 						arguments,
+						custom,
 						cache,
 					} => {
 						if cache.is_some() {
@@ -1073,6 +1226,12 @@ pub mod request {
 								.dropped
 								.unsupported(|| format!("{location}.cache_control"));
 						}
+						// A custom call goes out as a function call, whose arguments must be JSON.
+						let arguments = if custom {
+							serde_json::Value::String(arguments).to_string()
+						} else {
+							arguments
+						};
 						tool_calls.push(completions::MessageToolCall {
 							id,
 							function: completions::FunctionCall { name, arguments },
@@ -1126,13 +1285,17 @@ pub mod request {
 					self.dropped.unsupported(|| location.to_string());
 				}
 			}
-			if content.is_empty() && tool_calls.is_empty() && reasoning_content.is_none() {
+			let content = match plain_content {
+				Some(text) => Some(completions::RequestAssistantMessageContent::Text(text)),
+				None => (!content.is_empty())
+					.then_some(completions::RequestAssistantMessageContent::Array(content)),
+			};
+			if content.is_none() && tool_calls.is_empty() && reasoning_content.is_none() {
 				return;
 			}
 			out.push(completions::RequestMessage::Assistant(
 				completions::RequestAssistantMessage {
-					content: (!content.is_empty())
-						.then_some(completions::RequestAssistantMessageContent::Array(content)),
+					content,
 					tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
 					reasoning_content,
 					reasoning_signature,
@@ -1174,6 +1337,67 @@ pub mod request {
 		}
 	}
 
+	/// Responses reasoning belongs with the following message. Gemini signatures belong with
+	/// their matching calls, even when they appear elsewhere in the turn.
+	fn separate_messages(items: Vec<Item>) -> Vec<Vec<Item>> {
+		let mut carriers: HashMap<String, Vec<Item>> = HashMap::new();
+		let mut rest = Vec::with_capacity(items.len());
+		for item in items {
+			match &item.kind {
+				ItemKind::Reasoning { signature, .. } => match GeminiThoughtSignature::decode(signature) {
+					Some(carrier) => carriers.entry(carrier.call_id).or_default().push(item),
+					None => rest.push(item),
+				},
+				_ => rest.push(item),
+			}
+		}
+		let mut groups: Vec<Vec<Item>> = Vec::new();
+		let mut joins_previous = false;
+		for item in rest {
+			let message = matches!(item.kind, ItemKind::Message { .. });
+			let after_reasoning = message
+				&& joins_previous
+				&& groups.last().is_some_and(|group| {
+					group
+						.iter()
+						.all(|item| matches!(item.kind, ItemKind::Reasoning { .. }))
+				});
+			if (message && !after_reasoning) || !joins_previous {
+				groups.push(Vec::new());
+			}
+			let group = groups.last_mut().expect("a group was just pushed");
+			if let ItemKind::ToolCall { id, .. } = &item.kind
+				&& let Some(carriers) = carriers.get_mut(id)
+				&& !carriers.is_empty()
+			{
+				group.push(carriers.remove(0));
+			}
+			group.push(item);
+			joins_previous = !message;
+		}
+		// Keep unmatched signatures so the writer can report each drop.
+		let mut unmatched: Vec<_> = carriers.into_values().flatten().collect();
+		unmatched.sort_unstable_by_key(|item| (item.location.index, item.location.part));
+		groups.extend(unmatched.into_iter().map(|item| vec![item]));
+		groups
+	}
+
+	fn plain_text(plain: bool, parts: &[(Location, Part)]) -> Option<String> {
+		match parts {
+			[
+				(
+					_,
+					Part::Text(TextPart {
+						text,
+						citations: None,
+						cache: None,
+					}),
+				),
+			] if plain => Some(text.clone()),
+			_ => None,
+		}
+	}
+
 	fn image_url(source: Source) -> Option<String> {
 		match source {
 			Source::Base64 { media_type, data } => Some(base64_data_url(&media_type, &data)),
@@ -1187,13 +1411,13 @@ pub mod reply {
 	use std::collections::HashMap;
 
 	use agent_core::strng;
-	use serde_json::{Map, Value};
+	use serde_json::Value;
 
 	use super::stop_reason;
 	use crate::AIError;
 	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{
-		self, Drops, ReadIntoIr, ReplyPart, Speed, StopReason, Usage, WriteFromIr,
+		self, Drops, ReadIntoIr, ReplyPart, Speed, StopReason, ToolArguments, Usage, WriteFromIr,
 	};
 	use crate::types::completions::typed as completions;
 
@@ -1271,8 +1495,7 @@ pub mod reply {
 			if !text.is_empty() || !signature.is_empty() {
 				parts.push(ReplyPart::Reasoning { text, signature });
 			}
-			// Messages refuses an empty text block when the client sends the turn back.
-			if let Some(text) = message.content.filter(|text| !text.is_empty()) {
+			if let Some(text) = message.content {
 				parts.push(ReplyPart::Text {
 					text,
 					citations: Vec::new(),
@@ -1283,13 +1506,10 @@ pub mod reply {
 			}
 
 			for (idx, call) in message.tool_calls.into_iter().flatten().enumerate() {
-				let path = || format!("choices[0].message.tool_calls[{idx}]");
 				let completions::MessageToolCalls::Function(call) = call else {
-					self.dropped.unread(path);
-					continue;
-				};
-				let Some(arguments) = tool_input(&call.function.arguments) else {
-					self.dropped.unread(path);
+					self
+						.dropped
+						.unread(|| format!("choices[0].message.tool_calls[{idx}]"));
 					continue;
 				};
 				// A Gemini thought signature rides in a reasoning part placed before its tool call.
@@ -1300,23 +1520,12 @@ pub mod reply {
 					});
 				}
 				parts.push(ReplyPart::ToolCall {
-					arguments: Value::Object(arguments),
+					arguments: ToolArguments(call.function.arguments),
 					id: call.id,
 					name: call.function.name,
 				});
 			}
 			parts
-		}
-	}
-
-	fn tool_input(arguments: &str) -> Option<Map<String, Value>> {
-		if arguments.trim().is_empty() {
-			return Some(Map::new());
-		}
-		match serde_json::from_str::<Value>(arguments) {
-			Ok(Value::Object(input)) => Some(input),
-			Ok(Value::Null) => Some(Map::new()),
-			_ => None,
 		}
 	}
 
@@ -1406,6 +1615,7 @@ pub mod reply {
 						}
 						signatures.push(signature);
 					},
+					ReplyPart::RedactedReasoning { .. } => self.dropped.unsupported("redacted_reasoning"),
 					ReplyPart::ToolCall {
 						id,
 						name,
@@ -1414,7 +1624,7 @@ pub mod reply {
 						id,
 						function: completions::FunctionCall {
 							name,
-							arguments: arguments.to_string(),
+							arguments: arguments.0,
 						},
 						extra_content: None,
 					}),
@@ -1539,6 +1749,17 @@ impl From<async_openai::types::chat::ImageDetail> for ir::ImageDetail {
 	}
 }
 
+impl From<ir::ImageDetail> for async_openai::types::chat::ImageDetail {
+	fn from(detail: ir::ImageDetail) -> Self {
+		match detail {
+			ir::ImageDetail::Auto => Self::Auto,
+			ir::ImageDetail::Low => Self::Low,
+			ir::ImageDetail::High => Self::High,
+			ir::ImageDetail::Original => Self::Original,
+		}
+	}
+}
+
 impl From<completions::ReasoningEffort> for ir::Effort {
 	fn from(effort: completions::ReasoningEffort) -> Self {
 		match effort {
@@ -1583,6 +1804,7 @@ impl From<ir::ToolChoice> for completions::ToolChoiceOption {
 			ir::ToolChoice::Tool(name) => Self::Function(completions::NamedToolChoice {
 				function: completions::FunctionName { name },
 			}),
+			ir::ToolChoice::Custom(_) => unreachable!("the writer refuses a custom tool choice"),
 		}
 	}
 }
@@ -1606,14 +1828,13 @@ impl From<ir::Effort> for completions::ReasoningEffort {
 impl From<&completions::Usage> for ir::Usage {
 	fn from(usage: &completions::Usage) -> Self {
 		let prompt_details = usage.prompt_tokens_details.as_ref();
+		let completion_details = usage.completion_tokens_details.as_ref();
 		Self {
 			input_tokens: u64::from(usage.prompt_tokens),
 			input_audio_tokens: prompt_details.and_then(|d| d.audio_tokens),
 			output_tokens: u64::from(usage.output_tokens()),
-			output_audio_tokens: usage
-				.completion_tokens_details
-				.as_ref()
-				.and_then(|details| details.audio_tokens),
+			reasoning_tokens: completion_details.and_then(|d| d.reasoning_tokens),
+			output_audio_tokens: completion_details.and_then(|d| d.audio_tokens),
 			cache_read_tokens: prompt_details
 				.and_then(|d| d.cached_tokens)
 				.or(usage.cache_read_input_tokens),
@@ -1632,6 +1853,7 @@ impl From<ir::Usage> for completions::Usage {
 			output_tokens,
 			cache_read_tokens,
 			cache_write_tokens,
+			reasoning_tokens,
 			input_audio_tokens,
 			output_audio_tokens,
 		} = usage;
@@ -1643,9 +1865,10 @@ impl From<ir::Usage> for completions::Usage {
 					cache_write_tokens,
 					..Default::default()
 				});
-		let completion_tokens_details =
-			output_audio_tokens.map(|audio_tokens| completions::UsageCompletionDetails {
-				audio_tokens: Some(audio_tokens),
+		let completion_tokens_details = (reasoning_tokens.is_some() || output_audio_tokens.is_some())
+			.then(|| completions::UsageCompletionDetails {
+				reasoning_tokens,
+				audio_tokens: output_audio_tokens,
 				..Default::default()
 			});
 		Self {
@@ -1668,13 +1891,13 @@ fn token_count(tokens: u64) -> u32 {
 impl From<Speed> for completions::ServiceTier {
 	fn from(speed: Speed) -> Self {
 		match speed {
-			Speed::Fast => completions::ServiceTier::Priority,
-			Speed::Ultrafast => completions::ServiceTier::Ultrafast,
+			Speed::Fast => Self::Priority,
+			Speed::Ultrafast => Self::Ultrafast,
 		}
 	}
 }
 
-pub fn read_speed(tier: &completions::ServiceTier) -> Option<Speed> {
+pub const fn read_speed(tier: &completions::ServiceTier) -> Option<Speed> {
 	match tier {
 		completions::ServiceTier::Priority | completions::ServiceTier::Fast => Some(Speed::Fast),
 		completions::ServiceTier::Ultrafast => Some(Speed::Ultrafast),

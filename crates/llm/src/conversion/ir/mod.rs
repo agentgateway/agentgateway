@@ -44,6 +44,7 @@ pub struct Request {
 	pub stream: bool,
 	pub reasoning: Reasoning,
 	pub output_format: Option<OutputFormat>,
+	pub user_id: Option<String>,
 	pub metadata: BTreeMap<String, String>,
 	pub tools: Vec<Tool>,
 	pub tool_choice: Option<ToolChoice>,
@@ -84,6 +85,9 @@ pub enum ItemKind {
 	Message {
 		role: Role,
 		parts: Vec<(Location, Part)>,
+		/// Preserves the pre-IR choice of string or part array for a single text part.
+		// TODO(mk): Remove once all routes use strings for eligible text.
+		plain: bool,
 	},
 	Reasoning {
 		text: String,
@@ -95,8 +99,9 @@ pub enum ItemKind {
 	ToolCall {
 		id: String,
 		name: String,
-		/// JSON text as the client sent it, which may be incomplete when generation was cut off.
+		/// Verbatim arguments may contain truncated JSON or, for custom tools, free-form text.
 		arguments: String,
+		custom: bool,
 		cache: Option<CacheMark>,
 	},
 	ToolResult {
@@ -415,7 +420,10 @@ pub enum ToolChoice {
 	/// The model must call some tool.
 	Required,
 	None,
+	/// The model must call the named function or provider tool.
 	Tool(String),
+	/// A function with the same name cannot satisfy a custom tool choice.
+	Custom(String),
 }
 
 /// A prompt cache breakpoint on a part, tool or the whole request.
@@ -451,11 +459,38 @@ pub enum ReplyPart {
 		text: String,
 		signature: String,
 	},
+	/// Reasoning the provider encrypted, which a later turn must replay as is.
+	RedactedReasoning {
+		data: String,
+	},
 	ToolCall {
 		id: String,
 		name: String,
-		arguments: Value,
+		arguments: ToolArguments,
 	},
+}
+
+/// Tool-call arguments as the provider sent them, which may be cut off by the token limit or not
+/// JSON at all. Each writer takes the form its API allows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolArguments(pub String);
+
+impl ToolArguments {
+	pub fn into_text(self) -> String {
+		self.0
+	}
+
+	/// The arguments as an object; empty or `null` arguments mean no input.
+	pub fn to_object(&self) -> Option<Value> {
+		if self.0.trim().is_empty() {
+			return Some(Value::Object(serde_json::Map::new()));
+		}
+		match serde_json::from_str::<Value>(&self.0).ok()? {
+			Value::Null => Some(Value::Object(serde_json::Map::new())),
+			input @ Value::Object(_) => Some(input),
+			_ => None,
+		}
+	}
 }
 
 /// A web page the reply text cites.
@@ -483,6 +518,8 @@ pub struct Usage {
 	/// All input tokens, including those read from or written to the cache.
 	pub input_tokens: u64,
 	pub output_tokens: u64,
+	/// Reasoning tokens, counted within `output_tokens`.
+	pub reasoning_tokens: Option<u64>,
 	/// `None` when the provider did not say, which is not the same as zero.
 	pub cache_read_tokens: Option<u64>,
 	pub cache_write_tokens: Option<u64>,

@@ -79,7 +79,7 @@ pub mod from_messages {
 	) -> Result<types::completions::typed::Request, AIError> {
 		let mut dropped = ir::Drops::logged("messages request fields not sent to completions");
 		let request = req.into_ir(&mut dropped)?;
-		completions::Request::from_ir(request, &mut dropped)
+		completions::Request::from_ir(request, (Default::default(), &mut dropped))
 	}
 
 	pub fn translate_response(bytes: &Bytes, model: &str) -> Result<Box<dyn ResponseType>, AIError> {
@@ -143,7 +143,8 @@ pub mod from_messages {
 	) -> Result<messages::MessagesResponse, AIError> {
 		let mut dropped = ir::Drops::logged("completions reply fields not sent to messages");
 		let reply = resp.into_ir(&mut dropped)?;
-		let Ok(response) = messages::MessagesResponse::from_ir(reply, ());
+		let Ok(response) =
+			messages::MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
 		Ok(response)
 	}
 
