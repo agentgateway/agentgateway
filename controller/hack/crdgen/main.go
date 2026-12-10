@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,6 +31,10 @@ const (
 	ifThenOnlyFieldsMarker    = "kubebuilder:validation:IfThenOnlyFields"
 	overrideXValidationMarker = "kubebuilder:validation:OverrideXValidation"
 	controllerGenVersion      = "v0.20.0"
+
+	// quantityPattern only matches strings that resource.ParseQuantity accepts, so a stored
+	// quantity can always be decoded by the typed client.
+	quantityPattern = `^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$`
 )
 
 type pathList []string
@@ -146,6 +151,17 @@ func generateCRDs(paths []string, outputDir string, maxDescLen int, crdVersion s
 	}
 
 	crd.AddKnownTypes(parser)
+	parser.PackageOverrides["k8s.io/apimachinery/pkg/api/resource"] = func(p *crd.Parser, pkg *loader.Package) {
+		p.Schemata[crd.TypeIdent{Name: "Quantity", Package: pkg}] = apiextensionsv1.JSONSchemaProps{
+			XIntOrString: true,
+			AnyOf: []apiextensionsv1.JSONSchemaProps{
+				{Type: "integer"},
+				{Type: "string"},
+			},
+			Pattern: quantityPattern,
+		}
+	}
+	boundIntegers(parser, roots)
 	for _, root := range roots {
 		parser.NeedPackage(root)
 	}
@@ -207,6 +223,133 @@ func generateCRDs(paths []string, outputDir string, maxDescLen int, crdVersion s
 	}
 
 	return nil
+}
+
+// boundIntegers wraps the loading of every package reachable from roots so that each unsigned or
+// narrow signed integer field and named type gets Minimum/Maximum markers matching the range the
+// Go type can decode. Markers written in the source take precedence.
+func boundIntegers(parser *crd.Parser, roots []*loader.Package) {
+	rootSet := make(map[*loader.Package]bool, len(roots))
+	for _, root := range roots {
+		rootSet[root] = true
+	}
+	visited := make(map[string]bool)
+	var visit func(pkg *loader.Package)
+	visit = func(pkg *loader.Package) {
+		path := loader.NonVendorPath(pkg.PkgPath)
+		if visited[path] {
+			return
+		}
+		visited[path] = true
+		load := parser.PackageOverrides[path]
+		parser.PackageOverrides[path] = func(p *crd.Parser, pkg *loader.Package) {
+			if load != nil {
+				load(p, pkg)
+			} else {
+				p.AddPackage(pkg)
+			}
+			addIntegerBounds(p, pkg, rootSet[pkg])
+		}
+		for _, imported := range pkg.Imports() {
+			visit(imported)
+		}
+	}
+	for _, root := range roots {
+		visit(root)
+	}
+}
+
+func addIntegerBounds(parser *crd.Parser, pkg *loader.Package, isRoot bool) {
+	pkg.NeedTypesInfo()
+	for _, name := range pkg.Types.Scope().Names() {
+		info := parser.LookupType(pkg, name)
+		if info == nil {
+			continue
+		}
+		// Fields typed with an alias are bounded directly, as derefUnalias resolves the alias.
+		if !info.RawSpec.Assign.IsValid() {
+			setIntegerBounds(&info.Markers, pkg.TypesInfo.TypeOf(info.RawSpec.Type))
+		}
+		for i := range info.Fields {
+			field := &info.Fields[i]
+			typ := derefUnalias(pkg.TypesInfo.TypeOf(field.RawField.Type))
+			setIntegerBounds(&field.Markers, typ)
+			if isRoot && hasBoundedElement(typ) {
+				pkg.AddError(loader.ErrFromNode(fmt.Errorf("%s.%s: integer elements cannot be bounded; use a named integer type for the element", name, field.Name), field.RawField))
+			}
+		}
+	}
+}
+
+func derefUnalias(typ types.Type) types.Type {
+	typ = types.Unalias(typ)
+	if ptr, ok := typ.(*types.Pointer); ok {
+		return types.Unalias(ptr.Elem())
+	}
+	return typ
+}
+
+// integerRange returns the range the typed client can decode for an unnamed unsigned or narrow
+// signed integer type. A zero maximum means only the minimum is bounded.
+func integerRange(typ types.Type) (minimum, maximum float64, ok bool) {
+	basic, ok := types.Unalias(typ).(*types.Basic)
+	if !ok {
+		return 0, 0, false
+	}
+	switch basic.Kind() {
+	case types.Int8:
+		return math.MinInt8, math.MaxInt8, true
+	case types.Int16:
+		return math.MinInt16, math.MaxInt16, true
+	case types.Int32:
+		// Older API servers do not enforce format: int32.
+		return math.MinInt32, math.MaxInt32, true
+	case types.Uint8:
+		return 0, math.MaxUint8, true
+	case types.Uint16:
+		return 0, math.MaxUint16, true
+	case types.Uint32:
+		// controller-tools emits format: int32 for uint32.
+		return 0, math.MaxInt32, true
+	}
+	return 0, 0, basic.Info()&types.IsUnsigned != 0
+}
+
+// setIntegerBounds adds bounds when typ is an unnamed unsigned or narrow signed integer type.
+// Named types are bounded by their own schema.
+func setIntegerBounds(vals *markers.MarkerValues, typ types.Type) {
+	minimum, maximum, ok := integerRange(typ)
+	if !ok {
+		return
+	}
+	if *vals == nil {
+		*vals = markers.MarkerValues{}
+	}
+	if _, ok := (*vals)["kubebuilder:validation:Minimum"]; !ok {
+		(*vals)["kubebuilder:validation:Minimum"] = []any{crdmarkers.Minimum(minimum)}
+	}
+	if _, ok := (*vals)["kubebuilder:validation:Maximum"]; !ok && maximum != 0 {
+		(*vals)["kubebuilder:validation:Maximum"] = []any{crdmarkers.Maximum(maximum)}
+	}
+}
+
+// hasBoundedElement reports whether a slice, array or map has unnamed elements or keys that need
+// integer bounds, which field markers cannot add. []byte is serialized as a base64 string.
+func hasBoundedElement(typ types.Type) bool {
+	isBounded := func(t types.Type) bool {
+		_, _, ok := integerRange(derefUnalias(t))
+		return ok
+	}
+	switch t := typ.(type) {
+	case *types.Slice:
+		basic, ok := types.Unalias(t.Elem()).(*types.Basic)
+		return isBounded(t.Elem()) && !(ok && basic.Kind() == types.Uint8)
+	case *types.Array:
+		return isBounded(t.Elem())
+	case *types.Map:
+		return isBounded(t.Key()) || isBounded(t.Elem())
+	}
+	return false
 }
 
 func fixIntOrStringSchemas(crdObj *apiextensionsv1.CustomResourceDefinition) {

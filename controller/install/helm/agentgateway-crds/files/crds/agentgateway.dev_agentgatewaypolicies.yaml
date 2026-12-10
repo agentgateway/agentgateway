@@ -5971,6 +5971,8 @@ spec:
                                   maxEntries:
                                     description: Default 8192; 0 disables the cache.
                                     format: int32
+                                    maximum: 2147483647
+                                    minimum: 0
                                     type: integer
                                 type: object
                             type: object
@@ -6975,6 +6977,8 @@ spec:
                                   maxEntries:
                                     description: Default 8192; 0 disables the cache.
                                     format: int32
+                                    maximum: 2147483647
+                                    minimum: 0
                                     type: integer
                                 type: object
                             type: object
@@ -7495,6 +7499,7 @@ spec:
                               Maximum number of authorization results to keep in
                               the cache. If unset, this defaults to 10000.
                             format: int32
+                            maximum: 2147483647
                             minimum: 1
                             type: integer
                           ttl:
@@ -7689,6 +7694,7 @@ spec:
                               When both consecutiveFailures and healthThreshold are set, the backend is evicted when either condition is met.
                               When neither is set, a single unhealthy response can trigger eviction.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           duration:
@@ -9002,6 +9008,7 @@ spec:
                                     description: Maximum records in a batch. Defaults
                                       to 512.
                                     format: int32
+                                    maximum: 2147483647
                                     minimum: 1
                                     type: integer
                                 type: object
@@ -9041,6 +9048,7 @@ spec:
                                     description: Maximum records in the queue. Defaults
                                       to 65536.
                                     format: int32
+                                    maximum: 2147483647
                                     minimum: 1
                                     type: integer
                                 type: object
@@ -9322,6 +9330,7 @@ spec:
                           This includes HTTP/1 requests and HTTP/2 streams. Requests over the limit
                           are rejected immediately with a 503 response. Unset means unlimited.
                         format: int32
+                        maximum: 2147483647
                         minimum: 1
                         type: integer
                       maxConnectionDuration:
@@ -9533,6 +9542,7 @@ spec:
                           Maximum number of active downstream connections on this gateway/port.
                           Connections over the limit are closed immediately. Unset means unlimited.
                         format: int32
+                        maximum: 2147483647
                         minimum: 1
                         type: integer
                     type: object
@@ -9757,6 +9767,7 @@ spec:
                                 description: Maximum records in a batch. Defaults
                                   to 512.
                                 format: int32
+                                maximum: 2147483647
                                 minimum: 1
                                 type: integer
                             type: object
@@ -9796,6 +9807,7 @@ spec:
                                 description: Maximum records in the queue. Defaults
                                   to 65536.
                                 format: int32
+                                maximum: 2147483647
                                 minimum: 1
                                 type: integer
                             type: object
@@ -10646,6 +10658,7 @@ spec:
                         description: Seconds a client may cache preflight results
                           (`Access-Control-Max-Age`). Defaults to 5
                         format: int32
+                        maximum: 2147483647
                         minimum: 1
                         type: integer
                     type: object
@@ -10916,6 +10929,7 @@ spec:
                               Maximum number of authorization results to keep in
                               the cache. If unset, this defaults to 10000.
                             format: int32
+                            maximum: 2147483647
                             minimum: 1
                             type: integer
                           ttl:
@@ -11018,6 +11032,7 @@ spec:
                                         Maximum number of authorization results to keep in
                                         the cache. If unset, this defaults to 10000.
                                       format: int32
+                                      maximum: 2147483647
                                       minimum: 1
                                       type: integer
                                     ttl:
@@ -12568,6 +12583,7 @@ spec:
                                 Maximum number of in-flight requests allowed per key. Requests over the limit fail with a
                                 `429` error.
                               format: int32
+                              maximum: 2147483647
                               minimum: 1
                               type: integer
                           required:
@@ -12616,6 +12632,7 @@ spec:
                                           Maximum number of in-flight requests allowed per key. Requests over the limit fail with a
                                           `429` error.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 1
                                         type: integer
                                     required:
@@ -12793,6 +12810,7 @@ spec:
                                           Allowance of requests above the request-per-unit
                                           that should be allowed within a short period of time.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 0
                                         type: integer
                                       key:
@@ -12811,6 +12829,7 @@ spec:
                                           are allowed. Requests exceeding this limit will fail with a `429`
                                           error.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 1
                                         type: integer
                                       tokens:
@@ -12821,6 +12840,7 @@ spec:
                                           Both input and output tokens are counted. However, token counts are not known until the request completes. As a
                                           result, token-based rate limits will apply to future requests only.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 1
                                         type: integer
                                       unit:
@@ -13024,6 +13044,7 @@ spec:
                                 Allowance of requests above the request-per-unit
                                 that should be allowed within a short period of time.
                               format: int32
+                              maximum: 2147483647
                               minimum: 0
                               type: integer
                             key:
@@ -13042,6 +13063,7 @@ spec:
                                 are allowed. Requests exceeding this limit will fail with a `429`
                                 error.
                               format: int32
+                              maximum: 2147483647
                               minimum: 1
                               type: integer
                             tokens:
@@ -13052,6 +13074,7 @@ spec:
                                 Both input and output tokens are counted. However, token counts are not known until the request completes. As a
                                 result, token-based rate limits will apply to future requests only.
                               format: int32
+                              maximum: 2147483647
                               minimum: 1
                               type: integer
                             unit:

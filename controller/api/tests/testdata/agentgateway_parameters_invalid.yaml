@@ -93,3 +93,13 @@ spec:
     spec:
       minReplicas: 1
       maxReplicas: 3
+---
+_err: spec.resources.limits.cpu in body should match
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: resources-unparseable-quantity
+spec:
+  resources:
+    limits:
+      cpu: 1e1.5

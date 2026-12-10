@@ -7434,6 +7434,8 @@ spec:
                                                     description: Default 8192; 0 disables
                                                       the cache.
                                                     format: int32
+                                                    maximum: 2147483647
+                                                    minimum: 0
                                                     type: integer
                                                 type: object
                                             type: object
@@ -8572,6 +8574,8 @@ spec:
                                                     description: Default 8192; 0 disables
                                                       the cache.
                                                     format: int32
+                                                    maximum: 2147483647
+                                                    minimum: 0
                                                     type: integer
                                                 type: object
                                             type: object
@@ -9073,6 +9077,7 @@ spec:
                                               When both consecutiveFailures and healthThreshold are set, the backend is evicted when either condition is met.
                                               When neither is set, a single unhealthy response can trigger eviction.
                                             format: int32
+                                            maximum: 2147483647
                                             minimum: 0
                                             type: integer
                                           duration:
@@ -10946,6 +10951,8 @@ spec:
                                                   description: Default 8192; 0 disables
                                                     the cache.
                                                   format: int32
+                                                  maximum: 2147483647
+                                                  minimum: 0
                                                   type: integer
                                               type: object
                                           type: object
@@ -12054,6 +12061,8 @@ spec:
                                                   description: Default 8192; 0 disables
                                                     the cache.
                                                   format: int32
+                                                  maximum: 2147483647
+                                                  minimum: 0
                                                   type: integer
                                               type: object
                                           type: object
@@ -18797,6 +18806,8 @@ spec:
                                   maxEntries:
                                     description: Default 8192; 0 disables the cache.
                                     format: int32
+                                    maximum: 2147483647
+                                    minimum: 0
                                     type: integer
                                 type: object
                             type: object
@@ -19801,6 +19812,8 @@ spec:
                                   maxEntries:
                                     description: Default 8192; 0 disables the cache.
                                     format: int32
+                                    maximum: 2147483647
+                                    minimum: 0
                                     type: integer
                                 type: object
                             type: object
@@ -20321,6 +20334,7 @@ spec:
                               Maximum number of authorization results to keep in
                               the cache. If unset, this defaults to 10000.
                             format: int32
+                            maximum: 2147483647
                             minimum: 1
                             type: integer
                           ttl:
@@ -20515,6 +20529,7 @@ spec:
                               When both consecutiveFailures and healthThreshold are set, the backend is evicted when either condition is met.
                               When neither is set, a single unhealthy response can trigger eviction.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           duration:
