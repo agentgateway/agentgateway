@@ -139,6 +139,7 @@ fn override_ai_provider_model(provider: &mut AIProvider, model: &str) {
 		AIProvider::Vertex(provider) => provider.model_override = model,
 		AIProvider::Bedrock(provider) => provider.model_override = model,
 		AIProvider::Azure(provider) => provider.model_override = model,
+		AIProvider::Databricks(provider) => provider.model_override = model,
 	}
 }
 
@@ -2139,6 +2140,17 @@ fn ai_provider_from_proto(
 		Some(provider::Provider::Copilot(copilot)) => AIProvider::Copilot(llm::copilot::Provider {
 			model_override: copilot.model.as_deref().map(strng::new),
 		}),
+		Some(provider::Provider::Databricks(databricks)) => {
+			if databricks.workspace.is_empty() {
+				return Err(ProtoError::Generic(format!(
+					"AI backend provider at index {provider_idx} requires a databricks workspace"
+				)));
+			}
+			AIProvider::Databricks(llm::databricks::Provider {
+				model_override: databricks.model.as_deref().map(strng::new),
+				workspace: strng::new(&databricks.workspace),
+			})
+		},
 		Some(provider::Provider::Gemini(gemini)) => AIProvider::Gemini(llm::gemini::Provider {
 			model_override: gemini.model.as_deref().map(strng::new),
 		}),

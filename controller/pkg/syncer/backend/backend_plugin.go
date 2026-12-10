@@ -585,6 +585,13 @@ func translateLLMProvider(ctx plugins.PolicyCtx, namespace string, llm *agentgat
 				ProjectName:  llm.Azure.ProjectName,
 			},
 		}
+	} else if llm.Databricks != nil {
+		provider.Provider = &api.AIBackend_Provider_Databricks{
+			Databricks: &api.AIBackend_Databricks{
+				Workspace: llm.Databricks.Workspace,
+				Model:     llm.Databricks.Model,
+			},
+		}
 	} else if llm.Anthropic != nil {
 		provider.Provider = &api.AIBackend_Provider_Anthropic{
 			Anthropic: &api.AIBackend_Anthropic{

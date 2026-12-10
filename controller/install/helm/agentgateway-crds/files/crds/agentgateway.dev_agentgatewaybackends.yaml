@@ -375,6 +375,25 @@ spec:
                                     && self.backendRef.group == ''inference.networking.k8s.io''
                                     && has(self.backendRef.kind) && self.backendRef.kind
                                     == ''InferencePool''))'
+                              databricks:
+                                description: Databricks provider settings.
+                                properties:
+                                  model:
+                                    description: |-
+                                      Model name override, such as `system.ai.claude-sonnet-4-5`.
+                                      If unset, the model name is taken from the request.
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                  workspace:
+                                    description: The Databricks workspace host, such
+                                      as `my-workspace.cloud.databricks.com`.
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - workspace
+                                type: object
                               gemini:
                                 description: Gemini provider settings.
                                 properties:
@@ -9809,9 +9828,9 @@ spec:
                             - message: pathPrefix requires host to be set
                               rule: 'has(self.pathPrefix) ? has(self.host) : true'
                             - message: exactly one of the fields in [openai azureopenai
-                                azure anthropic gemini vertexai bedrock custom copilot]
-                                must be set
-                              rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)
+                                azure anthropic gemini vertexai bedrock custom copilot
+                                databricks] must be set
+                              rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)+(has(self.databricks)?1:0)
                                 == 1
                           maxItems: 16
                           minItems: 1
@@ -10113,6 +10132,24 @@ spec:
                             && self.backendRef.group == ''inference.networking.k8s.io''
                             && has(self.backendRef.kind) && self.backendRef.kind ==
                             ''InferencePool''))'
+                      databricks:
+                        description: Databricks provider settings.
+                        properties:
+                          model:
+                            description: |-
+                              Model name override, such as `system.ai.claude-sonnet-4-5`.
+                              If unset, the model name is taken from the request.
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                          workspace:
+                            description: The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                        required:
+                        - workspace
+                        type: object
                       gemini:
                         description: Gemini provider settings.
                         properties:
@@ -10257,9 +10294,9 @@ spec:
                     - message: pathPrefix requires host to be set
                       rule: 'has(self.pathPrefix) ? has(self.host) : true'
                     - message: exactly one of the fields in [openai azureopenai azure
-                        anthropic gemini vertexai bedrock custom copilot] must be
-                        set
-                      rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)
+                        anthropic gemini vertexai bedrock custom copilot databricks]
+                        must be set
+                      rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)+(has(self.databricks)?1:0)
                         == 1
                 type: object
                 x-kubernetes-validations:

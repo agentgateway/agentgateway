@@ -54,6 +54,7 @@ type AgentgatewayModelList struct {
 // +kubebuilder:validation:XValidation:rule="has(self.vertexai) == (has(self.provider) && self.provider == 'VertexAI')",message="vertexai must be set if and only if provider is VertexAI"
 // +kubebuilder:validation:XValidation:rule="has(self.bedrock) == (has(self.provider) && self.provider == 'Bedrock')",message="bedrock must be set if and only if provider is Bedrock"
 // +kubebuilder:validation:XValidation:rule="has(self.custom) == (has(self.provider) && self.provider == 'Custom')",message="custom must be set if and only if provider is Custom"
+// +kubebuilder:validation:XValidation:rule="has(self.databricks) == (has(self.provider) && self.provider == 'Databricks')",message="databricks must be set if and only if provider is Databricks"
 type AgentgatewayModelSpec struct {
 	// Parent resources to which this model attaches. Supported parent kinds are
 	// Gateway, ListenerSet, and HTTPRoute.
@@ -98,6 +99,10 @@ type AgentgatewayModelSpec struct {
 	// Provider-specific settings for a custom provider.
 	// +optional
 	Custom *CustomProviderSettings `json:"custom,omitempty"`
+
+	// Provider-specific settings for Databricks.
+	// +optional
+	Databricks *DatabricksSettings `json:"databricks,omitempty"`
 
 	// BaseURL overrides the provider address and base path prefix. It must use the
 	// http or https scheme. Backend policies may override the default TLS
@@ -260,6 +265,7 @@ const (
 	ModelProviderOpenAI      ModelProvider = "OpenAI"
 	ModelProviderCopilot     ModelProvider = "Copilot"
 	ModelProviderAzure       ModelProvider = "Azure"
+	ModelProviderDatabricks  ModelProvider = "Databricks"
 	ModelProviderAnthropic   ModelProvider = "Anthropic"
 	ModelProviderGemini      ModelProvider = "Gemini"
 	ModelProviderVertexAI    ModelProvider = "VertexAI"

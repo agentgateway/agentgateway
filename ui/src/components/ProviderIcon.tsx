@@ -8,6 +8,7 @@ import cohereIcon from '@/assets/providers/cohere.svg';
 import copilotIcon from '@/assets/providers/copilot.svg';
 import coreweaveIcon from '@/assets/providers/coreweave.svg';
 import coreweaveDarkIcon from '@/assets/providers/coreweave-dark.svg';
+import databricksIcon from '@/assets/providers/databricks.svg';
 import deepinfraIcon from '@/assets/providers/deepinfra.svg';
 import deepseekIcon from '@/assets/providers/deepseek.svg';
 import fireworksIcon from '@/assets/providers/fireworks.svg';
@@ -38,6 +39,7 @@ const providerIcons: Record<string, string> = {
 	bedrock: bedrockIcon,
 	azure: azureIcon,
 	copilot: copilotIcon,
+	databricks: databricksIcon,
 	typesafe: typesafeIcon,
 	cohere: cohereIcon,
 	ollama: ollamaIcon,

@@ -10255,6 +10255,18 @@
         {
           "type": "object",
           "properties": {
+            "databricks": {
+              "$ref": "#/$defs/DatabricksProvider"
+            }
+          },
+          "required": [
+            "databricks"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "custom": {
               "$ref": "#/$defs/CustomProvider"
             }
@@ -10546,6 +10558,26 @@
         }
       },
       "additionalProperties": false
+    },
+    "DatabricksProvider": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "Model ID to send to Databricks, overriding the model in the client request.\nModels are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace": {
+          "description": "The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "workspace"
+      ]
     },
     "CustomProvider": {
       "type": "object",
@@ -13637,6 +13669,13 @@
             "null"
           ]
         },
+        "databricksWorkspace": {
+          "description": "For Databricks: the workspace host, such as `my-workspace.cloud.databricks.com`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "baseUrl": {
           "description": "Base URL for the upstream provider. Expands to hostOverride, pathPrefix, and tls for https URLs.\nThe URL path is the upstream base path and defaults to / when omitted.\nProvider-specific endpoint paths are appended to this base path.\nFor example, `https://api.openai.com/v1` sends completions to `/v1/chat/completions`,\nwhile `https://api.openai.com` sends them to `/chat/completions`.",
           "type": [
@@ -13705,7 +13744,8 @@
             "anthropic",
             "bedrock",
             "azure",
-            "copilot"
+            "copilot",
+            "databricks"
           ]
         },
         {
