@@ -333,8 +333,8 @@
 |`binds[].listeners[].routes[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`binds[].listeners[].routes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -804,8 +804,8 @@
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1014,8 +1014,8 @@
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1186,8 +1186,8 @@
 |`binds[].listeners[].routes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1337,8 +1337,8 @@
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS`|object|TLS configuration for connections to the TCP route's backend.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1358,8 +1358,8 @@
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1952,8 +1952,8 @@
 |`policies[].policy.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`policies[].policy.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`policies[].policy.backendTLS.key`|string|Private key file for the client certificate.|
-|`policies[].policy.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`policies[].policy.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`policies[].policy.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`policies[].policy.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`policies[].policy.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`policies[].policy.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`policies[].policy.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -2423,8 +2423,8 @@
 |`backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -2633,8 +2633,8 @@
 |`backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -2803,8 +2803,8 @@
 |`backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3106,8 +3106,8 @@
 |`routeGroups[].routes[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`routeGroups[].routes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3577,8 +3577,8 @@
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3787,8 +3787,8 @@
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3959,8 +3959,8 @@
 |`routeGroups[].routes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -4755,8 +4755,8 @@
 |`routes[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`routes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5226,8 +5226,8 @@
 |`routes[].backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routes[].backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5436,8 +5436,8 @@
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5608,8 +5608,8 @@
 |`routes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5760,8 +5760,8 @@
 |`tcpRoutes[].policies.backendTLS`|object|TLS configuration for connections to the TCP route's backend.|
 |`tcpRoutes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`tcpRoutes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`tcpRoutes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`tcpRoutes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`tcpRoutes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5781,8 +5781,8 @@
 |`tcpRoutes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`tcpRoutes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`tcpRoutes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`tcpRoutes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`tcpRoutes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`tcpRoutes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5867,8 +5867,8 @@
 |`llm.providers[].defaults.backendTLS`|object|TLS configuration for connecting to the LLM provider.|
 |`llm.providers[].defaults.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`llm.providers[].defaults.backendTLS.key`|string|Private key file for the client certificate.|
-|`llm.providers[].defaults.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.providers[].defaults.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.providers[].defaults.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.providers[].defaults.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.providers[].defaults.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.providers[].defaults.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.providers[].defaults.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5878,8 +5878,8 @@
 |`llm.providers[].defaults.tls`|object|TLS configuration for connecting to the LLM provider.|
 |`llm.providers[].defaults.tls.cert`|string|Client certificate file to present to the backend.|
 |`llm.providers[].defaults.tls.key`|string|Private key file for the client certificate.|
-|`llm.providers[].defaults.tls.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.providers[].defaults.tls.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.providers[].defaults.tls.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.providers[].defaults.tls.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.providers[].defaults.tls.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.providers[].defaults.tls.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.providers[].defaults.tls.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5969,8 +5969,8 @@
 |`llm.models[].backendTLS`|object|tls configures TLS when connecting to the LLM provider.|
 |`llm.models[].backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`llm.models[].backendTLS.key`|string|Private key file for the client certificate.|
-|`llm.models[].backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.models[].backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.models[].backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.models[].backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.models[].backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.models[].backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.models[].backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5980,8 +5980,8 @@
 |`llm.models[].tls`|object|tls configures TLS when connecting to the LLM provider.|
 |`llm.models[].tls.cert`|string|Client certificate file to present to the backend.|
 |`llm.models[].tls.key`|string|Private key file for the client certificate.|
-|`llm.models[].tls.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.models[].tls.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.models[].tls.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.models[].tls.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.models[].tls.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.models[].tls.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.models[].tls.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -6503,8 +6503,8 @@
 |`mcp.policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`mcp.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`mcp.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`mcp.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`mcp.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`mcp.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`mcp.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`mcp.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`mcp.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`mcp.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -7037,8 +7037,8 @@
 |`mcp.endpoints[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`mcp.endpoints[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`mcp.endpoints[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`mcp.endpoints[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`mcp.endpoints[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`mcp.endpoints[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`mcp.endpoints[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`mcp.endpoints[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`mcp.endpoints[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`mcp.endpoints[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -7582,8 +7582,8 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendPolicies>.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`<BackendPolicies>.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`<BackendPolicies>.backendTLS.key`|string|Private key file for the client certificate.|
-|`<BackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`<BackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`<BackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`<BackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`<BackendPolicies>.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`<BackendPolicies>.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`<BackendPolicies>.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -8008,8 +8008,8 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<CalloutBackendPolicies>.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`<CalloutBackendPolicies>.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`<CalloutBackendPolicies>.backendTLS.key`|string|Private key file for the client certificate.|
-|`<CalloutBackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`<CalloutBackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`<CalloutBackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`<CalloutBackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`<CalloutBackendPolicies>.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`<CalloutBackendPolicies>.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`<CalloutBackendPolicies>.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|

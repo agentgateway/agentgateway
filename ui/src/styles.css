@@ -3940,6 +3940,10 @@ details summary {
 	margin-bottom: 14px;
 }
 
+.form-grid.three {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .gateway-identity-grid {
 	align-items: start;
 	margin-bottom: 0;
@@ -5827,6 +5831,7 @@ textarea {
 	.playground-shell,
 	.client-setup-layout,
 	.form-grid,
+	.form-grid.three,
 	.logs-filter-bar,
 	.policy-controls,
 	.playground-control-row,
