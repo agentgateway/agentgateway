@@ -65,12 +65,12 @@ pub struct SpanAttribute {
 /// Attributes that the synthetic requests cannot reach, with the condition that enables them.
 const CONDITIONAL: &[(&str, RequestKind, &str)] = &[
 	(
-		"connection.id",
+		"agw.connection.id",
 		RequestKind::Common,
 		"Debug logging is enabled for the `request` target.",
 	),
 	(
-		"request.id",
+		"agw.request.id",
 		RequestKind::Common,
 		"Debug logging is enabled for the `request` target.",
 	),
@@ -405,7 +405,7 @@ pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 		if !out.iter().any(|a| a.name == *name) {
 			out.push(SpanAttribute {
 				name: name.to_string(),
-				legacy_name: None,
+				legacy_name: super::semconv::legacy_attribute(name),
 				kind: *kind,
 				condition: Some(condition),
 				value_type: None,

@@ -3,14 +3,17 @@
 
 use agent_core::telemetry::ValueBag;
 use http::Version;
+use opentelemetry::{KeyValue, Value};
 
 use crate::{apply, schema_enum};
 
 pub(crate) mod attribute {
 	pub const CLIENT_ADDRESS: &str = "client.address";
 	pub const HTTP_REQUEST_METHOD: &str = "http.request.method";
+	pub const HTTP_REQUEST_RESEND_COUNT: &str = "http.request.resend_count";
 	pub const HTTP_RESPONSE_STATUS_CODE: &str = "http.response.status_code";
 	pub const NETWORK_PROTOCOL_VERSION: &str = "network.protocol.version";
+	pub const RPC_SYSTEM_NAME: &str = "rpc.system.name";
 	pub const SERVER_ADDRESS: &str = "server.address";
 	pub const SERVER_PORT: &str = "server.port";
 	pub const URL_PATH: &str = "url.path";
@@ -20,9 +23,10 @@ pub(crate) mod attribute {
 	pub const AGW_TRACE_ID: &str = "agw.trace.id";
 	pub const AGW_SPAN_ID: &str = "agw.span.id";
 	pub const AGW_DURATION: &str = "agw.duration";
+	pub const AGW_ERROR: &str = "agw.error";
 }
 
-/// Attribute names for request spans, OTLP access logs and the `Otel` stdout access log preset.
+/// Attribute names for request spans, OTLP access logs and the `otel` stdout access log preset.
 #[apply(schema_enum!)]
 #[derive(Default)]
 pub enum OtelAttributeNames {
@@ -32,8 +36,9 @@ pub enum OtelAttributeNames {
 	/// Both the legacy and the latest names.
 	Duplicate,
 	/// agentgateway attributes under `agw.`, and OpenTelemetry semantic convention names where
-	/// one exists, such as `rpc.status_code`. Request spans omit `agw.trace.id`, `agw.span.id` and
-	/// `agw.duration`, which the span itself carries.
+	/// one exists, such as `rpc.status_code`. Request spans omit `agw.trace.id`, `agw.span.id`,
+	/// `agw.duration` and `agw.error`, which the span itself carries. `agw.duration` is in seconds.
+	/// Also applies to child spans, such as outbound calls.
 	Latest,
 }
 
@@ -70,11 +75,14 @@ macro_rules! renames {
 
 renames! {
 	"grpc.status" => "rpc.status_code",
-	"retry.attempt" => "http.request.resend_count",
+	"retry.attempt" => "agw.retry.attempt",
 	"gen_ai.usage.cache_creation.input_tokens" => "gen_ai.usage.cache_write.input_tokens",
 	"trace.id" => "agw.trace.id",
 	"span.id" => "agw.span.id",
 	"duration" => "agw.duration",
+	"error" => "agw.error",
+	"connection.id" => "agw.connection.id",
+	"request.id" => "agw.request.id",
 	"gateway" => "agw.gateway",
 	"listener" => "agw.listener",
 	"route" => "agw.route",
@@ -111,24 +119,76 @@ pub(crate) fn apply_otel_attributes<'a>(
 	names: OtelAttributeNames,
 	attributes: &mut Vec<(&'a str, Option<ValueBag<'a>>)>,
 ) {
-	if names == OtelAttributeNames::Duplicate {
-		for i in 0..attributes.len() {
-			let (key, value) = attributes[i].clone();
-			if let Some(latest) = latest_attribute(key)
-				&& value.is_some()
-			{
-				attributes.push((latest, latest_value(key, value)));
+	match names {
+		OtelAttributeNames::Legacy => {},
+		OtelAttributeNames::Duplicate => {
+			for i in 0..attributes.len() {
+				let (key, value) = attributes[i].clone();
+				if let Some(latest) = latest_attribute(key)
+					&& value.is_some()
+				{
+					attributes.push((latest, latest_value(key, value)));
+					if key == "grpc.status" {
+						attributes.push((attribute::RPC_SYSTEM_NAME, Some("grpc".into())));
+					}
+				}
 			}
+		},
+		OtelAttributeNames::Latest => {
+			let mut grpc = false;
+			for (key, value) in attributes.iter_mut() {
+				if let Some(latest) = latest_attribute(key) {
+					grpc |= *key == "grpc.status" && value.is_some();
+					*value = latest_value(key, value.take());
+					*key = latest;
+				}
+			}
+			if grpc {
+				attributes.push((attribute::RPC_SYSTEM_NAME, Some("grpc".into())));
+			}
+		},
+	}
+}
+
+fn span_latest_attribute(key: &str) -> Option<&'static str> {
+	match key {
+		"http.method" => Some(attribute::HTTP_REQUEST_METHOD),
+		"http.host" => Some(attribute::SERVER_ADDRESS),
+		"http.path" => Some(attribute::URL_PATH),
+		"http.status" => Some(attribute::HTTP_RESPONSE_STATUS_CODE),
+		key => latest_attribute(key),
+	}
+}
+
+pub(crate) fn apply_span_attributes(names: OtelAttributeNames, attributes: &mut Vec<KeyValue>) {
+	if names == OtelAttributeNames::Legacy {
+		return;
+	}
+	let mut latest = Vec::new();
+	for KeyValue { key, value, .. } in attributes.iter() {
+		let Some(name) = span_latest_attribute(key.as_str()) else {
+			continue;
+		};
+		match (key.as_str(), value) {
+			("http.path", Value::String(path)) => {
+				let (path, query) = path_and_query(path.as_str());
+				latest.push(KeyValue::new(attribute::URL_PATH, path.to_owned()));
+				if let Some(query) = query {
+					latest.push(KeyValue::new(attribute::URL_QUERY, query.to_owned()));
+				}
+			},
+			("grpc.status", Value::I64(code)) => {
+				let code = i32::try_from(*code).map_or(tonic::Code::Unknown, tonic::Code::from_i32);
+				latest.push(KeyValue::new(name, grpc_status_code(code)));
+				latest.push(KeyValue::new(attribute::RPC_SYSTEM_NAME, "grpc"));
+			},
+			_ => latest.push(KeyValue::new(name, value.clone())),
 		}
 	}
 	if names == OtelAttributeNames::Latest {
-		for (key, value) in attributes.iter_mut() {
-			if let Some(latest) = latest_attribute(key) {
-				*value = latest_value(key, value.take());
-				*key = latest;
-			}
-		}
+		attributes.retain(|kv| span_latest_attribute(kv.key.as_str()).is_none());
 	}
+	attributes.extend(latest);
 }
 
 /// https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/rpc/grpc.md
@@ -211,6 +271,9 @@ mod tests {
 		assert_eq!(latest_attribute("tls.sni"), Some("server.address"));
 		assert_eq!(latest_attribute("grpc.status"), Some("rpc.status_code"));
 		assert_eq!(latest_attribute("route_rule"), Some("agw.route_rule"));
+		assert_eq!(latest_attribute("retry.attempt"), Some("agw.retry.attempt"));
+		assert_eq!(latest_attribute("error"), Some(attribute::AGW_ERROR));
+		assert_eq!(latest_attribute("request.id"), Some("agw.request.id"));
 		assert_eq!(latest_attribute("trace.id"), Some(attribute::AGW_TRACE_ID));
 		assert_eq!(latest_attribute("span.id"), Some(attribute::AGW_SPAN_ID));
 		assert_eq!(latest_attribute("duration"), Some(attribute::AGW_DURATION));
@@ -247,6 +310,7 @@ mod tests {
 				("agw.route", Some("default/route".into())),
 				("rpc.status_code", Some("DEADLINE_EXCEEDED".into())),
 				("agw.jwt.sub", None),
+				("rpc.system.name", Some("grpc".into())),
 			]
 		);
 		assert_eq!(
@@ -258,6 +322,7 @@ mod tests {
 				("jwt.sub", None),
 				("agw.route", Some("default/route".into())),
 				("rpc.status_code", Some("DEADLINE_EXCEEDED".into())),
+				("rpc.system.name", Some("grpc".into())),
 			]
 		);
 	}
@@ -269,7 +334,10 @@ mod tests {
 				OtelAttributeNames::Latest,
 				&[("grpc.status", Some(ValueBag::from(99_u8)))]
 			),
-			[("rpc.status_code", Some("UNKNOWN".into()))]
+			[
+				("rpc.status_code", Some("UNKNOWN".into())),
+				("rpc.system.name", Some("grpc".into()))
+			]
 		);
 	}
 }

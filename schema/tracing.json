@@ -33,6 +33,10 @@
           "type": "string"
         },
         {
+          "name": "agw.retry.attempt",
+          "type": "int"
+        },
+        {
           "name": "agw.route",
           "type": "string"
         },
@@ -57,10 +61,6 @@
           "type": "string"
         },
         {
-          "name": "http.request.resend_count",
-          "type": "int"
-        },
-        {
           "name": "http.response.status_code",
           "type": "int"
         },
@@ -70,6 +70,10 @@
         },
         {
           "name": "rpc.status_code",
+          "type": "string"
+        },
+        {
+          "name": "rpc.system.name",
           "type": "string"
         },
         {

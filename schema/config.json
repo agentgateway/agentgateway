@@ -318,7 +318,7 @@
           ]
         },
         "otelAttributeNames": {
-          "description": "Attribute names for request spans, OTLP access logs and the `Otel` stdout access log\npreset. Defaults to `legacy`.",
+          "description": "Attribute names for request spans, OTLP access logs and the `otel` stdout access log\npreset. Defaults to `legacy`.",
           "anyOf": [
             {
               "$ref": "#/$defs/OtelAttributeNames"
@@ -1143,7 +1143,7 @@
       "additionalProperties": false
     },
     "OtelAttributeNames": {
-      "description": "Attribute names for request spans, OTLP access logs and the `Otel` stdout access log preset.",
+      "description": "Attribute names for request spans, OTLP access logs and the `otel` stdout access log preset.",
       "oneOf": [
         {
           "description": "Unprefixed agentgateway names, such as `route`, `grpc.status` and `trace.id`.",
@@ -1156,7 +1156,7 @@
           "const": "duplicate"
         },
         {
-          "description": "agentgateway attributes under `agw.`, and OpenTelemetry semantic convention names where\none exists, such as `rpc.status_code`. Request spans omit `agw.trace.id`, `agw.span.id` and\n`agw.duration`, which the span itself carries.",
+          "description": "agentgateway attributes under `agw.`, and OpenTelemetry semantic convention names where\none exists, such as `rpc.status_code`. Request spans omit `agw.trace.id`, `agw.span.id`,\n`agw.duration` and `agw.error`, which the span itself carries. `agw.duration` is in seconds.\nAlso applies to child spans, such as outbound calls.",
           "type": "string",
           "const": "latest"
         }

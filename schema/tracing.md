@@ -9,6 +9,7 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 | `agentgateway.group` | — | — |
 | `agentgateway.session` | — | — |
 | `agentgateway.user` | — | — |
+| `agw.connection.id` | `connection.id` | Debug logging is enabled for the `request` target. |
 | `agw.endpoint` | `endpoint` | — |
 | `agw.gateway` | `gateway` | — |
 | `agw.inferencepool.selected_endpoint` | `inferencepool.selected_endpoint` | — |
@@ -16,18 +17,18 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 | `agw.listener` | `listener` | — |
 | `agw.protocol` | `protocol` | — |
 | `agw.reason` | `reason` | — |
+| `agw.request.id` | `request.id` | Debug logging is enabled for the `request` target. |
+| `agw.retry.attempt` | `retry.attempt` | — |
 | `agw.route` | `route` | — |
 | `agw.route_rule` | `route_rule` | — |
 | `agw.src.identity` | `src.identity` | — |
 | `client.address` | — | — |
-| `connection.id` | — | Debug logging is enabled for the `request` target. |
 | `error.type` | — | — |
 | `http.request.method` | — | — |
-| `http.request.resend_count` | `retry.attempt` | — |
 | `http.response.status_code` | — | — |
 | `network.protocol.version` | — | — |
-| `request.id` | — | Debug logging is enabled for the `request` target. |
 | `rpc.status_code` | `grpc.status` | — |
+| `rpc.system.name` | — | — |
 | `server.address` | — | — |
 | `server.port` | — | — |
 | `url.path` | — | — |

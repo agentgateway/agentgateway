@@ -13,10 +13,11 @@ pub use traceparent::TraceParent;
 use crate::cel;
 use crate::telemetry::log::{CelLoggingExecutor, LoggingFields, RequestLog};
 use crate::telemetry::otlp::{OtlpProcessor, Traces};
-use crate::telemetry::semconv::attribute::{AGW_DURATION, AGW_SPAN_ID, AGW_TRACE_ID};
+use crate::telemetry::semconv::attribute::{AGW_DURATION, AGW_ERROR, AGW_SPAN_ID, AGW_TRACE_ID};
 use crate::types::agent::TracingConfig;
 
-const SPAN_EXCLUDED_ATTRIBUTES: [&str; 4] = ["error", AGW_TRACE_ID, AGW_SPAN_ID, AGW_DURATION];
+const SPAN_EXCLUDED_ATTRIBUTES: [&str; 5] =
+	["error", AGW_ERROR, AGW_TRACE_ID, AGW_SPAN_ID, AGW_DURATION];
 
 #[derive(Clone, Debug)]
 pub struct Tracer {
