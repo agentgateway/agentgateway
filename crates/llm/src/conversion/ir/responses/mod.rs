@@ -634,10 +634,10 @@ pub mod reply {
 
 	use super::unsupported;
 	use crate::conversion::ir::{
-		Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, Usage,
+		Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, ToolArguments, Usage,
 	};
 	use crate::types::responses::typed as responses;
-	use crate::{AIError, conversion, types};
+	use crate::{AIError, types};
 
 	impl ReadIntoIr<Reply> for responses::Response {
 		type Context<'a> = &'a mut Drops;
@@ -741,7 +741,7 @@ pub mod reply {
 							);
 						}
 						parts.push(ReplyPart::ToolCall {
-							arguments: conversion::tool_arguments_to_input(&call.arguments),
+							arguments: ToolArguments(call.arguments),
 							id: call.call_id,
 							name: call.name,
 						});
@@ -851,6 +851,7 @@ impl From<&responses::ResponseUsage> for ir::Usage {
 				.cache_write_tokens
 				.and_then(|tokens| u64::try_from(tokens).ok())
 				.and_then(reported),
+			reasoning_tokens: reported(u64::from(usage.output_tokens_details.reasoning_tokens)),
 			input_audio_tokens: None,
 			output_audio_tokens: None,
 		}

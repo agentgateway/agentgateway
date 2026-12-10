@@ -764,7 +764,7 @@ fn drops_completions_legacy_function_call() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");
@@ -816,7 +816,7 @@ fn reads_tool_arguments(
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
 	let wire = serde_json::to_value(response).expect("serializes");
 	let dropped = dropped
 		.list
@@ -830,10 +830,33 @@ fn reads_tool_arguments(
 		},
 		None => {
 			assert_eq!(wire["content"], json!([]));
-			assert_eq!(dropped, ["choices[0].message.tool_calls[0]"]);
+			assert_eq!(dropped, ["tool call call_1"]);
 		},
 	}
 	assert_eq!(wire["stop_reason"], expected_stop_reason);
+}
+
+/// A Gemini signature belongs to its call, so a call left out takes its signature with it.
+#[test]
+fn drops_gemini_signature_with_its_tool_call() {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "length", "message": {
+			"role": "assistant",
+			"content": null,
+			"tool_calls": [{
+				"type": "function",
+				"id": "call_1",
+				"function": {"name": "lookup", "arguments": "{\"city\":"},
+				"extra_content": {"google": {"thought_signature": "sig_1"}},
+			}],
+		}},
+	]));
+	let mut dropped = ir::Drops::new(true);
+	let reply = reply.into_ir(&mut dropped).expect("reads");
+	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+	let wire = serde_json::to_value(response).expect("serializes");
+	assert_eq!(wire["content"], json!([]));
+	assert_eq!(wire["stop_reason"], "max_tokens");
 }
 
 #[test]
@@ -845,8 +868,9 @@ fn skips_empty_completions_text_and_refusal() {
 			"refusal": "",
 		}},
 	]));
-	let reply = reply.into_ir(&mut ir::Drops::new(true)).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let mut dropped = ir::Drops::new(true);
+	let reply = reply.into_ir(&mut dropped).expect("reads");
+	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");
@@ -884,7 +908,10 @@ fn splits_cache_from_input() {
 fn responses_reply_to_messages(reply: responses::Response) -> (MessagesResponse, Vec<Dropped>) {
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let options = ir::messages::reply::ReplyOptions {
+		keep_unparsed_tool_input: true,
+	};
+	let Ok(response) = MessagesResponse::from_ir(reply, (options, &mut dropped));
 	(response, dropped.list)
 }
 

@@ -1181,12 +1181,15 @@ pub mod request {
 }
 
 pub mod reply {
+	use std::collections::HashSet;
+
 	use serde_json::Value;
 
-	use super::token_count;
+	use super::{token_count, write_citations};
 	use crate::conversion::ir::{
-		self, Citation, Drops, ReadIntoIr, ReplyPart, StopReason, Usage, WriteFromIr,
+		self, Citation, Drops, ReadIntoIr, ReplyPart, StopReason, ToolArguments, Usage, WriteFromIr,
 	};
+	use crate::conversion::{self, GeminiThoughtSignature};
 	use crate::types::messages::typed as messages;
 
 	impl ReadIntoIr<ir::Reply> for messages::MessagesResponse {
@@ -1231,7 +1234,7 @@ pub mod reply {
 					} => ReplyPart::ToolCall {
 						id,
 						name,
-						arguments: input,
+						arguments: ToolArguments(input.to_string()),
 					},
 					messages::ContentBlock::RedactedThinking { .. }
 					| messages::ContentBlock::ServerToolUse { .. }
@@ -1325,17 +1328,32 @@ pub mod reply {
 			output_tokens: accounting.output_tokens,
 			cache_read_tokens: accounting.cache_read_input_tokens,
 			cache_write_tokens: accounting.cache_creation_input_tokens,
+			reasoning_tokens: None,
 			input_audio_tokens: input_audio_tokens.map(|tokens| tokens as u64),
 			output_audio_tokens: output_audio_tokens.map(|tokens| tokens as u64),
 		}
 	}
 
+	/// How the reply is written where its callers differ.
+	#[derive(Debug, Clone, Copy, Default)]
+	pub struct ReplyOptions {
+		/// Send every tool call, passing input that is not an object as parsed JSON or a string,
+		/// instead of leaving the call out.
+		pub keep_unparsed_tool_input: bool,
+	}
+
 	impl WriteFromIr<ir::Reply> for messages::MessagesResponse {
-		type Context<'a> = ();
+		type Context<'a> = (ReplyOptions, &'a mut Drops);
 		type Error = std::convert::Infallible;
 
-		/// Every reply part has a Messages form, so nothing is dropped.
-		fn from_ir(reply: ir::Reply, (): Self::Context<'_>) -> Result<Self, Self::Error> {
+		fn from_ir(
+			reply: ir::Reply,
+			(options, dropped): Self::Context<'_>,
+		) -> Result<Self, Self::Error> {
+			let mut writer = Writer {
+				dropped,
+				keep_unparsed_tool_input: options.keep_unparsed_tool_input,
+			};
 			let ir::Reply {
 				id,
 				model,
@@ -1345,15 +1363,39 @@ pub mod reply {
 				speed,
 				service_tier,
 			} = reply;
+			let refused = parts
+				.iter()
+				.any(|part| matches!(part, ReplyPart::Refusal(_)));
+			let mut content: Vec<_> = parts
+				.into_iter()
+				.filter_map(|part| writer.content_block(part))
+				.collect();
+			// A Gemini signature attests to its tool call, so it goes with a call left out.
+			let calls: HashSet<String> = content
+				.iter()
+				.filter_map(|block| match block {
+					messages::ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+					_ => None,
+				})
+				.collect();
+			content.retain(|block| match block {
+				messages::ContentBlock::Thinking { signature, .. } => {
+					GeminiThoughtSignature::decode(signature)
+						.is_none_or(|carrier| calls.contains(&carrier.call_id))
+				},
+				_ => true,
+			});
+			// Count only calls the client receives: a turn whose calls were all left out does not end in
+			// `tool_use`.
+			let calls_tool = content
+				.iter()
+				.any(|block| matches!(block, messages::ContentBlock::ToolUse { .. }));
 			let (stop_reason, stop_sequence) = match stop_reason {
 				StopReason::StopSequence(sequence) => (messages::StopReason::StopSequence, Some(sequence)),
-				reason => (write_stop_reason(&reason, &parts), None),
+				reason => (write_stop_reason(&reason, calls_tool, refused), None),
 			};
 			Ok(Self {
-				content: parts
-					.into_iter()
-					.map(messages::ContentBlock::from)
-					.collect(),
+				content,
 				stop_reason: Some(stop_reason),
 				stop_sequence,
 				usage: messages::Usage {
@@ -1369,27 +1411,76 @@ pub mod reply {
 	}
 
 	/// A completed turn with a tool call or refusal has its own stop reason.
-	pub fn write_stop_reason(reason: &StopReason, parts: &[ReplyPart]) -> messages::StopReason {
+	pub fn write_stop_reason(
+		reason: &StopReason,
+		calls_tool: bool,
+		refused: bool,
+	) -> messages::StopReason {
 		match reason {
-			StopReason::Completed
-				if parts
-					.iter()
-					.any(|part| matches!(part, ReplyPart::ToolCall { .. })) =>
-			{
-				messages::StopReason::ToolUse
-			},
-			StopReason::Completed
-				if parts
-					.iter()
-					.any(|part| matches!(part, ReplyPart::Refusal(_))) =>
-			{
-				messages::StopReason::Refusal
-			},
+			StopReason::Completed if calls_tool => messages::StopReason::ToolUse,
+			StopReason::Completed if refused => messages::StopReason::Refusal,
 			StopReason::Completed => messages::StopReason::EndTurn,
 			StopReason::StopSequence(_) => messages::StopReason::StopSequence,
 			StopReason::Length => messages::StopReason::MaxTokens,
 			StopReason::ContentFilter => messages::StopReason::Refusal,
 			StopReason::ContextWindow => messages::StopReason::ModelContextWindowExceeded,
+		}
+	}
+
+	struct Writer<'a> {
+		dropped: &'a mut Drops,
+		keep_unparsed_tool_input: bool,
+	}
+
+	impl Writer<'_> {
+		/// Messages takes tool input only as an object, so a call with cut-off or non-object arguments
+		/// is left out unless `keep_unparsed_tool_input` is set.
+		fn content_block(&mut self, part: ReplyPart) -> Option<messages::ContentBlock> {
+			let block = match part {
+				// Messages refuses an empty text block when the client sends the turn back.
+				ReplyPart::Text { text, .. } if text.is_empty() => return None,
+				ReplyPart::Text { text, citations } => {
+					messages::ContentBlock::Text(messages::ContentTextBlock {
+						text,
+						citations: write_citations(citations),
+						cache_control: None,
+					})
+				},
+				ReplyPart::Refusal(text) => messages::ContentBlock::text(text),
+				ReplyPart::Reasoning { text, signature } => messages::ContentBlock::Thinking {
+					thinking: text,
+					signature,
+				},
+				ReplyPart::ToolCall {
+					id,
+					name,
+					arguments,
+				} if self.keep_unparsed_tool_input => messages::ContentBlock::ToolUse {
+					input: conversion::tool_arguments_to_input(&arguments.0),
+					id,
+					name,
+					cache_control: None,
+				},
+				ReplyPart::ToolCall {
+					id,
+					name,
+					arguments,
+				} => {
+					let Some(input) = arguments.to_object() else {
+						// TODO(mk): Record the provider's path, such as `choices[0].message.tool_calls[1]`,
+						// as the reader did before; an id alone is ambiguous when ids repeat.
+						self.dropped.unsupported(|| format!("tool call {id}"));
+						return None;
+					};
+					messages::ContentBlock::ToolUse {
+						input,
+						id,
+						name,
+						cache_control: None,
+					}
+				},
+			};
+			Some(block)
 		}
 	}
 }
@@ -1507,33 +1598,6 @@ impl From<ir::OutputFormat> for messages::OutputFormat {
 	}
 }
 
-impl From<ir::ReplyPart> for messages::ContentBlock {
-	fn from(part: ir::ReplyPart) -> Self {
-		match part {
-			ir::ReplyPart::Text { text, citations } => Self::Text(messages::ContentTextBlock {
-				text,
-				citations: write_citations(citations),
-				cache_control: None,
-			}),
-			ir::ReplyPart::Refusal(text) => Self::text(text),
-			ir::ReplyPart::Reasoning { text, signature } => Self::Thinking {
-				thinking: text,
-				signature,
-			},
-			ir::ReplyPart::ToolCall {
-				id,
-				name,
-				arguments,
-			} => Self::ToolUse {
-				id,
-				name,
-				input: arguments,
-				cache_control: None,
-			},
-		}
-	}
-}
-
 /// Messages counts cache reads and writes apart from `input_tokens`. Audio counts are not part
 /// of Messages usage; the reply writer reports them beside it.
 impl From<ir::Usage> for messages::Usage {
@@ -1543,6 +1607,7 @@ impl From<ir::Usage> for messages::Usage {
 			output_tokens,
 			cache_read_tokens,
 			cache_write_tokens,
+			reasoning_tokens: _,
 			input_audio_tokens: _,
 			output_audio_tokens: _,
 		} = usage;

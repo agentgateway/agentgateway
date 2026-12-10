@@ -1187,13 +1187,13 @@ pub mod reply {
 	use std::collections::HashMap;
 
 	use agent_core::strng;
-	use serde_json::{Map, Value};
+	use serde_json::Value;
 
 	use super::stop_reason;
 	use crate::AIError;
 	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{
-		self, Drops, ReadIntoIr, ReplyPart, Speed, StopReason, Usage, WriteFromIr,
+		self, Drops, ReadIntoIr, ReplyPart, Speed, StopReason, ToolArguments, Usage, WriteFromIr,
 	};
 	use crate::types::completions::typed as completions;
 
@@ -1271,8 +1271,7 @@ pub mod reply {
 			if !text.is_empty() || !signature.is_empty() {
 				parts.push(ReplyPart::Reasoning { text, signature });
 			}
-			// Messages refuses an empty text block when the client sends the turn back.
-			if let Some(text) = message.content.filter(|text| !text.is_empty()) {
+			if let Some(text) = message.content {
 				parts.push(ReplyPart::Text {
 					text,
 					citations: Vec::new(),
@@ -1283,13 +1282,10 @@ pub mod reply {
 			}
 
 			for (idx, call) in message.tool_calls.into_iter().flatten().enumerate() {
-				let path = || format!("choices[0].message.tool_calls[{idx}]");
 				let completions::MessageToolCalls::Function(call) = call else {
-					self.dropped.unread(path);
-					continue;
-				};
-				let Some(arguments) = tool_input(&call.function.arguments) else {
-					self.dropped.unread(path);
+					self
+						.dropped
+						.unread(|| format!("choices[0].message.tool_calls[{idx}]"));
 					continue;
 				};
 				// A Gemini thought signature rides in a reasoning part placed before its tool call.
@@ -1300,23 +1296,12 @@ pub mod reply {
 					});
 				}
 				parts.push(ReplyPart::ToolCall {
-					arguments: Value::Object(arguments),
+					arguments: ToolArguments(call.function.arguments),
 					id: call.id,
 					name: call.function.name,
 				});
 			}
 			parts
-		}
-	}
-
-	fn tool_input(arguments: &str) -> Option<Map<String, Value>> {
-		if arguments.trim().is_empty() {
-			return Some(Map::new());
-		}
-		match serde_json::from_str::<Value>(arguments) {
-			Ok(Value::Object(input)) => Some(input),
-			Ok(Value::Null) => Some(Map::new()),
-			_ => None,
 		}
 	}
 
@@ -1414,7 +1399,7 @@ pub mod reply {
 						id,
 						function: completions::FunctionCall {
 							name,
-							arguments: arguments.to_string(),
+							arguments: arguments.0,
 						},
 						extra_content: None,
 					}),
@@ -1606,14 +1591,13 @@ impl From<ir::Effort> for completions::ReasoningEffort {
 impl From<&completions::Usage> for ir::Usage {
 	fn from(usage: &completions::Usage) -> Self {
 		let prompt_details = usage.prompt_tokens_details.as_ref();
+		let completion_details = usage.completion_tokens_details.as_ref();
 		Self {
 			input_tokens: u64::from(usage.prompt_tokens),
 			input_audio_tokens: prompt_details.and_then(|d| d.audio_tokens),
 			output_tokens: u64::from(usage.output_tokens()),
-			output_audio_tokens: usage
-				.completion_tokens_details
-				.as_ref()
-				.and_then(|details| details.audio_tokens),
+			reasoning_tokens: completion_details.and_then(|d| d.reasoning_tokens),
+			output_audio_tokens: completion_details.and_then(|d| d.audio_tokens),
 			cache_read_tokens: prompt_details
 				.and_then(|d| d.cached_tokens)
 				.or(usage.cache_read_input_tokens),
@@ -1632,6 +1616,7 @@ impl From<ir::Usage> for completions::Usage {
 			output_tokens,
 			cache_read_tokens,
 			cache_write_tokens,
+			reasoning_tokens,
 			input_audio_tokens,
 			output_audio_tokens,
 		} = usage;
@@ -1643,9 +1628,10 @@ impl From<ir::Usage> for completions::Usage {
 					cache_write_tokens,
 					..Default::default()
 				});
-		let completion_tokens_details =
-			output_audio_tokens.map(|audio_tokens| completions::UsageCompletionDetails {
-				audio_tokens: Some(audio_tokens),
+		let completion_tokens_details = (reasoning_tokens.is_some() || output_audio_tokens.is_some())
+			.then(|| completions::UsageCompletionDetails {
+				reasoning_tokens,
+				audio_tokens: output_audio_tokens,
 				..Default::default()
 			});
 		Self {
