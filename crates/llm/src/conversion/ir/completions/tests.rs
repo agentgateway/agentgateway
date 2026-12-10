@@ -14,7 +14,7 @@ fn refuses_completions_max_tokens_over_u32() {
 		max_output_tokens: Some(u32::MAX as usize + 1),
 		..Request::default()
 	};
-	match completions::Request::from_ir(request, &mut Drops::new(false)) {
+	match completions::Request::from_ir(request, (Default::default(), &mut Drops::new(false))) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
 			"max output tokens exceed completions max_completion_tokens range"
@@ -44,7 +44,7 @@ fn refuses_completions_choice_of_dropped_tool() {
 		tool_choice: Some(ToolChoice::Tool("web_search".into())),
 		..Request::default()
 	};
-	match completions::Request::from_ir(request, &mut Drops::new(false)) {
+	match completions::Request::from_ir(request, (Default::default(), &mut Drops::new(false))) {
 		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
 			reason.as_str(),
 			"tool_choice requires a tool that completions cannot send"

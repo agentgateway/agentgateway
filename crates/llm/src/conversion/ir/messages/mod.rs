@@ -373,9 +373,12 @@ pub mod request {
 		}
 		history.push(Item {
 			location,
+			// The wire type has already turned a plain string into a text block, so the client's form
+			// is unknown.
 			kind: ItemKind::Message {
 				role,
 				parts: std::mem::take(parts),
+				plain: false,
 			},
 		});
 	}

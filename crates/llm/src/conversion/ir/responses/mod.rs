@@ -126,6 +126,7 @@ pub mod request {
 						kind: ItemKind::Message {
 							role: Role::User,
 							parts: vec![(location, Part::Text(text.into()))],
+							plain: false,
 						},
 					}]
 				},
@@ -251,10 +252,12 @@ pub mod request {
 						responses::EasyInputContent::Text(text) => ItemKind::Message {
 							role,
 							parts: vec![(location, Part::Text(text.into()))],
+							plain: true,
 						},
 						responses::EasyInputContent::ContentList(parts) => ItemKind::Message {
 							role,
 							parts: self.read_content(role, parts, location)?,
+							plain: false,
 						},
 					};
 					return Ok(Some(kind));
@@ -282,11 +285,13 @@ pub mod request {
 					ItemKind::Message {
 						role,
 						parts: self.read_content(role, content, location)?,
+						plain: false,
 					}
 				},
 				responses::Item::Message(responses::MessageItem::Output(message)) => ItemKind::Message {
 					role: Role::Assistant,
 					parts: self.read_output_content(message.content, location),
+					plain: true,
 				},
 				responses::Item::FunctionCall(responses::FunctionToolCall {
 					arguments,

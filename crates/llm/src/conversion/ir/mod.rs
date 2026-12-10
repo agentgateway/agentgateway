@@ -84,6 +84,11 @@ pub enum ItemKind {
 	Message {
 		role: Role,
 		parts: Vec<(Location, Part)>,
+		/// A destination that takes plain strings may send this message as one, as the route did
+		/// before the IR. Only a single text part with no cache mark or citations qualifies.
+		// TODO(mk): Send every such message as a string, accept the snapshot changes, and remove
+		// this flag.
+		plain: bool,
 	},
 	Reasoning {
 		text: String,

@@ -181,3 +181,105 @@ fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
 		.collect();
 	assert_eq!(sigs, ["sig1", "sig2"]);
 }
+
+#[test]
+fn gemini_thought_signature_reaches_its_call_across_an_assistant_message() {
+	let carrier = crate::conversion::GeminiThoughtSignature::encode("call_a", "sig_a");
+	let request: crate::types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-3.8-flash",
+		"input": [
+			{"type": "reasoning", "id": "rs", "summary": [], "encrypted_content": carrier},
+			{
+				"type": "message",
+				"role": "assistant",
+				"content": [{"type": "output_text", "text": "Checking."}],
+			},
+			{"type": "function_call", "call_id": "call_a", "name": "f", "arguments": "{}"},
+			{"type": "function_call_output", "call_id": "call_a", "output": "ok"},
+		],
+	}))
+	.unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let wire = serde_json::to_value(&translated.request).unwrap();
+	assert_eq!(wire["messages"][0]["content"], "Checking.");
+	assert_eq!(
+		wire["messages"][1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+		"sig_a"
+	);
+}
+
+#[rstest::rstest]
+#[case::tools_on_a_model_without_tool_reasoning("gpt-5.6-luna", true, Some("high"))]
+#[case::model_without_reasoning("gpt-4o", false, Some("high"))]
+#[case::unset("gpt-5.6-luna", true, None)]
+fn responses_to_completions_sends_reasoning_effort_as_set(
+	#[case] model: &str,
+	#[case] with_tool: bool,
+	#[case] effort: Option<&str>,
+) {
+	let mut request = json!({"model": model, "input": "Hi"});
+	if with_tool {
+		request["tools"] = json!([{"type": "function", "name": "f", "parameters": {"type": "object"}}]);
+	}
+	if let Some(effort) = effort {
+		request["reasoning"] = json!({"effort": effort});
+	}
+	let request = serde_json::from_value(request).unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let wire = serde_json::to_value(&translated.request).unwrap();
+	assert_eq!(wire.get("reasoning_effort").and_then(Value::as_str), effort);
+}
+
+#[rstest::rstest]
+fn responses_to_completions_sends_no_service_tier(
+	#[values("auto", "default", "flex", "priority", "fast")] tier: &str,
+) {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"input": "Hi",
+		"service_tier": tier,
+	}))
+	.unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let wire = serde_json::to_value(&translated.request).unwrap();
+	assert_eq!(wire.get("service_tier"), None);
+}
+
+#[test]
+fn completions_to_responses_completes_a_reply_without_choices() {
+	let response = translate(
+		&serde_json::to_vec(&json!({
+			"id": "chatcmpl-1",
+			"object": "chat.completion",
+			"created": 1,
+			"model": "provider-model",
+			"choices": [],
+			"usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+		}))
+		.unwrap(),
+	);
+	assert_eq!(response["status"], "completed");
+	assert_eq!(response["output"], json!([]));
+	assert_eq!(response["usage"]["input_tokens"], 10);
+	assert_eq!(response["usage"]["output_tokens"], 5);
+}
+
+#[test]
+fn completions_to_responses_keeps_the_provider_total_tokens() {
+	let response = translate(
+		&serde_json::to_vec(&json!({
+			"id": "chatcmpl-1",
+			"object": "chat.completion",
+			"created": 1,
+			"model": "provider-model",
+			"choices": [{
+				"index": 0,
+				"message": {"role": "assistant", "content": "Hi."},
+				"finish_reason": "stop",
+			}],
+			"usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 14},
+		}))
+		.unwrap(),
+	);
+	assert_eq!(response["usage"]["total_tokens"], 14);
+}
