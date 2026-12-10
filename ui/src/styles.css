@@ -2298,6 +2298,7 @@ details summary {
 
 .table-wrap {
 	overflow-x: auto;
+	overflow-y: hidden;
 }
 
 .panel > .table-wrap,
