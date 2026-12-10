@@ -1,0 +1,211 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/messages/async_tools.json
+info:
+  model: claude-opus-5-5
+  max_tokens: 1024
+  tools:
+    - name: run_tests
+      description: Run the test suite of one package. A run takes minutes.
+      input_schema:
+        type: object
+        properties:
+          package:
+            type: string
+        required:
+          - package
+    - type: wait_20261101
+      name: wait
+      max_wait_seconds: 600
+  messages:
+    - role: user
+      content: Run the tests of the api package and tell me what failed.
+    - role: assistant
+      content:
+        - type: tool_use
+          id: toolu_01
+          name: run_tests
+          input:
+            package: api
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: toolu_01
+          content: Started job 12. The tests are still running.
+          status: running
+    - role: assistant
+      content:
+        - type: text
+          text: The tests are running.
+        - type: tool_use
+          id: toolu_02
+          name: wait
+          input:
+            timeout_seconds: 120
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: toolu_02
+          content: A result arrived.
+        - type: tool_result
+          tool_use_id: toolu_01
+          content: "Job 12: 120 of 228 tests done so far. FAILED test_login"
+          status: running
+    - role: assistant
+      content:
+        - type: tool_use
+          id: toolu_03
+          name: wait
+          input: {}
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: toolu_03
+          content: A result arrived.
+        - type: tool_result
+          tool_use_id: toolu_01
+          content: "227 passed, 1 failed: test_login"
+          status: completed
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Run the tests of the api package and tell me what failed."
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "toolu_01",
+        "name": "run_tests",
+        "arguments": "{\"package\":\"api\"}",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "toolu_01",
+        "output": "Started job 12. The tests are still running.",
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "id": "msg_redacted",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "The tests are running.",
+            "annotations": []
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "function_call",
+        "call_id": "toolu_02",
+        "name": "wait",
+        "arguments": "{\"timeout_seconds\":120}",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "toolu_02",
+        "output": "A result arrived.",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "toolu_01",
+        "output": "Job 12: 120 of 228 tests done so far. FAILED test_login",
+        "status": "completed"
+      },
+      {
+        "type": "function_call",
+        "call_id": "toolu_03",
+        "name": "wait",
+        "arguments": "{}",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "toolu_03",
+        "output": "A result arrived.",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "toolu_01",
+        "output": "227 passed, 1 failed: test_login",
+        "status": "completed"
+      }
+    ],
+    "model": "claude-opus-5-5",
+    "max_output_tokens": 1024,
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "name": "run_tests",
+        "description": "Run the test suite of one package. A run takes minutes.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "package"
+          ]
+        },
+        "strict": false
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-opus-5-5",
+    "provider": "responses",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Run the tests of the api package and tell me what failed."
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      },
+      {
+        "role": "assistant",
+        "content": "The tests are running."
+      },
+      {
+        "role": "user",
+        "content": ""
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      }
+    ]
+  }
+}

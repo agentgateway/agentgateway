@@ -1,0 +1,195 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/async_tools.json
+info:
+  model: gpt-6-astra
+  max_output_tokens: 1024
+  tools:
+    - type: function
+      name: run_tests
+      description: Run the test suite of one package. A run takes minutes.
+      parameters:
+        type: object
+        properties:
+          package:
+            type: string
+          task_handle:
+            type: string
+        required:
+          - package
+          - task_handle
+        additionalProperties: false
+      strict: true
+      async: true
+    - type: function
+      name: wait_for_tasks
+      description: Wait for async tasks. Results arrive on their original calls; this tool returns status only.
+      parameters:
+        type: object
+        properties:
+          task_handles:
+            type: array
+            items:
+              type: string
+        required:
+          - task_handles
+        additionalProperties: false
+      strict: true
+  input:
+    - type: message
+      role: user
+      content:
+        - type: input_text
+          text: Run the tests of the api package and tell me what failed.
+    - type: function_call
+      id: fc_item_1
+      call_id: call_tests_1
+      name: run_tests
+      arguments: "{\"package\":\"api\",\"task_handle\":\"tests-api\"}"
+      async: true
+      status: completed
+    - type: message
+      role: assistant
+      content:
+        - type: output_text
+          text: The tests are running.
+    - type: function_call
+      id: fc_item_2
+      call_id: call_wait_1
+      name: wait_for_tasks
+      arguments: "{\"task_handles\":[\"tests-api\"]}"
+      status: completed
+    - type: function_call_output
+      call_id: call_tests_1
+      output: "227 passed, 1 failed: test_login"
+    - type: function_call_output
+      call_id: call_wait_1
+      output: "tests-api: completed"
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Run the tests of the api package and tell me what failed."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_tests_1",
+            "function": {
+              "name": "run_tests",
+              "arguments": "{\"package\":\"api\",\"task_handle\":\"tests-api\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "The tests are running."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_wait_1",
+            "function": {
+              "name": "wait_for_tasks",
+              "arguments": "{\"task_handles\":[\"tests-api\"]}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "227 passed, 1 failed: test_login",
+        "tool_call_id": "call_tests_1"
+      },
+      {
+        "role": "tool",
+        "content": "tests-api: completed",
+        "tool_call_id": "call_wait_1"
+      }
+    ],
+    "model": "gpt-6-astra",
+    "max_completion_tokens": 1024,
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_tests",
+          "description": "Run the test suite of one package. A run takes minutes.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "package": {
+                "type": "string"
+              },
+              "task_handle": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "package",
+              "task_handle"
+            ],
+            "additionalProperties": false
+          },
+          "strict": true
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "wait_for_tasks",
+          "description": "Wait for async tasks. Results arrive on their original calls; this tool returns status only.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "task_handles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "task_handles"
+            ],
+            "additionalProperties": false
+          },
+          "strict": true
+        }
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-6-astra",
+    "provider": "openai",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Run the tests of the api package and tell me what failed."
+      },
+      {
+        "role": "assistant",
+        "content": "The tests are running."
+      }
+    ]
+  }
+}
