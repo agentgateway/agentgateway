@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { ConfigDiffSaveActions, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { EditorSchemaContext, EditorValueContext } from '@/components/EditorContracts';
 import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/components/Primitives';
-import type { BackendAuth, LoggingPolicy, TracingConfig } from '@/gateway-config';
+import type { BackendAuth, LoggingPolicy, TimeoutPolicy, TracingConfig } from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
@@ -20,6 +20,7 @@ import { McpGuardrailsPolicyEditor } from '@/policies/McpGuardrailsPolicyEditor'
 import { OidcPolicyEditor } from '@/policies/OidcPolicyEditor';
 import { policyEnabled } from '@/policies/policyUtils';
 import { RemoteRateLimitPolicyEditor } from '@/policies/RemoteRateLimitPolicyEditor';
+import { TimeoutPolicyEditor } from '@/policies/TimeoutPolicyEditor';
 import { TracingPolicyEditor } from '@/policies/TracingPolicyEditor';
 import { TransformationsPolicyEditor } from '@/policies/TransformationsPolicyEditor';
 import type {
@@ -51,6 +52,7 @@ export type PolicyEditorKind =
 	| 'mcpGuardrails'
 	| 'oidc'
 	| 'remoteRateLimit'
+	| 'timeout'
 	| 'tracing'
 	| 'transformations';
 
@@ -320,6 +322,14 @@ function CustomPolicyEditor(
 					<RemoteRateLimitPolicyEditor
 						formId={props.formId}
 						remoteRateLimit={props.policyValue as RemoteRateLimitDraft | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'timeout' ? (
+					<TimeoutPolicyEditor
+						formId={props.formId}
+						timeout={props.policyValue as TimeoutPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
