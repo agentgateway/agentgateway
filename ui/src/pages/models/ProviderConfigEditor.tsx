@@ -35,13 +35,18 @@ export function ProviderConfigEditor(props: {
 	providers?: LlmProvider[];
 	help: SchemaHelp;
 	apiKeyError?: string | null;
+	// Shows only the provider picker or only its credentials and settings.
+	section?: 'provider' | 'credentials';
 	onProviderChange: (provider: ModelProvider, params: LlmParams) => void;
 	onParamsChange: (params: LlmParams) => void;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const providerReference = providerReferenceName(props.provider);
 	const provider = providerLabel(props.provider) as ProviderName;
-	const providerChoices = visibleProviderNames(true);
+	const providerChoices = [
+		...visibleProviderNames(true).filter(name => name !== 'custom'),
+		'custom' as const
+	];
 	const selectedProviderValue = providerReference
 		? `provider:${providerReference}`
 		: provider
@@ -81,7 +86,7 @@ export function ProviderConfigEditor(props: {
 			nextProvider === 'custom' ? { custom: { formats: [{ type: 'completions' }] } } : nextProvider,
 			{
 				...(props.params ?? {}),
-				apiKey: null,
+				apiKey: providersWithoutApiKey.has(nextProvider) ? null : '',
 				...(nextProvider === 'azure' ? { azureResourceType: 'openAI' } : {})
 			}
 		);
@@ -108,23 +113,48 @@ export function ProviderConfigEditor(props: {
 
 	return (
 		<>
-			<FieldGroup
-				label="Provider"
-				path="provider"
-				tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
-			>
-				<Dropdown
-					ariaLabel="Provider"
-					value={selectedProviderValue}
-					searchable
-					options={options}
-					placeholder="Select provider"
-					allowEmpty
-					onChange={setProviderChoice}
-				/>
-			</FieldGroup>
+			{props.section === 'credentials' ? null : (
+				<FieldGroup
+					label="Provider"
+					path="provider"
+					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
+				>
+					{props.provider && props.section !== 'provider' ? (
+						<Dropdown
+							ariaLabel="Provider"
+							value={selectedProviderValue}
+							searchable
+							options={options}
+							placeholder="Select provider"
+							allowEmpty
+							onChange={setProviderChoice}
+						/>
+					) : (
+						<div className="provider-tiles">
+							{options.map(option => (
+								<button
+									key={option.value}
+									type="button"
+									className={
+										option.value === selectedProviderValue
+											? 'provider-tile selected'
+											: 'provider-tile'
+									}
+									aria-pressed={option.value === selectedProviderValue}
+									onClick={() => {
+										if (option.value !== selectedProviderValue) setProviderChoice(option.value);
+									}}
+								>
+									{option.icon}
+									<span>{option.label}</span>
+								</button>
+							))}
+						</div>
+					)}
+				</FieldGroup>
+			)}
 
-			{props.provider && !providerReference ? (
+			{props.section !== 'provider' && props.provider && !providerReference ? (
 				<>
 					{provider === 'bedrock' ? (
 						<AwsCredentials value={props.auth} onChange={props.onAuthChange} />
@@ -139,7 +169,7 @@ export function ProviderConfigEditor(props: {
 						/>
 					) : (
 						<FieldGroup
-							label="Provider API key"
+							label="API key"
 							tooltip={props.help.field<LlmParams>('LocalLLMParams', 'apiKey')}
 							className={props.apiKeyError ? 'invalid' : undefined}
 							hint={props.apiKeyError ?? undefined}
@@ -386,6 +416,15 @@ function CustomProviderSettings(props: {
 		</section>
 	);
 }
+
+// Providers whose credentials come from cloud auth or that commonly run without a key.
+const providersWithoutApiKey = new Set<ProviderName>([
+	'bedrock',
+	'vertex',
+	'azure',
+	'ollama',
+	'custom'
+]);
 
 type AwsCredentialMode = 'ambient' | 'static';
 type GcpCredentialMode = 'ambient' | 'file';
@@ -672,6 +711,7 @@ function ApiKeyInput(props: {
 	onChange: (value: string | SecretFromFile | null) => void;
 }) {
 	const [mode, setMode] = useState<ApiKeyMode>(() => apiKeyMode(props.value));
+	const [advanced, setAdvanced] = useState(() => ['env', 'file'].includes(apiKeyMode(props.value)));
 	const [showKey, setShowKey] = useState(false);
 
 	useEffect(() => {
@@ -680,55 +720,80 @@ function ApiKeyInput(props: {
 
 	const inputValue = apiKeyInputValue(props.value, mode);
 
-	function setNextMode(nextMode: ApiKeyMode) {
-		setMode(nextMode);
+	function choose(next: ApiKeyMode) {
+		setMode(next);
 		setShowKey(false);
-		if (nextMode === 'unset') {
-			props.onChange(null);
-			return;
-		}
-		props.onChange(apiKeyFromInput(inputValue, nextMode));
+		props.onChange(next === 'unset' ? null : apiKeyFromInput('', next));
 	}
 
+	if (mode === 'unset') {
+		return (
+			<div className="api-key-input-simple">
+				<span className="api-key-unset-copy">No API key is sent to the provider.</span>
+				<Button type="link" size="small" onClick={() => choose('key')}>
+					Add an API key
+				</Button>
+			</div>
+		);
+	}
+
+	const input = (
+		<Input
+			value={inputValue}
+			type="text"
+			className={mode === 'key' && !showKey ? 'masked-secret-input' : undefined}
+			aria-label={
+				mode === 'env' ? 'Environment variable' : mode === 'file' ? 'Key file' : 'API key'
+			}
+			autoComplete="off"
+			autoCorrect="off"
+			autoCapitalize="none"
+			data-1p-ignore="true"
+			data-lpignore="true"
+			data-form-type="other"
+			name={`agw-provider-${mode}`}
+			spellCheck={false}
+			onChange={event => props.onChange(apiKeyFromInput(event.target.value, mode))}
+			placeholder={
+				mode === 'env' ? 'OPENAI_API_KEY' : mode === 'file' ? '$HOME/.secrets/provider' : 'sk-...'
+			}
+			suffix={
+				mode === 'key' ? (
+					<VisibilityButton visible={showKey} onClick={() => setShowKey(current => !current)} />
+				) : undefined
+			}
+		/>
+	);
+
 	return (
-		<div className="api-key-input-row">
-			<SegmentedControl<ApiKeyMode>
-				ariaLabel="API key source"
-				value={mode}
-				options={[
-					{ value: 'unset', label: 'Unset' },
-					{ value: 'env', label: 'Env var' },
-					{ value: 'key', label: 'API key' },
-					{ value: 'file', label: 'File' }
-				]}
-				onChange={setNextMode}
-			/>
-			{mode === 'unset' ? (
-				<span className="api-key-unset-copy">No provider credential configured.</span>
+		<div className="api-key-input-simple">
+			{advanced ? (
+				<div className="api-key-advanced">
+					<Dropdown
+						ariaLabel="Read the key from"
+						value={mode}
+						options={[
+							{ value: 'key', label: 'API key' },
+							{ value: 'env', label: 'Environment variable' },
+							{ value: 'file', label: 'File' }
+						]}
+						onChange={next => choose(next as ApiKeyMode)}
+					/>
+					{input}
+				</div>
 			) : (
-				<Input
-					value={inputValue}
-					type="text"
-					className={mode === 'key' && !showKey ? 'masked-secret-input' : undefined}
-					autoComplete="off"
-					autoCorrect="off"
-					autoCapitalize="none"
-					data-1p-ignore="true"
-					data-lpignore="true"
-					data-form-type="other"
-					name={`agw-provider-${mode}`}
-					spellCheck={false}
-					onChange={event => props.onChange(apiKeyFromInput(event.target.value, mode))}
-					placeholder={
-						mode === 'env' ? 'ENV_VAR_NAME' : mode === 'file' ? '$HOME/.secrets/provider' : 'sk-...'
-					}
-					suffix={
-						mode === 'key' ? (
-							<VisibilityButton visible={showKey} onClick={() => setShowKey(current => !current)} />
-						) : undefined
-					}
-				/>
+				input
 			)}
+			<div className="api-key-links">
+				<Button type="link" size="small" onClick={() => choose('unset')}>
+					No API key
+				</Button>
+				{advanced ? null : (
+					<Button type="link" size="small" onClick={() => setAdvanced(true)}>
+						Advanced
+					</Button>
+				)}
+			</div>
 		</div>
 	);
 }
