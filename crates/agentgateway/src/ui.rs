@@ -289,6 +289,7 @@ async fn admin_listener_guard(
 		.get(http::header::HOST)
 		.and_then(|host| host.to_str().ok())
 		.is_some_and(|host| is_local_host(&app, host));
+	let read_only = app.state.storage.mode == ConfigStoreMode::ReadOnly;
 	let toggle = match file.as_ref().zip(config.as_ref()) {
 		Some((file, config)) if local => ui_toggle(&app, file, config).await,
 		_ => None,
@@ -371,6 +372,9 @@ async fn admin_listener_guard(
 			)
 		});
 		if button.is_none() {
+			if read_only {
+				rows.push(("Read-only", READ_ONLY_NOTE.to_owned()));
+			}
 			rows.push((
 				"Turn it off",
 				"Remove the <code>ui</code> section from your config file.".to_owned(),
@@ -420,6 +424,9 @@ async fn admin_listener_guard(
 			)
 		});
 		if button.is_none() {
+			if read_only {
+				rows.push(("Read-only", READ_ONLY_NOTE.to_owned()));
+			}
 			rows.push((
 				"Turn it on",
 				if enable_url.is_some() {
@@ -528,6 +535,9 @@ fn is_plain_host(host: &str) -> bool {
 			.chars()
 			.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
 }
+
+const READ_ONLY_NOTE: &str =
+	"This page can't change the config while agentgateway is in read-only mode.";
 
 fn html_escape(text: &str) -> String {
 	text
@@ -3141,6 +3151,49 @@ mod tests {
 		assert_eq!(status, StatusCode::CONFLICT);
 		let written: Value = yaml::from_str(&fs_err::read_to_string(&path).unwrap()).unwrap();
 		assert_eq!(written["ui"], serde_json::json!({}));
+	}
+
+	#[tokio::test]
+	async fn admin_page_explains_read_only_mode() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		let mut app = test_app(true);
+		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path.clone()));
+		let router = router(
+			app.state.clone(),
+			app.model_catalog.clone(),
+			None,
+			app.resource_manager.clone(),
+			&TEST_UI_ASSETS,
+		);
+		for (config, hint) in [
+			(
+				"gateways:\n  default:\n    port: 4000\nui: {}\n",
+				"Turn it off",
+			),
+			("gateways:\n  default:\n    port: 4000\n", "Turn it on"),
+		] {
+			fs_err::write(&path, config).unwrap();
+			let response = router
+				.clone()
+				.oneshot(
+					axum::extract::Request::builder()
+						.uri("/ui/")
+						.header(http::header::HOST, "127.0.0.1:15000")
+						.extension(AdminListener)
+						.body(axum::body::Body::empty())
+						.unwrap(),
+				)
+				.await
+				.unwrap();
+			let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+				.await
+				.unwrap();
+			let body = String::from_utf8(body.to_vec()).unwrap();
+			assert!(body.contains(READ_ONLY_NOTE), "{body}");
+			assert!(body.contains(hint), "{body}");
+			assert!(!body.contains("class=\"ui-toggle\""), "{body}");
+		}
 	}
 
 	#[tokio::test]
