@@ -7,6 +7,7 @@ import {
 	FileKey2,
 	Fingerprint,
 	FoldVertical,
+	Globe,
 	Hourglass,
 	KeyRound,
 	Layers,
@@ -35,6 +36,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'http'
 				| 'tcp'
 				| 'delay'
 				| 'concurrencyLimit'
@@ -95,6 +97,7 @@ export const policyUi: Partial<
 	},
 	guardrails: { title: 'Guardrails', icon: ShieldAlert },
 	health: { title: 'Health', icon: Activity, customEditor: 'health' },
+	http: { title: 'HTTP', icon: Globe, customEditor: 'http' },
 	jwtAuth: { title: 'JWT auth', icon: FileKey2, customEditor: 'jwtAuth' },
 	localRateLimit: {
 		title: 'Local rate limit',

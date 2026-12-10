@@ -10,6 +10,7 @@ import type {
 	Compression,
 	DelayPolicy,
 	DirectResponse,
+	HTTP,
 	LocalBasicAuth,
 	LocalHealthPolicy,
 	LocalPolicyList_ConcurrencyLimit,
@@ -22,6 +23,7 @@ import type {
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { BackendHttpPolicyEditor } from '@/policies/BackendHttpPolicyEditor';
 import { BackendTcpPolicyEditor } from '@/policies/BackendTcpPolicyEditor';
 import { BasicAuthPolicyEditor } from '@/policies/BasicAuthPolicyEditor';
 import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
@@ -62,6 +64,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'http'
 	| 'tcp'
 	| 'delay'
 	| 'concurrencyLimit'
@@ -420,6 +423,14 @@ function CustomPolicyEditor(
 					<BackendTcpPolicyEditor
 						formId={props.formId}
 						tcp={props.policyValue as TCP | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'http' ? (
+					<BackendHttpPolicyEditor
+						formId={props.formId}
+						http={props.policyValue as HTTP | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
