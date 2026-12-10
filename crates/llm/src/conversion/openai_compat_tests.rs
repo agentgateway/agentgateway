@@ -245,6 +245,85 @@ fn responses_to_completions_sends_no_service_tier(
 	assert_eq!(wire.get("service_tier"), None);
 }
 
+/// A function keeps a choice that names it, even when a dropped built-in tool has the same name.
+#[test]
+fn responses_to_completions_keeps_a_choice_of_a_function_named_like_a_built_in() {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-4o",
+		"input": "Hi",
+		"tools": [
+			{"type": "web_search_preview"},
+			{"type": "function", "name": "web_search_preview", "parameters": {"type": "object"}},
+		],
+		"tool_choice": {"type": "function", "name": "web_search_preview"},
+	}))
+	.unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let wire = serde_json::to_value(&translated.request).unwrap();
+	assert_eq!(wire["tools"][0]["function"]["name"], "web_search_preview");
+	assert_eq!(
+		wire["tool_choice"]["function"]["name"],
+		"web_search_preview"
+	);
+}
+
+/// A choice names a function or a custom tool, and a tool of the other kind with the same name does
+/// not stand in for it: Chat Completions sends the function and cannot send the custom tool.
+#[rstest::rstest]
+#[case::function(json!({"type": "function", "name": "lookup"}), true)]
+#[case::custom(json!({"type": "custom", "name": "lookup"}), false)]
+fn responses_to_completions_keeps_the_kind_of_tool_chosen(
+	#[case] choice: Value,
+	#[case] sent: bool,
+) {
+	let request = serde_json::from_value(json!({
+		"model": "gpt-4o",
+		"input": "Hi",
+		"tools": [
+			{"type": "custom", "name": "lookup", "format": {"type": "text"}},
+			{"type": "function", "name": "lookup", "parameters": {"type": "object"}},
+		],
+		"tool_choice": choice,
+	}))
+	.unwrap();
+	match from_responses::translate_request(&request) {
+		Ok(translated) => {
+			assert!(
+				sent,
+				"a custom tool choice must not be sent as a function choice"
+			);
+			let wire = serde_json::to_value(&translated.request).unwrap();
+			assert_eq!(wire["tool_choice"]["function"]["name"], "lookup");
+		},
+		Err(error) => {
+			assert!(!sent, "a function choice must be sent: {error}");
+			assert_eq!(
+				error.to_string(),
+				"unsupported conversion: tool_choice requires a tool that completions cannot send"
+			);
+		},
+	}
+}
+
+/// Only `safety_identifier` names the end user; a metadata key that happens to be `user_id` does not.
+#[rstest::rstest]
+#[case::safety_identifier(json!({"safety_identifier": "user-1"}), Some("user-1"))]
+#[case::metadata_user_id(json!({"metadata": {"user_id": "user-1"}}), None)]
+fn responses_to_completions_sends_only_the_end_user_as_user(
+	#[case] fields: Value,
+	#[case] user: Option<&str>,
+) {
+	let mut request = json!({"model": "gpt-5.6-luna", "input": "Hi"});
+	request
+		.as_object_mut()
+		.unwrap()
+		.extend(fields.as_object().unwrap().clone());
+	let request = serde_json::from_value(request).unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let wire = serde_json::to_value(&translated.request).unwrap();
+	assert_eq!(wire.get("user").and_then(Value::as_str), user);
+}
+
 #[test]
 fn completions_to_responses_completes_a_reply_without_choices() {
 	let response = translate(

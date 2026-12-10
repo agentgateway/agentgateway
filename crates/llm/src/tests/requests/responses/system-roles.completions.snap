@@ -35,7 +35,7 @@ info:
         "content": "Top-level instructions."
       },
       {
-        "role": "developer",
+        "role": "system",
         "content": "Easy system message."
       },
       {

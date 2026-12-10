@@ -44,6 +44,9 @@ pub struct Request {
 	pub stream: bool,
 	pub reasoning: Reasoning,
 	pub output_format: Option<OutputFormat>,
+	/// The end user the request is made for, when the client named one.
+	pub user_id: Option<String>,
+	/// The client's own key-value pairs, which only some destinations keep.
 	pub metadata: BTreeMap<String, String>,
 	pub tools: Vec<Tool>,
 	pub tool_choice: Option<ToolChoice>,
@@ -101,7 +104,10 @@ pub enum ItemKind {
 		id: String,
 		name: String,
 		/// JSON text as the client sent it, which may be incomplete when generation was cut off.
+		/// For a custom call, the free-form text the model wrote.
 		arguments: String,
+		/// A call to an OpenAI custom tool, which takes free-form text instead of JSON.
+		custom: bool,
 		cache: Option<CacheMark>,
 	},
 	ToolResult {
@@ -420,7 +426,11 @@ pub enum ToolChoice {
 	/// The model must call some tool.
 	Required,
 	None,
+	/// The model must call the named function or provider tool.
 	Tool(String),
+	/// The model must call the named OpenAI custom tool, which a function of the same name does not
+	/// satisfy.
+	Custom(String),
 }
 
 /// A prompt cache breakpoint on a part, tool or the whole request.

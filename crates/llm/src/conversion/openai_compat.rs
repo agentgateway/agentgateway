@@ -27,10 +27,7 @@ pub mod from_responses {
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Responses, err))?;
 		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
 		let mut dropped = ir::Drops::logged("responses request fields not sent to completions");
-		let options = ir::responses::request::RequestOptions {
-			via: Some(ir::responses::Via::Completions),
-		};
-		let mut request = typed.into_ir((options, &mut dropped))?;
+		let mut request = typed.into_ir(&mut dropped)?;
 		require_image_urls(&request)?;
 		// The old translator sent only Gemini signatures, which a Chat Completions provider can check.
 		// TODO(mk): Decide whether other signed reasoning should reach Chat Completions providers.

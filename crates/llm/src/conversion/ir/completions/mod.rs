@@ -152,7 +152,8 @@ pub mod request {
 				tools,
 				tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
 				parallel_tool_calls,
-				metadata: user.map_or_default(|user| BTreeMap::from([("user_id".to_string(), user)])),
+				user_id: user,
+				metadata: BTreeMap::new(),
 				cache: None,
 			})
 		}
@@ -404,7 +405,7 @@ pub mod request {
 			}
 
 			for call in tool_calls.into_iter().flatten() {
-				let (id, name, arguments) = match call {
+				let (id, name, arguments, custom) = match call {
 					completions::MessageToolCalls::Function(call) => {
 						// A Gemini thought signature rides in a reasoning item placed before its tool call.
 						if let Some(signature) = call.thought_signature() {
@@ -416,11 +417,11 @@ pub mod request {
 								},
 							});
 						}
-						(call.id, call.function.name, call.function.arguments)
+						(call.id, call.function.name, call.function.arguments, false)
 					},
 					// A custom call carries free-form text, which stays as the call's arguments.
 					completions::MessageToolCalls::Custom(call) => {
-						(call.id, call.custom.name, call.custom.input)
+						(call.id, call.custom.name, call.custom.input, true)
 					},
 				};
 				history.push(Item {
@@ -429,6 +430,7 @@ pub mod request {
 						id,
 						name,
 						arguments,
+						custom,
 						cache: None,
 					},
 				});
@@ -507,10 +509,10 @@ pub mod request {
 				},
 				completions::ToolChoiceOption::Function(completions::NamedToolChoice {
 					function: completions::FunctionName { name },
-				})
-				| completions::ToolChoiceOption::Custom(ChatCompletionNamedToolChoiceCustom {
-					custom: CustomName { name },
 				}) => ToolChoice::Tool(name),
+				completions::ToolChoiceOption::Custom(ChatCompletionNamedToolChoiceCustom {
+					custom: CustomName { name },
+				}) => ToolChoice::Custom(name),
 				completions::ToolChoiceOption::AllowedTools(_) => {
 					self.dropped.unread("tool_choice");
 					return None;
@@ -628,7 +630,8 @@ pub mod request {
 				stream,
 				reasoning,
 				output_format,
-				mut metadata,
+				user_id,
+				metadata,
 				tools,
 				tool_choice,
 				parallel_tool_calls,
@@ -645,6 +648,10 @@ pub mod request {
 				&& conversion::chat_completions_tools_require_no_reasoning(model_name);
 			let reasoning_effort = writer.reasoning(model_name, reasoning, tools_require_no_reasoning);
 
+			for key in metadata.keys() {
+				writer.dropped.unsupported(|| format!("metadata.{key}"));
+			}
+
 			let max_completion_tokens = max_output_tokens
 				.map(|tokens| {
 					u32::try_from(tokens).map_err(|_| {
@@ -654,8 +661,6 @@ pub mod request {
 					})
 				})
 				.transpose()?;
-
-			let user = metadata.remove("user_id");
 
 			// OpenAI rejects `tool_choice` and `parallel_tool_calls` without tools. A choice that
 			// requires a tool is still sent, so the provider reports the error.
@@ -683,9 +688,6 @@ pub mod request {
 			if cache.is_some() {
 				writer.dropped.unsupported("cache_control");
 			}
-			for key in metadata.keys() {
-				writer.dropped.unsupported(|| format!("metadata.{key}"));
-			}
 
 			Ok(Self {
 				model,
@@ -693,7 +695,7 @@ pub mod request {
 				temperature,
 				top_p,
 				max_completion_tokens,
-				user,
+				user: user_id,
 				stop: (!stop_sequences.is_empty())
 					.then_some(completions::Stop::StringArray(stop_sequences)),
 				stream: Some(stream),
@@ -887,9 +889,17 @@ pub mod request {
 					},
 				}
 			}
-			// A choice of a tool the client never declared is left for the provider to refuse.
+			// A choice of a tool the client never declared is left for the provider to refuse. A kept
+			// function may share its name with a dropped tool, and the choice then names the function.
 			let forced_tool_dropped = match choice {
-				Some(ToolChoice::Tool(name)) => dropped_names.contains(name),
+				Some(ToolChoice::Tool(name)) => {
+					dropped_names.contains(name)
+						&& !out.iter().any(
+							|tool| matches!(tool, completions::Tool::Function(tool) if tool.function.name == *name),
+						)
+				},
+				// Custom tools are never sent, so neither is a choice of one.
+				Some(ToolChoice::Custom(_)) => true,
 				Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
 				Some(ToolChoice::Auto | ToolChoice::None) | None => false,
 			};
@@ -1215,6 +1225,7 @@ pub mod request {
 						id,
 						name,
 						arguments,
+						custom,
 						cache,
 					} => {
 						if cache.is_some() {
@@ -1222,6 +1233,12 @@ pub mod request {
 								.dropped
 								.unsupported(|| format!("{location}.cache_control"));
 						}
+						// A custom call goes out as a function call, whose arguments must be JSON.
+						let arguments = if custom {
+							serde_json::Value::String(arguments).to_string()
+						} else {
+							arguments
+						};
 						tool_calls.push(completions::MessageToolCall {
 							id,
 							function: completions::FunctionCall { name, arguments },
@@ -1790,6 +1807,7 @@ impl From<ir::ToolChoice> for completions::ToolChoiceOption {
 			ir::ToolChoice::Tool(name) => Self::Function(completions::NamedToolChoice {
 				function: completions::FunctionName { name },
 			}),
+			ir::ToolChoice::Custom(_) => unreachable!("the writer refuses a custom tool choice"),
 		}
 	}
 }

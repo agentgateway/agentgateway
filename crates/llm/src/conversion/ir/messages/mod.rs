@@ -53,7 +53,7 @@ pub mod request {
 				top_k,
 				tools,
 				tool_choice,
-				metadata,
+				mut metadata,
 				thinking,
 				output_config,
 				cache_control,
@@ -81,6 +81,9 @@ pub mod request {
 				stream,
 				reasoning: read_reasoning(thinking, effort),
 				output_format: format.map(OutputFormat::from),
+				user_id: metadata
+					.as_mut()
+					.and_then(|metadata| metadata.fields.remove("user_id")),
 				metadata: metadata.map_or_default(|metadata| metadata.fields.into_iter().collect()),
 				tools: tools.into_iter().flatten().map(Tool::from).collect(),
 				tool_choice,
@@ -187,6 +190,7 @@ pub mod request {
 						id,
 						name,
 						arguments: serde_json::to_string(&input).map_err(AIError::RequestMarshal)?,
+						custom: false,
 						cache: cache_control.map(CacheMark::from),
 					},
 					(
@@ -505,6 +509,7 @@ pub mod request {
 				stream,
 				reasoning,
 				output_format,
+				user_id,
 				metadata,
 				tools,
 				tool_choice,
@@ -524,7 +529,7 @@ pub mod request {
 			let tool_choice = writer.tool_choice(tool_choice, parallel_tool_calls, !tools.is_empty());
 			let (thinking, effort) = writer.reasoning(reasoning, &model, max_tokens, catalog);
 			let format = output_format.map(messages::OutputFormat::from);
-			let metadata = writer.metadata(metadata);
+			let metadata = writer.metadata(user_id, metadata);
 			let cache_control = cache.map(|CacheMark { ttl }| {
 				writer.drop_ttl(ttl.as_deref(), "cache_control.ttl");
 				messages::CacheControlEphemeral::Ephemeral { ttl: None }
@@ -853,6 +858,7 @@ pub mod request {
 						id,
 						name,
 						arguments,
+						custom: _,
 						cache,
 					} => content.push(messages::ContentBlock::ToolUse {
 						id,
@@ -939,6 +945,8 @@ pub mod request {
 			// A choice of a tool the client never declared is left for the provider to refuse.
 			let forced_tool_dropped = match choice {
 				Some(ToolChoice::Tool(name)) => dropped_names.contains(name),
+				// Messages has no custom tools, so it cannot send a choice of one.
+				Some(ToolChoice::Custom(_)) => true,
 				Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
 				Some(ToolChoice::Auto | ToolChoice::None) | None => false,
 			};
@@ -969,6 +977,7 @@ pub mod request {
 					name,
 					disable_parallel_tool_use,
 				},
+				Some(ToolChoice::Custom(_)) => unreachable!("the writer refuses a custom tool choice"),
 				None if has_tools && parallel_tool_calls.is_some() => messages::ToolChoice::Auto {
 					disable_parallel_tool_use,
 				},
@@ -1078,8 +1087,11 @@ pub mod request {
 		}
 
 		/// Messages metadata takes only a user ID.
-		fn metadata(&mut self, mut metadata: BTreeMap<String, String>) -> Option<messages::Metadata> {
-			let user_id = metadata.remove("user_id");
+		fn metadata(
+			&mut self,
+			user_id: Option<String>,
+			metadata: BTreeMap<String, String>,
+		) -> Option<messages::Metadata> {
 			for key in metadata.keys() {
 				self.dropped.unsupported(|| format!("metadata.{key}"));
 			}

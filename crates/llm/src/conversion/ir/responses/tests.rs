@@ -125,9 +125,7 @@ fn replays_reasoning_written_to_responses() {
 		"input": [output[0], output[1]],
 	}))
 	.expect("parses");
-	let request = request
-		.into_ir((Default::default(), &mut dropped))
-		.expect("reads");
+	let request = request.into_ir(&mut dropped).expect("reads");
 	let kinds: Vec<_> = request.history.into_iter().map(|item| item.kind).collect();
 	assert!(matches!(
 		kinds.as_slice(),

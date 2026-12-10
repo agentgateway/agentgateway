@@ -46,7 +46,15 @@ info:
       },
       {
         "role": "tool",
-        "content": "sunny",
+        "content": [
+          {
+            "type": "text",
+            "text": "sunny",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ],
         "tool_call_id": "call_1"
       },
       {
@@ -61,6 +69,19 @@ info:
             }
           }
         ]
+      },
+      {
+        "role": "tool",
+        "content": [
+          {
+            "type": "text",
+            "text": "notes.txt",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ],
+        "tool_call_id": "call_2"
       }
     ],
     "model": "gpt-5",

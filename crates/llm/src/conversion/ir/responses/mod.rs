@@ -9,13 +9,14 @@ use crate::conversion::ir::{self, Speed};
 use crate::types::responses::typed as responses;
 
 pub mod request {
+
 	use std::collections::BTreeMap;
 
 	use agent_core::strng;
 	use rand::RngExt;
 	use serde_json::{Map, Value, json};
 
-	use super::{ReasoningCarrier, Via, enum_name, unsupported};
+	use super::{ReasoningCarrier, unsupported};
 	use crate::AIError;
 	use crate::conversion::ir::{
 		self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
@@ -30,28 +31,16 @@ pub mod request {
 		RawInputItem, Request as PassthroughRequest, RequestInput, RequestReasoning, typed as responses,
 	};
 
-	#[derive(Debug, Clone, Copy, Default)]
-	pub struct RequestOptions {
-		/// The route the request takes to the provider, when its clients expect what that route sent
-		/// before the IR. `None` for routes with no such rules, whichever API they reach.
-		// TODO(mk): Move each route to the default reading and remove this option.
-		pub via: Option<Via>,
-	}
-
 	impl ReadIntoIr<ir::Request> for responses::CreateResponse {
-		type Context<'a> = (RequestOptions, &'a mut Drops);
+		type Context<'a> = &'a mut Drops;
 		type Error = AIError;
 
 		/// Reads a Responses request. Fields only OpenAI acts on, such as stored conversation state,
 		/// are recorded as dropped; a route that must refuse them checks before reading. Namespace
 		/// tools must already be flattened: the caller keeps the map that restores their names in the
 		/// reply.
-		fn into_ir(self, (options, dropped): Self::Context<'_>) -> Result<ir::Request, Self::Error> {
-			let via_completions = options.via == Some(Via::Completions);
-			let mut reader = Reader {
-				dropped,
-				via_completions,
-			};
+		fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Request, Self::Error> {
+			let mut reader = Reader { dropped };
 			#[expect(
 				deprecated,
 				reason = "deprecated fields are still recorded when a client sends them"
@@ -98,7 +87,6 @@ pub mod request {
 				("prompt", prompt.is_some()),
 				("prompt_cache_key", prompt_cache_key.is_some()),
 				("prompt_cache_retention", prompt_cache_retention.is_some()),
-				("safety_identifier", safety_identifier.is_some()),
 				("store", store.is_some()),
 				("stream_options", stream_options.is_some()),
 				("top_logprobs", top_logprobs.is_some()),
@@ -152,8 +140,9 @@ pub mod request {
 				stream: stream.unwrap_or_default(),
 				reasoning: reasoning.map_or_default(|reasoning| reader.read_reasoning(reasoning)),
 				output_format: output_format.flatten(),
-				metadata: reader.read_metadata(metadata),
-				tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice, &tools)),
+				user_id: safety_identifier,
+				metadata: metadata.map_or_default(BTreeMap::from_iter),
+				tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
 				tools,
 				parallel_tool_calls,
 				cache: None,
@@ -164,7 +153,6 @@ pub mod request {
 
 	struct Reader<'a> {
 		dropped: &'a mut Drops,
-		via_completions: bool,
 	}
 
 	impl Reader<'_> {
@@ -245,8 +233,8 @@ pub mod request {
 					let role = match role {
 						responses::Role::User => Role::User,
 						responses::Role::Assistant => Role::Assistant,
-						responses::Role::System if !self.via_completions => Role::System,
-						responses::Role::System | responses::Role::Developer => Role::Developer,
+						responses::Role::System => Role::System,
+						responses::Role::Developer => Role::Developer,
 					};
 					let kind = match content {
 						responses::EasyInputContent::Text(text) => ItemKind::Message {
@@ -307,6 +295,7 @@ pub mod request {
 						id: call_id,
 						name,
 						arguments,
+						custom: false,
 						cache: None,
 					}
 				},
@@ -323,8 +312,6 @@ pub mod request {
 					is_error: None,
 					cache: None,
 				},
-				// A custom call carries free-form text, which the old Chat Completions translator sent as
-				// a JSON string.
 				responses::Item::CustomToolCall(responses::CustomToolCall {
 					call_id,
 					input,
@@ -333,11 +320,8 @@ pub mod request {
 				}) => ItemKind::ToolCall {
 					id: call_id,
 					name,
-					arguments: if self.via_completions {
-						Value::String(input).to_string()
-					} else {
-						input
-					},
+					arguments: input,
+					custom: true,
 					cache: None,
 				},
 				responses::Item::CustomToolCallOutput(responses::CustomToolCallOutput {
@@ -348,10 +332,6 @@ pub mod request {
 					call_id,
 					content: match output {
 						responses::CustomToolCallOutputOutput::Text(text) => ToolResultContent::Text(text),
-						responses::CustomToolCallOutputOutput::List(_) if self.via_completions => {
-							self.dropped.unread(|| location.to_string());
-							return Ok(None);
-						},
 						responses::CustomToolCallOutputOutput::List(parts) => {
 							self.read_tool_output(parts, location)
 						},
@@ -430,14 +410,13 @@ pub mod request {
 			Ok(parts)
 		}
 
-		/// A refusal is the assistant's own words, so it is read as text. The old Chat Completions
-		/// translator joined the text parts with newlines and dropped refusals.
+		/// A refusal is the assistant's own words, so it is read as text.
 		fn read_output_content(
 			&mut self,
 			content: Vec<responses::OutputMessageContent>,
 			location: Location,
 		) -> Vec<(Location, Part)> {
-			let mut texts = Vec::with_capacity(content.len());
+			let mut parts = Vec::with_capacity(content.len());
 			for (index, part) in content.into_iter().enumerate() {
 				let location = Location {
 					part: Some(index),
@@ -454,40 +433,18 @@ pub mod request {
 						}
 						text
 					},
-					responses::OutputMessageContent::Refusal(_) if self.via_completions => {
-						self.dropped.unread(|| location.to_string());
-						continue;
-					},
 					responses::OutputMessageContent::Refusal(refusal) => refusal.refusal,
 				};
-				texts.push((location, text));
+				parts.push((location, Part::Text(text.into())));
 			}
-			if self.via_completions {
-				let text = texts
-					.into_iter()
-					.map(|(_, text)| text)
-					.collect::<Vec<_>>()
-					.join("\n");
-				if text.is_empty() {
-					return Vec::new();
-				}
-				return vec![(location, Part::Text(text.into()))];
-			}
-			texts
-				.into_iter()
-				.map(|(location, text)| (location, Part::Text(text.into())))
-				.collect()
+			parts
 		}
 
-		/// The old Chat Completions translator sent only the text parts, joined into one string.
 		fn read_tool_output(
 			&mut self,
 			content: Vec<responses::InputContent>,
 			location: Location,
 		) -> ToolResultContent {
-			if self.via_completions {
-				return ToolResultContent::Text(self.read_tool_output_text(content, location));
-			}
 			let mut parts = Vec::with_capacity(content.len());
 			for (index, part) in content.into_iter().enumerate() {
 				parts.push(match part {
@@ -534,48 +491,6 @@ pub mod request {
 			ToolResultContent::Parts(parts)
 		}
 
-		fn read_tool_output_text(
-			&mut self,
-			content: Vec<responses::InputContent>,
-			location: Location,
-		) -> String {
-			let mut texts = Vec::with_capacity(content.len());
-			for (index, part) in content.into_iter().enumerate() {
-				match part {
-					responses::InputContent::InputText(responses::InputTextContent {
-						text,
-						prompt_cache_breakpoint,
-					}) => {
-						if prompt_cache_breakpoint.is_some() {
-							self
-								.dropped
-								.unread(|| format!("{location}.output[{index}].prompt_cache_breakpoint"));
-						}
-						texts.push(text);
-					},
-					responses::InputContent::InputImage(_) | responses::InputContent::InputFile(_) => {
-						self
-							.dropped
-							.unread(|| format!("{location}.output[{index}]"));
-					},
-				}
-			}
-			texts.join("\n")
-		}
-
-		fn read_metadata(
-			&mut self,
-			metadata: Option<std::collections::HashMap<String, String>>,
-		) -> BTreeMap<String, String> {
-			match metadata {
-				Some(_) if self.via_completions => {
-					self.dropped.unread("metadata");
-					BTreeMap::new()
-				},
-				metadata => metadata.map_or_default(BTreeMap::from_iter),
-			}
-		}
-
 		fn read_reasoning(&mut self, reasoning: responses::Reasoning) -> Reasoning {
 			let responses::Reasoning {
 				effort,
@@ -591,10 +506,6 @@ pub mod request {
 			}
 			// TODO(mk): Decide whether a summary request maps to a summarized display.
 			let display = match summary {
-				Some(summary) if self.via_completions => Some(ReasoningField::new(
-					enum_name(&summary),
-					"reasoning.summary",
-				)),
 				Some(_) => {
 					self.dropped.unread("reasoning.summary");
 					None
@@ -695,11 +606,7 @@ pub mod request {
 
 		/// A choice that forces a built-in tool or limits the allowed tools is dropped, since no
 		/// other provider can enforce it.
-		fn read_tool_choice(
-			&mut self,
-			choice: responses::ToolChoiceParam,
-			tools: &[Tool],
-		) -> Option<ToolChoice> {
+		fn read_tool_choice(&mut self, choice: responses::ToolChoiceParam) -> Option<ToolChoice> {
 			let choice = match choice {
 				responses::ToolChoiceParam::Option(responses::ToolChoiceOptions::Auto) => ToolChoice::Auto,
 				responses::ToolChoiceParam::Option(responses::ToolChoiceOptions::Required) => {
@@ -709,13 +616,10 @@ pub mod request {
 				responses::ToolChoiceParam::Function(responses::ToolChoiceFunction { name }) => {
 					ToolChoice::Tool(name)
 				},
-				responses::ToolChoiceParam::Custom(responses::ToolChoiceCustom { name })
-					if !self.via_completions =>
-				{
-					ToolChoice::Tool(name)
+				responses::ToolChoiceParam::Custom(responses::ToolChoiceCustom { name }) => {
+					ToolChoice::Custom(name)
 				},
-				responses::ToolChoiceParam::Custom(_)
-				| responses::ToolChoiceParam::BuiltIn(_)
+				responses::ToolChoiceParam::BuiltIn(_)
 				| responses::ToolChoiceParam::AllowedTools(_)
 				| responses::ToolChoiceParam::Mcp(_)
 				| responses::ToolChoiceParam::ProgrammaticToolCalling
@@ -725,15 +629,6 @@ pub mod request {
 					return None;
 				},
 			};
-			// The writer refuses a choice it cannot keep; the old translator dropped it.
-			if self.via_completions
-				&& !tools
-					.iter()
-					.any(|tool| matches!(tool, Tool::Function { .. }))
-			{
-				self.dropped.unread("tool_choice");
-				return None;
-			}
 			Some(choice)
 		}
 	}
@@ -819,7 +714,8 @@ pub mod request {
 				stream,
 				reasoning,
 				output_format,
-				metadata,
+				user_id,
+				mut metadata,
 				tools,
 				tool_choice,
 				parallel_tool_calls,
@@ -849,6 +745,9 @@ pub mod request {
 					verbosity: None,
 				};
 				rest.insert("text".to_string(), json!(text));
+			}
+			if let Some(user_id) = user_id {
+				metadata.entry("user_id".to_string()).or_insert(user_id);
 			}
 			if !metadata.is_empty() {
 				let metadata = metadata
@@ -1081,6 +980,7 @@ pub mod request {
 					id,
 					name,
 					arguments,
+					custom: _,
 					cache,
 				} => {
 					if cache.is_some() {
@@ -1932,11 +1832,9 @@ pub mod reply {
 /// A route whose clients expect what it sent before the IR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
-	/// Chat Completions. Requests: system input becomes developer input, assistant text is joined
-	/// and refusals dropped, tool output is joined text, custom calls carry JSON strings, and a tool
-	/// choice needs a function tool. Replies: a fresh response id, cut-off replies use the Chat
-	/// Completions reasons, filtered ones fail, refusals and signatures other than Gemini's are
-	/// dropped, and no service tier is sent.
+	/// Chat Completions: a fresh response id, cut-off replies use the Chat Completions reasons,
+	/// filtered ones fail, refusals and signatures other than Gemini's are dropped, and no service
+	/// tier is sent.
 	Completions,
 }
 
@@ -2011,6 +1909,7 @@ impl From<ir::ToolChoice> for responses::ToolChoiceParam {
 			ir::ToolChoice::Required => Self::Option(responses::ToolChoiceOptions::Required),
 			ir::ToolChoice::None => Self::Option(responses::ToolChoiceOptions::None),
 			ir::ToolChoice::Tool(name) => Self::Function(responses::ToolChoiceFunction { name }),
+			ir::ToolChoice::Custom(name) => Self::Custom(responses::ToolChoiceCustom { name }),
 		}
 	}
 }

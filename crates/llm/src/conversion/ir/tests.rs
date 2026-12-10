@@ -151,10 +151,7 @@ fn records_responses_to_completions_request_drops() {
 	}))
 	.expect("failed to parse request");
 	let mut dropped = ir::Drops::new(true);
-	let options = ir::responses::request::RequestOptions {
-		via: Some(ir::responses::Via::Completions),
-	};
-	let request = request.into_ir((options, &mut dropped)).expect("reads");
+	let request = request.into_ir(&mut dropped).expect("reads");
 	types::completions::typed::Request::from_ir(request, (Default::default(), &mut dropped))
 		.expect("writes");
 	assert_eq!(
@@ -167,11 +164,10 @@ fn records_responses_to_completions_request_drops() {
 			("previous_response_id", DropReason::Unread),
 			("store", DropReason::Unread),
 			("input[0]", DropReason::Unread),
-			("input[1].content[1]", DropReason::Unread),
 			("input[3]", DropReason::Unread),
-			("input[4].output[1]", DropReason::Unread),
 			("text.verbosity", DropReason::Unread),
 			("tool_choice", DropReason::Unread),
+			("input[4].content[1]", DropReason::Unsupported),
 		]
 	);
 }
