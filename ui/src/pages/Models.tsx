@@ -621,7 +621,11 @@ function modelFormFrom(model: LlmModel) {
 				? model
 				: { ...model, name: defaultIncomingModelMatch(model.provider) },
 		autoModelMatch: !model.name,
-		upstreamMode: initialUpstreamMode(model),
+		// The provider's default name strips its prefix, as when a provider is picked.
+		upstreamMode:
+			!model.name && model.provider && !model.params?.model && !model.transformation?.model
+				? 'strip'
+				: initialUpstreamMode(model),
 		explicitModel: model.params?.model ?? '',
 		customModelExpression: model.transformation?.model ?? 'llmRequest.model',
 		transformation: expressionMap(model.transformation),

@@ -92,14 +92,17 @@ export function listConfigResourcesByKind<K extends ConfigResourceKind>(kind: K)
 	);
 }
 
+/** Creates or replaces resources. With `createOnly`, an existing one fails with 409. */
 export function putConfigResources<K extends ConfigResourceKind>(
 	kind: K,
-	resources: ConfigResourceValue<K>[]
+	resources: ConfigResourceValue<K>[],
+	createOnly = false
 ) {
 	return requestJson<ConfigResourcesResponse<K>>(
 		`/api/config/resources/${encodeURIComponent(kind)}`,
 		{
 			method: 'PUT',
+			headers: createOnly ? { 'If-None-Match': '*' } : undefined,
 			body: JSON.stringify({
 				resources: resources.map(value => ({ value }))
 			})
