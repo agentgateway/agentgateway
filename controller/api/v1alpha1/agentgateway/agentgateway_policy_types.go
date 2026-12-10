@@ -2209,6 +2209,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.privateKeyJwt) == (has(self.method) && self.method == 'PrivateKeyJwt')",message="privateKeyJwt settings require method PrivateKeyJwt"
 // +kubebuilder:validation:XValidation:rule="!has(self.secretRef) || !has(self.method) || self.method != 'PrivateKeyJwt'",message="secretRef is not valid with method PrivateKeyJwt"
 // +kubebuilder:validation:XValidation:rule="has(self.secretRef) || has(self.privateKeyJwt) || (has(self.method) && self.method == 'ClientSecretPost')",message="clientAuth without secretRef requires method ClientSecretPost or PrivateKeyJwt"
+// +kubebuilder:validation:XValidation:rule="!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)",message="assertionAudience is required when using privateKeyJwt"
 type OAuthClientAuth struct {
 	// Client ID sent to the token endpoint.
 	// +kubebuilder:validation:MinLength=1
@@ -2257,9 +2258,10 @@ type OAuthPrivateKeyJWT struct {
 	KeyID *string `json:"kid,omitempty"`
 
 	// Audience for the client assertion, typically the token endpoint URL.
+	// For OIDC, defaults to the provider's token endpoint URL when omitted.
 	// +kubebuilder:validation:MinLength=1
-	// +required
-	AssertionAudience string `json:"assertionAudience"`
+	// +optional
+	AssertionAudience *string `json:"assertionAudience,omitempty"`
 }
 
 // +k8s:enum

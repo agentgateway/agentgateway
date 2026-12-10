@@ -7661,13 +7661,17 @@
           ]
         },
         "assertionAudience": {
-          "type": "string"
+          "description": "Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL\nwhen omitted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false,
       "required": [
-        "signingKey",
-        "assertionAudience"
+        "signingKey"
       ]
     },
     "OidcLogin": {

@@ -331,6 +331,7 @@ impl LocalOidcConfig {
 			client_auth,
 			token_endpoint_auth,
 			token_endpoint_auth_methods_supported,
+			provider.token_endpoint.as_str(),
 		)?;
 
 		Ok(PreparedOidcPolicy {
@@ -476,10 +477,11 @@ fn resolve_client_auth_method(
 	client_auth: ClientAuthInput,
 	token_endpoint_auth: Option<TokenEndpointAuth>,
 	supported: Option<Vec<String>>,
+	token_endpoint: &str,
 ) -> Result<OAuthClientAuthMethod, Error> {
 	let supported = supported.filter(|methods| !methods.is_empty());
 	match client_auth {
-		ClientAuthInput::PrivateKeyJwt(private_key_jwt) => {
+		ClientAuthInput::PrivateKeyJwt(mut private_key_jwt) => {
 			if let Some(methods) = supported
 				&& !methods.iter().any(|method| method == "private_key_jwt")
 			{
@@ -488,6 +490,7 @@ fn resolve_client_auth_method(
 						.into(),
 				));
 			}
+			private_key_jwt.default_assertion_audience(token_endpoint.to_string());
 			Ok(OAuthClientAuthMethod::PrivateKeyJwt(private_key_jwt))
 		},
 		ClientAuthInput::ClientSecret(client_secret) => {

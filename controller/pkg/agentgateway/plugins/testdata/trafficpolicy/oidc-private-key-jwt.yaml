@@ -24,7 +24,6 @@ spec:
             name: oidc-client-key
           alg: ES256
           kid: my-app-1
-          assertionAudience: https://idp.example.com/token
       redirectURI: https://app.example.com/oauth/callback
 ---
 apiVersion: v1

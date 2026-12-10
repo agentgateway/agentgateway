@@ -1420,7 +1420,7 @@ func buildOAuthClientAuth(ctx PolicyCtx, auth *agentgateway.OAuthClientAuth, nam
 		if auth.Method == nil || *auth.Method != agentgateway.OAuthClientAuthMethodPrivateKeyJWT {
 			errs = append(errs, errors.New("oauth clientAuth privateKeyJwt requires method PrivateKeyJwt"))
 		}
-		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, auth.PrivateKeyJWT, namespace)
+		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, auth.PrivateKeyJWT, namespace, nil)
 		res.PrivateKeyJwt = privateKeyJWT
 		if err != nil {
 			errs = append(errs, err)
@@ -1449,20 +1449,25 @@ func buildOAuthClientAuth(ctx PolicyCtx, auth *agentgateway.OAuthClientAuth, nam
 	return res, errors.Join(errs...)
 }
 
-func buildOAuthPrivateKeyJWT(ctx PolicyCtx, auth *agentgateway.OAuthPrivateKeyJWT, namespace string) (*api.OAuthClientAuth_PrivateKeyJwt, error) {
+func buildOAuthPrivateKeyJWT(ctx PolicyCtx, auth *agentgateway.OAuthPrivateKeyJWT, namespace string, defaultAssertionAudience *string) (*api.OAuthClientAuth_PrivateKeyJwt, error) {
 	if auth == nil {
 		return nil, nil
+	}
+
+	assertionAudience := ptr.OrEmpty(auth.AssertionAudience)
+	if assertionAudience == "" && defaultAssertionAudience != nil {
+		assertionAudience = *defaultAssertionAudience
 	}
 
 	var errs []error
 	res := &api.OAuthClientAuth_PrivateKeyJwt{
 		Alg:               translateJWTSigningAlg(auth.Alg),
 		Kid:               auth.KeyID,
-		AssertionAudience: auth.AssertionAudience,
+		AssertionAudience: assertionAudience,
 		CertificateHeader: translateOAuthPrivateKeyJWTCertificateHeader(auth.CertificateHeader),
 	}
 
-	if auth.AssertionAudience == "" {
+	if assertionAudience == "" && defaultAssertionAudience == nil {
 		errs = append(errs, errors.New("oauth clientAuth privateKeyJwt assertionAudience must not be empty"))
 	}
 	if (auth.CertificateRef == nil) != (auth.CertificateHeader == nil) {

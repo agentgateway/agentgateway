@@ -915,7 +915,7 @@ async fn private_key_jwt_sends_client_assertion_form_fields() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: Some("kid-1".into()),
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.unwrap();
 	let a = OAuthTokenExchangeAuth {
@@ -972,7 +972,7 @@ fn private_key_jwt_debug_redacts_key_and_certificate() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: Some("kid-1".into()),
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	};
 	let raw_debug = format!("{raw:?}");
 	assert!(!raw_debug.contains(TEST_EC_PRIVATE_KEY_PEM));
@@ -1019,7 +1019,7 @@ fn private_key_jwt_signs_with_ps256() {
 		certificate_header: None,
 		alg: JwtSigningAlg::Ps256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.unwrap();
 
@@ -1055,7 +1055,7 @@ fn private_key_jwt_requires_certificate_and_header_together(
 		certificate_header: with_certificate_header.then_some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.expect_err("certificate and certificate_header must be configured together");
 	assert!(err.contains(expected), "got: {err}");
@@ -1115,7 +1115,7 @@ fn private_key_jwt_rejects_invalid_certificate_in_chain() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.expect_err("every x5c entry must be a valid X.509 certificate");
 	assert!(
@@ -1132,7 +1132,7 @@ fn private_key_jwt_warns_but_accepts_mismatched_certificate() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.expect("a certificate mismatch must remain non-fatal");
 }
@@ -2159,7 +2159,7 @@ fn private_key_jwt_serialization_omits_unset_optional_headers() {
 		certificate_header: None,
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.unwrap();
 

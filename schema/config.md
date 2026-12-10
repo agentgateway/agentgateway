@@ -452,7 +452,7 @@
 |`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.kid`|string||
-|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`binds[].listeners[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`binds[].listeners[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -1419,7 +1419,7 @@
 |`binds[].listeners[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`binds[].listeners[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`binds[].listeners[].policies.oidc.privateKeyJwt.kid`|string||
-|`binds[].listeners[].policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`binds[].listeners[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`binds[].listeners[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`binds[].listeners[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -2089,7 +2089,7 @@
 |`policies[].policy.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`policies[].policy.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`policies[].policy.oidc.privateKeyJwt.kid`|string||
-|`policies[].policy.oidc.privateKeyJwt.assertionAudience`|string||
+|`policies[].policy.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`policies[].policy.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`policies[].policy.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`policies[].policy.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -3252,7 +3252,7 @@
 |`routeGroups[].routes[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`routeGroups[].routes[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`routeGroups[].routes[].policies.oidc.privateKeyJwt.kid`|string||
-|`routeGroups[].routes[].policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`routeGroups[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routeGroups[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`routeGroups[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -4179,7 +4179,7 @@
 |`gateways.*.listeners[].oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`gateways.*.listeners[].oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`gateways.*.listeners[].oidc.privateKeyJwt.kid`|string||
-|`gateways.*.listeners[].oidc.privateKeyJwt.assertionAudience`|string||
+|`gateways.*.listeners[].oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`gateways.*.listeners[].oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.listeners[].oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`gateways.*.listeners[].oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -4431,7 +4431,7 @@
 |`gateways.*.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`gateways.*.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`gateways.*.oidc.privateKeyJwt.kid`|string||
-|`gateways.*.oidc.privateKeyJwt.assertionAudience`|string||
+|`gateways.*.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`gateways.*.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`gateways.*.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -4928,7 +4928,7 @@
 |`routes[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`routes[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`routes[].policies.oidc.privateKeyJwt.kid`|string||
-|`routes[].policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`routes[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -6134,7 +6134,7 @@
 |`llm.policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`llm.policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`llm.policies.oidc.privateKeyJwt.kid`|string||
-|`llm.policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`llm.policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`llm.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`llm.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`llm.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -6694,7 +6694,7 @@
 |`mcp.policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`mcp.policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`mcp.policies.oidc.privateKeyJwt.kid`|string||
-|`mcp.policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`mcp.policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`mcp.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`mcp.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -7237,7 +7237,7 @@
 |`mcp.endpoints[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`mcp.endpoints[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`mcp.endpoints[].policies.oidc.privateKeyJwt.kid`|string||
-|`mcp.endpoints[].policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`mcp.endpoints[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.endpoints[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`mcp.endpoints[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -7506,7 +7506,7 @@
 |`ui.policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
 |`ui.policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
 |`ui.policies.oidc.privateKeyJwt.kid`|string||
-|`ui.policies.oidc.privateKeyJwt.assertionAudience`|string||
+|`ui.policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`ui.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`ui.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`ui.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|

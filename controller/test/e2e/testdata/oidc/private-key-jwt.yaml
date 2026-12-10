@@ -50,7 +50,6 @@ spec:
           signingKeyRef:
             name: oidc-private-key-jwt-client
           alg: ES256
-          assertionAudience: http://dummy-idp.default:8088/oidc/token
       redirectURI: http://oidc-private-key-jwt.example.com/oauth/callback
       authorizationParams:
         prompt: consent

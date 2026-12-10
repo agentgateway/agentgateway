@@ -2297,7 +2297,6 @@ fn test_private_key_jwt() -> crate::http::auth::oauth::PrivateKeyJwt {
 		"signingKey": TEST_PRIVATE_KEY_PEM,
 		"alg": "ES256",
 		"kid": TEST_KEY_ID,
-		"assertionAudience": "https://issuer.example.com/token",
 	}))
 	.expect("private key jwt")
 }
@@ -2360,7 +2359,15 @@ async fn private_key_jwt_shapes_exchange_requests() {
 	};
 	let client_config = ClientConfig {
 		client_id: TEST_CLIENT_ID.into(),
-		method: OAuthClientAuthMethod::PrivateKeyJwt(test_private_key_jwt()),
+		method: OAuthClientAuthMethod::PrivateKeyJwt(
+			serde_json::from_value(json!({
+				"signingKey": TEST_PRIVATE_KEY_PEM,
+				"alg": "ES256",
+				"kid": TEST_KEY_ID,
+				"assertionAudience": "https://issuer.example.com/token",
+			}))
+			.expect("private key jwt"),
+		),
 	};
 
 	provider::exchange_code(
@@ -2409,10 +2416,13 @@ async fn local_oidc_config_compiles_private_key_jwt() {
 	)
 	.await
 	.expect("explicit privateKeyJwt");
-	assert!(matches!(
-		policy.client.method,
-		OAuthClientAuthMethod::PrivateKeyJwt(_)
-	));
+	let OAuthClientAuthMethod::PrivateKeyJwt(ref key) = policy.client.method else {
+		panic!("expected PrivateKeyJwt");
+	};
+	assert_eq!(
+		key.assertion_audience(),
+		Some("https://issuer.example.com/token")
+	);
 
 	for (name, supported) in [
 		(
@@ -2429,11 +2439,12 @@ async fn local_oidc_config_compiles_private_key_jwt() {
 		)
 		.await
 		.expect(name);
-		assert!(
-			matches!(
-				policy.client.method,
-				OAuthClientAuthMethod::PrivateKeyJwt(_)
-			),
+		let OAuthClientAuthMethod::PrivateKeyJwt(ref key) = policy.client.method else {
+			panic!("expected PrivateKeyJwt for {name}");
+		};
+		assert_eq!(
+			key.assertion_audience(),
+			Some(format!("{}/token", mock.uri()).as_str()),
 			"{name}"
 		);
 	}

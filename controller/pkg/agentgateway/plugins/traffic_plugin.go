@@ -1047,7 +1047,7 @@ func processOIDCPolicy(
 		if client.SecretRef != nil || client.Method != nil {
 			errs = append(errs, errors.New("oidc client secretRef and method must be omitted when privateKeyJwt is set"))
 		}
-		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, client.PrivateKeyJWT, policy.Namespace)
+		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, client.PrivateKeyJWT, policy.Namespace, &p.TokenEndpoint)
 		if err != nil {
 			errs = append(errs, err)
 		}

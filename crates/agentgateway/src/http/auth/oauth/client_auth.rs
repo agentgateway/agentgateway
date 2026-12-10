@@ -191,7 +191,7 @@ impl TryFrom<RawOAuthClientAuthConfig> for OAuthClientAuth {
 					certificate_header,
 					alg,
 					kid,
-					assertion_audience,
+					assertion_audience: Some(assertion_audience),
 				})?;
 				(
 					client_id,
@@ -240,7 +240,8 @@ pub struct PrivateKeyJwt {
 	x5c: Option<Vec<String>>,
 	#[serde(rename = "x5t#S256", skip_serializing_if = "Option::is_none")]
 	x5t_s256: Option<String>,
-	assertion_audience: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	assertion_audience: Option<String>,
 }
 
 impl fmt::Debug for PrivateKeyJwt {
@@ -278,14 +279,28 @@ pub(super) struct RawPrivateKeyJwt {
 	pub(super) alg: JwtSigningAlg,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(super) kid: Option<String>,
-	pub(super) assertion_audience: String,
+	/// Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL
+	/// when omitted.
+	#[serde(default)]
+	pub(super) assertion_audience: Option<String>,
+}
+
+impl PrivateKeyJwt {
+	#[cfg(test)]
+	pub(crate) fn assertion_audience(&self) -> Option<&str> {
+		self.assertion_audience.as_deref()
+	}
+
+	pub(crate) fn default_assertion_audience(&mut self, default: String) {
+		self.assertion_audience.get_or_insert(default);
+	}
 }
 
 impl TryFrom<RawPrivateKeyJwt> for PrivateKeyJwt {
 	type Error = String;
 
 	fn try_from(raw: RawPrivateKeyJwt) -> Result<Self, Self::Error> {
-		if raw.assertion_audience.is_empty() {
+		if raw.assertion_audience.as_deref().is_some_and(str::is_empty) {
 			return Err("oauth private_key_jwt assertion_audience must not be empty".into());
 		}
 		let signing_key_pem = raw.signing_key.expose_secret();
@@ -428,7 +443,7 @@ impl OAuthClientAuth {
 				}
 			},
 			OAuthClientAuthMethod::PrivateKeyJwt(key) => {
-				if key.assertion_audience.is_empty() {
+				if key.assertion_audience.as_deref().is_none_or(str::is_empty) {
 					return Err("oauth private_key_jwt assertion_audience must not be empty".into());
 				}
 			},
@@ -510,7 +525,7 @@ impl TryFrom<proto::o_auth_client_auth::PrivateKeyJwt> for PrivateKeyJwt {
 			alg: signing_alg_from_proto(private_key_jwt.alg)
 				.ok_or_else(|| ProtoError::EnumParse("unknown oauth private_key_jwt signing alg".into()))?,
 			kid: private_key_jwt.kid,
-			assertion_audience: private_key_jwt.assertion_audience,
+			assertion_audience: Some(private_key_jwt.assertion_audience),
 		})
 		.map_err(ProtoError::Generic)
 	}
@@ -554,12 +569,17 @@ pub(super) fn sign_client_assertion(
 		exp: u64,
 	}
 
+	let aud = private_key
+		.assertion_audience
+		.as_deref()
+		.filter(|aud| !aud.is_empty())
+		.context("oauth private_key_jwt assertion_audience must not be empty")?;
 	let now = unix_timestamp_now()?;
 	let times = jwt_claim_times(now, CLIENT_ASSERTION_LIFETIME, CLIENT_ASSERTION_CLOCK_SKEW)?;
 	let claims = ClientAssertionClaims {
 		iss: client_id,
 		sub: client_id,
-		aud: &private_key.assertion_audience,
+		aud,
 		jti: uuid::Uuid::new_v4().to_string(),
 		nbf: times.issued_at,
 		iat: times.issued_at,
