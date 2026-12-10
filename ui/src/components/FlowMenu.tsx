@@ -1,0 +1,229 @@
+import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { Button, Dropdown } from 'antd';
+import {
+	Bot,
+	Check,
+	ChevronDown,
+	Compass,
+	type LucideIcon,
+	Network,
+	Server,
+	Shield
+} from 'lucide-react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
+
+import { type Flow, type FlowConfig, type FlowStep, flowProgress, flows } from '@/flows';
+import { useConfigResourcesByKind, useEnableSurface, useRuntimeInfo } from '@/hooks';
+import { mcpTargetEndpoints } from '@/mcp';
+
+// Icons match the sidebar.
+export const flowIcons: Record<string, LucideIcon> = {
+	model: Bot,
+	secure: Shield,
+	mcp: Server,
+	traffic: Network
+};
+
+const storageKey = 'agentgateway.flow';
+const listeners = new Set<() => void>();
+// A finished goal stays on screen until its last page is left.
+let finished: { id: string; path: string } | null = null;
+
+type StoredFlow = { id: string; visited: string[] };
+
+function subscribe(listener: () => void) {
+	listeners.add(listener);
+	window.addEventListener('storage', listener);
+	return () => {
+		listeners.delete(listener);
+		window.removeEventListener('storage', listener);
+	};
+}
+
+function saveFlow(value: StoredFlow | null) {
+	if (value) localStorage.setItem(storageKey, JSON.stringify(value));
+	else localStorage.removeItem(storageKey);
+	for (const listener of listeners) listener();
+}
+
+function parseFlow(raw: string | null): StoredFlow | null {
+	try {
+		const value = raw ? JSON.parse(raw) : null;
+		return value && typeof value.id === 'string' && Array.isArray(value.visited) ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+function useFlowConfig(): FlowConfig | undefined {
+	const models = useConfigResourcesByKind('llm.model');
+	const virtualModels = useConfigResourcesByKind('llm.virtualModel');
+	const apiKeys = useConfigResourcesByKind('llm.apiKey');
+	const llmPolicies = useConfigResourcesByKind('llm.policy');
+	const mcpTargets = useConfigResourcesByKind('mcp.target');
+	const mcpPolicies = useConfigResourcesByKind('mcp.policy');
+	const routes = useConfigResourcesByKind('traffic.route');
+	const queries = [models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes];
+	if (queries.some(query => query.isLoading)) return undefined;
+	return {
+		models: (models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0),
+		apiKeys: apiKeys.data?.resources.length ?? 0,
+		llmPolicies: (llmPolicies.data?.resources ?? []).filter(r => r.value).map(r => r.id),
+		mcpServers: mcpTargetEndpoints(mcpTargets.data?.resources).flatMap(e => e.targets).length,
+		mcpPolicies: (mcpPolicies.data?.resources ?? []).filter(r => r.value).length,
+		routes: routes.data?.resources.length ?? 0
+	};
+}
+
+/** Enables a surface when it is off, then opens the page. */
+function useOpenPage() {
+	const runtime = useRuntimeInfo();
+	const enable = useEnableSurface();
+	const navigate = useNavigate();
+	async function open(
+		surface: Flow['surface'],
+		target: { to: string; hash?: string; search?: Record<string, string> }
+	) {
+		try {
+			if (!runtime.data?.config?.[surface]) await enable.mutateAsync({ surface });
+			void navigate(target);
+		} catch {
+			// The enable mutation exposes the save error.
+		}
+	}
+	return { enable, open };
+}
+
+export function stepTarget(step: FlowStep) {
+	return { to: step.to, hash: step.hash, search: step.search };
+}
+
+/** The chosen goal, its progress from the live config, and actions to start or end one. */
+export function useFlow() {
+	const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(storageKey));
+	const stored = useMemo(() => parseFlow(raw), [raw]);
+	const config = useFlowConfig();
+	const { enable, open } = useOpenPage();
+	const pathname = useRouterState({ select: state => state.location.pathname });
+	const finishedHere = finished?.path === pathname ? finished : null;
+	const flow = flows.find(item => item.id === (stored?.id ?? finishedHere?.id));
+	const progress = stored
+		? flow && flowProgress(flow, config, stored.visited)
+		: flow && { done: flow.steps.map(() => true), next: -1 };
+
+	// Visiting a step with no config marks it done; the last step ends the goal.
+	useEffect(() => {
+		const active = flows.find(item => item.id === stored?.id);
+		if (!stored || !active || !config) return;
+		const visit = active.steps.some(step => !step.done && step.to === pathname);
+		const visited =
+			visit && !stored.visited.includes(pathname) ? [...stored.visited, pathname] : stored.visited;
+		if (flowProgress(active, config, visited).next === -1) {
+			finished = { id: active.id, path: pathname };
+			saveFlow(null);
+		} else if (visited !== stored.visited) {
+			saveFlow({ ...stored, visited });
+		}
+	}, [stored, config, pathname]);
+
+	function start(next: Flow) {
+		finished = null;
+		saveFlow({ id: next.id, visited: [] });
+		const first = flowProgress(next, config, []).next;
+		void open(next.surface, stepTarget(next.steps[Math.max(first, 0)]));
+	}
+
+	function end() {
+		finished = null;
+		saveFlow(null);
+	}
+
+	return { flow, progress, config, enable, open, start, end };
+}
+
+/** The "What do you want to do?" goals on Home: a full section, or a compact row. */
+export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useFlow> }) {
+	const { config, enable, start } = props.flow;
+	if (props.compact) {
+		return (
+			<section className="flow-menu compact" aria-label="What do you want to do?">
+				<strong>What do you want to do?</strong>
+				{flows.map(flow => {
+					const Icon = flowIcons[flow.id];
+					return (
+						<Button
+							key={flow.id}
+							icon={<Icon size={16} />}
+							disabled={enable.isPending}
+							onClick={() => start(flow)}
+						>
+							{flow.title}
+						</Button>
+					);
+				})}
+			</section>
+		);
+	}
+	return (
+		<section className="flow-menu" aria-label="What do you want to do?">
+			<h2>What do you want to do?</h2>
+			<div className="flow-card-grid">
+				{flows.map(flow => {
+					const Icon = flowIcons[flow.id];
+					const { done } = flowProgress(flow, config, []);
+					return (
+						<Button
+							key={flow.id}
+							className="flow-card"
+							disabled={enable.isPending}
+							onClick={() => start(flow)}
+						>
+							<span className="flow-card-title">
+								<Icon size={18} />
+								<strong>{flow.title}</strong>
+							</span>
+							<span className="flow-card-description">{flow.description}</span>
+							<span className="flow-card-steps">
+								{flow.steps.map((step, index) => (
+									<span key={step.label} className={done[index] ? 'done' : undefined}>
+										{done[index] ? <Check size={12} aria-label="Done" /> : null}
+										{step.label}
+									</span>
+								))}
+							</span>
+						</Button>
+					);
+				})}
+			</div>
+		</section>
+	);
+}
+
+/** Header button that opens the same goals as a dropdown. */
+export function FlowMenuButton() {
+	const { enable, start } = useFlow();
+	return (
+		<Dropdown
+			transitionName=""
+			trigger={['click']}
+			disabled={enable.isPending}
+			classNames={{ root: 'flow-menu-dropdown' }}
+			menu={{
+				items: flows.map(flow => {
+					const Icon = flowIcons[flow.id];
+					return { key: flow.id, icon: <Icon size={16} />, label: flow.title };
+				}),
+				onClick: ({ key }) => {
+					const flow = flows.find(item => item.id === key);
+					if (flow) start(flow);
+				}
+			}}
+		>
+			<Button className="flow-menu-trigger" aria-label="What do you want to do?">
+				<Compass size={16} />
+				<span>Goals</span>
+				<ChevronDown size={14} />
+			</Button>
+		</Dropdown>
+	);
+}

@@ -29,7 +29,7 @@ export const flows: Flow[] = [
 	{
 		id: 'model',
 		title: 'Try a model',
-		description: 'Add a model and send it a prompt.',
+		description: 'Connect a model and send it a prompt.',
 		surface: 'llm',
 		steps: [
 			{ to: '/llm/models', hash: 'add=model', label: 'Models', done: c => c.models > 0 },
@@ -67,7 +67,7 @@ export const flows: Flow[] = [
 	{
 		id: 'mcp',
 		title: 'Connect MCP tools',
-		description: 'Add an MCP server and call its tools.',
+		description: 'Connect a server and call its tools.',
 		surface: 'mcp',
 		steps: [
 			{

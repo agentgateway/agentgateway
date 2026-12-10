@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router';
 import { Button } from 'antd';
 import { BookOpen, Bot, Network, Server, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -6,13 +5,13 @@ import { useMemo, useState } from 'react';
 
 import type { ConfigResource, LlmSettingsResource } from '@/api/configResourcesApi';
 import type { RuntimeEndpoint } from '@/api/runtimeApi';
+import { FlowMenu, useFlow } from '@/components/FlowMenu';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
 import { configWarnings, llmSettingsFields, mcpSettingsFields } from '@/config';
 import {
 	runtimeConfigError,
 	useConfigDumpMode,
 	useConfigResourcesByKind,
-	useEnableSurface,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpdateConfig,
@@ -85,10 +84,10 @@ export function HomePage() {
 		firstGatewayRef(rawConfig.data?.ui?.gateways) ??
 		(runtimeConfig?.ui && gateways.default ? 'default' : undefined);
 	const update = useUpdateConfig();
-	const enable = useEnableSurface();
+	const flow = useFlow();
+	const { enable, open } = flow;
 	const upsertResource = useUpsertConfigResource();
 	const help = useSchemaHelp();
-	const navigate = useNavigate();
 	const hasLlm = Boolean(runtimeConfig?.llm);
 	const hasMcp = Boolean(runtimeConfig?.mcp);
 	const hasTraffic = Boolean(runtimeConfig?.traffic);
@@ -125,20 +124,6 @@ export function HomePage() {
 		!tcpRoutes.length &&
 		Object.keys(gateways).join() === 'default';
 	const firstRun = !hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold);
-
-	// Enables the surface, then opens the page where its first resource is added.
-	async function enableSurface(
-		surface: 'llm' | 'mcp' | 'traffic',
-		to: string,
-		target?: { hash?: string; search?: Record<string, string> }
-	) {
-		try {
-			await enable.mutateAsync({ surface });
-			void navigate({ to, ...target });
-		} catch {
-			// The enable mutation exposes the save error.
-		}
-	}
 
 	if (mode.isLoading || (!dumpMode && pageDataLoading)) {
 		return (
@@ -211,6 +196,7 @@ export function HomePage() {
 				</StatusBanner>
 			) : null}
 
+			{pageDataError ? null : <FlowMenu compact={!firstRun} flow={flow} />}
 			{pageDataError ? null : (
 				<section className="surface-overview-list" aria-label="Gateway surfaces">
 					<SurfaceRow
@@ -218,7 +204,7 @@ export function HomePage() {
 						icon={<Bot size={18} />}
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('llm', '/llm/models', { hash: 'add=model' })}
+						onEnable={() => void open('llm', { to: '/llm/models', hash: 'add=model' })}
 						description="Send requests to any model through one endpoint."
 						docs="documentation/quickstart/llm/"
 						setupNeeded={callableModels === 0}
@@ -247,9 +233,7 @@ export function HomePage() {
 						icon={<Server size={18} />}
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() =>
-							void enableSurface('mcp', '/mcp/servers', { search: { server: 'new' } })
-						}
+						onEnable={() => void open('mcp', { to: '/mcp/servers', search: { server: 'new' } })}
 						description="Serve tools from your MCP servers on one endpoint."
 						docs="documentation/quickstart/mcp/"
 						setupNeeded={mcpServers.length === 0}
@@ -276,7 +260,7 @@ export function HomePage() {
 						icon={<Network size={18} />}
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('traffic', '/traffic/routes')}
+						onEnable={() => void open('traffic', { to: '/traffic/routes' })}
 						enableLabel="Set up traffic"
 						description="Route HTTP and TCP traffic to your backends."
 						setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}

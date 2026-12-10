@@ -36,6 +36,7 @@ import { apiBase } from '@/api/base';
 import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
+import { FlowMenuButton } from '@/components/FlowMenu';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
 import { useTheme } from '@/theme';
@@ -172,6 +173,7 @@ export function Shell() {
 						)}
 					</div>
 					<div className="topbar-controls">
+						{mode.data && !dumpMode && <FlowMenuButton />}
 						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
 						<Tooltip content="Toggle theme">
 							<Button

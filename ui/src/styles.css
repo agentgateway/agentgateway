@@ -601,6 +601,105 @@ td.row-actions > * + * {
 	font-size: 13px;
 }
 
+.next-steps-goal {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 4px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.flow-menu h2 {
+	margin: 0 0 10px;
+	font-size: 15px;
+}
+
+.flow-card-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 12px;
+}
+
+.flow-card.ant-btn {
+	display: grid;
+	align-content: start;
+	justify-items: start;
+	gap: 6px;
+	height: auto;
+	padding: 16px;
+	border-color: var(--line);
+	background: var(--surface);
+	box-shadow: var(--shadow);
+	color: var(--text);
+	text-align: left;
+	white-space: normal;
+}
+
+.flow-card.ant-btn:not(:disabled):hover {
+	border-color: color-mix(in srgb, var(--primary) 50%, var(--line));
+	background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
+	color: var(--text);
+}
+
+.flow-card.ant-btn:not(:disabled):active {
+	border-color: var(--primary);
+	background: var(--accent-soft);
+	color: var(--text);
+}
+
+.flow-card-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.flow-card-title svg {
+	color: var(--primary);
+}
+
+.flow-card-description {
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 1.45;
+}
+
+.flow-card-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.flow-card-steps span {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+
+.flow-card-steps .done {
+	color: var(--ok);
+}
+
+.flow-menu.compact {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.flow-menu.compact strong {
+	margin-right: 4px;
+	font-size: 13px;
+}
+
+@media (max-width: 600px) {
+	.flow-menu-trigger span {
+		display: none;
+	}
+}
+
 .panel {
 	border: 1px solid var(--line);
 	border-radius: 8px;
