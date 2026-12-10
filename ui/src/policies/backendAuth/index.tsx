@@ -1,4 +1,5 @@
 import {
+	ArrowLeftRight,
 	Bot,
 	Cloud,
 	CloudCog,
@@ -24,6 +25,11 @@ import {
 	jwtSignDraftToValue
 } from '@/policies/backendAuth/jwtSign';
 import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
+import {
+	OAuthTokenExchangeFields,
+	oauthTokenExchangeDraftFrom,
+	oauthTokenExchangeDraftToValue
+} from '@/policies/backendAuth/oauthTokenExchange';
 import {
 	PassthroughFields,
 	passthroughDraftFromValue,
@@ -66,6 +72,13 @@ const methods = {
 		from: jwtSignDraftFrom,
 		to: (draft: ReturnType<typeof jwtSignDraftFrom>) => ({ jwtSign: jwtSignDraftToValue(draft) }),
 		Fields: JwtSignFields
+	},
+	oauthTokenExchange: {
+		from: oauthTokenExchangeDraftFrom,
+		to: (draft: ReturnType<typeof oauthTokenExchangeDraftFrom>) => ({
+			oauthTokenExchange: oauthTokenExchangeDraftToValue(draft)
+		}),
+		Fields: OAuthTokenExchangeFields
 	},
 	copilot: {
 		from: () => null,
@@ -116,6 +129,12 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		icon: <FileSignature size={16} />
 	},
 	{
+		value: 'oauthTokenExchange',
+		label: 'OAuth token exchange',
+		description: 'Exchange the caller token for a backend token at an OAuth server.',
+		icon: <ArrowLeftRight size={16} />
+	},
+	{
 		value: 'copilot',
 		label: 'GitHub Copilot',
 		description: 'Authenticate to GitHub Copilot.',
@@ -125,7 +144,7 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		value: 'raw',
 		label: 'Raw YAML',
 		description:
-			'Edit the policy YAML directly, with schema autocompletion. Use for OAuth token exchange and cross-app access.',
+			'Edit the policy YAML directly, with schema autocompletion. Use for cross-app access.',
 		icon: <FileCode2 size={16} />
 	}
 ];
@@ -272,6 +291,7 @@ function draftsFrom(value: unknown): Drafts {
 		aws: methods.aws.from(own('aws')),
 		azure: methods.azure.from(own('azure')),
 		jwtSign: methods.jwtSign.from(own('jwtSign')),
+		oauthTokenExchange: methods.oauthTokenExchange.from(own('oauthTokenExchange')),
 		copilot: methods.copilot.from()
 	};
 }
