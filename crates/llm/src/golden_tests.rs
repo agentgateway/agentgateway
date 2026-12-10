@@ -149,25 +149,44 @@ mod requests {
 
 	const COMPLETION_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("prompt-cache-breakpoint", &[ANTHROPIC, BEDROCK]),
-		("cache_control_blank_text", &[BEDROCK]),
+		(
+			"prompt-cache-breakpoint",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"cache_control_blank_text",
+			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI],
+		),
 		("full", &[ANTHROPIC, BEDROCK]),
 		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("parallel-tool-call", &[BEDROCK, VERTEX_GEMINI]),
+		("parallel-tool-call", &[BEDROCK, VERTEX_GEMINI, ANTHROPIC]),
 		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("reasoning-adaptive", &[ANTHROPIC, BEDROCK]),
-		("reasoning_max", &[ANTHROPIC, VERTEX_GEMINI]),
-		("reasoning_replay", &[ANTHROPIC, BEDROCK]),
-		("reasoning_replay_unsigned", &[ANTHROPIC, BEDROCK]),
-		("image-url", &[ANTHROPIC]),
-		("image-inline", &[VERTEX_GEMINI]),
-		("image-file", &[VERTEX_GEMINI]),
+		("reasoning-adaptive", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("reasoning_max", &[ANTHROPIC, VERTEX_GEMINI, BEDROCK]),
+		("reasoning_replay", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		(
+			"reasoning_replay_unsigned",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+		),
+		("image-url", &[ANTHROPIC, VERTEX_GEMINI]),
+		("image-inline", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("image-file", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("file-inline", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("file-uri", &[VERTEX_GEMINI]),
-		("structured-output", &[VERTEX_GEMINI]),
-		("multi-turn-tools", &[VERTEX_GEMINI]),
+		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("structured-output", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
-		("generation-config", &[VERTEX_GEMINI]),
+		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		(
+			"system-reminder-between-parallel-tool-results",
+			&[ANTHROPIC, VERTEX_GEMINI],
+		),
+		(
+			"system-reminder-mid-conversation",
+			&[ANTHROPIC, VERTEX_GEMINI],
+		),
+		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
+		("service-tier-priority", &[ANTHROPIC, BEDROCK]),
 	];
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
@@ -202,15 +221,44 @@ mod requests {
 			"cache_control",
 			&[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES],
 		),
-		("cache_control_dropped_blocks", &[BEDROCK]),
-		("cache_control_reasoning_prefix", &[BEDROCK]),
-		("cache_control_responses", &[RESPONSES]),
-		("cache_control_unsupported", &[COMPLETIONS, RESPONSES]),
-		("cache_control_dropped_server_tools", &[BEDROCK]),
-		("system_message_mid_conversation", &[BEDROCK]),
-		("document_inline", &[BEDROCK]),
-		("gpt_adaptive_thinking_with_tools", &[COMPLETIONS]),
-		("reasoning_unsupported_model", &[COMPLETIONS, RESPONSES]),
+		("speed-fast", &[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES]),
+		(
+			"cache_control_dropped_blocks",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"cache_control_reasoning_prefix",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"cache_control_responses",
+			&[RESPONSES, BEDROCK, COMPLETIONS],
+		),
+		(
+			"cache_control_unsupported",
+			&[COMPLETIONS, RESPONSES, BEDROCK],
+		),
+		(
+			"cache_control_dropped_server_tools",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"system_message_mid_conversation",
+			&[BEDROCK, COMPLETIONS, RESPONSES],
+		),
+		(
+			"system_message_single_block",
+			&[COMPLETIONS, BEDROCK, RESPONSES],
+		),
+		("document_inline", &[BEDROCK, COMPLETIONS, RESPONSES]),
+		(
+			"gpt_adaptive_thinking_with_tools",
+			&[COMPLETIONS, BEDROCK, RESPONSES],
+		),
+		(
+			"reasoning_unsupported_model",
+			&[COMPLETIONS, RESPONSES, BEDROCK],
+		),
 		("reasoning_replay", &[BEDROCK, COMPLETIONS, RESPONSES]),
 		(
 			"tool_history_without_tools",
@@ -221,36 +269,50 @@ mod requests {
 			"tool_result_unknown_part",
 			&[COMPLETIONS, BEDROCK, RESPONSES],
 		),
-		("responses_agent_subset", &[RESPONSES]),
+		("responses_agent_subset", &[COMPLETIONS, RESPONSES, BEDROCK]),
 		(
 			"tool_result_error",
-			&[COMPLETIONS, RESPONSES, BEDROCK_PROMPT_CACHING],
+			&[COMPLETIONS, RESPONSES, BEDROCK_PROMPT_CACHING, BEDROCK],
 		),
-		("citations", &[COMPLETIONS, RESPONSES]),
-		("unknown_content", &[COMPLETIONS, RESPONSES]),
-		("reasoning_enabled", &[COMPLETIONS, RESPONSES]),
-		("stop_sequences", &[COMPLETIONS, RESPONSES]),
-		("tool_result_empty", &[COMPLETIONS, RESPONSES]),
-		("tool_result_image", &[COMPLETIONS, RESPONSES]),
-		("document", &[ANTHROPIC, RESPONSES]),
-		("document_unsupported_source", &[RESPONSES]),
+		("citations", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("unknown_content", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("reasoning_enabled", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("stop_sequences", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("tool_result_empty", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("tool_result_image", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("document", &[ANTHROPIC, RESPONSES, BEDROCK, COMPLETIONS]),
+		(
+			"document_unsupported_source",
+			&[RESPONSES, BEDROCK, COMPLETIONS],
+		),
+		("history-edge-cases", &[BEDROCK]),
 	];
 	const RESPONSES_REQUESTS: &[(&str, &[&str])] = &[
 		("namespace-tools", &[BEDROCK, GEMINI]),
-		("namespace-tools-long", &[BEDROCK]),
+		("namespace-tools-long", &[BEDROCK, COMPLETIONS]),
 		("basic", &[BEDROCK, GEMINI]),
 		("instructions", &[BEDROCK, GEMINI]),
 		("input-list", &[BEDROCK, GEMINI]),
 		("codex-assistant-history", &[BEDROCK, GEMINI]),
 		("parallel-tool-call", &[BEDROCK, GEMINI]),
-		("structured-output", &[BEDROCK]),
-		("input-media", &[BEDROCK]),
+		("structured-output", &[BEDROCK, COMPLETIONS]),
+		("structured-output-json-object", &[BEDROCK, COMPLETIONS]),
+		("input-media", &[BEDROCK, COMPLETIONS]),
+		("input-images", &[COMPLETIONS]),
 		("cache_control", &[BEDROCK, GEMINI]),
-		("cache_control_tool_outputs", &[BEDROCK]),
+		("cache_control_tool_outputs", &[BEDROCK, COMPLETIONS]),
+		("assistant-text-then-call", &[COMPLETIONS]),
+		("custom-tool-history", &[COMPLETIONS, BEDROCK]),
+		("reasoning-effort-minimal", &[BEDROCK, COMPLETIONS]),
+		("reasoning-effort-none", &[BEDROCK, COMPLETIONS]),
+		("system-roles", &[BEDROCK, COMPLETIONS]),
+		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
+		("history-edge-cases", &[BEDROCK]),
+		("empty-tools", &[COMPLETIONS]),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
-		("basic", &[ANTHROPIC, BEDROCK, VERTEX]),
-		("with_system", &[ANTHROPIC, BEDROCK, VERTEX]),
+		("basic", &[ANTHROPIC, VERTEX]),
+		("with_system", &[ANTHROPIC, VERTEX]),
 	];
 	const EMBEDDINGS_REQUESTS: &[(&str, &[&str])] = &[
 		(
@@ -268,6 +330,7 @@ mod requests {
 		("array", &[OPENAI, COPILOT, BEDROCK_COHERE, VERTEX]),
 		("full", &[VERTEX]),
 		("embed-content", &[VERTEX]),
+		("batch-embed-contents", &[VERTEX]),
 	];
 	const RERANK_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[COHERE, BEDROCK, VERTEX]),
@@ -313,6 +376,7 @@ mod requests {
 				match *provider {
 					ANTHROPIC => test_request(ANTHROPIC, &path, |i| {
 						conversion::messages::from_completions::translate(i, None, Some(&catalog))
+							.and_then(|r| serde_json::to_vec(&r).map_err(AIError::RequestMarshal))
 					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
 						conversion::bedrock::from_completions::translate(
@@ -330,7 +394,7 @@ mod requests {
 						|i: &mut types::completions::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_completions::translate(&resolved, true)
+							conversion::vertex_gemini::from_completions::translate(&resolved)
 						},
 					),
 					other => panic!("unsupported provider in COMPLETION_REQUESTS: {other}"),
@@ -462,7 +526,7 @@ mod requests {
 						conversion::bedrock::from_responses::translate(i, &bedrock, None, None, None)
 							.map(|r| r.body)
 					}),
-					GEMINI => test_request(GEMINI, &path, |i| {
+					provider @ (COMPLETIONS | GEMINI) => test_request(provider, &path, |i| {
 						conversion::openai_compat::from_responses::translate(i)
 					}),
 					other => panic!("unsupported provider in RESPONSES_REQUESTS: {other}"),
@@ -523,7 +587,15 @@ mod requests {
 						})
 					},
 					VERTEX => test_request(VERTEX, &path, |i: &mut types::embeddings::Request| {
-						conversion::vertex::from_embeddings::translate(i, &vertex)
+						conversion::vertex::from_embeddings::translate(i, &vertex).map(|(body, state)| {
+							if name == &"batch-embed-contents" {
+								assert!(matches!(
+									state,
+									Some(ProviderState::VertexBatchEmbedContents)
+								));
+							}
+							body
+						})
 					}),
 					other => panic!("unsupported provider in EMBEDDINGS_REQUESTS: {other}"),
 				}
@@ -576,7 +648,35 @@ mod requests {
 			test_request(SYSTEMONE, &path, |i: &mut types::decisions::Request| {
 				conversion::systemone::from_decisions::translate(i).map(|(body, _)| body)
 			});
+			test_request(GEMINI, &path, |i: &mut types::decisions::Request| {
+				conversion::gemini::from_decisions::translate(i).map(|(body, _)| body)
+			});
 		}
+	}
+
+	#[test]
+	fn decisions_history() {
+		let path = "requests/decisions/history.json";
+		test_request(OPENAI, path, |i: &mut types::decisions::Request| {
+			serde_json::to_vec(i).map_err(AIError::RequestMarshal)
+		});
+		test_request(SYSTEMONE, path, |i: &mut types::decisions::Request| {
+			conversion::systemone::from_decisions::translate(i).map(|(body, _)| body)
+		});
+		test_request(GEMINI, path, |i: &mut types::decisions::Request| {
+			conversion::gemini::from_decisions::translate(i).map(|(body, _)| body)
+		});
+	}
+
+	#[test]
+	fn gemini_decisions_typed_values() {
+		test_request(
+			GEMINI,
+			"requests/decisions/typed_values.json",
+			|i: &mut types::decisions::Request| {
+				conversion::gemini::from_decisions::translate(i).map(|(body, _)| body)
+			},
+		);
 	}
 
 	#[test]
@@ -589,13 +689,14 @@ mod requests {
 			test_request(OPENAI, &path, |i: &mut types::systemone::Request| {
 				conversion::systemone::from_systemone::translate(i).map(|(body, _)| body)
 			});
+			test_request(GEMINI, &path, |i: &mut types::systemone::Request| {
+				conversion::gemini::from_systemone::translate(i).map(|(body, _)| body)
+			});
 		}
 	}
 
 	#[test]
 	fn count_tokens() {
-		let mut headers = http::HeaderMap::new();
-		headers.insert("anthropic-version", "2023-06-01".parse().unwrap());
 		let vertex = vertex::Provider {
 			model_override: Some(strng::new("configured-model-before-transformation")),
 			region: Some(strng::new("us-central1")),
@@ -607,9 +708,6 @@ mod requests {
 				match *provider {
 					ANTHROPIC => test_request(ANTHROPIC, &path, |i: &mut types::count_tokens::Request| {
 						serde_json::to_vec(i).map_err(AIError::RequestMarshal)
-					}),
-					BEDROCK => test_request(BEDROCK, &path, |i: &mut types::count_tokens::Request| {
-						conversion::bedrock::from_anthropic_token_count::translate(i, &headers)
 					}),
 					VERTEX => test_request(VERTEX, &path, |i: &mut types::count_tokens::Request| {
 						let mut resolved = i.clone();
@@ -876,29 +974,81 @@ mod responses {
 		let input_path = fixture_path(relative_path);
 		let input_bytes = fs::read(&input_path)
 			.unwrap_or_else(|e| panic!("{relative_path}: failed to read streaming input file: {e}"));
+		let output = run_stream(vec![Bytes::from(input_bytes)], xlate).await;
+		if let Some(e) = output.error {
+			panic!("{relative_path}: {provider}: stream failed: {e}");
+		}
+		let report = stream_report(&output.sent, &output.llm_response);
+		let (snapshot_path, snapshot_name) = snapshot_path_and_name(relative_path, provider);
+
+		insta::with_settings!({
+			description => input_path.to_string_lossy().to_string(),
+			omit_expression => true,
+			prepend_module_to_snapshot => false,
+			snapshot_path => snapshot_path,
+			filters => STREAM_FILTERS.to_vec(),
+		}, {
+			insta::assert_snapshot!(format!("{snapshot_name}-streaming"), report);
+		});
+	}
+
+	/// What a client received from a stream: every byte sent, the error that ended the body early if
+	/// any, and the telemetry the stream reported.
+	struct StreamOutput {
+		sent: Bytes,
+		error: Option<String>,
+		llm_response: LLMResponse,
+	}
+
+	/// Feeds a provider stream to `xlate` as the given body chunks.
+	async fn run_stream(
+		chunks: Vec<Bytes>,
+		xlate: impl FnOnce(
+			http::Response<agent_http::Body>,
+			StreamingUsageGuard,
+		) -> http::Response<agent_http::Body>,
+	) -> StreamOutput {
 		let info = Arc::new(Mutex::new(LLMInfo::new(
 			LLMRequest {
-				input_tokens: None,
 				input_format: InputFormat::Detect(None),
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: strng::literal!("input-model"),
-				original_model: None,
-				provider: Default::default(),
 				streaming: true,
-				params: Default::default(),
-				prompt: None,
-				provider_state: None,
+				..Default::default()
 			},
 			LLMResponse::default(),
 		)));
 		let reporter = TestStreamingReporter { info: info.clone() };
-		let mut response = http::Response::new(agent_http::Body::from(input_bytes));
+		let body = agent_http::Body::from_stream(futures_util::stream::iter(
+			chunks.into_iter().map(Ok::<_, std::io::Error>),
+		));
+		let mut response = http::Response::new(body);
 		response
 			.headers_mut()
 			.insert("x-amzn-requestid", "request_id".parse().unwrap());
-		let response = xlate(response, StreamingUsageGuard::new(Box::new(reporter)));
-		let response_bytes = response.collect().await.unwrap().to_bytes();
+		let mut body = xlate(response, StreamingUsageGuard::new(Box::new(reporter))).into_body();
+		let mut sent = bytes::BytesMut::new();
+		let mut error = None;
+		while let Some(frame) = body.frame().await {
+			match frame {
+				Ok(frame) => sent.extend_from_slice(frame.data_ref().map_or(&[][..], |data| data)),
+				Err(e) => {
+					error = Some(e.to_string());
+					break;
+				},
+			}
+		}
+		drop(body);
 		let llm_response = info.lock().unwrap().response.clone();
+		StreamOutput {
+			sent: sent.freeze(),
+			error,
+			llm_response,
+		}
+	}
+
+	/// The client body, as text where it is text, followed by the telemetry.
+	fn stream_report(response_bytes: &[u8], llm_response: &LLMResponse) -> String {
 		let response_body = match String::from_utf8(response_bytes.to_vec()) {
 			Ok(s)
 				if !s
@@ -917,30 +1067,29 @@ mod responses {
 			),
 		}
 		.replace("\r\n", "\n");
-		let report = format!(
+		format!(
 			"{response_body}\n\n{}",
-			serde_json::to_string_pretty(&llm_response).unwrap()
-		);
-		let (snapshot_path, snapshot_name) = snapshot_path_and_name(relative_path, provider);
-
-		insta::with_settings!({
-			description => input_path.to_string_lossy().to_string(),
-			omit_expression => true,
-			prepend_module_to_snapshot => false,
-			snapshot_path => snapshot_path,
-			filters => vec![
-				(r#""created":[0-9]+"#, r#""created":123"#),
-				(r#""created_at":[0-9]+"#, r#""created_at":123"#),
-				(r#""id":"(resp|msg|call)_[0-9a-f]+""#, r#""id":"$1_xxx""#),
-				(r#""id":"rs_[0-9a-f]{16}""#, r#""id":"rs_xxx""#),
-				(r#""item_id":"(msg|call)_[0-9a-f]+""#, r#""item_id":"$1_xxx""#),
-				(r#""item_id":"rs_[0-9a-f]{16}""#, r#""item_id":"rs_xxx""#),
-				(r#""call_id":"call_[0-9a-f]+""#, r#""call_id":"call_xxx""#),
-			],
-		}, {
-			insta::assert_snapshot!(format!("{snapshot_name}-streaming"), report);
-		});
+			serde_json::to_string_pretty(llm_response).unwrap()
+		)
 	}
+
+	/// Generated ids and timestamps, which differ between runs.
+	const STREAM_FILTERS: &[(&str, &str)] = &[
+		(r#""created":[0-9]+"#, r#""created":123"#),
+		(r#""created_at":[0-9]+"#, r#""created_at":123"#),
+		(r#""id":"(resp|msg|call)_[0-9a-f]+""#, r#""id":"$1_xxx""#),
+		(r#""id":"rs_[0-9a-f]{16}""#, r#""id":"rs_xxx""#),
+		(
+			r#""item_id":"(msg|call)_[0-9a-f]+""#,
+			r#""item_id":"$1_xxx""#,
+		),
+		(r#""item_id":"rs_[0-9a-f]{16}""#, r#""item_id":"rs_xxx""#),
+		(r#""call_id":"call_[0-9a-f]+""#, r#""call_id":"call_xxx""#),
+		(
+			r#"\\"call_id\\":\\"call_[0-9a-f]+\\""#,
+			r#"\"call_id\":\"call_xxx\""#,
+		),
+	];
 
 	const COMPLETIONS_TO_COMPLETIONS: &str = "completions-completions";
 	const COMPLETIONS_TO_MESSAGES: &str = "completions-messages";
@@ -965,12 +1114,14 @@ mod responses {
 	];
 	const BEDROCK_RESPONSES: &[(&str, &[&str])] = &[
 		("basic", ALL_BEDROCK),
-		("max_tokens", &[BEDROCK_TO_RESPONSES]),
 		("tool", ALL_BEDROCK),
 		("reasoning", ALL_BEDROCK),
 		("reasoning_redacted", ALL_BEDROCK),
 		("reasoning_unsigned", ALL_BEDROCK),
 		("cache_write", ALL_BEDROCK),
+		("max_tokens", ALL_BEDROCK),
+		("guardrail_intervened", ALL_BEDROCK),
+		("model_context_window_exceeded", ALL_BEDROCK),
 	];
 	const ALL_ANTHROPIC: &[&str] = &[
 		MESSAGES_TO_MESSAGES,
@@ -986,6 +1137,9 @@ mod responses {
 		("tool", ALL_ANTHROPIC),
 		("thinking", ALL_ANTHROPIC),
 		("multiple_text_blocks", ALL_ANTHROPIC),
+		("max_tokens", ALL_ANTHROPIC),
+		("refusal", &[MESSAGES_TO_COMPLETIONS]),
+		("redacted_thinking", &[MESSAGES_TO_COMPLETIONS]),
 	];
 	const ALL_COMPLETIONS: &[&str] = &[
 		COMPLETIONS_TO_COMPLETIONS,
@@ -993,26 +1147,52 @@ mod responses {
 		COMPLETIONS_TO_RESPONSES,
 		COMPLETIONS_TO_DETECT,
 	];
+	const ALL_RESPONSES: &[&str] = &[
+		RESPONSES_TO_RESPONSES,
+		RESPONSES_TO_MESSAGES,
+		RESPONSES_TO_DETECT,
+	];
 	const COMPLETIONS_RESPONSES: &[(&str, &[&str])] = &[
-		("content_filter", &[COMPLETIONS_TO_MESSAGES]),
+		(
+			"content_filter",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
+		(
+			"multiple_choices",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 		("basic", ALL_COMPLETIONS),
 		(
 			"missing_model",
 			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
 		),
-		("stop_sequence", &[COMPLETIONS_TO_MESSAGES]),
+		(
+			"stop_sequence",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 		("audio", ALL_COMPLETIONS),
 		(
 			"cache_write",
-			&[COMPLETIONS_TO_COMPLETIONS, COMPLETIONS_TO_MESSAGES],
+			&[
+				COMPLETIONS_TO_COMPLETIONS,
+				COMPLETIONS_TO_MESSAGES,
+				COMPLETIONS_TO_RESPONSES,
+			],
 		),
 		("openrouter_reasoning", ALL_COMPLETIONS),
 		("mistral_reasoning", ALL_COMPLETIONS),
 		(
 			"reasoning",
-			&[COMPLETIONS_TO_COMPLETIONS, COMPLETIONS_TO_MESSAGES],
+			&[
+				COMPLETIONS_TO_COMPLETIONS,
+				COMPLETIONS_TO_MESSAGES,
+				COMPLETIONS_TO_RESPONSES,
+			],
 		),
-		("reasoning_omitted", &[COMPLETIONS_TO_MESSAGES]),
+		(
+			"reasoning_omitted",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 		("gemini_zero_completion_tokens", ALL_COMPLETIONS),
 		("gemini_with_completion_tokens", ALL_COMPLETIONS),
 		(
@@ -1025,12 +1205,24 @@ mod responses {
 		),
 		("tool_call", ALL_COMPLETIONS),
 		(
+			"tool_call_finish_stop",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
+		(
+			"refusal",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
+		(
 			"truncated_tool_call",
 			&[
 				COMPLETIONS_TO_COMPLETIONS,
 				COMPLETIONS_TO_MESSAGES,
 				COMPLETIONS_TO_RESPONSES,
 			],
+		),
+		(
+			"custom_tool_call",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
 		),
 	];
 	const RESPONSES_RESPONSES: &[(&str, &[&str])] = &[
@@ -1075,6 +1267,10 @@ mod responses {
 		("response/openai/gemini-embeddings.json", COPILOT),
 		("response/vertex/embeddings.json", VERTEX),
 		("response/vertex/embed-content.json", VERTEX_EMBED_CONTENT),
+		(
+			"response/vertex/batch-embed-contents.json",
+			VERTEX_EMBED_CONTENT,
+		),
 		("response/openai/embeddings.json", OPENAI),
 		("response/openai/gemini-embeddings.json", OPENAI),
 	];
@@ -1084,7 +1280,14 @@ mod responses {
 		("response/vertex/rerank-no-details.json", VERTEX),
 		("response/cohere/rerank.json", COHERE),
 	];
-	const VERTEX_GEMINI_RESPONSES: &[&str] = &["basic", "tool", "reasoning", "blocked"];
+	const VERTEX_GEMINI_RESPONSES: &[&str] = &[
+		"basic",
+		"tool",
+		"reasoning",
+		"blocked",
+		"max_tokens",
+		"multiple_candidates",
+	];
 	const DETECT_RESPONSES: &[(&str, &str)] = &[
 		("response/detect/bedrock-invoke.bin", BEDROCK_TO_DETECT),
 		(
@@ -1103,6 +1306,14 @@ mod responses {
 			"response/detect/stream-image-generation",
 			COMPLETIONS_TO_DETECT,
 		),
+		(
+			"response/detect/gemini-interactions.json",
+			COMPLETIONS_TO_DETECT,
+		),
+		(
+			"response/detect/stream-gemini-interactions",
+			COMPLETIONS_TO_DETECT,
+		),
 	];
 	const BEDROCK_STREAM_RESPONSES: &[(&str, &[&str])] = &[
 		("basic", ALL_BEDROCK),
@@ -1113,76 +1324,61 @@ mod responses {
 	];
 	const ANTHROPIC_STREAM_RESPONSES: &[(&str, &[&str])] = &[
 		("stream_basic", ALL_ANTHROPIC),
-		(
-			"stream_iterations",
-			&[MESSAGES_TO_MESSAGES, MESSAGES_TO_COMPLETIONS],
-		),
+		("stream_iterations", ALL_ANTHROPIC),
 		("stream_thinking", ALL_ANTHROPIC),
-		(
-			"stream_message_delta_usage",
-			&[MESSAGES_TO_MESSAGES, MESSAGES_TO_COMPLETIONS],
-		),
-		(
-			"stream_tool",
-			&[MESSAGES_TO_MESSAGES, MESSAGES_TO_COMPLETIONS],
-		),
-		(
-			"stream_tool_empty_args",
-			&[MESSAGES_TO_MESSAGES, MESSAGES_TO_COMPLETIONS],
-		),
-		(
-			"stream_error",
-			&[MESSAGES_TO_MESSAGES, MESSAGES_TO_COMPLETIONS],
-		),
+		("stream_message_delta_usage", ALL_ANTHROPIC),
+		("stream_tool", ALL_ANTHROPIC),
+		("stream_tool_empty_args", ALL_ANTHROPIC),
+		("stream_error", ALL_ANTHROPIC),
+		// Captured from the API: `max_tokens` cuts the tool input, and its block never stops.
+		("stream_truncated_tool", ALL_ANTHROPIC),
+		// Captured from the API, thinking deltas trimmed: thinking, text and two tool calls.
+		("stream_thinking_parallel_tools", ALL_ANTHROPIC),
 	];
 	const COMPLETIONS_STREAM_RESPONSES: &[(&str, &[&str])] = &[
-		("stream-content_filter", &[COMPLETIONS_TO_MESSAGES]),
+		("stream-content_filter", ALL_COMPLETIONS),
+		("stream-azure_prompt_filter", ALL_COMPLETIONS),
+		(
+			"stream-copilot_finish_reason_error",
+			&[COMPLETIONS_TO_RESPONSES],
+		),
 		("stream", ALL_COMPLETIONS),
 		("stream_mistral_reasoning", ALL_COMPLETIONS),
-		(
-			"stream_tool_empty_content",
-			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
-		),
-		(
-			"stream-gemini_thinking",
-			&[
-				COMPLETIONS_TO_COMPLETIONS,
-				COMPLETIONS_TO_MESSAGES,
-				COMPLETIONS_TO_RESPONSES,
-			],
-		),
-		(
-			"stream-vllm_reasoning",
-			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
-		),
+		("stream_tool_empty_content", ALL_COMPLETIONS),
+		("stream-gemini_thinking", ALL_COMPLETIONS),
+		("stream-vllm_reasoning", ALL_COMPLETIONS),
+		("stream-gemini_tool_signature", ALL_COMPLETIONS),
+		// Captured from the API: four calls, each streamed whole before the next, then a usage chunk.
+		("stream-parallel_tool_calls", ALL_COMPLETIONS),
+		// Captured from the API: the token limit cuts the call's arguments.
+		("stream-truncated_tool_call", ALL_COMPLETIONS),
+		// Captured from the API: the token limit cuts the text.
+		("stream-length", ALL_COMPLETIONS),
 	];
-	const VERTEX_GEMINI_STREAM_RESPONSES: &[&str] = &["stream_tool"];
+	const VERTEX_GEMINI_STREAM_RESPONSES: &[&str] = &[
+		"stream_tool",
+		// Thought text, signed text, then two calls, one signed; CRLF event endings as Gemini sends.
+		"stream_thinking_tools",
+		"stream_max_tokens",
+		"stream_safety",
+	];
 	const RESPONSES_STREAM_RESPONSES: &[(&str, &[&str])] = &[
-		(
-			"stream",
-			&[
-				RESPONSES_TO_RESPONSES,
-				RESPONSES_TO_DETECT,
-				RESPONSES_TO_MESSAGES,
-			],
-		),
-		("stream-custom-tool", &[RESPONSES_TO_RESPONSES]),
-		(
-			"stream-image",
-			&[
-				RESPONSES_TO_RESPONSES,
-				RESPONSES_TO_DETECT,
-				RESPONSES_TO_MESSAGES,
-			],
-		),
-		("stream-refusal", &[RESPONSES_TO_MESSAGES]),
-		("stream-refusal-final-only", &[RESPONSES_TO_MESSAGES]),
-		("stream-error", &[RESPONSES_TO_MESSAGES]),
-		("stream-max_tokens", &[RESPONSES_TO_MESSAGES]),
-		("stream-incomplete_no_details", &[RESPONSES_TO_MESSAGES]),
-		("stream-content_filter", &[RESPONSES_TO_MESSAGES]),
-		("stream-context_window", &[RESPONSES_TO_MESSAGES]),
-		("stream-failed", &[RESPONSES_TO_MESSAGES]),
+		("stream", ALL_RESPONSES),
+		("stream-custom-tool", ALL_RESPONSES),
+		("stream-image", ALL_RESPONSES),
+		("stream-refusal", ALL_RESPONSES),
+		("stream-refusal-final-only", ALL_RESPONSES),
+		("stream-error", ALL_RESPONSES),
+		("stream-max_tokens", ALL_RESPONSES),
+		("stream-incomplete_no_details", ALL_RESPONSES),
+		("stream-content_filter", ALL_RESPONSES),
+		("stream-context_window", ALL_RESPONSES),
+		("stream-failed", ALL_RESPONSES),
+		// Captured from the API, summary deltas trimmed: a reasoning summary in two parts with
+		// encrypted reasoning, then two calls.
+		("stream-reasoning-tools", ALL_RESPONSES),
+		// Captured from the API: `max_output_tokens` cuts the call's arguments.
+		("stream-truncated_tool_call", ALL_RESPONSES),
 	];
 
 	#[tokio::test]
@@ -1506,6 +1702,12 @@ mod responses {
 		let req: types::decisions::Request =
 			serde_json::from_slice(&fs::read(fixture_path("requests/decisions/full.json")).unwrap())
 				.unwrap();
+		let (_, state) = conversion::gemini::from_decisions::translate(&req).unwrap();
+		test_response(OPENAI, "response/gemini/decisions.json", |i| {
+			parse(&conversion::gemini::from_decisions::translate_response(
+				&i, &state,
+			)?)
+		});
 		let (_, state) = conversion::systemone::from_decisions::translate(&req).unwrap();
 		test_response(SYSTEMONE, "response/systemone/decisions.json", |i| {
 			parse(&conversion::systemone::from_decisions::translate_response(
@@ -1519,6 +1721,13 @@ mod responses {
 		let req: types::systemone::Request =
 			serde_json::from_slice(&fs::read(fixture_path("requests/systemone/full.json")).unwrap())
 				.unwrap();
+		let (_, state) = conversion::gemini::from_systemone::translate(&req).unwrap();
+		test_response(SYSTEMONE, "response/gemini/systemone.json", |i| {
+			let body = conversion::gemini::from_systemone::translate_response(&i, &state)?;
+			serde_json::from_slice::<types::systemone::Response>(&body)
+				.map(|r| Box::new(r) as Box<dyn ResponseType>)
+				.map_err(AIError::ResponseParsing)
+		});
 		let (_, state) = conversion::systemone::from_systemone::translate(&req).unwrap();
 		for path in [
 			"response/openai/systemone.json",
@@ -1531,6 +1740,21 @@ mod responses {
 					.map_err(AIError::ResponseParsing)
 			});
 		}
+	}
+
+	#[test]
+	fn gemini_decisions_typed_values() {
+		let req = serde_json::from_slice(
+			&fs::read(fixture_path("requests/decisions/typed_values.json")).unwrap(),
+		)
+		.unwrap();
+		let (_, state) = conversion::gemini::from_decisions::translate(&req).unwrap();
+		test_response(OPENAI, "response/gemini/typed_values.json", |i| {
+			let body = conversion::gemini::from_decisions::translate_response(&i, &state)?;
+			serde_json::from_slice::<types::decisions::Response>(&body)
+				.map(|r| Box::new(r) as Box<dyn ResponseType>)
+				.map_err(AIError::ResponseParsing)
+		});
 	}
 
 	#[test]
@@ -1575,157 +1799,505 @@ mod responses {
 
 	#[tokio::test]
 	async fn streaming() {
+		for (route, path) in stream_cases() {
+			test_streaming(route, &path, |response, reporter| {
+				translate_stream(route, response, reporter)
+			})
+			.await;
+		}
+	}
+
+	/// Properties every stream route keeps, checked over the same fixtures as the goldens.
+	mod stream_properties {
+		use super::*;
+
+		/// How far either side of an event's end the tests cut: into the blank line, the event's last
+		/// line and the start of the next event.
+		const NEAR: isize = 4;
+
+		/// A provider's stream arrives in whatever pieces the network makes, so the client must receive
+		/// the same thing however it was split.
+		#[test]
+		fn a_stream_reads_the_same_split_near_each_event_end() {
+			for (route, path) in stream_cases() {
+				let input = fixture(&path);
+				let whole = run(route, vec![input.clone()]);
+				let ends = event_ends(&path, &input);
+				for shift in -NEAR..=NEAR {
+					let cuts = ends
+						.iter()
+						.map(|end| end.saturating_add_signed(shift).min(input.len()));
+					assert_eq!(
+						run(route, split_at(&input, cuts)),
+						whole,
+						"{route} {path} split {shift:+} from each event end"
+					);
+				}
+			}
+		}
+
+		/// One byte at a time puts a piece boundary at every offset, the hardest split a provider's
+		/// stream can arrive in.
+		#[test]
+		fn a_stream_reads_the_same_one_byte_at_a_time() {
+			for (route, path) in stream_cases() {
+				let input = fixture(&path);
+				let whole = run(route, vec![input.clone()]);
+				let bytes = (0..input.len()).map(|i| input.slice(i..i + 1)).collect();
+				assert_eq!(run(route, bytes), whole, "{route} {path}");
+			}
+		}
+
+		/// A provider stream cut off before it finishes, cleanly between events or mid-event, still
+		/// sends the client only whole events.
+		#[test]
+		fn a_stream_cut_off_sends_only_whole_client_events() {
+			for (route, path) in stream_cases()
+				.into_iter()
+				.filter(|(route, _)| translates(route))
+			{
+				let input = fixture(&path);
+				let cuts: std::collections::BTreeSet<usize> = event_ends(&path, &input)
+					.into_iter()
+					.flat_map(|end| (-NEAR..=NEAR).map(move |shift| end.saturating_add_signed(shift)))
+					.filter(|&cut| cut <= input.len())
+					.collect();
+				for cut in cuts {
+					let output = run(route, vec![input.slice(..cut)]);
+					let problems = malformed_events(&output.sent);
+					assert!(
+						problems.is_empty(),
+						"{route} {path} cut at {cut}: {problems:?}"
+					);
+				}
+			}
+		}
+
+		/// Routes that write a different format than the provider's, so they make every client event.
+		fn translates(route: &str) -> bool {
+			!route.ends_with("-detect")
+				&& ![
+					COMPLETIONS_TO_COMPLETIONS,
+					MESSAGES_TO_MESSAGES,
+					RESPONSES_TO_RESPONSES,
+				]
+				.contains(&route)
+		}
+
+		fn fixture(path: &str) -> Bytes {
+			Bytes::from(fs::read(fixture_path(path)).unwrap_or_else(|e| panic!("{path}: {e}")))
+		}
+
+		/// Where each event in a fixture ends: after its blank line in SSE, or after each whole frame in
+		/// Bedrock's binary event stream.
+		fn event_ends(path: &str, input: &[u8]) -> Vec<usize> {
+			if !path.ends_with(".bin") {
+				return sse_event_ends(input);
+			}
+			let mut ends = Vec::new();
+			let mut at = 0;
+			while let Some(prefix) = input.get(at..at + 4) {
+				let next = at + u32::from_be_bytes(prefix.try_into().unwrap()) as usize;
+				if next > input.len() {
+					break;
+				}
+				ends.push(next);
+				at = next;
+			}
+			ends
+		}
+
+		/// The input split at each offset, in order, including empty pieces.
+		fn split_at(input: &Bytes, cuts: impl Iterator<Item = usize>) -> Vec<Bytes> {
+			let mut offsets: Vec<usize> = cuts.collect();
+			offsets.extend([0, input.len()]);
+			offsets.sort_unstable();
+			offsets
+				.windows(2)
+				.map(|pair| input.slice(pair[0]..pair[1]))
+				.collect()
+		}
+
+		/// A stream's output with generated ids and timestamps replaced, so runs compare equal.
+		#[derive(Debug, PartialEq)]
+		struct Output {
+			sent: String,
+			error: Option<String>,
+			telemetry: String,
+		}
+
+		fn run(route: &'static str, chunks: Vec<Bytes>) -> Output {
+			thread_local! {
+				static RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
+					.enable_all()
+					.build()
+					.unwrap();
+			}
+			let output = RUNTIME.with(|runtime| {
+				runtime.block_on(run_stream(chunks, |response, reporter| {
+					translate_stream(route, response, reporter)
+				}))
+			});
+			Output {
+				sent: normalized(&String::from_utf8_lossy(&output.sent)),
+				error: output.error,
+				telemetry: normalized(&serde_json::to_string_pretty(&output.llm_response).unwrap()),
+			}
+		}
+
+		fn normalized(text: &str) -> String {
+			static FILTERS: std::sync::LazyLock<Vec<(regex::Regex, &str)>> =
+				std::sync::LazyLock::new(|| {
+					STREAM_FILTERS
+						.iter()
+						.map(|(pattern, replacement)| (regex::Regex::new(pattern).unwrap(), *replacement))
+						.collect()
+				});
+			FILTERS
+				.iter()
+				.fold(text.to_string(), |text, (pattern, replacement)| {
+					pattern.replace_all(&text, *replacement).into_owned()
+				})
+		}
+
+		/// Client SSE events that are cut off or carry data that is neither JSON nor `[DONE]`.
+		fn malformed_events(body: &str) -> Vec<String> {
+			let mut problems = Vec::new();
+			if !body.is_empty() && !body.ends_with("\n\n") {
+				problems.push(format!(
+					"body ends mid-event: {:?}",
+					&body[body.len().saturating_sub(80)..]
+				));
+			}
+			for event in body.split_terminator("\n\n") {
+				let data: Vec<&str> = event
+					.lines()
+					.filter_map(|line| line.strip_prefix("data:"))
+					.map(str::trim_start)
+					.collect();
+				let data = data.join("\n");
+				if data != "[DONE]" && serde_json::from_str::<Value>(&data).is_err() {
+					problems.push(format!("event data is not JSON: {event:?}"));
+				}
+			}
+			problems
+		}
+	}
+
+	/// What a client receives when its provider stops sending half way through, without finishing:
+	/// the behaviour a new stream translation has to keep or change on purpose.
+	const STOPPED_STREAMS: &[(&str, &str)] = &[
+		(
+			MESSAGES_TO_COMPLETIONS,
+			"response/anthropic/stream_tool.json",
+		),
+		(
+			COMPLETIONS_TO_MESSAGES,
+			"response/completions/stream_tool_empty_content.json",
+		),
+		(
+			COMPLETIONS_TO_RESPONSES,
+			"response/completions/stream_tool_empty_content.json",
+		),
+		(RESPONSES_TO_MESSAGES, "response/responses/stream.json"),
+		(
+			VERTEX_GEMINI_TO_COMPLETIONS,
+			"response/vertex-gemini/stream_thinking_tools.json",
+		),
+	];
+
+	#[tokio::test]
+	async fn stopped_streaming() {
+		for (route, path) in STOPPED_STREAMS {
+			let input = Bytes::from(fs::read(fixture_path(path)).unwrap());
+			let ends = sse_event_ends(&input);
+			assert!(ends.len() > 2, "{path}: too few events to stop half way");
+			let stopped = input.slice(..ends[ends.len() / 2]);
+			let output = run_stream(vec![stopped], |response, reporter| {
+				translate_stream(route, response, reporter)
+			})
+			.await;
+			let mut report = stream_report(&output.sent, &output.llm_response);
+			if let Some(error) = output.error {
+				report.push_str(&format!("\n\nbody error: {error}"));
+			}
+			let (snapshot_path, snapshot_name) = snapshot_path_and_name(path, route);
+			insta::with_settings!({
+				description => format!("{path}, stopped after {} of {} events", ends.len() / 2, ends.len()),
+				omit_expression => true,
+				prepend_module_to_snapshot => false,
+				snapshot_path => snapshot_path,
+				filters => STREAM_FILTERS.to_vec(),
+			}, {
+				insta::assert_snapshot!(format!("{snapshot_name}-stopped-streaming"), report);
+			});
+		}
+	}
+
+	/// Telemetry describes the provider's reply, not the client's format, so every route should log
+	/// the same for a fixture. The snapshot lists each field that still differs. Detect records less
+	/// than a translation, so a field it leaves out is not counted.
+	#[tokio::test]
+	async fn stream_telemetry_differences_between_routes() {
+		let mut routes_by_fixture: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+		for (route, path) in stream_cases() {
+			routes_by_fixture.entry(path).or_default().push(route);
+		}
+		let mut report = String::new();
+		for (path, routes) in routes_by_fixture
+			.into_iter()
+			.filter(|(_, routes)| routes.len() > 1)
+		{
+			let input = Bytes::from(fs::read(fixture_path(&path)).unwrap());
+			let mut telemetry = Vec::new();
+			for route in routes {
+				let output = run_stream(vec![input.clone()], |response, reporter| {
+					translate_stream(route, response, reporter)
+				})
+				.await;
+				let mut fields = std::collections::BTreeMap::new();
+				telemetry_fields(
+					String::new(),
+					serde_json::to_value(&output.llm_response).unwrap(),
+					&mut fields,
+				);
+				telemetry.push((route, fields));
+			}
+			let names: std::collections::BTreeSet<&String> = telemetry
+				.iter()
+				.flat_map(|(_, fields)| fields.keys())
+				.collect();
+			let mut differences = Vec::new();
+			for name in names {
+				let mut values: Vec<(String, Vec<&str>)> = Vec::new();
+				for (route, fields) in &telemetry {
+					let value = match fields.get(name) {
+						Some(value) => value.clone(),
+						None if route.ends_with("-detect") => continue,
+						None => "-".to_string(),
+					};
+					match values.iter_mut().find(|(seen, _)| *seen == value) {
+						Some((_, routes)) => routes.push(route),
+						None => values.push((value, vec![route])),
+					}
+				}
+				if values.len() > 1 {
+					let values: Vec<String> = values
+						.iter()
+						.map(|(value, routes)| format!("{value} ({})", routes.join(", ")))
+						.collect();
+					differences.push(format!("  {name}: {}", values.join(" | ")));
+				}
+			}
+			if !differences.is_empty() {
+				report.push_str(&format!("{path}\n{}\n\n", differences.join("\n")));
+			}
+		}
+		insta::with_settings!({
+			omit_expression => true,
+			prepend_module_to_snapshot => false,
+			snapshot_path => "tests/response",
+			filters => STREAM_FILTERS.to_vec(),
+		}, {
+			insta::assert_snapshot!("stream-telemetry-differences-between-routes", report);
+		});
+	}
+
+	/// Each leaf of the telemetry by its path, such as `output_messages[0].finish_reason`, with long
+	/// text shortened so the report stays readable.
+	fn telemetry_fields(
+		path: String,
+		value: Value,
+		fields: &mut std::collections::BTreeMap<String, String>,
+	) {
+		let join = |key: &str| {
+			if path.is_empty() {
+				key.to_string()
+			} else {
+				format!("{path}.{key}")
+			}
+		};
+		match value {
+			Value::Null => {},
+			Value::Object(map) => {
+				for (key, value) in map {
+					telemetry_fields(join(&key), value, fields);
+				}
+			},
+			Value::Array(items) => {
+				for (index, value) in items.into_iter().enumerate() {
+					telemetry_fields(format!("{path}[{index}]"), value, fields);
+				}
+			},
+			Value::String(text) if text.chars().count() > 40 => {
+				let start: String = text.chars().take(40).collect();
+				fields.insert(path, format!("{start:?}…"));
+			},
+			leaf => {
+				fields.insert(path, leaf.to_string());
+			},
+		}
+	}
+
+	/// Offsets just past each event of an SSE stream, which ends each event with a blank line.
+	fn sse_event_ends(input: &[u8]) -> Vec<usize> {
+		(0..input.len())
+			.filter_map(|index| {
+				let rest = &input[index..];
+				[&b"\r\n\r\n"[..], b"\n\n"]
+					.into_iter()
+					.find(|ending| rest.starts_with(ending))
+					.map(|ending| index + ending.len())
+			})
+			.collect()
+	}
+
+	/// Every provider stream fixture with each route it is registered for.
+	fn stream_cases() -> Vec<(&'static str, String)> {
+		let mut cases = Vec::new();
+		for (name, routes) in BEDROCK_STREAM_RESPONSES {
+			cases.extend(
+				routes
+					.iter()
+					.map(|route| (*route, format!("response/bedrock/{name}.bin"))),
+			);
+		}
+		for (name, routes) in ANTHROPIC_STREAM_RESPONSES {
+			cases.extend(
+				routes
+					.iter()
+					.map(|route| (*route, format!("response/anthropic/{name}.json"))),
+			);
+		}
+		for (name, routes) in COMPLETIONS_STREAM_RESPONSES {
+			cases.extend(
+				routes
+					.iter()
+					.map(|route| (*route, format!("response/completions/{name}.json"))),
+			);
+		}
+		for name in VERTEX_GEMINI_STREAM_RESPONSES {
+			cases.push((
+				VERTEX_GEMINI_TO_COMPLETIONS,
+				format!("response/vertex-gemini/{name}.json"),
+			));
+		}
+		for (name, routes) in RESPONSES_STREAM_RESPONSES {
+			cases.extend(
+				routes
+					.iter()
+					.map(|route| (*route, format!("response/responses/{name}.json"))),
+			);
+		}
+		for (path, route) in DETECT_RESPONSES {
+			cases.push((*route, path.to_string()));
+		}
+		cases
+	}
+
+	/// The gateway's stream handling for `route`: provider format, then client format.
+	fn translate_stream(
+		route: &str,
+		response: http::Response<agent_http::Body>,
+		reporter: StreamingUsageGuard,
+	) -> http::Response<agent_http::Body> {
 		const BUFFER_LIMIT: usize = 1024 * 1024;
 		const LOG_CONTENT: LogContentFields = LogContentFields {
 			completion: true,
 			tool_calls: true,
 		};
-
-		for (name, providers) in BEDROCK_STREAM_RESPONSES {
-			let path = format!("response/bedrock/{name}.bin");
-			for provider in *providers {
-				test_streaming(provider, &path, |response, reporter| {
-					let message_id = conversion::bedrock::message_id(&response);
-					match *provider {
-						BEDROCK_TO_COMPLETIONS => response.map(|body| {
-							conversion::bedrock::from_completions::translate_stream(
-								body,
-								BUFFER_LIMIT,
-								reporter,
-								"input-model",
-								&message_id,
-								LOG_CONTENT,
-								None,
-							)
-						}),
-						BEDROCK_TO_MESSAGES => response.map(|body| {
-							conversion::bedrock::from_messages::translate_stream(
-								body,
-								BUFFER_LIMIT,
-								reporter,
-								"input-model",
-								&message_id,
-								LOG_CONTENT,
-								None,
-							)
-						}),
-						BEDROCK_TO_RESPONSES => response.map(|body| {
-							conversion::bedrock::from_responses::translate_stream(
-								body,
-								BUFFER_LIMIT,
-								reporter,
-								"input-model",
-								&message_id,
-								LOG_CONTENT,
-								None,
-								None,
-							)
-						}),
-						_ => unreachable!(),
-					}
-				})
-				.await;
-			}
-		}
-
-		for (name, providers) in ANTHROPIC_STREAM_RESPONSES {
-			let path = format!("response/anthropic/{name}.json");
-			for provider in *providers {
-				test_streaming(provider, &path, |response, reporter| match *provider {
-					MESSAGES_TO_MESSAGES => response.map(|body| {
-						conversion::messages::passthrough_stream(body, BUFFER_LIMIT, reporter, LOG_CONTENT)
-					}),
-					MESSAGES_TO_COMPLETIONS => response.map(|body| {
-						conversion::messages::from_completions::translate_stream(
-							body,
-							BUFFER_LIMIT,
-							reporter,
-							LOG_CONTENT,
-						)
-					}),
-					MESSAGES_TO_DETECT => types::detect::passthrough_stream(reporter, response),
-					_ => unreachable!(),
-				})
-				.await;
-			}
-		}
-
-		for (name, providers) in COMPLETIONS_STREAM_RESPONSES {
-			let path = format!("response/completions/{name}.json");
-			for provider in *providers {
-				test_streaming(provider, &path, |response, reporter| match *provider {
-					COMPLETIONS_TO_COMPLETIONS => {
-						conversion::completions::passthrough_stream(reporter, LOG_CONTENT, response)
-					},
-					COMPLETIONS_TO_MESSAGES => response.map(|body| {
-						conversion::completions::from_messages::translate_stream(
-							body,
-							BUFFER_LIMIT,
-							reporter,
-							LOG_CONTENT,
-						)
-					}),
-					COMPLETIONS_TO_RESPONSES => response.map(|body| {
-						conversion::openai_compat::to_responses::translate_stream(
-							body,
-							BUFFER_LIMIT,
-							reporter,
-							LOG_CONTENT,
-							None,
-						)
-					}),
-					COMPLETIONS_TO_DETECT => types::detect::passthrough_stream(reporter, response),
-					_ => unreachable!(),
-				})
-				.await;
-			}
-		}
-
-		for name in VERTEX_GEMINI_STREAM_RESPONSES {
-			let path = format!("response/vertex-gemini/{name}.json");
-			test_streaming(VERTEX_GEMINI_TO_COMPLETIONS, &path, |response, reporter| {
-				response.map(|body| {
-					conversion::vertex_gemini::to_completions::translate_stream(
-						body,
-						BUFFER_LIMIT,
-						strng::literal!("input-model"),
-						reporter,
-						LOG_CONTENT,
-					)
-				})
-			})
-			.await;
-		}
-
-		for (name, providers) in RESPONSES_STREAM_RESPONSES {
-			let path = format!("response/responses/{name}.json");
-			for provider in *providers {
-				test_streaming(provider, &path, |response, reporter| match *provider {
-					RESPONSES_TO_RESPONSES => response.map(|body| {
-						conversion::responses::passthrough_stream(body, BUFFER_LIMIT, reporter, LOG_CONTENT)
-					}),
-					RESPONSES_TO_DETECT => types::detect::passthrough_stream(reporter, response),
-					RESPONSES_TO_MESSAGES => response.map(|body| {
-						conversion::responses::from_messages::translate_stream(
-							body,
-							BUFFER_LIMIT,
-							reporter,
-							LOG_CONTENT,
-						)
-					}),
-					_ => unreachable!(),
-				})
-				.await;
-			}
-		}
-
-		for (path, provider) in DETECT_RESPONSES {
-			test_streaming(provider, path, |response, reporter| match *provider {
-				BEDROCK_TO_DETECT => types::detect::passthrough_aws_stream(reporter, response),
-				COMPLETIONS_TO_DETECT => types::detect::passthrough_stream(reporter, response),
-				other => panic!("unsupported provider in DETECT_RESPONSES: {other}"),
-			})
-			.await;
+		let message_id = conversion::bedrock::message_id(&response);
+		match route {
+			BEDROCK_TO_COMPLETIONS => response.map(|body| {
+				conversion::bedrock::from_completions::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					"input-model",
+					&message_id,
+					LOG_CONTENT,
+					None,
+				)
+			}),
+			BEDROCK_TO_MESSAGES => response.map(|body| {
+				conversion::bedrock::from_messages::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					"input-model",
+					&message_id,
+					LOG_CONTENT,
+					None,
+				)
+			}),
+			BEDROCK_TO_RESPONSES => response.map(|body| {
+				conversion::bedrock::from_responses::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					"input-model",
+					&message_id,
+					LOG_CONTENT,
+					None,
+					None,
+				)
+			}),
+			BEDROCK_TO_DETECT => types::detect::passthrough_aws_stream(reporter, response),
+			MESSAGES_TO_MESSAGES => response.map(|body| {
+				conversion::messages::passthrough_stream(body, BUFFER_LIMIT, reporter, LOG_CONTENT)
+			}),
+			MESSAGES_TO_COMPLETIONS => response.map(|body| {
+				conversion::messages::from_completions::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
+			COMPLETIONS_TO_COMPLETIONS => {
+				conversion::completions::passthrough_stream(reporter, LOG_CONTENT, response)
+			},
+			COMPLETIONS_TO_MESSAGES => response.map(|body| {
+				conversion::completions::from_messages::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
+			COMPLETIONS_TO_RESPONSES => response.map(|body| {
+				conversion::openai_compat::to_responses::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+					None,
+				)
+			}),
+			VERTEX_GEMINI_TO_COMPLETIONS => response.map(|body| {
+				conversion::vertex_gemini::to_completions::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					strng::literal!("input-model"),
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
+			RESPONSES_TO_RESPONSES => response.map(|body| {
+				conversion::responses::passthrough_stream(body, BUFFER_LIMIT, reporter, LOG_CONTENT)
+			}),
+			RESPONSES_TO_MESSAGES => response.map(|body| {
+				conversion::responses::from_messages::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
+			MESSAGES_TO_DETECT | COMPLETIONS_TO_DETECT | RESPONSES_TO_DETECT => {
+				types::detect::passthrough_stream(reporter, response)
+			},
+			other => panic!("no stream translation for route {other}"),
 		}
 	}
 
@@ -1763,6 +2335,35 @@ data: [DONE]
 				"cache_read_input_tokens": 20,
 			})
 		);
+	}
+
+	#[tokio::test]
+	async fn completions_to_messages_stream_starts_with_served_speed() {
+		let input = r#"data: {"id":"chunk","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"stop"}],"model":"gpt-5","service_tier":"priority","usage":null}
+
+data: [DONE]
+
+"#;
+		let output = conversion::completions::from_messages::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+		let start = String::from_utf8(output.to_vec())
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+			.find(|event| event["type"] == "message_start")
+			.unwrap();
+
+		assert_eq!(start["message"]["usage"]["speed"], "fast");
+		assert!(start["message"]["usage"].get("service_tier").is_none());
 	}
 
 	#[tokio::test]
@@ -1851,6 +2452,67 @@ data: {"type":"message_stop"}
 		assert_eq!(arguments, "{}");
 	}
 
+	#[rstest::rstest]
+	#[case::completions("response/completions/basic.json", |b: Bytes| {
+		conversion::completions::from_messages::translate_response(&b, "input-model")
+	})]
+	#[case::responses("response/responses/basic.json", |b: Bytes| {
+		conversion::responses::from_messages::translate_response(&b)
+	})]
+	fn openai_ultrafast_reply_to_messages_is_priced_as_ultrafast(
+		#[case] path: &str,
+		#[case] xlate: fn(Bytes) -> Result<Box<dyn ResponseType>, AIError>,
+	) {
+		let mut reply: Value = serde_json::from_slice(&fs::read(fixture_path(path)).unwrap()).unwrap();
+		reply["service_tier"] = json!("ultrafast");
+		let resp = xlate(Bytes::from(reply.to_string())).expect("translates");
+
+		let body: Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+		assert_eq!(body["usage"]["speed"], "fast");
+		let llm = resp.to_llm_response(LogContentFields::default());
+		assert_eq!(llm.service_tier.as_deref(), Some("ultrafast"));
+	}
+
+	#[tokio::test]
+	async fn messages_to_completions_stream_reports_served_fast_tier() {
+		let input = r#"event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-4-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1,"service_tier":"standard","speed":"fast"}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+"#;
+		let output = conversion::messages::from_completions::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+
+		let tiers: Vec<Value> = String::from_utf8(output.to_vec())
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+			.map(|chunk| chunk["service_tier"].clone())
+			.collect();
+		assert!(!tiers.is_empty());
+		assert!(tiers.iter().all(|tier| tier == "priority"), "{tiers:?}");
+	}
+
 	#[test]
 	fn responses_usage_allows_missing_cache_write_tokens() {
 		let event = serde_json::from_value::<types::responses::typed::ResponseStreamEvent>(json!({
@@ -1898,16 +2560,11 @@ data: {"type":"message_stop"}
 			.expect("failed to read streaming input file");
 		let info = Arc::new(Mutex::new(LLMInfo::new(
 			LLMRequest {
-				input_tokens: None,
 				input_format: InputFormat::Detect(None),
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: strng::literal!("input-model"),
-				original_model: None,
-				provider: Default::default(),
 				streaming: true,
-				params: Default::default(),
-				prompt: None,
-				provider_state: None,
+				..Default::default()
 			},
 			LLMResponse::default(),
 		)));
@@ -1934,16 +2591,11 @@ data: {"type":"message_stop"}
 			.expect("failed to read streaming input file");
 		let info = Arc::new(Mutex::new(LLMInfo::new(
 			LLMRequest {
-				input_tokens: None,
 				input_format: InputFormat::Detect(None),
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: strng::literal!("input-model"),
-				original_model: None,
-				provider: Default::default(),
 				streaming: true,
-				params: Default::default(),
-				prompt: None,
-				provider_state: None,
+				..Default::default()
 			},
 			LLMResponse::default(),
 		)));
