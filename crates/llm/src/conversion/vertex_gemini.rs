@@ -279,6 +279,7 @@ pub mod from_completions {
 							if let (Some(id), Some(name)) = (
 								c.get("id").and_then(Value::as_str),
 								c.get("function")
+									.or_else(|| c.get("custom"))
 									.and_then(|f| f.get("name"))
 									.and_then(Value::as_str),
 							) {
@@ -558,7 +559,9 @@ pub mod from_completions {
 
 	fn function_call_part(call: &Value) -> vg::Part {
 		let func = call.get("function");
+		// A custom call's free-form input is not sent, as Gemini takes an object.
 		let name = func
+			.or_else(|| call.get("custom"))
 			.and_then(|f| f.get("name"))
 			.and_then(Value::as_str)
 			.unwrap_or_default()
