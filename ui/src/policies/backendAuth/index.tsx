@@ -6,6 +6,7 @@ import {
 	FileCode2,
 	FileSignature,
 	KeyRound,
+	Network,
 	Server,
 	ShieldCheck
 } from 'lucide-react';
@@ -18,6 +19,11 @@ import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/Schem
 import type { BackendAuth } from '@/gateway-config';
 import { AwsFields, awsDraftFrom, awsDraftToValue } from '@/policies/backendAuth/aws';
 import { AzureFields, azureDraftFrom, azureDraftToValue } from '@/policies/backendAuth/azure';
+import {
+	CrossAppAccessFields,
+	crossAppAccessDraftFrom,
+	crossAppAccessDraftToValue
+} from '@/policies/backendAuth/crossAppAccess';
 import { GcpFields, gcpDraftFrom, gcpDraftToValue } from '@/policies/backendAuth/gcp';
 import {
 	JwtSignFields,
@@ -25,6 +31,7 @@ import {
 	jwtSignDraftToValue
 } from '@/policies/backendAuth/jwtSign';
 import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
+import { endpointFits } from '@/policies/backendAuth/oauth';
 import {
 	OAuthTokenExchangeFields,
 	oauthTokenExchangeDraftFrom,
@@ -36,7 +43,7 @@ import {
 	passthroughDraftToValue
 } from '@/policies/backendAuth/passthrough';
 import { isRecord, toYamlText } from '@/policies/policyUtils';
-import type { SchemaHelp } from '@/schemaHelp';
+import { plainDescription, type SchemaHelp } from '@/schemaHelp';
 
 // Each structured method: how to read its draft from the method's value, write
 // it back, and edit it.
@@ -80,6 +87,13 @@ const methods = {
 		}),
 		Fields: OAuthTokenExchangeFields
 	},
+	crossAppAccess: {
+		from: crossAppAccessDraftFrom,
+		to: (draft: ReturnType<typeof crossAppAccessDraftFrom>) => ({
+			crossAppAccess: crossAppAccessDraftToValue(draft)
+		}),
+		Fields: CrossAppAccessFields
+	},
 	copilot: {
 		from: () => null,
 		to: () => 'copilot',
@@ -88,63 +102,77 @@ const methods = {
 };
 
 type Method = keyof typeof methods;
+
+// Methods whose schema definition describes them more fully than the BackendAuth variant.
+const methodDefinitions = {
+	jwtSign: 'JwtSignAuth',
+	oauthTokenExchange: 'OAuthTokenExchangeAuth',
+	crossAppAccess: 'CrossAppAccessAuth'
+};
+
+// Methods the form shows only some configurations of; the rest open as raw YAML.
+const fits: Partial<Record<Method, (value: unknown) => boolean>> = {
+	oauthTokenExchange: endpointFits,
+	crossAppAccess: value =>
+		!isRecord(value) ||
+		(endpointFits(value.identityProvider) && endpointFits(value.resourceAuthorizationServer))
+};
 type AuthKind = Method | 'raw';
 type Drafts = { [M in Method]: ReturnType<(typeof methods)[M]['from']> };
 
-const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
+const kindOptions: Array<
+	Omit<EnumSelectorOption<AuthKind>, 'description'> & { description?: string }
+> = [
 	{
 		value: 'passthrough',
 		label: 'Passthrough',
-		description: 'Forward the validated incoming JWT to the backend.',
 		icon: <ShieldCheck size={16} />
 	},
 	{
 		value: 'key',
 		label: 'API key',
-		description: 'Send a secret, or a value computed from the request.',
 		icon: <KeyRound size={16} />
 	},
 	{
 		value: 'gcp',
 		label: 'Google Cloud',
-		description: 'Fetch a Google Cloud access token or ID token.',
 		icon: <Cloud size={16} />
 	},
 	{
 		value: 'aws',
 		label: 'AWS',
-		description: 'Sign requests with AWS SigV4.',
 		icon: <Server size={16} />
 	},
 	{
 		value: 'azure',
 		label: 'Azure',
-		description: 'Fetch an Azure access token.',
 		icon: <CloudCog size={16} />
 	},
 	{
 		value: 'jwtSign',
 		label: 'JWT signing',
-		description: 'Sign a short-lived JWT with a private key on each request.',
 		icon: <FileSignature size={16} />
 	},
 	{
 		value: 'oauthTokenExchange',
 		label: 'OAuth token exchange',
-		description: 'Exchange the caller token for a backend token at an OAuth server.',
 		icon: <ArrowLeftRight size={16} />
+	},
+	{
+		value: 'crossAppAccess',
+		label: 'Cross-app access',
+		icon: <Network size={16} />
 	},
 	{
 		value: 'copilot',
 		label: 'GitHub Copilot',
-		description: 'Authenticate to GitHub Copilot.',
 		icon: <Bot size={16} />
 	},
 	{
 		value: 'raw',
 		label: 'Raw YAML',
 		description:
-			'Edit the policy YAML directly, with schema autocompletion. Use for cross-app access.',
+			'Edit the policy YAML directly, with schema autocompletion. For settings the form does not show, such as additional credentials.',
 		icon: <FileCode2 size={16} />
 	}
 ];
@@ -164,6 +192,19 @@ export function BackendAuthPolicyEditor(props: {
 	// Validates against the canonical BackendAuth schema, which flags the legacy
 	// `key: <string|{file}>` shorthand the gateway still accepts.
 	const schema = props.help.node(['$defs', 'BackendAuth']);
+	const options = kindOptions.map(option => ({
+		...option,
+		description:
+			option.description ?? firstSentence(props.help.variant('BackendAuth', option.value))
+	}));
+	const overview =
+		kind === 'raw'
+			? undefined
+			: kind in methodDefinitions
+				? plainDescription(
+						props.help.definition(methodDefinitions[kind as keyof typeof methodDefinitions]) ?? ''
+					)
+				: firstSentence(props.help.variant('BackendAuth', kind));
 	const merged = useMergedEdits(
 		props.backendAuth,
 		kind === 'raw' ? parseOrUndefined(yamlText) : authValue(kind, drafts)
@@ -203,11 +244,12 @@ export function BackendAuthPolicyEditor(props: {
 					'BackendAuth',
 					'Select how the gateway authenticates to the backend.'
 				)}
+				hint={overview}
 			>
 				<EnumSelector
 					ariaLabel="Auth method"
 					value={kind}
-					options={kindOptions}
+					options={options}
 					onChange={next => {
 						setKind(next);
 						setError(null);
@@ -278,7 +320,11 @@ function methodOf(value: unknown): string | undefined {
 function kindOf(value: unknown): AuthKind {
 	if (value === null || value === undefined) return 'passthrough';
 	const method = methodOf(value);
-	return method && method in methods ? (method as Method) : 'raw';
+	if (!method || !(method in methods)) return 'raw';
+	const formFits = fits[method as Method];
+	return !formFits || formFits(isRecord(value) ? value[method] : undefined)
+		? (method as Method)
+		: 'raw';
 }
 
 function draftsFrom(value: unknown): Drafts {
@@ -292,6 +338,7 @@ function draftsFrom(value: unknown): Drafts {
 		azure: methods.azure.from(own('azure')),
 		jwtSign: methods.jwtSign.from(own('jwtSign')),
 		oauthTokenExchange: methods.oauthTokenExchange.from(own('oauthTokenExchange')),
+		crossAppAccess: methods.crossAppAccess.from(own('crossAppAccess')),
 		copilot: methods.copilot.from()
 	};
 }
@@ -299,6 +346,10 @@ function draftsFrom(value: unknown): Drafts {
 function authValue(kind: Method, drafts: Drafts): unknown {
 	const method = methods[kind] as { to: (draft: unknown) => unknown };
 	return method.to(drafts[kind]);
+}
+
+function firstSentence(text: string | undefined) {
+	return text?.match(/^.*?\.(?=\s|$)/)?.[0] ?? text;
 }
 
 function isEmptyValue(value: unknown): boolean {

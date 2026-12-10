@@ -20,40 +20,38 @@ import type { SchemaHelp } from '@/schemaHelp';
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
 
-// -- Token endpoint: a backend reference plus the path to post to --
+// -- Token endpoint: one URL, path included --
 
 export type EndpointDraft = {
-	kind: 'host' | 'service' | 'backend';
-	host: string;
-	service: string;
-	port: number | null;
-	backend: string;
-	path: string;
+	url: string;
+	// The URL as opened, and the separate `path` it was opened with, kept while the URL is unchanged.
+	initialUrl: string;
+	initialPath: string;
 	policies: Record<string, unknown> | null;
 };
 
+// The form edits a token endpoint given as a URL; a service or backend reference opens as YAML.
+export function endpointFits(value: unknown) {
+	return !isRecord(value) || !('service' in value || 'backend' in value);
+}
+
 export function endpointDraftFrom(value: Record<string, unknown>): EndpointDraft {
-	const service = isRecord(value.service) ? value.service : undefined;
+	const host = str(value.host);
+	const path = str(value.path);
+	const url = path ? `${host.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}` : host;
 	return {
-		kind: service ? 'service' : 'backend' in value ? 'backend' : 'host',
-		host: str(value.host),
-		service: str(service?.name),
-		port: typeof service?.port === 'number' ? service.port : null,
-		backend: str(value.backend),
-		path: str(value.path),
+		url,
+		initialUrl: url,
+		initialPath: path,
 		policies: isRecord(value.policies) ? value.policies : null
 	};
 }
 
 export function endpointDraftToValue(draft: EndpointDraft) {
+	const url = draft.url.trim();
 	return {
-		host: draft.kind === 'host' ? draft.host.trim() : undefined,
-		service:
-			draft.kind === 'service'
-				? { name: draft.service.trim(), port: draft.port ?? undefined }
-				: undefined,
-		backend: draft.kind === 'backend' ? draft.backend.trim() : undefined,
-		path: draft.path.trim(),
+		host: url,
+		path: url === draft.initialUrl ? draft.initialPath || undefined : undefined,
 		policies: draft.policies ?? undefined
 	};
 }
@@ -69,63 +67,16 @@ export function EndpointFields(props: {
 	const patch = (next: Partial<EndpointDraft>) => props.onChange({ ...draft, ...next });
 	return (
 		<>
-			<FieldGroup label="Token endpoint">
-				<div className="policy-editor-stack compact">
-					<SegmentedControl<EndpointDraft['kind']>
-						ariaLabel="Token endpoint kind"
-						value={draft.kind}
-						options={[
-							{ value: 'host', label: 'URL or host' },
-							{ value: 'service', label: 'Service' },
-							{ value: 'backend', label: 'Backend' }
-						]}
-						onChange={kind => patch({ kind })}
-					/>
-					{draft.kind === 'host' ? (
-						<Input
-							aria-label="Token endpoint host"
-							value={draft.host}
-							onChange={event => patch({ host: event.target.value })}
-							placeholder="https://idp.example.com/oauth2/token"
-						/>
-					) : draft.kind === 'service' ? (
-						<div className="form-grid">
-							<Input
-								aria-label="Token endpoint service"
-								value={draft.service}
-								onChange={event => patch({ service: event.target.value })}
-								placeholder="default/token-service"
-							/>
-							<InputNumber
-								aria-label="Token endpoint port"
-								min={0}
-								max={65535}
-								precision={0}
-								value={draft.port}
-								onChange={port => patch({ port })}
-								placeholder="8080"
-							/>
-						</div>
-					) : (
-						<Input
-							aria-label="Token endpoint backend"
-							value={draft.backend}
-							onChange={event => patch({ backend: event.target.value })}
-							placeholder="token-backend"
-						/>
-					)}
-				</div>
-			</FieldGroup>
 			<Field
-				label="Path"
-				path={`${props.at}.path`}
-				tooltip={props.help.field('OAuthTokenExchangeAuth', 'path')}
-				hint={draft.kind === 'host' ? 'Or include the path in the URL above.' : undefined}
+				label="Token endpoint URL"
+				path={`${props.at}.host`}
+				missing={!draft.url.trim()}
+				tooltip="The full URL of the token endpoint, including its path."
 			>
 				<Input
-					value={draft.path}
-					onChange={event => patch({ path: event.target.value })}
-					placeholder="/oauth2/token"
+					value={draft.url}
+					onChange={event => patch({ url: event.target.value })}
+					placeholder="https://idp.example.com/oauth2/token"
 				/>
 			</Field>
 			<TrafficPolicySection
@@ -152,7 +103,7 @@ export type ClientAuthDraft = {
 	kid: string;
 	assertionAudience: string;
 	certificate: SecretDraft;
-	certificateHeader: 'none' | 'x5c' | 'x5t#S256';
+	certificateHeader: 'x5c' | 'x5t#S256';
 };
 
 // Reads the shorthand without `method` as clientSecretBasic, which it means.
@@ -178,7 +129,7 @@ export function clientAuthDraftFrom(
 		certificateHeader:
 			auth?.certificateHeader === 'x5c' || auth?.certificateHeader === 'x5t#S256'
 				? auth.certificateHeader
-				: 'none'
+				: 'x5t#S256'
 	};
 }
 
@@ -195,8 +146,7 @@ export function clientAuthDraftToValue(draft: ClientAuthDraft) {
 			kid: draft.kid.trim(),
 			assertionAudience: draft.assertionAudience.trim(),
 			certificate,
-			certificateHeader:
-				certificate && draft.certificateHeader !== 'none' ? draft.certificateHeader : undefined
+			certificateHeader: certificate ? draft.certificateHeader : undefined
 		};
 	}
 	return { method: draft.method, clientId, clientSecret: secretToValue(draft.clientSecret) };
@@ -216,7 +166,11 @@ export function ClientAuthFields(props: {
 		<>
 			<FieldGroup
 				label="Client authentication"
-				tooltip={props.help.field('OAuthTokenExchangeAuth', 'clientAuth')}
+				tooltip={
+					props.required
+						? props.help.field('CrossAppAccessEndpoint', 'clientAuth')
+						: props.help.field('OAuthTokenExchangeAuth', 'clientAuth')
+				}
 			>
 				<EnumSelector<ClientAuthMethod>
 					ariaLabel="Client authentication"
@@ -234,17 +188,17 @@ export function ClientAuthFields(props: {
 						{
 							value: 'clientSecretBasic',
 							label: 'Client secret (Basic)',
-							description: 'client_id and client_secret in the Authorization header.'
+							description: props.help.variant('OAuthClientAuth', 'clientSecretBasic')
 						},
 						{
 							value: 'clientSecretPost',
 							label: 'Client secret (form)',
-							description: 'client_id and client_secret in the request body.'
+							description: props.help.variant('OAuthClientAuth', 'clientSecretPost')
 						},
 						{
 							value: 'privateKeyJwt',
 							label: 'Private key JWT',
-							description: 'A signed client assertion (RFC 7523).'
+							description: props.help.variant('OAuthClientAuth', 'privateKeyJwt')
 						}
 					]}
 					onChange={method => patch({ method })}
@@ -317,7 +271,6 @@ export function ClientAuthFields(props: {
 								ariaLabel="Certificate header"
 								value={draft.certificateHeader}
 								options={[
-									{ value: 'none', label: 'None' },
 									{ value: 'x5c', label: 'x5c', description: 'Certificate chain' },
 									{ value: 'x5t#S256', label: 'x5t#S256', description: 'Thumbprint' }
 								]}

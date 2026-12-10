@@ -7634,7 +7634,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.credentials[].gcp`|object|Fetch a Google Cloud access or ID token.|
 |`<BackendAuth>.credentials[].gcp.type`|enum|Possible values: `idToken`.|
 |`<BackendAuth>.credentials[].gcp.audience`|string|Audience for the token. If not set, the destination host will be used.|
-|`<BackendAuth>.credentials[].gcp.credential`|object|ADC-compatible Google credential JSON. If not set, ambient credentials are used.|
+|`<BackendAuth>.credentials[].gcp.credential`|object|ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.|
 |`<BackendAuth>.credentials[].gcp.credential.file`|string|Path to a file on disk to load the value from.|
 |`<BackendAuth>.credentials[].gcp.type`|enum|Possible values: `accessToken`.|
 |`<BackendAuth>.passthrough`|object|Forward the validated incoming JWT to the backend.|
@@ -7663,7 +7663,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.gcp`|object|Authenticate to Google Cloud services.|
 |`<BackendAuth>.gcp.type`|enum|Possible values: `idToken`.|
 |`<BackendAuth>.gcp.audience`|string|Audience for the token. If not set, the destination host will be used.|
-|`<BackendAuth>.gcp.credential`|object|ADC-compatible Google credential JSON. If not set, ambient credentials are used.|
+|`<BackendAuth>.gcp.credential`|object|ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.|
 |`<BackendAuth>.gcp.credential.file`|string|Path to a file on disk to load the value from.|
 |`<BackendAuth>.gcp.type`|enum|Possible values: `accessToken`.|
 |`<BackendAuth>.aws`|object|Sign backend requests with AWS credentials.|
@@ -7684,17 +7684,17 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.aws.assumeRole.externalId`|string|Set when the role's trust policy requires `sts:ExternalId`. 2-1224 chars,<br>matching `[\w+=,.@:/-]`.|
 |`<BackendAuth>.azure`|object|Authenticate to Azure services.<br>Exactly one of explicitConfig, developerImplicit, or implicit may be set.|
 |`<BackendAuth>.azure.explicitConfig`|object|Use explicit Azure credentials<br>Exactly one of clientSecret, managedIdentity, or workloadIdentity may be set.|
-|`<BackendAuth>.azure.explicitConfig.clientSecret`|object||
+|`<BackendAuth>.azure.explicitConfig.clientSecret`|object|A service principal authenticated with a client secret.|
 |`<BackendAuth>.azure.explicitConfig.clientSecret.tenant_id`|string||
 |`<BackendAuth>.azure.explicitConfig.clientSecret.client_id`|string||
 |`<BackendAuth>.azure.explicitConfig.clientSecret.client_secret`|string||
-|`<BackendAuth>.azure.explicitConfig.managedIdentity`|object||
-|`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity`|object||
+|`<BackendAuth>.azure.explicitConfig.managedIdentity`|object|The system-assigned managed identity, or a user-assigned one.|
+|`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity`|object|The user-assigned identity to use. When unset, the system-assigned identity is used.|
 |`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity.clientId`|string||
 |`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity.objectId`|string||
 |`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity.resourceId`|string||
-|`<BackendAuth>.azure.explicitConfig.workloadIdentity`|object||
-|`<BackendAuth>.azure.developerImplicit`|object|Use implicit Azure auth. Note that this is for developer use-cases only!|
+|`<BackendAuth>.azure.explicitConfig.workloadIdentity`|object|Federated credentials from Kubernetes workload identity.|
+|`<BackendAuth>.azure.developerImplicit`|object|Use local developer tools, such as the Azure CLI. For development only.|
 |`<BackendAuth>.azure.implicit`|object|Automatically detect authentication method based on environment.<br>Uses Workload Identity on K8s, Managed Identity on Azure VMs, or Developer Tools locally.|
 |`<BackendAuth>.azure.scopes`|[]string|Scopes requested for the Azure access token. When unset, the scope is<br>inferred from the backend hostname.|
 |`<BackendAuth>.jwtSign`|object|Sign a short-lived JWT with a private key on each request.<br>Signs a short-lived JWT with a private key on each request and sends it to<br>the backend. For upstreams that require per-request keypair JWTs (e.g. the<br>Snowflake SQL API) rather than a static credential.|
@@ -7716,7 +7716,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.jwtSign.location.cookie`|object|Read the credential from a request cookie.|
 |`<BackendAuth>.jwtSign.location.cookie.name`|string|Cookie name containing the credential.|
 |`<BackendAuth>.jwtSign.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
-|`<BackendAuth>.oauthTokenExchange`|object|Use OAuth token exchange flows to obtain a backend access token.<br>A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.oauthTokenExchange`|object|Use OAuth token exchange flows to obtain a backend access token.<br>Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token<br>endpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.<br>Exactly one of service, host, or backend may be set.|
 |`<BackendAuth>.oauthTokenExchange.service`|object|Service reference. Service must be defined in the top level services list.|
 |`<BackendAuth>.oauthTokenExchange.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`<BackendAuth>.oauthTokenExchange.service.port`|integer|Port on the target Service to route to.|
@@ -7781,7 +7781,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
 |`<BackendAuth>.oauthTokenExchange.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
 |`<BackendAuth>.oauthTokenExchange.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
-|`<BackendAuth>.crossAppAccess`|object|Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.|
+|`<BackendAuth>.crossAppAccess`|object|Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.<br>Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity<br>provider exchanges their ID token for an identity assertion, which the resource authorization<br>server then exchanges for the backend access token.|
 |`<BackendAuth>.crossAppAccess.identityProvider`|object|The user's IdP authorization server, used for the RFC 8693 token exchange.<br>Exactly one of service, host, or backend may be set.|
 |`<BackendAuth>.crossAppAccess.identityProvider.service`|object|Service reference. Service must be defined in the top level services list.|
 |`<BackendAuth>.crossAppAccess.identityProvider.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
