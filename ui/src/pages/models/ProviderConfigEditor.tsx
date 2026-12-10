@@ -60,6 +60,11 @@ export function ProviderConfigEditor(props: {
 			? `builtin:${provider}`
 			: '';
 	const azureResourceType = props.params?.azureResourceType ?? 'openAI';
+	// Every provider honours a base URL; outside Ollama it is shown only once set.
+	const [hadBaseUrl] = useState(() => Boolean(props.params?.baseUrl));
+	const showBaseUrl =
+		provider === 'ollama' ||
+		(provider !== 'custom' && (hadBaseUrl || Boolean(props.params?.baseUrl)));
 	const options = [
 		...(props.providers ?? []).map(item => {
 			const itemProvider = providerLabel(item.provider) as ProviderName;
@@ -264,20 +269,24 @@ export function ProviderConfigEditor(props: {
 							/>
 						</FieldGroup>
 					) : null}
-					{provider === 'ollama' ? (
+					{showBaseUrl ? (
 						<Field
 							label="Base URL"
 							tooltip={props.help.field<LlmParams>(
 								'LocalLLMParams',
 								'baseUrl',
-								'Override when Ollama is hosted somewhere other than the local default.'
+								"Override the provider's default endpoint."
 							)}
-							hint="Optional. Defaults to http://localhost:11434/v1."
+							hint={
+								provider === 'ollama'
+									? 'Optional. Defaults to http://localhost:11434/v1.'
+									: "Optional. Clear to use the provider's default endpoint."
+							}
 						>
 							<Input
 								value={props.params?.baseUrl ?? ''}
 								onChange={event => patchParams({ baseUrl: event.target.value || null })}
-								placeholder="http://localhost:11434/v1"
+								placeholder={provider === 'ollama' ? 'http://localhost:11434/v1' : undefined}
 							/>
 						</Field>
 					) : null}
