@@ -87,7 +87,7 @@ import {
 	providerFromUrl,
 	setModelHash
 } from '@/pages/models/modelRouteState';
-import { ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
+import { isPassthroughAuth, ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
 import {
 	defaultVirtualTargetModel,
 	failoverTargetGroups,
@@ -1166,6 +1166,7 @@ function credentialSummary(model: LlmModel) {
 	const key = model.params?.apiKey;
 	if (typeof key === 'string') return key.startsWith('$') ? `Env var ${key.slice(1)}` : 'API key';
 	if (key && typeof key === 'object' && 'file' in key) return `File ${key.file}`;
+	if (isPassthroughAuth(model.auth)) return 'Passthrough';
 	if (model.auth) return 'Custom credentials';
 	return 'No API key';
 }
@@ -2051,7 +2052,8 @@ function ModelPolicyState(props: { model: LlmModel; warnings: number }) {
 		props.model.promptCaching ? 'promptCaching' : null
 	].filter(Boolean);
 	if (props.warnings > 0) return <Tag color="warning">{props.warnings} warnings</Tag>;
-	if (props.model.auth) return <Tag>Custom auth detected</Tag>;
+	if (props.model.auth && !isPassthroughAuth(props.model.auth))
+		return <Tag>Custom auth detected</Tag>;
 	if (policies.length > 0)
 		return (
 			<Tag color="success">
