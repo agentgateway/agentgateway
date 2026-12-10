@@ -824,7 +824,9 @@ export function PassthroughSettings(props: {
 			help={props.help}
 			onChange={next => {
 				setDraft(next);
+				// Keep sibling fields like `credentials`.
 				props.onChange?.({
+					...(isPassthroughAuth(props.auth) ? props.auth : {}),
 					passthrough: passthroughDraftToValue(next)
 				} as CanonicalProviderAuth);
 			}}
