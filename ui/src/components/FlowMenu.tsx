@@ -20,9 +20,12 @@ import {
 	useConfigDumpMode,
 	useConfigResourcesByKind,
 	useEnableSurface,
+	useRawGatewayConfig,
 	useRuntimeInfo
 } from '@/hooks';
 import { mcpTargetEndpoints, splitMcpResourceId } from '@/mcp';
+import { trafficStats } from '@/traffic';
+import type { GatewayConfig } from '@/types';
 
 // Icons match the sidebar.
 export const flowIcons: Record<string, LucideIcon> = {
@@ -81,11 +84,19 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 	const mcpPolicies = useConfigResourcesByKind('mcp.policy', options);
 	const routes = useConfigResourcesByKind('traffic.route', options);
 	const tcpRoutes = useConfigResourcesByKind('traffic.tcpRoute', options);
+	// Binds keep their routes on listeners in the config file.
+	const raw = useRawGatewayConfig({ enabled: enabled && binds });
 	const loading =
 		!enabled ||
+		(binds && raw.isLoading) ||
 		[models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes, tcpRoutes].some(
 			query => query.isLoading
 		);
+	const listenerRoutes = raw.data
+		? (stats => stats.httpRoutes + stats.tcpRoutes)(
+				trafficStats({ binds: raw.data.binds } as GatewayConfig)
+			)
+		: 0;
 	// A kind that can't be read stays unset, so its step falls back to the visit.
 	const unread = (query: { forbidden: boolean; error: unknown }) =>
 		query.forbidden || Boolean(query.error);
@@ -113,11 +124,11 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 							r => r.value && mcpAccessPolicies.includes(splitMcpResourceId(r.id).name)
 						).length
 				),
-				// Binds keep their routes on listeners, which these kinds don't list.
-				routes:
-					binds || (unread(routes) && unread(tcpRoutes))
-						? undefined
-						: (routes.data?.resources.length ?? 0) + (tcpRoutes.data?.resources.length ?? 0)
+				routes: (binds ? !raw.data : unread(routes) && unread(tcpRoutes))
+					? undefined
+					: (routes.data?.resources.length ?? 0) +
+						(tcpRoutes.data?.resources.length ?? 0) +
+						listenerRoutes
 			};
 	// Keyed on the values, so the visit effect reruns only when a count changes.
 	const key = JSON.stringify(config);
@@ -155,10 +166,17 @@ function useOpenPage() {
 
 	/** Opens the page; false when a blocker kept the user where they were. */
 	async function go(target: PageTarget) {
-		const samePage = router.state.location.pathname === target.to;
+		if (router.state.location.pathname === target.to) {
+			// Some pages change the hash behind the router, so a same-page open writes the URL itself.
+			// The popstate makes the router and the page's form re-read it.
+			const url = new URL(window.location.href);
+			url.search = new URLSearchParams(target.search).toString();
+			url.hash = target.hash ?? '';
+			History.prototype.pushState.call(window.history, window.history.state, '', url);
+			window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+			return true;
+		}
 		await navigate(target);
-		// Pages read their form state on load or popstate, which a same-page navigation skips.
-		if (samePage) window.dispatchEvent(new PopStateEvent('popstate'));
 		return router.state.location.pathname === target.to;
 	}
 

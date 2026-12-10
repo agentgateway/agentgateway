@@ -340,6 +340,7 @@ function ModelsEditorPage() {
 	}
 
 	function deleteModel(id: string) {
+		setCreated(false);
 		deleteResource.mutate(
 			{ kind: 'llm.model', id, row: deletingRow },
 			{
@@ -361,6 +362,7 @@ function ModelsEditorPage() {
 	}
 
 	function deleteVirtualModel(name: string) {
+		setCreated(false);
 		deleteResource.mutate(
 			{ kind: 'llm.virtualModel', id: name, row: deletingRow },
 			{

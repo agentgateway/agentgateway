@@ -175,6 +175,7 @@ export function KeysPage() {
 						saved && hasKeyValue(saved) && 'keyHash' in saved ? saved.key : undefined;
 					const created = createdRawKey ?? generated;
 					if (created) setCreatedKey(created);
+					else if (!previousKey) setKeyCreated(true);
 				}
 			}
 		);
@@ -212,6 +213,7 @@ export function KeysPage() {
 		const onSuccess = () => {
 			setDisablePolicyOpen(false);
 			closeKeyDrawer();
+			upsertPolicy.reset();
 		};
 		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey', row: policyRow }, { onSuccess });
 	}
