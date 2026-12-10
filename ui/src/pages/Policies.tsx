@@ -5,6 +5,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PolicyResourceKind } from '@/api/configResourcesApi';
+import { NextSteps } from '@/components/NextSteps';
 import { Dropdown, PageHeader, StatusBanner, YamlBlock } from '@/components/Primitives';
 import { ensureLlm, ensureMcpPolicies } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
@@ -196,6 +197,13 @@ export function PolicyCatalogPage(props: {
 		policyDataLoading || Boolean(policyDataError) || policyQuery.forbidden;
 	const policiesDisabled = props.policiesDisabled ?? false;
 	const [selected, setSelected] = useState<PolicyKey | null>(() => policyKeyFromHash());
+	const [savedTitle, setSavedTitle] = useState<string | null>(null);
+	const playground =
+		props.resourceKind === 'llm.policy'
+			? 'playground'
+			: props.resourceKind === 'mcp.policy'
+				? 'mcpPlayground'
+				: null;
 	const pendingScrollRestore = useRef<{ x: number; y: number } | null>(null);
 	const help = useSchemaHelp();
 	const policyCatalog = useMemo(() => {
@@ -298,6 +306,7 @@ export function PolicyCatalogPage(props: {
 
 	function openPolicy(policyKey: PolicyKey) {
 		resetFinishedSaves(upsertPolicy, deleteResource);
+		setSavedTitle(null);
 		setSelected(policyKey);
 		setPolicyHash(policyKey, 'push');
 	}
@@ -325,6 +334,11 @@ export function PolicyCatalogPage(props: {
 			{saveError && !selected ? (
 				<StatusBanner state="bad" title="Save failed">
 					{saveError}
+				</StatusBanner>
+			) : null}
+			{savedTitle && playground && !selected ? (
+				<StatusBanner state="ok" title={`${savedTitle} saved`}>
+					<NextSteps steps={[playground]} />
 				</StatusBanner>
 			) : null}
 			{props.beforePolicies}
@@ -398,7 +412,12 @@ export function PolicyCatalogPage(props: {
 					onSave={value => {
 						upsertPolicy.mutate(
 							{ kind: props.resourceKind, id: selectedId ?? selected, value, row: selectedRow },
-							{ onSuccess: closePolicy }
+							{
+								onSuccess: () => {
+									closePolicy();
+									setSavedTitle(selectedMeta.title);
+								}
+							}
 						);
 					}}
 					onDisable={() => {

@@ -685,6 +685,12 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 	const added = latest.llm?.models?.find(model => model.name.trim() === 'my-model');
 	expect(added?.name).toBe('my-model');
 	expect(added?.params?.model).toBe('gpt-4o-mini');
+
+	const nextSteps = page.locator('.next-steps');
+	await expect(nextSteps.getByRole('link', { name: 'Virtual API Keys' })).toBeVisible();
+	await expect(nextSteps.getByRole('link', { name: 'Client Setup' })).toBeVisible();
+	await nextSteps.getByRole('link', { name: 'Chat Playground' }).click();
+	await expect(page.getByRole('heading', { name: 'LLM Playground' })).toBeVisible();
 });
 
 test('XDS mode lists models from the config dump as read-only', async ({ page }) => {
@@ -1218,6 +1224,9 @@ test('creates an OpenAPI MCP target', async ({ page }) => {
 			schema: { url: 'https://example.com/weather-openapi.json' }
 		}
 	});
+	await expect(
+		page.locator('.next-steps').getByRole('link', { name: 'Tool Playground' })
+	).toHaveAttribute('href', '/mcp/playground');
 });
 
 test('editing an OpenAPI MCP target preserves its schema', async ({ page }) => {
@@ -1762,6 +1771,9 @@ test('LLM playground sends selected virtual model name', async ({ page }) => {
 	await expect(page.locator('.chat-message.assistant .chat-bubble')).toContainText('pong');
 	await expect.poll(() => gateway.chatRequests.length).toBe(1);
 	expect(gateway.chatRequests[0].model).toBe('resilient');
+	await expect(page.locator('.next-steps').getByRole('link', { name: 'Analytics' })).toBeVisible();
+	await page.locator('.next-steps').getByRole('link', { name: 'Logs' }).click();
+	await expect(page).toHaveURL(/\/llm\/logs/);
 });
 
 test('MCP playground initializes, lists tools, and calls a tool', async ({ page }) => {
@@ -1885,6 +1897,9 @@ test('edits top-level MCP policies', async ({ page }) => {
 		mcp?: { policies?: { cors?: { allowOrigins?: string[] } } };
 	};
 	expect(saved.mcp?.policies?.cors?.allowOrigins).toContain('http://127.0.0.1:19100');
+	await expect(
+		page.locator('.next-steps').getByRole('link', { name: 'Tool Playground' })
+	).toBeVisible();
 });
 
 test('refreshes a reopened policy diff', async ({ page }) => {

@@ -17,6 +17,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { sendChatCompletion, sendMcpJsonRpc } from '@/api/playgroundApi';
 import { claudeSubscriptionWarning } from '@/claudeSubscription';
+import { NextSteps } from '@/components/NextSteps';
 import {
 	ButtonLink,
 	Dropdown,
@@ -579,6 +580,14 @@ export function PlaygroundPage() {
 			{corsSaveError ? (
 				<StatusBanner state="bad" title="CORS update failed">
 					{corsSaveError}
+				</StatusBanner>
+			) : null}
+			{!error && messages.some(message => message.role === 'assistant') ? (
+				<StatusBanner state="ok" title="Request sent through the gateway">
+					<NextSteps
+						steps={['logs', 'analytics']}
+						docs="documentation/observability/access-logs/view/"
+					/>
 				</StatusBanner>
 			) : null}
 			<section className="playground-shell">

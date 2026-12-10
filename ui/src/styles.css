@@ -592,6 +592,16 @@ td.row-actions > * + * {
 	flex-wrap: nowrap;
 }
 
+.next-steps {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-top: 6px;
+	color: var(--muted);
+	font-size: 13px;
+}
+
 .panel {
 	border: 1px solid var(--line);
 	border-radius: 8px;
