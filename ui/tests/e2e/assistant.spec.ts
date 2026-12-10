@@ -124,6 +124,9 @@ test('typed questions find answers or fall back', async ({ page }) => {
 	await expect(panel.locator('.assistant-user').last()).toHaveText('why is my request 401');
 	await expect(lastReply).toContainText('Your gateway checks a key when one is sent.');
 
+	await ask(page, 'creat a key');
+	await expect(lastReply).toContainText('You have 1 key.');
+
 	await ask(page, 'asdf qwer');
 	await expect(lastReply).toContainText("I don't have an answer for that yet.");
 	await expect(panel.locator('.assistant-chip', { hasText: 'Browse topics' })).toBeVisible();

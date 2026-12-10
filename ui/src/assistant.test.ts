@@ -7,6 +7,7 @@ import {
 	type Block,
 	buildRegistry,
 	chatForUser,
+	correctTypos,
 	docsBase,
 	emptyContext,
 	matchIntent,
@@ -190,6 +191,32 @@ test('a typo still offers the close topics', () => {
 	);
 	assert.ok(offered('provder').includes('models.providers'), JSON.stringify(offered('provder')));
 	assert.equal(offered('virtual kyes')[0], 'keys.about');
+});
+
+test('a small typo still finds the intent', () => {
+	const cases: Array<[string, string]> = [
+		['creat a key', 'keys.create'],
+		['add a modle', 'models.add'],
+		['add a guardrial', 'guardrails.add'],
+		['my api key was lsot', 'keys.lost'],
+		['the modle is not wroking', 'trouble.request']
+	];
+	for (const [input, id] of cases) {
+		assert.deepEqual(matchIntent(input, registry, ctx()), { kind: 'match', id }, input);
+	}
+});
+
+test('typo correction leaves known and short words alone', () => {
+	assert.deepEqual(correctTypos(['slow', 'show', 'key', 'kye', '401'], registry), [
+		'slow',
+		'show',
+		'key',
+		'kye',
+		'401'
+	]);
+	assert.deepEqual(correctTypos(['modle', 'creat'], registry), ['model', 'create']);
+	// Words too far from anything stay as typed.
+	assert.deepEqual(correctTypos(['qwerty'], registry), ['qwerty']);
 });
 
 test('hidden intents never match', () => {

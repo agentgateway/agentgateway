@@ -577,8 +577,77 @@ function wordScore(a: string, b: string) {
 	return long.slice(i + 1) === short.slice(sameLength ? i + 1 : i) ? 1 : 0;
 }
 
+/** Edit distance with swapped neighbours counted as one edit, capped at max + 1. */
+function editDistance(a: string, b: string, max: number, changeCost: number) {
+	if (Math.abs(a.length - b.length) > max) return max + 1;
+	const rows = [...Array(a.length + 1)].map((_, i) => [i, ...Array(b.length).fill(0)]);
+	for (let j = 1; j <= b.length; j++) rows[0][j] = j;
+	for (let i = 1; i <= a.length; i++) {
+		for (let j = 1; j <= b.length; j++) {
+			const cost = a[i - 1] === b[j - 1] ? 0 : changeCost;
+			rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
+			if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+				rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+			}
+		}
+	}
+	return Math.min(rows[a.length][b.length], max + 1);
+}
+
+const vocabularies = new WeakMap<Registry, string[]>();
+
+/** Every word in a title, phrase or synonym, sorted so corrections are stable. */
+function vocabulary(registry: Registry) {
+	let words = vocabularies.get(registry);
+	if (!words) {
+		const all = [
+			...registry.intents.flatMap(intent => [intent.title, ...intent.phrases].flatMap(normalise)),
+			...synonyms.flatMap(([pattern]) => pattern.source.match(/[a-z]{4,}/g) ?? []).map(stem)
+		];
+		words = [...new Set(all)].sort();
+		vocabularies.set(registry, words);
+	}
+	return words;
+}
+
+/**
+ * Swap an unknown word of 4+ letters for the closest known one: 1 edit, or 2 for 7+ letters.
+ * A changed letter needs 5+ letters, so "slow" never becomes "show".
+ */
+export function correctTypos(input: string[], registry: Registry) {
+	const words = vocabulary(registry);
+	const known = new Set(words);
+	return input.map(word => {
+		if (word.length < 4 || known.has(word) || /\d/.test(word)) return word;
+		const max = word.length >= 7 ? 2 : 1;
+		const changeCost = word.length >= 5 ? 1 : 2;
+		let best = word;
+		let bestScore = Number.POSITIVE_INFINITY;
+		for (const candidate of words) {
+			if (candidate.length < 4) continue;
+			const distance = editDistance(word, candidate, max, changeCost);
+			if (distance > max) continue;
+			// Fewer edits win, then the same first letter, then the closer length, then sorted order.
+			const score =
+				distance * 100 +
+				(candidate[0] === word[0] ? 0 : 10) +
+				Math.abs(candidate.length - word.length);
+			if (score < bestScore) {
+				best = candidate;
+				bestScore = score;
+			}
+		}
+		return best;
+	});
+}
+
 export function matchIntent(text: string, registry: Registry, ctx: AssistantContext): MatchResult {
-	const input = normalise(text);
+	const typed = normalise(text);
+	const corrected = correctTypos(typed, registry);
+	// Run the synonyms again, so "not wroking" still reads as "failed".
+	const input = corrected.some((word, i) => word !== typed[i])
+		? normalise(corrected.join(' '))
+		: typed;
 	const scored = registry.intents
 		.filter(intent => intentVisible(registry, intent, ctx))
 		.map((intent, order) => {
