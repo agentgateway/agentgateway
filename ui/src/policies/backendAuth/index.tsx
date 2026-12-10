@@ -1,4 +1,4 @@
-import { Bot, FileCode2, KeyRound, ShieldCheck } from 'lucide-react';
+import { Bot, Cloud, FileCode2, KeyRound, ShieldCheck } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
@@ -6,6 +6,7 @@ import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
+import { GcpFields, gcpDraftFrom, gcpDraftToValue } from '@/policies/backendAuth/gcp';
 import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
 import {
 	PassthroughFields,
@@ -29,6 +30,11 @@ const methods = {
 		from: keyDraftFrom,
 		to: (draft: ReturnType<typeof keyDraftFrom>) => ({ key: keyDraftToValue(draft) }),
 		Fields: KeyFields
+	},
+	gcp: {
+		from: gcpDraftFrom,
+		to: (draft: ReturnType<typeof gcpDraftFrom>) => ({ gcp: gcpDraftToValue(draft) }),
+		Fields: GcpFields
 	},
 	copilot: {
 		from: () => null,
@@ -55,6 +61,12 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		icon: <KeyRound size={16} />
 	},
 	{
+		value: 'gcp',
+		label: 'Google Cloud',
+		description: 'Fetch a Google Cloud access token or ID token.',
+		icon: <Cloud size={16} />
+	},
+	{
 		value: 'copilot',
 		label: 'GitHub Copilot',
 		description: 'Authenticate to GitHub Copilot.',
@@ -64,7 +76,7 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		value: 'raw',
 		label: 'Raw YAML',
 		description:
-			'Edit the policy YAML directly, with schema autocompletion. Use for AWS, GCP, Azure, JWT signing, OAuth token exchange, and cross-app access.',
+			'Edit the policy YAML directly, with schema autocompletion. Use for AWS, Azure, JWT signing, OAuth token exchange, and cross-app access.',
 		icon: <FileCode2 size={16} />
 	}
 ];
@@ -207,6 +219,7 @@ function draftsFrom(value: unknown): Drafts {
 	return {
 		passthrough: methods.passthrough.from(own('passthrough')),
 		key: methods.key.from(own('key')),
+		gcp: methods.gcp.from(own('gcp')),
 		copilot: methods.copilot.from()
 	};
 }
