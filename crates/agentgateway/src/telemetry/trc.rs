@@ -243,7 +243,7 @@ impl Tracer {
 	) {
 		let mut attributes = attrs
 			.iter()
-			.filter(|(k, _)| !self.fields.has(k))
+			.filter(|(k, _)| !self.fields.has_otel(k))
 			.filter(|(k, _)| !SPAN_EXCLUDED_ATTRIBUTES.contains(k))
 			.filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
 			.map(|(k, v)| KeyValue::new(Key::new(k.to_string()), to_otel(v)))
@@ -662,6 +662,7 @@ mod tests {
 			metric_fields: MetricFields::default(),
 			standard_attributes: LoggingFields::default(),
 			database_fields: LoggingFields::default(),
+			otel_attribute_names: Default::default(),
 		};
 		let mut registry = Registry::default();
 		let metrics = Arc::new(Metrics::new(

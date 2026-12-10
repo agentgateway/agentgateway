@@ -4,14 +4,13 @@
 use agent_core::telemetry::ValueBag;
 use http::Version;
 
+use crate::{apply, schema_enum};
+
 pub(crate) mod attribute {
 	pub const CLIENT_ADDRESS: &str = "client.address";
-	pub const GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS: &str = "gen_ai.usage.cache_write.input_tokens";
 	pub const HTTP_REQUEST_METHOD: &str = "http.request.method";
-	pub const HTTP_REQUEST_RESEND_COUNT: &str = "http.request.resend_count";
 	pub const HTTP_RESPONSE_STATUS_CODE: &str = "http.response.status_code";
 	pub const NETWORK_PROTOCOL_VERSION: &str = "network.protocol.version";
-	pub const RPC_STATUS_CODE: &str = "rpc.status_code";
 	pub const SERVER_ADDRESS: &str = "server.address";
 	pub const SERVER_PORT: &str = "server.port";
 	pub const URL_PATH: &str = "url.path";
@@ -23,56 +22,113 @@ pub(crate) mod attribute {
 	pub const AGW_DURATION: &str = "agw.duration";
 }
 
-/// Maps an access log attribute name to the name used in OTel outputs (spans, OTLP logs and the
-/// `Otel` stdout preset). See https://github.com/agentgateway/agentgateway/issues/3980.
-pub(crate) fn otel_attribute(key: &str) -> &str {
-	use attribute::*;
+/// Attribute names for request spans, OTLP access logs and the `Otel` stdout access log preset.
+#[apply(schema_enum!)]
+#[derive(Default)]
+pub enum OtelAttributeNames {
+	/// Unprefixed agentgateway names, such as `route`, `grpc.status` and `trace.id`.
+	#[default]
+	Legacy,
+	/// Both the legacy and the latest names.
+	Duplicate,
+	/// agentgateway attributes under `agw.`, and OpenTelemetry semantic convention names where
+	/// one exists, such as `rpc.status_code`. Request spans omit `agw.trace.id`, `agw.span.id` and
+	/// `agw.duration`, which the span itself carries.
+	Latest,
+}
+
+pub(crate) fn http_attribute(key: &str) -> &str {
 	match key {
-		"src.addr" => CLIENT_ADDRESS,
-		"http.method" => HTTP_REQUEST_METHOD,
-		"http.host" | "tls.sni" => SERVER_ADDRESS,
-		"http.path" => URL_PATH,
-		"http.version" => NETWORK_PROTOCOL_VERSION,
-		"http.status" => HTTP_RESPONSE_STATUS_CODE,
-		"grpc.status" => RPC_STATUS_CODE,
-		"retry.attempt" => HTTP_REQUEST_RESEND_COUNT,
-		"gen_ai.usage.cache_creation.input_tokens" => GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
-		"trace.id" => AGW_TRACE_ID,
-		"span.id" => AGW_SPAN_ID,
-		"duration" => AGW_DURATION,
-		"gateway" => "agw.gateway",
-		"listener" => "agw.listener",
-		"route" => "agw.route",
-		"route_rule" => "agw.route_rule",
-		"endpoint" => "agw.endpoint",
-		"protocol" => "agw.protocol",
-		"reason" => "agw.reason",
-		"jwt.sub" => "agw.jwt.sub",
-		"src.identity" => "agw.src.identity",
-		"inferencepool.selected_endpoint" => "agw.inferencepool.selected_endpoint",
-		"mcp.target" => "agw.mcp.target",
-		"mcp.resource.type" => "agw.mcp.resource.type",
-		"mcp.error.code" => "agw.mcp.error.code",
-		"mcp.error.message" => "agw.mcp.error.message",
-		"a2a.method" => "agw.a2a.method",
-		"a2a.context.id" => "agw.a2a.context.id",
-		"a2a.response.outcome" => "agw.a2a.response.outcome",
-		"a2a.response.error_code" => "agw.a2a.response.error_code",
-		"a2a.result.kind" => "agw.a2a.result.kind",
+		"src.addr" => attribute::CLIENT_ADDRESS,
+		"http.method" => attribute::HTTP_REQUEST_METHOD,
+		"http.host" => attribute::SERVER_ADDRESS,
+		"http.path" => attribute::URL_PATH,
+		"http.version" => attribute::NETWORK_PROTOCOL_VERSION,
+		"http.status" => attribute::HTTP_RESPONSE_STATUS_CODE,
 		key => key,
 	}
 }
 
-pub(crate) fn apply_otel_attributes<'a>(attributes: &mut [(&'a str, Option<ValueBag<'a>>)]) {
-	for (key, value) in attributes {
-		if *key == "grpc.status" {
-			*value = value
-				.as_ref()
-				.and_then(ValueBag::to_i64)
-				.and_then(|code| i32::try_from(code).ok())
-				.map(|code| grpc_status_code(tonic::Code::from_i32(code)).into());
+macro_rules! renames {
+	($($legacy:literal => $latest:literal,)*) => {
+		pub(crate) fn latest_attribute(key: &str) -> Option<&'static str> {
+			match key {
+				"tls.sni" => Some(attribute::SERVER_ADDRESS),
+				$($legacy => Some($latest),)*
+				_ => None,
+			}
 		}
-		*key = otel_attribute(key);
+
+		pub(crate) fn legacy_attribute(key: &str) -> Option<&'static str> {
+			match key {
+				$($latest => Some($legacy),)*
+				_ => None,
+			}
+		}
+	};
+}
+
+renames! {
+	"grpc.status" => "rpc.status_code",
+	"retry.attempt" => "http.request.resend_count",
+	"gen_ai.usage.cache_creation.input_tokens" => "gen_ai.usage.cache_write.input_tokens",
+	"trace.id" => "agw.trace.id",
+	"span.id" => "agw.span.id",
+	"duration" => "agw.duration",
+	"gateway" => "agw.gateway",
+	"listener" => "agw.listener",
+	"route" => "agw.route",
+	"route_rule" => "agw.route_rule",
+	"endpoint" => "agw.endpoint",
+	"protocol" => "agw.protocol",
+	"reason" => "agw.reason",
+	"jwt.sub" => "agw.jwt.sub",
+	"src.identity" => "agw.src.identity",
+	"inferencepool.selected_endpoint" => "agw.inferencepool.selected_endpoint",
+	"mcp.target" => "agw.mcp.target",
+	"mcp.resource.type" => "agw.mcp.resource.type",
+	"mcp.error.code" => "agw.mcp.error.code",
+	"mcp.error.message" => "agw.mcp.error.message",
+	"a2a.method" => "agw.a2a.method",
+	"a2a.context.id" => "agw.a2a.context.id",
+	"a2a.response.outcome" => "agw.a2a.response.outcome",
+	"a2a.response.error_code" => "agw.a2a.response.error_code",
+	"a2a.result.kind" => "agw.a2a.result.kind",
+}
+
+fn latest_value<'a>(legacy: &str, value: Option<ValueBag<'a>>) -> Option<ValueBag<'a>> {
+	match legacy {
+		"grpc.status" => value
+			.as_ref()
+			.and_then(ValueBag::to_i64)
+			.and_then(|code| i32::try_from(code).ok())
+			.map(|code| grpc_status_code(tonic::Code::from_i32(code)).into()),
+		_ => value,
+	}
+}
+
+pub(crate) fn apply_otel_attributes<'a>(
+	names: OtelAttributeNames,
+	attributes: &mut Vec<(&'a str, Option<ValueBag<'a>>)>,
+) {
+	if names == OtelAttributeNames::Duplicate {
+		for i in 0..attributes.len() {
+			let (key, value) = attributes[i].clone();
+			if let Some(latest) = latest_attribute(key)
+				&& value.is_some()
+			{
+				attributes.push((latest, latest_value(key, value)));
+			}
+		}
+	}
+	for (key, value) in attributes.iter_mut() {
+		match latest_attribute(key) {
+			Some(latest) if names == OtelAttributeNames::Latest => {
+				*value = latest_value(key, value.take());
+				*key = latest;
+			},
+			_ => *key = http_attribute(key),
+		}
 	}
 }
 
@@ -121,15 +177,27 @@ pub(crate) fn path_and_query(value: &str) -> (&str, Option<&str>) {
 mod tests {
 	use super::*;
 
+	fn apply(
+		names: OtelAttributeNames,
+		attributes: &[(&'static str, Option<ValueBag<'static>>)],
+	) -> Vec<(&'static str, Option<String>)> {
+		let mut attributes = attributes.to_vec();
+		apply_otel_attributes(names, &mut attributes);
+		attributes
+			.iter()
+			.map(|(k, v)| (*k, v.as_ref().map(ToString::to_string)))
+			.collect()
+	}
+
 	#[test]
 	fn converts_http_values() {
-		assert_eq!(otel_attribute("src.addr"), "client.address");
-		assert_eq!(otel_attribute("http.method"), "http.request.method");
-		assert_eq!(otel_attribute("http.host"), "server.address");
-		assert_eq!(otel_attribute("http.path"), "url.path");
-		assert_eq!(otel_attribute("http.version"), "network.protocol.version");
-		assert_eq!(otel_attribute("http.status"), "http.response.status_code");
-		assert_eq!(otel_attribute("custom"), "custom");
+		assert_eq!(http_attribute("src.addr"), "client.address");
+		assert_eq!(http_attribute("http.method"), "http.request.method");
+		assert_eq!(http_attribute("http.host"), "server.address");
+		assert_eq!(http_attribute("http.path"), "url.path");
+		assert_eq!(http_attribute("http.version"), "network.protocol.version");
+		assert_eq!(http_attribute("http.status"), "http.response.status_code");
+		assert_eq!(http_attribute("custom"), "custom");
 
 		assert_eq!(protocol_version(&Version::HTTP_09), Some("0.9"));
 		assert_eq!(protocol_version(&Version::HTTP_10), Some("1.0"));
@@ -140,50 +208,69 @@ mod tests {
 	}
 
 	#[test]
-	fn renames_attributes() {
-		assert_eq!(otel_attribute("tls.sni"), "server.address");
-		assert_eq!(otel_attribute("grpc.status"), "rpc.status_code");
-		assert_eq!(otel_attribute("retry.attempt"), "http.request.resend_count");
+	fn maps_legacy_and_latest_names() {
+		assert_eq!(latest_attribute("tls.sni"), Some("server.address"));
+		assert_eq!(latest_attribute("grpc.status"), Some("rpc.status_code"));
+		assert_eq!(latest_attribute("route_rule"), Some("agw.route_rule"));
+		assert_eq!(latest_attribute("trace.id"), Some(attribute::AGW_TRACE_ID));
+		assert_eq!(latest_attribute("span.id"), Some(attribute::AGW_SPAN_ID));
+		assert_eq!(latest_attribute("duration"), Some(attribute::AGW_DURATION));
+		assert_eq!(latest_attribute("http.method"), None);
+		assert_eq!(latest_attribute("a2a.task.state"), None);
+
+		assert_eq!(legacy_attribute("agw.jwt.sub"), Some("jwt.sub"));
+		assert_eq!(legacy_attribute("rpc.status_code"), Some("grpc.status"));
+		assert_eq!(legacy_attribute("server.address"), None);
+		assert_eq!(legacy_attribute("route"), None);
+	}
+
+	#[test]
+	fn applies_attribute_names() {
+		let attributes = [
+			("http.method", Some(ValueBag::from("GET"))),
+			("route", Some(ValueBag::from("default/route"))),
+			("grpc.status", Some(ValueBag::from(4_u8))),
+			("jwt.sub", None),
+		];
 		assert_eq!(
-			otel_attribute("gen_ai.usage.cache_creation.input_tokens"),
-			"gen_ai.usage.cache_write.input_tokens"
+			apply(OtelAttributeNames::Legacy, &attributes),
+			[
+				("http.request.method", Some("GET".into())),
+				("route", Some("default/route".into())),
+				("grpc.status", Some("4".into())),
+				("jwt.sub", None),
+			]
 		);
-		assert_eq!(otel_attribute("trace.id"), "agw.trace.id");
-		assert_eq!(otel_attribute("route_rule"), "agw.route_rule");
-		assert_eq!(otel_attribute("mcp.error.code"), "agw.mcp.error.code");
-		assert_eq!(otel_attribute("a2a.method"), "agw.a2a.method");
-		assert_eq!(otel_attribute("mcp.method.name"), "mcp.method.name");
-		assert_eq!(otel_attribute("a2a.task.state"), "a2a.task.state");
 		assert_eq!(
-			otel_attribute("agw.ai.original_model"),
-			"agw.ai.original_model"
+			apply(OtelAttributeNames::Latest, &attributes),
+			[
+				("http.request.method", Some("GET".into())),
+				("agw.route", Some("default/route".into())),
+				("rpc.status_code", Some("DEADLINE_EXCEEDED".into())),
+				("agw.jwt.sub", None),
+			]
+		);
+		assert_eq!(
+			apply(OtelAttributeNames::Duplicate, &attributes),
+			[
+				("http.request.method", Some("GET".into())),
+				("route", Some("default/route".into())),
+				("grpc.status", Some("4".into())),
+				("jwt.sub", None),
+				("agw.route", Some("default/route".into())),
+				("rpc.status_code", Some("DEADLINE_EXCEEDED".into())),
+			]
 		);
 	}
 
 	#[test]
-	fn converts_grpc_status() {
-		let mut attributes = [
-			("grpc.status", Some(ValueBag::from(4_u8))),
-			("grpc.status", Some(ValueBag::from(99_u8))),
-			("grpc.status", None),
-		];
-		apply_otel_attributes(&mut attributes);
-		let values = attributes
-			.iter()
-			.map(|(k, v)| {
-				(
-					*k,
-					v.as_ref().and_then(|v| v.to_str().map(|s| s.into_owned())),
-				)
-			})
-			.collect::<Vec<_>>();
+	fn converts_unknown_grpc_status() {
 		assert_eq!(
-			values,
-			[
-				("rpc.status_code", Some("DEADLINE_EXCEEDED".to_string())),
-				("rpc.status_code", Some("UNKNOWN".to_string())),
-				("rpc.status_code", None),
-			]
+			apply(
+				OtelAttributeNames::Latest,
+				&[("grpc.status", Some(ValueBag::from(99_u8)))]
+			),
+			[("rpc.status_code", Some("UNKNOWN".into()))]
 		);
 	}
 }

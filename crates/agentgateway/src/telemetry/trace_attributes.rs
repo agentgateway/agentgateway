@@ -52,6 +52,8 @@ impl RequestKind {
 #[derive(Debug, Clone)]
 pub struct SpanAttribute {
 	pub name: String,
+	/// The name emitted with `otelAttributeNames: legacy`, when it differs.
+	pub legacy_name: Option<&'static str>,
 	pub kind: RequestKind,
 	/// Set when the attribute is only emitted under a condition the synthetic requests do not
 	/// exercise.
@@ -116,6 +118,7 @@ fn base_log(catalog: Arc<ModelCatalog>) -> RequestLog {
 		metric_fields: MetricFields::default(),
 		standard_attributes: LoggingFields::default(),
 		database_fields: LoggingFields::default(),
+		otel_attribute_names: crate::telemetry::semconv::OtelAttributeNames::Latest,
 	};
 	let mut registry = Registry::default();
 	let metrics = Arc::new(Metrics::new(
@@ -391,6 +394,7 @@ pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 	let mut out: Vec<SpanAttribute> = found
 		.into_iter()
 		.map(|(name, (kind, value_type))| SpanAttribute {
+			legacy_name: super::semconv::legacy_attribute(&name),
 			name,
 			kind,
 			condition: None,
@@ -401,6 +405,7 @@ pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 		if !out.iter().any(|a| a.name == *name) {
 			out.push(SpanAttribute {
 				name: name.to_string(),
+				legacy_name: None,
 				kind: *kind,
 				condition: Some(condition),
 				value_type: None,

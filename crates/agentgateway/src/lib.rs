@@ -218,6 +218,9 @@ pub struct RawConfig {
 	admin_addr: Option<String>,
 	/// Standard request log attributes populated for database-backed local runtime features.
 	standard_attributes: Option<RawStandardAttributes>,
+	/// Attribute names for request spans, OTLP access logs and the `Otel` stdout access log
+	/// preset. Defaults to `legacy`.
+	otel_attribute_names: Option<crate::telemetry::semconv::OtelAttributeNames>,
 	/// Stats/metrics server address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"
 	stats_addr: Option<String>,
 	/// Histogram representation to collect. Native histograms are exposed only through the

@@ -627,6 +627,7 @@ pub fn parse_config(
 				.and_then(|l| l.format.clone())
 				.unwrap_or_default(),
 			database: logging_database.clone(),
+			otel_attribute_names: raw.otel_attribute_names.unwrap_or_default(),
 				fields: logging_fields(raw.logging.as_ref().and_then(|f| f.fields.clone()))
 					.ctx("invalid config.logging.fields")?,
 				standard_attributes: Arc::new(arc_swap::ArcSwap::from_pointee(
@@ -1551,6 +1552,25 @@ config:
 				.contains("config.tracing requires otlpEndpoint"),
 			"unexpected error: {err}"
 		);
+	}
+
+	#[test]
+	fn otel_attribute_names_defaults_to_legacy() {
+		let _env_lock = lock_env();
+		let config = parse_config("{}".to_string(), None).expect("config should parse");
+		assert_eq!(
+			config.logging.otel_attribute_names,
+			crate::telemetry::semconv::OtelAttributeNames::Legacy
+		);
+
+		let config = parse_config("config:\n  otelAttributeNames: latest\n".to_string(), None)
+			.expect("config should parse");
+		assert_eq!(
+			config.logging.otel_attribute_names,
+			crate::telemetry::semconv::OtelAttributeNames::Latest
+		);
+
+		assert!(parse_config("config:\n  otelAttributeNames: Latest\n".to_string(), None).is_err());
 	}
 
 	#[test]

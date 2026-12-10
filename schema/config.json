@@ -317,6 +317,17 @@
             }
           ]
         },
+        "otelAttributeNames": {
+          "description": "Attribute names for request spans, OTLP access logs and the `Otel` stdout access log\npreset. Defaults to `legacy`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtelAttributeNames"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "statsAddr": {
           "description": "Stats/metrics server address in the format \"ip:port\", \"localhost:port\", \"unix:/path/to/socket\", or \"off\"",
           "type": [
@@ -1130,6 +1141,26 @@
         }
       },
       "additionalProperties": false
+    },
+    "OtelAttributeNames": {
+      "description": "Attribute names for request spans, OTLP access logs and the `Otel` stdout access log preset.",
+      "oneOf": [
+        {
+          "description": "Unprefixed agentgateway names, such as `route`, `grpc.status` and `trace.id`.",
+          "type": "string",
+          "const": "legacy"
+        },
+        {
+          "description": "Both the legacy and the latest names.",
+          "type": "string",
+          "const": "duplicate"
+        },
+        {
+          "description": "agentgateway attributes under `agw.`, and OpenTelemetry semantic convention names where\none exists, such as `rpc.status_code`. Request spans omit `agw.trace.id`, `agw.span.id` and\n`agw.duration`, which the span itself carries.",
+          "type": "string",
+          "const": "latest"
+        }
+      ]
     },
     "HistogramMode": {
       "oneOf": [
