@@ -10,6 +10,7 @@ use std::mem::DropGuard;
 use serde_json::Value;
 
 pub mod completions;
+pub mod gemini;
 pub mod messages;
 pub mod responses;
 

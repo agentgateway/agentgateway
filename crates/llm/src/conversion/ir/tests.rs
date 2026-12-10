@@ -931,6 +931,49 @@ fn drops_gemini_signature_with_its_tool_call() {
 	assert_eq!(wire["stop_reason"], "max_tokens");
 }
 
+/// A signature Gemini put on a call comes back on that call after a Chat Completions round trip.
+#[test]
+fn returns_gemini_thought_signature_through_completions() {
+	let reply: types::vertex_gemini::GenerateContentResponse = serde_json::from_value(json!({
+		"responseId": "resp_1",
+		"candidates": [{
+			"content": {"role": "model", "parts": [
+				{"functionCall": {"name": "get_weather", "args": {}}, "thoughtSignature": "sig_call"},
+			]},
+			"finishReason": "STOP",
+		}],
+	}))
+	.expect("failed to parse reply");
+	let mut dropped = ir::Drops::new(true);
+	let Ok(reply) = reply.into_ir(&mut dropped);
+	let Ok(reply) = types::completions::typed::Response::from_ir(reply, &mut dropped);
+	let message = serde_json::to_value(&reply.choices[0].message).expect("message serializes");
+	let request: types::completions::typed::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"messages": [
+			{"role": "user", "content": "weather?"},
+			{"role": "assistant", "content": null, "tool_calls": message["tool_calls"]},
+			{"role": "tool", "tool_call_id": "call_resp_1_0", "content": "sunny"},
+		],
+	}))
+	.expect("failed to parse request");
+	let request = request.into_ir(&mut dropped).expect("reads");
+	let request = types::vertex_gemini::GenerateContentRequest::from_ir(
+		request,
+		(ir::gemini::request::Extras::default(), &mut dropped),
+	)
+	.expect("writes");
+	let request = serde_json::to_value(request).expect("gemini request serializes");
+	assert_eq!(
+		request["contents"][1]["parts"][0]["thoughtSignature"],
+		"sig_call"
+	);
+	assert_eq!(
+		request["contents"][2]["parts"][0]["functionResponse"]["name"],
+		"get_weather"
+	);
+}
+
 #[test]
 fn skips_empty_completions_text_and_refusal() {
 	let reply = completions_reply(&json!([
