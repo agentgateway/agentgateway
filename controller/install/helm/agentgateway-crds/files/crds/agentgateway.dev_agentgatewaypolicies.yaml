@@ -12326,8 +12326,9 @@ spec:
                             pattern: ^https?://[^/?#@]+(/[^#]*)?$
                             type: string
                           issuer:
-                            description: Issuer identifier. ID tokens must carry it
-                              in the `iss` claim.
+                            description: |-
+                              Issuer identifier. ID tokens must carry it in the `iss` claim, and a discovery document must
+                              name exactly this issuer.
                             maxLength: 256
                             minLength: 1
                             pattern: ^https?://[^?#]+$
@@ -12449,10 +12450,10 @@ spec:
                         - issuer
                         type: object
                         x-kubernetes-validations:
-                        - message: provider discovery is not supported yet; set authorizationEndpoint,
-                            tokenEndpoint, and jwks
-                          rule: has(self.authorizationEndpoint) && has(self.tokenEndpoint)
-                            && has(self.jwks)
+                        - message: authorizationEndpoint, tokenEndpoint, and jwks
+                            must either all be set or all be omitted
+                          rule: has(self.authorizationEndpoint) == has(self.tokenEndpoint)
+                            && has(self.tokenEndpoint) == has(self.jwks)
                       redirectURI:
                         description: |-
                           Absolute callback URI handled by the gateway, for example
