@@ -2771,7 +2771,7 @@ func referencedBackendRefsFromPolicy(policy *agentgateway.AgentgatewayPolicy) []
 		}
 	}
 	if s.Backend != nil {
-		BackendReferencesFromBackendPolicy(s.Backend, app)
+		BackendReferencesFromBackendPolicy(&s.Backend.BackendFull, app)
 	}
 	return backends
 }

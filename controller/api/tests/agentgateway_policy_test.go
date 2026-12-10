@@ -1,12 +1,17 @@
 package tests
 
 import (
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"istio.io/istio/pkg/test/util/assert"
 	"istio.io/istio/pkg/test/util/tmpl"
+
+	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 )
 
 func TestAttachments(t *testing.T) {
@@ -86,6 +91,22 @@ func TestAttachments(t *testing.T) {
 				Route:      true,
 				RouteRule:  true,
 				Backend:    true,
+				SubBackend: false,
+			},
+		},
+		{
+			name: "backend-activation",
+			policy: `backend:
+  activation:
+    maxWait: 30s
+    maxPendingRequests: 10`,
+			attachments: Attachments{
+				Gateway:    false,
+				Port:       false,
+				Listener:   false,
+				Route:      true,
+				RouteRule:  true,
+				Backend:    false,
 				SubBackend: false,
 			},
 		},
@@ -191,4 +212,46 @@ spec:
 			}
 		})
 	}
+}
+
+func TestDurationJSONRoundTrip(t *testing.T) {
+	for _, tt := range []struct {
+		in   time.Duration
+		want string
+	}{
+		{0, "0s"},
+		{time.Millisecond, "1ms"},
+		{500 * time.Millisecond, "500ms"},
+		{1500 * time.Millisecond, "1s500ms"},
+		{90 * time.Second, "1m30s"},
+		{2 * time.Minute, "2m"},
+		{100*time.Hour + time.Millisecond, "100h1ms"},
+		{1500 * time.Microsecond, "1.5ms"},
+		{-time.Second, "-1s"},
+	} {
+		b, err := json.Marshal(agentgateway.Duration{Duration: tt.in})
+		assert.NoError(t, err)
+		assert.Equal(t, string(b), strconv.Quote(tt.want))
+		var got agentgateway.Duration
+		assert.NoError(t, json.Unmarshal(b, &got))
+		assert.Equal(t, got.Duration, tt.in)
+	}
+
+	policy := agentgateway.AgentgatewayPolicy{
+		APIVersion: "agentgateway.dev/v1alpha1", Kind: "AgentgatewayPolicy",
+		Name: "activation", Namespace: "default",
+		Spec: agentgateway.AgentgatewayPolicySpec{
+			TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
+				Kind: "Service", Name: "scaled",
+			}},
+			Backend: &agentgateway.BackendPolicy{Activation: &agentgateway.BackendActivation{
+				MaxWait:            agentgateway.Duration{Duration: 1500 * time.Millisecond},
+				MaxPendingRequests: 7,
+			}},
+		},
+	}
+	b, err := json.Marshal(policy)
+	assert.NoError(t, err)
+	assert.Equal(t, strings.Contains(string(b), `"maxWait":"1s500ms"`), true)
+	assert.NoError(t, NewAgentgatewayValidator(t).ValidateCustomResourceYAML(string(b), nil))
 }

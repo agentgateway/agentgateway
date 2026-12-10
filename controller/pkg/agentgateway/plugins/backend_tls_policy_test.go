@@ -190,7 +190,7 @@ func TestTranslateBackendTLSCAErrorUpdatesPolicyStatus(t *testing.T) {
 				Kind:  wellknown.GatewayKind,
 				Name:  "gateway",
 			}},
-			Backend: &agentgateway.BackendFull{
+			Backend: &agentgateway.BackendPolicy{
 				TLS: &agentgateway.BackendTLS{CACertificateRefs: []agentgateway.LocalCACertificateRef{{Name: "missing", Kind: "Secret"}}}},
 		},
 	}

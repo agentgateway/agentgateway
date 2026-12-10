@@ -325,14 +325,13 @@ func TestBackendAuthCustomKeyRejectsEmptyValue(t *testing.T) {
 		Namespace: "default",
 		Name:      "backend-auth",
 		Spec: agentgateway.AgentgatewayPolicySpec{
-			Backend: &agentgateway.BackendFull{
+			Backend: &agentgateway.BackendPolicy{
 				Auth: &agentgateway.BackendAuth{
 					SecretRef: &agentgateway.LocalSecretKeyRef{
 						Name: "backend-auth",
 						Key:  new("token"),
 					},
-				},
-			},
+				}},
 		},
 	}
 

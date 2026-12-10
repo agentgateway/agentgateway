@@ -75,13 +75,12 @@ func crossAppAccessEndpoint(name string) agentgateway.CrossAppAccessEndpoint {
 func TestOAuthTokenExchangeTokenEndpointIsReferencedBackend(t *testing.T) {
 	policy := &agentgateway.AgentgatewayPolicy{
 		Spec: agentgateway.AgentgatewayPolicySpec{
-			Backend: &agentgateway.BackendFull{
+			Backend: &agentgateway.BackendPolicy{
 				Auth: &agentgateway.BackendAuth{
 					OAuthTokenExchange: &agentgateway.OAuthTokenExchange{
 						PolicyBackendEndpoint: oauthTokenEndpoint(),
 					},
-				},
-			},
+				}},
 		},
 	}
 
@@ -100,15 +99,14 @@ func TestOAuthTokenExchangeTokenEndpointIsReferencedBackend(t *testing.T) {
 func TestCrossAppAccessTokenEndpointsAreReferencedBackends(t *testing.T) {
 	policy := &agentgateway.AgentgatewayPolicy{
 		Spec: agentgateway.AgentgatewayPolicySpec{
-			Backend: &agentgateway.BackendFull{
+			Backend: &agentgateway.BackendPolicy{
 				Auth: &agentgateway.BackendAuth{
 					CrossAppAccess: &agentgateway.CrossAppAccessAuth{
 						IdentityProvider:            crossAppAccessEndpoint("idp"),
 						ResourceAuthorizationServer: crossAppAccessEndpoint("resource-as"),
 						Audience:                    "https://resource.example.com",
 					},
-				},
-			},
+				}},
 		},
 	}
 
@@ -736,7 +734,7 @@ func TestTranslateBackendAuthSetsTranslationError(t *testing.T) {
 				Namespace: "default",
 				Name:      tt.name,
 				Spec: agentgateway.AgentgatewayPolicySpec{
-					Backend: &agentgateway.BackendFull{Auth: &tt.auth},
+					Backend: &agentgateway.BackendPolicy{Auth: &tt.auth},
 				},
 			}
 

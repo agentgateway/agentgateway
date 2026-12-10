@@ -42,6 +42,7 @@ const (
 	mcpGuardrailsPolicySuffix        = ":mcp-guardrails"
 	healthPolicySuffix               = ":health"
 	sessionAffinityPolicySuffix      = ":session-affinity"
+	activationPolicySuffix           = ":activation"
 )
 
 func translateAwsSessionTags(tags []agentgateway.AwsSessionTag) []*api.AwsSessionTag {
@@ -126,10 +127,13 @@ func TranslateInlineBackendPolicy(
 	namespace string,
 	policy *agentgateway.BackendFull,
 ) ([]*api.BackendPolicySpec, error) {
+	if policy == nil {
+		return nil, nil
+	}
 	dummy := &agentgateway.AgentgatewayPolicy{
 		Name:      "inline_policy",
 		Namespace: namespace,
-		Spec:      agentgateway.AgentgatewayPolicySpec{Backend: policy},
+		Spec:      agentgateway.AgentgatewayPolicySpec{Backend: &agentgateway.BackendPolicy{BackendFull: *policy}},
 	}
 	res, err := translateBackendPolicyToAgw(ctx, dummy)
 	return slices.MapFilter(res, func(e *api.Policy) **api.BackendPolicySpec {
@@ -184,6 +188,10 @@ func translateBackendPolicyToAgw(
 
 	if s := backend.SessionAffinity; s != nil {
 		appendPolicy("backendSessionAffinity")(translateBackendSessionAffinityPolicy(policy))
+	}
+
+	if s := backend.Activation; s != nil {
+		appendPolicy("backendActivation")(translateBackendActivationPolicy(policy, policyName))
 	}
 
 	if s := backend.Transformation; s != nil {
@@ -438,6 +446,52 @@ func translateBackendSessionAffinityPolicy(policy *agentgateway.AgentgatewayPoli
 			},
 		},
 	}, err
+}
+
+func isActivationTargetKind(kind string) bool {
+	switch kind {
+	case wellknown.ServiceKind, wellknown.HTTPRouteKind, wellknown.GRPCRouteKind:
+		return true
+	default:
+		return false
+	}
+}
+
+func translateBackendActivationPolicy(policy *agentgateway.AgentgatewayPolicy, name string) (*api.Policy, error) {
+	activation := policy.Spec.Backend.Activation
+	// Admission enforces these CRD bounds and target kind constraints. Repeat them for a
+	// policy that bypassed admission rather than sending a value the data plane would refuse.
+	for _, ref := range policy.Spec.TargetRefs {
+		if !isActivationTargetKind(string(ref.Kind)) {
+			return nil, errors.New("backend.activation may only target a Service, HTTPRoute, or GRPCRoute")
+		}
+	}
+	for _, sel := range policy.Spec.TargetSelectors {
+		if !isActivationTargetKind(string(sel.Kind)) {
+			return nil, errors.New("backend.activation may only target a Service, HTTPRoute, or GRPCRoute")
+		}
+	}
+	if activation.MaxWait.Duration < time.Millisecond || activation.MaxWait.Duration > 2*time.Minute {
+		return nil, errors.New("backend activation maxWait must be set and between 1ms and 2m")
+	}
+	if activation.MaxPendingRequests < 1 || activation.MaxPendingRequests > 1024 {
+		return nil, errors.New("backend activation maxPendingRequests must be set and between 1 and 1024")
+	}
+
+	return &api.Policy{
+		Key:  name + activationPolicySuffix,
+		Name: TypedResourceName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+		Kind: &api.Policy_Backend{
+			Backend: &api.BackendPolicySpec{
+				Kind: &api.BackendPolicySpec_Activation_{
+					Activation: &api.BackendPolicySpec_Activation{
+						MaxWait:            durationpb.New(activation.MaxWait.Duration),
+						MaxPendingRequests: uint32(activation.MaxPendingRequests), //nolint:gosec // G115: checked to be between 1 and 1024 above
+					},
+				},
+			},
+		},
+	}, nil
 }
 
 func translateBackendTCP(policy *agentgateway.AgentgatewayPolicy, name string) *api.Policy {

@@ -82,9 +82,8 @@ func TestResolve(t *testing.T) {
 							Kind:  gwv1.Kind(wellknown.AgentgatewayBackendGVK.Kind),
 							Name:  gwv1.ObjectName("discovery-backend"),
 						}},
-						Backend: &agentgateway.BackendFull{
-							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("policy.example.com"))},
-						},
+						Backend: &agentgateway.BackendPolicy{
+							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("policy.example.com"))}},
 					},
 				},
 				&gwv1.BackendTLSPolicy{
@@ -129,9 +128,8 @@ func TestResolve(t *testing.T) {
 							Kind:  gwv1.Kind("Service"),
 							Name:  gwv1.ObjectName("oauth2-discovery"),
 						}},
-						Backend: &agentgateway.BackendFull{
-							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("whole.example.com"))},
-						},
+						Backend: &agentgateway.BackendPolicy{
+							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("whole.example.com"))}},
 					},
 				},
 				&agentgateway.AgentgatewayPolicy{
@@ -145,9 +143,8 @@ func TestResolve(t *testing.T) {
 							Name:        gwv1.ObjectName("oauth2-discovery"),
 							SectionName: new(gwv1.SectionName("8443")),
 						}},
-						Backend: &agentgateway.BackendFull{
-							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("port.example.com"))},
-						},
+						Backend: &agentgateway.BackendPolicy{
+							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("port.example.com"))}},
 					},
 				},
 			},
@@ -271,12 +268,11 @@ func TestResolve(t *testing.T) {
 							Kind:  gwv1.Kind("Service"),
 							Name:  gwv1.ObjectName("oauth2-discovery"),
 						}},
-						Backend: &agentgateway.BackendFull{
+						Backend: &agentgateway.BackendPolicy{
 							TLS: &agentgateway.BackendTLS{
 								InsecureSkipVerify: new(agentgateway.InsecureTLSModeHostname),
 								Sni:                new(agentgateway.SNI("oauth2-discovery.default.svc.cluster.local")),
-							},
-						},
+							}},
 					},
 				},
 			},
@@ -410,11 +406,10 @@ func TestResolve(t *testing.T) {
 							Kind:  gwv1.Kind("Service"),
 							Name:  gwv1.ObjectName("oauth2-discovery"),
 						}},
-						Backend: &agentgateway.BackendFull{
+						Backend: &agentgateway.BackendPolicy{
 							TLS: &agentgateway.BackendTLS{
 								CACertificateRefs: []agentgateway.LocalCACertificateRef{{Name: "ca"}},
-							},
-						},
+							}},
 					},
 				},
 			},

@@ -27,9 +27,8 @@ func jwtSignTestPolicy(auth *agentgateway.JwtSignAuth) *agentgateway.Agentgatewa
 	return &agentgateway.AgentgatewayPolicy{
 		Namespace: "default",
 		Spec: agentgateway.AgentgatewayPolicySpec{
-			Backend: &agentgateway.BackendFull{
-				Auth: &agentgateway.BackendAuth{JwtSign: auth},
-			},
+			Backend: &agentgateway.BackendPolicy{
+				Auth: &agentgateway.BackendAuth{JwtSign: auth}},
 		},
 	}
 }
