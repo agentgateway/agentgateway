@@ -1654,10 +1654,7 @@ const trouble403: Intent = {
 				text(
 					"Check your guardrails, the key's Model access and your LLM Policies. Logs show which rule said no."
 				),
-				links(
-					['guardrails', 'keys', 'models', 'llmPolicies', 'logs'],
-					'llm/prompt-guards/overview/'
-				)
+				links(['guardrails', 'keys', 'llmPolicies', 'logs'], 'llm/prompt-guards/overview/')
 			],
 			['logs.see', 'trouble.blocked', 'trouble.401']
 		)
