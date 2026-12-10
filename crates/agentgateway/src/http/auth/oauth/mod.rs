@@ -32,7 +32,6 @@ mod cross_app_access;
 mod transport;
 
 use cache::InMemoryTokenCache;
-use client_auth::sign_client_assertion;
 pub use client_auth::{OAuthClientAuth, OAuthClientAuthMethod, PrivateKeyJwt};
 pub use cross_app_access::CrossAppAccessAuth;
 pub(crate) use transport::FetchError;

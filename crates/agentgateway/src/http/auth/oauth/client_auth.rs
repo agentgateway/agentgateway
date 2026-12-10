@@ -11,6 +11,7 @@ use tracing::warn;
 
 use super::super::jws::{JwtSigningAlg, SigningKey, signing_alg_from_proto};
 use super::super::{jwt_claim_times, unix_timestamp_now};
+use crate::http::oauth::{CLIENT_ASSERTION_TYPE_JWT_BEARER, encode_client_secret_basic};
 use crate::serdes::FileOrInline;
 use crate::types::proto::{ProtoError, agent as proto};
 use crate::{apply, schema_enum, ser_redact};
@@ -572,4 +573,48 @@ pub(super) fn sign_client_assertion(
 		.signing_key
 		.encode(&header, &claims)
 		.context("failed to sign client assertion")
+}
+
+/// How a client authenticates one token endpoint request (RFC 6749 §2.3).
+pub(crate) struct TokenEndpointCredentials {
+	/// Base64 `client_id:client_secret` for an `Authorization: Basic` header.
+	pub basic_auth: Option<String>,
+	/// Parameters to add to the token request form body.
+	pub form: Vec<(&'static str, String)>,
+}
+
+impl OAuthClientAuth {
+	/// Builds the credentials for one token endpoint request. A `privateKeyJwt` assertion is
+	/// signed fresh on every call.
+	pub(crate) fn token_endpoint_credentials(&self) -> anyhow::Result<TokenEndpointCredentials> {
+		let mut credentials = TokenEndpointCredentials {
+			basic_auth: None,
+			form: Vec::new(),
+		};
+		match &self.method {
+			OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
+				credentials.basic_auth = Some(encode_client_secret_basic(&self.client_id, client_secret));
+			},
+			OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
+				credentials.form.push(("client_id", self.client_id.clone()));
+				if let Some(secret) = client_secret {
+					credentials
+						.form
+						.push(("client_secret", secret.expose_secret().to_string()));
+				}
+			},
+			OAuthClientAuthMethod::PrivateKeyJwt(private_key) => {
+				let assertion = sign_client_assertion(&self.client_id, private_key)?;
+				// client_id is OPTIONAL per RFC 7521, but many providers require it
+				// alongside the assertion; include it for interop.
+				credentials.form.push(("client_id", self.client_id.clone()));
+				credentials.form.push((
+					"client_assertion_type",
+					CLIENT_ASSERTION_TYPE_JWT_BEARER.to_string(),
+				));
+				credentials.form.push(("client_assertion", assertion));
+			},
+		}
+		Ok(credentials)
+	}
 }

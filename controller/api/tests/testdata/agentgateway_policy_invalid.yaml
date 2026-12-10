@@ -2546,3 +2546,68 @@ spec:
           name: jwt-sign-secret
         claimExpressions:
           "": request.path
+---
+_err: 'exactly one of secretRef or privateKeyJwt must be set'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-secret-and-private-key-jwt
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+        secretRef:
+          name: oidc-client
+        privateKeyJwt:
+          signingKeyRef:
+            name: oidc-client-key
+          assertionAudience: https://idp.example.com/token
+      redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'exactly one of secretRef or privateKeyJwt must be set'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-no-client-credential
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+      redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'method must be omitted when privateKeyJwt is set'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-private-key-jwt-with-method
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+        privateKeyJwt:
+          signingKeyRef:
+            name: oidc-client-key
+          assertionAudience: https://idp.example.com/token
+        method: ClientSecretPost
+      redirectURI: https://app.example.com/oauth/callback

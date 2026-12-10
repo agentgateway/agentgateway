@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ::http::{HeaderValue, StatusCode, header};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use tracing::debug;
@@ -26,7 +26,9 @@ mod session;
 mod tests;
 
 pub use local::{LocalOidcConfig, OidcCredentials, OidcLogin, OidcLogout};
-pub(crate) use local::{PreparedOidcPolicy, PreparedOidcProvider, validate_endpoints};
+pub(crate) use local::{
+	PreparedOidcPolicy, PreparedOidcProvider, client_secret_method, validate_endpoints,
+};
 pub use redirect::RedirectUri;
 pub(crate) use refresh::RefreshCache;
 pub use session::{
@@ -172,14 +174,8 @@ pub struct Provider {
 	pub id_token_validator: jwt::Jwt,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClientConfig {
-	pub client_id: String,
-	#[serde(serialize_with = "crate::serdes::ser_redact")]
-	pub client_secret: SecretString,
-	pub token_endpoint_auth: TokenEndpointAuth,
-}
+/// The OAuth client and how it authenticates at the token endpoint.
+pub type ClientConfig = crate::http::auth::oauth::OAuthClientAuth;
 
 /// The outcome of OIDC for one request: continue, optionally adding response headers (such as
 /// refreshed session cookies), or answer the request directly (such as a login redirect).

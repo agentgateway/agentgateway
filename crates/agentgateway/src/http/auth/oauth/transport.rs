@@ -9,15 +9,14 @@ use tracing::{debug, warn};
 use url::form_urlencoded;
 
 use super::{
-	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthClientAuthMethod, OAuthGrantType,
-	OAuthTokenExchangeAuth, OAuthTokenType, sign_client_assertion,
+	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthGrantType, OAuthTokenExchangeAuth,
+	OAuthTokenType,
 };
 use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
-	CLIENT_ASSERTION_TYPE_JWT_BEARER, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
-	encode_client_secret_basic, format_token_endpoint_error_body,
+	GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE, format_token_endpoint_error_body,
 };
 use crate::http::{self, Body};
 use crate::json;
@@ -476,29 +475,13 @@ fn build_token_request_form(
 		ser.append_pair(key, value);
 	}
 	if let Some(client_auth) = spec.client_auth {
-		match &client_auth.method {
-			OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
-				// Basic auth stays in the header, not the form body
-				basic_auth = Some(encode_client_secret_basic(
-					&client_auth.client_id,
-					client_secret,
-				));
-			},
-			OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
-				ser.append_pair("client_id", &client_auth.client_id);
-				if let Some(secret) = client_secret {
-					ser.append_pair("client_secret", secret.expose_secret());
-				}
-			},
-			OAuthClientAuthMethod::PrivateKeyJwt(private_key) => {
-				let assertion = sign_client_assertion(&client_auth.client_id, private_key)
-					.map_err(BackendAuthError::local)?;
-				// client_id is OPTIONAL per RFC 7521, but many providers require it
-				// alongside the assertion; include it for interop.
-				ser.append_pair("client_id", &client_auth.client_id);
-				ser.append_pair("client_assertion_type", CLIENT_ASSERTION_TYPE_JWT_BEARER);
-				ser.append_pair("client_assertion", &assertion);
-			},
+		let credentials = client_auth
+			.token_endpoint_credentials()
+			.map_err(BackendAuthError::local)?;
+		// Basic auth stays in the header, not the form body
+		basic_auth = credentials.basic_auth;
+		for (key, value) in &credentials.form {
+			ser.append_pair(key, value);
 		}
 	}
 

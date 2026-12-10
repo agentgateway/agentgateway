@@ -27,6 +27,12 @@ func TestOIDC(tt *testing.T) {
 		testOIDCBrowserLogin(t, "oidc-discovery.example.com", "http://dummy-idp.default:8088/oidc/authorize")
 	})
 
+	t.Run("PrivateKeyJWT", func(t base.Test) {
+		t.Apply(manifest("oidc", "private-key-jwt.yaml"))
+		t.HTTPRouteAccepted("route-oidc-private-key-jwt", base.Namespace)
+		testOIDCBrowserLogin(t, "oidc-private-key-jwt.example.com", "http://dummy-idp.default:8088/oidc/authorize")
+	})
+
 	t.Run("MissingClientSecret", func(t base.Test) {
 		t.Apply(manifest("oidc", "missing-secret.yaml"))
 		t.HTTPRouteAccepted("route-oidc-missing-secret", base.Namespace)
