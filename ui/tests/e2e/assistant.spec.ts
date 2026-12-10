@@ -148,6 +148,33 @@ test('strict mode with no keys warns that every request fails', async ({ page })
 	);
 });
 
+for (const width of [1280, 600]) {
+	test(`the diagram never starts a line with an arrow at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 800 });
+		await mockGateway(page, populatedConfig());
+		await page.goto('/');
+		const { launcher, lastReply } = guide(page);
+
+		await launcher.click();
+		await ask(page, 'What is a virtual API key?');
+		const steps = lastReply.locator('.assistant-diagram li');
+		await expect(steps).toHaveCount(4);
+		// Each arrow sits on the same line as the node before it.
+		for (const step of await steps.all()) {
+			const arrow = step.locator('.assistant-diagram-arrow');
+			if (!(await arrow.count())) continue;
+			const [node, mark] = await Promise.all([
+				step.locator('.assistant-diagram-node').boundingBox(),
+				arrow.boundingBox()
+			]);
+			const middle = (mark?.y ?? 0) + (mark?.height ?? 0) / 2;
+			expect(middle).toBeGreaterThan(node?.y ?? 0);
+			expect(middle).toBeLessThan((node?.y ?? 0) + (node?.height ?? 0));
+			expect(mark?.x ?? 0).toBeGreaterThan(node?.x ?? 0);
+		}
+	});
+}
+
 test('no logs points at the log database', async ({ page }) => {
 	const config = populatedConfig();
 	delete config.config;

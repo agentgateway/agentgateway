@@ -744,14 +744,15 @@ function DiagramView({ name, view }: { name: string; view: View }) {
 				const on = !node.on || (!view.ctx.loading && node.on(view.ctx));
 				return (
 					<li key={node.label} className={on ? undefined : 'off'}>
-						{index > 0 ? (
-							<ChevronRight size={14} className="assistant-diagram-arrow" aria-hidden="true" />
-						) : null}
 						<span className="assistant-diagram-node">
 							<Icon size={15} aria-hidden="true" />
 							{node.label}
 							{on ? null : <span className="sr-only"> (not set up)</span>}
 						</span>
+						{/* The arrow trails its node, so a wrapped line never starts with one. */}
+						{index < diagram.nodes.length - 1 ? (
+							<ChevronRight size={14} className="assistant-diagram-arrow" aria-hidden="true" />
+						) : null}
 					</li>
 				);
 			})}
