@@ -8,26 +8,28 @@ let preloadRequested = false;
 
 export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P>>) {
 	let pending: Promise<{ default: ComponentType<P> }> | undefined;
+	let failed = false;
 	const loadModule = () => {
 		pending ??= load().then(
 			component => ({ default: component }),
 			(error: unknown) => {
-				// Let editors mounted later try the import again.
 				pending = undefined;
-				Editor = lazy(loadModule);
+				failed = true;
 				throw error;
 			}
 		);
 		return pending;
 	};
 	let Editor = lazy(loadModule);
+	// Only swap on an explicit retry: React re-renders after a failed load, and a fresh lazy() there would import again in a loop.
+	const retry = () => {
+		if (!failed) return;
+		failed = false;
+		Editor = lazy(loadModule);
+	};
 	registerPreload(loadModule);
 	return function LazyEditor(props: P) {
-		return (
-			<LazyEditorBoundary>
-				<Editor {...props} />
-			</LazyEditorBoundary>
-		);
+		return <LazyEditorBoundary onRetry={retry} render={() => <Editor {...props} />} />;
 	};
 }
 
@@ -54,7 +56,10 @@ function whenIdle(run: () => void) {
 	return () => clearTimeout(id);
 }
 
-class LazyEditorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+class LazyEditorBoundary extends Component<
+	{ onRetry: () => void; render: () => ReactNode },
+	{ failed: boolean }
+> {
 	state = { failed: false };
 
 	static getDerivedStateFromError() {
@@ -66,12 +71,21 @@ class LazyEditorBoundary extends Component<{ children: ReactNode }, { failed: bo
 			return (
 				<div className="editor-loading editor-load-error" role="alert">
 					<span>The editor couldn't be displayed.</span>
-					<Button size="small" onClick={() => window.location.reload()}>
+					<Button
+						size="small"
+						onClick={() => {
+							this.props.onRetry();
+							this.setState({ failed: false });
+						}}
+					>
+						Try again
+					</Button>
+					<Button size="small" type="text" onClick={() => window.location.reload()}>
 						Reload page
 					</Button>
 				</div>
 			);
 		}
-		return <Suspense fallback={<EditorLoading />}>{this.props.children}</Suspense>;
+		return <Suspense fallback={<EditorLoading />}>{this.props.render()}</Suspense>;
 	}
 }
