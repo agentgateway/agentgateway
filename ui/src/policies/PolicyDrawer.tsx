@@ -17,6 +17,7 @@ import type {
 	LocalPolicyList_ConcurrencyLimit,
 	LoggingPolicy,
 	RetryPolicy,
+	SessionAffinityPolicy,
 	TCP,
 	TimeoutPolicy,
 	TracingConfig,
@@ -49,6 +50,7 @@ import { OidcPolicyEditor } from '@/policies/OidcPolicyEditor';
 import { policyEnabled } from '@/policies/policyUtils';
 import { RemoteRateLimitPolicyEditor } from '@/policies/RemoteRateLimitPolicyEditor';
 import { RetryPolicyEditor } from '@/policies/RetryPolicyEditor';
+import { SessionAffinityPolicyEditor } from '@/policies/SessionAffinityPolicyEditor';
 import { TimeoutPolicyEditor } from '@/policies/TimeoutPolicyEditor';
 import { TracingPolicyEditor } from '@/policies/TracingPolicyEditor';
 import { TransformationsPolicyEditor } from '@/policies/TransformationsPolicyEditor';
@@ -68,6 +70,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'sessionAffinity'
 	| 'backendTunnel'
 	| 'backendTLS'
 	| 'http'
@@ -453,6 +456,14 @@ function CustomPolicyEditor(
 					<BackendTunnelPolicyEditor
 						formId={props.formId}
 						backendTunnel={props.policyValue as Tunnel | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'sessionAffinity' ? (
+					<SessionAffinityPolicyEditor
+						formId={props.formId}
+						sessionAffinity={props.policyValue as SessionAffinityPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

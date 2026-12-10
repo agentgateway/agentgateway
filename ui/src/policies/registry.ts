@@ -13,6 +13,7 @@ import {
 	KeyRound,
 	Layers,
 	LockKeyhole,
+	Magnet,
 	Plug,
 	Repeat,
 	ScrollText,
@@ -37,6 +38,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'sessionAffinity'
 				| 'backendTunnel'
 				| 'backendTLS'
 				| 'http'
@@ -131,6 +133,7 @@ export const policyUi: Partial<
 		customEditor: 'remoteRateLimit'
 	},
 	retry: { title: 'Retry', icon: Repeat, customEditor: 'retry' },
+	sessionAffinity: { title: 'Session affinity', icon: Magnet, customEditor: 'sessionAffinity' },
 	tcp: { title: 'TCP', icon: Plug, customEditor: 'tcp' },
 	timeout: { title: 'Timeout', icon: Clock3, customEditor: 'timeout' },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
