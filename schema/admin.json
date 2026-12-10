@@ -2105,7 +2105,7 @@
     "GcpAuth": {
       "anyOf": [
         {
-          "description": "Fetch an id token",
+          "description": "Fetch an ID token, for services that verify the caller's identity, such as Cloud Run and IAP.",
           "type": "object",
           "properties": {
             "type": {
@@ -2119,7 +2119,7 @@
               ]
             },
             "credential": {
-              "description": "ADC-compatible Google credential JSON. If not set, ambient credentials are used.",
+              "description": "ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FileOrInline"
@@ -2137,7 +2137,7 @@
           ]
         },
         {
-          "description": "Fetch an access token",
+          "description": "Fetch an OAuth access token, for Google Cloud APIs.",
           "type": "object",
           "properties": {
             "type": {
@@ -2152,7 +2152,7 @@
               "default": null
             },
             "credential": {
-              "description": "ADC-compatible Google credential JSON. If not set, ambient credentials are used.",
+              "description": "ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FileOrInline"
@@ -2367,6 +2367,7 @@
               "unevaluatedProperties": false,
               "oneOf": [
                 {
+                  "description": "A service principal authenticated with a client secret.",
                   "type": "object",
                   "properties": {
                     "clientSecret": {
@@ -2395,12 +2396,14 @@
                   ]
                 },
                 {
+                  "description": "The system-assigned managed identity, or a user-assigned one.",
                   "type": "object",
                   "properties": {
                     "managedIdentity": {
                       "type": "object",
                       "properties": {
                         "userAssignedIdentity": {
+                          "description": "The user-assigned identity to use. When unset, the system-assigned identity is used.",
                           "anyOf": [
                             {
                               "$ref": "#/$defs/AzureUserAssignedIdentity"
@@ -2422,6 +2425,7 @@
                   ]
                 },
                 {
+                  "description": "Federated credentials from Kubernetes workload identity.",
                   "type": "object",
                   "properties": {
                     "workloadIdentity": {
@@ -2441,7 +2445,7 @@
           ]
         },
         {
-          "description": "Use implicit Azure auth. Note that this is for developer use-cases only!",
+          "description": "Use local developer tools, such as the Azure CLI. For development only.",
           "type": "object",
           "properties": {
             "developerImplicit": {
@@ -2591,7 +2595,7 @@
       ]
     },
     "OAuthTokenExchangeAuth": {
-      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
+      "description": "Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token\nendpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.",
       "type": "object",
       "properties": {
         "policies": {
@@ -2986,6 +2990,7 @@
       ]
     },
     "CrossAppAccessAuth": {
+      "description": "Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity\nprovider exchanges their ID token for an identity assertion, which the resource authorization\nserver then exchanges for the backend access token.",
       "type": "object",
       "properties": {
         "identityProvider": {

@@ -1,4 +1,5 @@
 import type {
+	LocalBackendPolicies,
 	LocalFrontendPolicies,
 	LocalMcpAuthentication,
 	McpGuardrails
@@ -17,7 +18,12 @@ import type {
 	TransformPolicy
 } from '@/types';
 
-export type PolicyKey = (keyof LlmPolicy | keyof TrafficRoutePolicy | keyof LocalFrontendPolicies) &
+export type PolicyKey = (
+	| keyof LlmPolicy
+	| keyof TrafficRoutePolicy
+	| keyof LocalFrontendPolicies
+	| keyof LocalBackendPolicies
+) &
 	string;
 
 export type JwtPolicy = GeneratedJwtPolicy;

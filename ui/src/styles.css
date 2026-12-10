@@ -1512,7 +1512,7 @@ details summary {
 	flex: 0 0 16px;
 }
 
-.guardrail-provider-icon {
+.provider-option-icon {
 	width: 16px;
 	height: 16px;
 	object-fit: contain;
@@ -1934,6 +1934,41 @@ details summary {
 	color: var(--muted);
 	font-family: var(--mono);
 	font-size: 12px;
+}
+
+.ordered-choice-list {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ordered-choice {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface-2);
+	padding: 7px 10px;
+}
+
+.ordered-choice[draggable='true'] {
+	cursor: grab;
+}
+
+.ordered-choice.dragging {
+	opacity: 0.5;
+}
+
+.ordered-choice .drag-handle {
+	color: var(--muted);
+	flex: none;
+}
+
+.ordered-choice .drag-handle.hidden {
+	visibility: hidden;
 }
 
 .kv-add-row {
@@ -5714,24 +5749,6 @@ textarea {
 
 .editor-wrap.short {
 	height: 130px;
-}
-
-.yaml-editor-with-placeholder {
-	position: relative;
-}
-
-.yaml-editor-placeholder {
-	position: absolute;
-	top: 1px;
-	left: 1px;
-	margin: 0;
-	padding: 0 0 0 22px;
-	color: var(--muted);
-	font-family: Menlo, Monaco, 'Courier New', monospace;
-	font-size: 13px;
-	line-height: 18px;
-	pointer-events: none;
-	opacity: 0.75;
 }
 
 .editor-wrap.mini {

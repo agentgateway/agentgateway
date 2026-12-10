@@ -17,6 +17,7 @@ export function ListEditor(props: {
 	actions?: ReactNode;
 }) {
 	const [draft, setDraft] = useState('');
+	const suggestions = (props.suggestions ?? []).filter(value => !props.values.includes(value));
 
 	function add(value: string) {
 		const next = value.trim();
@@ -54,14 +55,15 @@ export function ListEditor(props: {
 							event.preventDefault();
 							add(draft);
 						}}
-						placeholder={props.placeholder}
+						// The example only while the list is empty, so it is not mistaken for an entry.
+						placeholder={props.values.length ? 'Add another' : props.placeholder}
 					/>
 					<Button onClick={() => add(draft)}>Add</Button>
 					{props.actions}
 				</div>
-				{props.suggestions?.length ? (
+				{suggestions.length ? (
 					<div className="suggestion-row">
-						{props.suggestions.map(suggestion => (
+						{suggestions.map(suggestion => (
 							<Button
 								className="table-action"
 								size="small"

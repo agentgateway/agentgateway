@@ -68,12 +68,10 @@ import {
 import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
-import { awsCredentialSummary } from '@/pages/models/awsAssumeRole';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
 	HeaderModifierEditor,
-	HealthPolicyEditor,
 	headerModifierSummary,
 	healthSummary,
 	PromptCachingEditor,
@@ -99,6 +97,8 @@ import {
 } from '@/pages/models/virtualModelUtils';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
+import { HealthFields } from '@/policies/HealthPolicyEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { cleanEmpty, parseYamlText, toYamlText } from '@/policies/policyUtils';
@@ -1386,7 +1386,7 @@ function ModelPoliciesInline(props: {
 					description={healthSummary(props.health)}
 					defaultOpen={Boolean(props.model.health)}
 				>
-					<HealthPolicyEditor health={props.health} help={props.help} onChange={props.setHealth} />
+					<HealthFields health={props.health} help={props.help} onChange={props.setHealth} />
 				</CollapsiblePolicySection>
 				<CollapsiblePolicySection
 					icon={<ShieldCheck size={17} />}

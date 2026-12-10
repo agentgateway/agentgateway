@@ -37,6 +37,8 @@ pub use client_auth::{OAuthClientAuth, OAuthClientAuthMethod, PrivateKeyJwt};
 pub use cross_app_access::CrossAppAccessAuth;
 pub(crate) use transport::FetchError;
 
+/// Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token
+/// endpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.
 #[apply(schema!)]
 pub struct OAuthTokenExchangeAuth {
 	// ----- Token endpoint -----

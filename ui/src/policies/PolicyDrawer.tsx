@@ -4,15 +4,29 @@ import { useRef, useState } from 'react';
 import { ConfigDiffSaveActions, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { EditorSchemaContext, EditorValueContext } from '@/components/EditorContracts';
 import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/components/Primitives';
-import type { BackendAuth, LoggingPolicy, TracingConfig } from '@/gateway-config';
+import type {
+	BackendAuth,
+	Buffer,
+	Compression,
+	DirectResponse,
+	LocalHealthPolicy,
+	LoggingPolicy,
+	RetryPolicy,
+	TimeoutPolicy,
+	TracingConfig
+} from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
+import { CompressionPolicyEditor } from '@/policies/CompressionPolicyEditor';
 import { CorsPolicyEditor } from '@/policies/CorsPolicyEditor';
+import { DirectResponsePolicyEditor } from '@/policies/DirectResponsePolicyEditor';
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
 import { ExtProcPolicyEditor } from '@/policies/ExtProcPolicyEditor';
 import { GenericPolicyEditor } from '@/policies/GenericPolicyEditor';
+import { HealthPolicyEditor } from '@/policies/HealthPolicyEditor';
 import { JwtPolicyEditor } from '@/policies/JwtPolicyEditor';
 import { LocalRateLimitPolicyEditor } from '@/policies/LocalRateLimitPolicyEditor';
 import { McpAuthenticationPolicyEditor } from '@/policies/McpAuthenticationPolicyEditor';
@@ -20,6 +34,8 @@ import { McpGuardrailsPolicyEditor } from '@/policies/McpGuardrailsPolicyEditor'
 import { OidcPolicyEditor } from '@/policies/OidcPolicyEditor';
 import { policyEnabled } from '@/policies/policyUtils';
 import { RemoteRateLimitPolicyEditor } from '@/policies/RemoteRateLimitPolicyEditor';
+import { RetryPolicyEditor } from '@/policies/RetryPolicyEditor';
+import { TimeoutPolicyEditor } from '@/policies/TimeoutPolicyEditor';
 import { TracingPolicyEditor } from '@/policies/TracingPolicyEditor';
 import { TransformationsPolicyEditor } from '@/policies/TransformationsPolicyEditor';
 import type {
@@ -41,9 +57,13 @@ export type PolicyEditorKind =
 	| 'accessLog'
 	| 'authorization'
 	| 'backendAuth'
+	| 'buffer'
+	| 'compression'
 	| 'cors'
+	| 'directResponse'
 	| 'extAuthz'
 	| 'extProc'
+	| 'health'
 	| 'jwtAuth'
 	| 'localRateLimit'
 	| 'mcpAuthentication'
@@ -51,6 +71,8 @@ export type PolicyEditorKind =
 	| 'mcpGuardrails'
 	| 'oidc'
 	| 'remoteRateLimit'
+	| 'retry'
+	| 'timeout'
 	| 'tracing'
 	| 'transformations';
 
@@ -244,10 +266,34 @@ function CustomPolicyEditor(
 						saving={props.saving}
 						onSave={props.onSave}
 					/>
+				) : props.customEditor === 'buffer' ? (
+					<BufferPolicyEditor
+						formId={props.formId}
+						buffer={props.policyValue as Buffer | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'compression' ? (
+					<CompressionPolicyEditor
+						formId={props.formId}
+						compression={props.policyValue as Compression | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
 				) : props.customEditor === 'cors' ? (
 					<CorsPolicyEditor
 						formId={props.formId}
 						cors={props.policyValue as CorsPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'directResponse' ? (
+					<DirectResponsePolicyEditor
+						formId={props.formId}
+						directResponse={props.policyValue as DirectResponse | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
@@ -264,6 +310,14 @@ function CustomPolicyEditor(
 					<ExtProcPolicyEditor
 						formId={props.formId}
 						extProc={props.policyValue as ExtProcDraft | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'health' ? (
+					<HealthPolicyEditor
+						formId={props.formId}
+						health={props.policyValue as LocalHealthPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
@@ -320,6 +374,22 @@ function CustomPolicyEditor(
 					<RemoteRateLimitPolicyEditor
 						formId={props.formId}
 						remoteRateLimit={props.policyValue as RemoteRateLimitDraft | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'timeout' ? (
+					<TimeoutPolicyEditor
+						formId={props.formId}
+						timeout={props.policyValue as TimeoutPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'retry' ? (
+					<RetryPolicyEditor
+						formId={props.formId}
+						retry={props.policyValue as RetryPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

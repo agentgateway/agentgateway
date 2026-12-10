@@ -13,6 +13,8 @@ import {
 	LockKeyhole,
 	Repeat,
 	ScrollText,
+	Send,
+	Server,
 	ShieldAlert,
 	ShieldCheck,
 	SlidersHorizontal,
@@ -35,9 +37,13 @@ export const policyUi: Partial<
 				| 'accessLog'
 				| 'authorization'
 				| 'backendAuth'
+				| 'buffer'
+				| 'compression'
 				| 'cors'
+				| 'directResponse'
 				| 'extAuthz'
 				| 'extProc'
+				| 'health'
 				| 'jwtAuth'
 				| 'localRateLimit'
 				| 'mcpAuthentication'
@@ -45,6 +51,8 @@ export const policyUi: Partial<
 				| 'mcpGuardrails'
 				| 'oidc'
 				| 'remoteRateLimit'
+				| 'retry'
+				| 'timeout'
 				| 'tracing'
 				| 'transformations';
 		}
@@ -63,11 +71,13 @@ export const policyUi: Partial<
 		customEditor: 'backendAuth'
 	},
 	basicAuth: { title: 'Basic auth', icon: UserLock },
-	compression: { title: 'Compression', icon: FoldVertical },
+	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
+	compression: { title: 'Compression', icon: FoldVertical, customEditor: 'compression' },
 	concurrencyLimit: { title: 'Concurrency limit', icon: Layers },
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
 	csrf: { title: 'CSRF', icon: Cookie },
 	delay: { title: 'Delay', icon: Hourglass },
+	directResponse: { title: 'Direct response', icon: Send, customEditor: 'directResponse' },
 	extAuthz: {
 		title: 'External authz',
 		icon: CircuitBoard,
@@ -79,6 +89,7 @@ export const policyUi: Partial<
 		customEditor: 'extProc'
 	},
 	guardrails: { title: 'Guardrails', icon: ShieldAlert },
+	health: { title: 'Health', icon: Activity, customEditor: 'health' },
 	jwtAuth: { title: 'JWT auth', icon: FileKey2, customEditor: 'jwtAuth' },
 	localRateLimit: {
 		title: 'Local rate limit',
@@ -106,8 +117,8 @@ export const policyUi: Partial<
 		icon: Braces,
 		customEditor: 'remoteRateLimit'
 	},
-	retry: { title: 'Retry', icon: Repeat },
-	timeout: { title: 'Timeout', icon: Clock3 },
+	retry: { title: 'Retry', icon: Repeat, customEditor: 'retry' },
+	timeout: { title: 'Timeout', icon: Clock3, customEditor: 'timeout' },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
 	transformations: {
 		title: 'Transformations',

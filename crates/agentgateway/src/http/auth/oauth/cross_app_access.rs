@@ -49,6 +49,9 @@ impl serde::Serialize for CrossAppAccessAuth {
 	}
 }
 
+/// Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity
+/// provider exchanges their ID token for an identity assertion, which the resource authorization
+/// server then exchanges for the backend access token.
 #[apply(schema!)]
 pub(super) struct CrossAppAccessAuthConfig {
 	/// The user's IdP authorization server, used for the RFC 8693 token exchange.

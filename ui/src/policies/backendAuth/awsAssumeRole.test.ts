@@ -7,7 +7,7 @@ import {
 	awsCredentialSummary,
 	roleArnPattern,
 	roleName
-} from '#pages/models/awsAssumeRole.ts';
+} from '#policies/backendAuth/awsAssumeRole.ts';
 
 const role = {
 	roleArn: 'arn:aws:iam::123456789012:role/bedrock',
