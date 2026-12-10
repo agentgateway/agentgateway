@@ -4,6 +4,7 @@ import {
 	Bot,
 	Check,
 	ChevronDown,
+	CircleAlert,
 	Compass,
 	type LucideIcon,
 	Network,
@@ -14,7 +15,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { type Flow, type FlowConfig, type FlowStep, flowProgress, flows } from '@/flows';
 import { useConfigResourcesByKind, useEnableSurface, useRuntimeInfo } from '@/hooks';
-import { mcpTargetEndpoints } from '@/mcp';
+import { mcpTargetEndpoints, splitMcpResourceId } from '@/mcp';
 
 // Icons match the sidebar.
 export const flowIcons: Record<string, LucideIcon> = {
@@ -23,6 +24,9 @@ export const flowIcons: Record<string, LucideIcon> = {
 	mcp: Server,
 	traffic: Network
 };
+
+// The MCP Policies step is about who can call which tools.
+const mcpAccessPolicies = ['mcpAuthorization', 'authorization'];
 
 const storageKey = 'agentgateway.flow';
 const listeners = new Set<() => void>();
@@ -70,7 +74,9 @@ function useFlowConfig(): FlowConfig | undefined {
 		apiKeys: apiKeys.data?.resources.length ?? 0,
 		llmPolicies: (llmPolicies.data?.resources ?? []).filter(r => r.value).map(r => r.id),
 		mcpServers: mcpTargetEndpoints(mcpTargets.data?.resources).flatMap(e => e.targets).length,
-		mcpPolicies: (mcpPolicies.data?.resources ?? []).filter(r => r.value).length,
+		mcpPolicies: (mcpPolicies.data?.resources ?? []).filter(
+			r => r.value && mcpAccessPolicies.includes(splitMcpResourceId(r.id).name)
+		).length,
 		routes: routes.data?.resources.length ?? 0
 	};
 }
@@ -203,27 +209,36 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 export function FlowMenuButton() {
 	const { enable, start } = useFlow();
 	return (
-		<Dropdown
-			transitionName=""
-			trigger={['click']}
-			disabled={enable.isPending}
-			classNames={{ root: 'flow-menu-dropdown' }}
-			menu={{
-				items: flows.map(flow => {
-					const Icon = flowIcons[flow.id];
-					return { key: flow.id, icon: <Icon size={16} />, label: flow.title };
-				}),
-				onClick: ({ key }) => {
-					const flow = flows.find(item => item.id === key);
-					if (flow) start(flow);
-				}
-			}}
-		>
-			<Button className="flow-menu-trigger" aria-label="What do you want to do?">
-				<Compass size={16} />
-				<span>Goals</span>
-				<ChevronDown size={14} />
-			</Button>
-		</Dropdown>
+		<>
+			{enable.error ? (
+				<span className="flow-menu-error" role="alert" title={enable.error.message}>
+					<CircleAlert size={14} />
+					<span>{`Could not start the goal: ${enable.error.message}`}</span>
+				</span>
+			) : null}
+			<Dropdown
+				transitionName=""
+				trigger={['click']}
+				disabled={enable.isPending}
+				classNames={{ root: 'flow-menu-dropdown' }}
+				menu={{
+					items: flows.map(flow => {
+						const Icon = flowIcons[flow.id];
+						return { key: flow.id, icon: <Icon size={16} />, label: flow.title };
+					}),
+					onClick: ({ key }) => {
+						const flow = flows.find(item => item.id === key);
+						enable.reset();
+						if (flow) start(flow);
+					}
+				}}
+			>
+				<Button className="flow-menu-trigger" aria-label="What do you want to do?">
+					<Compass size={16} />
+					<span>Goals</span>
+					<ChevronDown size={14} />
+				</Button>
+			</Dropdown>
+		</>
 	);
 }

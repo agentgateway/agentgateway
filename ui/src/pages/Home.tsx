@@ -204,6 +204,7 @@ export function HomePage() {
 						icon={<Bot size={18} />}
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
+						quiet={firstRun}
 						onEnable={() => void open('llm', { to: '/llm/models', hash: 'add=model' })}
 						description="Send requests to any model through one endpoint."
 						docs="documentation/quickstart/llm/"
@@ -233,6 +234,7 @@ export function HomePage() {
 						icon={<Server size={18} />}
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
+						quiet={firstRun}
 						onEnable={() => void open('mcp', { to: '/mcp/servers', search: { server: 'new' } })}
 						description="Serve tools from your MCP servers on one endpoint."
 						docs="documentation/quickstart/mcp/"
@@ -260,6 +262,7 @@ export function HomePage() {
 						icon={<Network size={18} />}
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
+						quiet={firstRun}
 						onEnable={() => void open('traffic', { to: '/traffic/routes' })}
 						enableLabel="Set up traffic"
 						description="Route HTTP and TCP traffic to your backends."
@@ -380,6 +383,8 @@ function SurfaceRow(props: {
 	actions?: ReactNode;
 	onEnable: () => void;
 	overview: Array<string | undefined>;
+	// On first run the goal cards carry the actions, so the row drops its primary button.
+	quiet?: boolean;
 	setupLabel: string;
 	setupNeeded: boolean;
 	setupText: string;
@@ -412,9 +417,11 @@ function SurfaceRow(props: {
 				</div>
 				<div className="surface-row-actions">
 					{docsLink}
-					<Button type="primary" disabled={props.disabled} onClick={props.onEnable}>
-						{props.enableLabel ?? props.setupLabel}
-					</Button>
+					{props.quiet ? null : (
+						<Button type="primary" disabled={props.disabled} onClick={props.onEnable}>
+							{props.enableLabel ?? props.setupLabel}
+						</Button>
+					)}
 				</div>
 			</div>
 		);
@@ -439,15 +446,17 @@ function SurfaceRow(props: {
 			</div>
 			<div className="surface-row-actions">
 				{props.setupNeeded ? docsLink : props.actions}
-				<ButtonLink
-					color="primary"
-					variant="solid"
-					to={props.setupTo}
-					hash={props.setupHash}
-					search={props.setupSearch}
-				>
-					{props.setupLabel}
-				</ButtonLink>
+				{props.quiet ? null : (
+					<ButtonLink
+						color="primary"
+						variant="solid"
+						to={props.setupTo}
+						hash={props.setupHash}
+						search={props.setupSearch}
+					>
+						{props.setupLabel}
+					</ButtonLink>
+				)}
 			</div>
 		</div>
 	);

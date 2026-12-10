@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import {
 	configWithClaudeSubscriptionKey,
@@ -172,7 +172,8 @@ test('onboards all surfaces from a completely empty config', async ({ page }) =>
 	await page.goto('/');
 
 	await expect(page.getByRole('heading', { name: 'Welcome to Agentgateway' })).toBeVisible();
-	await page.getByRole('button', { name: 'Set up traffic' }).click();
+	await expect(page.locator('.surface-overview-list .ant-btn-variant-solid')).toHaveCount(0);
+	await goal(page, 'Route traffic').click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
 	expect(gateway.postedConfigs[0].gateways).toMatchObject({
@@ -182,7 +183,7 @@ test('onboards all surfaces from a completely empty config', async ({ page }) =>
 	await expect(page.locator('.nav-list').getByRole('link', { name: 'Gateways' })).toBeVisible();
 
 	await page.goto('/');
-	await page.getByRole('button', { name: 'Add a model' }).click();
+	await goal(page, 'Try a model').click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
 	expect(gateway.postedConfigs[1].llm).toEqual({
 		gateways: 'public'
@@ -190,12 +191,29 @@ test('onboards all surfaces from a completely empty config', async ({ page }) =>
 	await expect(page).toHaveURL(/\/llm\/models#add=model/);
 
 	await page.goto('/');
-	await page.getByRole('button', { name: 'Add an MCP server' }).click();
+	await goal(page, 'Connect MCP tools').click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(3);
 	expect(gateway.postedConfigs[2].mcp).toEqual({
 		gateways: 'public'
 	});
 	await expect(page).toHaveURL(/\/mcp\/servers\?server=new/);
+});
+
+test('shows an error when a header goal cannot turn on its area', async ({ page }) => {
+	await mockGateway(page, {});
+	await page.route('**/config', route =>
+		route.request().method() === 'POST'
+			? route.fulfill({ status: 500, body: 'disk full' })
+			: route.fallback()
+	);
+	await page.goto('/');
+
+	await page.getByRole('button', { name: 'What do you want to do?' }).click();
+	await page.getByRole('menuitem', { name: 'Route traffic' }).click();
+	await expect(page.locator('.topbar-controls').getByRole('alert')).toContainText(
+		'Could not start the goal'
+	);
+	await expect(page).toHaveURL(/\/$/);
 });
 
 test('enforces default gateway constraints', async ({ page }) => {
@@ -331,9 +349,9 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	await page.goto('/');
 
 	await expect(page.getByRole('heading', { name: 'Welcome to Agentgateway' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Set up traffic' })).toBeHidden();
+	await expect(page.locator('.surface-overview-list .ant-btn-variant-solid')).toHaveCount(0);
 
-	await page.getByRole('button', { name: 'Add a model' }).click();
+	await goal(page, 'Try a model').click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
 	expect(gateway.postedConfigs[0].llm).toMatchObject({
 		gateways: 'default'
@@ -341,7 +359,7 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	expect(gateway.postedConfigs[0].llm).not.toHaveProperty('port');
 
 	await page.goto('/');
-	await page.getByRole('button', { name: 'Add an MCP server' }).click();
+	await goal(page, 'Connect MCP tools').click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
 	expect(gateway.postedConfigs[1].mcp).toMatchObject({
 		gateways: 'default'
@@ -2189,6 +2207,12 @@ test('Playground shows Claude subscription key warning', async ({ page }) => {
 	await expect(page.getByText('Claude subscription key detected')).toBeVisible();
 	await expect(page.getByText('sk-ant-oat')).toBeVisible();
 });
+
+function goal(page: Page, title: string) {
+	return page
+		.getByRole('region', { name: 'What do you want to do?' })
+		.getByRole('button', { name: title });
+}
 
 function emptyConfigWithModels() {
 	const config = populatedConfig();

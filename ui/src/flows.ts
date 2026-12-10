@@ -4,6 +4,7 @@ export type FlowConfig = {
 	apiKeys: number;
 	llmPolicies: string[];
 	mcpServers: number;
+	// Authorization and tool access policies only.
 	mcpPolicies: number;
 	routes: number;
 };
@@ -76,7 +77,12 @@ export const flows: Flow[] = [
 				label: 'MCP Servers',
 				done: c => c.mcpServers > 0
 			},
-			{ to: '/mcp/policies', label: 'MCP Policies', done: c => c.mcpPolicies > 0 },
+			{
+				to: '/mcp/policies',
+				hash: 'mcpAuthorization',
+				label: 'MCP Policies',
+				done: c => c.mcpPolicies > 0
+			},
 			{ to: '/mcp/playground', label: 'Tool Playground' }
 		]
 	},
@@ -85,10 +91,7 @@ export const flows: Flow[] = [
 		title: 'Route traffic',
 		description: 'Send HTTP traffic to your backends.',
 		surface: 'traffic',
-		steps: [
-			{ to: '/traffic/routes', label: 'Routes', done: c => c.routes > 0 },
-			{ to: '/llm/logs', label: 'Logs' }
-		]
+		steps: [{ to: '/traffic/routes', label: 'Routes', done: c => c.routes > 0 }]
 	}
 ];
 

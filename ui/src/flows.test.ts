@@ -41,7 +41,7 @@ test('pages without config are done once visited', () => {
 	const config = { ...empty, models: 1 };
 	assert.equal(flowProgress(flow('model'), config, ['/llm/playground']).next, 2);
 	assert.equal(flowProgress(flow('model'), config, ['/llm/playground', '/llm/logs']).next, -1);
-	assert.equal(flowProgress(flow('traffic'), { ...empty, routes: 1 }, ['/llm/logs']).next, -1);
+	assert.equal(flowProgress(flow('traffic'), { ...empty, routes: 1 }, []).next, -1);
 });
 
 test('a re-run goal keeps its done steps', () => {

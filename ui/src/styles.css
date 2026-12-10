@@ -694,7 +694,23 @@ td.row-actions > * + * {
 	font-size: 13px;
 }
 
+.flow-menu-error {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 320px;
+	color: var(--bad);
+	font-size: 13px;
+}
+
+.flow-menu-error span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 @media (max-width: 600px) {
+	.flow-menu-error span,
 	.flow-menu-trigger span {
 		display: none;
 	}
