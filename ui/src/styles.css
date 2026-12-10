@@ -603,6 +603,12 @@ td.row-actions > * + * {
 	padding: 18px 20px;
 }
 
+.drawer-title {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
 .drawer-header h3 {
 	margin: 0;
 	font-size: 16px;
