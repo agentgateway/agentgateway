@@ -296,7 +296,7 @@
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -409,7 +409,7 @@
 |`binds[].listeners[].routes[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -463,7 +463,7 @@
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -487,7 +487,7 @@
 |`binds[].listeners[].routes[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -1418,7 +1418,7 @@
 |`binds[].listeners[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -1589,7 +1589,7 @@
 |`binds[].listeners[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -1613,7 +1613,7 @@
 |`binds[].listeners[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -1915,7 +1915,7 @@
 |`policies[].policy.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`policies[].policy.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -2028,7 +2028,7 @@
 |`policies[].policy.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`policies[].policy.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -2082,7 +2082,7 @@
 |`policies[].policy.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`policies[].policy.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -2106,7 +2106,7 @@
 |`policies[].policy.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.apiKey.location.header.name`|string|Header name containing the credential.|
-|`policies[].policy.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -3069,7 +3069,7 @@
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -3182,7 +3182,7 @@
 |`routeGroups[].routes[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -3236,7 +3236,7 @@
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -3260,7 +3260,7 @@
 |`routeGroups[].routes[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -4151,7 +4151,7 @@
 |`gateways.*.listeners[].jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.listeners[].jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.listeners[].jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.listeners[].jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.listeners[].jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.listeners[].jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.listeners[].jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.listeners[].jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -4322,7 +4322,7 @@
 |`gateways.*.listeners[].basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`gateways.*.listeners[].basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.listeners[].basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4346,7 +4346,7 @@
 |`gateways.*.listeners[].apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.listeners[].apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.listeners[].apiKey.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.listeners[].apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.listeners[].apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.listeners[].apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.listeners[].apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.listeners[].apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -4394,7 +4394,7 @@
 |`gateways.*.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -4565,7 +4565,7 @@
 |`gateways.*.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`gateways.*.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4589,7 +4589,7 @@
 |`gateways.*.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.apiKey.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -4718,7 +4718,7 @@
 |`routes[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4831,7 +4831,7 @@
 |`routes[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`routes[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -4885,7 +4885,7 @@
 |`routes[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4909,7 +4909,7 @@
 |`routes[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`routes[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -6079,7 +6079,7 @@
 |`llm.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`llm.policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`llm.policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`llm.policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`llm.policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`llm.policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`llm.policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`llm.policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -6250,7 +6250,7 @@
 |`llm.policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`llm.policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`llm.policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`llm.policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`llm.policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`llm.policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`llm.policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`llm.policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -6274,7 +6274,7 @@
 |`llm.policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`llm.policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`llm.policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`llm.policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`llm.policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`llm.policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`llm.policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`llm.policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -6466,7 +6466,7 @@
 |`mcp.policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -6579,7 +6579,7 @@
 |`mcp.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`mcp.policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -6633,7 +6633,7 @@
 |`mcp.policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -6657,7 +6657,7 @@
 |`mcp.policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`mcp.policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -7000,7 +7000,7 @@
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -7113,7 +7113,7 @@
 |`mcp.endpoints[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -7167,7 +7167,7 @@
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -7191,7 +7191,7 @@
 |`mcp.endpoints[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -7424,7 +7424,7 @@
 |`ui.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`ui.policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`ui.policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`ui.policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`ui.policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`ui.policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`ui.policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`ui.policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -7518,7 +7518,7 @@
 |`ui.policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`ui.policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`ui.policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`ui.policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`ui.policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`ui.policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`ui.policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`ui.policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -7542,7 +7542,7 @@
 |`ui.policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`ui.policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`ui.policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`ui.policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`ui.policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`ui.policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`ui.policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`ui.policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -7622,7 +7622,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.credentials[].location`|object|Where the credential is inserted on the backend request.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.credentials[].location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.credentials[].location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.credentials[].location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.credentials[].location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.credentials[].location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.credentials[].location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.credentials[].location.cookie`|object|Read the credential from a request cookie.|
@@ -7641,7 +7641,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.passthrough.location`|object|Where to place the forwarded credential in the backend request.|
 |`<BackendAuth>.passthrough.location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.passthrough.location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.passthrough.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.passthrough.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.passthrough.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.passthrough.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.passthrough.location.cookie`|object|Read the credential from a request cookie.|
@@ -7654,7 +7654,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.key.location`|object|Where to place the secret in the backend request.|
 |`<BackendAuth>.key.location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.key.location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.key.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.key.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.key.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.key.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.key.location.cookie`|object|Read the credential from a request cookie.|
@@ -7710,7 +7710,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.jwtSign.location`|object|Where the signed token is written. Defaults to the Authorization<br>header with a `Bearer ` prefix.|
 |`<BackendAuth>.jwtSign.location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.jwtSign.location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.jwtSign.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.jwtSign.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.jwtSign.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.jwtSign.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.jwtSign.location.cookie`|object|Read the credential from a request cookie.|
@@ -7729,7 +7729,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source`|object|Where the token is read from in the incoming request. The CEL `expression`<br>source is permitted (extraction only).<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.oauthTokenExchange.subjectToken.source.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.oauthTokenExchange.subjectToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.cookie`|object|Read the credential from a request cookie.|
@@ -7740,7 +7740,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.actorToken.source`|object|Where the actor token is read from in the incoming request. The CEL<br>`expression` source is permitted (extraction only). Unlike subject tokens,<br>actor tokens have no default source.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.oauthTokenExchange.actorToken.source.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.oauthTokenExchange.actorToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.cookie`|object|Read the credential from a request cookie.|
@@ -7772,7 +7772,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation`|object|Where to place the exchanged token in the backend request. Defaults to the<br>Authorization header with a "Bearer " prefix. The CEL `expression` source is<br>not valid here (it cannot insert).<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.oauthTokenExchange.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.oauthTokenExchange.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -7838,7 +7838,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.subjectToken.source`|object|Where to read the subject token. Defaults to the Authorization Bearer header.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.crossAppAccess.subjectToken.source.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.crossAppAccess.subjectToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.cookie`|object|Read the credential from a request cookie.|

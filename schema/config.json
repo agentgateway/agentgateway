@@ -3883,7 +3883,7 @@
                   "type": "string"
                 },
                 "prefix": {
-                  "description": "Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.",
+                  "description": "Text before the credential in the header value, such as `Bearer ` or `Basic `.",
                   "type": [
                     "string",
                     "null"
