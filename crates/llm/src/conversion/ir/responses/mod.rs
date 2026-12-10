@@ -1366,7 +1366,7 @@ pub mod reply {
 	use rand::RngExt;
 	use serde::Deserialize;
 
-	use super::{ReasoningCarrier, Via, unsupported};
+	use super::{ReasoningCarrier, unsupported};
 	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{
 		Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, ToolArguments, Usage,
@@ -1537,25 +1537,16 @@ pub mod reply {
 		}
 	}
 
-	#[derive(Debug, Clone, Copy, Default)]
-	pub struct ReplyOptions {
-		/// The route the reply came back through, when its clients expect what that route sent
-		/// before the IR. `None` for routes with no such rules, whichever API they reach.
-		// TODO(mk): Move each route to the default output and remove this option.
-		pub via: Option<Via>,
-	}
-
 	impl WriteFromIr<Reply> for responses::Response {
-		type Context<'a> = (ReplyOptions, &'a mut Drops);
+		type Context<'a> = &'a mut Drops;
 		type Error = std::convert::Infallible;
 
 		/// Writes a buffered reply. Items keep the order of the reply's parts, and consecutive text
 		/// and refusals share one message item. When the provider stopped early, only the last item
-		/// is incomplete, unless `via` names a route that kept its old output.
-		fn from_ir(reply: Reply, (options, dropped): Self::Context<'_>) -> Result<Self, Self::Error> {
+		/// is incomplete.
+		fn from_ir(reply: Reply, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
 			let mut writer = Writer {
 				dropped,
-				via: options.via,
 				output: Vec::new(),
 				message: Vec::new(),
 			};
@@ -1575,18 +1566,11 @@ pub mod reply {
 			let (status, incomplete_details, error) = writer.status(&stop_reason);
 			let usage = usage.map(|usage| writer.usage(usage));
 			let service_tier = writer.service_tier(speed, service_tier);
-			// A Responses id names a response stored by OpenAI, which the old translator would not
-			// pass off as its own.
-			let id = match writer.via {
-				Some(Via::Completions) => item_id("resp"),
-				None => id,
-			};
 
 			let builder = types::responses::ResponseBuilder::new(id, model);
 			let mut response = builder.response(status, usage, error, incomplete_details);
 			response.output = writer.output;
-			if writer.via.is_none()
-				&& matches!(response.status, responses::Status::Incomplete)
+			if matches!(response.status, responses::Status::Incomplete)
 				&& let Some(item) = response.output.last_mut()
 			{
 				mark_incomplete(item);
@@ -1598,7 +1582,6 @@ pub mod reply {
 
 	struct Writer<'a> {
 		dropped: &'a mut Drops,
-		via: Option<Via>,
 		output: Vec<responses::OutputItem>,
 		/// Text and refusals waiting to become one message item.
 		message: Vec<responses::OutputMessageContent>,
@@ -1622,9 +1605,6 @@ pub mod reply {
 							},
 						));
 				},
-				ReplyPart::Refusal(_) if self.via == Some(Via::Completions) => {
-					self.dropped.unsupported("refusal");
-				},
 				ReplyPart::Refusal(refusal) => self.message.push(responses::OutputMessageContent::Refusal(
 					responses::RefusalContent { refusal },
 				)),
@@ -1635,9 +1615,6 @@ pub mod reply {
 						None
 					} else if GeminiThoughtSignature::decode(&signature).is_some() {
 						Some(signature)
-					} else if self.via == Some(Via::Completions) {
-						self.dropped.unsupported("reasoning signature");
-						None
 					} else {
 						Some(
 							ReasoningCarrier::Thinking {
@@ -1662,14 +1639,13 @@ pub mod reply {
 					arguments,
 				} => {
 					self.end_message();
-					let item_id = (self.via == Some(Via::Completions)).then(|| id.clone());
 					self.output.push(responses::OutputItem::FunctionCall(
 						responses::FunctionToolCall {
 							arguments: arguments.into_text(),
 							call_id: id,
 							name,
 							caller: None,
-							id: item_id,
+							id: None,
 							status: Some(responses::OutputStatus::Completed),
 							namespace: None,
 							r#async: None,
@@ -1720,26 +1696,13 @@ pub mod reply {
 			Option<responses::IncompleteDetails>,
 			Option<responses::ResponseError>,
 		) {
-			let via_completions = self.via == Some(Via::Completions);
 			let incomplete_reason = match reason {
 				StopReason::Completed => None,
 				StopReason::StopSequence(_) => {
 					self.dropped.unsupported("stop_sequence");
 					None
 				},
-				StopReason::Length if via_completions => Some("max_tokens"),
-				StopReason::ContextWindow if via_completions => Some("model_context_window_exceeded"),
 				StopReason::Length | StopReason::ContextWindow => Some("max_output_tokens"),
-				StopReason::ContentFilter if via_completions => {
-					let error = responses::ResponseError {
-						code: responses::ResponseErrorCode::Other("content_filter".to_string()),
-						message: "Content filtered".to_string(),
-						misalignment: None,
-						param: None,
-						r#type: None,
-					};
-					return (responses::Status::Failed, None, Some(error));
-				},
 				StopReason::ContentFilter => Some("content_filter"),
 			};
 			match incomplete_reason {
@@ -1790,12 +1753,6 @@ pub mod reply {
 			speed: Option<Speed>,
 			service_tier: Option<String>,
 		) -> Option<responses::ServiceTierResponses> {
-			if self.via == Some(Via::Completions) {
-				if speed.is_some() || service_tier.is_some() {
-					self.dropped.unsupported("service_tier");
-				}
-				return None;
-			}
 			if let Some(speed) = speed {
 				return Some(speed.into());
 			}
@@ -1825,17 +1782,6 @@ pub mod reply {
 	fn token_count(tokens: u64) -> u32 {
 		u32::try_from(tokens).unwrap_or(u32::MAX)
 	}
-}
-
-// TODO(mk): Remove this enum. Drop each rule below, or move it into the reader or writer when the
-// route really needs it, until no variant is left.
-/// A route whose clients expect what it sent before the IR.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Via {
-	/// Chat Completions: a fresh response id, cut-off replies use the Chat Completions reasons,
-	/// filtered ones fail, refusals and signatures other than Gemini's are dropped, and no service
-	/// tier is sent.
-	Completions,
 }
 
 /// Signed or redacted reasoning in a Responses reasoning item's `encrypted_content`: a JSON list of

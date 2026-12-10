@@ -33,7 +33,6 @@ info:
         "arguments": "{\"location\": \"San Francisco\"}",
         "call_id": "call_abc123",
         "name": "get_weather",
-        "id": "[id]",
         "status": "completed"
       }
     ],

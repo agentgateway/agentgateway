@@ -1020,10 +1020,7 @@ fn records_completions_to_responses_reply_drops() {
 	);
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let options = ir::responses::reply::ReplyOptions {
-		via: Some(ir::responses::Via::Completions),
-	};
-	let Ok(response) = responses::Response::from_ir(reply, (options, &mut dropped));
+	let Ok(response) = responses::Response::from_ir(reply, &mut dropped);
 	assert_eq!(
 		dropped
 			.list

@@ -151,6 +151,43 @@ fn gemini_thought_signature_round_trips_through_responses_reasoning_item() {
 	assert!(calls[0].get("extra_content").is_none());
 }
 
+/// A signed reasoning block in a buffered reply reaches the provider again, with the answer it led to,
+/// when the client sends the reply's output back.
+#[rstest::rstest]
+#[case::reasoning(
+	include_bytes!("../tests/response/completions/reasoning.json"),
+	"The user is asking for a sum.",
+	"SIG-response=="
+)]
+#[case::reasoning_omitted(
+	include_bytes!("../tests/response/completions/reasoning_omitted.json"),
+	"",
+	"SIG-omitted=="
+)]
+fn reasoning_signature_round_trips_through_responses_reasoning_item(
+	#[case] reply: &[u8],
+	#[case] reasoning: &str,
+	#[case] signature: &str,
+) {
+	let first_response = translate(reply);
+	let request: crate::types::responses::Request = serde_json::from_value(json!({
+		"model": "qwen3",
+		"input": first_response["output"],
+	}))
+	.unwrap();
+	let translated = super::from_responses::translate_request(&request).unwrap();
+	let next_request = serde_json::to_value(&translated.request).unwrap();
+	assert_eq!(
+		next_request["messages"],
+		json!([{
+			"role": "assistant",
+			"content": "Two plus two is 4.",
+			"reasoning_content": reasoning,
+			"reasoning_signature": signature,
+		}])
+	);
+}
+
 #[test]
 fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
 	let carrier = |sig: &str| crate::conversion::GeminiThoughtSignature::encode("call_dup", sig);

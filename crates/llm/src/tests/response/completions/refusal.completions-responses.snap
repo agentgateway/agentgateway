@@ -22,7 +22,20 @@ info:
   "response": {
     "id": "[id]",
     "status": "completed",
-    "output": [],
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "refusal",
+            "refusal": "I can't help with that."
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "completed"
+      }
+    ],
     "model": "input-model",
     "usage": {
       "input_tokens": 14,

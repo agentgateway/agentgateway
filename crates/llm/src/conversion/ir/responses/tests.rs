@@ -4,8 +4,6 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::AIError;
-use crate::conversion::ir::responses::Via;
-use crate::conversion::ir::responses::reply::ReplyOptions;
 use crate::conversion::ir::{
 	Drops, ItemKind, ReadIntoIr, Reply, ReplyPart, Request, StopReason, ToolArguments, WriteFromIr,
 };
@@ -102,10 +100,7 @@ fn reasoning_reply(stop_reason: StopReason) -> Reply {
 #[test]
 fn replays_reasoning_written_to_responses() {
 	let mut dropped = Drops::new(true);
-	let Ok(response) = Response::from_ir(
-		reasoning_reply(StopReason::Length),
-		(ReplyOptions::default(), &mut dropped),
-	);
+	let Ok(response) = Response::from_ir(reasoning_reply(StopReason::Length), &mut dropped);
 	let wire = serde_json::to_value(&response).expect("serializes");
 	assert_eq!(wire["id"], "msg_provider");
 	assert_eq!(wire["status"], "incomplete");
@@ -135,28 +130,4 @@ fn replays_reasoning_written_to_responses() {
 		] if text == "Thinking." && signature == "sig_1" && data == "redacted_1"
 	));
 	assert!(dropped.list.is_empty());
-}
-
-/// The Chat Completions route keeps the output of its old translator.
-#[test]
-fn writes_reply_via_completions() {
-	let mut dropped = Drops::new(true);
-	let options = ReplyOptions {
-		via: Some(Via::Completions),
-	};
-	let Ok(response) = Response::from_ir(
-		reasoning_reply(StopReason::ContentFilter),
-		(options, &mut dropped),
-	);
-	let wire = serde_json::to_value(&response).expect("serializes");
-	assert_ne!(wire["id"], "msg_provider");
-	assert_eq!(wire["status"], "failed");
-	assert_eq!(wire["error"]["code"], "content_filter");
-	let output = wire["output"].as_array().expect("output is a list");
-	let types: Vec<_> = output.iter().map(|item| item["type"].clone()).collect();
-	assert_eq!(types, ["reasoning", "reasoning", "function_call"]);
-	assert_eq!(output[0]["encrypted_content"], Value::Null);
-	assert_eq!(output[2]["id"], "call_1");
-	let dropped: Vec<_> = dropped.list.iter().map(|d| d.path.as_str()).collect();
-	assert_eq!(dropped, ["reasoning signature", "refusal"]);
 }

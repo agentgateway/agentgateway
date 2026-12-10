@@ -29,6 +29,13 @@ info:
     "status": "completed",
     "output": [
       {
+        "type": "reasoning",
+        "id": "[id]",
+        "summary": [],
+        "encrypted_content": "[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"SIG-omitted==\"}]",
+        "status": "completed"
+      },
+      {
         "type": "message",
         "content": [
           {

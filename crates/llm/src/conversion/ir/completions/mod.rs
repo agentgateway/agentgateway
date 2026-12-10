@@ -1345,8 +1345,9 @@ pub mod request {
 	}
 
 	/// Splits an assistant turn so each message entry stands alone; the entries between them, such
-	/// as consecutive tool calls, stay together. A Gemini signature joins the group of its call,
-	/// wherever the turn placed it.
+	/// as consecutive tool calls, stay together. Reasoning just before a message joins it, since
+	/// Responses places reasoning ahead of the message it led to. A Gemini signature joins the group
+	/// of its call, wherever the turn placed it.
 	fn separate_messages(items: Vec<Item>) -> Vec<Vec<Item>> {
 		let mut carriers: HashMap<String, Vec<Item>> = HashMap::new();
 		let mut rest = Vec::with_capacity(items.len());
@@ -1363,7 +1364,14 @@ pub mod request {
 		let mut joins_previous = false;
 		for item in rest {
 			let message = matches!(item.kind, ItemKind::Message { .. });
-			if message || !joins_previous {
+			let after_reasoning = message
+				&& joins_previous
+				&& groups.last().is_some_and(|group| {
+					group
+						.iter()
+						.all(|item| matches!(item.kind, ItemKind::Reasoning { .. }))
+				});
+			if (message && !after_reasoning) || !joins_previous {
 				groups.push(Vec::new());
 			}
 			let group = groups.last_mut().expect("a group was just pushed");

@@ -29,18 +29,6 @@ pub mod from_responses {
 		let mut dropped = ir::Drops::logged("responses request fields not sent to completions");
 		let mut request = typed.into_ir(&mut dropped)?;
 		require_image_urls(&request)?;
-		// The old translator sent only Gemini signatures, which a Chat Completions provider can check.
-		// TODO(mk): Decide whether other signed reasoning should reach Chat Completions providers.
-		request.history.retain(|item| match &item.kind {
-			ir::ItemKind::Reasoning { signature, .. }
-				if !signature.is_empty()
-					&& crate::conversion::GeminiThoughtSignature::decode(signature).is_none() =>
-			{
-				dropped.unread(|| item.location.to_string());
-				false
-			},
-			_ => true,
-		});
 		// Chat Completions gets instructions as a developer message, not the system message the
 		// writer makes from `instructions`.
 		// TODO(mk): Move this rule out of the route, into the Responses reader or the Completions
@@ -184,10 +172,7 @@ pub mod to_responses {
 		} else {
 			resp.into_ir(&mut dropped)?
 		};
-		let options = ir::responses::reply::ReplyOptions {
-			via: Some(ir::responses::Via::Completions),
-		};
-		let Ok(mut typed) = responses::Response::from_ir(reply, (options, &mut dropped));
+		let Ok(mut typed) = responses::Response::from_ir(reply, &mut dropped);
 		if let (Some(usage), Some(total_tokens)) = (typed.usage.as_mut(), total_tokens) {
 			usage.total_tokens = total_tokens;
 		}

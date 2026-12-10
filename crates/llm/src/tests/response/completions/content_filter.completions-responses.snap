@@ -20,7 +20,7 @@ info:
 {
   "response": {
     "id": "[id]",
-    "status": "failed",
+    "status": "incomplete",
     "output": [
       {
         "type": "message",
@@ -34,7 +34,7 @@ info:
         ],
         "id": "[id]",
         "role": "assistant",
-        "status": "completed"
+        "status": "incomplete"
       }
     ],
     "model": "input-model",
@@ -50,9 +50,8 @@ info:
       "total_tokens": 10
     },
     "created_at": "[date]",
-    "error": {
-      "code": "content_filter",
-      "message": "Content filtered"
+    "incomplete_details": {
+      "reason": "content_filter"
     },
     "object": "response"
   },
