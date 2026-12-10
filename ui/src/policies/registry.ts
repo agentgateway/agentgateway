@@ -45,6 +45,7 @@ export const policyUi: Partial<
 				| 'mcpGuardrails'
 				| 'oidc'
 				| 'remoteRateLimit'
+				| 'retry'
 				| 'timeout'
 				| 'tracing'
 				| 'transformations';
@@ -107,7 +108,7 @@ export const policyUi: Partial<
 		icon: Braces,
 		customEditor: 'remoteRateLimit'
 	},
-	retry: { title: 'Retry', icon: Repeat },
+	retry: { title: 'Retry', icon: Repeat, customEditor: 'retry' },
 	timeout: { title: 'Timeout', icon: Clock3, customEditor: 'timeout' },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
 	transformations: {
