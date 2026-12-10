@@ -7,6 +7,7 @@ import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/component
 import type {
 	BackendAuth,
 	Buffer,
+	Compression,
 	LoggingPolicy,
 	RetryPolicy,
 	TimeoutPolicy,
@@ -17,6 +18,7 @@ import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
 import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
+import { CompressionPolicyEditor } from '@/policies/CompressionPolicyEditor';
 import { CorsPolicyEditor } from '@/policies/CorsPolicyEditor';
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
 import { ExtProcPolicyEditor } from '@/policies/ExtProcPolicyEditor';
@@ -52,6 +54,7 @@ export type PolicyEditorKind =
 	| 'authorization'
 	| 'backendAuth'
 	| 'buffer'
+	| 'compression'
 	| 'cors'
 	| 'extAuthz'
 	| 'extProc'
@@ -261,6 +264,14 @@ function CustomPolicyEditor(
 					<BufferPolicyEditor
 						formId={props.formId}
 						buffer={props.policyValue as Buffer | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'compression' ? (
+					<CompressionPolicyEditor
+						formId={props.formId}
+						compression={props.policyValue as Compression | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

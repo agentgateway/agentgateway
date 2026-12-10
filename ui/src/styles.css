@@ -1936,6 +1936,41 @@ details summary {
 	font-size: 12px;
 }
 
+.ordered-choice-list {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ordered-choice {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface-2);
+	padding: 7px 10px;
+}
+
+.ordered-choice[draggable='true'] {
+	cursor: grab;
+}
+
+.ordered-choice.dragging {
+	opacity: 0.5;
+}
+
+.ordered-choice .drag-handle {
+	color: var(--muted);
+	flex: none;
+}
+
+.ordered-choice .drag-handle.hidden {
+	visibility: hidden;
+}
+
 .kv-add-row {
 	display: grid;
 	grid-template-columns: minmax(110px, 0.6fr) minmax(0, 1fr) auto;

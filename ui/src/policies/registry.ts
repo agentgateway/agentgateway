@@ -37,6 +37,7 @@ export const policyUi: Partial<
 				| 'authorization'
 				| 'backendAuth'
 				| 'buffer'
+				| 'compression'
 				| 'cors'
 				| 'extAuthz'
 				| 'extProc'
@@ -68,7 +69,7 @@ export const policyUi: Partial<
 	},
 	basicAuth: { title: 'Basic auth', icon: UserLock },
 	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
-	compression: { title: 'Compression', icon: FoldVertical },
+	compression: { title: 'Compression', icon: FoldVertical, customEditor: 'compression' },
 	concurrencyLimit: { title: 'Concurrency limit', icon: Layers },
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
 	csrf: { title: 'CSRF', icon: Cookie },
