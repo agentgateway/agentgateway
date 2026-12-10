@@ -77,8 +77,8 @@ pub struct Config {
 #[derive(serde::Serialize, serde::Deserialize, Default, Copy, Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "schema", derive(crate::JsonSchema))]
 pub enum EccCurve {
-	#[default]
 	P256,
+	#[default]
 	P384,
 }
 

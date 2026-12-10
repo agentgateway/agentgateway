@@ -602,3 +602,44 @@ async fn inline_backend_policies() {
 		b"backend-route-req"
 	);
 }
+
+#[tokio::test]
+async fn body_based_routing_rejects_a_body_read_error() {
+	let mock = simple_mock().await;
+	let mut bind = setup_proxy_test("{}").unwrap().with_bind(simple_bind());
+	bind
+		.attach_gateway_policy(json!({
+			"transformations": {"request": {"set": {"x-model": "string(request.body)"}}},
+		}))
+		.await;
+	bind
+		.attach_route(json!({
+			"matches": [{"headers": [{"name": "x-model", "value": {"exact": "model-a"}}]}],
+			"backends": [{"host": mock.address().to_string()}],
+		}))
+		.await;
+
+	let response = send_request_body(
+		bind.serve_http(BIND_KEY),
+		Method::POST,
+		"http://lo/",
+		b"model-a",
+	)
+	.await;
+	assert_eq!(response.status(), StatusCode::OK);
+	read_body_raw(response.into_body()).await;
+
+	let mut client = bind.serve(BIND_KEY);
+	client
+		.write_all(b"POST / HTTP/1.1\r\nHost: lo\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\ninvalid\r\n")
+		.await
+		.unwrap();
+	let mut response = String::new();
+	client.read_to_string(&mut response).await.unwrap();
+	assert!(response.starts_with("HTTP/1.1 400 "), "{response}");
+	assert!(
+		response.ends_with("could not read request body"),
+		"{response}"
+	);
+	assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+}

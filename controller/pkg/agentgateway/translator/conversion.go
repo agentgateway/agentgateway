@@ -162,9 +162,29 @@ func ConvertTCPRouteToAgw(ctx RouteContext, r gwv1.TCPRouteRule,
 	}
 
 	// Build TCP destinations
-	route, backendErr, err := buildAgwTCPDestination(ctx, r.BackendRefs, obj.Namespace)
+	route, backendErr, err := buildAgwTCPDestination(ctx, r.BackendRefs, obj.Namespace, wellknown.TCPRouteGVK)
 	if err != nil {
 		logger.Error("failed to translate tcp destination", "err", err)
+		return nil, err
+	}
+	res.Backends = route
+
+	return res, backendErr
+}
+
+// ConvertUDPRouteToAgw converts a UDPRouteRule to an agentgateway UDPRoute
+func ConvertUDPRouteToAgw(ctx RouteContext, r gwv1.UDPRouteRule,
+	obj *gwv1.UDPRoute, pos int,
+) (*api.UDPRoute, *reporter.RouteCondition) {
+	res := &api.UDPRoute{
+		// unique for route rule
+		Key:  internalL4RouteRuleKey(obj, pos),
+		Name: utils.RouteName(wellknown.UDPRouteKind, obj.Namespace, obj.Name, r.Name),
+	}
+
+	route, backendErr, err := buildAgwTCPDestination(ctx, r.BackendRefs, obj.Namespace, wellknown.UDPRouteGVK)
+	if err != nil {
+		logger.Error("failed to translate udp destination", "err", err)
 		return nil, err
 	}
 	res.Backends = route
@@ -297,10 +317,12 @@ func internalL4RouteRuleKey(obj controllers.Object, pos int) string {
 	return fmt.Sprintf("%010d/%s", created.Unix(), key)
 }
 
+// buildAgwTCPDestination builds the backends of an L4 route of the given kind.
 func buildAgwTCPDestination(
 	ctx RouteContext,
 	forwardTo []gwv1.BackendRef,
 	ns string,
+	routeKind schema.GroupVersionKind,
 ) ([]*api.RouteBackend, *reporter.RouteCondition, *reporter.RouteCondition) {
 	if forwardTo == nil {
 		return nil, nil, nil
@@ -312,7 +334,7 @@ func buildAgwTCPDestination(
 		dst, err := buildAgwDestination(ctx, gwv1.HTTPBackendRef{
 			BackendRef: fwd,
 			Filters:    nil, // TCP Routes don't have per-backend filters?
-		}, ns, wellknown.TCPRouteGVK)
+		}, ns, routeKind)
 		if err != nil {
 			logger.Error("error building agent gateway destination", "error", err)
 			if isInvalidBackend(err) {
@@ -1329,6 +1351,7 @@ var supportedProtocols = sets.New(
 	gwv1.HTTPSProtocolType,
 	gwv1.TLSProtocolType,
 	gwv1.TCPProtocolType,
+	gwv1.UDPProtocolType,
 	gwv1.ProtocolType(protocol.HBONE))
 
 func listenerProtocolToAgw(p gwv1.ProtocolType) (string, error) {
@@ -1338,8 +1361,7 @@ func listenerProtocolToAgw(p gwv1.ProtocolType) (string, error) {
 		return string(p), nil
 	case gwv1.HTTPSProtocolType:
 		return string(p), nil
-	case gwv1.TLSProtocolType, gwv1.TCPProtocolType:
-		// TODO: check if TLS/TCP alpha features are supported
+	case gwv1.TLSProtocolType, gwv1.TCPProtocolType, gwv1.UDPProtocolType:
 		return string(p), nil
 	case gwv1.ProtocolType(protocol.HBONE):
 		return string(p), nil
@@ -1348,7 +1370,6 @@ func listenerProtocolToAgw(p gwv1.ProtocolType) (string, error) {
 	if supportedProtocols.Contains(up) {
 		return "", fmt.Errorf("protocol %q is unsupported. hint: %q (uppercase) may be supported", p, up)
 	}
-	// Note: the k8s.UDPProtocolType is explicitly left to hit this path
 	return "", fmt.Errorf("protocol %q is unsupported", p)
 }
 
@@ -1408,6 +1429,8 @@ func ListenerProtocolAndTLSConfig(obj *GatewayListener) (api.Protocol, *api.TLSC
 		return api.Protocol_TLS, tlsConfig, true
 	case gwv1.TCPProtocolType:
 		return api.Protocol_TCP, nil, true
+	case gwv1.UDPProtocolType:
+		return api.Protocol_UDP, nil, true
 	case gwv1.ProtocolType(protocol.HBONE):
 		return api.Protocol_HBONE, nil, true
 	default:
@@ -1425,6 +1448,8 @@ func BindProtocol(p gwv1.ProtocolType) api.Bind_Protocol {
 		return api.Bind_TLS
 	case gwv1.TCPProtocolType:
 		return api.Bind_TCP
+	case gwv1.UDPProtocolType:
+		return api.Bind_UDP
 	case gwv1.ProtocolType(protocol.HBONE):
 		// The bind protocol is not used for HBONE_GATEWAY in the data plane;
 		// the actual inner protocol is determined at runtime from the other
@@ -1918,6 +1943,8 @@ func GetCommonRouteInfo(spec any) ([]gwv1.ParentReference, []gwv1.Hostname, sche
 	switch t := spec.(type) {
 	case *gwv1.TCPRoute:
 		return t.Spec.ParentRefs, nil, wellknown.TCPRouteGVK
+	case *gwv1.UDPRoute:
+		return t.Spec.ParentRefs, nil, wellknown.UDPRouteGVK
 	case *gwv1.TLSRoute:
 		return t.Spec.ParentRefs, t.Spec.Hostnames, wellknown.TLSRouteGVK
 	case *gwv1.HTTPRoute:

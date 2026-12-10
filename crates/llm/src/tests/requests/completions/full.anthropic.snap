@@ -162,7 +162,8 @@ info:
           "additionalProperties": true
         }
       }
-    }
+    },
+    "speed": "fast"
   },
   "parsed": {
     "input_format": "Completions",

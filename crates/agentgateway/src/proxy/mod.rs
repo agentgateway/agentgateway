@@ -6,6 +6,7 @@ pub mod policy_host;
 pub mod proxy_protocol;
 pub mod request_builder;
 pub mod tcpproxy;
+pub mod udpproxy;
 
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
@@ -86,7 +87,8 @@ impl ProxyError {
 			| ProxyError::BackendAuthenticationFailed(
 				http::auth::BackendAuthError::CredentialProvider(_),
 			)
-			| ProxyError::UpstreamTCPProxy(_) => ProxyResponseReason::UpstreamFailure,
+			| ProxyError::UpstreamTCPProxy(_)
+			| ProxyError::UpstreamUDPSocket(_) => ProxyResponseReason::UpstreamFailure,
 			ProxyError::RequestTimeout | ProxyError::UpstreamCallTimeout => ProxyResponseReason::Timeout,
 			ProxyError::ExtProc(_) => ProxyResponseReason::ExtProc,
 			ProxyError::RateLimitFailed
@@ -99,6 +101,7 @@ impl ProxyError {
 			ProxyError::RequestLimitExceeded => ProxyResponseReason::Overload,
 			ProxyError::RequestBodyBufferFailed(_) => ProxyResponseReason::InvalidRequest,
 			ProxyError::ResponseBodyBufferFailed(_) => ProxyResponseReason::UpstreamFailure,
+			ProxyError::RequestBodyReadFailed(_) => ProxyResponseReason::RequestBodyReadFailed,
 		}
 	}
 }
@@ -127,6 +130,8 @@ pub enum ProxyResponseReason {
 	Internal,
 	/// The client supplied an invalid request
 	InvalidRequest,
+	/// The request body could not be read
+	RequestBodyReadFailed,
 	/// JWT authentication failed
 	JwtAuth,
 	/// OIDC processing failed
@@ -247,6 +252,8 @@ pub enum ProxyError {
 	UpstreamTCPCallFailed(http::Error),
 	#[error("upstream tcp proxy failed: {0}")]
 	UpstreamTCPProxy(agent_core::copy::CopyError),
+	#[error("upstream udp socket failed: {0}")]
+	UpstreamUDPSocket(std::io::Error),
 	#[error("request timeout")]
 	RequestTimeout,
 	#[error("processing failed: {0}")]
@@ -307,6 +314,8 @@ pub enum ProxyError {
 	RequestBodyBufferFailed(anyhow::Error),
 	#[error("response body buffering failed: {0}")]
 	ResponseBodyBufferFailed(anyhow::Error),
+	#[error("reading request body failed: {0}")]
+	RequestBodyReadFailed(anyhow::Error),
 	#[error("request upgrade failed, backend tried {1:?} but {0:?} was requested")]
 	UpgradeFailed(Option<HeaderValue>, Option<HeaderValue>),
 	#[error("mcp: {0}")]
@@ -498,7 +507,9 @@ impl ProxyError {
 			ProxyError::UpstreamCallFailed(e) => external_upstream_message(e),
 			ProxyError::UpstreamCallTimeout | ProxyError::RequestTimeout => "request timeout",
 			ProxyError::UpstreamTCPCallFailed(e) => external_upstream_message(e),
-			ProxyError::UpstreamTCPProxy(_) => "upstream connection failed",
+			ProxyError::UpstreamTCPProxy(_) | ProxyError::UpstreamUDPSocket(_) => {
+				"upstream connection failed"
+			},
 			ProxyError::Http(_) => "invalid http",
 			ProxyError::ExtProc(_) => "external processing failed",
 			ProxyError::RateLimitExceeded { .. } => "rate limit exceeded",
@@ -509,6 +520,7 @@ impl ProxyError {
 			ProxyError::MethodNotAllowed => "method not allowed",
 			ProxyError::RequestBodyBufferFailed(_) => "request body too large",
 			ProxyError::ResponseBodyBufferFailed(_) => "upstream response too large",
+			ProxyError::RequestBodyReadFailed(_) => "could not read request body",
 		};
 		msg.into()
 	}
@@ -544,6 +556,7 @@ impl ProxyError {
 			ProxyError::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
 			ProxyError::RequestBodyBufferFailed(_) => StatusCode::PAYLOAD_TOO_LARGE,
 			ProxyError::ResponseBodyBufferFailed(_) => StatusCode::BAD_GATEWAY,
+			ProxyError::RequestBodyReadFailed(_) => StatusCode::BAD_REQUEST,
 
 			ProxyError::JwtAuthenticationFailure(http::jwt::TokenError::CredentialRemoval(_)) => {
 				StatusCode::INTERNAL_SERVER_ERROR
@@ -622,6 +635,7 @@ impl ProxyError {
 			// Shouldn't happen on this path
 			ProxyError::UpstreamTCPCallFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::UpstreamTCPProxy(_) => StatusCode::INTERNAL_SERVER_ERROR,
+			ProxyError::UpstreamUDPSocket(_) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::MCP(mcp::Error::MethodNotAllowed) => StatusCode::METHOD_NOT_ALLOWED,
 			ProxyError::MCP(mcp::Error::GetStreamNotSupported) => StatusCode::METHOD_NOT_ALLOWED,
 			ProxyError::MCP(mcp::Error::InvalidAccept) => StatusCode::NOT_ACCEPTABLE,

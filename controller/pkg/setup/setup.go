@@ -263,6 +263,7 @@ func (s *setup) Start(ctx context.Context) error {
 	jwksCollections := jwks.NewCollections(jwks.CollectionInputs{
 		AgentgatewayPolicies: agwCollections.AgentgatewayPolicies,
 		Backends:             agwCollections.Backends,
+		Persisted:            persistedJWKS,
 		Resolver:             jwksResolver,
 		KrtOpts:              agwCollections.KrtOpts,
 	})

@@ -1,6 +1,7 @@
 pub mod log;
 pub mod log_store;
 pub mod metrics;
+pub mod otlp;
 pub(crate) mod semconv;
 #[cfg(feature = "schema")]
 pub mod trace_attributes;

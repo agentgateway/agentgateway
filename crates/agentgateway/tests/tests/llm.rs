@@ -577,6 +577,7 @@ async fn setup_local_llm_config(yaml: &str) -> TestBind {
 			normalized.binds,
 			normalized.listener_routes,
 			normalized.listener_tcp_routes,
+			normalized.listener_udp_routes,
 			normalized.policies,
 			normalized.backends,
 			normalized.route_groups,

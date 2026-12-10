@@ -400,6 +400,7 @@ pub fn parse_config(
 		.transpose()
 		.ctx("invalid ADMIN_ADDR/config.adminAddr")?
 		.unwrap_or(Address::Localhost(ipv6_localhost_enabled, 15000));
+	let admin_ui_enabled = parse::<bool>("ADMIN_UI_ENABLED")?.unwrap_or(xds.address.is_some());
 	// Parse stats_addr from environment variable or config file
 	let stats_addr = parse::<String>("STATS_ADDR")?
 		.or(raw.stats_addr)
@@ -487,6 +488,7 @@ pub fn parse_config(
 		network: network.clone().into(),
 		self_identity,
 		admin_addr,
+		admin_ui_enabled,
 		stats_addr,
 		readiness_addr,
 		self_addr,

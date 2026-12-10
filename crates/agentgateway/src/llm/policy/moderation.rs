@@ -48,6 +48,9 @@ pub async fn send_request(
 			prepare_guardrail_request(client, req),
 		)
 		.await?;
+	if !resp.status().is_success() {
+		anyhow::bail!("OpenAI moderation API error: status={}", resp.status());
+	}
 	let resp: async_openai::types::moderations::CreateModerationResponse =
 		json::from_response_body(resp).await?;
 	Ok(resp)

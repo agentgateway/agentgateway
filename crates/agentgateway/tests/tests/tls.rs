@@ -617,3 +617,124 @@ async fn tls_passthrough_hbone_identity_authz_deny() {
 		"backend must not receive bytes for a denied connection"
 	);
 }
+
+/// `source.tls` carries the handshake: what the client offered and what was negotiated.
+#[tokio::test]
+async fn tls_termination_exposes_handshake_to_cel() {
+	let mock = simple_mock().await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(*mock.address())
+		.with_bind(https_bind())
+		.with_route(basic_route(*mock.address()));
+	t.attach_frontend_policy(json!({
+		"networkAuthorization": {
+			"rules": [concat!(
+				r#"source.tls.version == "1.3""#,
+				r#" && source.tls.cipherSuite in ["TLS13_AES_128_GCM_SHA256", "TLS13_AES_256_GCM_SHA384", "TLS13_CHACHA20_POLY1305_SHA256"]"#,
+				r#" && source.tls.cipherSuite in source.tls.offeredCipherSuites"#,
+				r#" && source.tls.keyExchangeGroup in source.tls.offeredKeyExchangeGroups"#,
+				r#" && source.tls.offeredCipherSuites.all(c, !c.startsWith("0x"))"#,
+			)],
+		},
+	}))
+	.await;
+
+	let io = t.serve_https(strng::new("bind"), Some("a.example.com"));
+	let res = RequestBuilder::new(Method::GET, "http://a.example.com")
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(res.status(), 200);
+}
+
+/// The inverse: a rule the handshake does not meet refuses the connection.
+#[tokio::test]
+async fn tls_termination_handshake_cel_deny() {
+	let mock = simple_mock().await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(*mock.address())
+		.with_bind(https_bind())
+		.with_route(basic_route(*mock.address()));
+	t.attach_frontend_policy(json!({
+		"networkAuthorization": {
+			"rules": [r#"source.tls.version == "1.2""#],
+		},
+	}))
+	.await;
+
+	let io = t.serve_https(strng::new("bind"), Some("a.example.com"));
+	let res = RequestBuilder::new(Method::GET, "http://a.example.com")
+		.send(io)
+		.await;
+	assert_matches!(res, Err(_));
+}
+
+/// Request-level CEL (route authorization, access log attributes) sees `source.tls` too, and a
+/// list joins into one string for a log attribute.
+#[tokio::test]
+async fn tls_termination_exposes_handshake_to_request_cel() {
+	async fn status_with_rule(rule: &str) -> StatusCode {
+		let mock = simple_mock().await;
+		let mut t = setup_proxy_test("{}")
+			.unwrap()
+			.with_backend(*mock.address())
+			.with_bind(https_bind())
+			.with_route(basic_route(*mock.address()));
+		t.attach_route_policy(json!({"authorization": {"rules": [{"allow": rule}]}}))
+			.await;
+		let io = t.serve_https(strng::new("bind"), Some("a.example.com"));
+		RequestBuilder::new(Method::GET, "http://a.example.com")
+			.send(io)
+			.await
+			.unwrap()
+			.status()
+	}
+
+	assert_eq!(
+		status_with_rule(concat!(
+			r#"source.tls.version == "1.3""#,
+			r#" && source.tls.offeredCipherSuites.join(",").contains(source.tls.cipherSuite)"#,
+		))
+		.await,
+		200
+	);
+	assert_eq!(
+		status_with_rule(r#"source.tls.version == "1.2""#).await,
+		403
+	);
+	// The access-log attribute form: guarded, with defaults, lists joined.
+	assert_eq!(
+		status_with_rule(concat!(
+			r#"(has(source.tls) ? default(source.tls.version, "") : "") == "1.3""#,
+			r#" && (has(source.tls) ? default(source.tls.keyExchangeGroup, "") : "") != """#,
+			r#" && (has(source.tls) ? source.tls.offeredKeyExchangeGroups.join(",") : "") != """#,
+		))
+		.await,
+		200
+	);
+}
+
+/// On a plaintext connection `source.tls` is absent, so `has()` guards it.
+#[tokio::test]
+async fn plaintext_has_no_tls_handshake() {
+	let mock = simple_mock().await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(*mock.address())
+		.with_bind(simple_bind())
+		.with_route(basic_route(*mock.address()));
+	t.attach_route_policy(json!({
+		"authorization": {"rules": [{"allow": concat!(
+			r#"!has(source.tls)"#,
+			r#" && (has(source.tls) ? source.tls.offeredCipherSuites.join(",") : "") == """#,
+		)}]},
+	}))
+	.await;
+	let res = RequestBuilder::new(Method::GET, "http://lo")
+		.send(t.serve_http(BIND_KEY))
+		.await
+		.unwrap();
+	assert_eq!(res.status(), 200);
+}

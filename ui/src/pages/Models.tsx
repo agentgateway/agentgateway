@@ -62,6 +62,7 @@ import {
 	useConfigDumpMode,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRuntimeInfo,
 	useUpsertConfigResource
 } from '@/hooks';
@@ -236,6 +237,17 @@ function ModelsEditorPage() {
 					activeVirtualEditing.previousName
 				))
 	);
+	const editingRow = useLoadedRow(modelResources, 'llm.model', activeEditing?.previousId);
+	const editingVirtualRow = useLoadedRow(
+		virtualModelResources,
+		'llm.virtualModel',
+		activeVirtualEditing?.previousName
+	);
+	const deletingRow = useLoadedRow(
+		deleting?.kind === 'model' ? modelResources : virtualModelResources,
+		deleting?.kind === 'model' ? 'llm.model' : 'llm.virtualModel',
+		deleting?.id
+	);
 	const modelRows: ModelRow[] = [
 		...(modelResources ?? []).map(({ source, value }) => ({
 			kind: 'model' as const,
@@ -318,14 +330,14 @@ function ModelsEditorPage() {
 	function saveModel(model: LlmModel, previousId?: string) {
 		if (hybrid) model.id ??= randomUuid();
 		upsertResource.mutate(
-			{ kind: 'llm.model', value: model, previousId },
+			{ kind: 'llm.model', value: model, previousId, row: editingRow },
 			{ onSuccess: closeModelEditor }
 		);
 	}
 
 	function deleteModel(id: string) {
 		deleteResource.mutate(
-			{ kind: 'llm.model', id },
+			{ kind: 'llm.model', id, row: deletingRow },
 			{
 				onSuccess: () => setDeleting(null)
 			}
@@ -334,14 +346,14 @@ function ModelsEditorPage() {
 
 	function saveVirtualModel(model: LlmVirtualModel, previousName?: string) {
 		upsertResource.mutate(
-			{ kind: 'llm.virtualModel', value: model, previousId: previousName },
+			{ kind: 'llm.virtualModel', value: model, previousId: previousName, row: editingVirtualRow },
 			{ onSuccess: closeVirtualModelEditor }
 		);
 	}
 
 	function deleteVirtualModel(name: string) {
 		deleteResource.mutate(
-			{ kind: 'llm.virtualModel', id: name },
+			{ kind: 'llm.virtualModel', id: name, row: deletingRow },
 			{
 				onSuccess: () => setDeleting(null)
 			}

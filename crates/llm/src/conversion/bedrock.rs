@@ -1188,8 +1188,8 @@ pub mod from_completions {
 			performance_config: None,
 			service_tier: req
 				.service_tier
-				.as_deref()
-				.and_then(helpers::service_tier_from_openai),
+				.as_ref()
+				.and_then(|tier| helpers::service_tier_from_openai(tier.as_str())),
 		};
 		if let Some(caching) = prompt_caching {
 			helpers::apply_prompt_caching(&mut bedrock_request, caching);
@@ -2140,17 +2140,21 @@ pub mod from_messages {
 			upsert_additional_field("top_k", top_k.into());
 		}
 
+		// Preserve the Anthropic fast-mode request.
+		if let Some(speed) = &req.speed {
+			upsert_additional_field("speed", String::from(speed.clone()).into());
+		}
+
 		// Preserve explicit output_config in Anthropic's model-specific envelope.
 		if let Some(output_config) = requested_output_config_json {
 			upsert_additional_field("output_config", output_config);
 		}
 
-		// Extract beta headers from HTTP headers if provided
-		let beta_headers = headers.and_then(|h| helpers::extract_beta_headers(h).ok().flatten());
-
-		if let Some(beta_array) = beta_headers {
-			// Add beta headers to additionalModelRequestFields.
-			upsert_additional_field("anthropic_beta", serde_json::Value::Array(beta_array));
+		let required_beta =
+			(req.speed == Some(messages::Speed::Fast)).then_some(crate::anthropic::FAST_MODE_BETA);
+		let betas = helpers::converse_betas(headers, required_beta);
+		if !betas.is_empty() {
+			upsert_additional_field("anthropic_beta", betas.into());
 		}
 
 		// Build guardrail configuration if provider has it configured
@@ -3996,6 +4000,8 @@ mod helpers {
 	use std::collections::{HashMap, HashSet};
 	use std::sync::LazyLock;
 
+	use itertools::Itertools;
+
 	use crate::AIError;
 	use crate::types::completions::typed::PromptCacheBreakpointParam;
 	use crate::types::messages::typed::{CacheControlEphemeral, CacheCreation};
@@ -4020,6 +4026,7 @@ mod helpers {
 		"effort-2025-11-24",
 		"fallback-credit-2026-06-01",
 		"fallback-credit-2026-07-01",
+		"fast-mode-2026-02-01",
 		"fine-grained-tool-streaming-2025-05-14",
 		"inline-tools-2026-09-15",
 		"interleaved-thinking-2025-05-14",
@@ -4399,25 +4406,30 @@ mod helpers {
 		Some(bedrock::ServiceTier { tier_type })
 	}
 
-	/// Allowed betas for Converse's `additionalModelRequestFields.anthropic_beta`.
-	pub fn extract_beta_headers(
-		headers: &http::HeaderMap,
-	) -> Result<Option<Vec<serde_json::Value>>, AIError> {
-		let features = allowed_beta_headers(headers, |feature| {
-			!CONVERSE_UNSUPPORTED_BETA_HEADERS.contains(&feature)
-		})?;
-		if features.is_empty() {
-			return Ok(None);
-		}
-		Ok(Some(
-			features.into_iter().map(serde_json::Value::from).collect(),
-		))
+	/// Betas for Converse's `additionalModelRequestFields.anthropic_beta`.
+	/// A client header that is not valid text is ignored.
+	pub fn converse_betas<'a>(
+		headers: Option<&'a http::HeaderMap>,
+		required: Option<&'static str>,
+	) -> Vec<&'a str> {
+		let requested = headers
+			.and_then(|headers| beta_headers(headers, |_| true).ok())
+			.unwrap_or_default();
+		requested
+			.into_iter()
+			.chain(required)
+			.filter(|feature| {
+				ALLOWED_BETA_HEADERS.iter().any(|f| f == feature)
+					&& !CONVERSE_UNSUPPORTED_BETA_HEADERS.contains(feature)
+			})
+			.unique()
+			.collect()
 	}
 
 	/// Drops `anthropic-beta` values outside the allowlist from a native Anthropic Messages request,
 	/// since Bedrock rejects the whole request for any value it does not support.
 	pub fn filter_native_beta_header(headers: &mut http::HeaderMap) -> Result<(), AIError> {
-		let joined = allowed_beta_headers(headers, |_| true)?.join(",");
+		let joined = allowed_beta_headers(headers)?.join(",");
 		headers.remove("anthropic-beta");
 		if !joined.is_empty() {
 			let value = http::HeaderValue::from_str(&joined)
@@ -4427,14 +4439,10 @@ mod helpers {
 		Ok(())
 	}
 
-	/// Comma-separated `anthropic-beta` values, across all headers, that are in the allowlist and
-	/// pass `filter`.
-	fn allowed_beta_headers(
-		headers: &http::HeaderMap,
-		filter: impl Fn(&str) -> bool,
-	) -> Result<Vec<&str>, AIError> {
+	/// Comma-separated `anthropic-beta` values, across all headers, that are in the allowlist.
+	fn allowed_beta_headers(headers: &http::HeaderMap) -> Result<Vec<&str>, AIError> {
 		beta_headers(headers, |feature| {
-			ALLOWED_BETA_HEADERS.iter().any(|f| f == feature) && filter(feature)
+			ALLOWED_BETA_HEADERS.iter().any(|f| f == feature)
 		})
 	}
 

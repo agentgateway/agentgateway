@@ -172,6 +172,7 @@ fn full_http(log: &mut RequestLog) {
 		}),
 		server_name: Some("example.com".to_string()),
 		negotiated_alpn: None,
+		handshake: None,
 	});
 	log.grpc_status.store(Some(2));
 }
@@ -183,6 +184,7 @@ fn tls_only(log: &mut RequestLog) {
 		src_identity: None,
 		server_name: Some("example.com".to_string()),
 		negotiated_alpn: None,
+		handshake: None,
 	});
 }
 

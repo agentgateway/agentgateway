@@ -597,7 +597,7 @@ impl ServerTLSConfig {
 		let versions = tls_versions_for_range(min_version, max_version)?;
 		let scb = ServerConfig::builder_with_provider(provider.clone())
 			.with_protocol_versions(&versions)
-			.expect("server config must be valid");
+			.map_err(|_| anyhow!("no cipher suite is usable with the configured TLS versions"))?;
 
 		let mut insecure_fallback_verifier = None;
 
@@ -748,6 +748,8 @@ pub enum ListenerProtocol {
 	TLS(Option<ServerTLSConfig>),
 	/// Opaque TCP
 	TCP,
+	/// Opaque UDP
+	UDP,
 	HBONE,
 }
 
@@ -801,6 +803,7 @@ pub enum BindProtocol {
 	// Note: TLS can be TLS (passthrough or termination) or HTTPS
 	tls,
 	tcp,
+	udp,
 	/// Auto-detect protocol by peeking at the first byte of each connection.
 	/// If the byte is 0x16 (TLS ClientHello), dispatch as `tls`; otherwise as `http`.
 	auto,
@@ -838,6 +841,7 @@ pub enum TransportProtocol {
 	hbone,
 	tcp,
 	tls,
+	udp,
 }
 
 pub type ListenerKey = Strng;
@@ -1171,6 +1175,17 @@ pub struct TCPRoute {
 	// Can be a wildcard. Not applicable for TCP, only for TLS
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub hostnames: Vec<Strng>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub backends: Vec<TCPRouteBackendReference>,
+}
+
+#[apply(schema_ser_schema!)]
+pub struct UDPRoute {
+	// Internal name
+	pub key: RouteKey,
+	// User facing name of the route
+	#[serde(flatten)]
+	pub name: RouteName,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub backends: Vec<TCPRouteBackendReference>,
 }
@@ -1833,8 +1848,8 @@ pub type CalloutFuture<'a> = std::pin::Pin<
 	Box<dyn std::future::Future<Output = Result<crate::http::Response, ProxyError>> + Send + 'a>,
 >;
 
-/// Backend policies for an HTTP callout that supports `retry`. The fields are private so the
-/// policies can only be used through the methods below, which require a buffered request body.
+/// Backend policies for an HTTP callout that supports `retry`. Retries replay the request, so
+/// `call` takes a buffered request body.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RetryableBackendPolicies {
 	#[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1882,9 +1897,12 @@ impl RetryableBackendPolicies {
 		))
 	}
 
-	#[cfg(test)]
 	pub fn policies(&self) -> &[BackendTrafficPolicy] {
 		&self.policies
+	}
+
+	pub fn retry(&self) -> Option<&Arc<retry::Policy>> {
+		self.retry.as_ref()
 	}
 }
 
@@ -2853,7 +2871,7 @@ impl PolicyInheritance {
 pub struct TracingConfig {
 	/// Backend that receives exported traces and policies used when connecting to it.
 	#[serde(flatten)]
-	pub target: SimpleBackendReferenceWithPolicies,
+	pub target: RetryableBackend,
 	/// Span attributes to add, keyed by attribute name.
 	#[serde(default)]
 	pub attributes: OrderedStringMap<Arc<cel::Expression>>,
@@ -2902,6 +2920,9 @@ pub struct TracingConfig {
 	/// OTLP protocol used to export traces. Defaults to HTTP.
 	#[serde(default)]
 	pub protocol: TracingProtocol,
+	/// Batching and queueing of exported spans.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub export: Option<crate::telemetry::otlp::OtlpExport>,
 }
 
 fn default_otlp_path() -> String {
@@ -2978,13 +2999,12 @@ impl AccessLogPolicy {
 		policy_client: crate::proxy::httpproxy::PolicyClient,
 	) -> anyhow::Result<&Arc<crate::telemetry::log::OtelAccessLogger>> {
 		self.logger.get_or_try_init(|| {
-			let target = &self.config.target;
 			let logger = crate::telemetry::log::OtelAccessLogger::new(
 				policy_client,
-				target.target.as_ref().clone(),
-				target.policies.clone(),
+				&self.config.target,
 				self.config.protocol,
-				self.config.path.clone(),
+				&self.config.path,
+				self.config.export.as_ref(),
 			)?;
 			Ok(Arc::new(logger))
 		})
@@ -3196,7 +3216,7 @@ pub enum TrafficPolicy {
 	SubstrateIngress(RequestPolicy<crate::http::substrate::SubstrateIngress>),
 	ExtProc(RequestPolicy<ext_proc::ExtProc>),
 	JwtAuth(RequestPolicy<JwtAuthentication>),
-	Oidc(RequestPolicy<crate::http::oidc::OidcPolicy>),
+	Oidc(RequestPolicy<crate::http::oidc::OidcAuthentication>),
 	BasicAuth(RequestPolicy<crate::http::basicauth::BasicAuthentication>),
 	#[serde(rename = "apiKey")]
 	APIKey(RequestPolicy<crate::http::apikey::APIKeyAuthentication>),

@@ -205,7 +205,7 @@ pub struct RawConfig {
 	/// When true, skip SPIFFE trust-domain verification on inbound HBONE connections.
 	skip_validate_trust_domain: Option<bool>,
 	/// Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf
-	/// certificates. Defaults to P256.
+	/// certificates. Defaults to P384.
 	ecc_curve: Option<crate::control::caclient::EccCurve>,
 	/// Kubernetes service account for this gateway, used in its SPIFFE identity.
 	service_account: Option<String>,
@@ -778,6 +778,7 @@ pub struct Config {
 	/// Specify the number of worker threads the Tokio Runtime will use.
 	pub num_worker_threads: usize,
 	pub admin_addr: Address,
+	pub admin_ui_enabled: bool,
 	pub stats_addr: Address,
 	pub histograms: HistogramMode,
 	pub readiness_addr: Address,

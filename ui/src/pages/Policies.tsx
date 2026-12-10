@@ -12,6 +12,7 @@ import {
 	resetFinishedSaves,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpsertPolicyResource
@@ -237,6 +238,8 @@ export function PolicyCatalogPage(props: {
 	const diffConfig = useRawGatewayConfig({
 		enabled: Boolean(selected) && !(hybrid && !selectedFileOwned)
 	});
+	const selectedId = selected ? (props.resourceId?.(selected) ?? selected) : undefined;
+	const selectedRow = useLoadedRow(policyQuery.data?.resources, props.resourceKind, selectedId);
 	const saving = upsertPolicy.isPending || deleteResource.isPending;
 	const saveError = upsertPolicy.error?.message ?? deleteResource.error?.message ?? null;
 
@@ -394,13 +397,13 @@ export function PolicyCatalogPage(props: {
 					}}
 					onSave={value => {
 						upsertPolicy.mutate(
-							{ kind: props.resourceKind, id: props.resourceId?.(selected) ?? selected, value },
+							{ kind: props.resourceKind, id: selectedId ?? selected, value, row: selectedRow },
 							{ onSuccess: closePolicy }
 						);
 					}}
 					onDisable={() => {
 						deleteResource.mutate(
-							{ kind: props.resourceKind, id: props.resourceId?.(selected) ?? selected },
+							{ kind: props.resourceKind, id: selectedId ?? selected, row: selectedRow },
 							{ onSuccess: closePolicy }
 						);
 					}}

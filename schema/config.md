@@ -85,7 +85,7 @@
 |`config.trustDomain`|string|SPIFFE trust domain for this gateway.|
 |`config.additionalTrustDomains`|string|Comma-separated list of additional SPIFFE trust domains accepted on inbound HBONE<br>connections. The local trust_domain is always implicitly included.|
 |`config.skipValidateTrustDomain`|boolean|When true, skip SPIFFE trust-domain verification on inbound HBONE connections.|
-|`config.eccCurve`|enum|Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf<br>certificates. Defaults to P256.<br>Possible values: `P256`, `P384`.|
+|`config.eccCurve`|enum|Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf<br>certificates. Defaults to P384.<br>Possible values: `P256`, `P384`.|
 |`config.serviceAccount`|string|Kubernetes service account for this gateway, used in its SPIFFE identity.|
 |`config.clusterId`|string|Identifier for the cluster this gateway runs in. Defaults to "Kubernetes".|
 |`config.network`|string|Network name for this gateway, used for locality-aware routing.|
@@ -155,12 +155,12 @@
 |`config.hbone.poolUnusedReleaseTimeout`|string|Duration after which unused pooled connections are released.|
 |`binds`|[]object|binds defines the low-level API for configuring the proxy.<br>Each bind represents a single port the proxy listens on, as well as the full set of configuration<br>(listeners, routes, backends) for that port.<br>Deprecated; usage of `gateways` and `routes` is recommended instead.|
 |`binds[].port`|integer|Port to bind on. Omit it for an internal wildcard bind (which serves any destination port<br>via in-process routing). A numeric port is required unless `mode` is `internal`.|
-|`binds[].protocol`|enum|Protocol handling for the entire bind. When omitted, it is inferred from the listeners.<br>Possible values: `HTTP`, `TLS`, `TCP`, `AUTO`.|
+|`binds[].protocol`|enum|Protocol handling for the entire bind. When omitted, it is inferred from the listeners.<br>Possible values: `HTTP`, `TLS`, `TCP`, `UDP`, `AUTO`.|
 |`binds[].listeners`|[]object|Named listeners bound on this port, which may use different protocols and TLS.|
 |`binds[].listeners[].name`|string|Name identifying this listener, referenced by `gateways: gateway-name/listener-name`.|
 |`binds[].listeners[].namespace`|string|Namespace scoping this listener.|
 |`binds[].listeners[].hostname`|string|Can be a wildcard|
-|`binds[].listeners[].protocol`|enum|Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.<br>Possible values: `HTTP`, `HTTPS`, `TLS`, `TCP`, `HBONE`.|
+|`binds[].listeners[].protocol`|enum|Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.<br>Possible values: `HTTP`, `HTTPS`, `TLS`, `TCP`, `UDP`, `HBONE`.|
 |`binds[].listeners[].tls`|object|TLS configuration, used with the HTTPS and TLS protocols.|
 |`binds[].listeners[].tls.mode`|enum|Certificate source mode. Static mode uses cert/key as the leaf certificate; dynamic CA<br>mode uses cert/key as a CA for on-demand SNI leaf certificate issuance.<br>Unused when `spiffe` is set.<br>Possible values: `static`, `dynamicCa`.|
 |`binds[].listeners[].tls.cert`|string|Path to the TLS certificate file (leaf certificate, or CA certificate in dynamic CA mode).<br>Required unless `spiffe` is set.|
@@ -446,6 +446,7 @@
 |`binds[].listeners[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`binds[].listeners[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`binds[].listeners[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`binds[].listeners[].routes[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`binds[].listeners[].routes[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`binds[].listeners[].routes[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -1374,6 +1375,19 @@
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.proxy.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
+|`binds[].listeners[].udpRoutes`|[]object|UDP routes attached directly to this listener.|
+|`binds[].listeners[].udpRoutes[].name`|string|Name identifying this route.|
+|`binds[].listeners[].udpRoutes[].namespace`|string|Namespace scoping this route.|
+|`binds[].listeners[].udpRoutes[].ruleName`|string|Specific rule within this route.|
+|`binds[].listeners[].udpRoutes[].backends`|[]object|Weighted backends this UDP route forwards traffic to.|
+|`binds[].listeners[].udpRoutes[].backends[].service`|object|Service reference. Service must be defined in the top level services list.|
+|`binds[].listeners[].udpRoutes[].backends[].service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`binds[].listeners[].udpRoutes[].backends[].service.port`|integer|Port on the target Service to route to.|
+|`binds[].listeners[].udpRoutes[].backends[].host`|string|Hostname or IP address|
+|`binds[].listeners[].udpRoutes[].backends[].dynamic`|object|Resolve the dial target from downstream TLS SNI and the original destination port.|
+|`binds[].listeners[].udpRoutes[].backends[].dynamic.target`|string|CEL expression evaluated against TCP connection context to compute a<br>`host:port` dial target. Available fields include `source.*` and<br>`destination.*`; for TLS, `destination.hostname` is the sniffed SNI.|
+|`binds[].listeners[].udpRoutes[].backends[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`binds[].listeners[].udpRoutes[].backends[].weight`|integer|Relative weight for load balancing across UDP backends. Defaults to 1.|
 |`binds[].listeners[].policies`|object|Gateway-level policies applied to all traffic on this listener.|
 |`binds[].listeners[].policies.oidc`|object|Authenticate browser requests with OIDC authorization code flow.|
 |`binds[].listeners[].policies.oidc.issuer`|string|Issuer used for discovery and ID token validation.|
@@ -1390,6 +1404,7 @@
 |`binds[].listeners[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`binds[].listeners[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`binds[].listeners[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`binds[].listeners[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`binds[].listeners[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`binds[].listeners[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -1695,13 +1710,22 @@
 |`frontendPolicies.accessLog.otlp.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.accessLog.otlp.host`|string|Hostname or IP address|
 |`frontendPolicies.accessLog.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.accessLog.otlp.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.accessLog.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.accessLog.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
 |`frontendPolicies.accessLog.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
 |`frontendPolicies.accessLog.otlp.fields.remove`|[]string|Access log field names to remove.|
 |`frontendPolicies.accessLog.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
 |`frontendPolicies.accessLog.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
 |`frontendPolicies.accessLog.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`frontendPolicies.accessLog.otlp.export`|object|Batching and queueing of exported logs.|
+|`frontendPolicies.accessLog.otlp.export.batch`|object|Limits on a single export request.|
+|`frontendPolicies.accessLog.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`frontendPolicies.accessLog.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`frontendPolicies.accessLog.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`frontendPolicies.accessLog.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`frontendPolicies.accessLog.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`frontendPolicies.accessLog.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`frontendPolicies.accessLog.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`frontendPolicies.accessLog.database`|object|Database-specific access log settings.|
 |`frontendPolicies.accessLog.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
 |`frontendPolicies.accessLog.database.add`|object|Database-only fields to add, computed from CEL expressions.|
@@ -1716,13 +1740,22 @@
 |`frontendPolicies.logging.otlp.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.logging.otlp.host`|string|Hostname or IP address|
 |`frontendPolicies.logging.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.logging.otlp.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.logging.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.logging.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
 |`frontendPolicies.logging.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
 |`frontendPolicies.logging.otlp.fields.remove`|[]string|Access log field names to remove.|
 |`frontendPolicies.logging.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
 |`frontendPolicies.logging.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
 |`frontendPolicies.logging.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`frontendPolicies.logging.otlp.export`|object|Batching and queueing of exported logs.|
+|`frontendPolicies.logging.otlp.export.batch`|object|Limits on a single export request.|
+|`frontendPolicies.logging.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`frontendPolicies.logging.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`frontendPolicies.logging.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`frontendPolicies.logging.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`frontendPolicies.logging.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`frontendPolicies.logging.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`frontendPolicies.logging.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`frontendPolicies.logging.database`|object|Database-specific access log settings.|
 |`frontendPolicies.logging.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
 |`frontendPolicies.logging.database.add`|object|Database-only fields to add, computed from CEL expressions.|
@@ -1732,7 +1765,7 @@
 |`frontendPolicies.tracing.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.tracing.host`|string|Hostname or IP address|
 |`frontendPolicies.tracing.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.tracing.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.tracing.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.tracing.attributes`|object|Span attributes to add, keyed by attribute name.|
 |`frontendPolicies.tracing.resources`|object|Resource attributes to add to the tracer provider (OTel `Resource`).<br>This can be used to set things like `service.name` dynamically.|
 |`frontendPolicies.tracing.remove`|[]string|Attribute keys to remove from the emitted span attributes.<br><br>This is applied before `attributes` are evaluated/added, so it can be used to drop<br>default attributes or avoid duplication.|
@@ -1742,6 +1775,15 @@
 |`frontendPolicies.tracing.filter`|string|Optional CEL filter with KEEP semantics. When set, only requests for which the expression<br>evaluates to `true` have their trace span(s) exported; all other spans are dropped. When<br>unset, no filtering is applied (all sampled spans are exported). Composes after sampling<br>(only sampled spans are evaluated). This matches `accessLog.filter` (keep-semantics):<br>`true` keeps. Missing/errored fields evaluate to `false`, so on eval error the span is<br>dropped (fail closed).|
 |`frontendPolicies.tracing.path`|string|OTLP HTTP path used to export traces.|
 |`frontendPolicies.tracing.protocol`|enum|OTLP protocol used to export traces. Defaults to HTTP.<br>Possible values: `grpc`, `http`.|
+|`frontendPolicies.tracing.export`|object|Batching and queueing of exported spans.|
+|`frontendPolicies.tracing.export.batch`|object|Limits on a single export request.|
+|`frontendPolicies.tracing.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`frontendPolicies.tracing.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`frontendPolicies.tracing.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`frontendPolicies.tracing.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`frontendPolicies.tracing.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`frontendPolicies.tracing.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`frontendPolicies.tracing.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`policies`|[]object|policies defines additional policies that can be attached to various other configurations.<br>This is an advanced feature; users should typically use the inline `policies` field under route/gateway.|
 |`policies[].name`|object|Policy name used when attaching this policy to a target.|
 |`policies[].name.name`|string|Name identifying this resource.|
@@ -2023,6 +2065,7 @@
 |`policies[].policy.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`policies[].policy.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`policies[].policy.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`policies[].policy.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`policies[].policy.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`policies[].policy.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`policies[].policy.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -3176,6 +3219,7 @@
 |`routeGroups[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`routeGroups[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routeGroups[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`routeGroups[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`routeGroups[].routes[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`routeGroups[].routes[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`routeGroups[].routes[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -4093,6 +4137,7 @@
 |`gateways.*.listeners[].oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`gateways.*.listeners[].oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.listeners[].oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`gateways.*.listeners[].oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`gateways.*.listeners[].oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`gateways.*.listeners[].oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`gateways.*.listeners[].oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -4335,6 +4380,7 @@
 |`gateways.*.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`gateways.*.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`gateways.*.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`gateways.*.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`gateways.*.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`gateways.*.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -4822,6 +4868,7 @@
 |`routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`routes[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`routes[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`routes[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -6018,6 +6065,7 @@
 |`llm.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`llm.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`llm.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`llm.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`llm.policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`llm.policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`llm.policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -6568,6 +6616,7 @@
 |`mcp.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`mcp.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`mcp.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`mcp.policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`mcp.policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`mcp.policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -7101,6 +7150,7 @@
 |`mcp.endpoints[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`mcp.endpoints[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.endpoints[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`mcp.endpoints[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`mcp.endpoints[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`mcp.endpoints[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`mcp.endpoints[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -7335,7 +7385,7 @@
 |`mcp.endpoints[].policies.retry.condition`|string|CEL expression evaluated against each response to decide whether to retry. A response<br>is retried when its status code is in `codes` *or* this expression evaluates to `true`.|
 |`mcp.endpoints[].policies.delay`|object|Inject artificial latency before forwarding requests.|
 |`mcp.endpoints[].policies.delay.duration`|string|Artificial latency injected before the request is forwarded to the backend. Either a duration<br>string such as `2s`, or a CEL expression evaluated against the request that returns a duration<br>(e.g. `duration("500ms")`) or a number interpreted as milliseconds (e.g.<br>`random() < 0.1 ? 500 : 0` for probabilistic delay, or `int(random() * 500)` for jitter). A<br>non-positive result injects no delay.|
-|`ui`|object|ui defines settings for how the UI and UI backend is exposed. By default, the UI is exposed only<br>on the admin interface (typically localhost:15000). This setting allows attaching to `gateways`<br>to serve externally, as well as attaching policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
+|`ui`|object|ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`<br>and optionally applying policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
 |`ui.gateways`|string|gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.<br>When omitted and a gateway named `default` exists, the UI routes attach to it.|
 |`ui.policies`|object|policies defines route-level policies for the UI and required UI API routes.|
 |`ui.policies.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
@@ -7360,6 +7410,7 @@
 |`ui.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`ui.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`ui.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`ui.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`ui.policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`ui.policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`ui.policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|

@@ -1,0 +1,83 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-truncated_tool_call.json
+---
+event: message_start
+data: {"type":"message_start","message":{"id":"chatcmpl-EqXGYmRVAj9Qyncw54gZPA5Wgx6A4","type":"message","role":"assistant","content":[],"model":"gpt-4.1-mini-2025-04-14","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_nPAsmRv9UQUnbunCYqeStx19","name":"get_weather","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"location"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\":\""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"L"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"lan"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"fair"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"pw"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"ll"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"g"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"wy"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"ng"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"yll"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"max_tokens","stop_sequence":null},"usage":{"input_tokens":103,"output_tokens":12,"cache_read_input_tokens":0}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+
+
+{
+  "input_tokens": 103,
+  "output_tokens": 12,
+  "total_tokens": 115,
+  "reasoning_tokens": 0,
+  "cached_input_tokens": 0,
+  "provider_model": "gpt-4.1-mini-2025-04-14",
+  "response_id": "chatcmpl-EqXGYmRVAj9Qyncw54gZPA5Wgx6A4",
+  "finish_reasons": [
+    "length"
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "call_nPAsmRv9UQUnbunCYqeStx19",
+          "name": "get_weather",
+          "arguments": "{\"location\":\"Llanfairpwllgwyngyll"
+        }
+      ],
+      "finish_reason": "max_tokens"
+    }
+  ]
+}

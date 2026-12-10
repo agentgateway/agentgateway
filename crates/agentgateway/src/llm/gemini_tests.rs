@@ -175,18 +175,29 @@ fn set_required_fields_moves_api_keys_to_x_goog_api_key_on_native_routes(#[case]
 	// `Authorization: Bearer` (the backend-auth default location) would be rejected as an
 	// invalid OAuth token.
 	let provider = gemini_provider(None);
-	for (route_type, llm_request) in [
+	for (uri, route_type, llm_request) in [
 		(
+			"https://example.com/v1beta/models/gemini-2.5-flash:generateContent",
 			RouteType::GenerateContent,
 			native_chat_request("gemini-2.5-flash", false),
 		),
 		(
+			"https://example.com/v1beta/models/gemini-2.5-flash:countTokens",
 			RouteType::GeminiCountTokens,
 			count_tokens_request("gemini-2.5-flash"),
 		),
+		(
+			"https://example.com/v1beta/interactions",
+			RouteType::Detect,
+			LLMRequest {
+				input_format: InputFormat::Detect(Some(crate::llm::DetectedOperation::Chat)),
+				provider_state: None,
+				..native_chat_request("gemini-2.5-flash", false)
+			},
+		),
 	] {
 		let mut req = crate::http::tests_common::request(
-			"https://example.com/v1beta/models/gemini-2.5-flash:generateContent",
+			uri,
 			::http::Method::POST,
 			&[("authorization", &format!("Bearer {api_key}"))],
 		);

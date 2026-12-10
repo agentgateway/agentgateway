@@ -248,6 +248,7 @@ struct ProviderUsage {
 	reasoning_tokens: Option<u64>,
 	cache_creation_1h_input_tokens: Option<u64>,
 	cache_creation_12h_input_tokens: Option<u64>,
+	service_tier: Option<Strng>,
 	usage_lines: Vec<crate::UsageLine>,
 }
 
@@ -282,6 +283,9 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 			response.cache_creation_12h_input_tokens = usage
 				.cache_creation_12h_input_tokens
 				.or(response.cache_creation_12h_input_tokens);
+			if usage.service_tier.is_some() {
+				response.service_tier.clone_from(&usage.service_tier);
+			}
 			response.usage_lines.clone_from(&usage.usage_lines);
 		}
 		response.response_id = self.id.clone();

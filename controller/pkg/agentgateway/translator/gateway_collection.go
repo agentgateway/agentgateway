@@ -52,6 +52,8 @@ func ToAgwResource(t any) *api.Resource {
 		return &api.Resource{Kind: &api.Resource_Route{Route: tt.Route}}
 	case AgwTCPRoute:
 		return &api.Resource{Kind: &api.Resource_TcpRoute{TcpRoute: tt.TCPRoute}}
+	case AgwUDPRoute:
+		return &api.Resource{Kind: &api.Resource_UdpRoute{UdpRoute: tt.UDPRoute}}
 	case AgwPolicy:
 		return &api.Resource{Kind: &api.Resource_Policy{Policy: tt.Policy}}
 	case *api.ModelRoute:
@@ -140,6 +142,19 @@ func (g AgwTCPRoute) ResourceName() string {
 }
 
 func (g AgwTCPRoute) Equals(other AgwTCPRoute) bool {
+	return protoconv.Equals(g, other)
+}
+
+// AgwUDPRoute is a wrapper type that contains the udp route on the gateway.
+type AgwUDPRoute struct {
+	*api.UDPRoute
+}
+
+func (g AgwUDPRoute) ResourceName() string {
+	return g.Key
+}
+
+func (g AgwUDPRoute) Equals(other AgwUDPRoute) bool {
 	return protoconv.Equals(g, other)
 }
 
@@ -349,7 +364,7 @@ func GatewayTransformationFunc(cfg GatewayCollectionConfig) func(ctx krt.Handler
 				Port:                   l.Port,
 				Protocol:               l.Protocol,
 				TLSPassthrough:         l.TLS != nil && l.TLS.Mode != nil && *l.TLS.Mode == gwv1.TLSModePassthrough,
-				Internal:               internalPorts.Has(l.Port),
+				Internal:               l.Protocol != gwv1.UDPProtocolType && internalPorts.Has(l.Port),
 			}
 
 			res := &GatewayListener{
@@ -480,6 +495,25 @@ func usesSNI(p gwv1.ProtocolType) bool {
 	return p == gwv1.HTTPSProtocolType || p == gwv1.TLSProtocolType
 }
 
+// BindPort identifies the bind a listener belongs to. UDP and TCP listeners on the same port
+// use separate binds.
+type BindPort struct {
+	Port gwv1.PortNumber
+	UDP  bool
+}
+
+func ListenerBindPort(pi ParentInfo) BindPort {
+	return BindPort{Port: pi.Port, UDP: pi.Protocol == gwv1.UDPProtocolType}
+}
+
+// BindKey returns the key of the bind the listener belongs to on the given gateway.
+func (b BindPort) BindKey(gateway types.NamespacedName) string {
+	if b.UDP {
+		return fmt.Sprintf("%d/udp/%s", b.Port, gateway)
+	}
+	return fmt.Sprintf("%d/%s", b.Port, gateway)
+}
+
 // validateListenerConflicts marks each listener that cannot share its port with the listeners
 // before it. listeners must be sorted by Gateway API precedence: the first listener on a port
 // fixes the port's bind mode and protocol, and earlier listeners win hostname conflicts.
@@ -488,15 +522,18 @@ func usesSNI(p gwv1.ProtocolType) bool {
 // For a listener on a port that already has accepted listeners, checks run in order:
 //  1. Bind mode differs (internal vs standard)             -> ListenerConflictBindMode
 //  2. Protocol differs, unless both are HTTPS/TLS           -> ListenerConflictProtocol
-//  3. Hostname already claimed (see portProtocol.hostnames) -> ListenerConflictHostname
+//  3. Both are UDP                                          -> ListenerConflictProtocol
+//  4. Hostname already claimed (see portProtocol.hostnames) -> ListenerConflictHostname
+//
+// UDP listeners use a separate bind, so they are checked only against other UDP listeners.
 func validateListenerConflicts(listeners []*GatewayListener) {
 	// Count how many hostname keys each port will hold so each set is allocated once at its
 	// final size: one bare hostname per listener, regardless of protocol or allowed namespaces.
-	hostnameCounts := make(map[gwv1.PortNumber]int)
+	hostnameCounts := make(map[BindPort]int)
 	for _, listener := range listeners {
-		hostnameCounts[listener.ParentInfo.Port]++
+		hostnameCounts[ListenerBindPort(listener.ParentInfo)]++
 	}
-	portMap := make(map[gwv1.PortNumber]*portProtocol)
+	portMap := make(map[BindPort]*portProtocol)
 	for i, listener := range listeners {
 		pi := &listener.ParentInfo
 		// The served hostname key. A listener without a hostname matches any host (any SNI
@@ -506,7 +543,8 @@ func validateListenerConflicts(listeners []*GatewayListener) {
 			hostname = "*"
 		}
 		var conflict ListenerConflict
-		if p, ok := portMap[pi.Port]; ok {
+		bindPort := ListenerBindPort(*pi)
+		if p, ok := portMap[bindPort]; ok {
 			// The port already has an accepted listener; check this one against it.
 			if p.internal != pi.Internal {
 				// Listeners are ordered by Gateway API precedence before validation.
@@ -514,6 +552,8 @@ func validateListenerConflicts(listeners []*GatewayListener) {
 				conflict = ListenerConflictBindMode
 			} else if p.protocol != pi.Protocol && !(usesSNI(pi.Protocol) && usesSNI(p.protocol)) {
 				// Different protocols cannot share a bind, except HTTPS with TLS.
+				conflict = ListenerConflictProtocol
+			} else if pi.Protocol == gwv1.UDPProtocolType {
 				conflict = ListenerConflictProtocol
 			} else if p.hostnames.Contains(hostname) {
 				// Hostnames must be unique across the port, regardless of namespace.
@@ -524,9 +564,9 @@ func validateListenerConflicts(listeners []*GatewayListener) {
 		} else {
 			// The first listener on a port is always accepted and fixes the port's protocol
 			// and bind mode for every later listener.
-			hostnames := sets.NewWithLength[string](hostnameCounts[pi.Port])
+			hostnames := sets.NewWithLength[string](hostnameCounts[bindPort])
 			hostnames.Insert(hostname)
-			portMap[pi.Port] = &portProtocol{
+			portMap[bindPort] = &portProtocol{
 				hostnames: hostnames,
 				protocol:  pi.Protocol,
 				internal:  pi.Internal,
@@ -649,7 +689,7 @@ func ListenerSetBuilder(
 			Port:              l.Port,
 			Protocol:          l.Protocol,
 			TLSPassthrough:    l.TLS != nil && l.TLS.Mode != nil && *l.TLS.Mode == gwv1.TLSModePassthrough,
-			Internal:          internalPorts.Has(l.Port),
+			Internal:          l.Protocol != gwv1.UDPProtocolType && internalPorts.Has(l.Port),
 			CreationTimestamp: obj.CreationTimestamp,
 		}
 

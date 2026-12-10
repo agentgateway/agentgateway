@@ -1144,6 +1144,125 @@ pub struct TlsInfo {
 	pub certificate: Option<Strng>,
 }
 
+/// The TLS handshake of a downstream connection that agentgateway terminated: what the client
+/// offered in its ClientHello, and what the handshake negotiated.
+///
+/// Versions, cipher suites and key exchange groups are named as the Kubernetes API's frontend TLS
+/// policy names them (`minProtocolVersion`, `cipherSuites`, `keyExchangeGroups` in
+/// `AgentgatewayPolicy`), so a value read here can be compared with a configured one. The
+/// standalone config accepts the same cipher suite and group names; it writes versions as
+/// `TLS_V1_3`. A value the policy has no name for takes its rustls name, and one rustls does not
+/// know is written as hex, such as `0x1399`.
+#[apply(schema!)]
+#[derive(cel::DynamicType, Default, Eq, PartialEq)]
+pub struct TlsHandshakeInfo {
+	/// The negotiated protocol version: `1.3` or `1.2`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub version: Option<Strng>,
+	/// The negotiated cipher suite, such as `TLS13_AES_256_GCM_SHA384` or
+	/// `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cipher_suite: Option<Strng>,
+	/// The negotiated key exchange group, such as `X25519_MLKEM768` or `X25519`. Absent when the
+	/// handshake ran no key exchange, as when a TLS 1.2 session is resumed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub key_exchange_group: Option<Strng>,
+	/// The cipher suites the client offered, in the client's order of preference, without GREASE
+	/// values, and at most the first 64. A client that offers TLS 1.3 lists at least one TLS 1.3
+	/// suite, one whose name starts with `TLS13_`.
+	#[serde(default)]
+	pub offered_cipher_suites: Vec<Strng>,
+	/// The key exchange groups the client offered (its `supported_groups` extension), in the
+	/// client's order of preference, without GREASE values, and at most the first 64.
+	#[serde(default)]
+	pub offered_key_exchange_groups: Vec<Strng>,
+}
+
+/// How many offered cipher suites or groups are kept. A ClientHello can list tens of thousands;
+/// browsers list fewer than 20.
+const MAX_OFFERED: usize = 64;
+
+impl TlsHandshakeInfo {
+	/// Records what the client offered, from its ClientHello, before the handshake completes.
+	pub fn offered(client_hello: &rustls::server::ClientHello<'_>) -> Self {
+		Self {
+			offered_cipher_suites: client_hello
+				.cipher_suites()
+				.iter()
+				.map(|cs| u16::from(*cs))
+				.filter(|v| !is_grease(*v))
+				.take(MAX_OFFERED)
+				.map(|v| cipher_suite_name(rustls::CipherSuite::from(v)))
+				.collect(),
+			offered_key_exchange_groups: client_hello
+				.named_groups()
+				.unwrap_or_default()
+				.iter()
+				.map(|g| u16::from(*g))
+				.filter(|v| !is_grease(*v))
+				.take(MAX_OFFERED)
+				.map(|v| group_name(rustls::NamedGroup::from(v)))
+				.collect(),
+			..Default::default()
+		}
+	}
+
+	/// Fills in what the handshake negotiated.
+	pub fn set_negotiated(&mut self, conn: &rustls::CommonState) {
+		self.version = conn.protocol_version().map(|v| match v {
+			rustls::ProtocolVersion::TLSv1_3 => strng::literal!("1.3"),
+			rustls::ProtocolVersion::TLSv1_2 => strng::literal!("1.2"),
+			v => enum_name(v.as_str(), u16::from(v)),
+		});
+		self.cipher_suite = conn
+			.negotiated_cipher_suite()
+			.map(|cs| cipher_suite_name(cs.suite()));
+		self.key_exchange_group = conn
+			.negotiated_key_exchange_group()
+			.map(|g| group_name(g.name()));
+	}
+
+	/// A short description of the offer, for the log line of a failed handshake.
+	pub fn offer_summary(&self) -> String {
+		format!(
+			"offered cipher suites [{}], key exchange groups [{}]",
+			self.offered_cipher_suites.join(" "),
+			self.offered_key_exchange_groups.join(" ")
+		)
+	}
+}
+
+/// GREASE values (RFC 8701) are random placeholders a client adds to keep servers tolerant of
+/// unknown values; they say nothing about the client.
+fn is_grease(v: u16) -> bool {
+	v & 0x0f0f == 0x0a0a && v >> 8 == v & 0xff
+}
+
+/// rustls's name, which is also the frontend policy's: TLS 1.3 suites start with `TLS13_`
+/// (`TLS13_AES_256_GCM_SHA384`, where IANA writes `TLS_AES_256_GCM_SHA384`).
+fn cipher_suite_name(cs: rustls::CipherSuite) -> Strng {
+	enum_name(cs.as_str(), u16::from(cs))
+}
+
+/// The frontend policy's name for a group it can configure, else rustls's name.
+fn group_name(g: rustls::NamedGroup) -> Strng {
+	match g {
+		rustls::NamedGroup::X25519 => strng::literal!("X25519"),
+		rustls::NamedGroup::secp256r1 => strng::literal!("P-256"),
+		rustls::NamedGroup::secp384r1 => strng::literal!("P-384"),
+		rustls::NamedGroup::X25519MLKEM768 => strng::literal!("X25519_MLKEM768"),
+		rustls::NamedGroup::MLKEM1024 => strng::literal!("MLKEM1024"),
+		g => enum_name(g.as_str(), u16::from(g)),
+	}
+}
+
+fn enum_name(name: Option<&'static str>, value: u16) -> Strng {
+	match name {
+		Some(n) => strng::new(n),
+		None => strng::format!("0x{value:04x}"),
+	}
+}
+
 #[apply(schema!)]
 #[derive(cel::DynamicType, Eq, PartialEq)]
 pub struct IstioIdentity {
@@ -1310,4 +1429,75 @@ fn display_list<T: ToString>(i: &[T]) -> String {
 		.map(|id| id.to_string())
 		.collect::<Vec<String>>()
 		.join(",")
+}
+
+#[cfg(test)]
+mod handshake_info_tests {
+	use super::*;
+
+	#[test]
+	fn grease_values() {
+		for v in [0x0a0a, 0x1a1a, 0xfafa] {
+			assert!(is_grease(v), "{v:#06x}");
+		}
+		for v in [0x1302, 0x11ec, 0x001d, 0x0a1a, 0xc030] {
+			assert!(!is_grease(v), "{v:#06x}");
+		}
+	}
+
+	#[test]
+	fn names() {
+		// The Kubernetes API's frontend policy names (AgentgatewayPolicy), so a value can be
+		// compared with a configured one.
+		assert_eq!(
+			cipher_suite_name(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384),
+			"TLS13_AES_256_GCM_SHA384"
+		);
+		assert_eq!(
+			cipher_suite_name(rustls::CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384),
+			"TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+		);
+		assert_eq!(
+			cipher_suite_name(rustls::CipherSuite::from(0x1399)),
+			"0x1399"
+		);
+		for g in [
+			KeyExchangeGroup::X25519,
+			KeyExchangeGroup::P256,
+			KeyExchangeGroup::P384,
+			KeyExchangeGroup::X25519_MLKEM768,
+			KeyExchangeGroup::MLKEM1024,
+		] {
+			let named = match g {
+				KeyExchangeGroup::X25519 => rustls::NamedGroup::X25519,
+				KeyExchangeGroup::P256 => rustls::NamedGroup::secp256r1,
+				KeyExchangeGroup::P384 => rustls::NamedGroup::secp384r1,
+				KeyExchangeGroup::X25519_MLKEM768 => rustls::NamedGroup::X25519MLKEM768,
+				KeyExchangeGroup::MLKEM1024 => rustls::NamedGroup::MLKEM1024,
+			};
+			assert_eq!(group_name(named), g.as_str_name());
+		}
+		assert_eq!(group_name(rustls::NamedGroup::secp521r1), "secp521r1");
+		assert_eq!(group_name(rustls::NamedGroup::from(0x1399)), "0x1399");
+		// The standalone config takes the same names: TLS13_ is an alias there.
+		for (rustls_suite, policy) in [
+			(
+				rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
+				CipherSuite::TLS_AES_256_GCM_SHA384,
+			),
+			(
+				rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+				CipherSuite::TLS_CHACHA20_POLY1305_SHA256,
+			),
+			(
+				rustls::CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+				CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+			),
+		] {
+			let name = cipher_suite_name(rustls_suite);
+			let parsed: CipherSuite =
+				serde_json::from_value(serde_json::Value::String(name.to_string())).unwrap();
+			assert_eq!(parsed, policy, "{name}");
+		}
+	}
 }

@@ -169,7 +169,8 @@ func GenerateSupportedKinds(l gwv1.Listener, modelKinds []schema.GroupVersionKin
 		if l.TLS != nil && l.TLS.Mode != nil && *l.TLS.Mode == gwv1.TLSModeTerminate {
 			supported = append(supported, toRouteKind(wellknown.TCPRouteGVK))
 		}
-		// UDP route not support
+	case gwv1.UDPProtocolType:
+		supported = []gwv1.RouteGroupKind{toRouteKind(wellknown.UDPRouteGVK)}
 	case gwv1.ProtocolType(protocol.HBONE):
 		// HBONE is a tunnel terminator — routes attach to inner listeners, not here.
 		supported = []gwv1.RouteGroupKind{}

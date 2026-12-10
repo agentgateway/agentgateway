@@ -2241,10 +2241,15 @@ impl RequestGuardKind {
 	}
 
 	fn validate(&self) -> Result<(), String> {
-		if let RequestGuardKind::AzureContentSafety(acs) = self
-			&& let Some(at) = &acs.analyze_text
-		{
-			at.validate()?;
+		if let RequestGuardKind::AzureContentSafety(acs) = self {
+			if acs.analyze_text.is_none() && acs.detect_jailbreak.is_none() {
+				return Err(
+					"azureContentSafety: at least one of analyzeText or detectJailbreak must be set".into(),
+				);
+			}
+			if let Some(at) = &acs.analyze_text {
+				at.validate()?;
+			}
 		}
 		Ok(())
 	}
@@ -2724,9 +2729,16 @@ impl ResponseGuardKind {
 	}
 
 	fn validate(&self) -> Result<(), String> {
-		if let ResponseGuardKind::AzureContentSafety(acs) = self
-			&& let Some(at) = &acs.analyze_text
-		{
+		if let ResponseGuardKind::AzureContentSafety(acs) = self {
+			// detectJailbreak is request-only, so a response guard needs analyzeText.
+			if acs.detect_jailbreak.is_some() {
+				return Err(
+					"azureContentSafety.detectJailbreak is only supported on request guards".into(),
+				);
+			}
+			let Some(at) = &acs.analyze_text else {
+				return Err("azureContentSafety: analyzeText must be set on response guards".into());
+			};
 			at.validate()?;
 		}
 		Ok(())

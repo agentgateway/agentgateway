@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,24 +25,27 @@ struct OidcDiscoveryDocument {
 	token_endpoint_auth_methods_supported: Option<Vec<String>>,
 }
 
-struct PreparedOidcProvider {
-	issuer: String,
-	authorization_endpoint: ProviderEndpoint,
-	token_endpoint: ProviderEndpoint,
-	token_endpoint_auth: TokenEndpointAuth,
-	id_token_jwks: JwkSet,
+/// Provider metadata with every remote source already loaded.
+pub(crate) struct PreparedOidcProvider {
+	pub issuer: String,
+	pub authorization_endpoint: ProviderEndpoint,
+	pub token_endpoint: ProviderEndpoint,
+	pub token_endpoint_auth: TokenEndpointAuth,
+	pub id_token_jwks: JwkSet,
 }
 
-struct PreparedOidcPolicy {
-	provider: PreparedOidcProvider,
-	client_id: String,
-	client_secret: SecretString,
-	redirect_uri: RedirectUri,
-	scopes: Vec<String>,
-	session_ttl: Option<Duration>,
-	login: Option<OidcLogin>,
-	logout: Option<OidcLogout>,
-	credentials: OidcCredentials,
+/// An OIDC policy with every remote source already loaded and its endpoints validated.
+pub(crate) struct PreparedOidcPolicy {
+	pub provider: PreparedOidcProvider,
+	pub client_id: String,
+	pub client_secret: SecretString,
+	pub redirect_uri: RedirectUri,
+	pub scopes: Vec<String>,
+	pub authorization_params: BTreeMap<String, String>,
+	pub session_ttl: Option<Duration>,
+	pub login: Option<OidcLogin>,
+	pub logout: Option<OidcLogout>,
+	pub credentials: OidcCredentials,
 }
 
 /// Credentials an OIDC policy accepts.
@@ -166,6 +170,12 @@ pub struct LocalOidcConfig {
 	#[serde(default)]
 	pub scopes: Vec<String>,
 
+	/// Additional query parameters for the authorization request, for example
+	/// `{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the
+	/// gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.
+	#[serde(default)]
+	pub authorization_params: BTreeMap<String, String>,
+
 	/// Lifetime of the browser session cookie. Defaults to 7 days.
 	/// The effective expiry is capped at the ID token's `exp`.
 	#[serde(default, with = "crate::serdes::serde_dur_option")]
@@ -203,7 +213,7 @@ impl LocalOidcConfig {
 		self
 			.resolve(resources)
 			.await?
-			.compile(policy_id, oidc_cookie_encoder)
+			.compile(policy_id, oidc_cookie_encoder, Default::default())
 	}
 
 	async fn resolve(
@@ -221,61 +231,13 @@ impl LocalOidcConfig {
 			client_secret,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
 			credentials,
 		} = self;
-		let redirect_uri = RedirectUri::parse(redirect_uri)?;
-		let mut endpoints = vec![redirect_uri.callback_path.as_str()];
-		let mut login_destination = None;
-		for (name, endpoint, destination) in [
-			(
-				"login",
-				login.as_ref().map(|v| &v.path),
-				login.as_ref().and_then(|v| v.redirect.as_ref()),
-			),
-			(
-				"logout",
-				logout.as_ref().map(|v| &v.path),
-				logout.as_ref().and_then(|v| v.redirect.as_ref()),
-			),
-		] {
-			if let Some(endpoint) = endpoint {
-				let parsed = endpoint.parse::<http::uri::PathAndQuery>().ok();
-				if session::normalize_original_uri(parsed.as_ref()) != *endpoint
-					|| parsed.as_ref().is_none_or(|v| v.query().is_some())
-					|| endpoint.contains('#')
-					|| endpoints.contains(&endpoint.as_str())
-				{
-					return Err(Error::Config(format!(
-						"{name}.path must be a distinct local path without a query"
-					)));
-				}
-				endpoints.push(endpoint);
-			}
-			if let Some(destination) = destination {
-				let parsed = destination.parse::<http::uri::PathAndQuery>().ok();
-				if session::normalize_original_uri(parsed.as_ref()) != *destination
-					|| destination.contains('#')
-				{
-					return Err(Error::Config(format!(
-						"{name}.redirect must be a safe local path"
-					)));
-				}
-				if name == "login" {
-					login_destination = parsed;
-				}
-			}
-		}
-		// All endpoints are now known, including logout, which is validated after login.
-		if let Some(path) = login_destination
-			&& endpoints.contains(&path.path())
-		{
-			return Err(Error::Config(
-				"login.redirect must differ from the login, logout, and callback paths".into(),
-			));
-		}
+		let redirect_uri = validate_endpoints(redirect_uri, login.as_ref(), logout.as_ref())?;
 		let explicit_field_count = usize::from(authorization_endpoint.is_some())
 			+ usize::from(token_endpoint.is_some())
 			+ usize::from(jwks.is_some());
@@ -333,12 +295,73 @@ impl LocalOidcConfig {
 			client_secret,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
 			credentials: credentials.unwrap_or_default(),
 		})
 	}
+}
+
+/// Parses the redirect URI and checks that the login, logout, and callback paths are distinct
+/// local paths.
+pub(crate) fn validate_endpoints(
+	redirect_uri: String,
+	login: Option<&OidcLogin>,
+	logout: Option<&OidcLogout>,
+) -> Result<RedirectUri, Error> {
+	let redirect_uri = RedirectUri::parse(redirect_uri)?;
+	let mut endpoints = vec![redirect_uri.callback_path.as_str()];
+	let mut login_destination = None;
+	for (name, endpoint, destination) in [
+		(
+			"login",
+			login.map(|v| &v.path),
+			login.and_then(|v| v.redirect.as_ref()),
+		),
+		(
+			"logout",
+			logout.map(|v| &v.path),
+			logout.and_then(|v| v.redirect.as_ref()),
+		),
+	] {
+		if let Some(endpoint) = endpoint {
+			let parsed = endpoint.parse::<http::uri::PathAndQuery>().ok();
+			if session::normalize_original_uri(parsed.as_ref()) != *endpoint
+				|| parsed.as_ref().is_none_or(|v| v.query().is_some())
+				|| endpoint.contains('#')
+				|| endpoints.contains(&endpoint.as_str())
+			{
+				return Err(Error::Config(format!(
+					"{name}.path must be a distinct local path without a query"
+				)));
+			}
+			endpoints.push(endpoint);
+		}
+		if let Some(destination) = destination {
+			let parsed = destination.parse::<http::uri::PathAndQuery>().ok();
+			if session::normalize_original_uri(parsed.as_ref()) != *destination
+				|| destination.contains('#')
+			{
+				return Err(Error::Config(format!(
+					"{name}.redirect must be a safe local path"
+				)));
+			}
+			if name == "login" {
+				login_destination = parsed;
+			}
+		}
+	}
+	// All endpoints are now known, including logout, which is validated after login.
+	if let Some(path) = login_destination
+		&& endpoints.contains(&path.path())
+	{
+		return Err(Error::Config(
+			"login.redirect must differ from the login, logout, and callback paths".into(),
+		));
+	}
+	Ok(redirect_uri)
 }
 
 async fn discover_provider_metadata(
@@ -460,10 +483,11 @@ impl PreparedOidcProvider {
 }
 
 impl PreparedOidcPolicy {
-	fn compile(
+	pub(crate) fn compile(
 		self,
 		policy_id: PolicyId,
 		oidc_cookie_encoder: &crate::http::sessionpersistence::Encoder,
+		refresh_cache: super::RefreshCache,
 	) -> Result<OidcPolicy, Error> {
 		let (cookie_name, refresh_cookie_name, transaction_cookie_prefix) =
 			session::derive_cookie_names(&policy_id);
@@ -473,17 +497,27 @@ impl PreparedOidcPolicy {
 			client_secret,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
 			credentials,
 		} = self;
+		if let Some(param) = authorization_params.keys().find(|k| {
+			RESERVED_AUTHORIZATION_PARAMS
+				.iter()
+				.any(|reserved| k.eq_ignore_ascii_case(reserved))
+		}) {
+			return Err(Error::Config(format!(
+				"authorizationParams may not set {param}, which the gateway sets itself"
+			)));
+		}
 		let scopes = dedupe_scopes(scopes);
 		let token_endpoint_auth = provider.token_endpoint_auth;
 		let provider = Arc::new(provider.compile(client_id.clone())?);
 
 		Ok(OidcPolicy {
-			refresh_cache: Default::default(),
+			refresh_cache,
 			policy_id,
 			provider,
 			client: ClientConfig {
@@ -503,12 +537,24 @@ impl PreparedOidcPolicy {
 				encoder: oidc_cookie_encoder.clone(),
 			},
 			scopes,
+			authorization_params,
 			login,
 			logout,
 			credentials,
 		})
 	}
 }
+
+const RESERVED_AUTHORIZATION_PARAMS: &[&str] = &[
+	"response_type",
+	"client_id",
+	"redirect_uri",
+	"scope",
+	"state",
+	"nonce",
+	"code_challenge",
+	"code_challenge_method",
+];
 
 fn describe_file_inline_or_remote(source: &FileInlineOrRemote) -> String {
 	match source {

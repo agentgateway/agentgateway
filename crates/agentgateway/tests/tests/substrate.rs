@@ -1231,6 +1231,15 @@ async fn actor_ingress_reports_a_followers_own_wait_rather_than_the_leaders() {
 		let url = actor_url("my-actor", FOLLOWER_PATH);
 		async move { send_request(io, Method::GET, &url).await }
 	});
+	// Both requests hold parking permits once the follower reaches actor resolution.
+	let parked = &gateway.pi.metrics.substrate_request_parking_active;
+	tokio::time::timeout(Duration::from_secs(2), async {
+		while parked.get() != 2 {
+			tokio::time::sleep(Duration::from_millis(1)).await;
+		}
+	})
+	.await
+	.expect("follower should park while the leader is held in ResumeActor");
 	tokio::time::sleep(FOLLOWER_WAIT).await;
 	release.notify_one();
 

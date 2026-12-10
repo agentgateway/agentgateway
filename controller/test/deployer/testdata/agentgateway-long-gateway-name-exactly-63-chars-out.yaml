@@ -73,6 +73,7 @@ spec:
     metadata:
       annotations:
         checksum/config: fc5678ba92359577972aaaa85efec2259cd1aa1e474fcbada2d474bfcb9a6512
+        checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics
         prometheus.io/port: "15020"
@@ -113,6 +114,11 @@ spec:
             secretKeyRef:
               key: key
               name: very-long-gateway-name-that-is-exactly-sixty-three-b1cae6b4f8d3
+        - name: OIDC_COOKIE_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: key
+              name: very-long-gateway-name-that-is-exactly-sixty-three-d032dcc6140a
         - name: XDS_ADDRESS
           value: http://xds.cluster.local:9978
         - name: NAMESPACE

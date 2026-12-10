@@ -12,6 +12,7 @@ import {
 import { dump } from 'js-yaml';
 import {
 	AlertTriangle,
+	ArrowLeft,
 	CheckCircle2,
 	ChevronDown,
 	Code,
@@ -338,19 +339,47 @@ export function Tooltip(props: {
 	children: ReactNode;
 	side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
-	// A zero focus/blur delay makes the trigger call flushSync from inside focus events that
-	// React fires mid-commit (a drawer focusing itself or restoring focus); a tiny delay defers it.
-	const focusDelays = { focusDelay: 0.01, blurDelay: 0.01 };
+	const [hovered, setHovered] = useState(false);
+	const [focused, setFocused] = useState(false);
+	const wrapRef = useRef<HTMLSpanElement>(null);
+	// Only keyboard focus opens it; a dialog handing focus back after a click should not.
+	useEffect(() => {
+		const wrap = wrapRef.current;
+		if (!wrap) return;
+		const onFocus = (event: FocusEvent) =>
+			setFocused((event.target as HTMLElement).matches(':focus-visible'));
+		const onBlur = () => setFocused(false);
+		// A button focused by mouse becomes focus-visible on its first key press.
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape' && (event.target as HTMLElement).matches(':focus-visible')) {
+				setFocused(true);
+			}
+		};
+		wrap.addEventListener('focusin', onFocus);
+		wrap.addEventListener('focusout', onBlur);
+		wrap.addEventListener('keydown', onKey);
+		return () => {
+			wrap.removeEventListener('focusin', onFocus);
+			wrap.removeEventListener('focusout', onBlur);
+			wrap.removeEventListener('keydown', onKey);
+		};
+	}, []);
 	return (
 		<AntTooltip
 			motion={{ motionName: '' }}
 			title={formatTooltipContent(props.content)}
 			placement={props.side ?? 'top'}
 			arrow={false}
-			trigger={['hover', 'focus']}
-			{...focusDelays}
+			trigger={['hover']}
+			open={hovered || focused}
+			onOpenChange={open => {
+				setHovered(open);
+				if (!open) setFocused(false);
+			}}
 		>
-			<span className="tooltip-wrap">{props.children}</span>
+			<span ref={wrapRef} className="tooltip-wrap">
+				{props.children}
+			</span>
 		</AntTooltip>
 	);
 }
@@ -386,6 +415,9 @@ export function Drawer(props: {
 	footer?: ReactNode | ((requestClose: () => void, dirty: boolean) => ReactNode);
 	headerActions?: ReactNode;
 	onClose: () => void;
+	// Nested drawers with onBack show a back button that returns to the drawer below.
+	onBack?: () => void;
+	backLabel?: string;
 	variant?: 'default' | 'nested';
 	dirty?: boolean;
 	saving?: boolean;
@@ -497,9 +529,16 @@ export function Drawer(props: {
 	const [confirmClose, setConfirmClose] = useState(false);
 	const dirty = (props.dirty ?? formChanged) || rawEdited;
 
+	// Closing and going back both ask before discarding edits.
+	const pendingExit = useRef<(() => void) | null>(null);
+	function requestExit(exit: () => void) {
+		if (dirty && !props.saving) {
+			pendingExit.current = exit;
+			setConfirmClose(true);
+		} else exit();
+	}
 	function requestClose() {
-		if (dirty && !props.saving) setConfirmClose(true);
-		else props.onClose();
+		requestExit(props.onClose);
 	}
 
 	useEffect(() => {
@@ -543,6 +582,8 @@ export function Drawer(props: {
 
 	// A nested drawer gets its own transparent mask, so outside clicks close only it.
 	const nested = props.variant === 'nested';
+	const onBack = nested ? props.onBack : undefined;
+	// A back arrow replaces the close button; Escape and outside clicks go back one drawer.
 	return (
 		<>
 			<AntDrawer
@@ -554,8 +595,21 @@ export function Drawer(props: {
 				styles={nested ? { mask: { background: 'transparent' } } : undefined}
 				keyboard={!confirmClose}
 				closable={false}
-				title={<h3>{props.title}</h3>}
-				onClose={requestClose}
+				title={
+					<div className="drawer-title">
+						{onBack ? (
+							<Tooltip content={props.backLabel ?? 'Back'}>
+								<Button
+									aria-label={props.backLabel ?? 'Back'}
+									icon={<ArrowLeft size={17} />}
+									onClick={() => requestExit(onBack)}
+								/>
+							</Tooltip>
+						) : null}
+						<h3>{props.title}</h3>
+					</div>
+				}
+				onClose={onBack ? () => requestExit(onBack) : requestClose}
 				classNames={{
 					section: nested ? 'drawer nested' : 'drawer',
 					header: 'drawer-header',
@@ -578,9 +632,11 @@ export function Drawer(props: {
 								/>
 							</Tooltip>
 						) : null}
-						<Tooltip content="Close">
-							<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
-						</Tooltip>
+						{onBack ? null : (
+							<Tooltip content="Close">
+								<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
+							</Tooltip>
+						)}
 					</div>
 				}
 				footer={
@@ -662,7 +718,7 @@ export function Drawer(props: {
 					onCancel={() => setConfirmClose(false)}
 					onConfirm={() => {
 						setConfirmClose(false);
-						props.onClose();
+						(pendingExit.current ?? props.onClose)();
 					}}
 				>
 					<p>Your changes have not been saved and will be lost.</p>

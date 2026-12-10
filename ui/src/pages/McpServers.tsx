@@ -31,6 +31,7 @@ import { useStickyQueryParam } from '@/drawerRouteState';
 import {
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRuntimeInfo,
 	useUpsertConfigResource
 } from '@/hooks';
@@ -148,6 +149,10 @@ export function McpServersPage() {
 						target: structuredClone(linkedTarget.target)
 					}
 				: null;
+
+	const targetRows = targetQuery.data?.resources;
+	const editingRow = useLoadedRow(targetRows, 'mcp.target', activeEditing?.previousId);
+	const deletingRow = useLoadedRow(targetRows, 'mcp.target', deletingServer ?? undefined);
 
 	function openNewServer(endpoint?: string) {
 		setNewEndpoint(endpoint);
@@ -300,7 +305,7 @@ export function McpServersPage() {
 					onCancel={closeServerDrawer}
 					onSave={(value, previousId) => {
 						upsertResource.mutate(
-							{ kind: 'mcp.target', value, previousId },
+							{ kind: 'mcp.target', value, previousId, row: editingRow },
 							{
 								onSuccess: closeServerDrawer
 							}
@@ -367,7 +372,7 @@ export function McpServersPage() {
 					onCancel={() => setDeletingServer(null)}
 					onConfirm={() => {
 						deleteResource.mutate(
-							{ kind: 'mcp.target', id: deletingServer },
+							{ kind: 'mcp.target', id: deletingServer, row: deletingRow },
 							{
 								onSuccess: () => setDeletingServer(null)
 							}

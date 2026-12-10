@@ -1,0 +1,96 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-truncated_tool_call.json
+---
+event: event
+data: {"type":"response.created","sequence_number":1,"response":{"created_at":123,"id":"","model":"gpt-4.1-mini-2025-04-14","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.in_progress","sequence_number":2,"response":{"created_at":123,"id":"","model":"gpt-4.1-mini-2025-04-14","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":3,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":4,"output_index":1,"item":{"type":"function_call","arguments":"","call_id":"call_xxx","name":"get_weather","id":"","status":"in_progress"}}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":5,"item_id":"","output_index":1,"delta":"{\""}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":6,"item_id":"","output_index":1,"delta":"location"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":7,"item_id":"","output_index":1,"delta":"\":\""}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":8,"item_id":"","output_index":1,"delta":"L"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":9,"item_id":"","output_index":1,"delta":"lan"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":10,"item_id":"","output_index":1,"delta":"fair"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":11,"item_id":"","output_index":1,"delta":"pw"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":12,"item_id":"","output_index":1,"delta":"ll"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":13,"item_id":"","output_index":1,"delta":"g"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":14,"item_id":"","output_index":1,"delta":"wy"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":15,"item_id":"","output_index":1,"delta":"ng"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":16,"item_id":"","output_index":1,"delta":"yll"}
+
+event: event
+data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":17,"item_id":"","output_index":1,"arguments":"{\"location\":\"Llanfairpwllgwyngyll"}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":18,"output_index":1,"item":{"type":"function_call","arguments":"{\"location\":\"Llanfairpwllgwyngyll","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":19,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
+
+event: event
+data: {"type":"response.incomplete","sequence_number":20,"response":{"created_at":123,"id":"","incomplete_details":{"reason":"max_tokens"},"model":"gpt-4.1-mini-2025-04-14","object":"response","output":[{"type":"message","content":[],"id":"","role":"assistant","status":"completed"},{"type":"function_call","arguments":"{\"location\":\"Llanfairpwllgwyngyll","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}],"status":"incomplete","usage":{"input_tokens":103,"input_tokens_details":{"cached_tokens":0},"output_tokens":12,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":115}}}
+
+
+
+{
+  "input_tokens": 103,
+  "output_tokens": 12,
+  "total_tokens": 115,
+  "reasoning_tokens": 0,
+  "cached_input_tokens": 0,
+  "service_tier": "default",
+  "provider_model": "gpt-4.1-mini-2025-04-14",
+  "response_id": "chatcmpl-EqXGYmRVAj9Qyncw54gZPA5Wgx6A4",
+  "finish_reasons": [
+    "length"
+  ],
+  "completion": [
+    ""
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "call_nPAsmRv9UQUnbunCYqeStx19",
+          "name": "get_weather",
+          "arguments": "{\"location\":\"Llanfairpwllgwyngyll"
+        }
+      ],
+      "finish_reason": "incomplete"
+    }
+  ]
+}

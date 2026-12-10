@@ -1,0 +1,26 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/detect/stream-gemini-interactions
+---
+event: interaction.created
+data: {"interaction":{"id":"v1_interaction_123","object":"interaction","model":"gemini-3.5-flash-lite"},"event_type":"interaction.created"}
+
+event: step.delta
+data: {"index":0,"delta":{"text":"Hello, friend! Hi.","type":"text"},"event_type":"step.delta"}
+
+event: interaction.completed
+data: {"interaction":{"id":"v1_interaction_123","status":"completed","usage":{"total_tokens":13,"total_input_tokens":7,"input_tokens_by_modality":[{"modality":"text","tokens":7}],"total_cached_tokens":2,"total_output_tokens":6,"total_tool_use_tokens":0,"total_thought_tokens":3,"initial_input_tokens":7},"created":"2026-12-08T00:37:01Z","updated":"2026-12-08T00:37:01Z","service_tier":"standard","object":"interaction","model":"gemini-3.5-flash-lite"},"event_type":"interaction.completed"}
+
+event: done
+data: [DONE]
+
+
+{
+  "input_tokens": 7,
+  "output_tokens": 6,
+  "total_tokens": 13,
+  "reasoning_tokens": 3,
+  "cached_input_tokens": 2,
+  "service_tier": "standard",
+  "provider_model": "gemini-3.5-flash-lite"
+}

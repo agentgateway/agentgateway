@@ -124,6 +124,7 @@ fn test_policy() -> OidcPolicy {
 		redirect_uri: test_redirect_uri(),
 		session,
 		scopes: vec!["openid".into(), "profile".into()],
+		authorization_params: Default::default(),
 		credentials: Default::default(),
 	}
 }
@@ -241,6 +242,7 @@ fn explicit_local_oidc_config() -> LocalOidcConfig {
 		client_secret: SecretString::new("client-secret".into()),
 		redirect_uri: test_redirect_uri().redirect_uri,
 		scopes: vec!["profile".into(), "email".into()],
+		authorization_params: Default::default(),
 		session_ttl: None,
 		login: None,
 		logout: None,
@@ -815,10 +817,16 @@ async fn apply_redirects_unauthenticated_requests_to_login() {
 		let mut policy = test_policy();
 		policy.session.secure = CookieSecureMode::Auto;
 		policy.redirect_uri = RedirectUri::parse(redirect_uri.to_string()).expect("redirect uri");
+		policy.authorization_params = [("access_type".to_string(), "offline".to_string())].into();
 		let mut req = request(Method::GET, request_uri, Some(accept));
 
 		let response = direct_response(test_helpers::test_policy(&policy, &mut req).await);
 		assert_eq!(response.status(), ::http::StatusCode::FOUND, "{name}");
+		assert_eq!(
+			query_param(&redirect_location(&response), "access_type"),
+			"offline",
+			"{name}"
+		);
 
 		let location = response
 			.headers()
@@ -1911,6 +1919,7 @@ async fn local_oidc_config_compiles_supported_provider_sources() {
 				client_secret: SecretString::new("client-secret".into()),
 				redirect_uri: "http://localhost:3000/oauth/callback".into(),
 				scopes: vec![],
+				authorization_params: Default::default(),
 				session_ttl: None,
 				login: None,
 				logout: None,
@@ -1992,6 +2001,7 @@ async fn discovery_rejects_relative_provider_endpoints() {
 		client_secret: SecretString::new("client-secret".into()),
 		redirect_uri: "http://localhost:3000/oauth/callback".into(),
 		scopes: vec![],
+		authorization_params: Default::default(),
 		session_ttl: None,
 		login: None,
 		logout: None,
@@ -2061,6 +2071,7 @@ async fn local_oidc_config_rejects_invalid_configuration() {
 				client_secret: SecretString::new("client-secret".into()),
 				redirect_uri: "http://localhost:3000/oauth/callback".into(),
 				scopes: vec![],
+				authorization_params: Default::default(),
 				session_ttl: None,
 				login: None,
 				logout: None,
@@ -2093,6 +2104,7 @@ async fn local_oidc_config_rejects_invalid_configuration() {
 				client_secret: SecretString::new("client-secret".into()),
 				redirect_uri: "http://localhost:3000/oauth/callback".into(),
 				scopes: vec![],
+				authorization_params: Default::default(),
 				session_ttl: None,
 				login: None,
 				logout: None,

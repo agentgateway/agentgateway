@@ -1,0 +1,4 @@
+data: {"responseId":"gemini-stream-max-tokens","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"Paris began as Lutetia, "}]}}],"usageMetadata":{"promptTokenCount":9,"totalTokenCount":9}}
+
+data: {"responseId":"gemini-stream-max-tokens","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"a Roman town on the Seine"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":16,"totalTokenCount":25}}
+

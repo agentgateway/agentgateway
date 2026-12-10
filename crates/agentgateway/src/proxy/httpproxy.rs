@@ -315,7 +315,7 @@ async fn apply_request_policies(
 		.as_ref()
 		.is_some_and(|c| c.request.as_ref().is_some_and(|r| r.decompress.is_some()))
 	{
-		l.cel.ctx().maybe_buffer_request_body(req).await;
+		l.cel.ctx().maybe_buffer_request_body(req).await?;
 	}
 	// Capture Accept-Encoding before the request header modifier may strip it for the upstream.
 	rp.response_compressor =
@@ -1002,7 +1002,12 @@ impl HTTPProxy {
 		gateway_policies.register_cel_expressions(log.cel.ctx());
 		// This is unfortunate but we record the request twice possibly; we want to record it as early as possible
 		// (for logging, etc) and also after we register the expressions since new fields may be available.
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log
+			.cel
+			.ctx()
+			.maybe_buffer_request_body(&mut req)
+			.await
+			.snapshot_on_err(log, &mut req)?;
 
 		apply_gateway_policies(
 			&gateway_policies,
@@ -1093,7 +1098,12 @@ impl HTTPProxy {
 				.extensions_mut()
 				.get_or_insert_with(|| crate::transport::BufferLimit::new(llm::DEFAULT_BUFFER_LIMIT));
 		}
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log
+			.cel
+			.ctx()
+			.maybe_buffer_request_body(&mut req)
+			.await
+			.snapshot_on_err(log, &mut req)?;
 		if let Ok(Some(selected_backend)) = selected_backend.as_ref() {
 			let backend = &selected_backend.backend.backend;
 			let info = backend.backend_info();
@@ -1151,7 +1161,12 @@ impl HTTPProxy {
 		)
 		.await
 		.snapshot_on_err(log, &mut req)?;
-		log.cel.ctx().maybe_buffer_request_body(&mut req).await;
+		log
+			.cel
+			.ctx()
+			.maybe_buffer_request_body(&mut req)
+			.await
+			.snapshot_on_err(log, &mut req)?;
 		log.health_policy = backend_policies.health.clone();
 		log.backend_info = Some(selected_backend.backend.backend.backend_info());
 		if let Some(bp) = selected_backend.backend.backend.backend_protocol() {
@@ -1510,15 +1525,14 @@ impl HTTPProxy {
 			if let Some(f) = &tp.config.filter {
 				log.cel.cel_context.register_log_expression(f.as_ref());
 			}
-			// Re-apply request so any newly required attributes are captured before sampling
 		}
-		log.cel.ctx().maybe_buffer_request_body(req).await;
 
 		let trace_parent = trc::TraceParent::from_request(req);
-		let (trace_sampled, trace_decision) = sampler.trace_sampled(req, trace_parent.as_ref());
-		dtrace::trace(|trace| trace.trace_sampling(trace_decision));
 		// Recorded even when unsampled so the access log can still correlate by trace id
 		log.incoming_span = trace_parent.clone();
+		log.cel.ctx().maybe_buffer_request_body(req).await?;
+		let (trace_sampled, trace_decision) = sampler.trace_sampled(req, trace_parent.as_ref());
+		dtrace::trace(|trace| trace.trace_sampling(trace_decision));
 
 		// Use dynamic tracer from frontend policy if available, otherwise use static tracer
 		if trace_sampled {
@@ -3018,7 +3032,7 @@ async fn make_backend_call(
 			))
 			.await?;
 		}
-		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await;
+		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await?;
 	}
 	set_backend_cel_context(
 		&mut req,

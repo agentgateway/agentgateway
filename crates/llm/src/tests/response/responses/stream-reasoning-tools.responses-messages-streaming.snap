@@ -1,0 +1,75 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/responses/stream-reasoning-tools.json
+---
+event: message_start
+data: {"type":"message_start","message":{"id":"","type":"message","role":"assistant","content":[],"model":"gpt-5-mini-2025-08-07","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_0m5XTkq6comyj3r4SONpBTXZ","name":"get_weather","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"location\":\"Lima\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call_EhD84f4ZTehLjOmF8AP5r0ph","name":"get_time","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"location\":\"Lima\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":1}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":108,"output_tokens":390}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+
+
+{
+  "input_tokens": 108,
+  "output_tokens": 390,
+  "total_tokens": 498,
+  "reasoning_tokens": 320,
+  "cache_creation_input_tokens": 0,
+  "cache_creation_12h_input_tokens": 0,
+  "cached_input_tokens": 0,
+  "service_tier": "default",
+  "provider_model": "gpt-5-mini-2025-08-07",
+  "response_id": "resp_04514a3fdc7656c3016b0fadf2eec887d29b96e42a4f96479a",
+  "finish_reasons": [
+    "stop"
+  ],
+  "completion": [
+    ""
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "call_0m5XTkq6comyj3r4SONpBTXZ",
+          "name": "get_weather",
+          "arguments": {
+            "location": "Lima"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "call_EhD84f4ZTehLjOmF8AP5r0ph",
+          "name": "get_time",
+          "arguments": {
+            "location": "Lima"
+          }
+        }
+      ],
+      "finish_reason": "tool_use"
+    }
+  ]
+}

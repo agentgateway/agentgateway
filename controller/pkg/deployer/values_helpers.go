@@ -34,28 +34,38 @@ var (
 // 2. the ports exposed on the proxy service
 func GetPortsValues(gw *collections.GatewayForDeployer, noListenersDummyPort int32) []HelmPort {
 	gwPorts := []HelmPort{}
-	listenerPorts := gw.Ports.List()
+	type listenerPort struct {
+		port     int32
+		name     string
+		protocol string
+	}
+	var listenerPorts []listenerPort
+	for _, port := range gw.Ports.List() {
+		listenerPorts = append(listenerPorts, listenerPort{port, GenerateListenerNameFromPort(port), "TCP"})
+	}
+	for _, port := range gw.UDPPorts.List() {
+		listenerPorts = append(listenerPorts, listenerPort{port, fmt.Sprintf("udp~%d", port), "UDP"})
+	}
 
 	// Add ports from Gateway listeners
-	for _, port := range listenerPorts {
+	for _, lp := range listenerPorts {
 		// Internal binds are routing-only; they open no socket and must not be exposed
 		// via a Service port or container port.
-		if gw.InternalPorts.Contains(port) {
+		if lp.protocol == "TCP" && gw.InternalPorts.Contains(lp.port) {
 			continue
 		}
-		portName := GenerateListenerNameFromPort(port)
-		if err := validateListenerPortForParent(port); err != nil {
+		if err := validateListenerPortForParent(lp.port); err != nil {
 			// skip invalid ports; statuses are handled in the translator
 			logger.Error("skipping port", "gateway", gw.ResourceName(), "error", err)
 			continue
 		}
-		gwPorts = AppendPortValue(gwPorts, port, portName)
+		gwPorts = AppendPortValue(gwPorts, lp.port, lp.name, lp.protocol)
 	}
 
 	if len(listenerPorts) == 0 && noListenersDummyPort != 0 {
 		port := noListenersDummyPort
 		portName := GenerateListenerNameFromPort(port)
-		gwPorts = AppendPortValue(gwPorts, port, portName)
+		gwPorts = AppendPortValue(gwPorts, port, portName, "TCP")
 	}
 
 	return gwPorts
@@ -96,13 +106,12 @@ func SanitizePortName(name string) string {
 	return str
 }
 
-func AppendPortValue(gwPorts []HelmPort, port int32, name string) []HelmPort {
-	if slices.IndexFunc(gwPorts, func(p HelmPort) bool { return *p.Port == port }) != -1 {
+func AppendPortValue(gwPorts []HelmPort, port int32, name string, protocol string) []HelmPort {
+	if slices.IndexFunc(gwPorts, func(p HelmPort) bool { return *p.Port == port && *p.Protocol == protocol }) != -1 {
 		return gwPorts
 	}
 
 	portName := SanitizePortName(name)
-	protocol := "TCP"
 
 	return append(gwPorts, HelmPort{
 		Port:       &port,

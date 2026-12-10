@@ -9,13 +9,15 @@ use crate::{AIError, RouteType, apply};
 const ANTHROPIC_VERSION: &str = "vertex-2023-10-16";
 
 // Betas Vertex accepts for Anthropic models; it rejects the request if any other value is sent.
-// Checked against Vertex 2026-11-13. AGENTGATEWAY_VERTEX_ANTHROPIC_BETA_HEADERS replaces this list,
+// AGENTGATEWAY_VERTEX_ANTHROPIC_BETA_HEADERS replaces this list,
 // and `default` in it expands to this list.
 const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"afk-mode-2026-01-31",
 	"auto-mode-classifier-2026-07-16",
 	"claude-code-20250219",
 	"compact-2026-01-12",
+	"compact-2026-09-04",
+	"computer-use-2024-10-22",
 	"computer-use-2025-01-24",
 	"computer-use-2025-11-24",
 	"context-1m-2025-08-07",
@@ -23,11 +25,15 @@ const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"dangerous-tool-use-2026-09-03",
 	"effort-2025-11-24",
 	"fallback-credit-2026-06-01",
+	"fallback-credit-2026-07-01",
 	"fine-grained-tool-streaming-2025-05-14",
+	"inline-tools-2026-09-15",
 	"interleaved-thinking-2025-05-14",
 	"mid-conversation-output-config-2026-07-01",
 	"mid-conversation-system-2026-04-07",
+	"mid-conversation-system-clear-at-2026-08-21",
 	"mid-conversation-tool-changes-2026-07-01",
+	"model-context-window-exceeded-2025-08-26",
 	"oauth-2025-04-20",
 	"output-128k-2025-02-19",
 	"pdfs-2024-09-25",
@@ -37,6 +43,8 @@ const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"structured-outputs-2025-11-13",
 	"structured-outputs-2025-12-15",
 	"task-budgets-2026-03-13",
+	"thinking-binding-controls-2026-08-01",
+	"thinking-display-updates-2026-08-18",
 	"thinking-token-count-2026-05-13",
 	"token-counting-2024-11-01",
 	"token-efficient-tools-2025-02-19",

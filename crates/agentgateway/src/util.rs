@@ -34,6 +34,7 @@ pub struct WatchedFiles {
 pub struct WatchFilesOptions {
 	reload_on_disappearance: bool,
 	close_on_removal: bool,
+	debounce: Option<Duration>,
 }
 
 impl WatchFilesOptions {
@@ -44,6 +45,12 @@ impl WatchFilesOptions {
 
 	pub fn close_on_removal(mut self, close: bool) -> Self {
 		self.close_on_removal = close;
+		self
+	}
+
+	#[cfg(test)]
+	pub(crate) fn debounce(mut self, duration: Duration) -> Self {
+		self.debounce = Some(duration);
 		self
 	}
 }
@@ -80,7 +87,7 @@ pub fn watch_files_with_options(
 	let notify_config =
 		notify::Config::default().with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
 	let debounce_config = notify_debouncer_full::Config::default()
-		.with_timeout(Duration::from_millis(250))
+		.with_timeout(options.debounce.unwrap_or(Duration::from_millis(250)))
 		.with_notify_config(notify_config);
 	let mut watcher = notify_debouncer_full::new_debouncer_opt::<_, RecommendedWatcher, _>(
 		debounce_config,
@@ -658,7 +665,11 @@ mod tests {
 		symlink("..2024", dir.path().join("..data")).unwrap();
 		symlink("..data/price.json", dir.path().join("price.json")).unwrap();
 
-		let mut watched = watch_files(vec![dir.path().join("price.json")]).unwrap();
+		let mut watched = watch_files_with_options(
+			vec![dir.path().join("price.json")],
+			WatchFilesOptions::default().debounce(Duration::from_millis(10)),
+		)
+		.unwrap();
 
 		fs_err::tokio::create_dir(&v2).await.unwrap();
 		fs_err::tokio::write(v2.join("price.json"), "{\"version\":2}")

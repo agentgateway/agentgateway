@@ -30,6 +30,7 @@ var AllCRDs = []schema.GroupVersionResource{
 	gvr.HTTPRoute,
 	gvr.GRPCRoute,
 	wellknown.TCPRouteGVR,
+	wellknown.UDPRouteGVR,
 	gvr.TLSRoute,
 	gvr.ReferenceGrant,
 	gvr.BackendTLSPolicy,

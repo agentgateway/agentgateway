@@ -542,7 +542,7 @@ fn select_tcp_backend(route: &TCPRoute) -> Option<TCPRouteBackendReference> {
 		.cloned()
 }
 
-fn resolve_backend(
+pub(super) fn resolve_backend(
 	b: TCPRouteBackendReference,
 	pi: &ProxyInputs,
 ) -> Result<TCPRouteBackend, ProxyError> {

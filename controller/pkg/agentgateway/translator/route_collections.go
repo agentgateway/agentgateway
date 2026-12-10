@@ -464,6 +464,7 @@ func AgwRouteCollection(
 	grpcRouteCol krt.Collection[*gwv1.GRPCRoute],
 	tcpRouteCol krt.Collection[*gwv1.TCPRoute],
 	tlsRouteCol krt.Collection[*gwv1.TLSRoute],
+	udpRouteCol krt.Collection[*gwv1.UDPRoute],
 	inputs RouteContextInputs,
 	krtopts krtutil.KrtOptions,
 ) (krt.Collection[agwir.AgwResource], krt.Collection[*plugins.RouteAttachment], krt.Collection[*utils.AncestorBackend]) {
@@ -602,6 +603,21 @@ func AgwRouteCollection(
 		})
 	status.RegisterStatus(queue, tlsRouteStatus, GetStatus)
 
+	udpRouteStatus, udpRoutes := createRouteCollectionGeneric(udpRouteCol, inputs, krtopts, "translator/UDPRoutes",
+		func(ctx RouteContext, obj *gwv1.UDPRoute) (RouteContext, iter.Seq2[AgwUDPRoute, *reporter.RouteCondition]) {
+			return ctx, func(yield func(AgwUDPRoute, *reporter.RouteCondition) bool) {
+				for n, r := range obj.Spec.Rules {
+					res, err := ConvertUDPRouteToAgw(ctx, r, obj, n)
+					if !yield(AgwUDPRoute{UDPRoute: res}, err) {
+						return
+					}
+				}
+			}
+		}, func(status gwv1.RouteStatus) gwv1.UDPRouteStatus {
+			return gwv1.UDPRouteStatus{RouteStatus: status}
+		})
+	status.RegisterStatus(queue, udpRouteStatus, GetStatus)
+
 	routes := krt.JoinCollection(
 		[]krt.Collection[agwir.AgwResource]{
 			httpRoutes,
@@ -610,6 +626,7 @@ func AgwRouteCollection(
 			grpcRoutes,
 			tcpRoutes,
 			tlsRoutes,
+			udpRoutes,
 		},
 		krtopts.ToOptions("translator/Routes")...,
 	)
@@ -620,6 +637,7 @@ func AgwRouteCollection(
 		gatewayRouteAttachmentCollection(inputs, grpcRouteCol, wellknown.GRPCRouteGVK, krtopts),
 		gatewayRouteAttachmentCollection(inputs, tlsRouteCol, wellknown.TLSRouteGVK, krtopts),
 		gatewayRouteAttachmentCollection(inputs, tcpRouteCol, wellknown.TCPRouteGVK, krtopts),
+		gatewayRouteAttachmentCollection(inputs, udpRouteCol, wellknown.UDPRouteGVK, krtopts),
 	}, krtopts.ToOptions("translator/RouteAttachments")...)
 
 	ancestorBackends := krt.JoinCollection([]krt.Collection[*utils.AncestorBackend]{
@@ -648,6 +666,12 @@ func AgwRouteCollection(
 				return r.BackendRefs
 			})
 		}, krtopts.ToOptions("translator/TCPAncestors")...),
+		krt.NewManyCollection(udpRouteCol, func(krtctx krt.HandlerContext, obj *gwv1.UDPRoute) []*utils.AncestorBackend {
+			ctx := inputs.WithCtx(krtctx)
+			return extractAncestorBackends(ctx, obj, wellknown.UDPRouteGVK, obj.Spec.Rules, func(r gwv1.UDPRouteRule) []gwv1.BackendRef {
+				return r.BackendRefs
+			})
+		}, krtopts.ToOptions("translator/UDPAncestors")...),
 	}, krtopts.ToOptions("translator/RouteAncestorBackends")...)
 
 	return routes, routeAttachments, ancestorBackends
@@ -822,6 +846,12 @@ func resourceMapper(t any, parent RouteParentReference) *api.Resource {
 		}
 
 		return ToAgwResource(AgwTCPRoute{TCPRoute: inner})
+	case AgwUDPRoute:
+		// safety: a shallow clone is ok because we only modify top level fields
+		inner := protomarshal.ShallowClone(tt.UDPRoute)
+		inner.ListenerKey = parent.ListenerKey
+		inner.Key += routeKeySuffix(parent)
+		return ToAgwResource(AgwUDPRoute{UDPRoute: inner})
 	case AgwRoute:
 		// safety: a shallow clone is ok because we only modify a top level field (Key)
 		inner := protomarshal.ShallowClone(tt.Route)
@@ -1068,6 +1098,7 @@ func RouteParentRefsCollection(
 	grpcRouteCol krt.Collection[*gwv1.GRPCRoute],
 	tcpRouteCol krt.Collection[*gwv1.TCPRoute],
 	tlsRouteCol krt.Collection[*gwv1.TLSRoute],
+	udpRouteCol krt.Collection[*gwv1.UDPRoute],
 	models krt.Collection[*agentgateway.AgentgatewayModel],
 	krtopts krtutil.KrtOptions,
 ) krt.Collection[RouteParentRefs] {
@@ -1076,6 +1107,7 @@ func RouteParentRefsCollection(
 		routeParentRefsCollection(inputs, grpcRouteCol, wellknown.GRPCRouteGVK, krtopts),
 		routeParentRefsCollection(inputs, tcpRouteCol, wellknown.TCPRouteGVK, krtopts),
 		routeParentRefsCollection(inputs, tlsRouteCol, wellknown.TLSRouteGVK, krtopts),
+		routeParentRefsCollection(inputs, udpRouteCol, wellknown.UDPRouteGVK, krtopts),
 		routeParentRefsCollection(inputs, models, wellknown.AgentgatewayModelGVK, krtopts),
 	}
 	if inputs.Collections != nil {

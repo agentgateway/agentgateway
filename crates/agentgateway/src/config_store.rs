@@ -1,13 +1,14 @@
 use std::fmt;
 use std::str::FromStr;
+use std::time::Duration;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::postgres::PgListener;
+use sqlx::postgres::{PgConnectOptions, PgListener, PgPoolOptions};
 use sqlx::types::Json;
-use sqlx::{PgPool, Postgres, Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{Acquire, Connection, PgPool, Postgres, Row, Sqlite, SqlitePool, Transaction};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
@@ -83,6 +84,8 @@ pub enum ConfigResourceError {
 	NotFound(String),
 	#[error("config store changed during validation (expected generation {expected}, found {found})")]
 	GenerationConflict { expected: i64, found: i64 },
+	#[error("{0}")]
+	StaleRevision(String),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -258,13 +261,37 @@ impl ConfigResourceStore {
 			DatabasePool::Postgres(pool) => {
 				setup_postgres_schema(pool).await?;
 				let notification_id = uuid::Uuid::new_v4().to_string();
-				let mut listener = PgListener::connect_with(pool).await?;
-				listener.listen(POSTGRES_CHANGE_CHANNEL).await?;
+				let listener_options = pool.connect_options();
+				let mut listener = connect_listener(&listener_options).await?;
 				let listener_change_tx = change_tx.clone();
 				let listener_notification_id = notification_id.clone();
 				tokio::spawn(async move {
 					loop {
-						match listener.try_recv().await {
+						let Ok(recv) = tokio::time::timeout(LISTEN_PING_INTERVAL, listener.try_recv()).await
+						else {
+							// A half-open connection never fails a read, so an idle listener is pinged.
+							let ping = tokio::time::timeout(LISTEN_PING_TIMEOUT, async {
+								listener.acquire().await?.ping().await
+							})
+							.await;
+							if matches!(ping, Ok(Ok(()))) {
+								continue;
+							}
+							warn!("postgres config change listener is unresponsive; reconnecting");
+							listener = loop {
+								match connect_listener(&listener_options).await {
+									Ok(listener) => break listener,
+									Err(err) => {
+										error!(?err, "failed to reconnect postgres config change listener");
+										tokio::time::sleep(Duration::from_secs(1)).await;
+									},
+								}
+							};
+							// Notifications sent while the connection was dead are lost.
+							let _ = listener_change_tx.send(());
+							continue;
+						};
+						match recv {
 							Ok(Some(notification)) => {
 								if notification.payload() != listener_notification_id {
 									let _ = listener_change_tx.send(());
@@ -2888,6 +2915,32 @@ async fn setup_postgres_schema(pool: &PgPool) -> anyhow::Result<()> {
 const MIGRATIONS_TABLE: &str = "_agentgateway_config_migrations";
 const POSTGRES_CHANGE_CHANNEL: &str = "agentgateway_config_changed";
 
+/// How long the change listener may be idle before its connection is pinged.
+const LISTEN_PING_INTERVAL: Duration = if cfg!(test) {
+	Duration::from_millis(200)
+} else {
+	Duration::from_secs(30)
+};
+const LISTEN_PING_TIMEOUT: Duration = if cfg!(test) {
+	Duration::from_secs(1)
+} else {
+	Duration::from_secs(5)
+};
+
+/// Connects the change listener on its own single-connection pool, so connecting never waits
+/// on dead idle connections in the shared pool.
+async fn connect_listener(options: &PgConnectOptions) -> Result<PgListener, sqlx::Error> {
+	let pool = PgPoolOptions::new()
+		.max_connections(1)
+		.max_lifetime(None)
+		.idle_timeout(None)
+		.connect_with(options.clone())
+		.await?;
+	let mut listener = PgListener::connect_with(&pool).await?;
+	listener.listen(POSTGRES_CHANGE_CHANNEL).await?;
+	Ok(listener)
+}
+
 #[cfg(test)]
 mod tests {
 	use serde_json::json;
@@ -2913,6 +2966,78 @@ mod tests {
 			id: id.to_string(),
 			value: json!({"name": id, "provider": "openAI"}),
 		}
+	}
+
+	/// The listener's connection goes half-open: the server stops answering but the socket
+	/// never closes. Runs against `AGW_TEST_POSTGRES_URL`, and is skipped when it is unset.
+	#[tokio::test]
+	async fn half_open_listener_signals_change() {
+		let Some(url) = std::env::var("AGW_TEST_POSTGRES_URL")
+			.ok()
+			.filter(|url| !url.is_empty())
+		else {
+			assert!(
+				std::env::var("AGW_TEST_REQUIRE_POSTGRES")
+					.unwrap_or_default()
+					.is_empty(),
+				"AGW_TEST_REQUIRE_POSTGRES is set, but AGW_TEST_POSTGRES_URL is not"
+			);
+			return;
+		};
+		let server = PgConnectOptions::from_str(&url).expect("invalid AGW_TEST_POSTGRES_URL");
+		let db = format!("agw_config_{}", uuid::Uuid::new_v4().simple());
+		let admin = PgPool::connect_with(server.clone()).await.unwrap();
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {db}")))
+			.execute(&admin)
+			.await
+			.unwrap();
+		admin.close().await;
+		let server = server.database(&db);
+
+		// Forwards to Postgres until tripped, then stops forwarding on the connections open at
+		// that moment while keeping them open. Later connections are forwarded normally.
+		let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let proxy_port = proxy.local_addr().unwrap().port();
+		let upstream = format!("{}:{}", server.get_host(), server.get_port());
+		let (trip, _) = tokio::sync::broadcast::channel::<()>(1);
+		let proxy_trip = trip.clone();
+		tokio::spawn(async move {
+			loop {
+				let (mut client, _) = proxy.accept().await.unwrap();
+				let mut tripped = proxy_trip.subscribe();
+				let upstream = upstream.clone();
+				tokio::spawn(async move {
+					let mut server = tokio::net::TcpStream::connect(upstream).await.unwrap();
+					tokio::select! {
+						_ = tokio::io::copy_bidirectional(&mut client, &mut server) => {},
+						_ = tripped.recv() => std::future::pending().await,
+					}
+				});
+			}
+		});
+
+		let proxied = PgPool::connect_with(server.clone().host("127.0.0.1").port(proxy_port))
+			.await
+			.unwrap();
+		let store = ConfigResourceStore::from_pool(DatabasePool::Postgres(proxied))
+			.await
+			.unwrap();
+		let mut changes = store.subscribe_changes();
+		let writer = ConfigResourceStore::from_pool(DatabasePool::Postgres(
+			PgPool::connect_with(server).await.unwrap(),
+		))
+		.await
+		.unwrap();
+
+		trip.send(()).unwrap();
+		writer
+			.upsert_prepared(vec![test_provider("half-open")], None)
+			.await
+			.unwrap();
+		tokio::time::timeout(Duration::from_secs(10), changes.changed())
+			.await
+			.expect("half-open listener should be detected and signal a change")
+			.unwrap();
 	}
 
 	async fn file_backed_store(dir: &tempfile::TempDir) -> ConfigResourceStore {

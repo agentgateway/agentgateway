@@ -8,44 +8,44 @@ import (
 	context "context"
 	reflect "reflect"
 
-	jose "github.com/go-jose/go-jose/v4"
+	remotehttp "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 	gomock "github.com/golang/mock/gomock"
 )
 
-// MockJwksHttpClient is a mock of JwksHttpClient interface.
-type MockJwksHttpClient struct {
+// MockHttpClient is a mock of HttpClient interface.
+type MockHttpClient struct {
 	ctrl     *gomock.Controller
-	recorder *MockJwksHttpClientMockRecorder
+	recorder *MockHttpClientMockRecorder
 }
 
-// MockJwksHttpClientMockRecorder is the mock recorder for MockJwksHttpClient.
-type MockJwksHttpClientMockRecorder struct {
-	mock *MockJwksHttpClient
+// MockHttpClientMockRecorder is the mock recorder for MockHttpClient.
+type MockHttpClientMockRecorder struct {
+	mock *MockHttpClient
 }
 
-// NewMockJwksHttpClient creates a new mock instance.
-func NewMockJwksHttpClient(ctrl *gomock.Controller) *MockJwksHttpClient {
-	mock := &MockJwksHttpClient{ctrl: ctrl}
-	mock.recorder = &MockJwksHttpClientMockRecorder{mock}
+// NewMockHttpClient creates a new mock instance.
+func NewMockHttpClient(ctrl *gomock.Controller) *MockHttpClient {
+	mock := &MockHttpClient{ctrl: ctrl}
+	mock.recorder = &MockHttpClientMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockJwksHttpClient) EXPECT() *MockJwksHttpClientMockRecorder {
+func (m *MockHttpClient) EXPECT() *MockHttpClientMockRecorder {
 	return m.recorder
 }
 
-// FetchJwks mocks base method.
-func (m *MockJwksHttpClient) FetchJwks(ctx context.Context, jwksURL string) (jose.JSONWebKeySet, error) {
+// Fetch mocks base method.
+func (m *MockHttpClient) Fetch(ctx context.Context, target remotehttp.FetchTarget) ([]byte, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FetchJwks", ctx, jwksURL)
-	ret0, _ := ret[0].(jose.JSONWebKeySet)
+	ret := m.ctrl.Call(m, "Fetch", ctx, target)
+	ret0, _ := ret[0].([]byte)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// FetchJwks indicates an expected call of FetchJwks.
-func (mr *MockJwksHttpClientMockRecorder) FetchJwks(ctx, jwksURL interface{}) *gomock.Call {
+// Fetch indicates an expected call of Fetch.
+func (mr *MockHttpClientMockRecorder) Fetch(ctx, target interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchJwks", reflect.TypeOf((*MockJwksHttpClient)(nil).FetchJwks), ctx, jwksURL)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fetch", reflect.TypeOf((*MockHttpClient)(nil).Fetch), ctx, target)
 }

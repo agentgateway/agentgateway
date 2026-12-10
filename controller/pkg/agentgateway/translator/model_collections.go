@@ -566,6 +566,9 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 			var when *string
 			if target.When != nil {
 				when = new(string(*target.When))
+				if !plugins.IsValidCELExpression(*target.When) {
+					errs = append(errs, fmt.Errorf("'when' is not a valid CEL expression: %s", *target.When))
+				}
 			}
 			targets = append(targets, &api.ModelRoute_VirtualModel_Conditional_Target{
 				Model:   modelName,

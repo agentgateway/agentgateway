@@ -18,7 +18,7 @@ import {
 } from '@/components/Primitives';
 import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy } from '@/cors';
-import { mcpPlaygroundEndpoint } from '@/gatewayUrls';
+import { isSameOriginUrl, mcpGatewayUrl } from '@/gatewayUrls';
 import {
 	useMcpEndpoints,
 	useRuntimeInfo,
@@ -62,13 +62,11 @@ export function McpPlaygroundPage() {
 	const selectedEndpoint =
 		endpoints.find(endpoint => (endpoint.endpoint ?? '') === endpointPath) ?? endpoints[0];
 	const targets = selectedEndpoint?.targets ?? [];
-	const mcpEndpoint = mcpPlaygroundEndpoint(
-		runtime.data?.config?.endpoints.mcp,
-		selectedEndpoint?.path
-	);
+	const derivedBaseUrl = mcpGatewayUrl(runtime.data?.config?.endpoints.mcp, selectedEndpoint?.path);
 	const cors = corsFor(selectedEndpoint);
-	const derivedBaseUrl = mcpEndpoint.baseUrl;
-	const baseUrl = derivedBaseUrl;
+	const [baseUrlOverride, setBaseUrlOverride] = useState('');
+	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
+	const baseUrl = (baseUrlTouched ? baseUrlOverride : derivedBaseUrl).trim();
 	const [initialized, setInitialized] = useState(false);
 	const [sessionId, setSessionId] = useState('');
 	const [tools, setTools] = useState<McpTool[]>([]);
@@ -81,7 +79,7 @@ export function McpPlaygroundPage() {
 	const [loading, setLoading] = useState<'initialize' | 'call' | null>(null);
 
 	const selectedTool = tools.find(tool => tool.name === toolName);
-	const needsCors = cors && !mcpEndpoint.sameOrigin ? corsNeedsUpdate(cors.policy, 'mcp') : false;
+	const needsCors = cors && !isSameOriginUrl(baseUrl) ? corsNeedsUpdate(cors.policy, 'mcp') : false;
 
 	useEffect(() => {
 		localStorage.removeItem('mcpPlaygroundArgs');
@@ -263,6 +261,23 @@ export function McpPlaygroundPage() {
 						)}
 					</div>
 
+					<Field label="MCP endpoint URL">
+						<Input
+							value={baseUrlTouched ? baseUrlOverride : derivedBaseUrl}
+							disabled={loading !== null}
+							onChange={event => {
+								setBaseUrlTouched(true);
+								setBaseUrlOverride(event.target.value);
+								setInitialized(false);
+								setSessionId('');
+								setTools([]);
+								setResult(null);
+								setError(null);
+							}}
+							placeholder={derivedBaseUrl}
+						/>
+					</Field>
+
 					{endpoints.length > 1 ? (
 						<FieldGroup label="Endpoint">
 							<Dropdown
@@ -275,6 +290,8 @@ export function McpPlaygroundPage() {
 								}))}
 								onChange={value => {
 									setEndpointPath(value);
+									setBaseUrlTouched(false);
+									setBaseUrlOverride('');
 									setInitialized(false);
 									setSessionId('');
 									setTools([]);
