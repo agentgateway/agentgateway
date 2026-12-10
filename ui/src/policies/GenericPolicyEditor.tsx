@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { SchemaHelpPanel } from '@/components/SchemaHelpPanel';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
+import { tr } from '@/i18n';
 import { toYamlText } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -35,7 +36,7 @@ export function GenericPolicyEditor(props: {
 			setError(null);
 			props.onSave(parseSchemaYamlEditorValue(yamlText));
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Invalid YAML');
+			setError(err instanceof Error ? err.message : tr('policies.common.invalidYaml'));
 		}
 	}
 
@@ -54,12 +55,12 @@ export function GenericPolicyEditor(props: {
 			}}
 		>
 			{error ? (
-				<StatusBanner state="bad" title="Invalid YAML">
+				<StatusBanner state="bad" title={tr('policies.common.invalidYaml')}>
 					{error}
 				</StatusBanner>
 			) : null}
 			<SchemaHelpPanel schema={schema} help={props.help} />
-			<FieldGroup label="Policy YAML" className="policy-yaml-editor-field">
+			<FieldGroup label={tr('policies.generic.yamlLabel')} className="policy-yaml-editor-field">
 				<SchemaYamlEditor
 					className="policy-yaml-editor"
 					invalid={Boolean(error)}

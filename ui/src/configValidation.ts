@@ -2,6 +2,7 @@ import type { ErrorObject } from 'ajv';
 import Ajv2020 from 'ajv/dist/2020';
 
 import configSchema from '@/generated/schema.json';
+import { tr } from '@/i18n';
 import { deepEqual } from '@/mergeEdits';
 import type { GatewayConfig } from '@/types';
 
@@ -13,9 +14,9 @@ export async function validateGatewayConfig(config: GatewayConfig) {
 
 	const messages = errors.slice(0, 5).map(error => {
 		const path = error.instancePath || '/';
-		return `${path}: ${error.message ?? 'invalid value'}`;
+		return `${path}: ${error.message ?? tr('validation.invalidValueLower')}`;
 	});
-	throw new Error(`Configuration validation failed: ${messages.join('; ')}`);
+	throw new Error(tr('validation.configValidationFailed', { errors: messages.join('; ') }));
 }
 
 export async function getGatewayConfigValidationErrors(
@@ -89,13 +90,13 @@ export function configValueErrors(
 			.slice(1)
 			.map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'));
 		let at = base;
-		let message = error.message ?? 'Invalid value';
+		let message = error.message ?? tr('validation.invalidValue');
 		if (error.keyword === 'required') {
 			at = [...base, String(error.params.missingProperty)];
-			message = 'Required';
+			message = tr('common.required');
 		} else if (error.keyword === 'additionalProperties') {
 			at = [...base, String(error.params.additionalProperty)];
-			message = 'Unknown field';
+			message = tr('validation.unknownField');
 		} else if (['anyOf', 'oneOf', 'if'].includes(error.keyword)) {
 			// A summary of errors reported on their own.
 			if (

@@ -12,6 +12,7 @@ import {
 } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { DumpBind, DumpListener, Route, TCPRoute } from '@/gateway-admin';
+import { tr } from '@/i18n';
 import type { AdminConfigDump } from '@/types';
 
 type BackendWithPolicies = {
@@ -59,11 +60,8 @@ export function ReadonlyModeBanner() {
 			type="info"
 			title={
 				<>
-					<strong>Readonly mode</strong>
-					<span>
-						Configuration is managed by XDS. This view reflects the active runtime dump; editing is
-						disabled.
-					</span>
+					<strong>{tr('mcpTraffic.dump.readonlyModeTitle')}</strong>
+					<span>{tr('mcpTraffic.dump.readonlyModeDescription')}</span>
 				</>
 			}
 		/>
@@ -80,33 +78,33 @@ export function TrafficDumpOverview(props: {
 		<Panel className="traffic-dump-panel">
 			<div className="traffic-dump-header">
 				<div>
-					<h3>Runtime traffic</h3>
-					<p>Active runtime resources from the gateway dump.</p>
+					<h3>{tr('mcpTraffic.dump.runtimeTrafficTitle')}</h3>
+					<p>{tr('mcpTraffic.dump.runtimeTrafficDescription')}</p>
 				</div>
 			</div>
 			{props.isLoading ? (
-				<StatusBanner state="loading" title="Loading runtime traffic configuration" />
+				<StatusBanner state="loading" title={tr('mcpTraffic.dump.loadingRuntimeTraffic')} />
 			) : props.error ? (
-				<StatusBanner state="bad" title="Config dump unavailable">
+				<StatusBanner state="bad" title={tr('mcpTraffic.shared.configDumpUnavailable')}>
 					{props.error.message}
 				</StatusBanner>
 			) : inventory && hasTrafficInventory(inventory) ? (
 				<div className="traffic-dump-link-list">
 					<Link to="/traffic/listeners">
-						<span>Listeners</span>
+						<span>{tr('nav.listeners')}</span>
 						<strong>{inventory.listeners.length}</strong>
 					</Link>
 					<Link to="/traffic/routes">
-						<span>Routes</span>
+						<span>{tr('nav.routes')}</span>
 						<strong>{inventory.routes.length}</strong>
 					</Link>
 					<Link to="/traffic/policies">
-						<span>Policies</span>
+						<span>{tr('nav.policies')}</span>
 						<strong>{inventory.policies.length}</strong>
 					</Link>
 				</div>
 			) : (
-				<StatusBanner state="warn" title="No runtime traffic configuration" />
+				<StatusBanner state="warn" title={tr('mcpTraffic.dump.noRuntimeTraffic')} />
 			)}
 		</Panel>
 	);
@@ -123,15 +121,15 @@ export function TrafficDumpListenersView(props: {
 	return (
 		<Panel>
 			{props.isLoading ? (
-				<StatusBanner state="loading" title="Loading traffic listeners" />
+				<StatusBanner state="loading" title={tr('mcpTraffic.shared.loadingTrafficListeners')} />
 			) : props.error ? (
-				<StatusBanner state="bad" title="Config dump unavailable">
+				<StatusBanner state="bad" title={tr('mcpTraffic.shared.configDumpUnavailable')}>
 					{props.error.message}
 				</StatusBanner>
 			) : !rows.length ? (
 				<EmptyState
-					title="No runtime listeners"
-					description="No listeners are present in the active gateway dump."
+					title={tr('mcpTraffic.dump.noRuntimeListenersTitle')}
+					description={tr('mcpTraffic.dump.noRuntimeListenersDescription')}
 				/>
 			) : (
 				<div className="traffic-bind-list">
@@ -144,14 +142,23 @@ export function TrafficDumpListenersView(props: {
 									<div>
 										<h3>{bindDisplayName(bind.address)}</h3>
 										<p>
-											{bindRows.length} listeners · {listenerRouteCount(bind)} routes
+											{tr('mcpTraffic.dump.bindSummary', {
+												listeners: tr('mcpTraffic.shared.listenerCount', {
+													count: bindRows.length
+												}),
+												routes: tr('mcpTraffic.shared.routeCount', {
+													count: listenerRouteCount(bind)
+												})
+											})}
 										</p>
 									</div>
 									<div className="button-row">
 										<Tag>{bind.tunnelProtocol ?? 'direct'}</Tag>
 										<Tag>{bindProtocolLabel(bind.protocol)}</Tag>
 										{conflictCount ? (
-											<Tag color="error">{conflictCount} listeners involved in port conflicts</Tag>
+											<Tag color="error">
+												{tr('mcpTraffic.dump.portConflictCount', { count: conflictCount })}
+											</Tag>
 										) : null}
 									</div>
 								</div>
@@ -162,8 +169,8 @@ export function TrafficDumpListenersView(props: {
 									/>
 								) : (
 									<EmptyState
-										title="No listeners on this bind"
-										description="No listeners are attached to this bind in the runtime dump."
+										title={tr('mcpTraffic.shared.noListenersOnBind')}
+										description={tr('mcpTraffic.dump.noListenersOnBindDescription')}
 									/>
 								)}
 							</section>
@@ -189,15 +196,15 @@ export function TrafficDumpRoutesView(props: {
 	return (
 		<Panel>
 			{props.isLoading ? (
-				<StatusBanner state="loading" title="Loading traffic routes" />
+				<StatusBanner state="loading" title={tr('mcpTraffic.shared.loadingTrafficRoutes')} />
 			) : props.error ? (
-				<StatusBanner state="bad" title="Config dump unavailable">
+				<StatusBanner state="bad" title={tr('mcpTraffic.shared.configDumpUnavailable')}>
 					{props.error.message}
 				</StatusBanner>
 			) : !inventory?.routes.length ? (
 				<EmptyState
-					title="No runtime routes"
-					description="No routes are present in the active gateway dump."
+					title={tr('mcpTraffic.dump.noRuntimeRoutesTitle')}
+					description={tr('mcpTraffic.dump.noRuntimeRoutesDescription')}
 				/>
 			) : (
 				<Table<DumpRouteRow>
@@ -207,20 +214,32 @@ export function TrafficDumpRoutesView(props: {
 					pagination={false}
 					columns={[
 						{
-							title: 'Name',
+							title: tr('mcpTraffic.shared.name'),
 							key: 'name',
 							render: (_, row) => <strong>{routeDisplayName(row.route)}</strong>
 						},
-						{ title: 'Type', key: 'type', render: (_, row) => <Tag>{row.type}</Tag> },
-						{ title: 'Listener', key: 'listener', render: (_, row) => routeListenerCell(row) },
-						{ title: 'Match', key: 'match', render: (_, row) => routeMatchSummary(row) },
 						{
-							title: 'Backends',
+							title: tr('mcpTraffic.shared.type'),
+							key: 'type',
+							render: (_, row) => <Tag>{row.type}</Tag>
+						},
+						{
+							title: tr('mcpTraffic.shared.listener'),
+							key: 'listener',
+							render: (_, row) => routeListenerCell(row)
+						},
+						{
+							title: tr('mcpTraffic.shared.match'),
+							key: 'match',
+							render: (_, row) => routeMatchSummary(row)
+						},
+						{
+							title: tr('mcpTraffic.shared.backends'),
 							key: 'backends',
 							render: (_, row) => backendListSummary(row.route.backends ?? [])
 						},
 						{
-							title: 'Policies',
+							title: tr('nav.policies'),
 							key: 'policies',
 							render: (_, row) => {
 								const backends = row.route.backends ?? [];
@@ -235,9 +254,11 @@ export function TrafficDumpRoutesView(props: {
 							key: 'actions',
 							align: 'right',
 							render: (_, row) => (
-								<Tooltip content="View route">
+								<Tooltip content={tr('mcpTraffic.dump.viewRoute')}>
 									<Button
-										aria-label={`View ${routeDisplayName(row.route)}`}
+										aria-label={tr('mcpTraffic.dump.viewItemAria', {
+											name: routeDisplayName(row.route)
+										})}
 										icon={<Eye size={16} />}
 										onClick={() => setSelectedRouteKey(row.route.key)}
 									/>
@@ -272,7 +293,7 @@ function RuntimeListenerTable(props: {
 			pagination={false}
 			columns={[
 				{
-					title: 'Name',
+					title: tr('mcpTraffic.shared.name'),
 					key: 'name',
 					render: (_, { listener }) => (
 						<div className="resource-name-cell">
@@ -282,23 +303,28 @@ function RuntimeListenerTable(props: {
 					)
 				},
 				{
-					title: 'Port conflict',
+					title: tr('mcpTraffic.dump.portConflictColumn'),
 					key: 'conflict',
-					render: (_, row) => (row.conflicted ? <Tag color="error">Conflict</Tag> : '—')
+					render: (_, row) =>
+						row.conflicted ? <Tag color="error">{tr('mcpTraffic.dump.conflictTag')}</Tag> : '—'
 				},
-				{ title: 'Hostname', key: 'hostname', render: (_, row) => listenerHostname(row.listener) },
 				{
-					title: 'Protocol',
+					title: tr('mcpTraffic.shared.hostname'),
+					key: 'hostname',
+					render: (_, row) => listenerHostname(row.listener)
+				},
+				{
+					title: tr('mcpTraffic.shared.protocol'),
 					key: 'protocol',
 					render: (_, row) => <Tag>{listenerProtocolLabel(row.listener.protocol)}</Tag>
 				},
 				{
-					title: 'Routes',
+					title: tr('nav.routes'),
 					key: 'routes',
 					render: (_, row) => listenerRouteObjectCount(row.listener)
 				},
 				{
-					title: 'Backends',
+					title: tr('mcpTraffic.shared.backends'),
 					key: 'backends',
 					render: (_, row) => listenerBackendCount(row.listener)
 				},
@@ -306,9 +332,11 @@ function RuntimeListenerTable(props: {
 					key: 'actions',
 					align: 'right',
 					render: (_, { listener }) => (
-						<Tooltip content="View listener">
+						<Tooltip content={tr('mcpTraffic.dump.viewListener')}>
 							<Button
-								aria-label={`View ${qualifiedListenerDisplayName(listener)}`}
+								aria-label={tr('mcpTraffic.dump.viewItemAria', {
+									name: qualifiedListenerDisplayName(listener)
+								})}
 								icon={<Eye size={16} />}
 								onClick={() => props.onSelect(listener)}
 							/>
@@ -328,28 +356,28 @@ function ListenerDumpDrawer(props: { row: DumpListenerRow; onClose: () => void }
 		<Drawer title={qualifiedListenerDisplayName(listener)} onClose={props.onClose}>
 			<div className="drawer-summary-list">
 				<div>
-					<span>Bind</span>
+					<span>{tr('mcpTraffic.shared.bind')}</span>
 					<strong>{bindDisplayName(props.row.bind.address)}</strong>
 				</div>
 				<div>
-					<span>Hostname</span>
+					<span>{tr('mcpTraffic.shared.hostname')}</span>
 					<strong>{listenerHostname(listener)}</strong>
 				</div>
 				<div>
-					<span>Protocol</span>
+					<span>{tr('mcpTraffic.shared.protocol')}</span>
 					<strong>{listenerProtocolLabel(listener.protocol)}</strong>
 				</div>
 				<div>
-					<span>Routes</span>
+					<span>{tr('nav.routes')}</span>
 					<strong>{routeCount}</strong>
 				</div>
 				<div>
-					<span>Backends</span>
+					<span>{tr('mcpTraffic.shared.backends')}</span>
 					<strong>{backendCount}</strong>
 				</div>
 			</div>
 			<div className="drawer-yaml-section">
-				<h4 className="field-label">Listener YAML</h4>
+				<h4 className="field-label">{tr('mcpTraffic.dump.listenerYaml')}</h4>
 				<YamlBlock value={listenerDumpForDisplay(listener)} />
 			</div>
 		</Drawer>
@@ -372,35 +400,37 @@ function RouteDumpDrawer(props: {
 		<Drawer title={routeDisplayName(props.row.route)} onClose={props.onClose}>
 			<div className="drawer-summary-list">
 				<div>
-					<span>Type</span>
+					<span>{tr('mcpTraffic.shared.type')}</span>
 					<strong>{props.row.type}</strong>
 				</div>
 				<div>
-					<span>Listener</span>
+					<span>{tr('mcpTraffic.shared.listener')}</span>
 					<strong>
-						{props.row.listener ? listenerDisplayName(props.row.listener) : props.row.source}
+						{props.row.listener
+							? listenerDisplayName(props.row.listener)
+							: routeSourceLabel(props.row.source)}
 					</strong>
 				</div>
 				<div>
-					<span>Match</span>
+					<span>{tr('mcpTraffic.shared.match')}</span>
 					<strong>{routeMatchSummary(props.row)}</strong>
 				</div>
 				<div>
-					<span>Backends</span>
+					<span>{tr('mcpTraffic.shared.backends')}</span>
 					<strong>{backends.length}</strong>
 				</div>
 				<div>
-					<span>Policies</span>
+					<span>{tr('nav.policies')}</span>
 					<strong>{policies.length + backendPolicies.length + targetedPolicies.length}</strong>
 				</div>
 			</div>
 			<div className="drawer-yaml-section">
-				<h4 className="field-label">Route YAML</h4>
+				<h4 className="field-label">{tr('mcpTraffic.dump.routeYaml')}</h4>
 				<YamlBlock value={props.row.route} />
 			</div>
 			{resolvedBackends.length ? (
 				<div className="drawer-yaml-section">
-					<h4 className="field-label">Backend YAML</h4>
+					<h4 className="field-label">{tr('mcpTraffic.dump.backendYaml')}</h4>
 					<YamlBlock
 						value={resolvedBackends.length === 1 ? resolvedBackends[0] : resolvedBackends}
 					/>
@@ -504,24 +534,29 @@ export function hasTrafficInventory(inventory: ReturnType<typeof buildTrafficInv
 	);
 }
 
-function listenerProtocolLabel(protocol: DumpListener['protocol']) {
+function rawListenerProtocol(protocol: DumpListener['protocol']) {
 	if (typeof protocol === 'string') return protocol;
 	return Object.keys(protocol)[0] ?? 'unknown';
 }
 
+function listenerProtocolLabel(protocol: DumpListener['protocol']) {
+	if (typeof protocol === 'string') return protocol;
+	return Object.keys(protocol)[0] ?? tr('mcpTraffic.dump.unknown');
+}
+
 function listenerProtocolFamily(listener: DumpListener) {
-	const protocol = listenerProtocolLabel(listener.protocol);
+	const protocol = rawListenerProtocol(listener.protocol);
 	return protocol === 'HTTPS' || protocol === 'TLS' ? 'tls' : protocol.toLowerCase();
 }
 
 function bindProtocolLabel(protocol: DumpBind['protocol']) {
 	if (typeof protocol === 'string') return protocol;
-	return Object.keys(protocol)[0] ?? 'unknown';
+	return Object.keys(protocol)[0] ?? tr('mcpTraffic.dump.unknown');
 }
 
 function bindDisplayName(address: string) {
 	const port = bindPort(address);
-	return port ? `Port ${port}` : address;
+	return port ? tr('mcpTraffic.shared.portNumber', { port }) : address;
 }
 
 function bindPort(address: string) {
@@ -541,7 +576,10 @@ function listenerDisplayName(listener: DumpListener) {
 }
 
 function qualifiedListenerDisplayName(listener: DumpListener) {
-	return `${listenerSourceDisplayName(listener)} listener ${listenerDisplayName(listener)}`;
+	return tr('mcpTraffic.dump.qualifiedListener', {
+		source: listenerSourceDisplayName(listener),
+		name: listenerDisplayName(listener)
+	});
 }
 
 function listenerSourceDisplayName(listener: DumpListener) {
@@ -554,8 +592,14 @@ function listenerHostname(listener: DumpListener) {
 	return listener.hostname || '*';
 }
 
+function routeSourceLabel(source: DumpRouteRow['source']) {
+	if (source === 'listener') return tr('mcpTraffic.dump.sourceListener');
+	if (source === 'mesh') return tr('mcpTraffic.dump.sourceMesh');
+	return tr('mcpTraffic.dump.sourceRouteGroup');
+}
+
 function routeListenerCell(row: DumpRouteRow) {
-	if (!row.listener) return row.source;
+	if (!row.listener) return routeSourceLabel(row.source);
 	return (
 		<Link className="table-link" to="/traffic/listeners" search={{ listener: row.listener.key }}>
 			{listenerDisplayName(row.listener)}
@@ -702,13 +746,13 @@ function normalizeBackendName(value: string) {
 }
 
 function backendListSummary(backends: unknown[]) {
-	if (!backends.length) return 'none';
+	if (!backends.length) return tr('mcpTraffic.dump.none');
 	const labels = backends.map(routeBackendLabel);
 	return labels.slice(0, 2).join(', ') + (labels.length > 2 ? ` +${labels.length - 2}` : '');
 }
 
 export function routeBackendLabel(value: unknown) {
-	if (!value || typeof value !== 'object') return 'unknown';
+	if (!value || typeof value !== 'object') return tr('mcpTraffic.dump.unknown');
 	const backend = value as Record<string, unknown>;
 	if ('backend' in backend) return backendKind(backend.backend);
 	if ('service' in backend) {
@@ -721,8 +765,12 @@ export function routeBackendLabel(value: unknown) {
 		const port = service?.port;
 		return `${namespace ? `${namespace}/` : ''}${hostname ?? 'service'}${port ? `:${port}` : ''}`;
 	}
-	if ('routeGroup' in backend) return `route group: ${String(backend.routeGroup)}`;
-	if ('invalid' in backend) return 'invalid';
+	if ('routeGroup' in backend) {
+		return tr('mcpTraffic.routes.backendSummaryRouteGroup', {
+			name: String(backend.routeGroup)
+		});
+	}
+	if ('invalid' in backend) return tr('mcpTraffic.dump.invalid');
 	return backendKind(value);
 }
 
@@ -735,7 +783,7 @@ function hostnamesSummary(hostnames: string[] | undefined) {
 
 function backendKind(value: unknown) {
 	if (typeof value === 'string') return value;
-	if (!value || typeof value !== 'object') return 'unknown';
+	if (!value || typeof value !== 'object') return tr('mcpTraffic.dump.unknown');
 	const key = Object.keys(value as Record<string, unknown>)[0];
-	return key ?? 'unknown';
+	return key ?? tr('mcpTraffic.dump.unknown');
 }

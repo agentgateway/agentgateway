@@ -1,4 +1,5 @@
 import { defaultApiBase } from '@/basePath';
+import { tr } from '@/i18n';
 import { withBasePath } from '@/uiBase';
 
 export const apiBase = import.meta.env.VITE_AGENTGATEWAY_API ?? defaultApiBase();
@@ -28,7 +29,7 @@ export async function requestApi(path: string, init?: RequestInit): Promise<Resp
 		const uiLogin =
 			location?.startsWith('/') && !location.startsWith('//') && !location.includes('\\');
 		if (!uiLogin && !hasSuccessfulRequest) {
-			throw new Error('Authentication required. Please sign in and reload the page.');
+			throw new Error(tr('api.authenticationRequired'));
 		}
 		if (!redirecting) {
 			redirecting = true;
@@ -81,7 +82,7 @@ async function requestOk(path: string, init?: RequestInit): Promise<Response> {
 		} catch {
 			// Keep the status text fallback when the body cannot be read.
 		}
-		throw new ApiError(message || 'request failed', response.status);
+		throw new ApiError(message || tr('api.requestFailed'), response.status);
 	}
 	return response;
 }

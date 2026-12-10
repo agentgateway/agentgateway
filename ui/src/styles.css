@@ -333,6 +333,11 @@ a {
 	gap: 8px;
 }
 
+.language-switcher.ant-select {
+	height: 36px;
+	min-width: 116px;
+}
+
 .user-menu {
 	position: relative;
 }

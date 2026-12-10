@@ -7,11 +7,32 @@ import {
 } from 'monaco-yaml';
 
 import configSchema from '@/generated/schema.json';
+import { translateSchemaPointer } from '@/i18n';
 import { configureConfigMonacoWorkers } from '@/monacoWorkers';
 
 let yaml: MonacoYaml | null = null;
 let completionsRegistered = false;
 const registeredSchemas = new Map<string, SchemasSettings>();
+const monacoNodePointers = new WeakMap<object, string>();
+
+function escapePointerSegment(segment: string | number) {
+	return String(segment).replaceAll('~', '~0').replaceAll('/', '~1');
+}
+
+function copyPointer(
+	target: Record<string, unknown>,
+	preferred: Record<string, unknown> | undefined,
+	fallback?: Record<string, unknown>
+) {
+	const pointer =
+		(preferred && typeof preferred.description === 'string'
+			? monacoNodePointers.get(preferred)
+			: undefined) ??
+		(fallback ? monacoNodePointers.get(fallback) : undefined) ??
+		(preferred ? monacoNodePointers.get(preferred) : undefined);
+	if (pointer) monacoNodePointers.set(target, pointer);
+	return target;
+}
 
 const knownJsonSchemaFormats = new Set([
 	'date',
@@ -101,19 +122,23 @@ export function configSubschema(schema: unknown): JSONSchema {
 	});
 }
 
-export function toMonacoYamlSchema(schema: unknown): unknown {
-	if (Array.isArray(schema)) return schema.map(toMonacoYamlSchema);
+export function toMonacoYamlSchema(schema: unknown, pointer = ''): unknown {
+	if (Array.isArray(schema)) {
+		return schema.map((item, index) => toMonacoYamlSchema(item, `${pointer}/${index}`));
+	}
 	if (!schema || typeof schema !== 'object') return schema;
 
 	const source = schema as Record<string, unknown>;
 	const next: Record<string, unknown> = {};
+	const currentPointer = pointer || '/';
+	monacoNodePointers.set(next, currentPointer);
 	for (const [key, value] of Object.entries(source)) {
 		if (key === '$schema') {
 			next.$schema = 'http://json-schema.org/draft-07/schema#';
 			continue;
 		}
 		if (key === '$defs') {
-			next.definitions = toMonacoYamlSchema(value);
+			next.definitions = toMonacoYamlSchema(value, `${pointer}/$defs`);
 			continue;
 		}
 		if (key === '$ref' && typeof value === 'string') {
@@ -123,7 +148,7 @@ export function toMonacoYamlSchema(schema: unknown): unknown {
 		if (key === 'format' && typeof value === 'string' && !knownJsonSchemaFormats.has(value)) {
 			continue;
 		}
-		next[key] = toMonacoYamlSchema(value);
+		next[key] = toMonacoYamlSchema(value, `${pointer}/${escapePointerSegment(key)}`);
 	}
 	return next;
 }
@@ -164,12 +189,23 @@ function registerConfigYamlCompletions(monaco: typeof Monaco) {
 					.map(([name, property]) => {
 						const resolved = editableObjectSchema(property) ?? resolveSchema(property);
 						const structured = isStructuredSchema(resolved);
+						const rawDescription =
+							typeof property.description === 'string'
+								? property.description
+								: typeof resolved.description === 'string'
+									? resolved.description
+									: undefined;
+						const pointer =
+							typeof property.description === 'string'
+								? monacoNodePointers.get(property)
+								: (monacoNodePointers.get(resolved) ?? monacoNodePointers.get(property));
 						return {
 							label: name,
 							kind: monaco.languages.CompletionItemKind.Property,
 							detail: schemaTypeLabel(resolved),
-							documentation:
-								typeof resolved.description === 'string' ? resolved.description : undefined,
+							documentation: rawDescription
+								? translateSchemaPointer('config', pointer, rawDescription)
+								: undefined,
 							insertText: structured ? `${name}:\n  ` : `${name}: `,
 							range
 						};
@@ -299,14 +335,18 @@ function mergeObjectSchemas(
 		right.properties && typeof right.properties === 'object'
 			? (right.properties as Record<string, unknown>)
 			: {};
-	return {
-		...left,
-		...right,
-		properties: {
-			...leftProperties,
-			...rightProperties
-		}
-	};
+	return copyPointer(
+		{
+			...left,
+			...right,
+			properties: {
+				...leftProperties,
+				...rightProperties
+			}
+		},
+		right,
+		left
+	);
 }
 
 function resolveSchema(
@@ -377,10 +417,14 @@ function normalizeEditorSchemaNode(
 		if (resolved) {
 			const nextRefs = new Set(expandingRefs);
 			nextRefs.add(schema.$ref);
-			return {
-				...normalizeEditorSchemaNode(resolved, root, nextRefs),
-				...copySchemaAnnotations(schema)
-			};
+			return copyPointer(
+				{
+					...normalizeEditorSchemaNode(resolved, root, nextRefs),
+					...copySchemaAnnotations(schema)
+				},
+				schema,
+				resolved
+			);
 		}
 	}
 
@@ -393,15 +437,20 @@ function normalizeEditorSchemaNode(
 		if (shouldCollapseBranches(branches, root)) {
 			const branch = selectEditableBranch(branches, root);
 			if (branch && typeof branch === 'object' && !Array.isArray(branch)) {
-				return {
-					...normalizeEditorSchemaNode(branch as Record<string, unknown>, root, expandingRefs),
-					...copySchemaAnnotations(schema)
-				};
+				const branchRecord = branch as Record<string, unknown>;
+				return copyPointer(
+					{
+						...normalizeEditorSchemaNode(branchRecord, root, expandingRefs),
+						...copySchemaAnnotations(schema)
+					},
+					schema,
+					branchRecord
+				);
 			}
 		}
 	}
 
-	const next: Record<string, unknown> = { ...schema };
+	const next: Record<string, unknown> = copyPointer({ ...schema }, schema);
 	if (next.properties && typeof next.properties === 'object' && !Array.isArray(next.properties)) {
 		next.properties = Object.fromEntries(
 			Object.entries(next.properties).map(([key, value]) => [

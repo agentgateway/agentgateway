@@ -28,6 +28,7 @@ import { useMemo, useState } from 'react';
 
 import { EditorValueContext } from '@/components/EditorContracts';
 import { Drawer, DrawerSaveButton, EmptyState, Tooltip, YamlBlock } from '@/components/Primitives';
+import { tr } from '@/i18n';
 import { PolicyEditorBody, type PolicyEditorKind, usePolicyRaw } from '@/policies/PolicyDrawer';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
@@ -54,14 +55,23 @@ type TrafficPolicyItem = TrafficPolicyMeta & {
 	summary: string;
 };
 
-const trafficPolicySections: Array<{ title: string; keys: string[] }> = [
-	{ title: 'Backend', keys: ['backendTLS', 'backendTunnel', 'backendAuth'] },
+type TrafficPolicySectionId =
+	| 'backend'
+	| 'security'
+	| 'mutation'
+	| 'shaping'
+	| 'ai'
+	| 'routing'
+	| 'other';
+
+const trafficPolicySections: Array<{ id: TrafficPolicySectionId; keys: string[] }> = [
+	{ id: 'backend', keys: ['backendTLS', 'backendTunnel', 'backendAuth'] },
 	{
-		title: 'Security',
+		id: 'security',
 		keys: ['cors', 'apiKey', 'basicAuth', 'jwtAuth', 'oidc', 'authorization', 'extAuthz', 'csrf']
 	},
 	{
-		title: 'Mutation',
+		id: 'mutation',
 		keys: [
 			'transformations',
 			'extProc',
@@ -73,34 +83,119 @@ const trafficPolicySections: Array<{ title: string; keys: string[] }> = [
 		]
 	},
 	{
-		title: 'Shaping',
+		id: 'shaping',
 		keys: ['localRateLimit', 'remoteRateLimit', 'requestMirror', 'retry', 'timeout', 'buffer']
 	},
 	{
-		title: 'AI',
+		id: 'ai',
 		keys: ['mcpAuthorization', 'mcpGuardrails', 'mcpAuthentication', 'a2a', 'ai']
 	},
-	{ title: 'Routing', keys: ['health', 'inferenceRouting', 'http', 'tcp'] }
+	{ id: 'routing', keys: ['health', 'inferenceRouting', 'http', 'tcp'] }
 ];
 
-const trafficPolicyTitles: Record<string, string> = {
-	a2a: 'A2A',
-	ai: 'AI',
-	backendAuth: 'Backend auth',
-	backendTLS: 'Backend TLS',
-	backendTunnel: 'Backend tunnel',
-	csrf: 'CSRF',
-	directResponse: 'Direct response',
-	inferenceRouting: 'Inference routing',
-	mcpAuthentication: 'MCP authentication',
-	mcpAuthorization: 'MCP authorization',
-	mcpGuardrails: 'MCP guardrails',
-	requestHeaderModifier: 'Request headers',
-	requestMirror: 'Mirror',
-	requestRedirect: 'Redirect',
-	responseHeaderModifier: 'Response headers',
-	urlRewrite: 'URL rewrite'
-};
+function trafficPolicySectionTitle(id: TrafficPolicySectionId): string {
+	switch (id) {
+		case 'backend':
+			return tr('mcpTraffic.policies.sections.backend');
+		case 'security':
+			return tr('mcpTraffic.policies.sections.security');
+		case 'mutation':
+			return tr('mcpTraffic.policies.sections.mutation');
+		case 'shaping':
+			return tr('mcpTraffic.policies.sections.shaping');
+		case 'ai':
+			return tr('mcpTraffic.policies.sections.ai');
+		case 'routing':
+			return tr('mcpTraffic.policies.sections.routing');
+		case 'other':
+			return tr('mcpTraffic.policies.sections.other');
+	}
+}
+
+function trafficPolicyTitle(key: string): string | undefined {
+	switch (key) {
+		case 'a2a':
+			return tr('mcpTraffic.policies.titles.a2a');
+		case 'ai':
+			return tr('mcpTraffic.policies.titles.ai');
+		case 'apiKey':
+			return tr('mcpTraffic.policies.titles.apiKey');
+		case 'authorization':
+			return tr('mcpTraffic.policies.titles.authorization');
+		case 'backendAuth':
+			return tr('mcpTraffic.policies.titles.backendAuth');
+		case 'backendTLS':
+			return tr('mcpTraffic.policies.titles.backendTLS');
+		case 'backendTunnel':
+			return tr('mcpTraffic.policies.titles.backendTunnel');
+		case 'basicAuth':
+			return tr('mcpTraffic.policies.titles.basicAuth');
+		case 'buffer':
+			return tr('mcpTraffic.policies.titles.buffer');
+		case 'compression':
+			return tr('mcpTraffic.policies.titles.compression');
+		case 'concurrencyLimit':
+			return tr('mcpTraffic.policies.titles.concurrencyLimit');
+		case 'cors':
+			return tr('mcpTraffic.policies.titles.cors');
+		case 'csrf':
+			return tr('mcpTraffic.policies.titles.csrf');
+		case 'delay':
+			return tr('mcpTraffic.policies.titles.delay');
+		case 'directResponse':
+			return tr('mcpTraffic.policies.titles.directResponse');
+		case 'extAuthz':
+			return tr('mcpTraffic.policies.titles.extAuthz');
+		case 'extProc':
+			return tr('mcpTraffic.policies.titles.extProc');
+		case 'health':
+			return tr('mcpTraffic.policies.titles.health');
+		case 'http':
+			return tr('mcpTraffic.policies.titles.http');
+		case 'inferenceRouting':
+			return tr('mcpTraffic.policies.titles.inferenceRouting');
+		case 'jwtAuth':
+			return tr('mcpTraffic.policies.titles.jwtAuth');
+		case 'localRateLimit':
+			return tr('mcpTraffic.policies.titles.localRateLimit');
+		case 'mcpAuthentication':
+			return tr('mcpTraffic.policies.titles.mcpAuthentication');
+		case 'mcpAuthorization':
+			return tr('mcpTraffic.policies.titles.mcpAuthorization');
+		case 'mcpGuardrails':
+			return tr('mcpTraffic.policies.titles.mcpGuardrails');
+		case 'oidc':
+			return tr('mcpTraffic.policies.titles.oidc');
+		case 'remoteRateLimit':
+			return tr('mcpTraffic.policies.titles.remoteRateLimit');
+		case 'requestHeaderModifier':
+			return tr('mcpTraffic.policies.titles.requestHeaderModifier');
+		case 'requestMirror':
+			return tr('mcpTraffic.policies.titles.requestMirror');
+		case 'requestRedirect':
+			return tr('mcpTraffic.policies.titles.requestRedirect');
+		case 'responseHeaderModifier':
+			return tr('mcpTraffic.policies.titles.responseHeaderModifier');
+		case 'retry':
+			return tr('mcpTraffic.policies.titles.retry');
+		case 'sessionAffinity':
+			return tr('mcpTraffic.policies.titles.sessionAffinity');
+		case 'substrateEgress':
+			return tr('mcpTraffic.policies.titles.substrateEgress');
+		case 'substrateIngress':
+			return tr('mcpTraffic.policies.titles.substrateIngress');
+		case 'tcp':
+			return tr('mcpTraffic.policies.titles.tcp');
+		case 'timeout':
+			return tr('mcpTraffic.policies.titles.timeout');
+		case 'transformations':
+			return tr('mcpTraffic.policies.titles.transformations');
+		case 'urlRewrite':
+			return tr('mcpTraffic.policies.titles.urlRewrite');
+		default:
+			return undefined;
+	}
+}
 
 const trafficPolicyIcons: Record<string, ComponentType<{ size?: number }>> = {
 	a2a: Bot,
@@ -158,12 +253,13 @@ export function TrafficPolicySection(props: {
 					| undefined
 				>
 			)[key];
+			const fallbackDescription = tr('mcpTraffic.policies.configuredFromSchema');
 			return {
 				key,
-				title: trafficPolicyTitles[key] ?? ui?.title ?? titleFromKey(key),
+				title: trafficPolicyTitle(key) ?? ui?.title ?? titleFromKey(key),
 				description:
-					help.propertyDescription(props.schemaRoot, [key], 'Configured from schema.') ??
-					'Configured from schema.',
+					help.propertyDescription(props.schemaRoot, [key], fallbackDescription) ??
+					fallbackDescription,
 				icon: trafficPolicyIcons[key] ?? ui?.icon ?? Shield,
 				customEditor: ui?.customEditor
 			};
@@ -209,9 +305,16 @@ export function TrafficPolicySection(props: {
 					<small>
 						{enabled.length
 							? enabled
-									.map(policy => `${policy.title}${policy.summary ? `: ${policy.summary}` : ''}`)
+									.map(policy =>
+										policy.summary
+											? tr('mcpTraffic.policies.summaryItem', {
+													title: policy.title,
+													summary: policy.summary
+												})
+											: policy.title
+									)
 									.join(' · ')
-							: 'No policies configured'}
+							: tr('mcpTraffic.policies.noPoliciesConfigured')}
 					</small>
 				</span>
 				<ChevronRight size={17} />
@@ -250,7 +353,7 @@ export function TrafficPolicySection(props: {
 
 function TrafficPolicyCatalog(props: {
 	title: string;
-	grouped: Array<{ title: string; policies: TrafficPolicyItem[] }>;
+	grouped: Array<{ id: TrafficPolicySectionId; title: string; policies: TrafficPolicyItem[] }>;
 	policies?: Record<string, unknown> | null;
 	onOpen: (key: string) => void;
 }) {
@@ -258,10 +361,7 @@ function TrafficPolicyCatalog(props: {
 		<div className="traffic-policy-drawer-stack">
 			{props.grouped.length ? (
 				props.grouped.map(section => (
-					<section
-						className="policy-page-section traffic-policy-catalog-section"
-						key={section.title}
-					>
+					<section className="policy-page-section traffic-policy-catalog-section" key={section.id}>
 						<h3>{section.title}</h3>
 						<div className="traffic-policy-catalog-grid">
 							{section.policies.map(policy => (
@@ -272,13 +372,13 @@ function TrafficPolicyCatalog(props: {
 				))
 			) : (
 				<EmptyState
-					title="No policy fields"
-					description="No schema properties are available for this policy object."
+					title={tr('mcpTraffic.policies.noPolicyFieldsTitle')}
+					description={tr('mcpTraffic.policies.noPolicyFieldsDescription')}
 				/>
 			)}
 			{props.policies ? (
 				<details className="nested-details">
-					<summary>Current policy YAML</summary>
+					<summary>{tr('mcpTraffic.policies.currentPolicyYaml')}</summary>
 					<YamlBlock value={props.policies} />
 				</details>
 			) : null}
@@ -304,7 +404,9 @@ function TrafficPolicyTile(props: { policy: TrafficPolicyItem; onOpen: (key: str
 				<small>{props.policy.summary || props.policy.description}</small>
 			</span>
 			<Tag color={props.policy.enabled ? 'success' : undefined}>
-				{props.policy.enabled ? 'enabled' : 'disabled'}
+				{props.policy.enabled
+					? tr('mcpTraffic.policies.statusEnabled')
+					: tr('mcpTraffic.policies.statusDisabled')}
 			</Tag>
 		</Button>
 	);
@@ -330,15 +432,21 @@ function TrafficPolicyEditorDrawer(props: {
 		<Drawer
 			title={props.policy.title}
 			variant="nested"
-			backLabel="Back to policies"
+			backLabel={tr('mcpTraffic.policies.backToPolicies')}
 			onBack={props.onBack}
 			onClose={props.onClose}
 			raw={props.policy.customEditor ? policy.raw : undefined}
 			headerActions={
-				<Tooltip content={enabled ? 'Delete policy' : 'Policy is not enabled'}>
+				<Tooltip
+					content={
+						enabled
+							? tr('mcpTraffic.policies.deletePolicy')
+							: tr('mcpTraffic.policies.policyNotEnabled')
+					}
+				>
 					<Button
 						danger
-						aria-label="Delete policy"
+						aria-label={tr('mcpTraffic.policies.deletePolicy')}
 						disabled={!enabled}
 						icon={<Trash2 size={17} />}
 						onClick={() => props.onSave(null)}
@@ -348,7 +456,7 @@ function TrafficPolicyEditorDrawer(props: {
 			footer={
 				<DrawerSaveButton onClick={policy.submit}>
 					<Save size={16} />
-					Save
+					{tr('common.save')}
 				</DrawerSaveButton>
 			}
 		>
@@ -399,7 +507,8 @@ function groupTrafficPolicies(items: TrafficPolicyItem[]) {
 	const known = new Set(trafficPolicySections.flatMap(section => section.keys));
 	const sections = trafficPolicySections
 		.map(section => ({
-			title: section.title,
+			id: section.id,
+			title: trafficPolicySectionTitle(section.id),
 			policies: section.keys
 				.map(key => byKey.get(key))
 				.filter((policy): policy is TrafficPolicyItem => Boolean(policy))
@@ -413,5 +522,10 @@ function groupTrafficPolicies(items: TrafficPolicyItem[]) {
 	const other = items
 		.filter(policy => !known.has(policy.key))
 		.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.title.localeCompare(b.title));
-	return other.length ? [...sections, { title: 'Other', policies: other }] : sections;
+	return other.length
+		? [
+				...sections,
+				{ id: 'other' as const, title: trafficPolicySectionTitle('other'), policies: other }
+			]
+		: sections;
 }

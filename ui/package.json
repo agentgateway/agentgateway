@@ -30,6 +30,7 @@
 		"antd": "=6.6.8",
 		"dayjs": "=1.11.23",
 		"dompurify": "=3.4.18",
+		"i18next": "27.2.11",
 		"js-yaml": "=5.5.0",
 		"lucide-react": "=1.60.0",
 		"marked": "=18.1.1",
@@ -37,6 +38,7 @@
 		"monaco-yaml": "=5.5.1",
 		"react": "=19.3.1",
 		"react-dom": "=19.3.1",
+		"react-i18next": "18.0.3",
 		"recharts": "=3.10.1"
 	},
 	"devDependencies": {

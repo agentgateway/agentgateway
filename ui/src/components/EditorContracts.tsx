@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useLayoutEffect, useState } from '
 
 import { PinRawContext, StatusBanner } from '@/components/Primitives';
 import { withoutSchemaDefaults } from '@/configValidation';
+import { tr } from '@/i18n';
 import { deepEqual, mergeEdits } from '@/mergeEdits';
 
 // Rendered by a form that cannot represent its value: the drawer switches to
@@ -9,7 +10,7 @@ import { deepEqual, mergeEdits } from '@/mergeEdits';
 export function UnsupportedInForm(props: { supports: string }) {
 	const pin = useContext(PinRawContext);
 	useLayoutEffect(() => {
-		pin?.(`The form editor only supports ${props.supports}, so this is edited as raw YAML.`);
+		pin?.(tr('editorContracts.unsupportedInForm', { supports: props.supports }));
 	}, [pin, props.supports]);
 	return null;
 }
@@ -91,9 +92,13 @@ export function useRowKeys(length: number) {
 export function LostFieldsWarning(props: { lost: string[] }) {
 	if (!props.lost.length) return null;
 	const paths = props.lost.filter(path => path !== '.');
+	const marker = '__FIELDS__';
+	const [before, after = ''] = tr('editorContracts.lostFieldsBody', { fields: marker }).split(
+		marker
+	);
 	return (
-		<StatusBanner state="warn" title="This form cannot show all of this configuration">
-			Saving will overwrite{' '}
+		<StatusBanner state="warn" title={tr('editorContracts.lostFieldsTitle')}>
+			{before}
 			{paths.length === props.lost.length
 				? paths.map((path, index) => (
 						<Fragment key={path}>
@@ -101,8 +106,8 @@ export function LostFieldsWarning(props: { lost: string[] }) {
 							<code>{path}</code>
 						</Fragment>
 					))
-				: 'parts of it'}
-			. Edit it as raw YAML (the code icon) to keep them.
+				: tr('editorContracts.lostFieldsParts')}
+			{after}
 		</StatusBanner>
 	);
 }

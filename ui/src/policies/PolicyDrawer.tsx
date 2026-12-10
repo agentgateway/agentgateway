@@ -7,6 +7,7 @@ import { EditorSchemaContext, EditorValueContext } from '@/components/EditorCont
 import { ConfirmDialog, Drawer, type DrawerRaw, Tooltip } from '@/components/Primitives';
 import type { BackendAuth, LoggingPolicy, TracingConfig } from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
+import { tr } from '@/i18n';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
@@ -98,6 +99,10 @@ export function PolicyDrawer(props: {
 		return submittedValue.current !== undefined;
 	}
 
+	const [deletePrefix, deleteSuffix = ''] = tr('policies.drawer.deleteConfirmBody', {
+		title: '__POLICY_TITLE__'
+	}).split('__POLICY_TITLE__');
+
 	return (
 		<>
 			<Drawer
@@ -113,19 +118,24 @@ export function PolicyDrawer(props: {
 							onClick={() => setConfirmDelete(true)}
 						>
 							<Trash2 size={16} />
-							Delete policy
+							{tr('policies.drawer.deletePolicy')}
 						</ConfigSaveButton>
 					) : (
-						<Tooltip content="Policy is not enabled">
-							<Button danger aria-label="Delete policy" icon={<Trash2 size={17} />} disabled />
+						<Tooltip content={tr('policies.drawer.policyNotEnabled')}>
+							<Button
+								danger
+								aria-label={tr('policies.drawer.deletePolicy')}
+								icon={<Trash2 size={17} />}
+								disabled
+							/>
 						</Tooltip>
 					)
 				}
 				footer={(_requestClose, dirty) => (
 					<ConfigDiffSaveActions
 						config={props.config}
-						diffTitle={`${props.title} policy config diff`}
-						saveLabel="Save policy"
+						diffTitle={tr('policies.drawer.diffTitle', { title: props.title })}
+						saveLabel={tr('policies.drawer.savePolicy')}
 						saving={props.saving}
 						diffDisabled={enabled && !dirty}
 						resourceDiff={saveResourceDiff}
@@ -162,9 +172,9 @@ export function PolicyDrawer(props: {
 			</Drawer>
 			{confirmDelete ? (
 				<ConfirmDialog
-					title="Delete policy?"
+					title={tr('policies.drawer.deleteConfirmTitle')}
 					destructive
-					confirmLabel="Delete policy"
+					confirmLabel={tr('policies.drawer.deletePolicy')}
 					confirmDisabled={props.saving}
 					onCancel={() => {
 						takeHybridFileWriteOverride();
@@ -176,7 +186,9 @@ export function PolicyDrawer(props: {
 					}}
 				>
 					<p>
-						Delete the <strong>{props.title}</strong> policy from this configuration?
+						{deletePrefix}
+						<strong>{props.title}</strong>
+						{deleteSuffix}
 					</p>
 				</ConfirmDialog>
 			) : null}

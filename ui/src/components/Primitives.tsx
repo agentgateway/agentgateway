@@ -53,6 +53,7 @@ import {
 	schemaRequires
 } from '@/configValidation';
 import { contentKeys } from '@/contentKeys';
+import { currentLanguage, tr, translateBackendError } from '@/i18n';
 import { useSchemaHelp } from '@/schemaHelp';
 
 // antd marks select search inputs autocomplete="new-password", which opens browser and
@@ -159,7 +160,7 @@ function useFieldError(path: string | undefined, missing: boolean | undefined) {
 		required: missing !== undefined || (path ? schemaRequires(context.schemaPath, path) : false),
 		error:
 			(path ? errors?.find(error => pathsOverlap(error.path, path))?.message : undefined) ??
-			(errors && missing ? 'Required' : undefined)
+			(errors && missing ? tr('common.required') : undefined)
 	};
 }
 
@@ -240,7 +241,7 @@ export function Dropdown(props: {
 			aria-label={props.ariaLabel}
 			value={selected?.value}
 			disabled={props.disabled}
-			placeholder={props.placeholder ?? 'No options'}
+			placeholder={props.placeholder ?? tr('common.noOptions')}
 			options={props.options.map(option => ({ value: option.value, label: option.label }))}
 			showSearch={
 				props.searchable
@@ -267,7 +268,7 @@ export function Dropdown(props: {
 				const option = byValue.get(String(item.value));
 				return option ? <DropdownOptionContent option={option} showDescription /> : item.label;
 			}}
-			notFoundContent="No matches"
+			notFoundContent={tr('common.noMatches')}
 			onChange={value => props.onChange(value)}
 		/>
 	);
@@ -405,7 +406,7 @@ function checkRaw(text: string, raw: DrawerRaw): { value?: unknown; error: strin
 			error: configValueError(raw.schemaPath, raw.validationValue?.(value) ?? value) || null
 		};
 	} catch (err) {
-		return { error: err instanceof Error ? err.message : 'Invalid YAML' };
+		return { error: err instanceof Error ? err.message : tr('validation.invalidYaml') };
 	}
 }
 
@@ -598,9 +599,9 @@ export function Drawer(props: {
 				title={
 					<div className="drawer-title">
 						{onBack ? (
-							<Tooltip content={props.backLabel ?? 'Back'}>
+							<Tooltip content={props.backLabel ?? tr('drawer.back')}>
 								<Button
-									aria-label={props.backLabel ?? 'Back'}
+									aria-label={props.backLabel ?? tr('drawer.back')}
 									icon={<ArrowLeft size={17} />}
 									onClick={() => requestExit(onBack)}
 								/>
@@ -620,11 +621,11 @@ export function Drawer(props: {
 					<div className="drawer-header-actions">
 						{props.headerActions}
 						{props.raw ? (
-							<Tooltip content={rawPinned ?? 'Raw'}>
+							<Tooltip content={rawPinned ?? tr('drawer.raw')}>
 								<Button
 									type={rawText === null ? 'default' : 'primary'}
 									ghost={rawText !== null}
-									aria-label="Raw"
+									aria-label={tr('drawer.raw')}
 									aria-pressed={rawText !== null}
 									disabled={Boolean(rawPinned)}
 									onClick={toggleRaw}
@@ -633,8 +634,12 @@ export function Drawer(props: {
 							</Tooltip>
 						) : null}
 						{onBack ? null : (
-							<Tooltip content="Close">
-								<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
+							<Tooltip content={tr('common.close')}>
+								<Button
+									aria-label={tr('common.close')}
+									onClick={requestClose}
+									icon={<X size={17} />}
+								/>
 							</Tooltip>
 						)}
 					</div>
@@ -664,7 +669,7 @@ export function Drawer(props: {
 						<div className="policy-yaml-fallback">
 							<SchemaHelpPanel schema={configSchemaNode(props.raw.schemaPath)} help={schemaHelp} />
 							{rawError ? (
-								<StatusBanner state="bad" title="Invalid configuration">
+								<StatusBanner state="bad" title={tr('drawer.invalidConfiguration')}>
 									{rawError}
 								</StatusBanner>
 							) : null}
@@ -686,12 +691,12 @@ export function Drawer(props: {
 						</PinRawContext.Provider>
 					)}
 					{rawBlocked && rawText === null ? (
-						<StatusBanner state="warn" title="Raw mode is unavailable">
-							Part of the form is not valid yet. Fix it to edit as raw YAML.
+						<StatusBanner state="warn" title={tr('drawer.rawModeUnavailable')}>
+							{tr('drawer.rawModeUnavailableBody')}
 						</StatusBanner>
 					) : null}
 					{unshownErrors.length ? (
-						<StatusBanner state="bad" title="Invalid configuration">
+						<StatusBanner state="bad" title={tr('drawer.invalidConfiguration')}>
 							{unshownErrors.map(error => (
 								<div key={error.path}>
 									{error.path ? <code>{error.path}</code> : null}
@@ -703,8 +708,8 @@ export function Drawer(props: {
 					) : null}
 					{props.error ? (
 						<div className="drawer-save-error">
-							<StatusBanner state="bad" title="Save failed">
-								{props.error}
+							<StatusBanner state="bad" title={tr('common.saveFailed')}>
+								{translateBackendError(props.error)}
 							</StatusBanner>
 						</div>
 					) : null}
@@ -712,16 +717,16 @@ export function Drawer(props: {
 			</AntDrawer>
 			{confirmClose ? (
 				<ConfirmDialog
-					title="Discard unsaved changes?"
+					title={tr('drawer.discardUnsavedChanges')}
 					destructive
-					confirmLabel="Discard changes"
+					confirmLabel={tr('common.discardChanges')}
 					onCancel={() => setConfirmClose(false)}
 					onConfirm={() => {
 						setConfirmClose(false);
 						(pendingExit.current ?? props.onClose)();
 					}}
 				>
-					<p>Your changes have not been saved and will be lost.</p>
+					<p>{tr('drawer.unsavedChangesMessage')}</p>
 				</ConfirmDialog>
 			) : null}
 		</>
@@ -777,7 +782,7 @@ export function ConfirmDialog(props: {
 			footer={
 				<>
 					{props.cancelLabel === null ? null : (
-						<Button onClick={props.onCancel}>{props.cancelLabel ?? 'Cancel'}</Button>
+						<Button onClick={props.onCancel}>{props.cancelLabel ?? tr('common.cancel')}</Button>
 					)}
 					<Button
 						type={props.destructive ? 'default' : 'primary'}
@@ -785,7 +790,7 @@ export function ConfirmDialog(props: {
 						disabled={props.confirmDisabled}
 						onClick={props.onConfirm}
 					>
-						{props.confirmLabel ?? 'Confirm'}
+						{props.confirmLabel ?? tr('common.confirm')}
 					</Button>
 				</>
 			}
@@ -985,12 +990,14 @@ function highlightYamlLine(line: string) {
 }
 
 export function formatNumber(value: number | null | undefined) {
-	return typeof value === 'number' ? new Intl.NumberFormat().format(value) : 'n/a';
+	return typeof value === 'number'
+		? new Intl.NumberFormat(currentLanguage()).format(value)
+		: tr('common.notAvailable');
 }
 
 export function formatDate(value: string | null | undefined) {
-	if (!value) return 'n/a';
-	return new Intl.DateTimeFormat(undefined, {
+	if (!value) return tr('common.notAvailable');
+	return new Intl.DateTimeFormat(currentLanguage(), {
 		hour: '2-digit',
 		minute: '2-digit',
 		second: '2-digit',
@@ -1000,10 +1007,10 @@ export function formatDate(value: string | null | undefined) {
 }
 
 export function formatRelativeTime(value: string | null | undefined) {
-	if (!value) return 'n/a';
+	if (!value) return tr('common.notAvailable');
 	const deltaMs = new Date(value).getTime() - Date.now();
 	const abs = Math.abs(deltaMs);
-	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+	const rtf = new Intl.RelativeTimeFormat(currentLanguage(), { numeric: 'auto' });
 	if (abs < 60_000) return rtf.format(Math.round(deltaMs / 1_000), 'second');
 	if (abs < 3_600_000) return rtf.format(Math.round(deltaMs / 60_000), 'minute');
 	if (abs < 86_400_000) return rtf.format(Math.round(deltaMs / 3_600_000), 'hour');

@@ -2,6 +2,7 @@ import { Checkbox, Input } from 'antd';
 import type { Dispatch, SetStateAction } from 'react';
 
 import type { ProviderFormatConfig } from '@/gateway-config';
+import { tr } from '@/i18n';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { CustomProvider, LlmModel, ModelProvider, ProviderFormat } from '@/types';
 
@@ -26,26 +27,46 @@ const formats: ProviderFormat[] = [
 	'ocr'
 ];
 
-const formatLabels: Record<ProviderFormat, string> = {
-	completions: 'Chat completions (/chat/completions)',
-	messages: 'Anthropic messages (/messages)',
-	responses: 'Responses (/responses)',
-	embeddings: 'Embeddings (/embeddings)',
-	anthropicTokenCount: 'Anthropic token count (/messages/count_tokens)',
-	generateContent: 'Gemini chat (models/{model}:generateContent)',
-	geminiCountTokens: 'Gemini token count (models/{model}:countTokens)',
-	realtime: 'Realtime (/realtime)',
-	rerank: 'Rerank (/rerank)',
-	decisions: 'Decisions (/decisions)',
-	systemOne: 'System One (/systemone)',
-	transcription: 'Transcription (/audio/transcriptions)',
-	speech: 'Speech (/audio/speech)',
-	audioTranslation: 'Audio translation (/audio/translations)',
-	imageGeneration: 'Image generation (/images/generations)',
-	imageEdit: 'Image edit (/images/edits)',
-	imageVariation: 'Image variation (/images/variations)',
-	ocr: 'OCR (/ocr)'
-};
+function formatLabel(type: ProviderFormat): string {
+	switch (type) {
+		case 'completions':
+			return tr('models.customFormats.formats.completions');
+		case 'messages':
+			return tr('models.customFormats.formats.messages');
+		case 'responses':
+			return tr('models.customFormats.formats.responses');
+		case 'embeddings':
+			return tr('models.customFormats.formats.embeddings');
+		case 'anthropicTokenCount':
+			return tr('models.customFormats.formats.anthropicTokenCount');
+		case 'generateContent':
+			return tr('models.customFormats.formats.generateContent');
+		case 'geminiCountTokens':
+			return tr('models.customFormats.formats.geminiCountTokens');
+		case 'realtime':
+			return tr('models.customFormats.formats.realtime');
+		case 'rerank':
+			return tr('models.customFormats.formats.rerank');
+		case 'decisions':
+			return tr('models.customFormats.formats.decisions');
+		case 'systemOne':
+			return tr('models.customFormats.formats.systemOne');
+		case 'transcription':
+			return tr('models.customFormats.formats.transcription');
+		case 'speech':
+			return tr('models.customFormats.formats.speech');
+		case 'audioTranslation':
+			return tr('models.customFormats.formats.audioTranslation');
+		case 'imageGeneration':
+			return tr('models.customFormats.formats.imageGeneration');
+		case 'imageEdit':
+			return tr('models.customFormats.formats.imageEdit');
+		case 'imageVariation':
+			return tr('models.customFormats.formats.imageVariation');
+		case 'ocr':
+			return tr('models.customFormats.formats.ocr');
+	}
+}
 
 export function CustomFormats(props: {
 	model: LlmModel;
@@ -89,6 +110,7 @@ export function CustomFormats(props: {
 	return (
 		<div className="format-grid">
 			{formats.map(type => {
+				const label = formatLabel(type);
 				const selected = custom.formats?.find(
 					(format: ProviderFormatConfig) => format.type === type
 				);
@@ -99,16 +121,16 @@ export function CustomFormats(props: {
 							checked={Boolean(selected)}
 							onChange={event => toggle(type, event.target.checked)}
 						>
-							{formatLabels[type]}
+							{label}
 						</Checkbox>
 						<Input
-							aria-label={`${formatLabels[type]} path override`}
+							aria-label={tr('models.customFormats.pathOverrideAria', { format: label })}
 							disabled={!selected}
 							value={selected?.path ?? ''}
 							placeholder={props.help.field<ProviderFormatConfig>(
 								'ProviderFormatConfig',
 								'path',
-								'optional path override'
+								tr('models.customFormats.pathOverridePlaceholder')
 							)}
 							onChange={event => setPath(type, event.target.value)}
 						/>

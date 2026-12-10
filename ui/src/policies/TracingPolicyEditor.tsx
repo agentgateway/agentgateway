@@ -7,6 +7,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { StringBoolFloat, TracingConfig } from '@/gateway-config';
+import { tr } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import {
 	hasUnsupportedTarget,
@@ -64,7 +65,7 @@ export function TracingPolicyEditor(props: {
 	const policy = merged.value;
 
 	if (hasUnsupportedTarget(original)) {
-		return <UnsupportedInForm supports="host targets" />;
+		return <UnsupportedInForm supports={tr('policies.common.unsupportedHostTargets')} />;
 	}
 
 	return (
@@ -79,21 +80,21 @@ export function TracingPolicyEditor(props: {
 			<TargetEditor
 				value={target}
 				help={props.help}
-				tooltip="OTLP collector address."
+				tooltip={tr('policies.tracing.collectorAddressTooltip')}
 				onChange={setTarget}
 			/>
 			<PolicySection
 				icon={<Send size={17} />}
-				title="Export"
-				description="How spans are sent to the collector."
+				title={tr('policies.tracing.exportTitle')}
+				description={tr('policies.tracing.exportDescription')}
 			>
 				<div className="form-grid">
 					<FieldGroup
-						label="Protocol"
+						label={tr('policies.common.protocol')}
 						tooltip={props.help.field<TracingConfig>('TracingConfig', 'protocol')}
 					>
 						<EnumSelector
-							ariaLabel="Protocol"
+							ariaLabel={tr('policies.common.protocol')}
 							value={protocol}
 							options={otlpProtocolOptions}
 							schema={props.help.fieldNode<TracingConfig>('TracingConfig', 'protocol')}
@@ -101,7 +102,10 @@ export function TracingPolicyEditor(props: {
 						/>
 					</FieldGroup>
 					{protocol === 'http' ? (
-						<Field label="Path" tooltip={props.help.field<TracingConfig>('TracingConfig', 'path')}>
+						<Field
+							label={tr('policies.common.path')}
+							tooltip={props.help.field<TracingConfig>('TracingConfig', 'path')}
+						>
 							<Input
 								value={path}
 								onChange={event => setPath(event.target.value)}
@@ -113,12 +117,12 @@ export function TracingPolicyEditor(props: {
 			</PolicySection>
 			<PolicySection
 				icon={<Gauge size={17} />}
-				title="Sampling"
-				description="Each value is a ratio, true/false, or a CEL expression."
+				title={tr('policies.tracing.samplingTitle')}
+				description={tr('policies.tracing.samplingDescription')}
 			>
 				<div className="form-grid">
 					<Field
-						label="Random sampling"
+						label={tr('policies.tracing.randomSampling')}
 						tooltip={props.help.field<TracingConfig>('TracingConfig', 'randomSampling')}
 					>
 						<Input
@@ -129,7 +133,7 @@ export function TracingPolicyEditor(props: {
 						/>
 					</Field>
 					<Field
-						label="Client sampling"
+						label={tr('policies.tracing.clientSampling')}
 						tooltip={props.help.field<TracingConfig>('TracingConfig', 'clientSampling')}
 					>
 						<Input
@@ -140,7 +144,7 @@ export function TracingPolicyEditor(props: {
 						/>
 					</Field>
 					<Field
-						label="Parent not sampled"
+						label={tr('policies.tracing.parentNotSampled')}
 						tooltip={props.help.field<TracingConfig>('TracingConfig', 'parentNotSampled')}
 					>
 						<Input
@@ -152,7 +156,7 @@ export function TracingPolicyEditor(props: {
 					</Field>
 				</div>
 				<FieldGroup
-					label="Filter"
+					label={tr('policies.tracing.filter')}
 					tooltip={props.help.field<TracingConfig>('TracingConfig', 'filter')}
 				>
 					<MiniMonacoEditor
@@ -166,11 +170,11 @@ export function TracingPolicyEditor(props: {
 			</PolicySection>
 			<PolicySection
 				icon={<Tags size={17} />}
-				title="Attributes"
-				description="Values are CEL expressions evaluated per request."
+				title={tr('policies.tracing.attributesTitle')}
+				description={tr('policies.tracing.attributesDescription')}
 			>
 				<KeyValueEditor
-					label="Span attributes"
+					label={tr('policies.tracing.spanAttributes')}
 					tooltip={props.help.field<TracingConfig>('TracingConfig', 'attributes')}
 					values={attributes}
 					keyPlaceholder="http.route"
@@ -179,7 +183,7 @@ export function TracingPolicyEditor(props: {
 					onChange={setAttributes}
 				/>
 				<KeyValueEditor
-					label="Resource attributes"
+					label={tr('policies.tracing.resourceAttributes')}
 					tooltip={props.help.field<TracingConfig>('TracingConfig', 'resources')}
 					values={resources}
 					keyPlaceholder="service.name"
@@ -189,7 +193,7 @@ export function TracingPolicyEditor(props: {
 					onChange={setResources}
 				/>
 				<ListEditor
-					label="Remove attributes"
+					label={tr('policies.tracing.removeAttributes')}
 					tooltip={props.help.field<TracingConfig>('TracingConfig', 'remove')}
 					values={remove}
 					placeholder="http.user_agent"

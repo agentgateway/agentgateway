@@ -8,6 +8,7 @@ import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import { ButtonLink, EmptyState, StatusBanner } from '@/components/Primitives';
+import { tr } from '@/i18n';
 import { monacoTheme } from '@/monacoWorkers';
 import type { AuthorizationDraft } from '@/policies/types';
 import { useTheme } from '@/theme';
@@ -26,15 +27,31 @@ const effectColor: Record<RuleEffect, string | undefined> = {
 	require: undefined
 };
 
-const effectOptions: Array<EnumSelectorOption<RuleEffect>> = [
-	{ value: 'allow', label: 'Allow', description: 'Permit matching requests.' },
-	{ value: 'deny', label: 'Deny', description: 'Reject matching requests.' },
-	{
-		value: 'require',
-		label: 'Require',
-		description: 'Require this expression to be true.'
-	}
-];
+function getEffectOptions(): Array<EnumSelectorOption<RuleEffect>> {
+	return [
+		{
+			value: 'allow',
+			label: tr('policies.authorization.effectAllow'),
+			description: tr('policies.authorization.effectAllowDescription')
+		},
+		{
+			value: 'deny',
+			label: tr('policies.authorization.effectDeny'),
+			description: tr('policies.authorization.effectDenyDescription')
+		},
+		{
+			value: 'require',
+			label: tr('policies.authorization.effectRequire'),
+			description: tr('policies.authorization.effectRequireDescription')
+		}
+	];
+}
+
+function effectTagLabel(effect: RuleEffect) {
+	if (effect === 'allow') return tr('policies.authorization.effectTagAllow');
+	if (effect === 'deny') return tr('policies.authorization.effectTagDeny');
+	return tr('policies.authorization.effectTagRequire');
+}
 
 export function AuthorizationPolicyEditor(props: {
 	formId?: string;
@@ -106,12 +123,14 @@ export function AuthorizationPolicyEditor(props: {
 		setErrors(validationErrors);
 		if (Object.keys(validationErrors).length) {
 			setEditingIndex(Number(Object.keys(validationErrors)[0]));
-			setSummaryError('Fix the highlighted authorization rules before saving.');
+			setSummaryError(tr('policies.authorization.fixHighlightedRules'));
 			return;
 		}
 		setSummaryError(null);
 		props.onSave(merged.value);
 	}
+
+	const effectOptions = getEffectOptions();
 
 	return (
 		<form
@@ -125,23 +144,21 @@ export function AuthorizationPolicyEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<div className="authz-rule-toolbar">
 				<div>
-					<strong>
-						{rules.length} {rules.length === 1 ? 'rule' : 'rules'}
-					</strong>
-					<small>Each CEL expression is saved under allow, deny, or require.</small>
+					<strong>{tr('policies.summary.ruleCount', { count: rules.length })}</strong>
+					<small>{tr('policies.authorization.ruleGroupHint')}</small>
 				</div>
 				<Button icon={<Plus size={16} />} onClick={addRule}>
-					Add rule
+					{tr('policies.authorization.addRule')}
 				</Button>
 			</div>
 
 			{rules.length === 0 ? (
 				<EmptyState
-					title="No authorization rules"
-					description="Add a CEL expression to start authorizing requests."
+					title={tr('policies.authorization.emptyTitle')}
+					description={tr('policies.authorization.emptyDescription')}
 					action={
 						<Button type="primary" icon={<Plus size={16} />} onClick={addRule}>
-							Add rule
+							{tr('policies.authorization.addRule')}
 						</Button>
 					}
 				/>
@@ -157,20 +174,28 @@ export function AuthorizationPolicyEditor(props: {
 								<div className="authz-rule-header">
 									<div>
 										<div className="authz-rule-title">
-											<strong>Rule {index + 1}</strong>
+											<strong>
+												{tr('policies.authorization.ruleTitle', { index: index + 1 })}
+											</strong>
 											<Tag
 												className={`authz-effect ${rule.effect}`}
 												color={effectColor[rule.effect]}
 											>
-												{rule.effect}
+												{effectTagLabel(rule.effect)}
 											</Tag>
 										</div>
-										{!editing ? <code>{rule.expression.trim() || 'Empty rule'}</code> : null}
+										{!editing ? (
+											<code>
+												{rule.expression.trim() || tr('policies.authorization.emptyRule')}
+											</code>
+										) : null}
 									</div>
 									<div className="row-actions">
 										<div className="authz-effect-select">
 											<EnumSelector
-												ariaLabel={`Rule ${index + 1} effect`}
+												ariaLabel={tr('policies.authorization.ruleEffectAriaLabel', {
+													index: index + 1
+												})}
 												value={rule.effect}
 												options={effectOptions}
 												onChange={value => updateEffect(index, value)}
@@ -182,7 +207,7 @@ export function AuthorizationPolicyEditor(props: {
 											icon={<Pencil size={14} />}
 											onClick={() => setEditingIndex(editing ? null : index)}
 										>
-											{editing ? 'Done' : 'Edit'}
+											{editing ? tr('policies.authorization.done') : tr('common.edit')}
 										</Button>
 										<ButtonLink
 											className="table-action"
@@ -193,7 +218,7 @@ export function AuthorizationPolicyEditor(props: {
 												localStorage.setItem(celPlaygroundExpressionKey, rule.expression)
 											}
 										>
-											Playground
+											{tr('policies.authorization.playground')}
 										</ButtonLink>
 										<Button
 											className="table-action danger"
@@ -201,7 +226,7 @@ export function AuthorizationPolicyEditor(props: {
 											icon={<Trash2 size={14} />}
 											onClick={() => removeRule(index)}
 										>
-											Delete
+											{tr('common.delete')}
 										</Button>
 									</div>
 								</div>
@@ -230,13 +255,13 @@ export function AuthorizationPolicyEditor(props: {
 			)}
 
 			{summaryError ? (
-				<StatusBanner state="bad" title="Invalid authorization policy">
+				<StatusBanner state="bad" title={tr('policies.authorization.invalidTitle')}>
 					{summaryError}
 				</StatusBanner>
 			) : null}
 			{!props.formId ? (
 				<Button type="primary" htmlType="submit" icon={<Save size={16} />} disabled={props.saving}>
-					Apply authorization
+					{tr('policies.authorization.applyAuthorization')}
 				</Button>
 			) : null}
 		</form>
@@ -300,18 +325,18 @@ function buildAuthorization(rules: AuthzRule[]): AuthorizationDraft {
 function validateRules(rules: AuthzRule[]) {
 	const errors: Record<number, string> = {};
 	if (rules.length === 0) {
-		errors[0] = 'At least one authorization rule is required.';
+		errors[0] = tr('policies.authorization.atLeastOneRule');
 		return errors;
 	}
 	const seen = new Set<string>();
 	rules.forEach((rule, index) => {
 		const trimmed = rule.expression.trim();
 		if (!trimmed) {
-			errors[index] = 'Rule expression is required.';
+			errors[index] = tr('policies.authorization.ruleExpressionRequired');
 			return;
 		}
 		if (seen.has(trimmed)) {
-			errors[index] = 'Duplicate rule expression.';
+			errors[index] = tr('policies.authorization.duplicateRuleExpression');
 			return;
 		}
 		seen.add(trimmed);

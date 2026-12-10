@@ -3,6 +3,7 @@ import { ChevronDown, Funnel, Layers3 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { selectComponents } from '@/components/Primitives';
+import { tr } from '@/i18n';
 
 /**
  * Ranks a label against the typed text so the closest matches are read first: an exact value,
@@ -46,7 +47,7 @@ export function MultiCheckboxDropdown(props: {
 				suffixIcon={<ChevronDown size={15} />}
 				value={props.values}
 				options={props.options}
-				placeholder={props.allLabel ?? props.placeholder ?? 'Select'}
+				placeholder={props.allLabel ?? props.placeholder ?? tr('common.select')}
 				maxTagCount="responsive"
 				maxTagPlaceholder={omitted => (
 					<span title={omitted.map(option => option.label).join(', ')}>+{omitted.length}</span>
@@ -97,7 +98,11 @@ export function MultiCheckboxDropdown(props: {
 							}
 						: false
 				}
-				notFoundContent={props.options.length ? 'No matching values.' : 'No values found.'}
+				notFoundContent={
+					props.options.length
+						? tr('components.multiCheckbox.noMatchingValues')
+						: tr('common.noValuesFound')
+				}
 				onChange={props.onChange}
 				onOpenChange={setOpen}
 				onKeyDown={event => {

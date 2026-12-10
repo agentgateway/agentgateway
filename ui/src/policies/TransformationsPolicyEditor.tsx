@@ -5,6 +5,7 @@ import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/componen
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { FieldGroup } from '@/components/Primitives';
 import type { LocalTransform } from '@/gateway-config';
+import { tr } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
@@ -25,7 +26,7 @@ export function TransformationsPolicyEditor(props: {
 	const merged = useMergedEdits(props.transformations, preview);
 
 	if (props.transformations && 'conditional' in props.transformations) {
-		return <UnsupportedInForm supports="request and response transformations without conditions" />;
+		return <UnsupportedInForm supports={tr('policies.transformations.unsupportedConditional')} />;
 	}
 
 	return (
@@ -40,7 +41,7 @@ export function TransformationsPolicyEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<TransformSection
 				key={`request-${hasTransformContent(request)}`}
-				title="Request transformations"
+				title={tr('policies.transformations.requestTitle')}
 				label="request"
 				value={request}
 				help={props.help}
@@ -48,7 +49,7 @@ export function TransformationsPolicyEditor(props: {
 			/>
 			<TransformSection
 				key={`response-${hasTransformContent(response)}`}
-				title="Response transformations"
+				title={tr('policies.transformations.responseTitle')}
 				label="response"
 				value={response}
 				help={props.help}
@@ -66,6 +67,10 @@ function TransformSection(props: {
 	onChange: (value: TransformDraft) => void;
 }) {
 	const summary = transformSummary(props.value, props.label);
+	const isRequest = props.label === 'request';
+	const headerPlaceholder = isRequest
+		? tr('policies.transformations.requestHeaderPlaceholder')
+		: tr('policies.transformations.responseHeaderPlaceholder');
 
 	return (
 		<CollapsiblePolicySection
@@ -75,47 +80,63 @@ function TransformSection(props: {
 			defaultOpen={hasTransformContent(props.value)}
 		>
 			<KeyValueEditor
-				label="Add headers"
+				label={
+					isRequest
+						? tr('policies.transformations.addRequestHeaders')
+						: tr('policies.transformations.addResponseHeaders')
+				}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'add')}
 				values={props.value.add ?? {}}
-				keyPlaceholder="header name"
-				valuePlaceholder="CEL expression"
+				keyPlaceholder={headerPlaceholder}
+				valuePlaceholder={tr('policies.common.celExpression')}
 				valueKind="cel"
 				onChange={add => props.onChange({ ...props.value, add })}
 			/>
 			<KeyValueEditor
-				label="Set headers"
+				label={
+					isRequest
+						? tr('policies.transformations.setRequestHeaders')
+						: tr('policies.transformations.setResponseHeaders')
+				}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'set')}
 				values={props.value.set ?? {}}
-				keyPlaceholder="header name"
-				valuePlaceholder="CEL expression"
+				keyPlaceholder={headerPlaceholder}
+				valuePlaceholder={tr('policies.common.celExpression')}
 				valueKind="cel"
 				onChange={set => props.onChange({ ...props.value, set })}
 			/>
 			<ListEditor
-				label="Remove headers"
+				label={
+					isRequest
+						? tr('policies.transformations.removeRequestHeaders')
+						: tr('policies.transformations.removeResponseHeaders')
+				}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'remove')}
 				values={props.value.remove ?? []}
-				placeholder="header name"
+				placeholder={headerPlaceholder}
 				onChange={remove => props.onChange({ ...props.value, remove })}
 			/>
 			<FieldGroup
-				label="Body expression"
+				label={
+					isRequest
+						? tr('policies.transformations.requestBodyExpression')
+						: tr('policies.transformations.responseBodyExpression')
+				}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'body')}
 			>
 				<MiniMonacoEditor
 					language="cel"
 					value={props.value.body ?? ''}
 					onChange={body => props.onChange({ ...props.value, body })}
-					placeholder="CEL expression"
+					placeholder={tr('policies.common.celExpression')}
 				/>
 			</FieldGroup>
 			<KeyValueEditor
-				label="Metadata"
+				label={tr('policies.common.metadata')}
 				tooltip={props.help.field<LocalTransform>('LocalTransform', 'metadata')}
 				values={props.value.metadata ?? {}}
-				keyPlaceholder="metadata key"
-				valuePlaceholder="CEL expression"
+				keyPlaceholder={tr('policies.common.metadataKey')}
+				valuePlaceholder={tr('policies.common.celExpression')}
 				valueKind="cel"
 				onChange={metadata => props.onChange({ ...props.value, metadata })}
 			/>
@@ -129,8 +150,12 @@ function hasTransformContent(value: TransformDraft) {
 
 function transformSummary(value: TransformDraft, label: 'request' | 'response') {
 	const count = countTransformOperations(value);
-	if (count === 0) return `No ${label} transformations configured.`;
-	return `${count} ${count === 1 ? 'operation' : 'operations'} configured.`;
+	if (count === 0) {
+		return label === 'request'
+			? tr('policies.transformations.noRequestConfigured')
+			: tr('policies.transformations.noResponseConfigured');
+	}
+	return tr('policies.transformations.operationCount', { count });
 }
 
 function countTransformOperations(value: TransformDraft) {

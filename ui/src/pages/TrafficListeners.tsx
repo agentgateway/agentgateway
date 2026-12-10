@@ -22,13 +22,14 @@ import { contentKeys } from '@/contentKeys';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { LocalTLSServerConfig } from '@/gateway-config';
 import { useConfigDumpMode, useRawGatewayConfig, useUpdateConfig } from '@/hooks';
+import { tr } from '@/i18n';
 import {
 	ReadonlyModeBanner,
 	TrafficDumpListenersView
 } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
-import { listenerContexts, listenerDisplayName, trafficStats } from '@/traffic';
+import { listenerContexts, trafficStats } from '@/traffic';
 import type { GatewayConfig, TrafficBind, TrafficListener } from '@/types';
 
 const protocols = ['HTTP', 'HTTPS', 'TCP', 'TLS', 'HBONE'] as const;
@@ -39,11 +40,14 @@ export function TrafficListenersPage() {
 		return (
 			<div className="page-stack">
 				<PageHeader
-					title="Traffic Listeners"
-					description="Configure bind ports and listeners for generic HTTP and TCP traffic."
+					title={tr('mcpTraffic.listeners.title')}
+					description={tr('mcpTraffic.listeners.description')}
 				/>
 				<Panel>
-					<StatusBanner state="loading" title="Detecting traffic configuration mode" />
+					<StatusBanner
+						state="loading"
+						title={tr('mcpTraffic.shared.detectingTrafficConfigMode')}
+					/>
 				</Panel>
 			</div>
 		);
@@ -52,8 +56,8 @@ export function TrafficListenersPage() {
 		return (
 			<div className="page-stack">
 				<PageHeader
-					title="Traffic Listeners"
-					description="Read-only listener inventory from the active gateway dump."
+					title={tr('mcpTraffic.listeners.title')}
+					description={tr('mcpTraffic.listeners.dumpDescription')}
 				/>
 				<ReadonlyModeBanner />
 				<TrafficDumpListenersView dump={mode.data.dump} />
@@ -126,12 +130,12 @@ function TrafficListenersEditorPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Traffic Listeners"
-				description="Configure bind ports and listeners for generic HTTP and TCP traffic."
+				title={tr('mcpTraffic.listeners.title')}
+				description={tr('mcpTraffic.listeners.description')}
 				actions={
 					<div className="button-row">
 						<Button icon={<Plus size={16} />} onClick={() => openBindEditor(null)}>
-							Add bind
+							{tr('mcpTraffic.listeners.addBind')}
 						</Button>
 						<Button
 							type="primary"
@@ -139,38 +143,40 @@ function TrafficListenersEditorPage() {
 							disabled={!config.data?.binds?.length}
 							onClick={() => openListenerEditor(0, null)}
 						>
-							Add listener
+							{tr('mcpTraffic.shared.addListener')}
 						</Button>
 					</div>
 				}
 			/>
 
 			{update.isError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{update.error.message}
 				</StatusBanner>
 			) : null}
-			{update.isSuccess ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{update.isSuccess ? (
+				<StatusBanner state="ok" title={tr('mcpTraffic.shared.configurationSaved')} />
+			) : null}
 			{stats.invalidListeners ? (
 				<StatusBanner
 					state="warn"
-					title={`${stats.invalidListeners} listener${stats.invalidListeners === 1 ? '' : 's'} mix HTTP and TCP routes`}
+					title={tr('mcpTraffic.listeners.mixedRoutesTitle', { count: stats.invalidListeners })}
 				>
-					Edit those listeners through raw YAML or split the routes across separate listeners.
+					{tr('mcpTraffic.listeners.mixedRoutesDescription')}
 				</StatusBanner>
 			) : null}
 
 			<Panel>
 				{config.isLoading ? (
-					<StatusBanner state="loading" title="Loading traffic listeners" />
+					<StatusBanner state="loading" title={tr('mcpTraffic.shared.loadingTrafficListeners')} />
 				) : config.isError ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
+					<StatusBanner state="bad" title={tr('mcpTraffic.shared.configurationApiUnavailable')}>
 						{config.error.message}
 					</StatusBanner>
 				) : !config.data?.binds?.length ? (
 					<EmptyState
-						title="No legacy binds configured"
-						description="Use traffic gateways for new HTTP routing configuration."
+						title={tr('mcpTraffic.listeners.emptyTitle')}
+						description={tr('mcpTraffic.listeners.emptyDescription')}
 						action={
 							<ButtonLink
 								color="primary"
@@ -178,7 +184,7 @@ function TrafficListenersEditorPage() {
 								icon={<Network size={16} />}
 								to="/traffic/gateways"
 							>
-								Manage gateways
+								{tr('mcpTraffic.shared.manageGateways')}
 							</ButtonLink>
 						}
 					/>
@@ -190,43 +196,51 @@ function TrafficListenersEditorPage() {
 								(total, item) => total + listenerBackendCount(item.listener),
 								0
 							);
+							const bindPortLabel = tr('mcpTraffic.shared.portNumber', { port: bind.port });
 							return (
 								<section className="traffic-bind" key={bindKeys[bindIndex]}>
 									<div className="traffic-bind-header">
 										<div>
-											<h3>Port {bind.port}</h3>
+											<h3>{bindPortLabel}</h3>
 											<p>
-												{bindListeners.length} listeners · {listenerRouteCount(bind)} routes ·{' '}
-												{backendCount} backends
+												{tr('mcpTraffic.listeners.bindSummary', {
+													listeners: tr('mcpTraffic.shared.listenerCount', {
+														count: bindListeners.length
+													}),
+													routes: tr('mcpTraffic.shared.routeCount', {
+														count: listenerRouteCount(bind)
+													}),
+													backends: tr('mcpTraffic.shared.backendCount', { count: backendCount })
+												})}
 											</p>
 										</div>
 										<div className="button-row">
 											<Tag>{bind.tunnelProtocol ?? 'direct'}</Tag>
-											<Tooltip content="Add listener">
+											<Tooltip content={tr('mcpTraffic.shared.addListener')}>
 												<Button
-													aria-label="Add listener"
+													aria-label={tr('mcpTraffic.shared.addListener')}
 													icon={<Plus size={16} />}
 													onClick={() => openListenerEditor(bindIndex, null)}
 												/>
 											</Tooltip>
-											<Tooltip content="Edit bind">
+											<Tooltip content={tr('mcpTraffic.listeners.editBind')}>
 												<Button
-													aria-label="Edit bind"
+													aria-label={tr('mcpTraffic.listeners.editBind')}
 													icon={<Pencil size={16} />}
 													onClick={() => openBindEditor(bind, bindIndex)}
 												/>
 											</Tooltip>
-											<Tooltip content="Delete bind">
+											<Tooltip content={tr('mcpTraffic.listeners.deleteBind')}>
 												<Button
 													danger
-													aria-label="Delete bind"
+													aria-label={tr('mcpTraffic.listeners.deleteBind')}
 													icon={<Trash2 size={16} />}
 													disabled={update.isPending}
 													onClick={() =>
 														setDeleting({
 															kind: 'bind',
 															bindIndex,
-															label: `Port ${bind.port}`,
+															label: bindPortLabel,
 															listenerCount: bind.listeners.length
 														})
 													}
@@ -242,30 +256,30 @@ function TrafficListenersEditorPage() {
 											pagination={false}
 											columns={[
 												{
-													title: 'Name',
+													title: tr('mcpTraffic.shared.name'),
 													key: 'name',
 													render: (_, listener, listenerIndex) => (
-														<strong>{listenerDisplayName(listener, listenerIndex)}</strong>
+														<strong>{localizedListenerDisplayName(listener, listenerIndex)}</strong>
 													)
 												},
 												{
-													title: 'Hostname',
+													title: tr('mcpTraffic.shared.hostname'),
 													key: 'hostname',
 													render: (_, listener) => listener.hostname || '*'
 												},
 												{
-													title: 'Protocol',
+													title: tr('mcpTraffic.shared.protocol'),
 													key: 'protocol',
 													render: (_, listener) => <Tag>{listener.protocol ?? 'HTTP'}</Tag>
 												},
 												{
-													title: 'Routes',
+													title: tr('nav.routes'),
 													key: 'routes',
 													render: (_, listener) =>
 														(listener.routes?.length ?? 0) + (listener.tcpRoutes?.length ?? 0)
 												},
 												{
-													title: 'Backends',
+													title: tr('mcpTraffic.shared.backends'),
 													key: 'backends',
 													render: (_, listener) => listenerBackendCount(listener)
 												},
@@ -274,29 +288,29 @@ function TrafficListenersEditorPage() {
 													align: 'right',
 													render: (_, listener, listenerIndex) => (
 														<div className="row-actions">
-															<Tooltip content="Add route">
+															<Tooltip content={tr('mcpTraffic.routes.addRoute')}>
 																<ButtonLink
 																	color="default"
 																	variant="outlined"
-																	aria-label="Add route"
+																	aria-label={tr('mcpTraffic.routes.addRoute')}
 																	icon={<RouteIcon size={16} />}
 																	to="/traffic/routes"
 																	search={{ listener: `${bindIndex}:${listenerIndex}` }}
 																/>
 															</Tooltip>
-															<Tooltip content="Edit listener">
+															<Tooltip content={tr('mcpTraffic.shared.editListener')}>
 																<Button
-																	aria-label="Edit listener"
+																	aria-label={tr('mcpTraffic.shared.editListener')}
 																	icon={<Pencil size={16} />}
 																	onClick={() =>
 																		openListenerEditor(bindIndex, listener, listenerIndex)
 																	}
 																/>
 															</Tooltip>
-															<Tooltip content="Delete listener">
+															<Tooltip content={tr('mcpTraffic.shared.deleteListener')}>
 																<Button
 																	danger
-																	aria-label="Delete listener"
+																	aria-label={tr('mcpTraffic.shared.deleteListener')}
 																	icon={<Trash2 size={16} />}
 																	disabled={update.isPending}
 																	onClick={() =>
@@ -304,7 +318,7 @@ function TrafficListenersEditorPage() {
 																			kind: 'listener',
 																			bindIndex,
 																			listenerIndex,
-																			label: listenerDisplayName(listener, listenerIndex)
+																			label: localizedListenerDisplayName(listener, listenerIndex)
 																		})
 																	}
 																/>
@@ -316,8 +330,8 @@ function TrafficListenersEditorPage() {
 										/>
 									) : (
 										<EmptyState
-											title="No listeners on this bind"
-											description="Add a listener to start matching traffic on this port."
+											title={tr('mcpTraffic.shared.noListenersOnBind')}
+											description={tr('mcpTraffic.listeners.noListenersOnBindDescription')}
 										/>
 									)}
 								</section>
@@ -373,9 +387,17 @@ function TrafficListenersEditorPage() {
 			) : null}
 			{deleting ? (
 				<ConfirmDialog
-					title={`Delete ${deleting.kind}?`}
+					title={
+						deleting.kind === 'bind'
+							? tr('mcpTraffic.listeners.deleteBindConfirmTitle')
+							: tr('mcpTraffic.listeners.deleteListenerConfirmTitle')
+					}
 					destructive
-					confirmLabel={`Delete ${deleting.kind}`}
+					confirmLabel={
+						deleting.kind === 'bind'
+							? tr('mcpTraffic.listeners.deleteBind')
+							: tr('mcpTraffic.shared.deleteListener')
+					}
 					confirmDisabled={update.isPending}
 					onCancel={() => setDeleting(null)}
 					onConfirm={() =>
@@ -398,10 +420,10 @@ function TrafficListenersEditorPage() {
 					}
 				>
 					<p>
-						Delete <strong>{deleting.label}</strong>?
-						{deleting.kind === 'bind' && deleting.listenerCount
-							? ` This also removes ${deleting.listenerCount} listener${deleting.listenerCount === 1 ? '' : 's'} and their routes.`
-							: ' Traffic using it will no longer be served.'}
+						{renderDeleteTargetBody(
+							deleting.label,
+							deleting.kind === 'bind' ? deleting.listenerCount : 0
+						)}
 					</p>
 				</ConfirmDialog>
 			) : null}
@@ -427,7 +449,7 @@ function BindEditor(props: {
 	function save() {
 		const parsed = Number(port);
 		if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-			setError('Port must be between 1 and 65535.');
+			setError(tr('mcpTraffic.listeners.portRangeError'));
 			return;
 		}
 		props.onSave({ ...preview, port: parsed });
@@ -435,22 +457,22 @@ function BindEditor(props: {
 
 	return (
 		<Drawer
-			title="Bind port"
+			title={tr('mcpTraffic.listeners.bindPortTitle')}
 			onClose={props.onCancel}
 			dirty={port !== String(props.bind.port)}
 			saving={props.saving}
 			footer={requestClose => (
 				<ConfigDiffSaveActions
 					config={props.config}
-					diffTitle="Bind config diff"
-					saveLabel="Save bind"
+					diffTitle={tr('mcpTraffic.listeners.bindDiffTitle')}
+					saveLabel={tr('mcpTraffic.listeners.saveBind')}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={save}
 					beforeDiff={() => {
 						const parsed = Number(port);
 						if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-							setError('Port must be between 1 and 65535.');
+							setError(tr('mcpTraffic.listeners.portRangeError'));
 							return false;
 						}
 						return true;
@@ -468,7 +490,10 @@ function BindEditor(props: {
 		>
 			{error ? <StatusBanner state="bad" title={error} /> : null}
 			<div className="form-grid">
-				<Field label="Port" tooltip={props.help.field<TrafficBind>('LocalBind', 'port')}>
+				<Field
+					label={tr('mcpTraffic.shared.port')}
+					tooltip={props.help.field<TrafficBind>('LocalBind', 'port')}
+				>
 					<Input value={port} onChange={event => setPort(event.target.value)} />
 				</Field>
 			</div>
@@ -515,7 +540,11 @@ function ListenerEditor(props: {
 
 	return (
 		<Drawer
-			title={typeof props.editing.listenerIndex === 'number' ? 'Edit listener' : 'Add listener'}
+			title={
+				typeof props.editing.listenerIndex === 'number'
+					? tr('mcpTraffic.shared.editListener')
+					: tr('mcpTraffic.shared.addListener')
+			}
 			onClose={props.onCancel}
 			raw={{
 				schemaPath: ['$defs', 'LocalListener'],
@@ -533,8 +562,8 @@ function ListenerEditor(props: {
 			footer={requestClose => (
 				<ConfigDiffSaveActions
 					config={props.config}
-					diffTitle="Listener config diff"
-					saveLabel="Save listener"
+					diffTitle={tr('mcpTraffic.listeners.listenerDiffTitle')}
+					saveLabel={tr('mcpTraffic.shared.saveListener')}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={() =>
@@ -559,20 +588,23 @@ function ListenerEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<div className="form-grid">
 				{typeof props.editing.listenerIndex !== 'number' ? (
-					<FieldGroup label="Bind" tooltip="Bind port this listener is attached to.">
+					<FieldGroup
+						label={tr('mcpTraffic.shared.bind')}
+						tooltip={tr('mcpTraffic.listeners.bindTooltip')}
+					>
 						<Dropdown
-							ariaLabel="Bind"
+							ariaLabel={tr('mcpTraffic.shared.bind')}
 							value={bindIndex}
 							options={props.binds.map((bind, index) => ({
 								value: String(index),
-								label: `Port ${bind.port}`
+								label: tr('mcpTraffic.shared.portNumber', { port: bind.port })
 							}))}
 							onChange={setBindIndex}
 						/>
 					</FieldGroup>
 				) : null}
 				<Field
-					label="Name"
+					label={tr('mcpTraffic.shared.name')}
 					path="name"
 					tooltip={props.help.field<TrafficListener>('LocalListener', 'name')}
 				>
@@ -583,12 +615,12 @@ function ListenerEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Hostname"
+					label={tr('mcpTraffic.shared.hostname')}
 					path="hostname"
 					tooltip={props.help.field<TrafficListener>(
 						'LocalListener',
 						'hostname',
-						'Can be an exact hostname or wildcard. Leave blank to match all hostnames.'
+						tr('mcpTraffic.shared.hostnameTooltip')
 					)}
 				>
 					<Input
@@ -598,12 +630,12 @@ function ListenerEditor(props: {
 					/>
 				</Field>
 				<FieldGroup
-					label="Protocol"
+					label={tr('mcpTraffic.shared.protocol')}
 					path="protocol"
 					tooltip={props.help.field<TrafficListener>('LocalListener', 'protocol')}
 				>
 					<EnumSelector
-						ariaLabel="Protocol"
+						ariaLabel={tr('mcpTraffic.shared.protocol')}
 						value={protocol}
 						options={protocols.map(value => ({ value, label: value }))}
 						schema={props.help.node(['$defs', 'LocalListener', 'properties', 'protocol'])}
@@ -612,10 +644,10 @@ function ListenerEditor(props: {
 				</FieldGroup>
 			</div>
 			<details>
-				<summary>TLS</summary>
+				<summary>{tr('mcpTraffic.shared.tls')}</summary>
 				<div className="form-grid">
 					<Field
-						label="Certificate"
+						label={tr('mcpTraffic.shared.certificate')}
 						path="tls.cert"
 						tooltip={props.help.field<LocalTLSServerConfig>('LocalTLSServerConfig', 'cert')}
 					>
@@ -626,7 +658,7 @@ function ListenerEditor(props: {
 						/>
 					</Field>
 					<Field
-						label="Key"
+						label={tr('mcpTraffic.shared.key')}
 						path="tls.key"
 						tooltip={props.help.field<LocalTLSServerConfig>('LocalTLSServerConfig', 'key')}
 					>
@@ -639,12 +671,35 @@ function ListenerEditor(props: {
 				</div>
 			</details>
 			<TrafficPolicySection
-				title="Listener policies"
+				title={tr('mcpTraffic.shared.listenerPolicies')}
 				schemaRoot="LocalGatewayPolicy"
 				policies={listener.policies as Record<string, unknown> | null | undefined}
 				onChange={policies => setListener({ ...listener, policies })}
 			/>
 		</Drawer>
+	);
+}
+
+function localizedListenerDisplayName(listener: TrafficListener, index: number) {
+	return listener.name?.trim() || tr('mcpTraffic.shared.defaultListenerName', { index: index + 1 });
+}
+
+function renderDeleteTargetBody(label: string, listenerCount: number) {
+	const marker = '\uE000';
+	const text = listenerCount
+		? tr('mcpTraffic.listeners.deleteBindWithListenersBody', {
+				label: marker,
+				count: listenerCount
+			})
+		: tr('mcpTraffic.listeners.deleteTargetBody', { label: marker });
+	const [before, ...rest] = text.split(marker);
+	if (!rest.length) return text;
+	return (
+		<>
+			{before}
+			<strong>{label}</strong>
+			{rest.join(marker)}
+		</>
 	);
 }
 

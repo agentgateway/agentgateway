@@ -1,9 +1,38 @@
 import { useMemo } from 'react';
 
 import configSchema from '@/generated/schema.json';
+import { type AppLanguage, translateSchemaPointer, useAppLanguage } from '@/i18n';
 
 type JsonObject = { [key: string]: unknown };
 const schema = configSchema as JsonObject;
+const schemaNodePointers = new WeakMap<object, string>();
+
+function escapePointerSegment(segment: string | number) {
+	return String(segment).replaceAll('~', '~0').replaceAll('/', '~1');
+}
+
+export function toJsonPointer(path: ReadonlyArray<string | number>) {
+	return path.length ? `/${path.map(escapePointerSegment).join('/')}` : '/';
+}
+
+function indexSchemaPointers(node: unknown, pointer: string) {
+	if (!node || typeof node !== 'object') return;
+	if (!schemaNodePointers.has(node)) {
+		schemaNodePointers.set(node, pointer || '/');
+	}
+	if (Array.isArray(node)) {
+		for (let i = 0; i < node.length; i += 1) {
+			indexSchemaPointers(node[i], `${pointer}/${i}`);
+		}
+		return;
+	}
+	for (const [key, value] of Object.entries(node)) {
+		if (key === 'description') continue;
+		indexSchemaPointers(value, `${pointer}/${escapePointerSegment(key)}`);
+	}
+}
+
+indexSchemaPointers(schema, '');
 type Primitive =
 	| string
 	| number
@@ -45,36 +74,38 @@ export type SchemaHelp = {
 		propertyPath: string[],
 		fallback?: string
 	): string | undefined;
+	describeNode(node: unknown, fallbackNode?: unknown): string | undefined;
 	objectProperties(path: Array<string | number>): string[];
 };
 
 const helpOverrides: Record<string, string> = {
-	'$defs.CorsSerde.properties.allowOrigins':
+	'/$defs/CorsSerde/properties/allowOrigins':
 		'Browser origins that may call this listener. Use exact origins such as http://localhost:19000.',
-	'$defs.CorsSerde.properties.allowHeaders':
+	'/$defs/CorsSerde/properties/allowHeaders':
 		'Request headers allowed by browser preflight checks. Use * while debugging, then narrow it for production.',
-	'$defs.CorsSerde.properties.allowMethods':
+	'/$defs/CorsSerde/properties/allowMethods':
 		'HTTP methods allowed by browser preflight checks. Playgrounds typically need GET and POST.',
-	'$defs.CorsSerde.properties.exposeHeaders':
+	'/$defs/CorsSerde/properties/exposeHeaders':
 		'Response headers browser JavaScript can read. MCP playgrounds need Mcp-Session-Id.',
-	'$defs.LocalJwtConfig.oneOf.1.properties.mode':
+	'/$defs/LocalJwtConfig/oneOf/1/properties/mode':
 		'strict requires a valid JWT, optional validates only when present, and permissive never rejects requests.',
-	'$defs.LocalJwtConfig.oneOf.1.properties.issuer': 'Expected issuer claim for accepted JWTs.',
-	'$defs.LocalJwtConfig.oneOf.1.properties.audiences':
+	'/$defs/LocalJwtConfig/oneOf/1/properties/issuer': 'Expected issuer claim for accepted JWTs.',
+	'/$defs/LocalJwtConfig/oneOf/1/properties/audiences':
 		'Accepted audience claims. Leave empty only when the gateway should not enforce audience matching.',
-	'$defs.LocalJwtConfig.oneOf.1.properties.jwks':
+	'/$defs/LocalJwtConfig/oneOf/1/properties/jwks':
 		'JWKS used to validate JWT signatures. This may be inline JSON, a file reference, or a remote URL object.',
-	'$defs.RateLimitSpec.properties.type':
+	'/$defs/RateLimitSpec/properties/type':
 		'Whether this limit counts requests immediately or tokens after an LLM response completes.',
-	'$defs.RateLimitSpec.properties.fillInterval':
+	'/$defs/RateLimitSpec/properties/fillInterval':
 		'How often tokens are replenished, such as 1s, 60s, or 1m.',
-	'$defs.RateLimitSpec.properties.maxTokens':
+	'/$defs/RateLimitSpec/properties/maxTokens':
 		'Maximum burst size for this local rate limit bucket.',
-	'$defs.RateLimitSpec.properties.tokensPerFill':
+	'/$defs/RateLimitSpec/properties/tokensPerFill':
 		'Number of tokens added back to the bucket every fill interval.'
 };
 
 export function useSchemaHelp(): SchemaHelp {
+	const language = useAppLanguage();
 	return useMemo(
 		() => ({
 			node(path: Array<string | number>) {
@@ -84,23 +115,37 @@ export function useSchemaHelp(): SchemaHelp {
 				return resolveSchemaNode(schema, node);
 			},
 			description(path: Array<string | number>, fallback?: string) {
-				const key = path.join('.');
-				return helpOverrides[key] ?? schemaDescription(schema, path) ?? fallback;
+				const pointer = toJsonPointer(path);
+				const override = helpOverrides[pointer];
+				if (override) {
+					return translateSchemaPointer('overrides', pointer, override, language);
+				}
+				const node = readPath(schema, path);
+				return describeSchemaNode(node, undefined, pointer, language) ?? fallback;
 			},
 			definition(defName: string, fallback?: string) {
-				return schemaDescription(schema, ['$defs', defName]) ?? fallback;
+				const path = ['$defs', defName];
+				const pointer = toJsonPointer(path);
+				const node = readPath(schema, path);
+				return describeSchemaNode(node, undefined, pointer, language) ?? fallback;
 			},
 			fieldNode<T>(defName: string, propertyPath: DeepPath<T>) {
 				return propertyNode(schema, defName, splitPropertyPath(propertyPath));
 			},
 			field<T>(defName: string, propertyPath: DeepPath<T>, fallback?: string) {
-				return propertyDescription(schema, defName, splitPropertyPath(propertyPath)) ?? fallback;
+				return (
+					propertyDescription(schema, defName, splitPropertyPath(propertyPath), language) ??
+					fallback
+				);
 			},
 			propertyNode(defName: string, propertyPath: string[]) {
 				return propertyNode(schema, defName, propertyPath);
 			},
 			propertyDescription(defName: string, propertyPath: string[], fallback?: string) {
-				return propertyDescription(schema, defName, propertyPath) ?? fallback;
+				return propertyDescription(schema, defName, propertyPath, language) ?? fallback;
+			},
+			describeNode(node: unknown, fallbackNode?: unknown) {
+				return describeSchemaNode(node, fallbackNode, undefined, language);
 			},
 			objectProperties(path: Array<string | number>) {
 				const value = readPath(schema, path);
@@ -110,22 +155,58 @@ export function useSchemaHelp(): SchemaHelp {
 				return Object.keys(properties);
 			}
 		}),
-		[]
+		[language]
 	);
 }
 
-function schemaDescription(schema: JsonObject | null, path: Array<string | number>) {
-	const value = readPath(schema, path);
-	if (!value || typeof value !== 'object') return undefined;
-	const description = (value as { description?: unknown }).description;
-	return typeof description === 'string' && description.trim() ? description.trim() : undefined;
-}
-
-function propertyDescription(schema: JsonObject | null, defName: string, propertyPath: string[]) {
-	const node = propertyNode(schema, defName, propertyPath);
+function ownDescription(node: unknown): string | undefined {
 	if (!node || typeof node !== 'object') return undefined;
 	const description = (node as { description?: unknown }).description;
 	return typeof description === 'string' && description.trim() ? description.trim() : undefined;
+}
+
+function describeSchemaNode(
+	node: unknown,
+	fallbackNode?: unknown,
+	explicitPointer?: string,
+	language?: AppLanguage
+): string | undefined {
+	const primaryText = ownDescription(node);
+	if (primaryText) {
+		const pointer =
+			(node && typeof node === 'object' ? schemaNodePointers.get(node) : undefined) ??
+			explicitPointer;
+		if (pointer && helpOverrides[pointer]) {
+			return translateSchemaPointer('overrides', pointer, helpOverrides[pointer], language);
+		}
+		return translateSchemaPointer('config', pointer, primaryText, language);
+	}
+	const fallbackText = ownDescription(fallbackNode);
+	if (fallbackText) {
+		const pointer =
+			(fallbackNode && typeof fallbackNode === 'object'
+				? schemaNodePointers.get(fallbackNode)
+				: undefined) ?? explicitPointer;
+		if (pointer && helpOverrides[pointer]) {
+			return translateSchemaPointer('overrides', pointer, helpOverrides[pointer], language);
+		}
+		return translateSchemaPointer('config', pointer, fallbackText, language);
+	}
+	return undefined;
+}
+
+function propertyDescription(
+	schema: JsonObject | null,
+	defName: string,
+	propertyPath: string[],
+	language?: AppLanguage
+) {
+	const node = propertyNode(schema, defName, propertyPath);
+	const pointer = node && typeof node === 'object' ? schemaNodePointers.get(node) : undefined;
+	if (pointer && helpOverrides[pointer]) {
+		return translateSchemaPointer('overrides', pointer, helpOverrides[pointer], language);
+	}
+	return describeSchemaNode(node, undefined, undefined, language);
 }
 
 function propertyNode(schema: JsonObject | null, defName: string, propertyPath: string[]) {
@@ -208,10 +289,15 @@ function resolveSchemaNode(
 		);
 		const resolved = resolveSchemaNode(schema, target, seen);
 		if (resolved && typeof resolved === 'object') {
-			return {
+			const merged = {
 				...(resolved as Record<string, unknown>),
 				...withoutRef(record)
 			};
+			const ownerPointer = ownDescription(record)
+				? schemaNodePointers.get(record)
+				: schemaNodePointers.get(resolved);
+			if (ownerPointer) schemaNodePointers.set(merged, ownerPointer);
+			return merged;
 		}
 		return resolved;
 	}

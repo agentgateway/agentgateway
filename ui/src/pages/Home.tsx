@@ -17,6 +17,7 @@ import {
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
+import { tr, translateBackendError } from '@/i18n';
 import { mcpTargetEndpoints } from '@/mcp';
 import { McpSettingsDrawer } from '@/pages/McpServers';
 import { applyLlmSettings, LlmSettingsDrawer } from '@/pages/models/LlmSettingsDrawer';
@@ -157,7 +158,7 @@ export function HomePage() {
 	if (mode.isLoading || (!dumpMode && pageDataLoading)) {
 		return (
 			<div className="page-stack">
-				<StatusBanner state="loading" title="Loading gateway configuration" />
+				<StatusBanner state="loading" title={tr('home.loadingConfig')} />
 			</div>
 		);
 	}
@@ -165,12 +166,15 @@ export function HomePage() {
 	if (dumpMode) {
 		return (
 			<div className="page-stack">
-				<PageHeader title="Gateway Overview" />
+				<PageHeader title={tr('home.title')} />
 				<ReadonlyModeBanner />
 				<TrafficDumpOverview dump={mode.data?.dump} />
 			</div>
 		);
 	}
+
+	const enableOrUpdateError = enable.error?.message ?? update.error?.message;
+	const modalSaveError = update.error?.message ?? upsertResource.error?.message ?? null;
 
 	if (showStartup) {
 		return (
@@ -179,53 +183,54 @@ export function HomePage() {
 				className="startup-modal"
 				width={560}
 				closable={false}
-				title={<h2>Welcome to Agentgateway</h2>}
+				title={<h2>{tr('home.startup.welcome')}</h2>}
 				onCancel={() => setStartupFlow(false)}
 				footer={
 					anySurfaceEnabled ? (
 						<Button type="primary" onClick={() => setStartupFlow(false)}>
-							Continue
+							{tr('home.startup.continue')}
 						</Button>
 					) : (
-						<Button onClick={() => setStartupFlow(false)}>Skip setup</Button>
+						<Button onClick={() => setStartupFlow(false)}>{tr('home.startup.skipSetup')}</Button>
 					)
 				}
 			>
-				<p className="startup-intro">
-					Choose what this gateway will serve. Anything skipped can be enabled later.
-				</p>
+				<p className="startup-intro">{tr('home.startup.intro')}</p>
 
 				{pageDataError ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
-						{pageDataError.message}
+					<StatusBanner state="bad" title={tr('home.configApiUnavailable')}>
+						{translateBackendError(pageDataError.message)}
 					</StatusBanner>
 				) : null}
 				{enable.isError || update.isError ? (
-					<StatusBanner state="bad" title="Save failed">
-						{enable.error?.message ?? update.error?.message}
+					<StatusBanner state="bad" title={tr('common.saveFailed')}>
+						{enableOrUpdateError ? translateBackendError(enableOrUpdateError) : null}
 					</StatusBanner>
 				) : null}
 
 				<div className="startup-chip-grid">
 					<StartupChip
-						label="LLM"
-						description="Models, providers, and API keys."
+						enableLabel={tr('home.surfaces.llmEnable')}
+						enabledLabel={tr('home.surfaces.llmEnabled')}
+						description={tr('home.startup.llmDescription')}
 						enabled={hasLlm || locallyEnabled.has('llm')}
 						disabled={enable.isPending || update.isPending}
 						icon={<Bot size={24} />}
 						onClick={() => void enableSurface('llm')}
 					/>
 					<StartupChip
-						label="MCP"
-						description="MCP servers and tools."
+						enableLabel={tr('home.surfaces.mcpEnable')}
+						enabledLabel={tr('home.surfaces.mcpEnabled')}
+						description={tr('home.startup.mcpDescription')}
 						enabled={hasMcp || locallyEnabled.has('mcp')}
 						disabled={enable.isPending || update.isPending}
 						icon={<Server size={24} />}
 						onClick={() => void enableSurface('mcp')}
 					/>
 					<StartupChip
-						label="Traffic"
-						description="HTTP and TCP routes and backends."
+						enableLabel={tr('home.surfaces.trafficEnable')}
+						enabledLabel={tr('home.surfaces.trafficEnabled')}
+						description={tr('home.startup.trafficDescription')}
 						enabled={hasTraffic || locallyEnabled.has('apis')}
 						disabled={enable.isPending || update.isPending}
 						icon={<Network size={24} />}
@@ -238,32 +243,29 @@ export function HomePage() {
 
 	return (
 		<div className="page-stack">
-			<PageHeader title="Gateway Overview" />
+			<PageHeader title={tr('home.title')} />
 
 			{enable.isError || update.isError ? (
-				<StatusBanner state="bad" title="Save failed">
-					{enable.error?.message ?? update.error?.message}
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
+					{enableOrUpdateError ? translateBackendError(enableOrUpdateError) : null}
 				</StatusBanner>
 			) : null}
 
 			{pageDataLoading ? (
-				<StatusBanner state="loading" title="Loading gateway configuration" />
+				<StatusBanner state="loading" title={tr('home.loadingConfig')} />
 			) : pageDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
-					{pageDataError.message}
+				<StatusBanner state="bad" title={tr('home.configApiUnavailable')}>
+					{translateBackendError(pageDataError.message)}
 				</StatusBanner>
 			) : warnings.length ? (
-				<StatusBanner
-					state="warn"
-					title={`${warnings.length} warning${warnings.length === 1 ? '' : 's'}`}
-				>
+				<StatusBanner state="warn" title={tr('home.warningCount', { count: warnings.length })}>
 					<ul className="banner-warning-list">
 						{warnings.map(({ message, docsUrl }) => (
 							<li key={message}>
 								{message}{' '}
 								{docsUrl && (
 									<a href={docsUrl} target="_blank" rel="noreferrer">
-										Docs
+										{tr('home.docs')}
 									</a>
 								)}
 							</li>
@@ -274,31 +276,31 @@ export function HomePage() {
 			{uiGatewayNeedsAuthWarning ? (
 				<StatusBanner
 					state="warn"
-					title="UI is exposed without authentication"
-					action={<ButtonLink to="/settings/ui">Configure UI policies</ButtonLink>}
+					title={tr('home.uiExposedTitle')}
+					action={<ButtonLink to="/settings/ui">{tr('home.configureUiPolicies')}</ButtonLink>}
 				>
-					Unauthenticated users can access the UI; consider adding authentication or authorization
-					policies to secure the UI.
+					{tr('home.uiExposedBody')}
 				</StatusBanner>
 			) : null}
 
 			{pageDataError ? null : (
-				<section className="surface-overview-list" aria-label="Gateway surfaces">
+				<section className="surface-overview-list" aria-label={tr('home.gatewaySurfaces')}>
 					<SurfaceRow
-						title="LLM"
+						title={tr('nav.llm')}
+						enableLabel={tr('home.surfaces.llmEnable')}
 						icon={<Bot size={18} />}
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
 						onEnable={() => void enableSurface('llm')}
 						setupNeeded={callableModels === 0}
-						setupText="Add a model before LLM traffic can be served."
+						setupText={tr('home.surfaces.llmSetupText')}
 						setupTo="/llm/models"
 						setupHash="add=model"
-						setupLabel="Set up models"
+						setupLabel={tr('home.surfaces.llmSetupLabel')}
 						overview={[
-							`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
-							`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
-							`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
+							tr('home.counts.model', { count: models.length }),
+							tr('home.counts.virtualModel', { count: virtualModels.length }),
+							tr('home.counts.sharedProvider', { count: providers.length }),
 							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm, defaultGatewayPort)
 						]}
 						actions={
@@ -307,22 +309,23 @@ export function HomePage() {
 								disabled={enable.isPending || update.isPending}
 								onClick={() => setLlmSettingsOpen(true)}
 							>
-								Settings
+								{tr('nav.settings')}
 							</Button>
 						}
 					/>
 					<SurfaceRow
-						title="MCP"
+						title={tr('nav.mcp')}
+						enableLabel={tr('home.surfaces.mcpEnable')}
 						icon={<Server size={18} />}
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
 						onEnable={() => void enableSurface('mcp')}
 						setupNeeded={mcpServers.length === 0}
-						setupText="Add an MCP target before tools are available."
+						setupText={tr('home.surfaces.mcpSetupText')}
 						setupTo="/mcp/servers"
-						setupLabel="Set up servers"
+						setupLabel={tr('home.surfaces.mcpSetupLabel')}
 						overview={[
-							`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
+							tr('home.counts.configuredServer', { count: mcpServers.length }),
 							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
 						]}
 						actions={
@@ -331,12 +334,13 @@ export function HomePage() {
 								disabled={enable.isPending || update.isPending}
 								onClick={() => setMcpSettingsOpen(true)}
 							>
-								Settings
+								{tr('nav.settings')}
 							</Button>
 						}
 					/>
 					<SurfaceRow
-						title="Traffic"
+						title={tr('nav.traffic')}
+						enableLabel={tr('home.surfaces.trafficEnable')}
 						icon={<Network size={18} />}
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
@@ -344,21 +348,25 @@ export function HomePage() {
 						setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}
 						setupText={
 							hasBinds
-								? 'Add a listener before HTTP or TCP traffic can be served.'
-								: 'Add a gateway before HTTP traffic can be served.'
+								? tr('home.surfaces.trafficListenersSetupText')
+								: tr('home.surfaces.trafficGatewaysSetupText')
 						}
 						setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
-						setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
+						setupLabel={
+							hasBinds
+								? tr('home.surfaces.trafficListenersSetupLabel')
+								: tr('home.surfaces.trafficGatewaysSetupLabel')
+						}
 						overview={
 							hasBinds
 								? [
-										`${traffic.binds} ${traffic.binds === 1 ? 'bind' : 'binds'}`,
-										`${traffic.listeners} ${traffic.listeners === 1 ? 'listener' : 'listeners'}`,
-										`${traffic.httpRoutes + traffic.tcpRoutes} ${traffic.httpRoutes + traffic.tcpRoutes === 1 ? 'route' : 'routes'}`
+										tr('home.counts.bind', { count: traffic.binds }),
+										tr('home.counts.listener', { count: traffic.listeners }),
+										tr('home.counts.route', { count: traffic.httpRoutes + traffic.tcpRoutes })
 									]
 								: [
-										`${traffic.gateways} ${traffic.gateways === 1 ? 'gateway' : 'gateways'}`,
-										`${traffic.httpRoutes} ${traffic.httpRoutes === 1 ? 'route' : 'routes'}`
+										tr('home.counts.gateway', { count: traffic.gateways }),
+										tr('home.counts.route', { count: traffic.httpRoutes })
 									]
 						}
 					/>
@@ -372,7 +380,7 @@ export function HomePage() {
 					readOnlyFields={fileOwnedLlmSettings}
 					help={help}
 					saving={update.isPending || upsertResource.isPending}
-					saveError={update.error?.message ?? upsertResource.error?.message ?? null}
+					saveError={modalSaveError ? translateBackendError(modalSaveError) : null}
 					onClose={() => setLlmSettingsOpen(false)}
 					onSave={settings => {
 						const onSuccess = () => setLlmSettingsOpen(false);
@@ -399,7 +407,7 @@ export function HomePage() {
 					readOnlyFields={fileOwnedMcpSettings}
 					help={help}
 					saving={update.isPending || upsertResource.isPending}
-					saveError={update.error?.message ?? upsertResource.error?.message ?? null}
+					saveError={modalSaveError ? translateBackendError(modalSaveError) : null}
 					onClose={() => setMcpSettingsOpen(false)}
 					onSave={value => {
 						upsertResource.mutate(
@@ -420,9 +428,12 @@ function surfaceEndpointLabel(
 	endpoint: RuntimeEndpoint | undefined,
 	defaultGatewayPort: number | null | undefined
 ) {
-	if (gateways?.length) return `Gateway ${[gateways].flat().join(', ')}`;
+	if (gateways?.length)
+		return tr('home.endpointGateway', { gateways: [gateways].flat().join(', ') });
 	const port = endpoint?.kind === 'listener' ? endpoint.port : defaultGatewayPort;
-	return endpoint && port != null ? `Port ${port}` : undefined;
+	return endpoint && port != null
+		? tr('components.gatewayBinding.portNumber', { port })
+		: undefined;
 }
 
 function firstGatewayRef(gateways: string | string[] | undefined) {
@@ -453,9 +464,10 @@ type StartupSurface = 'llm' | 'mcp' | 'apis';
 function StartupChip(props: {
 	description: string;
 	disabled: boolean;
+	enableLabel: string;
 	enabled: boolean;
+	enabledLabel: string;
 	icon: ReactNode;
-	label: string;
 	onClick: () => void;
 }) {
 	return (
@@ -465,7 +477,7 @@ function StartupChip(props: {
 			onClick={props.onClick}
 		>
 			{props.icon}
-			<strong>{props.enabled ? `${props.label} enabled` : `Enable ${props.label}`}</strong>
+			<strong>{props.enabled ? props.enabledLabel : props.enableLabel}</strong>
 			<span>{props.description}</span>
 		</Button>
 	);
@@ -473,6 +485,7 @@ function StartupChip(props: {
 
 function SurfaceRow(props: {
 	disabled: boolean;
+	enableLabel: string;
 	enabled: boolean;
 	icon: ReactNode;
 	actions?: ReactNode;
@@ -493,7 +506,7 @@ function SurfaceRow(props: {
 					<strong>{props.title}</strong>
 				</div>
 				<Button disabled={props.disabled} onClick={props.onEnable}>
-					Enable {props.title}
+					{props.enableLabel}
 				</Button>
 			</div>
 		);

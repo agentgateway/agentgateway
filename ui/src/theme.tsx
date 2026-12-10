@@ -1,6 +1,21 @@
 import { App as AntApp, theme as antdTheme, ConfigProvider, type ThemeConfig } from 'antd';
+import type { Locale as AntdLocale } from 'antd/es/locale';
+import enUS from 'antd/locale/en_US';
 import type { ReactNode } from 'react';
 import { createContext, useContext, useEffect, useState } from 'react';
+
+import { type AppLanguage, registerLocaleLoader, useAppLanguage } from '@/i18n';
+
+const antdLocales: Partial<Record<AppLanguage, AntdLocale>> = {
+	en: enUS
+};
+
+registerLocaleLoader(async language => {
+	if (language === 'zh-CN' && !antdLocales['zh-CN']) {
+		const mod = await import('antd/locale/zh_CN');
+		antdLocales['zh-CN'] = mod.default;
+	}
+});
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -268,6 +283,8 @@ export function useTheme() {
 
 export function ThemeProvider(props: { children: ReactNode }) {
 	const [theme, setTheme] = useState(initialTheme);
+	const language = useAppLanguage();
+	const antdLocale = antdLocales[language] ?? enUS;
 	useEffect(() => {
 		document.documentElement.dataset.theme = theme;
 	}, [theme]);
@@ -280,6 +297,8 @@ export function ThemeProvider(props: { children: ReactNode }) {
 		<ThemeContext.Provider value={{ theme, toggleTheme }}>
 			{/* virtual={false}: virtual lists render options without role="option". */}
 			<ConfigProvider
+				locale={antdLocale}
+				button={{ autoInsertSpace: false }}
 				theme={themeConfig(theme)}
 				virtual={false}
 				wave={{ disabled: true }}

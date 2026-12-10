@@ -1,6 +1,7 @@
 import type * as Monaco from 'monaco-editor';
 
 import celSchema from '@/generated/cel-schema.json';
+import { translateSchemaPointer } from '@/i18n';
 
 let celConfigured = false;
 let schemaIndex: CelSchemaIndex | null = null;
@@ -12,6 +13,7 @@ type CelCompletionEntry = {
 	insertText?: string;
 	detail: string;
 	documentation?: string;
+	schemaPointer?: string;
 };
 
 type JsonSchemaNode = {
@@ -519,7 +521,9 @@ export function configureCelMonaco(monaco: typeof Monaco) {
 						? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
 						: undefined,
 					detail: entry.detail,
-					documentation: entry.documentation,
+					documentation: entry.documentation
+						? translateSchemaPointer('cel', entry.schemaPointer, entry.documentation)
+						: undefined,
 					range,
 					sortText: `${entry.insertText?.includes('(') ? '1' : '0'}-${entry.label}`
 				}));
@@ -542,6 +546,9 @@ export function configureCelMonaco(monaco: typeof Monaco) {
 				celFunctions.find(candidate => candidate.label === word.word) ??
 				celMethods.find(candidate => candidate.label === word.word);
 			if (!entry?.documentation && !entry?.detail) return null;
+			const localizedDoc = entry.documentation
+				? translateSchemaPointer('cel', entry.schemaPointer, entry.documentation)
+				: undefined;
 			return {
 				range: new monaco.Range(
 					position.lineNumber,
@@ -549,7 +556,7 @@ export function configureCelMonaco(monaco: typeof Monaco) {
 					position.lineNumber,
 					word.endColumn
 				),
-				contents: [{ value: `\`${entry.label}\`` }, { value: entry.documentation ?? entry.detail }]
+				contents: [{ value: `\`${entry.label}\`` }, { value: localizedDoc ?? entry.detail }]
 			};
 		}
 	});
@@ -615,30 +622,40 @@ function loadCelSchemaIndex() {
 	return schemaIndex;
 }
 
+function escapePointerSegment(segment: string) {
+	return segment.replaceAll('~', '~0').replaceAll('/', '~1');
+}
+
 function buildSchemaIndex(schema: JsonSchemaNode): CelSchemaIndex {
 	const propertiesByPath: Record<string, CelCompletionEntry[]> = {};
 	const globals = Object.entries(schema.properties ?? {}).map(([name, node]) =>
-		schemaEntry(name, node)
+		schemaEntry(name, node, `/properties/${escapePointerSegment(name)}`)
 	);
 
-	const visit = (path: string, node: JsonSchemaNode) => {
+	const visit = (path: string, pointer: string, node: JsonSchemaNode) => {
 		const properties = node.properties ?? {};
 		propertiesByPath[path] = Object.entries(properties).map(([name, child]) =>
-			schemaEntry(name, child)
+			schemaEntry(name, child, `${pointer}/properties/${escapePointerSegment(name)}`)
 		);
 		for (const [name, child] of Object.entries(properties)) {
-			if (child.properties) visit(`${path}.${name}`, child);
+			if (child.properties) {
+				visit(`${path}.${name}`, `${pointer}/properties/${escapePointerSegment(name)}`, child);
+			}
 		}
 	};
 
 	for (const [name, node] of Object.entries(schema.properties ?? {})) {
-		visit(name, node);
+		visit(name, `/properties/${escapePointerSegment(name)}`, node);
 	}
 
 	return { globals, propertiesByPath };
 }
 
-function schemaEntry(label: string, node: JsonSchemaNode): CelCompletionEntry {
+function schemaEntry(
+	label: string,
+	node: JsonSchemaNode,
+	schemaPointer: string
+): CelCompletionEntry {
 	const type = Array.isArray(node.type)
 		? node.type.filter(entry => entry !== 'null').join(' | ')
 		: node.type;
@@ -646,6 +663,7 @@ function schemaEntry(label: string, node: JsonSchemaNode): CelCompletionEntry {
 	return {
 		label,
 		detail,
-		documentation: node.description
+		documentation: node.description,
+		schemaPointer
 	};
 }

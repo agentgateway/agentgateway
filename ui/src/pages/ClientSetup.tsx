@@ -31,6 +31,7 @@ import { contentKeys } from '@/contentKeys';
 import { hasKeyValue, keyLabel, maskKey } from '@/credentialDisplay';
 import { llmGatewayOrigin } from '@/gatewayUrls';
 import { useConfigDumpMode, useLlmClientData, useRuntimeInfo } from '@/hooks';
+import { tr } from '@/i18n';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import {
 	catalogProviderName,
@@ -93,6 +94,7 @@ export function ClientSetupPage() {
 		() => (dumpMode ? requestableDumpModelNames(mode.data?.dump?.models ?? []) : []),
 		[dumpMode, mode.data]
 	);
+	const virtualModelLabel = tr('llmOps.shared.virtualModel');
 	const modelOptions = useMemo(
 		() => [
 			...models.map((item, index) => ({
@@ -108,12 +110,12 @@ export function ClientSetupPage() {
 				kind: 'virtual' as const,
 				name: item.name,
 				value: item.name,
-				description: 'Virtual model',
+				description: virtualModelLabel,
 				icon: <GitBranch size={16} />,
 				searchText: `${item.name} virtual`
 			}))
 		],
-		[models, providers, virtualModels]
+		[models, providers, virtualModels, virtualModelLabel]
 	);
 	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
 	// The proxy does not know its externally reachable URL in XDS mode, so there is nothing to derive.
@@ -167,54 +169,52 @@ export function ClientSetupPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Client Setup"
-				description="Generate connection settings and snippets for LLM clients."
+				title={tr('nav.clientSetup')}
+				description={tr('llmOps.clientSetup.pageDescription')}
 			/>
 			{configDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={tr('llmOps.shared.configApiUnavailable')}>
 					{configDataError.message}
 				</StatusBanner>
 			) : null}
 			{dumpMode ? (
-				<StatusBanner state="info" title="This page configures the client only">
-					Nothing here is written to the gateway. It does not create or change Gateway, HTTPRoute,
-					AgentgatewayBackend, AgentgatewayPolicy or Secret resources.
+				<StatusBanner state="info" title={tr('llmOps.clientSetup.clientOnlyBannerTitle')}>
+					{tr('llmOps.clientSetup.clientOnlyBannerBody')}
 				</StatusBanner>
 			) : null}
 			{dumpMode && !dumpModelNames.length && !mode.isLoading ? (
-				<StatusBanner state="warn" title="No models in the gateway dump">
-					No public model is present in the active dump. Type the model name the client should
-					request.
+				<StatusBanner state="warn" title={tr('llmOps.clientSetup.dumpNoModelsBannerTitle')}>
+					{tr('llmOps.clientSetup.dumpNoModelsBannerBody')}
 				</StatusBanner>
 			) : null}
 			{!dumpMode && modelOptions.length === 0 && !modelsLoading ? (
 				modelsHidden ? (
-					<StatusBanner state="info" title="Models are hidden">
-						Your access does not include viewing models.
+					<StatusBanner state="info" title={tr('llmOps.shared.modelsHiddenTitle')}>
+						{tr('llmOps.shared.modelsHiddenBody')}
 					</StatusBanner>
 				) : (
-					<StatusBanner state="warn" title="No models configured">
-						Create an LLM model before wiring clients to the gateway.
+					<StatusBanner state="warn" title={tr('llmOps.clientSetup.noModelsConfiguredTitle')}>
+						{tr('llmOps.clientSetup.noModelsConfiguredBody')}
 					</StatusBanner>
 				)
 			) : null}
 			{claudeSubscriptionWarning(selectedModelConfig, providers) ? (
-				<StatusBanner state="warn" title="Claude subscription key detected">
-					{claudeSubscriptionWarning(selectedModelConfig, providers)}
+				<StatusBanner state="warn" title={tr('llmOps.shared.claudeSubscriptionWarningTitle')}>
+					{tr('llmOps.shared.claudeSubscriptionWarningBody')}
 				</StatusBanner>
 			) : null}
 
 			<section className="client-setup-layout">
 				<Panel className="client-setup-controls">
 					<div className="section-heading">
-						<h3>Connection</h3>
+						<h3>{tr('llmOps.clientSetup.connectionTitle')}</h3>
 					</div>
 					<Field
-						label="Gateway base URL"
+						label={tr('llmOps.shared.gatewayBaseUrl')}
 						hint={
 							dumpMode
-								? 'The gateway cannot know its external URL. Enter the one clients use, including any route prefix.'
-								: 'SDK snippets use this URL with /v1 appended.'
+								? tr('llmOps.clientSetup.dumpBaseUrlHint')
+								: tr('llmOps.clientSetup.standaloneBaseUrlHint')
 						}
 					>
 						<Input
@@ -227,30 +227,30 @@ export function ClientSetupPage() {
 						/>
 					</Field>
 					<FieldGroup
-						label="Model"
+						label={tr('llmOps.shared.model')}
 						hint={
 							matchHeadersText
-								? `Clients must send ${matchHeadersText} to reach this model.`
+								? tr('llmOps.clientSetup.matchHeadersHint', { headers: matchHeadersText })
 								: undefined
 						}
 					>
 						{dumpMode ? (
 							<FreeformCombobox
-								ariaLabel="Model"
+								ariaLabel={tr('llmOps.shared.model')}
 								value={selectedModel}
 								options={dumpModelNames}
 								onChange={value => {
 									setModelTouched(true);
 									setModel(value);
 								}}
-								placeholder="Select or type a model"
-								emptyText="No models in the dump"
+								placeholder={tr('llmOps.clientSetup.selectOrTypeModel')}
+								emptyText={tr('llmOps.clientSetup.dumpNoModelsEmpty')}
 							/>
 						) : (
 							<Dropdown
-								ariaLabel="Model"
+								ariaLabel={tr('llmOps.shared.model')}
 								value={selectedModel}
-								placeholder="No models"
+								placeholder={tr('llmOps.shared.noModels')}
 								searchable
 								options={modelOptions.map(item => ({
 									value: item.value,
@@ -268,8 +268,8 @@ export function ClientSetupPage() {
 					</FieldGroup>
 					{dumpMode && isWildcardModelName(selectedModel) ? (
 						<Field
-							label="Specific model"
-							hint="The dump lists a pattern; clients have to request a concrete model."
+							label={tr('llmOps.shared.specificModel')}
+							hint={tr('llmOps.clientSetup.dumpWildcardHint')}
 						>
 							{(id, hintId) => (
 								<div className="target-resolved-composite">
@@ -278,35 +278,38 @@ export function ClientSetupPage() {
 									) : null}
 									<Input
 										id={id}
-										aria-label="Specific model"
+										aria-label={tr('llmOps.shared.specificModel')}
 										aria-describedby={hintId}
 										value={specificModel}
 										onChange={event => setSpecificModel(event.target.value)}
-										placeholder="Model name"
+										placeholder={tr('llmOps.clientSetup.modelNamePlaceholder')}
 									/>
 								</div>
 							)}
 						</Field>
 					) : null}
 					{selectedModelConfig && isWildcardModelName(selectedModelConfig.name) ? (
-						<Field label="Specific model" hint="Model uses a wildcard; specify the specific model.">
+						<Field
+							label={tr('llmOps.shared.specificModel')}
+							hint={tr('llmOps.shared.wildcardModelHint')}
+						>
 							{(id, hintId) => (
 								<WildcardModelSelector
 									id={id}
-									ariaLabel="Specific model"
+									ariaLabel={tr('llmOps.shared.specificModel')}
 									aria-describedby={hintId}
 									model={selectedModelConfig}
 									value={specificModel}
 									provider={selectedCatalogProvider}
 									onChange={setSpecificModel}
-									placeholder="Select or type a model"
+									placeholder={tr('llmOps.clientSetup.selectOrTypeModel')}
 								/>
 							)}
 						</Field>
 					) : null}
-					<FieldGroup label="Virtual API key">
+					<FieldGroup label={tr('llmOps.shared.virtualApiKey')}>
 						<Dropdown
-							ariaLabel="Virtual API key"
+							ariaLabel={tr('llmOps.shared.virtualApiKey')}
 							value={
 								apiKeyMode === 'saved' && selectedVirtualKey ? selectedVirtualKey.key : '__raw__'
 							}
@@ -318,7 +321,7 @@ export function ClientSetupPage() {
 								})),
 								{
 									value: '__raw__',
-									label: 'Raw value',
+									label: tr('llmOps.shared.rawValue'),
 									icon: <Code2 size={16} />
 								}
 							]}
@@ -333,7 +336,7 @@ export function ClientSetupPage() {
 						/>
 					</FieldGroup>
 					{apiKeyMode === 'raw' || rawVirtualKeys.length === 0 ? (
-						<Field label="Raw API key">
+						<Field label={tr('llmOps.shared.rawApiKey')}>
 							<Input
 								value={rawKey}
 								onChange={event => setRawKey(event.target.value)}
@@ -343,18 +346,20 @@ export function ClientSetupPage() {
 					) : null}
 					<div className="client-setup-summary">
 						<div>
-							<span>Base URL</span>
+							<span>{tr('llmOps.clientSetup.summaryBaseUrl')}</span>
 							<code>
-								{effectiveBaseUrl.trim() ? `${effectiveBaseUrl.replace(/\/$/, '')}/v1` : 'Not set'}
+								{effectiveBaseUrl.trim()
+									? `${effectiveBaseUrl.replace(/\/$/, '')}/v1`
+									: tr('llmOps.clientSetup.summaryNotSet')}
 							</code>
 						</div>
 						<div>
-							<span>Model</span>
-							<code>{requestModel || 'No model selected'}</code>
+							<span>{tr('llmOps.shared.model')}</span>
+							<code>{requestModel || tr('llmOps.clientSetup.summaryNoModelSelected')}</code>
 						</div>
 						<div>
-							<span>Auth</span>
-							<code>{apiKey ? `Bearer ${maskKey(apiKey)}` : 'None'}</code>
+							<span>{tr('llmOps.clientSetup.summaryAuth')}</span>
+							<code>{apiKey ? `Bearer ${maskKey(apiKey)}` : tr('common.none')}</code>
 						</div>
 					</div>
 				</Panel>
@@ -368,8 +373,8 @@ export function ClientSetupPage() {
 					/>
 				) : (
 					<Panel>
-						<StatusBanner state="info" title="Enter the gateway base URL">
-							Client snippets appear once the URL is set, so they never carry a placeholder host.
+						<StatusBanner state="info" title={tr('llmOps.clientSetup.enterBaseUrlBannerTitle')}>
+							{tr('llmOps.clientSetup.enterBaseUrlBannerBody')}
 						</StatusBanner>
 					</Panel>
 				)}
@@ -419,9 +424,9 @@ function ClientRecipeCard(props: {
 	return (
 		<Panel className="client-recipe-card">
 			<div className="client-recipe-toolbar">
-				<FieldGroup label="Integration">
+				<FieldGroup label={tr('llmOps.clientSetup.integration')}>
 					<Dropdown
-						ariaLabel="Integration"
+						ariaLabel={tr('llmOps.clientSetup.integration')}
 						className="client-recipe-select"
 						value={props.selectedIntegration}
 						options={props.recipes.map(recipe => ({
@@ -492,7 +497,7 @@ export AGENTGATEWAY_API_KEY=${JSON.stringify(args.apiKey)}  # Alternatively, typ
 		{
 			id: 'curl',
 			title: 'curl',
-			description: 'Send a chat completion request to agentgateway with curl.',
+			description: tr('llmOps.clientSetup.recipes.curlDescription'),
 			icon: 'curl',
 			language: 'bash',
 			code: `curl ${JSON.stringify(completions)} ${continuation}
@@ -507,7 +512,7 @@ ${curlAuthorization}${curlMatchHeaders}  -H "Content-Type: application/json" ${c
 		{
 			id: 'claude-code',
 			title: 'Claude Code',
-			description: 'Connect Claude Code to agentgateway using the Anthropic Messages API.',
+			description: tr('llmOps.clientSetup.recipes.claudeCodeDescription'),
 			icon: 'claude',
 			language: 'bash',
 			code: `export ANTHROPIC_AUTH_TOKEN=${JSON.stringify(requiredApiKey)}
@@ -518,23 +523,47 @@ claude --model ${JSON.stringify(args.model)}`
 		{
 			id: 'claude-desktop',
 			title: 'Claude Desktop',
-			description: 'Connect Claude Desktop to agentgateway using third-party inference settings.',
+			description: tr('llmOps.clientSetup.recipes.claudeDesktopDescription'),
 			icon: 'claude',
 			steps: [
 				<Fragment key="developer-mode">
-					Open Claude Desktop and enable developer mode: <strong>Help</strong> &gt;{' '}
-					<strong>Troubleshooting</strong> &gt; <strong>Enable Developer Mode</strong>.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.claudeDesktopStepDeveloperMode', {
+							help: slotToken('help'),
+							troubleshooting: slotToken('troubleshooting'),
+							enableDeveloperMode: slotToken('enableDeveloperMode')
+						}),
+						{
+							help: <strong>Help</strong>,
+							troubleshooting: <strong>Troubleshooting</strong>,
+							enableDeveloperMode: <strong>Enable Developer Mode</strong>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="relaunch">
-					Fully quit and relaunch Claude Desktop. A new <strong>Developer</strong> menu appears in
-					the menu bar.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.claudeDesktopStepRelaunch', {
+							developer: slotToken('developer')
+						}),
+						{ developer: <strong>Developer</strong> }
+					)}
 				</Fragment>,
 				<Fragment key="configure-gateway">
-					Open <strong>Developer</strong> &gt; <strong>Configure Third-Party Inference</strong> &gt;{' '}
-					<strong>Gateway</strong>.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.claudeDesktopStepConfigureGateway', {
+							developer: slotToken('developer'),
+							configureInference: slotToken('configureInference'),
+							gateway: slotToken('gateway')
+						}),
+						{
+							developer: <strong>Developer</strong>,
+							configureInference: <strong>Configure Third-Party Inference</strong>,
+							gateway: <strong>Gateway</strong>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="enter-key">
-					Enter the gateway URL and virtual API key, save, then restart Claude Desktop.
+					{tr('llmOps.clientSetup.recipes.claudeDesktopStepEnterKey')}
 				</Fragment>
 			],
 			language: 'text',
@@ -544,7 +573,7 @@ API Key: ${requiredApiKey}`
 		{
 			id: 'codex',
 			title: 'Codex CLI',
-			description: 'Connect Codex CLI to agentgateway with a custom model provider.',
+			description: tr('llmOps.clientSetup.recipes.codexDescription'),
 			icon: 'codex',
 			language: 'bash',
 			code: `export OPENAI_API_KEY=${JSON.stringify(requiredApiKey)}
@@ -561,14 +590,24 @@ codex --model "${args.model}" \\
 		{
 			id: 'opencode',
 			title: 'OpenCode',
-			description: 'Connect OpenCode to agentgateway.',
+			description: tr('llmOps.clientSetup.recipes.opencodeDescription'),
 			icon: 'opencode',
 			steps: [
 				<Fragment key="create-config">
-					Create this <code>opencode.json</code> in your project root.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.opencodeStepCreateConfig', {
+							file: slotToken('file')
+						}),
+						{ file: <code>opencode.json</code> }
+					)}
 				</Fragment>,
 				<Fragment key="run">
-					Run <code>opencode</code> from the same directory.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.opencodeStepRun', {
+							command: slotToken('command')
+						}),
+						{ command: <code>opencode</code> }
+					)}
 				</Fragment>
 			],
 			language: 'bash',
@@ -599,16 +638,38 @@ opencode`
 		{
 			id: 'pi',
 			title: 'Pi',
-			description: 'Connect Pi to agentgateway using the Responses API.',
+			description: tr('llmOps.clientSetup.recipes.piDescription'),
 			icon: 'pi',
 			steps: [
 				<Fragment key="add-config">
-					Add this configuration to <code>~/.pi/agent/models.json</code>. If the file exists, merge
-					the <code>agentgateway</code> entry into its <code>providers</code> object.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.piStepAddConfig', {
+							file: slotToken('file'),
+							entry: slotToken('entry'),
+							providers: slotToken('providers')
+						}),
+						{
+							file: <code>~/.pi/agent/models.json</code>,
+							entry: <code>agentgateway</code>,
+							providers: <code>providers</code>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="select-model">
-					Start <code>pi</code>, then use <code>/model</code> to select <code>{args.model}</code>{' '}
-					under <code>agentgateway</code>.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.piStepSelectModel', {
+							command: slotToken('command'),
+							modelCommand: slotToken('modelCommand'),
+							model: slotToken('model'),
+							provider: slotToken('provider')
+						}),
+						{
+							command: <code>pi</code>,
+							modelCommand: <code>/model</code>,
+							model: <code>{args.model}</code>,
+							provider: <code>agentgateway</code>
+						}
+					)}
 				</Fragment>
 			],
 			language: 'json',
@@ -630,19 +691,44 @@ opencode`
 		{
 			id: 'goose',
 			title: 'Goose',
-			description: 'Connect Goose to agentgateway using its OpenAI provider.',
+			description: tr('llmOps.clientSetup.recipes.gooseDescription'),
 			icon: 'goose',
 			steps: [
 				<Fragment key="configure">
-					Run <code>goose configure</code> &gt; <strong>Configure Providers</strong> &gt;{' '}
-					<strong>OpenAI</strong>, or export the variables below before starting a session.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.gooseStepConfigure', {
+							command: slotToken('command'),
+							configureProviders: slotToken('configureProviders'),
+							openai: slotToken('openai')
+						}),
+						{
+							command: <code>goose configure</code>,
+							configureProviders: <strong>Configure Providers</strong>,
+							openai: <strong>OpenAI</strong>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="persist">
-					To persist the settings, add them to <code>~/.config/goose/config.yaml</code>.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.gooseStepPersist', {
+							file: slotToken('file')
+						}),
+						{ file: <code>~/.config/goose/config.yaml</code> }
+					)}
 				</Fragment>,
 				<Fragment key="custom-model">
-					<code>goose configure</code> cannot enter custom model names; set <code>GOOSE_MODEL</code>{' '}
-					in <code>config.yaml</code> for models missing from the provider list.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.gooseStepCustomModel', {
+							command: slotToken('command'),
+							envVar: slotToken('envVar'),
+							file: slotToken('file')
+						}),
+						{
+							command: <code>goose configure</code>,
+							envVar: <code>GOOSE_MODEL</code>,
+							file: <code>config.yaml</code>
+						}
+					)}
 				</Fragment>
 			],
 			language: 'bash',
@@ -658,18 +744,46 @@ goose session`
 		{
 			id: 'cursor',
 			title: 'Cursor',
-			description: 'Connect Cursor to agentgateway using the OpenAI base URL override.',
+			description: tr('llmOps.clientSetup.recipes.cursorDescription'),
 			icon: 'cursor',
 			steps: [
 				<Fragment key="open-settings">
-					Open <strong>Cursor Settings</strong> &gt; <strong>Models</strong>.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.cursorStepOpenSettings', {
+							settings: slotToken('settings'),
+							models: slotToken('models')
+						}),
+						{
+							settings: <strong>Cursor Settings</strong>,
+							models: <strong>Models</strong>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="override-url">
-					Enable <strong>Override OpenAI Base URL</strong> and set it to <code>{base}</code>.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.cursorStepOverrideUrl', {
+							overrideSetting: slotToken('overrideSetting'),
+							baseUrl: slotToken('baseUrl')
+						}),
+						{
+							overrideSetting: <strong>Override OpenAI Base URL</strong>,
+							baseUrl: <code>{base}</code>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="add-model">
-					Add <code>{args.model}</code> as a custom model, then test from <strong>Ask</strong> or{' '}
-					<strong>Plan</strong> mode.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.cursorStepAddModel', {
+							model: slotToken('model'),
+							ask: slotToken('ask'),
+							plan: slotToken('plan')
+						}),
+						{
+							model: <code>{args.model}</code>,
+							ask: <strong>Ask</strong>,
+							plan: <strong>Plan</strong>
+						}
+					)}
 				</Fragment>
 			],
 			language: 'text',
@@ -680,16 +794,30 @@ Custom model: ${args.model}`
 		{
 			id: 'github-copilot',
 			title: 'GitHub Copilot',
-			description: 'Connect VS Code Copilot Business or Enterprise to agentgateway.',
+			description: tr('llmOps.clientSetup.recipes.githubCopilotDescription'),
 			icon: 'copilot',
 			steps: [
 				<Fragment key="open-settings">
-					Open <strong>VS Code Settings</strong> and search for <code>github.copilot</code>.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.githubCopilotStepOpenSettings', {
+							settings: slotToken('settings'),
+							query: slotToken('query')
+						}),
+						{
+							settings: <strong>VS Code Settings</strong>,
+							query: <code>github.copilot</code>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="set-proxy">
-					Edit <code>settings.json</code> and set the advanced proxy URL.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.githubCopilotStepSetProxy', {
+							file: slotToken('file')
+						}),
+						{ file: <code>settings.json</code> }
+					)}
 				</Fragment>,
-				<Fragment key="reload">Reload VS Code and test Copilot suggestions or chat.</Fragment>
+				<Fragment key="reload">{tr('llmOps.clientSetup.recipes.githubCopilotStepReload')}</Fragment>
 			],
 			language: 'json',
 			code: `{
@@ -701,15 +829,28 @@ Custom model: ${args.model}`
 		{
 			id: 'continue',
 			title: 'Continue',
-			description: 'Connect Continue to agentgateway using an OpenAI-compatible model.',
+			description: tr('llmOps.clientSetup.recipes.continueDescription'),
 			icon: 'continue',
 			steps: [
 				<Fragment key="add-config">
-					Add this configuration to <code>~/.continue/config.yaml</code>. If the file exists, add
-					the model to its <code>models</code> list.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.continueStepAddConfig', {
+							file: slotToken('file'),
+							models: slotToken('models')
+						}),
+						{
+							file: <code>~/.continue/config.yaml</code>,
+							models: <code>models</code>
+						}
+					)}
 				</Fragment>,
 				<Fragment key="select-model">
-					Save the file, then select <strong>agentgateway</strong> in the Continue model selector.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.continueStepSelectModel', {
+							model: slotToken('model')
+						}),
+						{ model: <strong>agentgateway</strong> }
+					)}
 				</Fragment>
 			],
 			language: 'text',
@@ -725,16 +866,24 @@ models:
 		{
 			id: 'devin-desktop',
 			title: 'Devin Desktop',
-			description: 'Connect the Claude Agent in Devin Desktop (formerly Windsurf) to agentgateway.',
+			description: tr('llmOps.clientSetup.recipes.devinDesktopDescription'),
 			icon: 'windsurf',
 			steps: [
 				<Fragment key="open-settings">
-					Run <strong>Preferences: Open User Settings (JSON)</strong> in Devin Desktop and merge
-					this configuration into it.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.devinDesktopStepOpenSettings', {
+							command: slotToken('command')
+						}),
+						{ command: <strong>Preferences: Open User Settings (JSON)</strong> }
+					)}
 				</Fragment>,
 				<Fragment key="select-claude-agent">
-					Restart Devin Desktop, open a new agent tab, and select <strong>Claude Agent</strong>.
-					Cascade, the built-in agent, does not use these settings.
+					{renderSlots(
+						tr('llmOps.clientSetup.recipes.devinDesktopStepSelectAgent', {
+							agent: slotToken('agent')
+						}),
+						{ agent: <strong>Claude Agent</strong> }
+					)}
 				</Fragment>
 			],
 			language: 'json',
@@ -756,7 +905,7 @@ models:
 		{
 			id: 'openai-js',
 			title: 'OpenAI JavaScript SDK',
-			description: 'Call agentgateway using the OpenAI JavaScript SDK.',
+			description: tr('llmOps.clientSetup.recipes.openaiJsDescription'),
 			icon: 'codex',
 			provider: 'openai',
 			language: 'ts',
@@ -777,7 +926,7 @@ console.log(response.choices[0]?.message?.content);`
 		{
 			id: 'openai-python',
 			title: 'OpenAI Python SDK',
-			description: 'Call agentgateway using the OpenAI Python SDK.',
+			description: tr('llmOps.clientSetup.recipes.openaiPythonDescription'),
 			icon: 'codex',
 			provider: 'openai',
 			language: 'python',
@@ -1001,4 +1150,20 @@ function matchRule(line: string, position: number, rules: CodeRule[]) {
 		}
 	}
 	return null;
+}
+
+function slotToken(name: string) {
+	return `\uE000${name}\uE001`;
+}
+
+function renderSlots(text: string, slots: Record<string, ReactNode>): ReactNode {
+	const parts = text.split(/(\uE000[^\uE001]+\uE001)/);
+	const keys = contentKeys(parts);
+	return parts.map((part, index) => {
+		if (part.startsWith('\uE000') && part.endsWith('\uE001')) {
+			const name = part.slice(1, -1);
+			return <Fragment key={keys[index]}>{slots[name]}</Fragment>;
+		}
+		return part ? <Fragment key={keys[index]}>{part}</Fragment> : null;
+	});
 }

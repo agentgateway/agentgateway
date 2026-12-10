@@ -19,6 +19,7 @@ import {
 import { getRuntimeInfo, type RuntimeInfo } from '@/api/runtimeApi';
 import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
+import { tr } from '@/i18n';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
 import { trafficGatewayMap } from '@/traffic';
 import type { CorsPolicy, GatewayConfig } from '@/types';
@@ -81,9 +82,7 @@ export function useRawConfigText(options?: { enabled?: boolean }) {
 /** Set when the runtime info loaded without `config`: the config could not be read or merged. */
 export function runtimeConfigError(runtime: RuntimeInfo | undefined) {
 	if (!runtime || runtime.config) return null;
-	return new Error(
-		runtime.configReload?.lastError ?? 'The gateway configuration could not be read.'
-	);
+	return new Error(runtime.configReload?.lastError ?? tr('hooks.configCouldNotBeRead'));
 }
 
 export function useRuntimeInfo() {
@@ -218,7 +217,7 @@ async function requireWritableRuntime(queryClient: ReturnType<typeof useQueryCli
 		queryClient.getQueryData<Awaited<ReturnType<typeof getRuntimeInfo>>>(['runtime']) ??
 		(await getRuntimeInfo());
 	if (runtime.ui.configStoreMode === 'readOnly') {
-		throw new Error('The UI is configured as read-only.');
+		throw new Error(tr('hooks.uiReadOnly'));
 	}
 	return runtime;
 }
@@ -236,9 +235,7 @@ async function requireWritableConfigFile(queryClient: ReturnType<typeof useQuery
 	const runtime = await requireWritableRuntime(queryClient);
 	const overrideHybridFileWrite = takeHybridFileWriteOverride();
 	if (runtime.ui.configStoreMode === 'hybrid' && !overrideHybridFileWrite) {
-		throw new Error(
-			'File configuration is read-only in hybrid mode. Copy the diff and update the configuration file directly.'
-		);
+		throw new Error(tr('hooks.hybridFileReadOnly'));
 	}
 }
 
@@ -394,9 +391,7 @@ async function withStaleWriteRefresh<T>(
 	} catch (err) {
 		if (!(err instanceof ApiError && err.status === 412)) throw err;
 		invalidateConfigViews(queryClient);
-		throw new Error(
-			'This resource changed after you opened it. Reopen it to load the latest version, then reapply your changes.'
-		);
+		throw new Error(tr('hooks.staleResourceWrite'));
 	}
 }
 

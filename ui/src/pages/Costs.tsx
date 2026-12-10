@@ -17,6 +17,7 @@ import {
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
+import { tr } from '@/i18n';
 
 type CustomCostRow = {
 	provider: string;
@@ -27,23 +28,36 @@ type CustomCostRow = {
 	cacheWrite: string;
 };
 
-const CUSTOM_COST_COLUMNS: Array<{
+function getCustomCostColumns(): Array<{
 	title: string;
 	field: keyof CustomCostRow;
 	placeholder: string;
 	rate?: boolean;
-}> = [
-	{ title: 'Provider', field: 'provider', placeholder: 'openai' },
-	{ title: 'Model', field: 'model', placeholder: 'gpt-5-mini' },
-	{ title: 'Input', field: 'input', placeholder: '0.25', rate: true },
-	{ title: 'Output', field: 'output', placeholder: '2.00', rate: true },
-	{ title: 'Cache read', field: 'cacheRead', placeholder: '0.025', rate: true },
-	{ title: 'Cache write', field: 'cacheWrite', placeholder: '0.30', rate: true }
-];
+}> {
+	return [
+		{ title: tr('llmOps.shared.provider'), field: 'provider', placeholder: 'openai' },
+		{ title: tr('llmOps.shared.model'), field: 'model', placeholder: 'gpt-5-mini' },
+		{ title: tr('llmOps.costs.columnInput'), field: 'input', placeholder: '0.25', rate: true },
+		{ title: tr('llmOps.costs.columnOutput'), field: 'output', placeholder: '2.00', rate: true },
+		{
+			title: tr('llmOps.costs.columnCacheRead'),
+			field: 'cacheRead',
+			placeholder: '0.025',
+			rate: true
+		},
+		{
+			title: tr('llmOps.costs.columnCacheWrite'),
+			field: 'cacheWrite',
+			placeholder: '0.30',
+			rate: true
+		}
+	];
+}
 
 type DisplayCostSource = CostCatalogSource & {
-	storage: 'Database' | 'File';
-	label: string;
+	storage: 'database' | 'file';
+	labelKind: 'base' | 'custom' | 'inline' | 'unknown' | 'file';
+	filePath?: string;
 };
 
 export function CostsPage() {
@@ -108,10 +122,13 @@ export function CostsPage() {
 			const refreshed = await refreshBaseCostsAndConfigure(updateConfig);
 			if (hybrid) await catalogQuery.refetch();
 			setMessage(
-				`Base cost catalog refreshed: ${formatNumber(refreshed.models)} models from ${formatNumber(refreshed.providers)} providers.`
+				tr('llmOps.costs.refreshedMessage', {
+					models: formatNumber(refreshed.models),
+					providers: formatNumber(refreshed.providers)
+				})
 			);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Failed to refresh base cost catalog');
+			setError(err instanceof Error ? err.message : tr('llmOps.costs.refreshFailedFallback'));
 		} finally {
 			setRefreshing(false);
 		}
@@ -120,33 +137,35 @@ export function CostsPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="LLM Costs"
-				description="Manage model cost catalogs used for analytics and request cost attribution."
+				title={tr('llmOps.costs.pageTitle')}
+				description={tr('llmOps.costs.pageDescription')}
 				actions={
 					<ConfigSaveButton
 						disabled={refreshing || saving}
 						allowHybridWrite={!baseFile}
-						hybridFileWriteMessage={`Base costs are stored in ${baseFile}. File writes are disabled in hybrid mode.`}
+						hybridFileWriteMessage={tr('llmOps.costs.hybridFileWriteMessage', {
+							file: baseFile ?? ''
+						})}
 						onClick={() => void refreshCosts()}
 					>
 						<RefreshCw size={16} />
-						Refresh base costs
+						{tr('llmOps.costs.refreshBaseCosts')}
 					</ConfigSaveButton>
 				}
 			/>
 			{configDataLoading ? (
-				<StatusBanner state="loading" title="Loading cost configuration" />
+				<StatusBanner state="loading" title={tr('llmOps.costs.loading')} />
 			) : configDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={tr('llmOps.shared.configApiUnavailable')}>
 					{configDataError.message}
 				</StatusBanner>
 			) : catalogQuery.forbidden ? (
-				<StatusBanner state="warn" title="Database catalog is hidden">
-					Your access does not include viewing the database cost catalog.
+				<StatusBanner state="warn" title={tr('llmOps.costs.databaseHiddenTitle')}>
+					{tr('llmOps.costs.databaseHiddenBody')}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="Cost refresh failed">
+				<StatusBanner state="bad" title={tr('llmOps.costs.refreshFailedTitle')}>
 					{error}
 				</StatusBanner>
 			) : null}
@@ -154,11 +173,8 @@ export function CostsPage() {
 			<Panel>
 				<div className="editor-title">
 					<div>
-						<h3>Catalog sources</h3>
-						<p>
-							Sources are merged in order. Database sources load first, and later file sources
-							override them.
-						</p>
+						<h3>{tr('llmOps.costs.catalogSourcesTitle')}</h3>
+						<p>{tr('llmOps.costs.catalogSourcesDescription')}</p>
 					</div>
 				</div>
 				{sources.length ? (
@@ -169,32 +185,40 @@ export function CostsPage() {
 						dataSource={sources.map((source, key) => ({ ...source, key }))}
 						columns={[
 							{
-								title: 'Storage',
+								title: tr('llmOps.costs.columnStorage'),
 								key: 'storage',
-								render: (_, source) => <Tag>{source.storage}</Tag>
+								render: (_, source) => (
+									<Tag>
+										{source.storage === 'database'
+											? tr('llmOps.costs.storageDatabase')
+											: tr('llmOps.costs.storageFile')}
+									</Tag>
+								)
 							},
 							{
-								title: 'Source',
+								title: tr('llmOps.costs.columnSource'),
 								key: 'source',
-								render: (_, source) => <code>{source.label}</code>
+								render: (_, source) => <code>{displaySourceLabel(source)}</code>
 							},
-							{ title: 'Type', key: 'type', render: (_, source) => sourceType(source) }
+							{
+								title: tr('llmOps.costs.columnType'),
+								key: 'type',
+								render: (_, source) => sourceType(source)
+							}
 						]}
 					/>
 				) : !customCostsUnavailable ? (
 					<EmptyState
-						title="Using the embedded cost catalog"
-						description="Agentgateway includes a built-in catalog of model pricing. Refresh the base catalog to get the latest pricing data."
+						title={tr('llmOps.costs.embeddedCatalogTitle')}
+						description={tr('llmOps.costs.embeddedCatalogDescription')}
 					/>
 				) : null}
 			</Panel>
 			<Panel>
 				<div className="editor-title">
 					<div>
-						<h3>Custom costs</h3>
-						<p>
-							Inline overrides stored in this gateway configuration. Values are USD per 1M tokens.
-						</p>
+						<h3>{tr('llmOps.costs.customCostsTitle')}</h3>
+						<p>{tr('llmOps.costs.customCostsDescription')}</p>
 					</div>
 					<div className="button-row compact">
 						{editingCustom ? (
@@ -207,7 +231,7 @@ export function CostsPage() {
 										setEditingCustom(false);
 									}}
 								>
-									Cancel
+									{tr('common.cancel')}
 								</Button>
 								<Button
 									type="primary"
@@ -215,18 +239,18 @@ export function CostsPage() {
 									disabled={customCostsUnavailable || refreshing}
 									onClick={() => void saveCustomCosts()}
 								>
-									Save
+									{tr('common.save')}
 								</Button>
 							</>
 						) : (
 							<Button disabled={customCostsUnavailable} onClick={() => setEditingCustom(true)}>
-								Edit
+								{tr('common.edit')}
 							</Button>
 						)}
 					</div>
 				</div>
 				{customError ? (
-					<StatusBanner state="bad" title="Invalid custom costs">
+					<StatusBanner state="bad" title={tr('llmOps.costs.invalidCustomCostsTitle')}>
 						{customError}
 					</StatusBanner>
 				) : null}
@@ -235,13 +259,13 @@ export function CostsPage() {
 					pagination={false}
 					rowKey="key"
 					scroll={{ x: 920 }}
-					locale={{ emptyText: 'No custom costs.' }}
+					locale={{ emptyText: tr('llmOps.costs.customCostsEmpty') }}
 					dataSource={(editingCustom ? customDraft : customRows).map((row, key) => ({
 						...row,
 						key
 					}))}
 					columns={[
-						...CUSTOM_COST_COLUMNS.map(column => ({
+						...getCustomCostColumns().map(column => ({
 							title: column.title,
 							key: column.field,
 							render: (_: unknown, row: CustomCostRow & { key: number }) =>
@@ -265,12 +289,14 @@ export function CostsPage() {
 							? [
 									{
 										key: 'actions',
-										onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+										onHeaderCell: () => ({
+											'aria-label': tr('llmOps.shared.actionsColumnAriaLabel')
+										}),
 										width: 56,
 										render: (_: unknown, row: CustomCostRow & { key: number }) => (
 											<Button
 												danger
-												aria-label="Remove custom cost"
+												aria-label={tr('llmOps.costs.removeCustomCostAriaLabel')}
 												icon={<Trash2 size={15} />}
 												onClick={() =>
 													setCustomDraft(current =>
@@ -290,7 +316,7 @@ export function CostsPage() {
 							icon={<Plus size={16} />}
 							onClick={() => setCustomDraft(current => [...current, emptyCustomCostRow()])}
 						>
-							Add model cost
+							{tr('llmOps.costs.addModelCost')}
 						</Button>
 					</div>
 				) : null}
@@ -321,7 +347,7 @@ export function CostsPage() {
 			});
 			setEditingCustom(false);
 		} catch (err) {
-			setCustomError(err instanceof Error ? err.message : 'Failed to save custom costs');
+			setCustomError(err instanceof Error ? err.message : tr('llmOps.costs.saveFailedFallback'));
 		}
 	}
 }
@@ -331,15 +357,15 @@ function databaseCostSources(catalog: { base?: unknown; custom?: unknown }): Dis
 	if (catalog.base !== undefined) {
 		sources.push({
 			inline: catalog.base,
-			storage: 'Database',
-			label: 'Base catalog'
+			storage: 'database',
+			labelKind: 'base'
 		});
 	}
 	if (catalog.custom !== undefined) {
 		sources.push({
 			inline: catalog.custom,
-			storage: 'Database',
-			label: 'Custom overrides'
+			storage: 'database',
+			labelKind: 'custom'
 		});
 	}
 	return sources;
@@ -348,21 +374,24 @@ function databaseCostSources(catalog: { base?: unknown; custom?: unknown }): Dis
 function fileCostSource(source: CostCatalogSource): DisplayCostSource {
 	return {
 		...source,
-		storage: 'File',
-		label: sourceLabel(source)
+		storage: 'file',
+		labelKind: source.file ? 'file' : 'inline' in source ? 'inline' : 'unknown',
+		filePath: source.file
 	};
 }
 
-function sourceType(source: CostCatalogSource) {
-	if (source.file) return 'File';
-	if ('inline' in source) return 'Inline';
-	return 'Unknown';
+function displaySourceLabel(source: DisplayCostSource) {
+	if (source.labelKind === 'file' && source.filePath) return source.filePath;
+	if (source.labelKind === 'base') return tr('llmOps.costs.baseCatalogLabel');
+	if (source.labelKind === 'custom') return tr('llmOps.costs.customOverridesLabel');
+	if (source.labelKind === 'inline') return tr('llmOps.costs.customInlineOverlay');
+	return tr('llmOps.costs.unknownSource');
 }
 
-function sourceLabel(source: CostCatalogSource) {
-	if (source.file) return source.file;
-	if ('inline' in source) return 'Custom inline overlay';
-	return 'Unknown source';
+function sourceType(source: CostCatalogSource) {
+	if (source.file) return tr('llmOps.costs.sourceTypeFile');
+	if ('inline' in source) return tr('llmOps.costs.sourceTypeInline');
+	return tr('llmOps.costs.sourceTypeUnknown');
 }
 
 function emptyCustomCostRow(): CustomCostRow {
@@ -433,15 +462,19 @@ function validateCustomRows(rows: CustomCostRow[]) {
 	for (const row of rows) {
 		const hasAny = Object.values(row).some(value => value.trim());
 		if (!hasAny) continue;
-		if (!row.provider.trim()) return 'Provider is required for every custom cost row.';
-		if (!row.model.trim()) return 'Model is required for every custom cost row.';
+		if (!row.provider.trim()) return tr('llmOps.costs.validationProviderRequired');
+		if (!row.model.trim()) return tr('llmOps.costs.validationModelRequired');
 		const rates = [row.input, row.output, row.cacheRead, row.cacheWrite].filter(value =>
 			value.trim()
 		);
-		if (!rates.length) return `${row.provider}/${row.model} needs at least one rate.`;
+		if (!rates.length)
+			return tr('llmOps.costs.validationRateRequired', {
+				provider: row.provider,
+				model: row.model
+			});
 		for (const rate of rates) {
 			if (!/^\d+(\.\d{1,6})?$/.test(rate.trim()))
-				return `Invalid rate "${rate}". Use a non-negative decimal with up to 6 decimal places.`;
+				return tr('llmOps.costs.validationInvalidRate', { rate });
 		}
 	}
 	return null;

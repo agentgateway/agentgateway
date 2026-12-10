@@ -1,5 +1,6 @@
 import { dump, load } from 'js-yaml';
 
+import { tr } from '@/i18n';
 import type { LocalRateLimitConfig, SchemaNode } from '@/policies/types';
 import type { CorsPolicy, LlmPolicy } from '@/types';
 
@@ -21,32 +22,48 @@ export function policySummary(
 	if (key === 'cors') {
 		const cors = value as CorsPolicy;
 		const origins = cors.allowOrigins ?? [];
-		if (origins.includes('*')) return 'Any origin';
-		if (origins.length === 0) return 'No origins';
+		if (origins.includes('*')) return tr('policies.summary.corsAnyOrigin');
+		if (origins.length === 0) return tr('policies.summary.corsNoOrigins');
 		return origins.length === 1
 			? origins[0].replace(/^https?:\/\//, '')
-			: `${origins.length} origins`;
+			: tr('policies.summary.corsOrigins', { count: origins.length });
 	}
 	if (key === 'jwtAuth') {
 		const jwt = value as { mode?: string; issuer?: string };
-		return `${jwt.mode ?? 'optional'}${jwt.issuer ? `, ${jwt.issuer}` : ''}`;
+		const mode = authModeLabel(jwt.mode);
+		return jwt.issuer ? tr('policies.summary.jwtWithIssuer', { mode, issuer: jwt.issuer }) : mode;
 	}
 	if (key === 'oidc') {
 		const oidc = value as { issuer?: string; clientId?: string };
-		return [oidc.clientId, oidc.issuer].filter(Boolean).join(', ') || 'Browser login configured';
+		return (
+			[oidc.clientId, oidc.issuer].filter(Boolean).join(', ') ||
+			tr('policies.summary.oidcConfigured')
+		);
 	}
 	if (key === 'apiKey') {
 		const apiKey = value as { keys?: unknown[]; mode?: string };
-		return `${apiKey.keys?.length ?? 0} keys, ${apiKey.mode ?? 'optional'}`;
+		return tr('policies.summary.apiKeySummary', {
+			count: apiKey.keys?.length ?? 0,
+			mode: authModeLabel(apiKey.mode)
+		});
 	}
 	if (key === 'localRateLimit') {
 		const limits = value as LocalRateLimitConfig;
-		if (!Array.isArray(limits)) return 'Conditional limits';
+		if (!Array.isArray(limits)) return tr('policies.summary.conditionalLimits');
 		const first = limits[0];
-		if (!first) return 'Configured';
-		const amount = first.tokensPerFill ?? 1;
-		const unit = (first.type ?? 'requests').replace(/s$/, amount === 1 ? '' : 's');
-		return `${amount} ${unit} per ${first.fillInterval}, burst ${first.maxTokens}`;
+		if (!first) return tr('policies.summary.configured');
+		const count = first.tokensPerFill ?? 1;
+		return first.type === 'tokens'
+			? tr('policies.summary.localRateLimitTokens', {
+					count,
+					interval: first.fillInterval,
+					burst: first.maxTokens
+				})
+			: tr('policies.summary.localRateLimitRequests', {
+					count,
+					interval: first.fillInterval,
+					burst: first.maxTokens
+				});
 	}
 	if (key === 'authorization') {
 		const authorization = value as {
@@ -67,16 +84,16 @@ export function policySummary(
 		const require =
 			(grouped.require?.length ?? 0) +
 			ordered.filter(rule => Boolean(rule && typeof rule === 'object' && 'require' in rule)).length;
-		return `${allow} allow, ${deny} deny, ${require} require`;
+		return tr('policies.summary.authorizationSummary', { allow, deny, require });
 	}
 	if (key === 'mcpAuthorization') {
 		const rules = (value as { rules?: unknown[] }).rules ?? [];
-		return `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}`;
+		return tr('policies.summary.ruleCount', { count: rules.length });
 	}
 	if (key === 'backendAuth') {
 		return backendAuthSummary(value);
 	}
-	return 'Configured';
+	return tr('policies.summary.configured');
 }
 
 export function schemaType(schema: SchemaNode | undefined) {
@@ -205,12 +222,19 @@ export function titleFromKey(key: string) {
 	});
 }
 
+function authModeLabel(mode: string | undefined) {
+	if (mode === 'strict') return tr('policies.summary.authModeStrict');
+	if (mode === 'permissive') return tr('policies.summary.authModePermissive');
+	if (!mode || mode === 'optional') return tr('policies.summary.authModeOptional');
+	return mode;
+}
+
 function backendAuthSummary(value: unknown) {
 	if (value === 'copilot') return 'GitHub Copilot';
-	if (!isRecord(value)) return 'Configured';
+	if (!isRecord(value)) return tr('policies.summary.configured');
 	if ('oauth' in value) {
 		const oauth = value.oauth;
-		if (!isRecord(oauth)) return 'OAuth token exchange';
+		if (!isRecord(oauth)) return tr('policies.summary.backendAuthOAuth');
 		const target =
 			typeof oauth.host === 'string'
 				? oauth.host
@@ -219,13 +243,15 @@ function backendAuthSummary(value: unknown) {
 					: isRecord(oauth.service) && typeof oauth.service.name === 'string'
 						? oauth.service.name
 						: '';
-		return target ? `OAuth token exchange to ${target}` : 'OAuth token exchange';
+		return target
+			? tr('policies.summary.backendAuthOAuthTarget', { target })
+			: tr('policies.summary.backendAuthOAuth');
 	}
-	if ('crossAppAccess' in value) return 'Cross App Access';
-	if ('passthrough' in value) return 'Passthrough';
-	if ('key' in value) return 'Static key';
+	if ('crossAppAccess' in value) return tr('policies.summary.backendAuthCrossAppAccess');
+	if ('passthrough' in value) return tr('policies.summary.backendAuthPassthrough');
+	if ('key' in value) return tr('policies.summary.backendAuthStaticKey');
 	if ('gcp' in value) return 'Google Cloud';
 	if ('aws' in value) return 'AWS';
 	if ('azure' in value) return 'Azure';
-	return 'Configured';
+	return tr('policies.summary.configured');
 }

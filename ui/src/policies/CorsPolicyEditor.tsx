@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { Field, FieldGroup } from '@/components/Primitives';
+import { tr } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { OptionCheckbox } from '@/policies/PolicyFormControls';
 import { appendUnique, cleanEmpty, toggleStringSet } from '@/policies/policyUtils';
@@ -62,7 +63,7 @@ export function CorsPolicyEditor(props: {
 		>
 			<LostFieldsWarning lost={merged.lost} />
 			<ListEditor
-				label="Allowed origins"
+				label={tr('policies.cors.allowedOrigins')}
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'allowOrigins')}
 				values={origins}
 				placeholder="http://localhost:19000"
@@ -71,12 +72,12 @@ export function CorsPolicyEditor(props: {
 					<Button
 						onClick={() => setOrigins(current => appendUnique(current, window.location.origin))}
 					>
-						Add current origin
+						{tr('policies.cors.addCurrentOrigin')}
 					</Button>
 				}
 			/>
 			<FieldGroup
-				label="Allowed methods"
+				label={tr('policies.cors.allowedMethods')}
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'allowMethods')}
 			>
 				<div className="method-grid">
@@ -87,7 +88,7 @@ export function CorsPolicyEditor(props: {
 						aria-pressed={allMethods}
 						onClick={() => setAllMethods(current => !current)}
 					>
-						ALL
+						{tr('policies.cors.allMethods')}
 					</Button>
 					{corsMethods.map(method => {
 						const active = !allMethods && methods.has(method);
@@ -108,19 +109,19 @@ export function CorsPolicyEditor(props: {
 				</div>
 			</FieldGroup>
 			<FieldGroup
-				label="Allowed headers"
+				label={tr('policies.cors.allowedHeaders')}
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'allowHeaders')}
 			>
 				<OptionCheckbox
 					checked={allHeaders}
 					onChange={setAllHeaders}
-					title="Allow all request headers"
-					description="Accept any request header in browser preflight checks"
+					title={tr('policies.cors.allowAllRequestHeaders')}
+					description={tr('policies.cors.allowAllRequestHeadersDescription')}
 				/>
 			</FieldGroup>
 			{!allHeaders ? (
 				<ListEditor
-					label="Header allowlist"
+					label={tr('policies.cors.headerAllowlist')}
 					values={headers}
 					placeholder="authorization"
 					suggestions={['authorization', 'content-type', 'mcp-session-id']}
@@ -128,7 +129,7 @@ export function CorsPolicyEditor(props: {
 				/>
 			) : null}
 			<ListEditor
-				label="Expose headers"
+				label={tr('policies.cors.exposeHeaders')}
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'exposeHeaders')}
 				values={exposeHeaders}
 				placeholder="mcp-session-id"
@@ -137,18 +138,18 @@ export function CorsPolicyEditor(props: {
 			/>
 			<div className="form-grid">
 				<FieldGroup
-					label="Credentials"
+					label={tr('policies.cors.credentials')}
 					tooltip={props.help.field<CorsPolicy>('CorsSerde', 'allowCredentials')}
 				>
 					<OptionCheckbox
 						checked={allowCredentials}
 						onChange={setAllowCredentials}
-						title="Allow credentials"
-						description="Permit browser credentials on CORS requests"
+						title={tr('policies.cors.allowCredentials')}
+						description={tr('policies.cors.allowCredentialsDescription')}
 					/>
 				</FieldGroup>
 				<Field
-					label="Max age"
+					label={tr('policies.cors.maxAge')}
 					path="maxAge"
 					tooltip={props.help.field<CorsPolicy>('CorsSerde', 'maxAge')}
 				>

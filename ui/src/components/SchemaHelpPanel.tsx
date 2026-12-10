@@ -1,4 +1,5 @@
 import { YamlTextBlock } from '@/components/Primitives';
+import { tr } from '@/i18n';
 import type { SchemaHelp } from '@/schemaHelp';
 
 export function SchemaHelpPanel(props: {
@@ -16,7 +17,7 @@ export function SchemaHelpPanel(props: {
 			) : null}
 			{yaml ? (
 				<details className="schema-details policy-schema-help">
-					<summary>{props.summary ?? 'Help'}</summary>
+					<summary>{props.summary ?? tr('schema.help')}</summary>
 					<YamlTextBlock className="policy-schema-shape" value={yaml} />
 				</details>
 			) : null}
@@ -50,7 +51,7 @@ export function schemaTopLevelDescription(schema: unknown, help: SchemaHelp) {
 	const raw = asSchemaNode(schema);
 	if (!raw) return '';
 	const resolved = resolveDisplayNode(raw, help);
-	return cleanDescription(raw.description ?? resolved.description);
+	return help.describeNode(raw, resolved) ?? '';
 }
 
 function schemaNodeLines(
@@ -66,12 +67,13 @@ function schemaNodeLines(
 	}
 	if (variantNodes.length > 1 && !resolved.properties) {
 		const lines: string[] = [];
-		pushComment(lines, 'One of:', indent);
+		pushComment(lines, tr('schema.oneOf'), indent);
 		for (const variant of variantNodes.slice(0, 4)) {
 			const label = schemaTypeLabel(variant);
+			const variantDescription = help.describeNode(variant);
 			pushComment(
 				lines,
-				`- ${label}${variant.description ? `: ${cleanDescription(variant.description)}` : ''}`,
+				`- ${label}${variantDescription ? `: ${variantDescription}` : ''}`,
 				indent
 			);
 		}
@@ -94,9 +96,9 @@ function schemaNodeLines(
 	const lines: string[] = [];
 	for (const [key, child] of entries) {
 		const childResolved = resolveDisplayNode(child, help);
-		const childDescription = cleanDescription(child.description ?? childResolved.description);
+		const childDescription = help.describeNode(child, childResolved) ?? '';
 		if (childDescription) pushComment(lines, childDescription, indent);
-		const meta = [schemaTypeLabel(childResolved), required.has(key) ? 'required' : '']
+		const meta = [schemaTypeLabel(childResolved), required.has(key) ? tr('schema.required') : '']
 			.filter(Boolean)
 			.join(', ');
 		if (meta) pushComment(lines, meta, indent);
@@ -140,9 +142,9 @@ function schemaTypeLabel(node: SchemaNode) {
 	if (variants.length) return variants.join(' | ');
 	const types = schemaTypeValues(node).filter(type => type !== 'null');
 	if (types.length) return types.join(' | ');
-	if (node.properties) return 'object';
-	if (node.items) return 'array';
-	return 'value';
+	if (node.properties) return tr('schema.object');
+	if (node.items) return tr('schema.array');
+	return tr('schema.value');
 }
 
 function displayVariantLabels(node: SchemaNode) {
@@ -177,10 +179,6 @@ function pushComment(lines: string[], text: string, indent: number) {
 	for (const line of text.split('\n')) {
 		lines.push(`${spaces(indent)}# ${line.trim()}`);
 	}
-}
-
-function cleanDescription(value: unknown) {
-	return typeof value === 'string' ? value.trim() : '';
 }
 
 function spaces(count: number) {

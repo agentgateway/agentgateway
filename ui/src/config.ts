@@ -1,5 +1,6 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
 import { keyValue } from '@/credentialDisplay';
+import { tr } from '@/i18n';
 import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
 import type {
 	GatewayConfig,
@@ -132,7 +133,7 @@ export function providerDisplayName(provider: ProviderName | string): string {
 		perplexity: 'Perplexity',
 		nebius: 'Nebius Token Factory',
 		coreweave: 'CoreWeave Serverless Inference',
-		custom: 'Custom'
+		custom: tr('config.customProvider')
 	};
 	return names[provider] ?? provider;
 }
@@ -336,24 +337,25 @@ export function setUiLogAttributeExpressions(
 
 export function modelWarnings(model: LlmModel): string[] {
 	const warnings: string[] = [];
-	if (!model.provider) warnings.push('Provider is required.');
+	if (!model.provider) warnings.push(tr('config.warnings.providerRequired'));
 	const provider = providerLabel(model.provider);
 	if (provider === 'reference') {
-		if (!providerReferenceName(model.provider)) warnings.push('Provider reference is required.');
+		if (!providerReferenceName(model.provider))
+			warnings.push(tr('config.warnings.providerReferenceRequired'));
 		const extraParams = Object.keys(model.params ?? {}).filter(key => key !== 'model');
-		if (extraParams.length > 0) warnings.push('Referenced models can only set the upstream model.');
-		if (!model.name.trim()) warnings.push('Model name is required.');
+		if (extraParams.length > 0) warnings.push(tr('config.warnings.referencedModelUpstreamOnly'));
+		if (!model.name.trim()) warnings.push(tr('config.warnings.modelNameRequired'));
 		return warnings;
 	}
-	if (!model.name.trim()) warnings.push('Model name is required.');
+	if (!model.name.trim()) warnings.push(tr('config.warnings.modelNameRequired'));
 	if (provider === 'vertex' && !model.params?.vertexProject) {
-		warnings.push('Vertex models should set a project.');
+		warnings.push(tr('config.warnings.vertexProjectRecommended'));
 	}
 	if (provider === 'bedrock' && !model.params?.awsRegion) {
-		warnings.push('Bedrock models should set an AWS region.');
+		warnings.push(tr('config.warnings.bedrockRegionRecommended'));
 	}
 	if (provider === 'azure' && !model.params?.azureResourceName) {
-		warnings.push('Azure models should set a resource name.');
+		warnings.push(tr('config.warnings.azureResourceNameRecommended'));
 	}
 	return warnings;
 }
@@ -372,7 +374,9 @@ export function configWarnings(
 		.filter((name, index, names) => names.indexOf(name) !== index);
 	if (duplicateNames.length > 0) {
 		warnings.push({
-			message: `Duplicate model names: ${Array.from(new Set(duplicateNames)).join(', ')}. List order breaks ties between matching entries that allow the request. Add a unique id to each entry in your configuration to clear this warning.`,
+			message: tr('config.warnings.duplicateModelNames', {
+				names: Array.from(new Set(duplicateNames)).join(', ')
+			}),
 			docsUrl:
 				'https://agentgateway.dev/docs/standalone/latest/documentation/llm/about/#combine-patterns'
 		});
@@ -383,17 +387,24 @@ export function configWarnings(
 		.filter((id, index, ids) => ids.indexOf(id) !== index);
 	if (duplicateIds.length > 0) {
 		warnings.push({
-			message: `Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`
+			message: tr('config.warnings.duplicateModelIds', {
+				ids: Array.from(new Set(duplicateIds)).join(', ')
+			})
 		});
 	}
 	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
 		warnings.push({
-			message: `Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
+			message: tr('config.warnings.virtualApiKeyMode', { mode: apiPolicy.mode })
 		});
 	}
 	for (const model of models) {
 		for (const warning of modelWarnings(model)) {
-			warnings.push({ message: `${model.name || 'Unnamed model'}: ${warning}` });
+			warnings.push({
+				message: tr('config.warnings.modelWarningEntry', {
+					model: model.name || tr('config.warnings.unnamedModel'),
+					warning
+				})
+			});
 		}
 	}
 	const duplicateMcpTargets = mcpEndpoints.flatMap(endpoint =>
@@ -404,7 +415,9 @@ export function configWarnings(
 	);
 	if (duplicateMcpTargets.length > 0) {
 		warnings.push({
-			message: `Duplicate MCP server names: ${Array.from(new Set(duplicateMcpTargets)).join(', ')}.`
+			message: tr('config.warnings.duplicateMcpServers', {
+				names: Array.from(new Set(duplicateMcpTargets)).join(', ')
+			})
 		});
 	}
 	return warnings;

@@ -1,6 +1,7 @@
 import { Input } from 'antd';
 
 import { Dropdown, Field, FieldGroup } from '@/components/Primitives';
+import { tr } from '@/i18n';
 import type { GatewayConfig } from '@/types';
 
 const dedicatedPort = '__port__';
@@ -32,7 +33,7 @@ export function GatewayBindingEditor(props: {
 	if (!options.length) {
 		return (
 			<PortField
-				label={props.portLabel ?? 'Port'}
+				label={props.portLabel ?? tr('components.gatewayBinding.port')}
 				tooltip={props.portTooltip}
 				value={props.value.port}
 				placeholder={props.portPlaceholder ?? String(props.defaultPort)}
@@ -44,9 +45,9 @@ export function GatewayBindingEditor(props: {
 
 	return (
 		<>
-			<FieldGroup label={props.gatewayLabel ?? 'Gateway'}>
+			<FieldGroup label={props.gatewayLabel ?? tr('nav.gateway')}>
 				<Dropdown
-					ariaLabel={props.gatewayLabel ?? 'Gateway'}
+					ariaLabel={props.gatewayLabel ?? tr('nav.gateway')}
 					value={selectedValue}
 					options={
 						gateway
@@ -57,14 +58,16 @@ export function GatewayBindingEditor(props: {
 										: [
 												{
 													value: automatic,
-													label: 'Automatic',
-													description: `The default gateway when it serves HTTP, otherwise port ${props.defaultPort}.`
+													label: tr('components.gatewayBinding.automatic'),
+													description: tr('components.gatewayBinding.automaticDescription', {
+														port: props.defaultPort
+													})
 												}
 											]),
 									{
 										value: dedicatedPort,
-										label: 'Dedicated port',
-										description: 'Bind this surface on its own listener port.'
+										label: tr('components.gatewayBinding.dedicatedPort'),
+										description: tr('components.gatewayBinding.dedicatedPortDescription')
 									},
 									...options
 								]
@@ -86,7 +89,7 @@ export function GatewayBindingEditor(props: {
 			</FieldGroup>
 			{showDedicatedPort ? (
 				<PortField
-					label={props.portLabel ?? 'Port'}
+					label={props.portLabel ?? tr('components.gatewayBinding.port')}
 					tooltip={props.portTooltip}
 					value={props.value.port}
 					placeholder={props.portPlaceholder ?? String(props.defaultPort)}
@@ -129,22 +132,26 @@ export function gatewayOptions(config: GatewayConfig | null | undefined) {
 				{
 					value: name,
 					label: name,
-					description: gateway.port ? `Port ${gateway.port}` : undefined
+					description: gateway.port
+						? tr('components.gatewayBinding.portNumber', { port: gateway.port })
+						: undefined
 				}
 			];
 		}
 		return [
 			{
 				value: name,
-				label: `${name} (all listeners)`,
-				description: `${listeners.length} listeners`
+				label: tr('components.gatewayBinding.allListeners', { name }),
+				description: tr('components.gatewayBinding.listenerCount', { count: listeners.length })
 			},
 			...listeners.map((listener, index) => {
 				const listenerName = listener.name ?? `listener${index}`;
 				return {
 					value: `${name}/${listenerName}`,
 					label: `${name}/${listenerName}`,
-					description: gateway.port ? `Port ${gateway.port}` : undefined
+					description: gateway.port
+						? tr('components.gatewayBinding.portNumber', { port: gateway.port })
+						: undefined
 				};
 			})
 		];

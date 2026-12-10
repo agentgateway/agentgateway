@@ -13,7 +13,7 @@ import {
 	Trash2,
 	X
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import type { BudgetStatus, BudgetStatusResponse } from '@/api/budgetsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
@@ -49,6 +49,7 @@ import {
 	useUpsertConfigResource,
 	useUpsertPolicyResource
 } from '@/hooks';
+import { tr } from '@/i18n';
 import {
 	authorizationLocationFrom,
 	authorizationLocationToValue,
@@ -60,11 +61,13 @@ import { AdvancedSettingRow, CollapsiblePolicySection } from '@/policies/PolicyL
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig, LlmApiKeyPolicy, VirtualApiKey, VirtualApiKeyBudget } from '@/types';
 
-const fileOwnedPolicyMessage =
-	'This API key policy is file-owned and cannot be modified in hybrid mode.';
 const managedMetadataPrefix = 'agentgateway.dev/';
 const apiKeyIdMetadata = 'agentgateway.dev/id';
 const keyHashSupported = Boolean(globalThis.crypto?.subtle);
+
+function fileOwnedPolicyMessage() {
+	return tr('llmOps.keys.fileOwnedPolicyMessage');
+}
 
 export function KeysPage() {
 	const runtime = useRuntimeInfo();
@@ -212,8 +215,8 @@ export function KeysPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Virtual API Keys"
-				description="Issue API keys that callers use to authenticate to the gateway."
+				title={tr('nav.keys')}
+				description={tr('llmOps.keys.pageDescription')}
 				actions={
 					<div className="button-row">
 						{policy ? (
@@ -223,7 +226,7 @@ export function KeysPage() {
 									disabled={unavailable || saving}
 									onClick={() => setKeyDrawer('settings')}
 								>
-									Settings
+									{tr('nav.settings')}
 								</Button>
 								<Button
 									type="primary"
@@ -231,7 +234,7 @@ export function KeysPage() {
 									disabled={unavailable || saving}
 									onClick={openNewKey}
 								>
-									New key
+									{tr('llmOps.keys.newKey')}
 								</Button>
 							</>
 						) : (
@@ -241,7 +244,7 @@ export function KeysPage() {
 								disabled={unavailable || saving}
 								onClick={() => setKeyDrawer('settings')}
 							>
-								Enable API key auth
+								{tr('llmOps.keys.enableApiKeyAuth')}
 							</Button>
 						)}
 					</div>
@@ -249,31 +252,36 @@ export function KeysPage() {
 			/>
 
 			{saveError && !activeEditing && !advancedOpen ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{saveError}
 				</StatusBanner>
 			) : null}
 			{policy && (policy.mode ?? 'optional') !== 'strict' ? (
-				<StatusBanner state="warn" title={`Policy mode is ${modeLabel(policy.mode ?? 'optional')}`}>
-					Use strict mode when keys should be mandatory.
+				<StatusBanner
+					state="warn"
+					title={tr('llmOps.keys.policyModeBannerTitle', {
+						mode: modeLabel(policy.mode ?? 'optional')
+					})}
+				>
+					{tr('llmOps.keys.policyModeBannerBody')}
 				</StatusBanner>
 			) : null}
 
 			<Panel>
 				{isLoading ? (
-					<StatusBanner state="loading" title="Loading keys" />
+					<StatusBanner state="loading" title={tr('llmOps.keys.loading')} />
 				) : error ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
+					<StatusBanner state="bad" title={tr('llmOps.shared.configApiUnavailable')}>
 						{error.message}
 					</StatusBanner>
 				) : forbidden ? (
-					<StatusBanner state="warn" title="Keys are hidden">
-						Your access does not include viewing virtual API keys and their policy.
+					<StatusBanner state="warn" title={tr('llmOps.keys.hiddenTitle')}>
+						{tr('llmOps.keys.hiddenBody')}
 					</StatusBanner>
 				) : !policy ? (
 					<EmptyState
-						title="API key authentication is disabled"
-						description="Enable API key authentication before provisioning virtual keys."
+						title={tr('llmOps.keys.authDisabledTitle')}
+						description={tr('llmOps.keys.authDisabledDescription')}
 						action={
 							<Button
 								type="primary"
@@ -281,18 +289,22 @@ export function KeysPage() {
 								disabled={saving}
 								onClick={() => setKeyDrawer('settings')}
 							>
-								Enable API key auth
+								{tr('llmOps.keys.enableApiKeyAuth')}
 							</Button>
 						}
 					/>
 				) : keys.length === 0 ? (
 					<EmptyState
-						title="No virtual API keys"
-						description="Create a key so callers can authenticate without exposing provider credentials."
+						title={tr('llmOps.keys.noKeysTitle')}
+						description={tr('llmOps.keys.noKeysDescription')}
 						action={
 							<div className="button-row">
 								<Tooltip
-									content={policyReadOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}
+									content={
+										policyReadOnly
+											? fileOwnedPolicyMessage()
+											: tr('llmOps.keys.disablePolicyTooltip')
+									}
 								>
 									<Button
 										danger
@@ -300,7 +312,7 @@ export function KeysPage() {
 										disabled={saving || policyReadOnly}
 										onClick={() => setDisablePolicyOpen(true)}
 									>
-										Disable API Key Policy
+										{tr('llmOps.keys.disablePolicyAction')}
 									</Button>
 								</Tooltip>
 								<Button
@@ -309,7 +321,7 @@ export function KeysPage() {
 									disabled={saving}
 									onClick={openNewKey}
 								>
-									New key
+									{tr('llmOps.keys.newKey')}
 								</Button>
 							</div>
 						}
@@ -324,33 +336,34 @@ export function KeysPage() {
 						pagination={false}
 						columns={[
 							{
-								title: 'Name',
+								title: tr('llmOps.keys.columnName'),
 								key: 'name',
 								width: '12%',
 								className: 'strong key-name-cell',
-								render: (_, item) => keyName(item) || <span className="muted">Unnamed key</span>
+								render: (_, item) =>
+									keyName(item) || <span className="muted">{tr('llmOps.keys.unnamedKey')}</span>
 							},
 							{
-								title: 'Key',
+								title: tr('llmOps.keys.columnKey'),
 								key: 'key',
 								width: '27%',
 								className: 'key-cell',
 								render: (_, item) => <VirtualKeyValue apiKey={item} />
 							},
 							{
-								title: 'Models',
+								title: tr('nav.models'),
 								key: 'models',
 								width: '11%',
 								render: (_, item) => <AllowedModelsSummary value={item.allowedModels} />
 							},
 							{
-								title: 'Metadata',
+								title: tr('llmOps.keys.metadata'),
 								key: 'metadata',
 								width: '13%',
 								render: (_, item) => <MetadataSummary value={item.metadata} />
 							},
 							{
-								title: 'Budgets',
+								title: tr('llmOps.keys.budgets'),
 								key: 'budgets',
 								width: '21%',
 								render: (_, item) => (
@@ -365,36 +378,36 @@ export function KeysPage() {
 								key: 'actions',
 								width: '16%',
 								align: 'right',
-								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+								onHeaderCell: () => ({ 'aria-label': tr('llmOps.shared.actionsColumnAriaLabel') }),
 								render: (_, item) => (
 									<div className="row-actions">
-										<Tooltip content="Edit key">
+										<Tooltip content={tr('llmOps.keys.editKey')}>
 											<Button
 												className="table-action"
 												size="small"
-												aria-label="Edit key"
+												aria-label={tr('llmOps.keys.editKey')}
 												icon={<Pencil size={14} />}
 												onClick={() => openEditKey(item, keys.indexOf(item))}
 											>
-												Edit
+												{tr('common.edit')}
 											</Button>
 										</Tooltip>
 										<Tooltip
 											content={
 												hybrid && !databaseKeyId(item)
-													? 'File-owned keys cannot be deleted here'
-													: 'Delete key'
+													? tr('llmOps.keys.fileOwnedKeyDeleteTooltip')
+													: tr('llmOps.keys.deleteKey')
 											}
 										>
 											<Button
 												className="table-action danger"
 												size="small"
-												aria-label="Delete key"
+												aria-label={tr('llmOps.keys.deleteKey')}
 												icon={<Trash2 size={14} />}
 												disabled={saving || (hybrid && !databaseKeyId(item))}
 												onClick={() => setDeleteKey(item)}
 											>
-												Delete
+												{tr('common.delete')}
 											</Button>
 										</Tooltip>
 									</div>
@@ -426,9 +439,9 @@ export function KeysPage() {
 			) : null}
 			{deleteKey ? (
 				<ConfirmDialog
-					title="Delete virtual API key?"
+					title={tr('llmOps.keys.deleteKeyTitle')}
 					destructive
-					confirmLabel="Delete key"
+					confirmLabel={tr('llmOps.keys.deleteKey')}
 					confirmDisabled={saving}
 					onCancel={() => setDeleteKey(null)}
 					onConfirm={() => {
@@ -436,35 +449,34 @@ export function KeysPage() {
 					}}
 				>
 					<p>
-						Delete <strong>{virtualKeyDeleteLabel(deleteKey)}</strong>? This cannot be undone.
+						{renderSlots(tr('llmOps.keys.deleteKeyBody', { key: slotToken('key') }), {
+							key: <strong>{virtualKeyDeleteLabel(deleteKey)}</strong>
+						})}
 					</p>
 				</ConfirmDialog>
 			) : null}
 			{createdKey ? (
 				<ConfirmDialog
-					title="Copy your new API key"
-					confirmLabel="Done"
+					title={tr('llmOps.keys.copyNewKeyTitle')}
+					confirmLabel={tr('llmOps.keys.done')}
 					cancelLabel={null}
 					onCancel={() => {}}
 					onConfirm={() => setCreatedKey(null)}
 				>
-					<p>This key will not be shown again. Copy it now.</p>
+					<p>{tr('llmOps.keys.copyNewKeyBody')}</p>
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
 				</ConfirmDialog>
 			) : null}
 			{disablePolicyOpen ? (
 				<ConfirmDialog
-					title="Disable API key policy?"
+					title={tr('llmOps.keys.disablePolicyTitle')}
 					destructive
-					confirmLabel="Disable API Key Policy"
+					confirmLabel={tr('llmOps.keys.disablePolicyAction')}
 					confirmDisabled={saving}
 					onCancel={() => setDisablePolicyOpen(false)}
 					onConfirm={disablePolicy}
 				>
-					<p>
-						Disable virtual API key validation? Requests will no longer be validated against virtual
-						API keys.
-					</p>
+					<p>{tr('llmOps.keys.disablePolicyBody')}</p>
 				</ConfirmDialog>
 			) : null}
 			{advancedOpen && !unavailable ? (
@@ -512,7 +524,7 @@ function AdvancedSettingsDrawer(props: {
 }) {
 	return (
 		<Drawer
-			title={props.policy ? 'Settings' : 'Enable API key auth'}
+			title={props.policy ? tr('nav.settings') : tr('llmOps.keys.enableApiKeyAuth')}
 			onClose={props.onClose}
 			error={props.saveError}
 		>
@@ -551,18 +563,22 @@ function PolicyControls(props: {
 	return (
 		<div className="policy-controls api-key-policy-controls">
 			<FieldGroup
-				label="Validation mode"
+				label={tr('llmOps.keys.validationMode')}
 				tooltip={props.help.field<LlmApiKeyPolicy>(
 					'LocalAPIKeys',
 					'mode',
-					'Controls whether incoming requests must present a configured virtual API key.'
+					tr('llmOps.keys.validationModeFallbackTooltip')
 				)}
 			>
 				<EnumSelector
-					ariaLabel="Validation mode"
+					ariaLabel={tr('llmOps.keys.validationMode')}
 					value={mode}
 					schema={props.help.fieldNode<LlmApiKeyPolicy>('LocalAPIKeys', 'mode')}
-					labels={{ strict: 'Strict', optional: 'Optional', permissive: 'Permissive' }}
+					labels={{
+						strict: tr('llmOps.keys.modeStrict'),
+						optional: tr('llmOps.keys.modeOptional'),
+						permissive: tr('llmOps.keys.modePermissive')
+					}}
 					onChange={value => setMode(value as 'strict' | 'optional' | 'permissive')}
 				/>
 			</FieldGroup>
@@ -573,14 +589,14 @@ function PolicyControls(props: {
 					props.help.field<LlmApiKeyPolicy>(
 						'LocalAPIKeys',
 						'location',
-						'By default, callers send Authorization: Bearer key.'
-					) ?? 'By default, callers send Authorization: Bearer key.'
+						tr('llmOps.keys.locationDefaultFallback')
+					) ?? tr('llmOps.keys.locationDefaultFallback')
 				}
 				description={
 					props.help.definition(
 						'AuthorizationLocation',
-						'Customize where virtual API keys are read from the request.'
-					) ?? 'Customize where virtual API keys are read from the request.'
+						tr('llmOps.keys.locationDescriptionFallback')
+					) ?? tr('llmOps.keys.locationDescriptionFallback')
 				}
 				onChange={setLocation}
 			/>
@@ -588,12 +604,16 @@ function PolicyControls(props: {
 				<AdvancedSettingRow
 					className="api-key-location-row"
 					icon={<X size={17} />}
-					title="Disable API key policy"
-					description="Remove the API key policy entirely. Requests will not be validated against virtual API keys."
+					title={tr('llmOps.keys.disablePolicyTooltip')}
+					description={tr('llmOps.keys.disablePolicyDescription')}
 					action={
-						<Tooltip content={props.readOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}>
+						<Tooltip
+							content={
+								props.readOnly ? fileOwnedPolicyMessage() : tr('llmOps.keys.disablePolicyTooltip')
+							}
+						>
 							<Button danger disabled={props.saving || props.readOnly} onClick={props.onDisable}>
-								Disable
+								{tr('llmOps.keys.disable')}
 							</Button>
 						</Tooltip>
 					}
@@ -609,11 +629,13 @@ function PolicyControls(props: {
 							})
 						: undefined
 				}
-				diffTitle={props.policy ? 'API key policy config diff' : 'Enable API key authentication'}
-				saveLabel={props.policy ? 'Save policy' : 'Enable API key auth'}
+				diffTitle={
+					props.policy ? tr('llmOps.keys.policyDiffTitle') : tr('llmOps.keys.enableAuthDiffTitle')
+				}
+				saveLabel={props.policy ? tr('llmOps.keys.savePolicy') : tr('llmOps.keys.enableApiKeyAuth')}
 				saving={props.saving}
 				saveDisabled={props.readOnly}
-				hybridFileWriteMessage={fileOwnedPolicyMessage}
+				hybridFileWriteMessage={fileOwnedPolicyMessage()}
 				onSave={() => props.onSave(patch)}
 				applyDiff={next => {
 					Object.assign(getApiKeyPolicy(next), patch);
@@ -634,9 +656,7 @@ type KeyFields = ReturnType<typeof keyFieldsFrom>;
 // The gateway's format for `keyHash` (see APIKeyHash::parse).
 function keyHashError(key: VirtualApiKey) {
 	if (!('keyHash' in key) || typeof key.keyHash !== 'string' || !key.keyHash) return null;
-	return /^sha256:[0-9a-fA-F]{64}$/.test(key.keyHash)
-		? null
-		: 'Use sha256: followed by the 64 hex digit SHA-256 of the key.';
+	return /^sha256:[0-9a-fA-F]{64}$/.test(key.keyHash) ? null : tr('llmOps.keys.keyHashError');
 }
 
 // The form fields for a key, other than the key itself.
@@ -713,9 +733,9 @@ function KeyEditor(props: {
 		modelAccess !== 'restricted'
 			? null
 			: allowedModels.length === 0
-				? 'Add at least one model pattern or select Deny all.'
+				? tr('llmOps.keys.modelErrorEmpty')
 				: allowedModels.includes('*') && allowedModels.length > 1
-					? "'*' cannot be combined with other model patterns."
+					? tr('llmOps.keys.modelErrorStarCombined')
 					: allowedModels.find(pattern => {
 								const firstWildcard = pattern.indexOf('*');
 								return (
@@ -725,9 +745,9 @@ function KeyEditor(props: {
 									firstWildcard !== pattern.length - 1
 								);
 							})
-						? 'Wildcards are only supported at the beginning or end of a pattern.'
+						? tr('llmOps.keys.modelErrorWildcardPosition')
 						: allowedModels.some(pattern => pattern !== '*' && pattern.split('*').length > 2)
-							? 'A model pattern can contain at most one wildcard.'
+							? tr('llmOps.keys.modelErrorMultipleWildcards')
 							: null;
 	const budgetNames = budgets.map(budget => budget.name.trim()).filter(Boolean);
 	const invalidBudgets =
@@ -819,7 +839,7 @@ function KeyEditor(props: {
 
 	return (
 		<Drawer
-			title={props.previousKey ? 'Edit virtual key' : 'Create virtual key'}
+			title={props.previousKey ? tr('llmOps.keys.editTitle') : tr('llmOps.keys.createTitle')}
 			onClose={props.onCancel}
 			error={props.saveError}
 			dirty={draft !== initialDraft}
@@ -853,9 +873,11 @@ function KeyEditor(props: {
 							: undefined
 					}
 					diffTitle={
-						props.databaseBacked ? 'Virtual API key resource diff' : 'Virtual API key config diff'
+						props.databaseBacked
+							? tr('llmOps.keys.resourceDiffTitle')
+							: tr('llmOps.keys.configDiffTitle')
 					}
-					saveLabel="Save key"
+					saveLabel={tr('llmOps.keys.saveKey')}
 					saving={props.saving}
 					saveDisabled={hashPending}
 					onCancel={requestClose}
@@ -871,47 +893,46 @@ function KeyEditor(props: {
 			)}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<Field label="Name">
+			<Field label={tr('llmOps.keys.columnName')}>
 				<Input
 					value={name}
 					onChange={event => update({ name: event.target.value })}
-					placeholder="Platform team"
+					placeholder={tr('llmOps.keys.namePlaceholder')}
 				/>
 			</Field>
 			{submitted && hashError ? (
-				<StatusBanner state="bad" title="Invalid key hash">
+				<StatusBanner state="bad" title={tr('llmOps.keys.invalidKeyHashTitle')}>
 					{hashError}
 				</StatusBanner>
 			) : null}
 			{submitted && nameRequired ? (
-				<StatusBanner state="bad" title="Name is required">
-					Add a metadata name before saving this virtual API key.
+				<StatusBanner state="bad" title={tr('llmOps.keys.nameRequiredTitle')}>
+					{tr('llmOps.keys.nameRequiredBody')}
 				</StatusBanner>
 			) : null}
 			{duplicateName ? (
-				<StatusBanner state="warn" title="Name already exists">
-					Another virtual key already uses this name. The key will still be created with a unique
-					metadata id.
+				<StatusBanner state="warn" title={tr('llmOps.keys.duplicateNameTitle')}>
+					{tr('llmOps.keys.duplicateNameBody')}
 				</StatusBanner>
 			) : null}
 			{isNew ? (
 				<FieldGroup
-					label="Key value"
+					label={tr('llmOps.keys.keyValue')}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'key')}
 				>
 					<Dropdown
-						ariaLabel="Key value"
+						ariaLabel={tr('llmOps.keys.keyValue')}
 						value={keyMode}
 						options={[
-							{ value: 'auto', label: 'agw_sk_***** (auto generate)' },
-							{ value: 'custom', label: 'Use custom key' }
+							{ value: 'auto', label: tr('llmOps.keys.autoGenerateKeyOption') },
+							{ value: 'custom', label: tr('llmOps.keys.customKeyOption') }
 						]}
 						onChange={value => setKeyMode(value as 'auto' | 'custom')}
 					/>
 				</FieldGroup>
 			) : (
 				<FieldGroup
-					label="Key value"
+					label={tr('llmOps.keys.keyValue')}
 					missing={replaceKey ? !key.trim() : undefined}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'key')}
 				>
@@ -922,14 +943,14 @@ function KeyEditor(props: {
 							icon={replaceKey ? <X size={14} /> : <Pencil size={14} />}
 							onClick={() => setReplaceKey(current => !current)}
 						>
-							{replaceKey ? 'Keep existing' : 'Edit'}
+							{replaceKey ? tr('llmOps.keys.keepExisting') : tr('common.edit')}
 						</Button>
 					</div>
 				</FieldGroup>
 			)}
 			{isNew && keyMode === 'custom' ? (
 				<Field
-					label="Key value"
+					label={tr('llmOps.keys.keyValue')}
 					missing={!key.trim()}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'key')}
 				>
@@ -943,31 +964,33 @@ function KeyEditor(props: {
 					disabled={!keyHashSupported}
 					onChange={event => setStoreRaw(event.target.checked)}
 				>
-					<strong>Store raw key</strong>
+					<strong>{tr('llmOps.keys.storeRawKey')}</strong>
 					<small>
 						{keyHashSupported
-							? 'If unchecked, the key will not be shown again after saving.'
-							: 'The raw key must be stored unless this page is served over HTTPS or localhost.'}
+							? tr('llmOps.keys.storeRawKeyHashHint')
+							: tr('llmOps.keys.storeRawKeyHttpHint')}
 					</small>
 				</Checkbox>
 			) : null}
 			<CollapsiblePolicySection
 				icon={<CircleDollarSign size={17} />}
-				title="Budgets"
-				description="Cap how much this key can spend or consume, per rolling window or in total."
+				title={tr('llmOps.keys.budgets')}
+				description={tr('llmOps.keys.budgetsDescription')}
 				summary={
 					submitted && invalidBudgets ? (
-						<Tag color="error">Invalid</Tag>
+						<Tag color="error">{tr('llmOps.keys.invalidTag')}</Tag>
 					) : budgets.length ? (
-						`${budgets.length} ${budgets.length === 1 ? 'budget' : 'budgets'}`
+						tr('llmOps.keys.budgetCount', { count: budgets.length })
 					) : (
-						'None'
+						tr('common.none')
 					)
 				}
 			>
 				{!props.databaseConfigured ? (
-					<StatusBanner state="warn" title="Database required">
-						API key budgets require <code>config.database</code> to be configured.
+					<StatusBanner state="warn" title={tr('llmOps.keys.databaseRequiredTitle')}>
+						{renderSlots(tr('llmOps.keys.databaseRequiredBody', { config: slotToken('config') }), {
+							config: <code>config.database</code>
+						})}
 					</StatusBanner>
 				) : null}
 				<BudgetEditor
@@ -976,76 +999,74 @@ function KeyEditor(props: {
 					onChange={value => update({ budgets: value })}
 				/>
 				{submitted && invalidBudgets ? (
-					<StatusBanner state="bad" title="Invalid budgets">
-						Budget names must be present and unique, and amounts must be non-negative whole numbers.
+					<StatusBanner state="bad" title={tr('llmOps.keys.invalidBudgetsTitle')}>
+						{tr('llmOps.keys.invalidBudgetsBody')}
 					</StatusBanner>
 				) : null}
 			</CollapsiblePolicySection>
 			<CollapsiblePolicySection
 				icon={<Bot size={17} />}
-				title="Model access"
-				description="Limit which requested model names this key can use."
+				title={tr('llmOps.keys.modelAccess')}
+				description={tr('llmOps.keys.modelAccessDescription')}
 				summary={
 					submitted && modelError ? (
-						<Tag color="error">Invalid</Tag>
+						<Tag color="error">{tr('llmOps.keys.invalidTag')}</Tag>
 					) : modelAccess === 'unrestricted' ? (
-						'Unrestricted'
+						tr('llmOps.keys.accessModeUnrestricted')
 					) : modelAccess === 'deny' ? (
-						<Tag color="error">Deny all</Tag>
+						<Tag color="error">{tr('llmOps.keys.accessModeDeny')}</Tag>
 					) : (
-						`${allowedModels.length} ${allowedModels.length === 1 ? 'pattern' : 'patterns'}`
+						tr('llmOps.keys.patternCount', { count: allowedModels.length })
 					)
 				}
 			>
 				<FieldGroup
-					label="Access mode"
+					label={tr('llmOps.keys.accessMode')}
 					tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'allowedModels')}
 					hint={
 						modelAccess === 'unrestricted'
-							? 'This key can request any model.'
+							? tr('llmOps.keys.accessModeUnrestrictedHint')
 							: modelAccess === 'restricted'
-								? 'Requests may only use models matching the patterns below.'
-								: 'This key cannot request any model.'
+								? tr('llmOps.keys.accessModeRestrictedHint')
+								: tr('llmOps.keys.accessModeDenyHint')
 					}
 				>
 					<SegmentedControl
-						ariaLabel="Model access"
+						ariaLabel={tr('llmOps.keys.modelAccess')}
 						value={modelAccess}
 						options={[
-							{ value: 'unrestricted', label: 'Unrestricted' },
-							{ value: 'restricted', label: 'Selected models' },
-							{ value: 'deny', label: 'Deny all' }
+							{ value: 'unrestricted', label: tr('llmOps.keys.accessModeUnrestricted') },
+							{ value: 'restricted', label: tr('llmOps.keys.accessModeRestricted') },
+							{ value: 'deny', label: tr('llmOps.keys.accessModeDeny') }
 						]}
 						onChange={value => update({ modelAccess: value })}
 					/>
 				</FieldGroup>
 				{modelAccess === 'restricted' ? (
 					<ListEditor
-						label="Allowed model patterns"
+						label={tr('llmOps.keys.allowedModelPatterns')}
 						tooltip={props.help.field<VirtualApiKey>('LocalAPIKey', 'allowedModels')}
 						values={allowedModels}
 						onChange={value => update({ allowedModels: value })}
-						placeholder="gpt-5.5 or openai/*"
-						emptyText="No model patterns configured."
+						placeholder={tr('llmOps.keys.allowedModelPatternsPlaceholder')}
+						emptyText={tr('llmOps.keys.allowedModelPatternsEmpty')}
 						suggestions={props.modelSuggestions}
 					/>
 				) : null}
 				{submitted && modelError ? (
-					<StatusBanner state="bad" title="Invalid model access">
+					<StatusBanner state="bad" title={tr('llmOps.keys.invalidModelAccessTitle')}>
 						{modelError}
 					</StatusBanner>
 				) : null}
 			</CollapsiblePolicySection>
 			<CollapsiblePolicySection
 				icon={<Tags size={17} />}
-				title="Metadata"
-				description="Attach custom metadata to requests authenticated with this key."
+				title={tr('llmOps.keys.metadata')}
+				description={tr('llmOps.keys.metadataDescription')}
 				summary={
 					Object.keys(metadataValues).length
-						? `${Object.keys(metadataValues).length} ${
-								Object.keys(metadataValues).length === 1 ? 'entry' : 'entries'
-							}`
-						: 'None'
+						? tr('llmOps.keys.entryCount', { count: Object.keys(metadataValues).length })
+						: tr('common.none')
 				}
 			>
 				<KeyValueEditor
@@ -1100,7 +1121,7 @@ function BudgetEditor(props: {
 	return (
 		<div className="api-key-budget-editor">
 			{props.budgets.length === 0 ? (
-				<div className="empty-inline">No budgets configured. Usage is unlimited.</div>
+				<div className="empty-inline">{tr('llmOps.keys.budgetsEmpty')}</div>
 			) : (
 				<div className="api-key-budget-list">
 					{props.budgets.map((budget, index) => {
@@ -1112,8 +1133,10 @@ function BudgetEditor(props: {
 							<article className="api-key-budget-card" key={rows.keys[index]}>
 								<header className="api-key-budget-card-header">
 									<div className="api-key-budget-card-title">
-										<strong>{budget.name.trim() || 'Untitled budget'}</strong>
-										{live?.usage.exceeded ? <Tag color="error">Exceeded</Tag> : null}
+										<strong>{budget.name.trim() || tr('llmOps.keys.budgetUntitled')}</strong>
+										{live?.usage.exceeded ? (
+											<Tag color="error">{tr('llmOps.keys.budgetExceededTag')}</Tag>
+										) : null}
 									</div>
 									<div className="button-row compact">
 										<Button
@@ -1122,22 +1145,25 @@ function BudgetEditor(props: {
 											icon={editing ? <Check size={14} /> : <Pencil size={14} />}
 											onClick={() => setEditingIndex(editing ? null : index)}
 										>
-											{editing ? 'Done' : 'Edit'}
+											{editing ? tr('llmOps.keys.done') : tr('common.edit')}
 										</Button>
 										<Button
 											className="table-action danger"
 											size="small"
-											aria-label={`Remove budget ${index + 1}`}
+											aria-label={tr('llmOps.keys.budgetRemoveAriaLabel', { index: index + 1 })}
 											icon={<Trash2 size={14} />}
 											onClick={() => removeBudget(index)}
 										>
-											Remove
+											{tr('common.remove')}
 										</Button>
 									</div>
 								</header>
 								{editing ? (
 									<div className="api-key-budget-form">
-										<Field label="Name" hint="Stable identifier used for accounting.">
+										<Field
+											label={tr('llmOps.keys.columnName')}
+											hint={tr('llmOps.keys.budgetNameHint')}
+										>
 											<Input
 												value={budget.name}
 												onChange={event =>
@@ -1147,8 +1173,8 @@ function BudgetEditor(props: {
 											/>
 										</Field>
 										<Field
-											label="Rolling window"
-											hint="Examples: 24h, 7d, or 30d. Leave empty for a budget that never resets."
+											label={tr('llmOps.keys.budgetRollingWindow')}
+											hint={tr('llmOps.keys.budgetRollingWindowHint')}
 										>
 											<Input
 												value={budget.window?.rolling ?? ''}
@@ -1163,12 +1189,12 @@ function BudgetEditor(props: {
 												placeholder="30d"
 											/>
 										</Field>
-										<Field label="Limit amount">
+										<Field label={tr('llmOps.keys.budgetLimitAmount')}>
 											<InputNumber
 												style={{ width: '100%' }}
 												min={0}
 												step={budget.limit.unit === 'USD' ? 0.01 : 1}
-												aria-label={`Budget ${index + 1} amount`}
+												aria-label={tr('llmOps.keys.budgetAmountAriaLabel', { index: index + 1 })}
 												value={Number.isFinite(budget.limit.amount) ? budget.limit.amount : null}
 												onChange={value =>
 													updateBudget(index, {
@@ -1178,13 +1204,13 @@ function BudgetEditor(props: {
 												}
 											/>
 										</Field>
-										<FieldGroup label="Limit unit">
+										<FieldGroup label={tr('llmOps.keys.budgetLimitUnit')}>
 											<SegmentedControl
-												ariaLabel={`Budget ${index + 1} unit`}
+												ariaLabel={tr('llmOps.keys.budgetUnitAriaLabel', { index: index + 1 })}
 												value={budget.limit.unit}
 												options={[
-													{ value: 'USD', label: 'USD' },
-													{ value: 'Tokens', label: 'Tokens' }
+													{ value: 'USD', label: tr('llmOps.keys.budgetUnitUsd') },
+													{ value: 'Tokens', label: tr('llmOps.shared.tokens') }
 												]}
 												onChange={unit =>
 													updateBudget(index, {
@@ -1194,13 +1220,26 @@ function BudgetEditor(props: {
 												}
 											/>
 										</FieldGroup>
-										<FieldGroup label="When limit is reached" className="api-key-budget-form-wide">
+										<FieldGroup
+											label={tr('llmOps.keys.budgetWhenLimitReached')}
+											className="api-key-budget-form-wide"
+										>
 											<SegmentedControl
-												ariaLabel={`Budget ${index + 1} enforcement`}
+												ariaLabel={tr('llmOps.keys.budgetEnforcementAriaLabel', {
+													index: index + 1
+												})}
 												value={budget.onBudgetExceeded}
 												options={[
-													{ value: 'Block', label: 'Block requests', description: 'Return 429' },
-													{ value: 'Audit', label: 'Audit only', description: 'Continue serving' }
+													{
+														value: 'Block',
+														label: tr('llmOps.keys.budgetEnforcementBlock'),
+														description: tr('llmOps.keys.budgetEnforcementBlockDescription')
+													},
+													{
+														value: 'Audit',
+														label: tr('llmOps.keys.budgetEnforcementAudit'),
+														description: tr('llmOps.keys.budgetEnforcementAuditDescription')
+													}
 												]}
 												onChange={onBudgetExceeded =>
 													updateBudget(index, { ...budget, onBudgetExceeded })
@@ -1223,7 +1262,7 @@ function BudgetEditor(props: {
 			)}
 			<div className="button-row">
 				<Button size="small" icon={<Plus size={15} />} onClick={addBudget}>
-					Add budget
+					{tr('llmOps.keys.addBudget')}
 				</Button>
 			</div>
 		</div>
@@ -1238,29 +1277,41 @@ function BudgetUsage(props: {
 }) {
 	const { budget, live } = props;
 	if (props.loading) {
-		return <div className="api-key-budget-usage muted">Loading usage…</div>;
+		return <div className="api-key-budget-usage muted">{tr('llmOps.keys.budgetUsageLoading')}</div>;
 	}
 	if (props.unavailable) {
-		return <div className="api-key-budget-usage muted">Live usage is unavailable.</div>;
+		return (
+			<div className="api-key-budget-usage muted">{tr('llmOps.keys.budgetUsageUnavailable')}</div>
+		);
 	}
 	const { used, fraction, level } = budgetProgress(budget, live);
+	const percent = Math.round(fraction * 100);
 	return (
 		<div className="api-key-budget-usage">
 			<div className="api-key-budget-usage-row">
 				<span>
-					<strong>{budgetAmountLabel(used, budget.limit.unit)}</strong> of{' '}
-					{budgetAmountLabel(budget.limit.amount, budget.limit.unit)} used
+					{renderSlots(
+						tr('llmOps.keys.budgetUsageUsedOf', {
+							used: slotToken('used'),
+							limit: slotToken('limit')
+						}),
+						{
+							used: <strong>{budgetAmountLabel(used, budget.limit.unit)}</strong>,
+							limit: budgetAmountLabel(budget.limit.amount, budget.limit.unit)
+						}
+					)}
 				</span>
 				<span>
 					{live
-						? `${Math.round(fraction * 100)}% · ${
-								live.window.end === null
-									? 'never resets'
-									: `resets ${formatRelativeTime(new Date(live.window.end).toISOString())}`
-							}`
-						: `No usage recorded yet · ${
-								budget.window ? `${budget.window.rolling} rolling window` : 'never resets'
-							}`}
+						? live.window.end === null
+							? tr('llmOps.keys.budgetLiveNeverResets', { percent })
+							: tr('llmOps.keys.budgetLiveResets', {
+									percent,
+									time: formatRelativeTime(new Date(live.window.end).toISOString())
+								})
+						: budget.window
+							? tr('llmOps.keys.budgetNoUsageRolling', { window: budget.window.rolling })
+							: tr('llmOps.keys.budgetNoUsageNeverResets')}
 				</span>
 			</div>
 			<div className="api-key-budget-meter">
@@ -1280,10 +1331,12 @@ function budgetProgress(budget: VirtualApiKeyBudget, live?: BudgetStatus) {
 }
 
 function budgetAmountLabel(amount: number, unit: VirtualApiKeyBudget['limit']['unit']) {
-	if (!Number.isFinite(amount)) return unit === 'USD' ? '$0' : '0 tokens';
+	if (!Number.isFinite(amount)) {
+		return unit === 'USD' ? '$0' : tr('llmOps.keys.tokenAmount', { amount: '0' });
+	}
 	return unit === 'USD'
 		? `$${amount.toLocaleString(undefined, { maximumFractionDigits: 9 })}`
-		: `${formatNumber(amount)} tokens`;
+		: tr('llmOps.keys.tokenAmount', { amount: formatNumber(amount) });
 }
 
 function newVirtualKey(): VirtualApiKey {
@@ -1299,12 +1352,10 @@ async function sha256KeyHash(value: string) {
 }
 
 function modeLabel(mode: string) {
-	const labels: Record<string, string> = {
-		strict: 'Strict',
-		optional: 'Optional',
-		permissive: 'Permissive'
-	};
-	return labels[mode] ?? mode;
+	if (mode === 'strict') return tr('llmOps.keys.modeStrict');
+	if (mode === 'optional') return tr('llmOps.keys.modeOptional');
+	if (mode === 'permissive') return tr('llmOps.keys.modePermissive');
+	return mode;
 }
 
 function keyName(key: VirtualApiKey) {
@@ -1371,8 +1422,8 @@ function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
 		return (
 			<div className="virtual-key-value">
 				<code>{keyDisplay(props.apiKey)}</code>
-				<Tooltip content="This key cannot be shown again">
-					<Tag>hashed</Tag>
+				<Tooltip content={tr('llmOps.keys.hashedTooltip')}>
+					<Tag>{tr('llmOps.keys.hashedTag')}</Tag>
 				</Tooltip>
 			</div>
 		);
@@ -1382,14 +1433,14 @@ function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
 		<div className="virtual-key-value">
 			<code>{shown ? value : keyDisplay(props.apiKey)}</code>
 			<div className="virtual-key-value-actions">
-				<Tooltip content={shown ? 'Hide full key' : 'Show full key'}>
+				<Tooltip content={shown ? tr('llmOps.keys.hideFullKey') : tr('llmOps.keys.showFullKey')}>
 					<Button
 						className="table-action"
-						aria-label={shown ? 'Hide full key' : 'Show full key'}
+						aria-label={shown ? tr('llmOps.keys.hideFullKey') : tr('llmOps.keys.showFullKey')}
 						icon={shown ? <EyeOff size={14} /> : <Eye size={14} />}
 						onClick={() => setShown(current => !current)}
 					>
-						{shown ? 'Hide' : 'Show'}
+						{shown ? tr('llmOps.keys.hide') : tr('llmOps.keys.show')}
 					</Button>
 				</Tooltip>
 				<CopyButton value={value} layout="key" />
@@ -1399,12 +1450,14 @@ function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean }) {
 }
 
 function AllowedModelsSummary(props: { value?: string[] | null }) {
-	if (props.value == null) return <span className="muted">unrestricted</span>;
-	if (props.value.length === 0) return <Tag color="error">deny all</Tag>;
+	if (props.value == null)
+		return <span className="muted">{tr('llmOps.keys.accessModeUnrestrictedTag')}</span>;
+	if (props.value.length === 0)
+		return <Tag color="error">{tr('llmOps.keys.accessModeDenyTag')}</Tag>;
 	if (props.value.length === 1) {
-		return <Tag>{props.value[0] === '*' ? 'all models' : props.value[0]}</Tag>;
+		return <Tag>{props.value[0] === '*' ? tr('llmOps.keys.allModelsTag') : props.value[0]}</Tag>;
 	}
-	return <Tag>{props.value.length} patterns</Tag>;
+	return <Tag>{tr('llmOps.keys.patternCount', { count: props.value.length })}</Tag>;
 }
 
 function BudgetSummary(props: {
@@ -1422,13 +1475,23 @@ function BudgetSummary(props: {
 					item => item.apiKeyName === props.apiKeyName && item.name === budget.name
 				);
 				const { used, fraction, level } = budgetProgress(budget, live);
+				const usedLabel = budgetAmountLabel(used, budget.limit.unit);
+				const limitLabel = budgetAmountLabel(budget.limit.amount, budget.limit.unit);
 				return (
 					<Tooltip
 						key={keys[index]}
-						content={`${budgetAmountLabel(used, budget.limit.unit)} of ${budgetAmountLabel(
-							budget.limit.amount,
-							budget.limit.unit
-						)} ${budget.window ? `per ${budget.window.rolling}` : 'total'}`}
+						content={
+							budget.window
+								? tr('llmOps.keys.budgetSummaryRolling', {
+										used: usedLabel,
+										limit: limitLabel,
+										window: budget.window.rolling
+									})
+								: tr('llmOps.keys.budgetSummaryTotal', {
+										used: usedLabel,
+										limit: limitLabel
+									})
+						}
 					>
 						<div className="key-budget-summary-row">
 							<span className="key-budget-summary-name">{budget.name}</span>
@@ -1487,4 +1550,20 @@ function stringMetadata(value: Record<string, unknown>) {
 	return Object.fromEntries(
 		Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
 	);
+}
+
+function slotToken(name: string) {
+	return `\uE000${name}\uE001`;
+}
+
+function renderSlots(text: string, slots: Record<string, ReactNode>): ReactNode {
+	const parts = text.split(/(\uE000[^\uE001]+\uE001)/);
+	const keys = contentKeys(parts);
+	return parts.map((part, index) => {
+		if (part.startsWith('\uE000') && part.endsWith('\uE001')) {
+			const name = part.slice(1, -1);
+			return <Fragment key={keys[index]}>{slots[name]}</Fragment>;
+		}
+		return part ? <Fragment key={keys[index]}>{part}</Fragment> : null;
+	});
 }
