@@ -556,7 +556,7 @@ test('creates a weighted virtual model with a concrete wildcard target', async (
 	await page.getByLabel('Virtual model name').fill('balanced');
 	await expect(page.getByRole('button', { name: 'Save virtual model' })).toBeDisabled();
 
-	await page.getByRole('combobox', { name: 'Specific model' }).fill('gpt-5.4-nano');
+	await page.getByRole('combobox', { name: 'Model' }).fill('openai/gpt-5.4-nano');
 	await page.getByRole('button', { name: 'Save virtual model' }).click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);

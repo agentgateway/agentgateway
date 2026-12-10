@@ -3951,8 +3951,137 @@ details summary {
 	align-items: end;
 }
 
-.target-row.weighted {
-	grid-template-columns: minmax(0, 1fr) 104px 36px;
+.target-row.weighted,
+.weighted-target-header {
+	grid-template-columns: minmax(0, 1fr) 88px 128px 36px;
+	align-items: center;
+}
+
+.weighted-target-header {
+	display: grid;
+	gap: 8px;
+	margin-bottom: -4px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 700;
+}
+
+.weighted-target-share {
+	display: grid;
+	grid-template-columns: 36px minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+.weighted-target-bar {
+	height: 6px;
+	border-radius: 3px;
+	background: var(--surface-2);
+	overflow: hidden;
+}
+
+.weighted-target-bar > div {
+	height: 100%;
+	background: var(--accent);
+}
+
+.freeform-combobox-menu.model-target-menu .ant-select-item {
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 400;
+}
+
+.freeform-combobox-menu.model-target-menu.ant-select-dropdown {
+	max-width: none;
+}
+
+.route-steps {
+	display: grid;
+	margin: 0 0 12px;
+	padding: 0;
+	list-style: none;
+}
+
+.route-step {
+	display: grid;
+	position: relative;
+	grid-template-columns: 28px minmax(0, 1fr);
+	gap: 12px;
+	padding-bottom: 18px;
+}
+
+.route-step:not(:last-child)::before {
+	position: absolute;
+	top: 32px;
+	bottom: 4px;
+	left: 13px;
+	width: 2px;
+	border-radius: 1px;
+	background: var(--line);
+	content: '';
+}
+
+.route-step-marker {
+	display: grid;
+	width: 28px;
+	height: 28px;
+	place-items: center;
+	border-radius: 50%;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: 13px;
+	font-weight: 700;
+}
+
+.route-step-body {
+	display: grid;
+	min-width: 0;
+	gap: 8px;
+}
+
+.route-step-head {
+	display: flex;
+	min-height: 28px;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.route-step-title {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.route-step-hint {
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.route-step-add.ant-btn {
+	justify-self: start;
+	padding-inline: 0;
+}
+
+.editor-wrap.mini.route-step-condition {
+	height: 56px;
+	margin-top: 0;
+}
+
+.model-target-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.model-target-combobox .ant-input-prefix {
+	margin-inline-end: 8px;
+}
+
+.model-target-icon-placeholder {
+	width: 16px;
 }
 
 .target-row.failover {
@@ -5672,6 +5801,10 @@ textarea {
 	.target-row.weighted,
 	.target-row.failover {
 		grid-template-columns: 1fr;
+	}
+
+	.weighted-target-header {
+		display: none;
 	}
 
 	table {
