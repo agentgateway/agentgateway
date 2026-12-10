@@ -352,6 +352,7 @@ mod tests {
 		req.extensions_mut().insert(cel::RequestModel {
 			request_model: "general".into(),
 			original_model: "general".into(),
+			cost_status: None,
 		});
 		let snap = cel::snapshot_request(&mut req, false);
 		let llm = cel::LLMContext::from(agent_llm::LLMRequest {

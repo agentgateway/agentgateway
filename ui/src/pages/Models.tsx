@@ -1161,6 +1161,7 @@ function ModelPoliciesInline(props: {
 						<AuthorizationPolicyEditor
 							key={JSON.stringify(props.authorization ?? null)}
 							authorization={props.authorization}
+							ruleToggle={costCatalogToggle}
 							saving={false}
 							onSave={props.setAuthorization}
 						/>
@@ -1989,6 +1990,12 @@ function expressionMap(value: LlmModel['transformation']): Record<string, string
 		Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
 	);
 }
+
+// Require, not allow: an allow rule would admit requests the model's other allow rules reject.
+const costCatalogToggle = {
+	label: 'Block models missing from the cost catalog',
+	rule: { effect: 'require', expression: 'llm.costStatus != "missing"' }
+} as const;
 
 function authorizationSummary(value: AuthorizationDraft | null | undefined) {
 	const rules = Array.isArray(value?.rules) ? value.rules : [];
