@@ -739,7 +739,8 @@ test('walks the Try a model goal from Home to Logs', async ({ page }) => {
 	await page.locator('.next-steps .ant-btn-variant-solid', { hasText: 'Logs' }).click();
 
 	await expect(page).toHaveURL(/\/llm\/logs/);
-	await expect(page.locator('.next-steps-goal')).toHaveText('Done · Try a model');
+	await expect(page.getByText('Try a model done')).toBeVisible();
+	await expect(page.locator('.next-steps-goal')).toHaveText('Pick another goal');
 	await expect(
 		page.locator('.next-steps').getByRole('button', { name: 'Secure model access' })
 	).toBeVisible();

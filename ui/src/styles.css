@@ -625,6 +625,7 @@ td.row-actions > * + * {
 .flow-card.ant-btn {
 	display: grid;
 	align-content: start;
+	justify-content: stretch;
 	justify-items: start;
 	gap: 6px;
 	height: auto;

@@ -59,7 +59,7 @@ export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
 				<div className="next-steps-goal">
 					<span>
 						{progress.next < 0
-							? `Done · ${flow.title}`
+							? 'Pick another goal'
 							: `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`}
 					</span>
 					<Button
@@ -147,7 +147,7 @@ export function FlowBanner() {
 	return (
 		<StatusBanner
 			state={progress.next < 0 ? 'ok' : 'info'}
-			title={progress.next < 0 ? 'Goal done' : 'Next step'}
+			title={progress.next < 0 ? `${flow.title} done` : 'Next step'}
 		>
 			<NextSteps steps={[]} />
 		</StatusBanner>
