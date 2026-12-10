@@ -13,18 +13,18 @@ info:
 ---
 {
   "request": {
-    "messages": [
-      {
-        "role": "user",
-        "content": "Hello"
-      }
-    ],
     "anthropic_version": "vertex-2023-10-16",
     "max_tokens": 100,
     "metadata": {
       "department": "engineering",
       "user_id": "{\"device_id\":\"704cb53c2074e9\",\"account_uuid\":\"\",\"session_id\":\"180423cd-fe24-4f48-bbde-b4ab5bfd36e7\"}"
-    }
+    },
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ]
   },
   "parsed": {
     "input_format": "Messages",
