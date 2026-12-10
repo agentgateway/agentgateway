@@ -47,7 +47,19 @@ test('core pages render with mocked gateway data', async ({ page }) => {
 	}
 });
 
+test('log table fits narrow windows without scrolling sideways', async ({ page }) => {
+	await page.setViewportSize({ width: 1100, height: 800 });
+	await mockGateway(page);
+	await page.goto('/llm/logs');
+
+	await expect(page.locator('.log-call-preview')).toHaveText('Summarize the result.');
+	const content = page.locator('.log-table .ant-table-content');
+	expect(await content.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+});
+
 test('log detail renders the normalized conversation', async ({ page }) => {
+	// The Turn column only shows on wide windows.
+	await page.setViewportSize({ width: 1700, height: 900 });
 	await mockGateway(page);
 	await page.goto('/llm/logs?log=log-1#conversation-step-3');
 
@@ -368,6 +380,23 @@ test('home labels surfaces on the implicit default gateway', async ({ page }) =>
 	const surfaces = page.getByRole('region', { name: 'Gateway surfaces' });
 	await expect(surfaces.getByText('Port 8080')).toHaveCount(2);
 	await expect(surfaces.getByText(/Port (3000|4000)/)).toHaveCount(0);
+});
+
+test('home offers setup only for surfaces that need it', async ({ page }) => {
+	await mockGateway(page, {
+		config: {},
+		gateways: { default: { port: 8080 } },
+		llm: { models: [{ name: 'gpt-4', provider: 'openAI' }] },
+		mcp: { gateways: 'default' }
+	});
+	await page.goto('/');
+
+	const surfaces = page.getByRole('region', { name: 'Gateway surfaces' });
+	await expect(surfaces.getByRole('link', { name: 'Set up servers' })).toBeVisible();
+	await expect(surfaces.getByRole('link', { name: 'Manage models' })).toBeVisible();
+	await expect(surfaces.getByRole('link', { name: 'Set up models' })).toHaveCount(0);
+	await expect(surfaces.getByRole('link', { name: 'Manage gateways' })).toBeVisible();
+	await expect(surfaces.getByRole('link', { name: 'Set up gateways' })).toHaveCount(0);
 });
 
 test('attaches traffic routes to gateways', async ({ page }) => {
@@ -1152,7 +1181,9 @@ test('database-backed MCP servers are available across hybrid UI pages', async (
 	});
 
 	await page.goto('/mcp/playground');
-	await expect(page.getByText('No MCP servers', { exact: true })).toHaveCount(0);
+	// The form renders once targets have loaded, so the empty-state check is meaningful.
+	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
+	await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 
 	await page.goto('/');
 	await expect(page.getByText('2 configured servers')).toBeVisible();
@@ -1472,6 +1503,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	delete (config.llm as Record<string, unknown>).policies;
 	const mcp = config.mcp as Record<string, unknown>;
 	mcp.port = 3000;
+	mcp.targets = [{ name: 'time', mcp: { host: 'http://localhost:3001/mcp' } }];
 	const mcpPolicies = mcp.policies as Record<string, unknown>;
 	mcpPolicies.cors = { allowOrigins: [] };
 	config.gateways = { default: { port: 8080 } };
@@ -1587,6 +1619,10 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 	await page.goto('/llm/playground');
 	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
 	await expect(page.getByText('No configured models')).toHaveCount(0);
+
+	await page.goto('/mcp/playground');
+	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
+	await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 });
 
 test('reveals a virtual API key explicitly', async ({ page }) => {
@@ -1870,6 +1906,20 @@ test('MCP playground uses relative requests when UI shares the gateway', async (
 	const requestUrl = new URL((await mcpRequest).url());
 	expect(requestUrl.origin).toBe(pageOrigin);
 	expect(requestUrl.pathname).toBe('/mcp');
+});
+
+test('MCP playground without servers keeps the endpoint URL field', async ({ page }) => {
+	await mockGateway(page, {
+		gateways: { public: { port: 8080 } },
+		llm: { models: [], providers: [], virtualModels: [] },
+		mcp: { targets: [] },
+		ui: {}
+	});
+	await page.goto('/mcp/playground');
+
+	await expect(page.getByText('No MCP servers yet')).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'MCP endpoint URL' })).toBeEditable();
+	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
 });
 
 test('edits top-level MCP policies', async ({ page }) => {

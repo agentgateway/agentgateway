@@ -1,10 +1,10 @@
 import { Server } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { useChangedFields } from '@/components/EditorContracts';
 import { GatewayBindingEditor, type GatewayBindingValue } from '@/components/GatewayBindingEditor';
-import { Drawer, StatusBanner } from '@/components/Primitives';
+import { Drawer } from '@/components/Primitives';
 import { ensureLlm, llmSettingsFields } from '@/config';
 import { PolicySection } from '@/policies/PolicyLayout';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -26,6 +26,7 @@ export function LlmSettingsDrawer(props: {
 	onClose: () => void;
 	onSave: (settings: LlmSettingsPatch) => void;
 }) {
+	const formId = useId();
 	const [binding, setBinding] = useState<GatewayBindingValue>({
 		gateways: props.llm?.gateways ?? null,
 		port: props.llm?.port ?? null
@@ -47,13 +48,30 @@ export function LlmSettingsDrawer(props: {
 	);
 
 	return (
-		<Drawer title="Settings" onClose={props.onClose}>
+		<Drawer
+			title="Settings"
+			onClose={props.onClose}
+			error={props.saveError}
+			footer={requestClose => (
+				<ConfigDiffSaveActions
+					config={props.config}
+					diffTitle="LLM settings config diff"
+					saveLabel="Save settings"
+					form={formId}
+					saving={props.saving}
+					saveDisabled={props.databaseBacked && bindingReadOnly}
+					onCancel={requestClose}
+					onSave={() => props.onSave(settings)}
+					resourceDiff={props.databaseBacked ? { original, modified: settings } : undefined}
+					applyDiff={next => applyLlmSettings(next, settings, props.readOnlyFields)}
+				/>
+			)}
+		>
 			<form
 				className="policy-editor-stack"
-				onSubmit={event => {
-					event.preventDefault();
-					props.onSave(settings);
-				}}
+				id={formId}
+				// The footer save button submits this form and runs the save itself.
+				onSubmit={event => event.preventDefault()}
 			>
 				<PolicySection
 					icon={<Server size={17} />}
@@ -77,22 +95,7 @@ export function LlmSettingsDrawer(props: {
 						/>
 					</div>
 				</PolicySection>
-				<ConfigDiffSaveActions
-					config={props.config}
-					diffTitle="LLM settings config diff"
-					saveLabel="Save settings"
-					saving={props.saving}
-					saveDisabled={props.databaseBacked && bindingReadOnly}
-					onSave={() => props.onSave(settings)}
-					resourceDiff={props.databaseBacked ? { original, modified: settings } : undefined}
-					applyDiff={next => applyLlmSettings(next, settings, props.readOnlyFields)}
-				/>
 			</form>
-			{props.saveError ? (
-				<StatusBanner state="bad" title="Save failed">
-					{props.saveError}
-				</StatusBanner>
-			) : null}
 		</Drawer>
 	);
 }

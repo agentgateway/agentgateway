@@ -51,6 +51,7 @@ import {
 	resolveModelName,
 	wildcardMatchesModel
 } from '@/modelResolution';
+import { formatUsd } from '@/pages/analytics/formatUsd';
 import type { CorsPolicy, LlmModel, LlmProvider, ProviderName } from '@/types';
 
 type ChatMessage = {
@@ -899,7 +900,7 @@ function MessageMetaChips(props: { meta: MessageMeta }) {
 		props.meta.cost !== undefined
 			? {
 					key: 'cost',
-					label: formatCost(props.meta.cost),
+					label: formatUsd(props.meta.cost),
 					icon: <Braces size={13} />
 				}
 			: null
@@ -1214,15 +1215,6 @@ function formatTokenMeta(meta: MessageMeta) {
 		return `${formatNumber(meta.inputTokens ?? 0)} in · ${formatNumber(meta.outputTokens ?? 0)} out`;
 	}
 	return `${formatNumber(meta.totalTokens ?? 0)} tokens`;
-}
-
-function formatCost(value: number) {
-	return new Intl.NumberFormat(undefined, {
-		style: 'currency',
-		currency: 'USD',
-		minimumFractionDigits: 2,
-		maximumFractionDigits: 2
-	}).format(value);
 }
 
 function truncateOneLine(value: string, max: number) {

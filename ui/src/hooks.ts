@@ -182,7 +182,13 @@ export function useMcpEndpoints() {
 			fileOwned: resource?.source === 'file'
 		};
 	}
-	return { endpoints, targetsHidden: targetQuery.forbidden, corsFor };
+	return {
+		endpoints,
+		targetsHidden: targetQuery.forbidden,
+		targetsLoaded: targetQuery.isSuccess,
+		targetsError: targetQuery.error,
+		corsFor
+	};
 }
 
 export function useBudgetStatus(options?: { enabled?: boolean }) {

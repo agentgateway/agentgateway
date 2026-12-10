@@ -67,6 +67,7 @@ import {
 } from '@/hooks';
 import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
+import { outgoingModel } from '@/outgoingModel';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
@@ -459,9 +460,11 @@ function ModelsEditorPage() {
 									title: 'Outgoing model',
 									key: 'outgoing',
 									render: (_, row) =>
-										row.kind === 'virtual'
-											? virtualModelSummary(row.model)
-											: row.model.params?.model || 'Incoming model'
+										row.kind === 'virtual' ? (
+											virtualModelSummary(row.model)
+										) : (
+											<OutgoingModel model={row.model} providers={providers} />
+										)
 								},
 								{
 									title: 'Policy state',
@@ -1195,7 +1198,7 @@ function UpstreamModelFields(props: {
 					ariaLabel="Outgoing model"
 					value={mode}
 					options={[
-						{ value: 'incoming', label: 'Incoming model' },
+						{ value: 'incoming', label: 'Same as requested' },
 						{ value: 'explicit', label: 'Explicit' },
 						...(prefix ? [{ value: 'strip' as const, label: stripLabel }] : []),
 						{ value: 'custom', label: 'Custom' }
@@ -2013,6 +2016,20 @@ function ProviderBadge(props: { provider: ProviderName }) {
 			{providerDisplayName(props.provider)}
 		</Tag>
 	);
+}
+
+function OutgoingModel(props: { model: LlmModel; providers: LlmProvider[] }) {
+	const outgoing = outgoingModel(props.model, props.providers);
+	if (outgoing?.kind === 'fixed') return <>{outgoing.value}</>;
+	if (outgoing?.kind === 'expression') {
+		return (
+			<Tooltip content={outgoing.value}>
+				<span className="muted">CEL expression</span>
+				<span className="visually-hidden">: {outgoing.value}</span>
+			</Tooltip>
+		);
+	}
+	return <span className="muted">Same as requested</span>;
 }
 
 function ModelProviderBadge(props: { model: LlmModel; providers: LlmProvider[] }) {

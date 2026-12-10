@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { Button, Checkbox, Input, Table, Tag } from 'antd';
 import { Info, Pencil, Plus, Server, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import type {
 	ConfigResource,
@@ -490,36 +490,7 @@ export function McpSettingsDrawer(props: {
 	onClose: () => void;
 	onSave: (settings: McpSettingsResource) => void;
 }) {
-	return (
-		<Drawer
-			title={props.endpoint ? `Settings for ${props.endpoint}` : 'Settings'}
-			onClose={props.onClose}
-			error={props.saveError}
-		>
-			<McpSettings
-				config={props.config}
-				endpoint={props.endpoint}
-				sharedSettings={props.sharedSettings}
-				mcp={props.mcp}
-				readOnlyFields={props.readOnlyFields}
-				help={props.help}
-				saving={props.saving}
-				onSave={props.onSave}
-			/>
-		</Drawer>
-	);
-}
-
-function McpSettings(props: {
-	config?: Pick<GatewayConfig, 'gateways'> | null;
-	endpoint?: string;
-	sharedSettings?: McpSettingsResource;
-	mcp?: McpSettingsResource | null;
-	readOnlyFields?: ReadonlySet<string>;
-	help: SchemaHelp;
-	saving: boolean;
-	onSave: (settings: McpSettingsResource) => void;
-}) {
+	const formId = useId();
 	const [binding, setBinding] = useState<GatewayBindingValue>({
 		gateways: props.mcp?.gateways ?? null,
 		port: props.mcp?.port ?? null
@@ -581,249 +552,258 @@ function McpSettings(props: {
 	);
 
 	return (
-		<form
-			className="policy-editor-stack"
-			onSubmit={event => {
-				event.preventDefault();
-				props.onSave(settings);
-			}}
+		<Drawer
+			title={props.endpoint ? `Settings for ${props.endpoint}` : 'Settings'}
+			onClose={props.onClose}
+			error={props.saveError}
+			footer={requestClose => (
+				<ConfigDiffSaveActions
+					diffTitle="MCP settings resource diff"
+					saveLabel="Save settings"
+					form={formId}
+					saving={props.saving}
+					saveDisabled={mcpSettingsFields
+						.filter(field => !props.endpoint || (field !== 'gateways' && field !== 'port'))
+						.every(field => props.readOnlyFields?.has(field))}
+					onCancel={requestClose}
+					onSave={() => props.onSave(settings)}
+					resourceDiff={{ original, modified: settings }}
+				/>
+			)}
 		>
-			{props.readOnlyFields?.size ? (
-				<StatusBanner state="warn" title="Some settings are file-owned">
-					Disabled fields are managed by the file configuration. Other MCP settings can still be
-					saved to the database.
-				</StatusBanner>
-			) : null}
-			{props.endpoint ? null : (
-				<PolicySection
-					icon={<Server size={17} />}
-					title="Gateway binding"
-					description="Choose how MCP is exposed."
+			<form
+				className="policy-editor-stack"
+				id={formId}
+				// The footer save button submits this form and runs the save itself.
+				onSubmit={event => event.preventDefault()}
+			>
+				{props.readOnlyFields?.size ? (
+					<StatusBanner state="warn" title="Some settings are file-owned">
+						Disabled fields are managed by the file configuration. Other MCP settings can still be
+						saved to the database.
+					</StatusBanner>
+				) : null}
+				{props.endpoint ? null : (
+					<PolicySection
+						icon={<Server size={17} />}
+						title="Gateway binding"
+						description="Choose how MCP is exposed."
+					>
+						<div className="form-grid">
+							<GatewayBindingEditor
+								config={props.config}
+								value={binding}
+								defaultPort={3000}
+								portLabel="Port"
+								portPlaceholder="3000"
+								portTooltip={props.help.field<McpConfig>(
+									'LocalSimpleMcpConfig',
+									'port',
+									'Gateway port for MCP traffic.'
+								)}
+								disabled={bindingReadOnly}
+								onChange={setBinding}
+							/>
+						</div>
+					</PolicySection>
+				)}
+				<CollapsiblePolicySection
+					icon={<SlidersHorizontal size={17} />}
+					title="MCP behavior"
+					description="Choose session, tool-prefix, and failure behavior."
 				>
 					<div className="form-grid">
-						<GatewayBindingEditor
-							config={props.config}
-							value={binding}
-							defaultPort={3000}
-							portLabel="Port"
-							portPlaceholder="3000"
-							portTooltip={props.help.field<McpConfig>(
+						<FieldGroup
+							label="State mode"
+							hint={statefulMode === 'inherit' ? undefined : overrideHint}
+							tooltip={props.help.field<McpConfig>(
 								'LocalSimpleMcpConfig',
-								'port',
-								'Gateway port for MCP traffic.'
+								'statefulMode',
+								'Controls whether MCP sessions are preserved by the gateway.'
 							)}
-							disabled={bindingReadOnly}
-							onChange={setBinding}
-						/>
+						>
+							<EnumSelector
+								ariaLabel="State mode"
+								value={statefulMode}
+								options={[
+									...(props.endpoint
+										? [
+												{
+													value: 'inherit' as const,
+													label: inheritLabel(shared?.statefulMode ?? 'stateful'),
+													description: inheritDescription
+												}
+											]
+										: []),
+									{
+										value: 'stateless',
+										label: 'Stateless',
+										description: 'Do not preserve MCP session state between requests.'
+									},
+									{
+										value: 'stateful',
+										label: 'Stateful',
+										description: 'Preserve MCP sessions so targets can keep per-session context.'
+									}
+								]}
+								schema={props.help.node([
+									'$defs',
+									'LocalSimpleMcpConfig',
+									'properties',
+									'statefulMode'
+								])}
+								disabled={props.readOnlyFields?.has('statefulMode')}
+								onChange={setStatefulMode}
+							/>
+						</FieldGroup>
+						<FieldGroup
+							label="Prefix mode"
+							hint={prefixMode === 'inherit' ? undefined : overrideHint}
+							tooltip={props.help.field<McpConfig>(
+								'LocalSimpleMcpConfig',
+								'prefixMode',
+								'Controls whether target names are prefixed when exposing tools.'
+							)}
+						>
+							<EnumSelector
+								ariaLabel="Prefix mode"
+								value={prefixMode}
+								options={[
+									...(props.endpoint
+										? [
+												{
+													value: 'inherit' as const,
+													label: inheritLabel(shared?.prefixMode ?? 'conditional'),
+													description: inheritDescription
+												}
+											]
+										: []),
+									{ value: 'conditional', label: 'Conditional' },
+									{ value: 'always', label: 'Always' },
+									{ value: 'never', label: 'Never' }
+								]}
+								schema={props.help.node([
+									'$defs',
+									'LocalSimpleMcpConfig',
+									'properties',
+									'prefixMode'
+								])}
+								disabled={props.readOnlyFields?.has('prefixMode')}
+								onChange={setPrefixMode}
+							/>
+						</FieldGroup>
+						<FieldGroup
+							label="Failure mode"
+							hint={failureMode === 'inherit' ? undefined : overrideHint}
+							tooltip={props.help.field<McpConfig>('LocalSimpleMcpConfig', 'failureMode')}
+						>
+							<EnumSelector
+								ariaLabel="Failure mode"
+								value={failureMode}
+								options={[
+									...(props.endpoint
+										? [
+												{
+													value: 'inherit' as const,
+													label: inheritLabel(shared?.failureMode),
+													description: inheritDescription
+												}
+											]
+										: []),
+									{ value: 'failClosed', label: 'Fail closed' },
+									{ value: 'failOpen', label: 'Fail open' }
+								]}
+								schema={props.help.node(['$defs', 'McpBackendFailureMode'])}
+								disabled={props.readOnlyFields?.has('failureMode')}
+								onChange={setFailureMode}
+							/>
+						</FieldGroup>
+						<Field
+							label="SSE keep-alive"
+							hint={sseKeepAlive.trim() ? overrideHint : undefined}
+							tooltip={props.help.field<McpConfig>('LocalSimpleMcpConfig', 'sseKeepAlive')}
+						>
+							<Input
+								value={sseKeepAlive}
+								disabled={props.readOnlyFields?.has('sseKeepAlive')}
+								onChange={event => setSseKeepAlive(event.target.value)}
+								placeholder={shared?.sseKeepAlive ?? '15s'}
+							/>
+						</Field>
 					</div>
-				</PolicySection>
-			)}
-			<CollapsiblePolicySection
-				icon={<SlidersHorizontal size={17} />}
-				title="MCP behavior"
-				description="Choose session, tool-prefix, and failure behavior."
-			>
-				<div className="form-grid">
-					<FieldGroup
-						label="State mode"
-						hint={statefulMode === 'inherit' ? undefined : overrideHint}
-						tooltip={props.help.field<McpConfig>(
-							'LocalSimpleMcpConfig',
-							'statefulMode',
-							'Controls whether MCP sessions are preserved by the gateway.'
-						)}
-					>
-						<EnumSelector
-							ariaLabel="State mode"
-							value={statefulMode}
-							options={[
-								...(props.endpoint
-									? [
-											{
-												value: 'inherit' as const,
-												label: inheritLabel(shared?.statefulMode ?? 'stateful'),
-												description: inheritDescription
-											}
-										]
-									: []),
-								{
-									value: 'stateless',
-									label: 'Stateless',
-									description: 'Do not preserve MCP session state between requests.'
-								},
-								{
-									value: 'stateful',
-									label: 'Stateful',
-									description: 'Preserve MCP sessions so targets can keep per-session context.'
-								}
-							]}
-							schema={props.help.node([
-								'$defs',
-								'LocalSimpleMcpConfig',
-								'properties',
-								'statefulMode'
-							])}
-							disabled={props.readOnlyFields?.has('statefulMode')}
-							onChange={setStatefulMode}
-						/>
-					</FieldGroup>
-					<FieldGroup
-						label="Prefix mode"
-						hint={prefixMode === 'inherit' ? undefined : overrideHint}
-						tooltip={props.help.field<McpConfig>(
-							'LocalSimpleMcpConfig',
-							'prefixMode',
-							'Controls whether target names are prefixed when exposing tools.'
-						)}
-					>
-						<EnumSelector
-							ariaLabel="Prefix mode"
-							value={prefixMode}
-							options={[
-								...(props.endpoint
-									? [
-											{
-												value: 'inherit' as const,
-												label: inheritLabel(shared?.prefixMode ?? 'conditional'),
-												description: inheritDescription
-											}
-										]
-									: []),
-								{ value: 'conditional', label: 'Conditional' },
-								{ value: 'always', label: 'Always' },
-								{ value: 'never', label: 'Never' }
-							]}
-							schema={props.help.node([
-								'$defs',
-								'LocalSimpleMcpConfig',
-								'properties',
-								'prefixMode'
-							])}
-							disabled={props.readOnlyFields?.has('prefixMode')}
-							onChange={setPrefixMode}
-						/>
-					</FieldGroup>
-					<FieldGroup
-						label="Failure mode"
-						hint={failureMode === 'inherit' ? undefined : overrideHint}
-						tooltip={props.help.field<McpConfig>('LocalSimpleMcpConfig', 'failureMode')}
-					>
-						<EnumSelector
-							ariaLabel="Failure mode"
-							value={failureMode}
-							options={[
-								...(props.endpoint
-									? [
-											{
-												value: 'inherit' as const,
-												label: inheritLabel(shared?.failureMode),
-												description: inheritDescription
-											}
-										]
-									: []),
-								{ value: 'failClosed', label: 'Fail closed' },
-								{ value: 'failOpen', label: 'Fail open' }
-							]}
-							schema={props.help.node(['$defs', 'McpBackendFailureMode'])}
-							disabled={props.readOnlyFields?.has('failureMode')}
-							onChange={setFailureMode}
-						/>
-					</FieldGroup>
-					<Field
-						label="SSE keep-alive"
-						hint={sseKeepAlive.trim() ? overrideHint : undefined}
-						tooltip={props.help.field<McpConfig>('LocalSimpleMcpConfig', 'sseKeepAlive')}
-					>
-						<Input
-							value={sseKeepAlive}
-							disabled={props.readOnlyFields?.has('sseKeepAlive')}
-							onChange={event => setSseKeepAlive(event.target.value)}
-							placeholder={shared?.sseKeepAlive ?? '15s'}
-						/>
-					</Field>
-				</div>
-			</CollapsiblePolicySection>
-			<CollapsiblePolicySection
-				icon={<Info size={17} />}
-				title="Server info"
-				description={
-					props.endpoint
-						? 'Setting any field replaces the shared server info and instructions as a whole.'
-						: 'Override the server info and instructions reported to clients when multiplexing targets.'
-				}
-				summary={
-					props.endpoint && Object.keys(serverOverrides).length > 0 ? (
-						<Tag color="purple">override</Tag>
-					) : undefined
-				}
-			>
-				<div className="form-grid">
-					<Field
-						label="Name"
-						tooltip={props.help.field<NonNullable<McpConfig['server']>>(
-							'McpServerOverrides',
-							'name'
-						)}
-					>
-						<Input
-							value={server.name}
-							disabled={serverReadOnly}
-							onChange={event => setServer({ ...server, name: event.target.value })}
-							placeholder="agentgateway"
-						/>
-					</Field>
-					<Field
-						label="Version"
-						tooltip={props.help.field<NonNullable<McpConfig['server']>>(
-							'McpServerOverrides',
-							'version'
-						)}
-					>
-						<Input
-							value={server.version}
-							disabled={serverReadOnly}
-							onChange={event => setServer({ ...server, version: event.target.value })}
-						/>
-					</Field>
-					<Field
-						label="Title"
-						tooltip={props.help.field<NonNullable<McpConfig['server']>>(
-							'McpServerOverrides',
-							'title'
-						)}
-					>
-						<Input
-							value={server.title}
-							disabled={serverReadOnly}
-							onChange={event => setServer({ ...server, title: event.target.value })}
-						/>
-					</Field>
-				</div>
-				<Field
-					label="Instructions"
-					tooltip={props.help.field<NonNullable<McpConfig['server']>>(
-						'McpServerOverrides',
-						'instructions'
-					)}
+				</CollapsiblePolicySection>
+				<CollapsiblePolicySection
+					icon={<Info size={17} />}
+					title="Server info"
+					description={
+						props.endpoint
+							? 'Setting any field replaces the shared server info and instructions as a whole.'
+							: 'Override the server info and instructions reported to clients when multiplexing targets.'
+					}
+					summary={
+						props.endpoint && Object.keys(serverOverrides).length > 0 ? (
+							<Tag color="purple">override</Tag>
+						) : undefined
+					}
 				>
-					<Input.TextArea
-						value={server.instructions}
-						disabled={serverReadOnly}
-						onChange={event => setServer({ ...server, instructions: event.target.value })}
-					/>
-				</Field>
-			</CollapsiblePolicySection>
-			<ConfigDiffSaveActions
-				diffTitle="MCP settings resource diff"
-				saveLabel="Save settings"
-				saving={props.saving}
-				saveDisabled={mcpSettingsFields
-					.filter(field => !props.endpoint || (field !== 'gateways' && field !== 'port'))
-					.every(field => props.readOnlyFields?.has(field))}
-				onSave={() => props.onSave(settings)}
-				resourceDiff={{ original, modified: settings }}
-			/>
-		</form>
+					<div className="form-grid">
+						<Field
+							label="Name"
+							tooltip={props.help.field<NonNullable<McpConfig['server']>>(
+								'McpServerOverrides',
+								'name'
+							)}
+						>
+							<Input
+								value={server.name}
+								disabled={serverReadOnly}
+								onChange={event => setServer({ ...server, name: event.target.value })}
+								placeholder="agentgateway"
+							/>
+						</Field>
+						<Field
+							label="Version"
+							tooltip={props.help.field<NonNullable<McpConfig['server']>>(
+								'McpServerOverrides',
+								'version'
+							)}
+						>
+							<Input
+								value={server.version}
+								disabled={serverReadOnly}
+								onChange={event => setServer({ ...server, version: event.target.value })}
+							/>
+						</Field>
+						<Field
+							label="Title"
+							tooltip={props.help.field<NonNullable<McpConfig['server']>>(
+								'McpServerOverrides',
+								'title'
+							)}
+						>
+							<Input
+								value={server.title}
+								disabled={serverReadOnly}
+								onChange={event => setServer({ ...server, title: event.target.value })}
+							/>
+						</Field>
+					</div>
+					<Field
+						label="Instructions"
+						tooltip={props.help.field<NonNullable<McpConfig['server']>>(
+							'McpServerOverrides',
+							'instructions'
+						)}
+					>
+						<Input.TextArea
+							value={server.instructions}
+							disabled={serverReadOnly}
+							onChange={event => setServer({ ...server, instructions: event.target.value })}
+						/>
+					</Field>
+				</CollapsiblePolicySection>
+			</form>
+		</Drawer>
 	);
 }
 

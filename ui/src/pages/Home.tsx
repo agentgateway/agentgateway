@@ -300,6 +300,7 @@ export function HomePage() {
 						setupTo="/llm/models"
 						setupHash="add=model"
 						setupLabel="Set up models"
+						manageLabel="Manage models"
 						overview={[
 							countLabel(models.length, 'model', 'models', modelQuery.forbidden),
 							countLabel(
@@ -336,6 +337,7 @@ export function HomePage() {
 						setupText="Add an MCP target before tools are available."
 						setupTo="/mcp/servers"
 						setupLabel="Set up servers"
+						manageLabel="Manage servers"
 						overview={[
 							countLabel(
 								mcpServers.length,
@@ -371,6 +373,7 @@ export function HomePage() {
 						}
 						setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
 						setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
+						manageLabel={hasBinds ? 'Manage listeners' : 'Manage gateways'}
 						overview={
 							hasBinds
 								? [
@@ -507,6 +510,7 @@ function SurfaceRow(props: {
 	enabled: boolean;
 	icon: ReactNode;
 	actions?: ReactNode;
+	manageLabel: string;
 	onEnable: () => void;
 	overview: Array<string | undefined>;
 	setupLabel: string;
@@ -548,10 +552,16 @@ function SurfaceRow(props: {
 				)}
 			</div>
 			<div className="surface-row-actions">
-				{props.setupNeeded ? null : props.actions}
-				<ButtonLink color="primary" variant="solid" to={props.setupTo} hash={props.setupHash}>
-					{props.setupLabel}
-				</ButtonLink>
+				{props.setupNeeded ? (
+					<ButtonLink color="primary" variant="solid" to={props.setupTo} hash={props.setupHash}>
+						{props.setupLabel}
+					</ButtonLink>
+				) : (
+					<>
+						{props.actions}
+						<ButtonLink to={props.setupTo}>{props.manageLabel}</ButtonLink>
+					</>
+				)}
 			</div>
 		</div>
 	);
