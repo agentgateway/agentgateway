@@ -35,10 +35,8 @@ pub mod request {
 		type Context<'a> = &'a mut Drops;
 		type Error = AIError;
 
-		/// Reads a Responses request. Fields only OpenAI acts on, such as stored conversation state,
-		/// are recorded as dropped; a route that must refuse them checks before reading. Namespace
-		/// tools must already be flattened: the caller keeps the map that restores their names in the
-		/// reply.
+		/// Callers flatten tool namespaces and keep the reply name map. Routes that reject
+		/// stored conversation state must check it before this reader records it as dropped.
 		fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Request, Self::Error> {
 			let mut reader = Reader { dropped };
 			#[expect(
@@ -177,9 +175,6 @@ pub mod request {
 			Ok(history)
 		}
 
-		/// Replays reasoning this gateway wrote into `encrypted_content`: a Gemini thought signature,
-		/// or the carrier for signed and redacted reasoning. Other reasoning means nothing to another
-		/// provider.
 		fn read_reasoning_item(
 			&mut self,
 			reasoning: responses::ReasoningItem,
@@ -214,7 +209,6 @@ pub mod request {
 				.collect()
 		}
 
-		/// `None` for an item that has no meaning outside OpenAI, already recorded as unread.
 		fn read_item(
 			&mut self,
 			item: responses::InputItem,
@@ -346,7 +340,6 @@ pub mod request {
 			}))
 		}
 
-		/// Refuses media outside user turns, which the Responses API itself rejects.
 		fn read_content(
 			&mut self,
 			role: Role,
@@ -410,7 +403,6 @@ pub mod request {
 			Ok(parts)
 		}
 
-		/// A refusal is the assistant's own words, so it is read as text.
 		fn read_output_content(
 			&mut self,
 			content: Vec<responses::OutputMessageContent>,
@@ -521,7 +513,6 @@ pub mod request {
 			}
 		}
 
-		/// A `none` effort is left out, so the provider uses its default.
 		fn read_effort(&mut self, effort: Option<responses::ReasoningEffort>) -> Option<ir::Effort> {
 			match effort? {
 				responses::ReasoningEffort::None => {
@@ -532,7 +523,6 @@ pub mod request {
 			}
 		}
 
-		/// Tools OpenAI runs itself become server tools, which a writer can drop by name.
 		fn read_tools(&mut self, tools: Vec<responses::Tool>) -> Result<Vec<Tool>, AIError> {
 			let mut out = Vec::with_capacity(tools.len());
 			for (index, tool) in tools.into_iter().enumerate() {
@@ -604,8 +594,6 @@ pub mod request {
 			speed
 		}
 
-		/// A choice that forces a built-in tool or limits the allowed tools is dropped, since no
-		/// other provider can enforce it.
 		fn read_tool_choice(&mut self, choice: responses::ToolChoiceParam) -> Option<ToolChoice> {
 			let choice = match choice {
 				responses::ToolChoiceParam::Option(responses::ToolChoiceOptions::Auto) => ToolChoice::Auto,
@@ -644,8 +632,7 @@ pub mod request {
 		}
 	}
 
-	/// Messages takes an inline document in a tool result only as a PDF, and cannot resolve an
-	/// OpenAI file ID. A URL is left for the provider to fetch.
+	/// Messages tool results accept inline PDFs and cannot resolve OpenAI file IDs.
 	fn tool_output_file_source(
 		file_data: Option<String>,
 		file_url: Option<String>,
@@ -1541,9 +1528,7 @@ pub mod reply {
 		type Context<'a> = &'a mut Drops;
 		type Error = std::convert::Infallible;
 
-		/// Writes a buffered reply. Items keep the order of the reply's parts, and consecutive text
-		/// and refusals share one message item. When the provider stopped early, only the last item
-		/// is incomplete.
+		/// An early stop marks only the final output item incomplete.
 		fn from_ir(reply: Reply, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
 			let mut writer = Writer {
 				dropped,
@@ -1608,8 +1593,6 @@ pub mod reply {
 				ReplyPart::Refusal(refusal) => self.message.push(responses::OutputMessageContent::Refusal(
 					responses::RefusalContent { refusal },
 				)),
-				// The client sends `encrypted_content` back with the next turn, and the request reader
-				// replays it: a Gemini signature as it is, any other in the carrier.
 				ReplyPart::Reasoning { text, signature } => {
 					let encrypted_content = if signature.is_empty() {
 						None
@@ -1687,7 +1670,6 @@ pub mod reply {
 				}));
 		}
 
-		/// Responses has incomplete reasons for a token limit and for filtered content only.
 		fn status(
 			&mut self,
 			reason: &StopReason,
@@ -1717,8 +1699,7 @@ pub mod reply {
 			}
 		}
 
-		/// Responses counts cached and reasoning tokens inside the input and output counts, as the
-		/// IR does, and has no place for audio counts.
+		/// The totals already include cached input and reasoning output.
 		fn usage(&mut self, usage: Usage) -> responses::ResponseUsage {
 			let Usage {
 				input_tokens,
@@ -1778,28 +1759,26 @@ pub mod reply {
 		format!("{prefix}_{:016x}", rand::rng().random::<u64>())
 	}
 
-	/// Responses counts tokens as `u32`; a count past its range saturates.
 	fn token_count(tokens: u64) -> u32 {
 		u32::try_from(tokens).unwrap_or(u32::MAX)
 	}
 }
 
-/// Signed or redacted reasoning in a Responses reasoning item's `encrypted_content`: a JSON list of
-/// Anthropic thinking blocks. Replay needs only this, as clients may drop `content`. OpenAI's own
-/// encrypted reasoning is not JSON, so it never reads as a carrier.
+/// Clients may omit `content` on replay, so `encrypted_content` carries the complete
+/// signed or redacted Anthropic thinking blocks.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(crate) enum ReasoningCarrier {
+pub enum ReasoningCarrier {
 	Thinking { thinking: String, signature: String },
 	RedactedThinking { data: String },
 }
 
 impl ReasoningCarrier {
-	pub(crate) fn encode(self) -> String {
+	pub fn encode(self) -> String {
 		serde_json::to_string(&[self]).expect("serializing strings cannot fail")
 	}
 
-	pub(crate) fn decode(carrier: &str) -> Option<Vec<Self>> {
+	pub fn decode(carrier: &str) -> Option<Vec<Self>> {
 		serde_json::from_str(carrier).ok()
 	}
 }
@@ -1808,7 +1787,6 @@ fn unsupported<T>(reason: &'static str) -> Result<T, AIError> {
 	Err(AIError::UnsupportedConversion(strng::new(reason)))
 }
 
-/// The wire name of a unit enum value, or of an object's `type` tag.
 fn enum_name(value: &impl serde::Serialize) -> String {
 	match serde_json::to_value(value) {
 		Ok(serde_json::Value::String(name)) => name,
@@ -1890,7 +1868,7 @@ impl From<Speed> for responses::ServiceTierResponses {
 	}
 }
 
-fn read_speed(tier: &responses::ServiceTierResponses) -> Option<Speed> {
+const fn read_speed(tier: &responses::ServiceTierResponses) -> Option<Speed> {
 	match tier {
 		responses::ServiceTierResponses::Priority | responses::ServiceTierResponses::Fast => {
 			Some(Speed::Fast)

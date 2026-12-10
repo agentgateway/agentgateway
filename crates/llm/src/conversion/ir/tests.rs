@@ -120,7 +120,6 @@ fn joins_consecutive_assistant_messages_for_completions() {
 	assert_eq!(wire["messages"].as_array().map(Vec::len), Some(2));
 }
 
-/// Stored conversation state is dropped, not refused, so the provider answers from `input` alone.
 #[test]
 fn records_responses_to_completions_request_drops() {
 	let request: responses::CreateResponse = serde_json::from_value(json!({
@@ -152,8 +151,14 @@ fn records_responses_to_completions_request_drops() {
 	.expect("failed to parse request");
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped).expect("reads");
-	types::completions::typed::Request::from_ir(request, (Default::default(), &mut dropped))
-		.expect("writes");
+	types::completions::typed::Request::from_ir(
+		request,
+		(
+			ir::completions::request::RequestOptions::default(),
+			&mut dropped,
+		),
+	)
+	.expect("writes");
 	assert_eq!(
 		dropped
 			.list
@@ -723,8 +728,13 @@ fn messages_to_completions(
 ) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped)?;
-	let request =
-		types::completions::typed::Request::from_ir(request, (Default::default(), &mut dropped))?;
+	let request = types::completions::typed::Request::from_ir(
+		request,
+		(
+			ir::completions::request::RequestOptions::default(),
+			&mut dropped,
+		),
+	)?;
 	Ok((request, dropped.list))
 }
 
@@ -817,7 +827,10 @@ fn drops_completions_legacy_function_call() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");
@@ -869,7 +882,10 @@ fn reads_tool_arguments(
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	let dropped = dropped
 		.list
@@ -879,7 +895,7 @@ fn reads_tool_arguments(
 	match expected {
 		Some(input) => {
 			assert_eq!(wire["content"][0]["input"], input);
-			assert!(dropped.is_empty());
+			assert_eq!(dropped, [] as [&str; 0]);
 		},
 		None => {
 			assert_eq!(wire["content"], json!([]));
@@ -906,7 +922,10 @@ fn drops_gemini_signature_with_its_tool_call() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "max_tokens");
@@ -923,7 +942,10 @@ fn skips_empty_completions_text_and_refusal() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");

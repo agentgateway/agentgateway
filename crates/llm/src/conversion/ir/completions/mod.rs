@@ -141,7 +141,7 @@ pub mod request {
 				top_k: None,
 				stop_sequences,
 				stream: stream.unwrap_or_default(),
-				speed: service_tier.and_then(|tier| reader.read_speed(tier)),
+				speed: service_tier.and_then(|tier| reader.read_speed(&tier)),
 				reasoning: Reasoning {
 					mode: None,
 					effort: reasoning_effort
@@ -488,8 +488,8 @@ pub mod request {
 			out
 		}
 
-		fn read_speed(&mut self, tier: completions::ServiceTier) -> Option<Speed> {
-			let speed = super::read_speed(&tier);
+		fn read_speed(&mut self, tier: &completions::ServiceTier) -> Option<Speed> {
+			let speed = super::read_speed(tier);
 			if speed.is_none() {
 				self.dropped.unread("service_tier");
 			}
@@ -595,10 +595,10 @@ pub mod request {
 
 	#[derive(Debug, Clone, Copy, Default)]
 	pub struct RequestOptions {
-		/// Send every cache breakpoint, not only those OpenAI is known to take for the model and part.
+		/// Bypass model and part restrictions on cache breakpoints.
 		pub keep_cache_breakpoints: bool,
 		pub separate_assistant_messages: bool,
-		/// Send the client's reasoning effort even if the model or its tool use would not take it.
+		/// Bypass model and tool-use restrictions on reasoning effort.
 		pub keep_reasoning_effort: bool,
 	}
 
@@ -730,9 +730,7 @@ pub mod request {
 		) -> Result<Vec<completions::RequestMessage>, AIError> {
 			let mut out = Vec::with_capacity(usize::from(instructions.is_some()) + history.len());
 			out.extend(instructions.map(|instructions| self.instructions(instructions)));
-			// TODO(mk): Pair a Gemini signature with its call across turns, as the old Responses
-			// translator did. A user message between them ends the turn, and the call loses its
-			// signature.
+			// TODO(mk): Preserve Gemini call signatures across intervening user turns.
 			for Turn { side, items } in turns(history) {
 				match side {
 					Side::User => self.user_turn(items, &mut out)?,
@@ -889,8 +887,7 @@ pub mod request {
 					},
 				}
 			}
-			// A choice of a tool the client never declared is left for the provider to refuse. A kept
-			// function may share its name with a dropped tool, and the choice then names the function.
+			// Leave undeclared names to the provider. A surviving function can share a dropped tool's name.
 			let forced_tool_dropped = match choice {
 				Some(ToolChoice::Tool(name)) => {
 					dropped_names.contains(name)
@@ -898,7 +895,6 @@ pub mod request {
 							|tool| matches!(tool, completions::Tool::Function(tool) if tool.function.name == *name),
 						)
 				},
-				// Custom tools are never sent, so neither is a choice of one.
 				Some(ToolChoice::Custom(_)) => true,
 				Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
 				Some(ToolChoice::Auto | ToolChoice::None) | None => false,
@@ -1009,8 +1005,7 @@ pub mod request {
 					},
 				}
 			}
-			// TODO(mk): The old Responses translator sent a user message with empty content; this
-			// leaves it out.
+			// TODO(mk): Preserve empty user messages on the Responses route.
 			if !content.is_empty() {
 				out.push(completions::RequestMessage::User(
 					completions::RequestUserMessage {
@@ -1022,7 +1017,6 @@ pub mod request {
 			Ok(())
 		}
 
-		/// Chat Completions takes a file as inline data or a file ID; a URL only as a `data:` URL.
 		fn file(
 			&mut self,
 			file: File,
@@ -1191,7 +1185,6 @@ pub mod request {
 			let mut tool_calls = Vec::new();
 			let mut reasoning_content: Option<String> = None;
 			let mut signatures = Vec::new();
-			// A turn made of one plain-string message is sent as a string.
 			let mut plain_content = None;
 			let message_count = turn
 				.iter()
@@ -1344,10 +1337,8 @@ pub mod request {
 		}
 	}
 
-	/// Splits an assistant turn so each message entry stands alone; the entries between them, such
-	/// as consecutive tool calls, stay together. Reasoning just before a message joins it, since
-	/// Responses places reasoning ahead of the message it led to. A Gemini signature joins the group
-	/// of its call, wherever the turn placed it.
+	/// Responses reasoning belongs with the following message. Gemini signatures belong with
+	/// their matching calls, even when they appear elsewhere in the turn.
 	fn separate_messages(items: Vec<Item>) -> Vec<Vec<Item>> {
 		let mut carriers: HashMap<String, Vec<Item>> = HashMap::new();
 		let mut rest = Vec::with_capacity(items.len());
@@ -1384,14 +1375,13 @@ pub mod request {
 			group.push(item);
 			joins_previous = !message;
 		}
-		// A signature with no call gets a group of its own, where `assistant_turn` records the drop.
+		// Keep unmatched signatures so the writer can report each drop.
 		let mut unmatched: Vec<_> = carriers.into_values().flatten().collect();
 		unmatched.sort_unstable_by_key(|item| (item.location.index, item.location.part));
 		groups.extend(unmatched.into_iter().map(|item| vec![item]));
 		groups
 	}
 
-	/// The text of a message marked plain, unless a cache mark or citations need the part form.
 	fn plain_text(plain: bool, parts: &[(Location, Part)]) -> Option<String> {
 		match parts {
 			[
@@ -1625,7 +1615,6 @@ pub mod reply {
 						}
 						signatures.push(signature);
 					},
-					// Chat Completions has no field for encrypted reasoning.
 					ReplyPart::RedactedReasoning { .. } => self.dropped.unsupported("redacted_reasoning"),
 					ReplyPart::ToolCall {
 						id,
@@ -1902,13 +1891,13 @@ fn token_count(tokens: u64) -> u32 {
 impl From<Speed> for completions::ServiceTier {
 	fn from(speed: Speed) -> Self {
 		match speed {
-			Speed::Fast => completions::ServiceTier::Priority,
-			Speed::Ultrafast => completions::ServiceTier::Ultrafast,
+			Speed::Fast => Self::Priority,
+			Speed::Ultrafast => Self::Ultrafast,
 		}
 	}
 }
 
-pub fn read_speed(tier: &completions::ServiceTier) -> Option<Speed> {
+pub const fn read_speed(tier: &completions::ServiceTier) -> Option<Speed> {
 	match tier {
 		completions::ServiceTier::Priority | completions::ServiceTier::Fast => Some(Speed::Fast),
 		completions::ServiceTier::Ultrafast => Some(Speed::Ultrafast),

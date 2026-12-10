@@ -44,9 +44,7 @@ pub struct Request {
 	pub stream: bool,
 	pub reasoning: Reasoning,
 	pub output_format: Option<OutputFormat>,
-	/// The end user the request is made for, when the client named one.
 	pub user_id: Option<String>,
-	/// The client's own key-value pairs, which only some destinations keep.
 	pub metadata: BTreeMap<String, String>,
 	pub tools: Vec<Tool>,
 	pub tool_choice: Option<ToolChoice>,
@@ -87,10 +85,8 @@ pub enum ItemKind {
 	Message {
 		role: Role,
 		parts: Vec<(Location, Part)>,
-		/// A destination that takes plain strings may send this message as one, as the route did
-		/// before the IR. Only a single text part with no cache mark or citations qualifies.
-		// TODO(mk): Send every such message as a string, accept the snapshot changes, and remove
-		// this flag.
+		/// Preserves the pre-IR choice of string or part array for a single text part.
+		// TODO(mk): Remove once all routes use strings for eligible text.
 		plain: bool,
 	},
 	Reasoning {
@@ -103,10 +99,8 @@ pub enum ItemKind {
 	ToolCall {
 		id: String,
 		name: String,
-		/// JSON text as the client sent it, which may be incomplete when generation was cut off.
-		/// For a custom call, the free-form text the model wrote.
+		/// Verbatim arguments may contain truncated JSON or, for custom tools, free-form text.
 		arguments: String,
-		/// A call to an OpenAI custom tool, which takes free-form text instead of JSON.
 		custom: bool,
 		cache: Option<CacheMark>,
 	},
@@ -428,8 +422,7 @@ pub enum ToolChoice {
 	None,
 	/// The model must call the named function or provider tool.
 	Tool(String),
-	/// The model must call the named OpenAI custom tool, which a function of the same name does not
-	/// satisfy.
+	/// A function with the same name cannot satisfy a custom tool choice.
 	Custom(String),
 }
 

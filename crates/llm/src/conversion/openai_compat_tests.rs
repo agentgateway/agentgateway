@@ -151,8 +151,6 @@ fn gemini_thought_signature_round_trips_through_responses_reasoning_item() {
 	assert!(calls[0].get("extra_content").is_none());
 }
 
-/// A signed reasoning block in a buffered reply reaches the provider again, with the answer it led to,
-/// when the client sends the reply's output back.
 #[rstest::rstest]
 #[case::reasoning(
 	include_bytes!("../tests/response/completions/reasoning.json"),
@@ -282,7 +280,6 @@ fn responses_to_completions_sends_no_service_tier(
 	assert_eq!(wire.get("service_tier"), None);
 }
 
-/// A function keeps a choice that names it, even when a dropped built-in tool has the same name.
 #[test]
 fn responses_to_completions_keeps_a_choice_of_a_function_named_like_a_built_in() {
 	let request = serde_json::from_value(json!({
@@ -304,8 +301,6 @@ fn responses_to_completions_keeps_a_choice_of_a_function_named_like_a_built_in()
 	);
 }
 
-/// A choice names a function or a custom tool, and a tool of the other kind with the same name does
-/// not stand in for it: Chat Completions sends the function and cannot send the custom tool.
 #[rstest::rstest]
 #[case::function(json!({"type": "function", "name": "lookup"}), true)]
 #[case::custom(json!({"type": "custom", "name": "lookup"}), false)]
@@ -342,7 +337,6 @@ fn responses_to_completions_keeps_the_kind_of_tool_chosen(
 	}
 }
 
-/// Only `safety_identifier` names the end user; a metadata key that happens to be `user_id` does not.
 #[rstest::rstest]
 #[case::safety_identifier(json!({"safety_identifier": "user-1"}), Some("user-1"))]
 #[case::metadata_user_id(json!({"metadata": {"user_id": "user-1"}}), None)]

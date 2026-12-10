@@ -21,7 +21,6 @@ pub mod from_responses {
 		serde_json::to_vec(&translated.request).map_err(AIError::RequestMarshal)
 	}
 
-	/// Namespace tools go out flattened; the returned map restores their names in the reply.
 	pub fn translate_request(req: &types::responses::Request) -> Result<TranslatedRequest, AIError> {
 		let mut typed = json::convert::<_, responses::CreateResponse>(req)
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Responses, err))?;
@@ -29,10 +28,8 @@ pub mod from_responses {
 		let mut dropped = ir::Drops::logged("responses request fields not sent to completions");
 		let mut request = typed.into_ir(&mut dropped)?;
 		require_image_urls(&request)?;
-		// Chat Completions gets instructions as a developer message, not the system message the
-		// writer makes from `instructions`.
-		// TODO(mk): Move this rule out of the route, into the Responses reader or the Completions
-		// writer.
+		// Preserve the developer role for Responses instructions. The shared writer uses system.
+		// TODO(mk): Move this role mapping into the shared conversion.
 		if let Some(instructions) = request.instructions.take() {
 			let ir::Instructions::Text(text) = instructions else {
 				unreachable!("the Responses reader reads instructions as text");
@@ -55,7 +52,7 @@ pub mod from_responses {
 				},
 			);
 		}
-		// A client's service tier is not forwarded, so it cannot pick the provider's service class.
+		// Keep provider service-class selection under gateway control.
 		if request.speed.take().is_some() {
 			dropped.unread("service_tier");
 		}
@@ -70,8 +67,7 @@ pub mod from_responses {
 		})
 	}
 
-	/// Chat Completions takes images only by URL. The writer drops other images for Messages
-	/// clients, but this route refuses them: answering without the image is worse.
+	/// Reject unresolved images so the provider cannot answer from an incomplete prompt.
 	fn require_image_urls(request: &ir::Request) -> Result<(), AIError> {
 		let has_image_without_url = request
 			.history
@@ -156,9 +152,9 @@ pub mod to_responses {
 		let finish_reasons = resp.finish_reasons();
 		let tool_calls = types::completions::typed_tool_calls(&resp);
 		let mut dropped = ir::Drops::logged("completions reply fields not sent to responses");
-		// The provider's total can be less than its input plus output, and the old translator sent it.
+		// Preserve the reported total even when it differs from input plus output.
 		let total_tokens = resp.usage.as_ref().map(|usage| usage.total_tokens);
-		// The shared reader refuses a reply without choices; the old translator completed it empty.
+		// Preserve empty replies on this route. The shared reader requires a choice.
 		let reply = if resp.choices.is_empty() {
 			ir::Reply {
 				id: resp.id,

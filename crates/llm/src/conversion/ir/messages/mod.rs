@@ -377,8 +377,7 @@ pub mod request {
 		}
 		history.push(Item {
 			location,
-			// The wire type has already turned a plain string into a text block, so the client's form
-			// is unknown.
+			// Deserialization normalizes strings to text blocks, losing the original wire shape.
 			kind: ItemKind::Message {
 				role,
 				parts: std::mem::take(parts),
@@ -529,7 +528,7 @@ pub mod request {
 			let tool_choice = writer.tool_choice(tool_choice, parallel_tool_calls, !tools.is_empty());
 			let (thinking, effort) = writer.reasoning(reasoning, &model, max_tokens, catalog);
 			let format = output_format.map(messages::OutputFormat::from);
-			let metadata = writer.metadata(user_id, metadata);
+			let metadata = writer.metadata(user_id, &metadata);
 			let cache_control = cache.map(|CacheMark { ttl }| {
 				writer.drop_ttl(ttl.as_deref(), "cache_control.ttl");
 				messages::CacheControlEphemeral::Ephemeral { ttl: None }
@@ -945,7 +944,6 @@ pub mod request {
 			// A choice of a tool the client never declared is left for the provider to refuse.
 			let forced_tool_dropped = match choice {
 				Some(ToolChoice::Tool(name)) => dropped_names.contains(name),
-				// Messages has no custom tools, so it cannot send a choice of one.
 				Some(ToolChoice::Custom(_)) => true,
 				Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
 				Some(ToolChoice::Auto | ToolChoice::None) | None => false,
@@ -1090,7 +1088,7 @@ pub mod request {
 		fn metadata(
 			&mut self,
 			user_id: Option<String>,
-			metadata: BTreeMap<String, String>,
+			metadata: &BTreeMap<String, String>,
 		) -> Option<messages::Metadata> {
 			for key in metadata.keys() {
 				self.dropped.unsupported(|| format!("metadata.{key}"));
@@ -1428,7 +1426,7 @@ pub mod reply {
 	}
 
 	/// A completed turn with a tool call or refusal has its own stop reason.
-	pub fn write_stop_reason(
+	pub const fn write_stop_reason(
 		reason: &StopReason,
 		calls_tool: bool,
 		refused: bool,
@@ -1672,7 +1670,7 @@ fn token_count(tokens: u64) -> usize {
 impl From<Speed> for messages::Speed {
 	fn from(speed: Speed) -> Self {
 		match speed {
-			Speed::Fast | Speed::Ultrafast => messages::Speed::Fast,
+			Speed::Fast | Speed::Ultrafast => Self::Fast,
 		}
 	}
 }

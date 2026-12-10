@@ -96,7 +96,6 @@ fn reasoning_reply(stop_reason: StopReason) -> Reply {
 	}
 }
 
-/// Signed and redacted reasoning go out in the carrier, and the request reader replays them.
 #[test]
 fn replays_reasoning_written_to_responses() {
 	let mut dropped = Drops::new(true);
@@ -113,7 +112,7 @@ fn replays_reasoning_written_to_responses() {
 	);
 	assert_eq!(output[2]["content"][0]["refusal"], "No.");
 	assert_eq!(output[3]["arguments"], "{\"city\":");
-	assert!(dropped.list.is_empty());
+	assert_eq!(dropped.list, []);
 
 	let request: CreateResponse = serde_json::from_value(json!({
 		"model": "claude-opus-5-5",
@@ -129,5 +128,5 @@ fn replays_reasoning_written_to_responses() {
 			ItemKind::RedactedReasoning { data },
 		] if text == "Thinking." && signature == "sig_1" && data == "redacted_1"
 	));
-	assert!(dropped.list.is_empty());
+	assert_eq!(dropped.list, []);
 }
