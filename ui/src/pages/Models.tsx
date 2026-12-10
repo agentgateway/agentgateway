@@ -89,7 +89,7 @@ import {
 	providerFromUrl,
 	setModelHash
 } from '@/pages/models/modelRouteState';
-import { ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
+import { isPassthroughAuth, ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
 import {
 	defaultVirtualTargetModel,
 	failoverTargetGroups,
@@ -1179,6 +1179,7 @@ function credentialSummary(model: LlmModel) {
 	if (key && typeof key === 'object' && 'file' in key) return `File ${key.file}`;
 	const aws = editableAwsSummary(model);
 	if (aws) return aws;
+	if (isPassthroughAuth(model.auth)) return 'Passthrough';
 	if (model.auth) return 'Custom credentials';
 	return 'No API key';
 }
@@ -2078,7 +2079,8 @@ function ModelPolicyState(props: { model: LlmModel; warnings: number }) {
 		props.model.promptCaching ? 'promptCaching' : null
 	].filter(Boolean);
 	if (props.warnings > 0) return <Tag color="warning">{props.warnings} warnings</Tag>;
-	if (props.model.auth && !editableAwsSummary(props.model)) return <Tag>Custom auth detected</Tag>;
+	if (props.model.auth && !editableAwsSummary(props.model) && !isPassthroughAuth(props.model.auth))
+		return <Tag>Custom auth detected</Tag>;
 	if (policies.length > 0)
 		return (
 			<Tag color="success">

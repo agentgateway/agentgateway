@@ -450,7 +450,7 @@ pub enum AuthorizationLocation {
 		#[serde(with = "http_serde::header_name")]
 		#[cfg_attr(feature = "schema", schemars(with = "String"))]
 		name: http::HeaderName,
-		/// Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.
+		/// Text before the credential in the header value, such as `Bearer ` or `Basic `.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		prefix: Option<Strng>,
 	},

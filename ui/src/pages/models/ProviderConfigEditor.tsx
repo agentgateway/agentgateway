@@ -16,6 +16,11 @@ import {
 import type { AwsAssumeRole } from '@/gateway-config';
 import { AssumeRoleSetting } from '@/pages/models/AssumeRoleSetting';
 import { CustomFormats } from '@/pages/models/CustomFormats';
+import {
+	PassthroughFields,
+	passthroughDraftFromValue,
+	passthroughDraftToValue
+} from '@/policies/backendAuth/passthrough';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
 import { canonicalProviderName } from '@/providerName';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -160,29 +165,31 @@ export function ProviderConfigEditor(props: {
 
 			{props.section !== 'provider' && props.provider && !providerReference ? (
 				<>
-					{provider === 'bedrock' ? (
+					{(provider === 'bedrock' || provider === 'vertex') && isPassthroughAuth(props.auth) ? (
+						<UnsupportedInForm supports="ambient or static cloud credentials" />
+					) : provider === 'bedrock' ? (
 						<AwsCredentials value={props.auth} help={props.help} onChange={props.onAuthChange} />
 					) : provider === 'vertex' ? (
 						<GcpCredentials value={props.auth} onChange={props.onAuthChange} />
 					) : provider === 'azure' ? (
 						<AzureCredentials
 							auth={props.auth}
+							help={props.help}
 							apiKey={props.params?.apiKey}
 							onAuthChange={props.onAuthChange}
 							onApiKeyChange={apiKey => patchParams({ apiKey })}
 						/>
 					) : (
-						<FieldGroup
-							label="API key"
-							tooltip={props.help.field<LlmParams>('LocalLLMParams', 'apiKey')}
-							className={props.apiKeyError ? 'invalid' : undefined}
-							hint={props.apiKeyError ?? undefined}
-						>
-							<ApiKeyInput
-								value={props.params?.apiKey}
-								onChange={apiKey => patchParams({ apiKey })}
-							/>
-						</FieldGroup>
+						<KeyOrPassthroughCredentials
+							key={provider}
+							providerAllowsPassthrough={providersWithPassthrough.has(provider)}
+							auth={props.auth}
+							apiKey={props.params?.apiKey}
+							apiKeyError={props.apiKeyError}
+							help={props.help}
+							onAuthChange={props.onAuthChange}
+							onApiKeyChange={apiKey => patchParams({ apiKey })}
+						/>
 					)}
 
 					{provider === 'vertex' ? (
@@ -430,9 +437,11 @@ const providersWithoutApiKey = new Set<ProviderName>([
 	'custom'
 ]);
 
+const providersWithPassthrough = new Set<ProviderName>(['azure', 'custom', 'ollama']);
+
 type AwsCredentialMode = 'ambient' | 'static';
 type GcpCredentialMode = 'ambient' | 'file';
-type AzureCredentialMode = 'default' | 'managedIdentity' | 'apiKey';
+type AzureCredentialMode = 'default' | 'managedIdentity' | 'apiKey' | 'passthrough';
 
 type ProviderAuthKey = 'aws' | 'gcp' | 'azure';
 type ProviderAuthVariant<K extends ProviderAuthKey> = Extract<
@@ -642,6 +651,7 @@ function GcpCredentials(props: {
 
 function AzureCredentials(props: {
 	auth?: ProviderAuth | null;
+	help: SchemaHelp;
 	apiKey?: SecretFromFile | string | null;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
@@ -656,7 +666,13 @@ function AzureCredentials(props: {
 			? azure.explicitConfig.managedIdentity
 			: null;
 	const [mode, setMode] = useState<AzureCredentialMode>(
-		props.apiKey ? 'apiKey' : managed ? 'managedIdentity' : 'default'
+		isPassthroughAuth(props.auth)
+			? 'passthrough'
+			: props.apiKey
+				? 'apiKey'
+				: managed
+					? 'managedIdentity'
+					: 'default'
 	);
 	const [clientId, setClientId] = useState(azureManagedIdentityClientId(managed));
 	if (azure && ('developerImplicit' in azure || ('explicitConfig' in azure && !managed))) {
@@ -691,10 +707,20 @@ function AzureCredentials(props: {
 		props.onAuthChange?.(null);
 	}
 
+	function setPassthrough() {
+		setMode('passthrough');
+		props.onApiKeyChange(null);
+		props.onAuthChange?.({ passthrough: {} });
+	}
+
 	return (
 		<FieldGroup
 			label="Azure credentials"
-			tooltip="Use Azure default credentials, managed identity, or an Azure API key."
+			tooltip={
+				mode === 'passthrough'
+					? passthroughHelp
+					: 'Use Azure default credentials, managed identity, or an Azure API key.'
+			}
 		>
 			<div className="credential-row">
 				<SegmentedControl<AzureCredentialMode>
@@ -703,10 +729,17 @@ function AzureCredentials(props: {
 					options={[
 						{ value: 'default', label: 'Default' },
 						{ value: 'managedIdentity', label: 'Managed' },
-						{ value: 'apiKey', label: 'API key' }
+						{ value: 'apiKey', label: 'API key' },
+						{ value: 'passthrough', label: 'Forward JWT' }
 					]}
 					onChange={next =>
-						next === 'default' ? setDefault() : next === 'apiKey' ? setApiKeyMode() : setManaged()
+						next === 'default'
+							? setDefault()
+							: next === 'apiKey'
+								? setApiKeyMode()
+								: next === 'passthrough'
+									? setPassthrough()
+									: setManaged()
 					}
 				/>
 				{mode === 'managedIdentity' ? (
@@ -717,10 +750,113 @@ function AzureCredentials(props: {
 					/>
 				) : mode === 'apiKey' ? (
 					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
+				) : mode === 'passthrough' ? (
+					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
 				) : null}
 			</div>
 		</FieldGroup>
 	);
+}
+
+type KeyCredentialMode = 'apiKey' | 'passthrough';
+
+const passthroughHelp =
+	"When a JWT policy validates the client's JWT at the Gateway, passes that JWT on to the provider instead of removing it.";
+
+function KeyOrPassthroughCredentials(props: {
+	providerAllowsPassthrough: boolean;
+	auth?: ProviderAuth | null;
+	apiKey?: SecretFromFile | string | null;
+	apiKeyError?: string | null;
+	help: SchemaHelp;
+	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
+	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
+}) {
+	const mode: KeyCredentialMode = isPassthroughAuth(props.auth) ? 'passthrough' : 'apiKey';
+	const [loadedWithPassthrough] = useState(() => isPassthroughAuth(props.auth));
+	const allowPassthrough = props.providerAllowsPassthrough || loadedWithPassthrough;
+
+	function choose(next: KeyCredentialMode) {
+		if (next === mode) return;
+		if (next === 'passthrough') {
+			props.onApiKeyChange(null);
+			props.onAuthChange?.({ passthrough: {} });
+		} else {
+			props.onAuthChange?.(null);
+			props.onApiKeyChange(null);
+		}
+	}
+
+	return (
+		<FieldGroup
+			label="Credentials"
+			tooltip={
+				mode === 'passthrough'
+					? passthroughHelp
+					: props.help.field<LlmParams>('LocalLLMParams', 'apiKey')
+			}
+			className={props.apiKeyError ? 'invalid' : undefined}
+			hint={props.apiKeyError ?? undefined}
+		>
+			<div className="credential-row">
+				{props.onAuthChange && allowPassthrough ? (
+					<SegmentedControl<KeyCredentialMode>
+						ariaLabel="Credentials"
+						value={mode}
+						options={[
+							{ value: 'apiKey', label: 'API key' },
+							{ value: 'passthrough', label: 'Forward JWT' }
+						]}
+						onChange={choose}
+					/>
+				) : null}
+				{mode === 'passthrough' ? (
+					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
+				) : (
+					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
+				)}
+			</div>
+		</FieldGroup>
+	);
+}
+
+export function PassthroughSettings(props: {
+	auth?: ProviderAuth | null;
+	help: SchemaHelp;
+	onChange?: (auth: CanonicalProviderAuth | null) => void;
+}) {
+	const value =
+		isPassthroughAuth(props.auth) && isRecord(props.auth.passthrough) ? props.auth.passthrough : {};
+	const valueKey = JSON.stringify(value);
+	const [draft, setDraft] = useState(() => passthroughDraftFromValue(value));
+	const [seenKey, setSeenKey] = useState(valueKey);
+	// Resync on external edits; skip when the value is just our own draft echoed back.
+	if (valueKey !== seenKey) {
+		setSeenKey(valueKey);
+		if (valueKey !== JSON.stringify(passthroughDraftToValue(draft))) {
+			setDraft(passthroughDraftFromValue(value));
+		}
+	}
+	return (
+		<PassthroughFields
+			value={draft}
+			help={props.help}
+			onChange={next => {
+				setDraft(next);
+				// Keep sibling fields like `credentials`.
+				props.onChange?.({
+					...(isPassthroughAuth(props.auth) ? props.auth : {}),
+					passthrough: passthroughDraftToValue(next)
+				} as CanonicalProviderAuth);
+			}}
+		/>
+	);
+}
+
+export function isPassthroughAuth(
+	auth: ProviderAuth | null | undefined
+): auth is Extract<CanonicalProviderAuth, { passthrough: unknown }> {
+	return typeof auth === 'object' && auth !== null && 'passthrough' in auth;
 }
 
 type ApiKeyMode = 'unset' | 'env' | 'key' | 'file';
