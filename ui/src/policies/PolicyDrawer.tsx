@@ -8,6 +8,7 @@ import type {
 	BackendAuth,
 	Buffer,
 	Compression,
+	DirectResponse,
 	LoggingPolicy,
 	RetryPolicy,
 	TimeoutPolicy,
@@ -20,6 +21,7 @@ import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
 import { CompressionPolicyEditor } from '@/policies/CompressionPolicyEditor';
 import { CorsPolicyEditor } from '@/policies/CorsPolicyEditor';
+import { DirectResponsePolicyEditor } from '@/policies/DirectResponsePolicyEditor';
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
 import { ExtProcPolicyEditor } from '@/policies/ExtProcPolicyEditor';
 import { GenericPolicyEditor } from '@/policies/GenericPolicyEditor';
@@ -56,6 +58,7 @@ export type PolicyEditorKind =
 	| 'buffer'
 	| 'compression'
 	| 'cors'
+	| 'directResponse'
 	| 'extAuthz'
 	| 'extProc'
 	| 'jwtAuth'
@@ -280,6 +283,14 @@ function CustomPolicyEditor(
 					<CorsPolicyEditor
 						formId={props.formId}
 						cors={props.policyValue as CorsPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'directResponse' ? (
+					<DirectResponsePolicyEditor
+						formId={props.formId}
+						directResponse={props.policyValue as DirectResponse | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

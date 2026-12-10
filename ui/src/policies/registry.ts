@@ -13,6 +13,7 @@ import {
 	LockKeyhole,
 	Repeat,
 	ScrollText,
+	Send,
 	Server,
 	ShieldAlert,
 	ShieldCheck,
@@ -39,6 +40,7 @@ export const policyUi: Partial<
 				| 'buffer'
 				| 'compression'
 				| 'cors'
+				| 'directResponse'
 				| 'extAuthz'
 				| 'extProc'
 				| 'jwtAuth'
@@ -74,6 +76,7 @@ export const policyUi: Partial<
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
 	csrf: { title: 'CSRF', icon: Cookie },
 	delay: { title: 'Delay', icon: Hourglass },
+	directResponse: { title: 'Direct response', icon: Send, customEditor: 'directResponse' },
 	extAuthz: {
 		title: 'External authz',
 		icon: CircuitBoard,
