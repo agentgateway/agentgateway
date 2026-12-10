@@ -11,7 +11,7 @@ import {
 	Server,
 	Shield
 } from 'lucide-react';
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { type Flow, type FlowConfig, type FlowStep, flowProgress, flows } from '@/flows';
 import { useConfigResourcesByKind, useEnableSurface, useRuntimeInfo } from '@/hooks';
@@ -59,16 +59,17 @@ function parseFlow(raw: string | null): StoredFlow | null {
 	}
 }
 
-function useFlowConfig(): FlowConfig | undefined {
-	const models = useConfigResourcesByKind('llm.model');
-	const virtualModels = useConfigResourcesByKind('llm.virtualModel');
-	const apiKeys = useConfigResourcesByKind('llm.apiKey');
-	const llmPolicies = useConfigResourcesByKind('llm.policy');
-	const mcpTargets = useConfigResourcesByKind('mcp.target');
-	const mcpPolicies = useConfigResourcesByKind('mcp.policy');
-	const routes = useConfigResourcesByKind('traffic.route');
+function useFlowConfig(enabled: boolean): FlowConfig | undefined {
+	const options = { enabled };
+	const models = useConfigResourcesByKind('llm.model', options);
+	const virtualModels = useConfigResourcesByKind('llm.virtualModel', options);
+	const apiKeys = useConfigResourcesByKind('llm.apiKey', options);
+	const llmPolicies = useConfigResourcesByKind('llm.policy', options);
+	const mcpTargets = useConfigResourcesByKind('mcp.target', options);
+	const mcpPolicies = useConfigResourcesByKind('mcp.policy', options);
+	const routes = useConfigResourcesByKind('traffic.route', options);
 	const queries = [models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes];
-	if (queries.some(query => query.isLoading)) return undefined;
+	if (!enabled || queries.some(query => query.isLoading)) return undefined;
 	return {
 		models: (models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0),
 		apiKeys: apiKeys.data?.resources.length ?? 0,
@@ -104,11 +105,14 @@ export function stepTarget(step: FlowStep) {
 	return { to: step.to, hash: step.hash, search: step.search };
 }
 
-/** The chosen goal, its progress from the live config, and actions to start or end one. */
-export function useFlow() {
+/**
+ * The chosen goal, its progress from the live config, and actions to start or end one.
+ * The config loads only while a goal is active or `loadConfig` is set.
+ */
+export function useFlow(loadConfig = false) {
 	const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(storageKey));
 	const stored = useMemo(() => parseFlow(raw), [raw]);
-	const config = useFlowConfig();
+	const config = useFlowConfig(loadConfig || Boolean(stored));
 	const { enable, open } = useOpenPage();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const finishedHere = finished?.path === pathname ? finished : null;
@@ -207,7 +211,8 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 
 /** Header button that opens the same goals as a dropdown. */
 export function FlowMenuButton() {
-	const { enable, start } = useFlow();
+	const [open, setOpen] = useState(false);
+	const { enable, start } = useFlow(open);
 	return (
 		<>
 			{enable.error ? (
@@ -219,6 +224,7 @@ export function FlowMenuButton() {
 			<Dropdown
 				transitionName=""
 				trigger={['click']}
+				onOpenChange={setOpen}
 				disabled={enable.isPending}
 				classNames={{ root: 'flow-menu-dropdown' }}
 				menu={{

@@ -84,7 +84,7 @@ export function HomePage() {
 		firstGatewayRef(rawConfig.data?.ui?.gateways) ??
 		(runtimeConfig?.ui && gateways.default ? 'default' : undefined);
 	const update = useUpdateConfig();
-	const flow = useFlow();
+	const flow = useFlow(enabled);
 	const { enable, open } = flow;
 	const upsertResource = useUpsertConfigResource();
 	const help = useSchemaHelp();
