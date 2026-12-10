@@ -35,7 +35,7 @@ spec:
   traffic:
     oidc:
       provider:
-        issuer: https://dummy-idp.default
+        issuer: http://dummy-idp.default:8088/oidc
         authorizationEndpoint: https://dummy-idp.default/oidc/authorize
         tokenEndpoint: http://dummy-idp.default:8088/oidc/token
         jwks:
