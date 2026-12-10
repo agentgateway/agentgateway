@@ -372,9 +372,6 @@ async fn admin_listener_guard(
 			)
 		});
 		if button.is_none() {
-			if read_only {
-				rows.push(("Read-only", READ_ONLY_NOTE.to_owned()));
-			}
 			rows.push((
 				"Turn it off",
 				"Remove the <code>ui</code> section from your config file.".to_owned(),
@@ -424,9 +421,6 @@ async fn admin_listener_guard(
 			)
 		});
 		if button.is_none() {
-			if read_only {
-				rows.push(("Read-only", READ_ONLY_NOTE.to_owned()));
-			}
 			rows.push((
 				"Turn it on",
 				if enable_url.is_some() {
@@ -505,6 +499,11 @@ async fn admin_listener_guard(
 	};
 	let info = if xds {
 		format!("<p>See the {ui_docs}.</p>")
+	} else if read_only && config.is_some() {
+		format!(
+			"<div class=\"info\" role=\"status\"><span class=\"info-icon\" aria-hidden=\"true\">i</span>\
+			<div><p>{READ_ONLY_NOTE}</p></div></div>"
+		)
 	} else {
 		String::new()
 	};
@@ -537,7 +536,7 @@ fn is_plain_host(host: &str) -> bool {
 }
 
 const READ_ONLY_NOTE: &str =
-	"This page can't change the config while agentgateway is in read-only mode.";
+	"agentgateway is running in read-only mode, so this page can't change the config.";
 
 fn html_escape(text: &str) -> String {
 	text
