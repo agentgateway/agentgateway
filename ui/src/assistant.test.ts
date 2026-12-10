@@ -516,6 +516,23 @@ test('extension variants and next steps come first', () => {
 	assert.equal(nextStep(extended, ctx({ ext: { groups: 0 }, models: 0 })), 'models.add');
 });
 
+test('an extension next step can go ahead of a built-in one', () => {
+	const rule = { when: () => true, intent: 'docs' };
+	const intents = (ext: AssistantExtension) =>
+		buildRegistry(assistantCatalogue, ext).nextSteps.map(item => item.intent);
+	const ahead = intents({ nextSteps: [{ ...rule, before: 'models.add' }] });
+	assert.equal(ahead.indexOf('docs'), ahead.indexOf('models.add') - 1);
+	const unknown = intents({ nextSteps: [{ ...rule, before: 'nope' }] });
+	assert.deepEqual(unknown.slice(-2), ['docs', 'status']);
+	assert.equal(
+		nextStep(
+			buildRegistry(assistantCatalogue, { nextSteps: [{ ...rule, before: 'models.add' }] }),
+			ctx({ models: 0 })
+		),
+		'docs'
+	);
+});
+
 test('a page the role cannot open is dropped', () => {
 	assert.deepEqual(resolveLinks(extended, ['budgets'], ctx()), { links: [], deniedAll: true });
 	const mixed = resolveLinks(extended, ['budgets', 'keys'], ctx());

@@ -168,6 +168,8 @@ export type NextRule = {
 	when: Predicate;
 	intent: string;
 	blocks?: (ctx: AssistantContext) => Block[];
+	/** For an extension rule: goes ahead of the built-in rule with this intent, else before the last rule. */
+	before?: string;
 };
 
 export type AssistantExtension = {
@@ -378,7 +380,14 @@ export function buildRegistry(catalogue: Catalogue, ext?: AssistantExtension): R
 		);
 	}
 	const base = catalogue.nextSteps;
-	const nextSteps = [...base.slice(0, -1), ...(ext?.nextSteps ?? []), ...base.slice(-1)];
+	const nextSteps = base.slice(0, -1);
+	const rest: NextRule[] = [];
+	for (const rule of ext?.nextSteps ?? []) {
+		const index = nextSteps.findIndex(item => item.intent === rule.before && base.includes(item));
+		if (index >= 0) nextSteps.splice(index, 0, rule);
+		else rest.push(rule);
+	}
+	nextSteps.push(...rest, ...base.slice(-1));
 	const pages = [...catalogue.pages, ...Object.values(ext?.pages ?? {})];
 	const registry: Registry = {
 		intents,
