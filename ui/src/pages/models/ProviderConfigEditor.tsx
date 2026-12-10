@@ -469,7 +469,8 @@ function AwsCredentials(props: {
 		// Ambient credentials keep the region, service, and assumed role.
 		const implicit = cleanEmpty({ region: aws?.region, serviceName: aws?.serviceName });
 		const next = { ...(isRecord(implicit) ? implicit : {}), ...(role ? { assumeRole: role } : {}) };
-		const credentials = isRecord(props.value) ? props.value.credentials : undefined;
+		const credentials =
+			isRecord(props.value) && 'credentials' in props.value ? props.value.credentials : undefined;
 		props.onChange?.(
 			Object.keys(next).length || credentials
 				? ({ aws: next, ...(credentials ? { credentials } : {}) } as CanonicalProviderAuth)
