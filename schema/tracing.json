@@ -5,15 +5,47 @@
       "kind": "server",
       "attributes": [
         {
+          "name": "agw.endpoint",
+          "type": "string"
+        },
+        {
+          "name": "agw.gateway",
+          "type": "string"
+        },
+        {
+          "name": "agw.inferencepool.selected_endpoint",
+          "type": "string"
+        },
+        {
+          "name": "agw.jwt.sub",
+          "type": "string"
+        },
+        {
+          "name": "agw.listener",
+          "type": "string"
+        },
+        {
+          "name": "agw.protocol",
+          "type": "string"
+        },
+        {
+          "name": "agw.reason",
+          "type": "string"
+        },
+        {
+          "name": "agw.route",
+          "type": "string"
+        },
+        {
+          "name": "agw.route_rule",
+          "type": "string"
+        },
+        {
+          "name": "agw.src.identity",
+          "type": "string"
+        },
+        {
           "name": "client.address",
-          "type": "string"
-        },
-        {
-          "name": "duration",
-          "type": "string"
-        },
-        {
-          "name": "endpoint",
           "type": "string"
         },
         {
@@ -21,55 +53,23 @@
           "type": "string"
         },
         {
-          "name": "gateway",
-          "type": "string"
-        },
-        {
-          "name": "grpc.status",
-          "type": "int"
-        },
-        {
           "name": "http.request.method",
           "type": "string"
+        },
+        {
+          "name": "http.request.resend_count",
+          "type": "int"
         },
         {
           "name": "http.response.status_code",
           "type": "int"
         },
         {
-          "name": "inferencepool.selected_endpoint",
-          "type": "string"
-        },
-        {
-          "name": "jwt.sub",
-          "type": "string"
-        },
-        {
-          "name": "listener",
-          "type": "string"
-        },
-        {
           "name": "network.protocol.version",
           "type": "string"
         },
         {
-          "name": "protocol",
-          "type": "string"
-        },
-        {
-          "name": "reason",
-          "type": "string"
-        },
-        {
-          "name": "retry.attempt",
-          "type": "int"
-        },
-        {
-          "name": "route",
-          "type": "string"
-        },
-        {
-          "name": "route_rule",
+          "name": "rpc.status_code",
           "type": "string"
         },
         {
@@ -79,22 +79,6 @@
         {
           "name": "server.port",
           "type": "int"
-        },
-        {
-          "name": "span.id",
-          "type": "string"
-        },
-        {
-          "name": "src.identity",
-          "type": "string"
-        },
-        {
-          "name": "tls.sni",
-          "type": "string"
-        },
-        {
-          "name": "trace.id",
-          "type": "string"
         },
         {
           "name": "url.path",
@@ -233,11 +217,11 @@
           "type": "double"
         },
         {
-          "name": "gen_ai.usage.cache_creation.input_tokens",
+          "name": "gen_ai.usage.cache_read.input_tokens",
           "type": "int"
         },
         {
-          "name": "gen_ai.usage.cache_read.input_tokens",
+          "name": "gen_ai.usage.cache_write.input_tokens",
           "type": "int"
         },
         {
@@ -265,6 +249,22 @@
           "type": "int"
         },
         {
+          "name": "agw.mcp.error.code",
+          "type": "int"
+        },
+        {
+          "name": "agw.mcp.error.message",
+          "type": "string"
+        },
+        {
+          "name": "agw.mcp.resource.type",
+          "type": "string"
+        },
+        {
+          "name": "agw.mcp.target",
+          "type": "string"
+        },
+        {
           "name": "gen_ai.prompt.name",
           "type": "string"
         },
@@ -273,19 +273,7 @@
           "type": "string"
         },
         {
-          "name": "mcp.error.code",
-          "type": "int"
-        },
-        {
-          "name": "mcp.error.message",
-          "type": "string"
-        },
-        {
           "name": "mcp.method.name",
-          "type": "string"
-        },
-        {
-          "name": "mcp.resource.type",
           "type": "string"
         },
         {
@@ -297,31 +285,27 @@
           "type": "string"
         },
         {
-          "name": "mcp.target",
+          "name": "a2a.task.state",
           "type": "string"
         },
         {
-          "name": "a2a.context.id",
+          "name": "agw.a2a.context.id",
           "type": "string"
         },
         {
-          "name": "a2a.method",
+          "name": "agw.a2a.method",
           "type": "string"
         },
         {
-          "name": "a2a.response.error_code",
+          "name": "agw.a2a.response.error_code",
           "type": "int"
         },
         {
-          "name": "a2a.response.outcome",
+          "name": "agw.a2a.response.outcome",
           "type": "string"
         },
         {
-          "name": "a2a.result.kind",
-          "type": "string"
-        },
-        {
-          "name": "a2a.task.state",
+          "name": "agw.a2a.result.kind",
           "type": "string"
         },
         {

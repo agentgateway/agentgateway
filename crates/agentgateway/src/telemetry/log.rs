@@ -107,18 +107,17 @@ impl<'a> HttpSemconvAttributes<'a> {
 			.reserve(1 + usize::from(self.server_port.is_some()) + usize::from(self.url_query.is_some()));
 
 		for (key, value) in &mut *attributes {
-			*key = semconv::http_attribute(key);
 			match *key {
-				semconv::attribute::CLIENT_ADDRESS => {
+				"src.addr" => {
 					*value = Some(self.client_address.as_str().into());
 				},
-				semconv::attribute::SERVER_ADDRESS => {
+				"http.host" => {
 					*value = self.server_address.map(Into::into);
 				},
-				semconv::attribute::URL_PATH => {
+				"http.path" => {
 					*value = self.url_path.map(Into::into);
 				},
-				semconv::attribute::NETWORK_PROTOCOL_VERSION => {
+				"http.version" => {
 					*value = self.network_protocol_version.map(Into::into);
 				},
 				_ => {},
@@ -2331,6 +2330,7 @@ impl Drop for DropOnLog {
 				if let Some(http_semconv) = &http_semconv {
 					http_semconv.apply(&mut otel_kv);
 				}
+				semconv::apply_otel_attributes(&mut otel_kv);
 
 				otel_kv
 			});
@@ -2696,14 +2696,14 @@ fn otlp_log_record(level: &str, kv: &[(&str, Option<ValueBag<'_>>)]) -> ProtoLog
 		let Some(v) = v else { continue };
 
 		match k {
-			"trace.id" => {
+			semconv::attribute::AGW_TRACE_ID => {
 				if let Some(s) = v.to_str()
 					&& let Ok(id) = u128::from_str_radix(&s, 16)
 				{
 					trace_id_val = Some(id);
 				}
 			},
-			"span.id" => {
+			semconv::attribute::AGW_SPAN_ID => {
 				if let Some(s) = v.to_str()
 					&& let Ok(id) = u64::from_str_radix(&s, 16)
 				{
@@ -4075,7 +4075,7 @@ mod tests {
 			Some(&opentelemetry::Value::I64(40))
 		);
 		assert_eq!(
-			value("gen_ai.usage.cache_creation.input_tokens"),
+			value("gen_ai.usage.cache_write.input_tokens"),
 			Some(&opentelemetry::Value::I64(10))
 		);
 		assert_eq!(
@@ -4256,13 +4256,102 @@ mod tests {
 			.expect("request span should be exported");
 		let has = |key: &str| span.attributes.iter().any(|attr| attr.key.as_str() == key);
 		for expected in [
-			"a2a.response.outcome",
-			"a2a.response.error_code",
-			"a2a.result.kind",
+			"agw.a2a.method",
+			"agw.a2a.response.outcome",
+			"agw.a2a.response.error_code",
+			"agw.a2a.result.kind",
 			"a2a.task.state",
-			"a2a.context.id",
+			"agw.a2a.context.id",
 		] {
 			assert!(has(expected), "expected {expected} span attribute");
 		}
+		for unexpected in ["a2a.method", "a2a.response.outcome", "a2a.context.id"] {
+			assert!(!has(unexpected), "unexpected {unexpected} span attribute");
+		}
+	}
+
+	#[test]
+	fn request_span_uses_otel_attribute_names() {
+		let (tracer, exporter) = test_tracer();
+		let mut log = test_request_log();
+		log.tracer = Some(tracer.clone());
+		let mut outgoing = trc::TraceParent::new();
+		outgoing.flags = 1;
+		log.outgoing_span = Some(outgoing);
+		log.retry_attempt = Some(2);
+		log.grpc_status.store(Some(14));
+		log.tls_info = Some(TLSConnectionInfo {
+			src_identity: None,
+			server_name: Some("sni.example.com".to_string()),
+			negotiated_alpn: None,
+			handshake: None,
+		});
+
+		drop(DropOnLog::from(log));
+		let _ = tracer.provider.force_flush();
+
+		let spans = exporter.finished_spans();
+		let span = spans
+			.iter()
+			.find(|span| span.name.as_ref() == "unknown")
+			.expect("request span should be exported");
+		let value = |key: &str| {
+			span
+				.attributes
+				.iter()
+				.find(|attr| attr.key.as_str() == key)
+				.map(|attr| &attr.value)
+		};
+		assert_eq!(
+			value("http.request.resend_count"),
+			Some(&opentelemetry::Value::I64(2))
+		);
+		assert_eq!(
+			value("rpc.status_code"),
+			Some(&opentelemetry::Value::String("UNAVAILABLE".into()))
+		);
+		assert_eq!(
+			value("server.address"),
+			Some(&opentelemetry::Value::String("sni.example.com".into()))
+		);
+		for removed in [
+			"retry.attempt",
+			"grpc.status",
+			"tls.sni",
+			"trace.id",
+			"span.id",
+			"duration",
+			"agw.trace.id",
+			"agw.span.id",
+			"agw.duration",
+		] {
+			assert_eq!(value(removed), None, "unexpected {removed} span attribute");
+		}
+	}
+
+	#[test]
+	fn otlp_log_record_reads_trace_context() {
+		let trace_id = "0af7651916cd43dd8448eb211c80319c";
+		let span_id = "b7ad6b7169203331";
+		let kv = [
+			("agw.trace.id", Some(ValueBag::from(trace_id))),
+			("agw.span.id", Some(ValueBag::from(span_id))),
+			("agw.duration", Some(ValueBag::from("3ms"))),
+		];
+		let record = otlp_log_record("info", &kv);
+		assert_eq!(
+			record.trace_id,
+			u128::from_str_radix(trace_id, 16).unwrap().to_be_bytes()
+		);
+		assert_eq!(
+			record.span_id,
+			u64::from_str_radix(span_id, 16).unwrap().to_be_bytes()
+		);
+		let keys = record
+			.attributes
+			.iter()
+			.map(|kv| kv.key.as_str())
+			.collect::<Vec<_>>();
+		assert_eq!(keys, ["agw.trace.id", "agw.span.id", "agw.duration"]);
 	}
 }

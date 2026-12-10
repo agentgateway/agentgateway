@@ -9,31 +9,27 @@ Attributes on the request span. An attribute is set only when the request has a 
 | `agentgateway.group` | — |
 | `agentgateway.session` | — |
 | `agentgateway.user` | — |
+| `agw.endpoint` | — |
+| `agw.gateway` | — |
+| `agw.inferencepool.selected_endpoint` | — |
+| `agw.jwt.sub` | — |
+| `agw.listener` | — |
+| `agw.protocol` | — |
+| `agw.reason` | — |
+| `agw.route` | — |
+| `agw.route_rule` | — |
+| `agw.src.identity` | — |
 | `client.address` | — |
 | `connection.id` | Debug logging is enabled for the `request` target. |
-| `duration` | — |
-| `endpoint` | — |
 | `error.type` | — |
-| `gateway` | — |
-| `grpc.status` | — |
 | `http.request.method` | — |
+| `http.request.resend_count` | — |
 | `http.response.status_code` | — |
-| `inferencepool.selected_endpoint` | — |
-| `jwt.sub` | — |
-| `listener` | — |
 | `network.protocol.version` | — |
-| `protocol` | — |
-| `reason` | — |
 | `request.id` | Debug logging is enabled for the `request` target. |
-| `retry.attempt` | — |
-| `route` | — |
-| `route_rule` | — |
+| `rpc.status_code` | — |
 | `server.address` | — |
 | `server.port` | — |
-| `span.id` | — |
-| `src.identity` | — |
-| `tls.sni` | — |
-| `trace.id` | — |
 | `url.path` | — |
 | `url.query` | — |
 | `url.scheme` | — |
@@ -73,8 +69,8 @@ Attributes on the request span. An attribute is set only when the request has a 
 | `gen_ai.response.id` | — |
 | `gen_ai.response.model` | — |
 | `gen_ai.usage.audio_seconds` | — |
-| `gen_ai.usage.cache_creation.input_tokens` | — |
 | `gen_ai.usage.cache_read.input_tokens` | — |
+| `gen_ai.usage.cache_write.input_tokens` | — |
 | `gen_ai.usage.input_audio_tokens` | — |
 | `gen_ai.usage.input_tokens` | — |
 | `gen_ai.usage.output_audio_tokens` | — |
@@ -86,26 +82,26 @@ Attributes on the request span. An attribute is set only when the request has a 
 
 | Attribute | Condition |
 | --- | --- |
+| `agw.mcp.error.code` | — |
+| `agw.mcp.error.message` | — |
+| `agw.mcp.resource.type` | — |
+| `agw.mcp.target` | — |
 | `gen_ai.prompt.name` | — |
 | `gen_ai.tool.name` | — |
-| `mcp.error.code` | — |
-| `mcp.error.message` | — |
 | `mcp.method.name` | — |
-| `mcp.resource.type` | — |
 | `mcp.resource.uri` | — |
 | `mcp.session.id` | — |
-| `mcp.target` | — |
 
 ## A2A
 
 | Attribute | Condition |
 | --- | --- |
-| `a2a.context.id` | — |
-| `a2a.method` | — |
-| `a2a.response.error_code` | — |
-| `a2a.response.outcome` | — |
-| `a2a.result.kind` | — |
 | `a2a.task.state` | — |
+| `agw.a2a.context.id` | — |
+| `agw.a2a.method` | — |
+| `agw.a2a.response.error_code` | — |
+| `agw.a2a.response.outcome` | — |
+| `agw.a2a.result.kind` | — |
 
 ## Substrate
 

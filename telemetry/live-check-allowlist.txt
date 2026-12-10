@@ -1,34 +1,6 @@
 # Live-check violations that don't fail the check, one `<advice id> <attribute>` per line.
 # Remove an entry once it is fixed. live-check.sh fails on entries that are no longer reported.
 
-# Renames tracked in https://github.com/agentgateway/agentgateway/issues/3980.
-deprecated gen_ai.usage.cache_creation.input_tokens
-missing_attribute a2a.context.id
-missing_attribute a2a.method
-missing_attribute a2a.response.error_code
-missing_attribute a2a.response.outcome
-missing_attribute a2a.result.kind
-missing_attribute duration
-missing_attribute endpoint
-missing_attribute gateway
-missing_attribute grpc.status
-missing_attribute inferencepool.selected_endpoint
-missing_attribute jwt.sub
-missing_attribute listener
-missing_attribute mcp.error.code
-missing_attribute mcp.error.message
-missing_attribute mcp.resource.type
-missing_attribute mcp.target
-missing_attribute protocol
-missing_attribute reason
-missing_attribute retry.attempt
-missing_attribute route
-missing_attribute route_rule
-missing_attribute span.id
-missing_attribute src.identity
-missing_attribute tls.sni
-missing_attribute trace.id
-
 # Not in the GenAI conventions.
 missing_attribute gen_ai.usage.audio_seconds
 missing_attribute gen_ai.usage.input_audio_tokens

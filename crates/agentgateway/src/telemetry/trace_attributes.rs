@@ -177,7 +177,7 @@ fn full_http(log: &mut RequestLog) {
 	log.grpc_status.store(Some(2));
 }
 
-/// `tls.sni` is only set when the request has no HTTP host.
+/// `server.address` comes from the TLS SNI only when the request has no HTTP host.
 fn tls_only(log: &mut RequestLog) {
 	log.host = None;
 	log.tls_info = Some(TLSConnectionInfo {
