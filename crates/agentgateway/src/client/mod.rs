@@ -94,6 +94,8 @@ pub struct TunnelConfig {
 	pub token: Option<HeaderValue>,
 	pub connect_headers: Vec<(HeaderName, HeaderValue)>,
 	pub connect: bool,
+	/// The proxy target came from a dynamic backend, so loopback destinations are rejected unless allowed.
+	pub dynamic_backend: bool,
 }
 
 /// The role this agentgateway is acting as when originating an HBONE CONNECT.
@@ -385,11 +387,9 @@ impl Connector {
 			Transport::Tunnel(_, tcfg) if tcfg.connect || tls.is_some() || !http => {
 				// Use CONNECT when required by the transport or explicitly configured.
 				let proxy_dst = self
-					// Never skip resolution for the actually proxy itself
-					.resolve_target(false, &tcfg.target)
+					.resolve_tunnel_proxy(&tcfg)
 					.await
-					.map_err(crate::http::Error::new)?
-					.socket_addr();
+					.map_err(crate::http::Error::new)?;
 				let dest = target.to_string();
 				// This is recursive but bounded: we cannot even tunnel to a tunnel
 				let con = Box::pin(self.connect(tcfg.target, proxy_dst, *tcfg.connection, false)).await?;
@@ -409,11 +409,9 @@ impl Connector {
 			Transport::Tunnel(_, tcfg) => {
 				// Tunnel case two: use absolute form for plaintext HTTP
 				let proxy_dst = self
-					// Never skip resolution for the actually proxy itself
-					.resolve_target(false, &tcfg.target)
+					.resolve_tunnel_proxy(&tcfg)
 					.await
-					.map_err(crate::http::Error::new)?
-					.socket_addr();
+					.map_err(crate::http::Error::new)?;
 				debug!("connected to tunnel proxy (HTTP)");
 				// This is recursive but bounded: we cannot even tunnel to a tunnel
 				let mut socket =
@@ -516,6 +514,18 @@ impl Connector {
 
 		socket.with_logging(LoggingMode::Upstream);
 		Ok(socket)
+	}
+
+	async fn resolve_tunnel_proxy(&self, tcfg: &TunnelConfig) -> Result<SocketAddr, ProxyError> {
+		// Never skip resolution for the actual proxy itself
+		let resolution = self.resolve_target(false, &tcfg.target).await?;
+		if tcfg.dynamic_backend && !self.backend_config.allow_dynamic_loopback {
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
+		}
+		Ok(resolution.socket_addr())
 	}
 
 	async fn resolve_target(
