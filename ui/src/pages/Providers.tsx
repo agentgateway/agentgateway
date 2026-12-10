@@ -326,13 +326,13 @@ function ProviderEditor(props: {
 
 	function save() {
 		setSaveAttempted(true);
-		if (invalidApiKey) return;
+		if (!provider.provider || invalidApiKey) return;
 		props.onSave(preview ?? provider, props.previousName);
 	}
 
 	function validateBeforeDiff() {
 		setSaveAttempted(true);
-		if (!provider.name.trim()) return false;
+		if (!provider.name.trim() || !provider.provider) return false;
 		if (invalidApiKey) return false;
 		return true;
 	}
@@ -363,6 +363,7 @@ function ProviderEditor(props: {
 					diffTitle="Provider resource diff"
 					saveLabel="Save provider"
 					saving={props.saving}
+					saveDisabled={!provider.provider}
 					onCancel={requestClose}
 					onSave={save}
 					beforeDiff={validateBeforeDiff}
@@ -393,6 +394,7 @@ function ProviderEditor(props: {
 				params={provider.params}
 				auth={provider.defaults?.auth}
 				help={props.help}
+				tiles={!props.previousName}
 				apiKeyError={providerApiKeyError}
 				onProviderChange={(nextProvider, params) =>
 					setProvider(current => ({

@@ -406,11 +406,8 @@ export function makeEmptyVirtualModel(model = ''): LlmVirtualModel {
 export function makeEmptyLlmProvider(): LlmProvider {
 	return {
 		name: '',
-		provider: 'openai',
-		params: {
-			apiKey: null
-		}
-	};
+		provider: null
+	} as unknown as LlmProvider;
 }
 
 export function makeEmptyMcpTarget(): McpTarget {

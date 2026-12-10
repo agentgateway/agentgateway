@@ -45,6 +45,8 @@ export function ProviderConfigEditor(props: {
 	apiKeyError?: string | null;
 	// Shows only the provider picker or only its credentials and settings.
 	section?: 'provider' | 'credentials';
+	// Keeps the tile grid after a provider is chosen, instead of collapsing it to a dropdown.
+	tiles?: boolean;
 	onProviderChange: (provider: ModelProvider, params: LlmParams) => void;
 	onParamsChange: (params: LlmParams) => void;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
@@ -128,7 +130,7 @@ export function ProviderConfigEditor(props: {
 					path="provider"
 					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
 				>
-					{props.provider && props.section !== 'provider' ? (
+					{props.provider && props.section !== 'provider' && !props.tiles ? (
 						<Dropdown
 							ariaLabel="Provider"
 							value={selectedProviderValue}
