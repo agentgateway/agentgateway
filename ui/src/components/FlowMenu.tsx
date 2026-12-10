@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { Button, Dropdown } from 'antd';
 import {
@@ -16,7 +16,12 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { getRuntimeInfo } from '@/api/runtimeApi';
 import { type Flow, type FlowConfig, type FlowStep, flowProgress, flows, stepCheck } from '@/flows';
-import { useConfigDumpMode, useConfigResourcesByKind, useEnableSurface } from '@/hooks';
+import {
+	useConfigDumpMode,
+	useConfigResourcesByKind,
+	useEnableSurface,
+	useRuntimeInfo
+} from '@/hooks';
 import { mcpTargetEndpoints, splitMcpResourceId } from '@/mcp';
 
 // Icons match the sidebar.
@@ -66,9 +71,7 @@ function parseFlow(raw: string | null): StoredFlow | null {
 	}
 }
 
-function useFlowConfig(load: boolean): FlowConfig | undefined {
-	const mode = useConfigDumpMode();
-	const enabled = load && mode.data?.mode === 'local';
+function useFlowConfig(enabled: boolean): FlowConfig | undefined {
 	const options = { enabled };
 	const models = useConfigResourcesByKind('llm.model', options);
 	const virtualModels = useConfigResourcesByKind('llm.virtualModel', options);
@@ -82,14 +85,16 @@ function useFlowConfig(load: boolean): FlowConfig | undefined {
 		[models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes].some(
 			query => query.isLoading
 		);
-	// A kind the user can't read stays unset, so its step falls back to the visit.
-	const readable = <T,>(query: { forbidden: boolean }, value: () => T) =>
-		query.forbidden ? undefined : value();
+	// A kind that can't be read stays unset, so its step falls back to the visit.
+	const unread = (query: { forbidden: boolean; error: unknown }) =>
+		query.forbidden || Boolean(query.error);
+	const readable = <T,>(query: { forbidden: boolean; error: unknown }, value: () => T) =>
+		unread(query) ? undefined : value();
 	const config: FlowConfig | undefined = loading
 		? undefined
 		: {
 				models:
-					models.forbidden && virtualModels.forbidden
+					unread(models) && unread(virtualModels)
 						? undefined
 						: (models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0),
 				apiKeys: readable(apiKeys, () => apiKeys.data?.resources.length ?? 0),
@@ -119,20 +124,26 @@ type PageTarget = { to: string; hash?: string; search?: Record<string, string> }
 /** Enables a surface when it is off, and opens pages so their forms read the new URL. */
 function useOpenPage() {
 	const queryClient = useQueryClient();
-	const enable = useEnableSurface();
+	const enableSurface = useEnableSurface();
 	const navigate = useNavigate();
 	const router = useRouter();
-
-	async function ensureSurface(surface: Flow['surface']) {
-		try {
+	// One mutation covers the runtime read and the enable, so either error shows.
+	const enable = useMutation({
+		mutationFn: async (surface: Flow['surface']) => {
 			const runtime = await queryClient.ensureQueryData({
 				queryKey: ['runtime'],
 				queryFn: getRuntimeInfo
 			});
-			if (!runtime.config?.[surface]) await enable.mutateAsync({ surface });
+			if (!runtime.config?.[surface]) await enableSurface.mutateAsync({ surface });
+		}
+	});
+
+	async function ensureSurface(surface: Flow['surface']) {
+		try {
+			await enable.mutateAsync(surface);
 			return true;
 		} catch {
-			// The enable mutation exposes the save error.
+			// The mutation exposes the error.
 			return false;
 		}
 	}
@@ -162,11 +173,20 @@ export function stepTarget(step: FlowStep) {
 export function useFlow(loadConfig = false) {
 	const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(storageKey));
 	const stored = useMemo(() => parseFlow(raw), [raw]);
+	const finishedNow = useSyncExternalStore(subscribe, () => finished);
 	const pathname = useRouterState({ select: state => state.location.pathname });
-	const finishedHere = finished?.path === pathname ? finished : null;
-	const config = useFlowConfig(loadConfig || Boolean(stored) || Boolean(finishedHere));
+	const finishedHere = finishedNow?.path === pathname ? finishedNow : null;
+	// Goals need a writable config, so dump and read-only modes hide them.
+	const mode = useConfigDumpMode();
+	const runtime = useRuntimeInfo();
+	const available = mode.data?.mode === 'local' && runtime.data?.ui.configStoreMode !== 'readOnly';
+	const config = useFlowConfig(
+		available && (loadConfig || Boolean(stored) || Boolean(finishedHere))
+	);
 	const { enable, ensureSurface, go, open } = useOpenPage();
-	const flow = flows.find(item => item.id === (stored?.id ?? finishedHere?.id));
+	const flow = available
+		? flows.find(item => item.id === (stored?.id ?? finishedHere?.id))
+		: undefined;
 	const progress = stored
 		? flow && flowProgress(flow, config, stored.visited)
 		: flow && { done: flow.steps.map(() => true), next: -1 };
@@ -192,10 +212,10 @@ export function useFlow(loadConfig = false) {
 
 	async function start(next: Flow) {
 		const first = flowProgress(next, config, []).next;
-		const target = stepTarget(next.steps[Math.max(first, 0)]);
+		// A goal that is already done shows as done on its first page, with no form open.
+		const target = first === -1 ? { to: next.steps[0].to } : stepTarget(next.steps[first]);
 		if (!(await ensureSurface(next.surface))) return;
-		// A goal that is already done shows as done on its first page.
-		finished = first === -1 ? { id: next.id, path: target.to, seen: false } : null;
+		finished = first === -1 ? { id: next.id, path: target.to, seen: target.to === pathname } : null;
 		saveFlow(first === -1 ? null : { id: next.id, visited: [] });
 		await go(target);
 	}
@@ -221,7 +241,7 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 						<Button
 							key={flow.id}
 							icon={<Icon size={16} />}
-							disabled={enable.isPending}
+							disabled={enable.isPending || !config}
 							onClick={() => void start(flow)}
 						>
 							{flow.title}
@@ -244,7 +264,7 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 							className="flow-card"
 							aria-label={flow.title}
 							aria-describedby={`flow-${flow.id}-description flow-${flow.id}-steps`}
-							disabled={enable.isPending}
+							disabled={enable.isPending || !config}
 							onClick={() => void start(flow)}
 						>
 							<span className="flow-card-title">
@@ -270,28 +290,39 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 	);
 }
 
+/** Why a goal could not start. */
+export function FlowStartError(props: { error: Error | null }) {
+	if (!props.error) return null;
+	return (
+		<span className="flow-menu-error" role="alert" title={props.error.message}>
+			<CircleAlert size={14} />
+			<span>{`Could not start the goal: ${props.error.message}`}</span>
+		</span>
+	);
+}
+
 /** Header button that opens the same goals as a dropdown. */
 export function FlowMenuButton() {
 	const [open, setOpen] = useState(false);
-	const { enable, start } = useFlow(open);
+	const { config, enable, start } = useFlow(open);
 	return (
 		<>
-			{enable.error ? (
-				<span className="flow-menu-error" role="alert" title={enable.error.message}>
-					<CircleAlert size={14} />
-					<span>{`Could not start the goal: ${enable.error.message}`}</span>
-				</span>
-			) : null}
+			<FlowStartError error={enable.error} />
 			<Dropdown
 				transitionName=""
 				trigger={['click']}
 				onOpenChange={setOpen}
 				disabled={enable.isPending}
-				classNames={{ root: 'flow-menu-dropdown' }}
 				menu={{
+					// Items wait for the config, so a goal starts at its first open step.
 					items: flows.map(flow => {
 						const Icon = flowIcons[flow.id];
-						return { key: flow.id, icon: <Icon size={16} />, label: flow.title };
+						return {
+							key: flow.id,
+							icon: <Icon size={16} />,
+							label: flow.title,
+							disabled: !config
+						};
 					}),
 					onClick: ({ key }) => {
 						const flow = flows.find(item => item.id === key);

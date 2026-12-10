@@ -286,6 +286,7 @@ export function PolicyCatalogPage(props: {
 	useEffect(() => {
 		function syncSelectedFromUrl() {
 			resetFinishedSaves(upsertPolicy, deleteResource);
+			setSavedTitle(null);
 			setSelected(policyKeyFromHash());
 		}
 		window.addEventListener('hashchange', syncSelectedFromUrl);
@@ -313,6 +314,7 @@ export function PolicyCatalogPage(props: {
 
 	function closePolicy() {
 		resetFinishedSaves(upsertPolicy, deleteResource);
+		setSavedTitle(null);
 		pendingScrollRestore.current = { x: window.scrollX, y: window.scrollY };
 		setSelected(null);
 		setPolicyHash(null, 'replace');

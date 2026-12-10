@@ -744,6 +744,8 @@ test('walks the Try a model goal from Home to Logs', async ({ page }) => {
 		page.locator('.next-steps').getByRole('button', { name: 'Secure model access' })
 	).toBeVisible();
 	expect(await page.evaluate(() => localStorage.getItem('agentgateway.flow'))).toBeNull();
+	await page.getByRole('button', { name: 'Dismiss goal' }).click();
+	await expect(page.locator('.next-steps-goal')).toHaveCount(0);
 });
 
 test('XDS mode lists models from the config dump as read-only', async ({ page }) => {

@@ -17,7 +17,7 @@ import {
 	X
 } from 'lucide-react';
 
-import { flowIcons, stepTarget, useFlow } from '@/components/FlowMenu';
+import { FlowStartError, flowIcons, stepTarget, useFlow } from '@/components/FlowMenu';
 import { ButtonLink, StatusBanner } from '@/components/Primitives';
 import { flows } from '@/flows';
 
@@ -48,7 +48,7 @@ const stepIcons: Record<string, LucideIcon> = {
 
 /** Links to the pages that usually come next; an active goal's next step leads. */
 export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
-	const { flow, progress, go, start, end } = useFlow();
+	const { flow, progress, config, enable, go, start, end } = useFlow();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const nextStep = flow && progress && progress.next >= 0 ? flow.steps[progress.next] : undefined;
 	const others = props.steps.filter(step => destinations[step].to !== nextStep?.to);
@@ -71,6 +71,7 @@ export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
 					/>
 				</div>
 			) : null}
+			<FlowStartError error={enable.error} />
 			<div className="next-steps">
 				<span>Next:</span>
 				{nextStep?.to === pathname ? (
@@ -104,6 +105,7 @@ export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
 										key={item.id}
 										size="small"
 										icon={<Icon size={14} />}
+										disabled={enable.isPending || !config}
 										onClick={() => void start(item)}
 									>
 										{item.title}

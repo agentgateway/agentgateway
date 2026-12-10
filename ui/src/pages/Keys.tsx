@@ -103,6 +103,8 @@ export function KeysPage() {
 	} | null>(null);
 	const [deleteKey, setDeleteKey] = useState<VirtualApiKey | null>(null);
 	const [createdKey, setCreatedKey] = useState<string | null>(null);
+	// The next steps wait until the key dialog closes, so leaving can't lose the key.
+	const [keyCreated, setKeyCreated] = useState(false);
 	const [disablePolicyOpen, setDisablePolicyOpen] = useState(false);
 	const [keyDrawer, setKeyDrawer] = useStickyQueryParam('key');
 	const linkedKey = linkedVirtualKey(keyDrawer, keys);
@@ -189,6 +191,7 @@ export function KeysPage() {
 
 	function openNewKey() {
 		setEditing(null);
+		setKeyCreated(false);
 		setKeyDrawer('new');
 	}
 
@@ -253,6 +256,14 @@ export function KeysPage() {
 			{saveError && !activeEditing && !advancedOpen ? (
 				<StatusBanner state="bad" title="Save failed">
 					{saveError}
+				</StatusBanner>
+			) : null}
+			{keyCreated && !keyEditorOpen ? (
+				<StatusBanner state="ok" title="Key created">
+					<NextSteps
+						steps={['playground', 'clientSetup']}
+						docs="documentation/configuration/security/authentication/apikey-authn/"
+					/>
 				</StatusBanner>
 			) : null}
 			{policy && (policy.mode ?? 'optional') !== 'strict' ? (
@@ -448,14 +459,13 @@ export function KeysPage() {
 					confirmLabel="Done"
 					cancelLabel={null}
 					onCancel={() => {}}
-					onConfirm={() => setCreatedKey(null)}
+					onConfirm={() => {
+						setCreatedKey(null);
+						setKeyCreated(true);
+					}}
 				>
 					<p>This key will not be shown again. Copy it now.</p>
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
-					<NextSteps
-						steps={['playground', 'clientSetup']}
-						docs="documentation/configuration/security/authentication/apikey-authn/"
-					/>
 				</ConfirmDialog>
 			) : null}
 			{disablePolicyOpen ? (
@@ -494,7 +504,12 @@ export function KeysPage() {
 								value: nextPolicy,
 								row: policyRow
 							},
-							{ onSuccess: closeKeyDrawer }
+							{
+								// From `key=new`, the key form opens once the policy loads.
+								onSuccess: () => {
+									if (keyDrawer !== 'new') closeKeyDrawer();
+								}
+							}
 						);
 					}}
 				/>
