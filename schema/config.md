@@ -7385,7 +7385,7 @@
 |`mcp.endpoints[].policies.retry.condition`|string|CEL expression evaluated against each response to decide whether to retry. A response<br>is retried when its status code is in `codes` *or* this expression evaluates to `true`.|
 |`mcp.endpoints[].policies.delay`|object|Inject artificial latency before forwarding requests.|
 |`mcp.endpoints[].policies.delay.duration`|string|Artificial latency injected before the request is forwarded to the backend. Either a duration<br>string such as `2s`, or a CEL expression evaluated against the request that returns a duration<br>(e.g. `duration("500ms")`) or a number interpreted as milliseconds (e.g.<br>`random() < 0.1 ? 500 : 0` for probabilistic delay, or `int(random() * 500)` for jitter). A<br>non-positive result injects no delay.|
-|`ui`|object|ui defines settings for how the UI and UI backend is exposed. By default, the UI is exposed only<br>on the admin interface (typically localhost:15000). This setting allows attaching to `gateways`<br>to serve externally, as well as attaching policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
+|`ui`|object|ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`<br>and optionally applying policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
 |`ui.gateways`|string|gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.<br>When omitted and a gateway named `default` exists, the UI routes attach to it.|
 |`ui.policies`|object|policies defines route-level policies for the UI and required UI API routes.|
 |`ui.policies.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
@@ -7704,6 +7704,8 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.jwtSign.kid`|string|Optional JWS key ID header.|
 |`<BackendAuth>.jwtSign.claims`|object|Static claims added to every token (e.g. iss, sub, aud). Values may be<br>any JSON value (e.g. a string, number, bool, or array). `iat`, `exp`,<br>and `nbf` are reserved for the signer and cannot be configured here.|
 |`<BackendAuth>.jwtSign.claims.*`|any||
+|`<BackendAuth>.jwtSign.claimExpressions`|object|Per-request claims from CEL over the request, keyed by claim name<br>(e.g. `jwt.sub` from frontend JWT validation). Results may be any JSON<br>value; names must not appear in `claims`, and `iat`/`exp`/`nbf` are reserved.|
+|`<BackendAuth>.jwtSign.requiredClaims`|[]string|Claims that must be present; a required expression claim that fails or<br>yields null rejects the request. Static claims are always present, even if null.|
 |`<BackendAuth>.jwtSign.ttl`|string|Token lifetime used for `exp`. Defaults to 300s.|
 |`<BackendAuth>.jwtSign.location`|object|Where the signed token is written. Defaults to the Authorization<br>header with a `Bearer ` prefix.|
 |`<BackendAuth>.jwtSign.location.header`|object|Read the credential from an HTTP header.|

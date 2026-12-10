@@ -86,7 +86,7 @@ export function KeysPage() {
 	const policyResource = policyQuery.data?.resources.find(resource => resource.id === 'apiKey');
 	const isLoading = runtime.isLoading || keyQuery.isLoading || policyQuery.isLoading;
 	const error = runtime.error ?? keyQuery.error ?? policyQuery.error;
-	const forbidden = keyQuery.forbidden || policyQuery.forbidden;
+	const policyHidden = policyQuery.forbidden;
 	const upsertResource = useUpsertConfigResource();
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
@@ -94,7 +94,8 @@ export function KeysPage() {
 		enabled: keys.some(key => key.budgets?.length)
 	});
 	const help = useSchemaHelp();
-	const policy = (policyResource?.value ?? null) as LlmApiKeyPolicy | null;
+	const policy = policyHidden ? null : ((policyResource?.value ?? null) as LlmApiKeyPolicy | null);
+	const showKeys = policyHidden || Boolean(policy);
 	const filePolicyOwned = policyResource?.source === 'file';
 	const policyReadOnly = hybrid && filePolicyOwned;
 	const [editing, setEditing] = useState<{
@@ -112,13 +113,14 @@ export function KeysPage() {
 	const linkedKey = linkedVirtualKey(keyDrawer, keys);
 	const activeEditing =
 		editing ??
-		(keyDrawer === 'new' && policy
+		(keyDrawer === 'new' && showKeys
 			? { key: newVirtualKey() }
 			: linkedKey
 				? { previousKey: keyValue(linkedKey), key: structuredClone(linkedKey) }
 				: null);
 	// A new key needs API key auth, so `key=new` opens its settings until auth is on.
-	const advancedOpen = keyDrawer === 'settings' || (keyDrawer === 'new' && !policy);
+	const advancedOpen =
+		!policyHidden && (keyDrawer === 'settings' || (keyDrawer === 'new' && !policy));
 	const saving = upsertResource.isPending || upsertPolicy.isPending || deleteResource.isPending;
 	// Any other drawer or dialog replaces the Key created banner.
 	if (keyCreated && (keyDrawer || deleteKey)) setKeyCreated(false);
@@ -127,7 +129,7 @@ export function KeysPage() {
 		upsertPolicy.error?.message ??
 		deleteResource.error?.message ??
 		null;
-	const unavailable = isLoading || Boolean(error) || forbidden;
+	const unavailable = isLoading || Boolean(error) || keyQuery.forbidden;
 	const keyEditorOpen = Boolean(activeEditing) || advancedOpen;
 	const fileOwnedEditing = activeEditing
 		? !hybrid || (Boolean(activeEditing.previousKey) && !databaseKeyId(activeEditing.key))
@@ -156,7 +158,7 @@ export function KeysPage() {
 	const policyRow = useLoadedRow(
 		policyQuery.data?.resources,
 		'llm.policy',
-		advancedOpen || disablePolicyOpen ? 'apiKey' : undefined
+		advancedOpen || (!policyHidden && disablePolicyOpen) ? 'apiKey' : undefined
 	);
 
 	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
@@ -229,15 +231,17 @@ export function KeysPage() {
 				description="Issue API keys that callers use to authenticate to the gateway."
 				actions={
 					<div className="button-row">
-						{policy ? (
+						{showKeys ? (
 							<>
-								<Button
-									icon={<SlidersHorizontal size={16} />}
-									disabled={unavailable || saving}
-									onClick={() => setKeyDrawer('settings')}
-								>
-									Settings
-								</Button>
+								{!policyHidden ? (
+									<Button
+										icon={<SlidersHorizontal size={16} />}
+										disabled={unavailable || saving}
+										onClick={() => setKeyDrawer('settings')}
+									>
+										Settings
+									</Button>
+								) : null}
 								<Button
 									type="primary"
 									icon={<Plus size={16} />}
@@ -287,11 +291,11 @@ export function KeysPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : forbidden ? (
+				) : keyQuery.forbidden ? (
 					<StatusBanner state="warn" title="Keys are hidden">
-						Your access does not include viewing virtual API keys and their policy.
+						Your access does not include viewing virtual API keys.
 					</StatusBanner>
-				) : !policy ? (
+				) : !showKeys ? (
 					<EmptyState
 						title="API key authentication is disabled"
 						description="Enable API key authentication before provisioning virtual keys."
@@ -312,18 +316,20 @@ export function KeysPage() {
 						description="Create a key so callers can authenticate without exposing provider credentials."
 						action={
 							<div className="button-row">
-								<Tooltip
-									content={policyReadOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}
-								>
-									<Button
-										danger
-										icon={<X size={16} />}
-										disabled={saving || policyReadOnly}
-										onClick={() => setDisablePolicyOpen(true)}
+								{!policyHidden ? (
+									<Tooltip
+										content={policyReadOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}
 									>
-										Disable API Key Policy
-									</Button>
-								</Tooltip>
+										<Button
+											danger
+											icon={<X size={16} />}
+											disabled={saving || policyReadOnly}
+											onClick={() => setDisablePolicyOpen(true)}
+										>
+											Disable API Key Policy
+										</Button>
+									</Tooltip>
+								) : null}
 								<Button
 									type="primary"
 									icon={<Plus size={16} />}
@@ -476,7 +482,7 @@ export function KeysPage() {
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
 				</ConfirmDialog>
 			) : null}
-			{disablePolicyOpen ? (
+			{!policyHidden && disablePolicyOpen ? (
 				<ConfirmDialog
 					title="Disable API key policy?"
 					destructive

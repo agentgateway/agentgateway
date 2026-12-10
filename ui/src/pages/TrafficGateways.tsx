@@ -466,7 +466,7 @@ function GatewayEditor(props: {
 	const policyCount = gatewayPolicyCount(gateway);
 	const protocol = effectiveGatewayProtocol(gateway);
 	const hasTls = protocol === 'HTTPS' || protocol === 'TLS';
-	const canEnableMultipleListeners = !hasTls && policyCount === 0;
+	const canEnableMultipleListeners = protocol === 'HTTP' && policyCount === 0;
 	const anotherDefaultGateway = Boolean(
 		props.gateways.default && props.initial.previousName !== 'default'
 	);
@@ -677,7 +677,7 @@ function GatewayEditor(props: {
 					<strong>Multiple listeners</strong>
 					<small>
 						{!multipleListeners && !canEnableMultipleListeners
-							? 'Unavailable while gateway TLS or policies are configured.'
+							? 'Only available for HTTP gateways without policies.'
 							: 'Use named listeners for per-hostname TLS and policies.'}
 					</small>
 				</Checkbox>
@@ -1275,14 +1275,26 @@ function gatewayListenerPolicyCount(listener: TrafficGatewayListener) {
 }
 
 function gatewayPolicies(gateway: TrafficGateway) {
-	const { listeners: _listeners, port: _port, tls: _tls, ...policies } = gateway;
-	return policies as Record<string, unknown>;
+	const {
+		listeners: _listeners,
+		port: _port,
+		tls: _tls,
+		bindAddress: _bindAddress,
+		protocol: _protocol,
+		...policies
+	} = gateway;
+	// A null or unset field is not a configured policy.
+	return Object.fromEntries(
+		Object.entries(policies).filter(([, value]) => value != null)
+	) as Record<string, unknown>;
 }
 
 function withoutGatewayPolicies(gateway: TrafficGateway): TrafficGateway {
 	return {
 		listeners: gateway.listeners,
 		port: gateway.port,
+		bindAddress: gateway.bindAddress,
+		protocol: gateway.protocol,
 		tls: gateway.tls
 	};
 }

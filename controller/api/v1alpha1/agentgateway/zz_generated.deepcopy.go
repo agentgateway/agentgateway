@@ -3818,6 +3818,18 @@ func (in *JwtSignAuth) DeepCopyInto(out *JwtSignAuth) {
 			(*out)[key] = *val.DeepCopy()
 		}
 	}
+	if in.ClaimExpressions != nil {
+		in, out := &in.ClaimExpressions, &out.ClaimExpressions
+		*out = make(map[string]CELExpression, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
+	if in.RequiredClaims != nil {
+		in, out := &in.RequiredClaims, &out.RequiredClaims
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.TTL != nil {
 		in, out := &in.TTL, &out.TTL
 		*out = new(Duration)

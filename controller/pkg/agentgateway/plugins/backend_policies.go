@@ -1932,11 +1932,38 @@ func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api
 func buildJwtSignAuthPolicy(ctx PolicyCtx, auth *agentgateway.JwtSignAuth, namespace string) (*api.BackendAuthPolicy, error) {
 	alg := translateJwtSignSigningAlg(auth.Alg)
 	var errs []error
-	// CEL admission validation cannot inspect map[string]JSON fields, so the
-	// signer-reserved claims are enforced here instead.
+	// CEL admission validation cannot inspect map[string]JSON fields, so
+	// reserved claims, cross-map overlap, and requiredClaims membership are
+	// enforced here instead.
 	for _, reserved := range []string{"iat", "exp", "nbf"} {
 		if _, ok := auth.Claims[reserved]; ok {
 			return nil, fmt.Errorf("jwtSign claim %q is reserved for the signer and cannot be configured", reserved)
+		}
+	}
+	claimExpressions := castCELMap(auth.ClaimExpressions, func(key string, expr agentgateway.CELExpression) {
+		errs = append(errs, fmt.Errorf("jwtSign claimExpression %q is not a valid CEL expression: %s", key, expr))
+	})
+	for key := range maps.SeqStable(auth.ClaimExpressions) {
+		switch key {
+		case "iat", "exp", "nbf":
+			return nil, fmt.Errorf("jwtSign claimExpression %q is reserved for the signer and cannot be configured", key)
+		}
+		if key == "" {
+			return nil, fmt.Errorf("jwtSign claimExpressions name must not be empty")
+		}
+		if _, ok := auth.Claims[key]; ok {
+			return nil, fmt.Errorf("jwtSign claim %q is set in both claims and claimExpressions", key)
+		}
+	}
+	for _, required := range auth.RequiredClaims {
+		switch required {
+		case "iat", "exp", "nbf":
+			return nil, fmt.Errorf("jwtSign required claim %q is reserved for the signer and cannot be required", required)
+		}
+		_, inClaims := auth.Claims[required]
+		_, inExpressions := auth.ClaimExpressions[required]
+		if !inClaims && !inExpressions {
+			return nil, fmt.Errorf("jwtSign required claim %q is not configured in claims or claimExpressions", required)
 		}
 	}
 	claims, err := translateJSONValueMap("jwtSign claim", auth.Claims)
@@ -1966,6 +1993,8 @@ func buildJwtSignAuthPolicy(ctx PolicyCtx, auth *agentgateway.JwtSignAuth, names
 		Alg:                   alg,
 		Kid:                   auth.KeyID,
 		Claims:                claims,
+		ClaimExpressions:      claimExpressions,
+		RequiredClaims:        auth.RequiredClaims,
 		AuthorizationLocation: translateAuthorizationLocation(auth.Location),
 	}
 

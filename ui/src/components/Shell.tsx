@@ -30,13 +30,14 @@ import {
 	Sun,
 	UserRound
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/api/base';
 import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { FlowMenuButton } from '@/components/FlowMenu';
+import { preloadEditors } from '@/components/lazyEditor';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
 import { useTheme } from '@/theme';
@@ -76,6 +77,7 @@ export function Shell() {
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
 	const { theme, toggleTheme } = useTheme();
+	useEffect(preloadEditors, []);
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
 		hasMcp: !dumpMode && (sections?.mcp ?? true),

@@ -759,8 +759,7 @@ async fn upsert_config_resources_by_kind(
 	} else {
 		Vec::new()
 	};
-	let mut response =
-		upsert_config_resources(&app, &auth, kind, request, None, create_only).await?;
+	let mut response = upsert_config_resources(&app, &auth, kind, request, None, create_only).await?;
 	for (resource, key) in response.resources.iter_mut().zip(generated) {
 		if let Some(key) = key {
 			resource.value["key"] = key.into();
@@ -812,6 +811,7 @@ async fn upsert_config_resources(
 		} else {
 			None
 		};
+		let mut seen = std::collections::HashSet::new();
 		for resource in &mut prepared {
 			let old = snapshot
 				.resources
@@ -821,7 +821,8 @@ async fn upsert_config_resources(
 			let in_file = file_config.as_ref().is_some_and(|config| {
 				crate::config_store::file_config_resource(config, kind, &id).is_some()
 			});
-			ensure_absent(create_only, kind, &id, old.is_some() || in_file)?;
+			let repeated = !seen.insert(id.clone());
+			ensure_absent(create_only, kind, &id, old.is_some() || in_file || repeated)?;
 			auth.authorize_write(resource, &id, old.map(|old| &old.value))?;
 		}
 

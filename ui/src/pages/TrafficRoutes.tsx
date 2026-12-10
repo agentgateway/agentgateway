@@ -427,7 +427,9 @@ function GatewayRoutesEditorPage() {
 	const tcpRouteQuery = useConfigResourcesByKind('traffic.tcpRoute');
 	const queries = [gatewayQuery, routeQuery, tcpRouteQuery];
 	const isLoading = queries.some(query => query.isLoading);
-	const forbidden = queries.some(query => query.forbidden);
+	// Hidden gateways only limit adding routes; a hidden route kind leaves the other one listed.
+	const gatewaysHidden = gatewayQuery.forbidden;
+	const routesHidden = routeQuery.forbidden && tcpRouteQuery.forbidden;
 	const upsertResource = useUpsertConfigResource();
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
@@ -529,11 +531,11 @@ function GatewayRoutesEditorPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : forbidden ? (
+				) : routesHidden ? (
 					<StatusBanner state="warn" title="Routes are hidden">
-						Your access does not include viewing traffic gateways and routes.
+						Your access does not include viewing traffic routes.
 					</StatusBanner>
-				) : !hasGatewayOptions ? (
+				) : !gatewaysHidden && !hasGatewayOptions ? (
 					<EmptyState
 						title="No traffic gateways configured"
 						description="Add a gateway before attaching routes."
@@ -556,6 +558,7 @@ function GatewayRoutesEditorPage() {
 							<Button
 								type="primary"
 								icon={<RouteIcon size={16} />}
+								disabled={!hasGatewayOptions}
 								onClick={() => openAddRoute(httpGatewayOptions.length ? 'http' : 'tcp')}
 							>
 								Add route
@@ -585,7 +588,8 @@ function GatewayRoutesEditorPage() {
 								title: 'Gateway',
 								key: 'gateway',
 								render: (_, row) =>
-									effectiveGatewayRouteRef(row.route, gateways, row.kind) || 'Unassigned'
+									effectiveGatewayRouteRef(row.route, gateways, row.kind) ||
+									(gatewaysHidden ? '—' : 'Unassigned')
 							},
 							{
 								title: 'Match',

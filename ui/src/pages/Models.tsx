@@ -707,7 +707,9 @@ function ModelEditor(props: {
 	const [reached, setReached] = useState<ModelStepNumber>(step);
 	const warnings = modelWarnings(model);
 	const invalidApiKey = invalidProviderApiKey(model.params?.apiKey);
-	const nameTaken = props.takenNames.includes(model.name.trim());
+	const nameTaken =
+		model.name.trim() !== (props.previousId ? props.initial.name : undefined) &&
+		props.takenNames.includes(model.name.trim());
 	const providerApiKeyError =
 		saveAttempted && invalidApiKey ? 'Enter an API key, or choose No API key.' : null;
 	const policyPatch = buildModelPolicyPatch({
@@ -1006,6 +1008,7 @@ function ModelEditor(props: {
 				onChange: value => {
 					setForm(modelFormFrom(value as LlmModel));
 					merged.reset(value);
+					openStep(3);
 				},
 				empty: makeEmptyModel()
 			}}
@@ -1555,8 +1558,8 @@ function VirtualModelEditor(props: {
 	);
 	const hasInvalidConditionalFallback =
 		strategy === 'conditional' &&
-		conditionalTargets.some(
-			(target, index) => !target.when?.trim() && index !== conditionalTargets.length - 1
+		conditionalTargets.some((target, index) =>
+			target.when == null ? index !== conditionalTargets.length - 1 : !target.when.trim()
 		);
 	const failoverGroups = failoverTargetGroups(failoverTargets);
 	const weightedRows = useRowKeys(weightedTargets.length);
@@ -1839,7 +1842,7 @@ function VirtualModelEditor(props: {
 					<ol className="route-steps">
 						{conditionalTargets.map((target, index) => {
 							// A target without a condition is the fallback; a rule keeps its editor while blank.
-							const isFallback = target.when === undefined;
+							const isFallback = target.when == null;
 							return (
 								<li className="route-step" key={conditionalRows.keys[index]}>
 									<span className="route-step-marker">
@@ -1909,7 +1912,7 @@ function VirtualModelEditor(props: {
 							onClick={() =>
 								setModel(current => {
 									const targets = current.routing.conditional?.targets ?? [];
-									const fallback = targets.findIndex(item => item.when === undefined);
+									const fallback = targets.findIndex(item => item.when == null);
 									const at = fallback < 0 ? targets.length : fallback;
 									const rule = { when: '', model: defaultTarget };
 									return {
@@ -1925,7 +1928,7 @@ function VirtualModelEditor(props: {
 						>
 							Add rule
 						</Button>
-						{conditionalTargets.some(target => target.when === undefined) ? null : (
+						{conditionalTargets.some(target => target.when == null) ? null : (
 							<Button
 								icon={<Plus size={16} />}
 								onClick={() =>
@@ -2115,7 +2118,7 @@ function initialUpstreamMode(model: LlmModel): UpstreamModelMode {
 
 function initialExposeMode(model: LlmModel, upstreamMode: UpstreamModelMode): ExposeMode {
 	if (model.displayName || (model.params?.model && model.transformation?.model)) return 'custom';
-	if (!model.name) return 'all';
+	if (!model.name) return model.params?.model || model.transformation?.model ? 'custom' : 'all';
 	if (model.name === defaultIncomingModelMatch(model.provider) && upstreamMode === 'strip')
 		return 'all';
 	if (!isWildcardModelName(model.name) && upstreamMode === 'incoming') return 'single';

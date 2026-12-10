@@ -2379,11 +2379,11 @@ spec:
               categoryThresholds:
                 hate: 7
 ---
-_err: 'provider discovery is not supported yet'
+_err: 'authorizationEndpoint, tokenEndpoint, and jwks must either all be set or all be omitted'
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
-  name: oidc-discovery
+  name: oidc-partially-explicit
 spec:
   targetRefs:
   - group: gateway.networking.k8s.io
@@ -2393,6 +2393,7 @@ spec:
     oidc:
       provider:
         issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
       client:
         id: my-app
         secretRef:
@@ -2527,3 +2528,21 @@ spec:
       redirectURI: https://app.example.com/oauth/callback
       authorizationParams:
         Redirect_URI: https://evil.example.com/
+---
+_err: 'claimExpressions names must not be empty'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: jwt-sign-claim-expression-empty-name
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: dummy
+  backend:
+    auth:
+      jwtSign:
+        signingKeyRef:
+          name: jwt-sign-secret
+        claimExpressions:
+          "": request.path

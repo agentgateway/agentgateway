@@ -46,8 +46,9 @@ samp,
 .yaml-block,
 .mono-input,
 .target-prefix,
-.monaco-editor,
-.monaco-editor * {
+/* :root outranks Monaco's single-class rules, whose CSS loads later. */
+:root .monaco-editor,
+:root .monaco-editor * {
 	font-variant-ligatures: none;
 	font-feature-settings:
 		'liga' 0,
@@ -726,6 +727,12 @@ td.row-actions > * + * {
 
 .drawer-header.ant-drawer-header {
 	padding: 18px 20px;
+}
+
+.drawer-title {
+	display: flex;
+	align-items: center;
+	gap: 12px;
 }
 
 .drawer-header h3 {
@@ -5711,6 +5718,28 @@ textarea {
 	overflow: hidden;
 	border: 1px solid var(--line-strong);
 	border-radius: 8px;
+}
+
+.editor-loading {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.editor-loading.editor-load-error {
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	padding: 4px 12px;
+	text-align: center;
+}
+
+/* Let the shortest editor grow so a wrapped error row isn't clipped. */
+.editor-wrap.mini.remote-entry-expression:has(> .editor-load-error) {
+	height: auto;
+	min-height: 48px;
 }
 
 .editor-wrap.short {
