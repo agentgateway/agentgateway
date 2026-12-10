@@ -72,7 +72,7 @@ export function NextSteps(props: {
 				const Icon = pageIcons[dest.icon] ?? BookOpen;
 				return (
 					<ButtonLink
-						key={`${dest.to}#${dest.hash ?? ''}`}
+						key={`${dest.to}?${new URLSearchParams(dest.search)}#${dest.hash ?? ''}`}
 						size="small"
 						icon={<Icon size={14} />}
 						to={dest.to}

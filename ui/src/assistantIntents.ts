@@ -55,7 +55,8 @@ const llmOff = (blocks: Block[]) =>
 		'llm-off',
 		ctx => !ctx.llm,
 		() => [text('Switch on the LLM area first. It takes one click on the next page.'), ...blocks],
-		['start']
+		['start'],
+		true
 	);
 
 const mcpOff = (blocks: Block[]) =>
@@ -63,7 +64,8 @@ const mcpOff = (blocks: Block[]) =>
 		'mcp-off',
 		ctx => !ctx.mcp,
 		() => [text('Switch on the MCP area first. It takes one click on the next page.'), ...blocks],
-		['start']
+		['start'],
+		true
 	);
 
 const noModels = (blocks: Block[], followUps: string[] = ['models.add']) =>
@@ -191,7 +193,8 @@ const startLlm: Intent = {
 				steps('Add a model.', 'Send it a test message.', 'Create a key for your app.'),
 				links(['addModel'], 'quickstart/llm/')
 			],
-			['models.add', 'playground.try', 'keys.create']
+			['models.add', 'playground.try', 'keys.create'],
+			true
 		),
 		variant(
 			'has-models',
@@ -588,7 +591,9 @@ const keysCreate: Intent = {
 						: 'You have no keys yet.'
 				),
 				steps(
-					'Open Virtual API Keys and choose New key.',
+					...(ctx.keyMode == null
+						? ['Open Virtual API Keys and choose Enable API key auth. Save it.', 'Choose New key.']
+						: ['Open Virtual API Keys and choose New key.']),
 					'Name it after the app or person.',
 					'Copy the key when it shows. You only see it once.'
 				),
@@ -612,8 +617,12 @@ const keysCreate: Intent = {
 		{
 			...always(
 				'default',
-				() => [
-					text('Open Virtual API Keys and choose New key. Copy the key when it shows.'),
+				ctx => [
+					text(
+						ctx.keyMode == null
+							? 'Open Virtual API Keys. If it shows Enable API key auth, choose it and save. Then choose New key and copy the key when it shows.'
+							: 'Open Virtual API Keys and choose New key. Copy the key when it shows.'
+					),
 					links(['keys'], 'llm/cost-controls/virtual-keys/')
 				],
 				['client.connect', 'keys.require', 'playground.try']
@@ -653,14 +662,30 @@ const keysRequire: Intent = {
 				text('Create a key first, or every request will be turned away.'),
 				links(['keys'], 'configuration/security/authentication/apikey-authn/')
 			],
-			['keys.create', 'trouble.401']
+			['keys.create', 'trouble.401'],
+			true
+		),
+		// keyMode and keys both null: the policy is unknown, so no warning.
+		variant(
+			'unknown',
+			ctx => ctx.keyMode == null && ctx.keys == null,
+			() => [
+				text('Open Virtual API Keys and set Validation mode to Strict.'),
+				links(['keys'], 'configuration/security/authentication/apikey-authn/')
+			],
+			['keys.create', 'trouble.401'],
+			true
 		),
 		{
 			...always(
 				'not-strict',
-				() => [
+				ctx => [
 					card('warn', 'Requests without a key still get through.'),
-					text('Open Virtual API Keys, choose Settings, and set Validation mode to Strict.'),
+					text(
+						ctx.keyMode == null
+							? 'Open Virtual API Keys, choose Enable API key auth, and set Validation mode to Strict.'
+							: 'Open Virtual API Keys, choose Settings, and set Validation mode to Strict.'
+					),
 					links(['keys'], 'configuration/security/authentication/apikey-authn/')
 				],
 				['keys.create', 'trouble.401']
@@ -942,7 +967,8 @@ const policiesCors: Intent = {
 				),
 				links(['llmPolicies'], 'configuration/security/cors/')
 			],
-			['trouble.cors']
+			['trouble.cors'],
+			true
 		),
 		always(
 			'allowed',
@@ -1560,7 +1586,7 @@ const trouble401: Intent = {
 	id: 'trouble.401',
 	area: 'trouble',
 	title: 'I get 401 Unauthorized',
-	phrases: ['401', 'unauthorized', 'invalid key', 'authentication failed', 'forbidden', '403'],
+	phrases: ['401', 'unauthorized', 'invalid key', 'authentication failed'],
 	variants: [
 		variant(
 			'strict',
@@ -1568,6 +1594,18 @@ const trouble401: Intent = {
 			() => [
 				text(
 					'Your gateway requires a virtual API key. Send it as `Authorization: Bearer <key>`. Check the key still exists.'
+				),
+				text('Logs show which side said no.'),
+				links(['keys', 'models', 'logs'], 'configuration/security/authentication/apikey-authn/')
+			],
+			['keys.create', 'keys.lost', 'logs.see']
+		),
+		variant(
+			'optional',
+			ctx => ctx.keyMode === 'optional',
+			() => [
+				text(
+					'Your gateway checks a key when one is sent. Check the key still exists, or remove it.'
 				),
 				text('Logs show which side said no.'),
 				links(['keys', 'models', 'logs'], 'configuration/security/authentication/apikey-authn/')
@@ -1698,7 +1736,8 @@ const troubleCors: Intent = {
 				text('Open Chat Playground and choose Apply CORS.'),
 				links(['playground', 'llmPolicies'], 'configuration/security/cors/')
 			],
-			['policies.cors', 'playground.try']
+			['policies.cors', 'playground.try'],
+			true
 		),
 		always(
 			'unreachable',

@@ -122,7 +122,7 @@ test('typed questions find answers or fall back', async ({ page }) => {
 	await launcher.click();
 	await ask(page, 'why is my request 401');
 	await expect(panel.locator('.assistant-user').last()).toHaveText('why is my request 401');
-	await expect(lastReply).toContainText('Your gateway does not require a key');
+	await expect(lastReply).toContainText('Your gateway checks a key when one is sent.');
 
 	await ask(page, 'asdf qwer');
 	await expect(lastReply).toContainText("I don't have an answer for that yet.");
@@ -196,9 +196,13 @@ test('the keyboard opens and closes the panel', async ({ page }) => {
 	await expect(launcher).toBeFocused();
 
 	await page.goto('/raw-config');
-	const editor = page.locator('.monaco-editor').first();
-	await editor.click();
-	await page.keyboard.press('Control+/');
+	const firstLine = page.locator('.monaco-editor .view-line').first();
+	await firstLine.click();
+	await expect(page.locator('.monaco-editor :focus')).toHaveCount(1);
+	await page.keyboard.press('ControlOrMeta+/');
+	// Typing still reaches the editor, so the shortcut left focus there.
+	await page.keyboard.type('zq');
+	await expect(firstLine).toContainText('zq');
 	await expect(launcher).toHaveAttribute('aria-expanded', 'false');
 	await expect(panel).toBeHidden();
 });

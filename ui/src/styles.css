@@ -316,7 +316,8 @@ a {
 .app-shell .topbar {
 	position: sticky;
 	top: 0;
-	z-index: 2;
+	/* Above the guide panel (900) so its menus open over it; below antd overlays (1000+). */
+	z-index: 901;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -6930,16 +6931,14 @@ a.assistant-stat:active {
 	outline-offset: 1px;
 }
 
+/* Keeps one row of height while the chips load, so the log does not jump. */
 .assistant-suggestions {
 	display: flex;
 	flex: none;
 	flex-wrap: wrap;
 	gap: 6px;
-	padding: 0 14px;
-}
-
-.assistant-suggestions:not(:empty) {
-	padding-top: 10px;
+	min-height: 39px;
+	padding: 10px 14px 0;
 	border-top: 1px solid var(--line);
 }
 
@@ -6961,10 +6960,6 @@ a.assistant-stat:active {
 	flex: none;
 	gap: 8px;
 	padding: 10px 14px 14px;
-}
-
-.assistant-suggestions:empty + .assistant-input {
-	border-top: 1px solid var(--line);
 }
 
 .assistant-panel .sr-only {

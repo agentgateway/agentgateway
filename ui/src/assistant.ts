@@ -100,16 +100,7 @@ export type Block =
 	| { type: 'diagram'; name: string }
 	| { type: 'choices'; intents: string[] };
 
-const blockTypes = new Set<Block['type']>([
-	'text',
-	'steps',
-	'status',
-	'links',
-	'checklist',
-	'stats',
-	'diagram',
-	'choices'
-]);
+const blockStates = new Set<unknown>(['ok', 'warn', 'bad', 'info']);
 
 /** What a reply can read besides the facts. */
 export type ReplyEnv = {
@@ -419,6 +410,7 @@ function nextVariants(registry: Registry): Variant[] {
 	return registry.nextSteps.map(rule => ({
 		id: `rule-${rule.intent}`,
 		when: ctx => nextRule(registry, ctx) === rule,
+		edits: rule.intent !== 'status' && rule.intent !== 'page.about',
 		blocks: (ctx, env) => [
 			...(rule.blocks?.(ctx) ?? [
 				{ type: 'text' as const, text: 'Try this next.' },
@@ -550,6 +542,21 @@ function phraseScore(input: string[], phrase: string[]) {
 	return 0;
 }
 
+/** 2 for the same word, 1 for one typo (a swap, or one letter off in words of 4+ letters). */
+function wordScore(a: string, b: string) {
+	if (a === b) return 2;
+	if (Math.min(a.length, b.length) < 3 || Math.abs(a.length - b.length) > 1) return 0;
+	let i = 0;
+	while (a[i] === b[i]) i++;
+	const sameLength = a.length === b.length;
+	if (sameLength && a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)) {
+		return 1;
+	}
+	if (Math.min(a.length, b.length) < 4) return 0;
+	const [long, short] = a.length >= b.length ? [a, b] : [b, a];
+	return long.slice(i + 1) === short.slice(sameLength ? i + 1 : i) ? 1 : 0;
+}
+
 export function matchIntent(text: string, registry: Registry, ctx: AssistantContext): MatchResult {
 	const input = normalise(text);
 	const scored = registry.intents
@@ -580,13 +587,22 @@ export function matchIntent(text: string, registry: Registry, ctx: AssistantCont
 	if (!top || top.score < 3) {
 		const near = registry.intents
 			.filter(intent => intentVisible(registry, intent, ctx) && !intent.typedOnly)
-			.filter(intent =>
-				[intent.title, ...intent.phrases].some(phrase =>
-					normalise(phrase).some(word => input.includes(word))
+			.map((intent, order) => ({
+				id: intent.id,
+				order,
+				score: Math.max(
+					...[intent.title, ...intent.phrases].map(phrase =>
+						normalise(phrase).reduce(
+							(sum, word) => sum + Math.max(0, ...input.map(typed => wordScore(typed, word))),
+							0
+						)
+					)
 				)
-			)
+			}))
+			.filter(item => item.score > 0)
+			.sort((a, b) => b.score - a.score || a.order - b.order)
 			.slice(0, 3)
-			.map(intent => intent.id);
+			.map(item => item.id);
 		return { kind: 'none', near };
 	}
 	const second = scored[1];
@@ -686,16 +702,19 @@ export function resolveLinks(registry: Registry, keys: string[], ctx: AssistantC
 	for (const key of unique(keys)) {
 		const dest = resolveDestination(registry, key, ctx);
 		if (dest) {
-			if (!links.some(link => link.to === dest.to && link.hash === dest.hash)) links.push(dest);
+			const search = JSON.stringify(dest.search);
+			if (
+				!links.some(
+					link =>
+						link.to === dest.to && link.hash === dest.hash && JSON.stringify(link.search) === search
+				)
+			)
+				links.push(dest);
 		} else if (registry.destinations[key] && !(ctx.dump && !registry.destinations[key].dump)) {
 			denied += 1;
 		}
 	}
 	return { links, deniedAll: keys.length > 0 && links.length === 0 && denied > 0 };
-}
-
-export function count(value: number, word: string, plural = `${word}s`) {
-	return `${value} ${value === 1 ? word : plural}`;
 }
 
 function unique<T>(values: T[]) {
@@ -754,10 +773,39 @@ function validMessage(message: StoredMessage) {
 	return (
 		message.role === 'assistant' &&
 		typeof message.intent === 'string' &&
-		Array.isArray(message.followUps) &&
+		strings(message.followUps) &&
 		Array.isArray(message.blocks) &&
-		message.blocks.every(block => blockTypes.has(block?.type))
+		message.blocks.every(validBlock)
 	);
+}
+
+const strings = (value: unknown) =>
+	Array.isArray(value) && value.every(item => typeof item === 'string');
+const optionalString = (value: unknown) => value === undefined || typeof value === 'string';
+
+function validBlock(block: Block) {
+	switch (block?.type) {
+		case 'text':
+			return typeof block.text === 'string';
+		case 'steps':
+		case 'checklist':
+		case 'stats':
+			return strings(block.items);
+		case 'status':
+			return (
+				blockStates.has(block.state) &&
+				typeof block.title === 'string' &&
+				optionalString(block.text)
+			);
+		case 'links':
+			return strings(block.to) && optionalString(block.docs) && optionalString(block.docsLabel);
+		case 'choices':
+			return strings(block.intents);
+		case 'diagram':
+			return typeof block.name === 'string';
+		default:
+			return false;
+	}
 }
 
 export function capMessages(messages: StoredMessage[]) {

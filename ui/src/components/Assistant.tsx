@@ -2,11 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { Button, Input, type InputRef } from 'antd';
 import {
+	BookOpen,
 	ChevronRight,
 	Circle,
 	CircleCheck,
 	CircleX,
+	FileQuestionMark,
 	Info,
+	LayoutList,
 	LifeBuoy,
 	type LucideIcon,
 	MessageCircleQuestionMark,
@@ -21,7 +24,6 @@ import {
 	type KeyboardEvent,
 	useEffect,
 	useLayoutEffect,
-	useMemo,
 	useRef,
 	useState,
 	useSyncExternalStore
@@ -35,6 +37,7 @@ import {
 	type Block,
 	type BlockState,
 	buildRegistry,
+	capMessages,
 	chatForUser,
 	emptyChat,
 	feedbackUrl,
@@ -58,6 +61,7 @@ import { Tooltip } from '@/components/Primitives';
 import { corsNeedsUpdate } from '@/cors';
 import { llmGatewayOrigin, mcpGatewayUrl } from '@/gatewayUrls';
 import {
+	runtimeConfigError,
 	useConfigDumpMode,
 	useConfigResourcesByKind,
 	useRawGatewayConfig,
@@ -81,7 +85,8 @@ function readStoredChat() {
 }
 
 function setChat(update: (current: StoredChat) => StoredChat) {
-	chat = update(chat);
+	const next = update(chat);
+	chat = { ...next, messages: capMessages(next.messages) };
 	try {
 		localStorage.setItem(storageKey, serializeChat(chat));
 	} catch {
@@ -138,6 +143,15 @@ const areaIcons: Record<AreaKey, LucideIcon> = {
 	meta: MessageCircleQuestionMark
 };
 
+// Meta intents share an area, so each gets its own icon.
+const intentIcons: Record<string, LucideIcon> = {
+	topics: LayoutList,
+	'page.about': FileQuestionMark,
+	docs: BookOpen,
+	about: Info,
+	feedback: MessageSquarePlus
+};
+
 const stateIcons: Record<BlockState, LucideIcon> = {
 	ok: CircleCheck,
 	warn: TriangleAlert,
@@ -158,6 +172,14 @@ const countOf = (query: CountQuery) =>
 function addCounts(...values: Array<number | null>) {
 	const known = values.filter((value): value is number => value != null);
 	return known.length ? known.reduce((sum, value) => sum + value, 0) : null;
+}
+
+// fetch throws a TypeError when the gateway does not answer at all.
+function plainError(error: Error | null | undefined) {
+	if (!error) return null;
+	return error instanceof TypeError
+		? 'The gateway did not answer. Check it is running.'
+		: error.message;
 }
 
 /** The facts replies read. Mounted only while the panel is open, so a closed panel costs nothing. */
@@ -200,8 +222,7 @@ function useAssistantContext(reg: Registry): AssistantContext {
 		gateway,
 		route,
 		tcpRoute,
-		raw,
-		logs
+		raw
 	];
 	const policies = llmPolicy.forbidden ? null : (llmPolicy.data?.resources ?? null);
 	const policy = (id: string) => policies?.find(resource => resource.id === id)?.value;
@@ -214,12 +235,16 @@ function useAssistantContext(reg: Registry): AssistantContext {
 	const user = runtime.data?.user;
 	const llmSameOrigin = endpoints?.llm?.kind === 'sameOrigin';
 	return {
-		loading: runtime.isLoading || mode.isLoading || queries.some(query => query.isLoading),
-		error:
-			(
-				runtime.error ??
+		loading:
+			runtime.isLoading ||
+			mode.isLoading ||
+			logs.isLoading ||
+			queries.some(query => query.isLoading),
+		error: plainError(
+			runtime.error ??
+				(dump ? null : runtimeConfigError(runtime.data)) ??
 				queries.find(query => query.error && !('forbidden' in query && query.forbidden))?.error
-			)?.message ?? null,
+		),
 		path,
 		dump,
 		readOnly: runtime.data?.ui.configStoreMode === 'readOnly',
@@ -322,7 +347,7 @@ function PanelBody() {
 	const [pending, setPending] = useState<Pending | null>(null);
 	const input = useRef<InputRef>(null);
 	const log = useRef<HTMLDivElement>(null);
-	const greeting = useMemo(() => resolveReply('greeting', reg, ctx), [reg, ctx]);
+	const greeting = resolveReply('greeting', reg, ctx);
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant');
 	const last = lastReply?.role === 'assistant' ? lastReply : greeting;
 	const suggested = ctx.loading || pending ? [] : suggestions(reg, ctx, last);
@@ -362,6 +387,7 @@ function PanelBody() {
 	});
 
 	function ask(text: string, request: Pending) {
+		if (pending) return;
 		const message: StoredMessage = { id: messageId(), role: 'user', text, at: Date.now() };
 		setChat(current => ({ ...current, messages: [...current.messages, message] }));
 		if (ctx.loading) setPending(request);
@@ -376,7 +402,7 @@ function PanelBody() {
 	function submit(event: FormEvent) {
 		event.preventDefault();
 		const text = draft.trim();
-		if (!text) return;
+		if (!text || pending) return;
 		setDraft('');
 		ask(text, { kind: 'text', text });
 	}
@@ -411,7 +437,11 @@ function PanelBody() {
 					</StatusCard>
 				) : null}
 				{messages.length === 0 ? (
-					<AssistantMessage blocks={greeting.blocks} view={view} />
+					ctx.loading ? (
+						<Skeleton />
+					) : ctx.error ? null : (
+						<AssistantMessage blocks={greeting.blocks} view={view} />
+					)
 				) : (
 					messages.map(message =>
 						message.role === 'user' ? (
@@ -423,9 +453,7 @@ function PanelBody() {
 						)
 					)
 				)}
-				{pending ? (
-					<div className="assistant-skeleton" role="status" aria-label="Checking your setup" />
-				) : null}
+				{pending ? <Skeleton /> : null}
 			</div>
 			<div className="assistant-suggestions">
 				{suggested.map(id => (
@@ -446,7 +474,7 @@ function PanelBody() {
 						type="primary"
 						htmlType="submit"
 						aria-label="Send"
-						disabled={!draft.trim()}
+						disabled={!draft.trim() || pending != null}
 						icon={<Send size={16} />}
 					/>
 				</Tooltip>
@@ -483,6 +511,14 @@ function PanelBody() {
 // #endregion
 
 // #region Blocks
+
+function Skeleton() {
+	return (
+		<div className="assistant-skeleton" role="status">
+			<span className="sr-only">Checking your setup</span>
+		</div>
+	);
+}
 
 type View = { reg: Registry; ctx: AssistantContext; onIntent: (id: string) => void };
 
@@ -726,7 +762,7 @@ function DiagramView({ name, view }: { name: string; view: View }) {
 function IntentButton(props: { id: string; view: View; className: string }) {
 	const intent = props.view.reg.byId.get(props.id);
 	if (!intent) return null;
-	const Icon = areaIcons[intent.area];
+	const Icon = intentIcons[intent.id] ?? areaIcons[intent.area];
 	return (
 		<button
 			type="button"

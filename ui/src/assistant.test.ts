@@ -156,6 +156,24 @@ test('nonsense finds nothing and a lone word offers choices', () => {
 	);
 });
 
+test('a typo still offers the close topics', () => {
+	const offered = (text: string) => {
+		const result = matchIntent(text, registry, ctx({ path: '/' }));
+		return result.kind === 'match'
+			? [result.id]
+			: result.kind === 'choose'
+				? result.ids
+				: result.near;
+	};
+	const guardrail = offered('guardrial');
+	assert.ok(
+		guardrail.includes('guardrails.about') || guardrail.includes('guardrails.add'),
+		JSON.stringify(guardrail)
+	);
+	assert.ok(offered('provder').includes('models.providers'), JSON.stringify(offered('provder')));
+	assert.equal(offered('virtual kyes')[0], 'keys.about');
+});
+
 test('hidden intents never match', () => {
 	const dump = ctx({ dump: true, llm: false, mcp: false });
 	assert.notDeepEqual(matchIntent('Add a model', registry, dump), {
@@ -399,8 +417,26 @@ test('a bad stored chat loads as empty', () => {
 	const empty = parseChat(null);
 	assert.deepEqual(parseChat('{not json'), empty);
 	assert.deepEqual(parseChat(JSON.stringify({ ...chat, v: 2 })), empty);
-	const badBlock = { ...messages[1], blocks: [{ type: 'video' }] };
-	assert.deepEqual(parseChat(JSON.stringify({ ...chat, messages: [badBlock] })), empty);
+	const badBlocks = [
+		{ type: 'video' },
+		{ type: 'text' },
+		{ type: 'steps', items: 'one' },
+		{ type: 'checklist', items: [1] },
+		{ type: 'stats' },
+		{ type: 'links', to: 'keys' },
+		{ type: 'choices', intents: null },
+		{ type: 'diagram', name: 3 },
+		{ type: 'status', state: 'fine', title: 'Hi' },
+		{ type: 'status', state: 'ok' }
+	];
+	for (const block of badBlocks) {
+		const message = { ...messages[1], blocks: [block] };
+		assert.deepEqual(
+			parseChat(JSON.stringify({ ...chat, messages: [message] })),
+			empty,
+			JSON.stringify(block)
+		);
+	}
 });
 
 test('the oldest messages go past the cap', () => {
