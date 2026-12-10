@@ -1,4 +1,13 @@
-import { Bot, Cloud, CloudCog, FileCode2, KeyRound, Server, ShieldCheck } from 'lucide-react';
+import {
+	Bot,
+	Cloud,
+	CloudCog,
+	FileCode2,
+	FileSignature,
+	KeyRound,
+	Server,
+	ShieldCheck
+} from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
@@ -9,6 +18,11 @@ import type { BackendAuth } from '@/gateway-config';
 import { AwsFields, awsDraftFrom, awsDraftToValue } from '@/policies/backendAuth/aws';
 import { AzureFields, azureDraftFrom, azureDraftToValue } from '@/policies/backendAuth/azure';
 import { GcpFields, gcpDraftFrom, gcpDraftToValue } from '@/policies/backendAuth/gcp';
+import {
+	JwtSignFields,
+	jwtSignDraftFrom,
+	jwtSignDraftToValue
+} from '@/policies/backendAuth/jwtSign';
 import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
 import {
 	PassthroughFields,
@@ -47,6 +61,11 @@ const methods = {
 		from: azureDraftFrom,
 		to: (draft: ReturnType<typeof azureDraftFrom>) => ({ azure: azureDraftToValue(draft) }),
 		Fields: AzureFields
+	},
+	jwtSign: {
+		from: jwtSignDraftFrom,
+		to: (draft: ReturnType<typeof jwtSignDraftFrom>) => ({ jwtSign: jwtSignDraftToValue(draft) }),
+		Fields: JwtSignFields
 	},
 	copilot: {
 		from: () => null,
@@ -91,6 +110,12 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		icon: <CloudCog size={16} />
 	},
 	{
+		value: 'jwtSign',
+		label: 'JWT signing',
+		description: 'Sign a short-lived JWT with a private key on each request.',
+		icon: <FileSignature size={16} />
+	},
+	{
 		value: 'copilot',
 		label: 'GitHub Copilot',
 		description: 'Authenticate to GitHub Copilot.',
@@ -100,7 +125,7 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		value: 'raw',
 		label: 'Raw YAML',
 		description:
-			'Edit the policy YAML directly, with schema autocompletion. Use for JWT signing, OAuth token exchange, and cross-app access.',
+			'Edit the policy YAML directly, with schema autocompletion. Use for OAuth token exchange and cross-app access.',
 		icon: <FileCode2 size={16} />
 	}
 ];
@@ -246,6 +271,7 @@ function draftsFrom(value: unknown): Drafts {
 		gcp: methods.gcp.from(own('gcp')),
 		aws: methods.aws.from(own('aws')),
 		azure: methods.azure.from(own('azure')),
+		jwtSign: methods.jwtSign.from(own('jwtSign')),
 		copilot: methods.copilot.from()
 	};
 }
