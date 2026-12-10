@@ -3582,7 +3582,11 @@ impl serde::Serialize for Target {
 
 impl From<(&str, u16)> for Target {
 	fn from((host, port): (&str, u16)) -> Self {
-		match host.parse::<IpAddr>() {
+		let ip = host
+			.strip_prefix('[')
+			.and_then(|h| h.strip_suffix(']'))
+			.unwrap_or(host);
+		match ip.parse::<IpAddr>() {
 			Ok(target) => Target::Address(SocketAddr::new(target, port)),
 			Err(_) => Target::Hostname(host.into(), port),
 		}
@@ -4042,6 +4046,14 @@ InvalidKeyData
 		let json = serde_json::to_value(&target).unwrap();
 		let target: Target = serde_json::from_value(json).unwrap();
 		assert_eq!(target.to_string(), "[::1]:8080");
+	}
+
+	#[test]
+	fn test_target_from_bracketed_ipv6() {
+		assert_eq!(
+			Target::from(("[::1]", 80)),
+			Target::Address("[::1]:80".parse().unwrap())
+		);
 	}
 
 	#[test]
