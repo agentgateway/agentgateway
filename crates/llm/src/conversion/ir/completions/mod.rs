@@ -1391,6 +1391,8 @@ pub mod reply {
 						}
 						signatures.push(signature);
 					},
+					// Chat Completions has no field for encrypted reasoning.
+					ReplyPart::RedactedReasoning { .. } => self.dropped.unsupported("redacted_reasoning"),
 					ReplyPart::ToolCall {
 						id,
 						name,

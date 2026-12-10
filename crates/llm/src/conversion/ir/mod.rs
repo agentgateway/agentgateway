@@ -451,6 +451,10 @@ pub enum ReplyPart {
 		text: String,
 		signature: String,
 	},
+	/// Reasoning the provider encrypted, which a later turn must replay as is.
+	RedactedReasoning {
+		data: String,
+	},
 	ToolCall {
 		id: String,
 		name: String,
@@ -464,6 +468,10 @@ pub enum ReplyPart {
 pub struct ToolArguments(pub String);
 
 impl ToolArguments {
+	pub fn into_text(self) -> String {
+		self.0
+	}
+
 	/// The arguments as an object; empty or `null` arguments mean no input.
 	pub fn to_object(&self) -> Option<Value> {
 		if self.0.trim().is_empty() {

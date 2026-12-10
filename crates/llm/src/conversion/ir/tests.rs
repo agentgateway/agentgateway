@@ -935,10 +935,10 @@ fn records_messages_to_completions_reply_drops() {
 			.map(|dropped| (dropped.path.as_str(), dropped.reason))
 			.collect::<Vec<_>>(),
 		vec![
-			("content[0]", DropReason::Unread),
 			("content[1].citations[1]", DropReason::Unread),
 			("content[2]", DropReason::Unread),
 			("stop_sequence", DropReason::Unsupported),
+			("redacted_reasoning", DropReason::Unsupported),
 			("citations", DropReason::Unsupported),
 		]
 	);

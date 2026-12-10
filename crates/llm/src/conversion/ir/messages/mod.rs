@@ -1229,6 +1229,9 @@ pub mod reply {
 						text: thinking,
 						signature,
 					},
+					messages::ContentBlock::RedactedThinking { data } => {
+						ReplyPart::RedactedReasoning { data }
+					},
 					messages::ContentBlock::ToolUse {
 						id, name, input, ..
 					} => ReplyPart::ToolCall {
@@ -1236,8 +1239,7 @@ pub mod reply {
 						name,
 						arguments: ToolArguments(input.to_string()),
 					},
-					messages::ContentBlock::RedactedThinking { .. }
-					| messages::ContentBlock::ServerToolUse { .. }
+					messages::ContentBlock::ServerToolUse { .. }
 					| messages::ContentBlock::WebSearchToolResult { .. }
 					| messages::ContentBlock::ToolResult { .. }
 					| messages::ContentBlock::Image(_)
@@ -1451,6 +1453,7 @@ pub mod reply {
 					thinking: text,
 					signature,
 				},
+				ReplyPart::RedactedReasoning { data } => messages::ContentBlock::RedactedThinking { data },
 				ReplyPart::ToolCall {
 					id,
 					name,
