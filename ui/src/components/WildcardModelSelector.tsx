@@ -1,6 +1,7 @@
 import { Input } from 'antd';
 
 import { CatalogModelSelector } from '@/components/CatalogModelSelector';
+import { tr } from '@/i18n';
 import {
 	wildcardCatalogPrefix,
 	wildcardMatchesModel,
@@ -34,7 +35,7 @@ export function WildcardModelSelector(props: {
 					aria-describedby={props['aria-describedby']}
 					value={value}
 					onChange={event => onChange(event.target.value)}
-					placeholder="Model name"
+					placeholder={tr('components.wildcardModel.placeholder')}
 				/>
 			) : (
 				<CatalogModelSelector

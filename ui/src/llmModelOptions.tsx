@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { providerReferenceName } from '@/config';
+import { tr } from '@/i18n';
 import { modelProviderLabel, resolveModelName } from '@/modelResolution';
 import type { LlmConfig, LlmModel, LlmVirtualModel, ProviderName } from '@/types';
 
@@ -35,15 +36,18 @@ export function llmModelOptions(llm: LlmConfig | null | undefined): LlmModelOpti
 				model
 			};
 		}),
-		...virtualModels.map(model => ({
-			kind: 'virtual' as const,
-			name: model.name,
-			label: model.name,
-			description: 'Virtual model',
-			icon: <GitBranch size={16} />,
-			searchText: `${model.name} virtual model`,
-			virtualModel: model
-		}))
+		...virtualModels.map(model => {
+			const virtualLabel = tr('components.modelOptions.virtualModel');
+			return {
+				kind: 'virtual' as const,
+				name: model.name,
+				label: model.name,
+				description: virtualLabel,
+				icon: <GitBranch size={16} />,
+				searchText: `${model.name} virtual model ${virtualLabel}`,
+				virtualModel: model
+			};
+		})
 	];
 }
 

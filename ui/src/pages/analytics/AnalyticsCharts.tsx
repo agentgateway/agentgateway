@@ -11,22 +11,94 @@ import {
 } from 'recharts';
 
 import { formatNumber } from '@/components/Primitives';
+import { type AppLanguage, currentLanguage, tr } from '@/i18n';
 import type { AnalyticsGroup, AnalyticsTimeBucket, LogFilters, TimeRange } from '@/types';
 
 export type AnalyticsDimension = 'model' | 'user' | 'group' | 'provider' | 'userAgent';
 export type AnalyticsMeasure = 'tokens' | 'cost' | 'requests';
 
-export const ANALYTICS_DIMENSIONS: Array<{
-	value: AnalyticsDimension;
-	label: string;
-	filterLabel: string;
-}> = [
-	{ value: 'model', label: 'Model', filterLabel: 'Models' },
-	{ value: 'user', label: 'User', filterLabel: 'Users' },
-	{ value: 'group', label: 'Group', filterLabel: 'Groups' },
-	{ value: 'provider', label: 'Provider', filterLabel: 'Providers' },
-	{ value: 'userAgent', label: 'User agent', filterLabel: 'User agents' }
+export const ANALYTICS_DIMENSIONS: ReadonlyArray<{ value: AnalyticsDimension }> = [
+	{ value: 'model' },
+	{ value: 'user' },
+	{ value: 'group' },
+	{ value: 'provider' },
+	{ value: 'userAgent' }
 ];
+
+export function analyticsDimensionLabel(dimension: AnalyticsDimension) {
+	switch (dimension) {
+		case 'model':
+			return tr('llmOps.analytics.dimensionModel');
+		case 'user':
+			return tr('llmOps.analytics.dimensionUser');
+		case 'group':
+			return tr('llmOps.analytics.dimensionGroup');
+		case 'provider':
+			return tr('llmOps.analytics.dimensionProvider');
+		case 'userAgent':
+			return tr('llmOps.analytics.dimensionUserAgent');
+	}
+}
+
+export function analyticsDimensionLowerLabel(dimension: AnalyticsDimension) {
+	switch (dimension) {
+		case 'model':
+			return tr('llmOps.analytics.dimensionModelLower');
+		case 'user':
+			return tr('llmOps.analytics.dimensionUserLower');
+		case 'group':
+			return tr('llmOps.analytics.dimensionGroupLower');
+		case 'provider':
+			return tr('llmOps.analytics.dimensionProviderLower');
+		case 'userAgent':
+			return tr('llmOps.analytics.dimensionUserAgentLower');
+	}
+}
+
+export function analyticsDimensionFilterLabel(dimension: AnalyticsDimension) {
+	switch (dimension) {
+		case 'model':
+			return tr('llmOps.analytics.dimensionModels');
+		case 'user':
+			return tr('llmOps.analytics.dimensionUsers');
+		case 'group':
+			return tr('llmOps.analytics.dimensionGroups');
+		case 'provider':
+			return tr('llmOps.analytics.dimensionProviders');
+		case 'userAgent':
+			return tr('llmOps.analytics.dimensionUserAgents');
+	}
+}
+
+export function analyticsDimensionAllLabel(dimension: AnalyticsDimension) {
+	switch (dimension) {
+		case 'model':
+			return tr('llmOps.analytics.allModels');
+		case 'user':
+			return tr('llmOps.analytics.allUsers');
+		case 'group':
+			return tr('llmOps.analytics.allGroups');
+		case 'provider':
+			return tr('llmOps.analytics.allProviders');
+		case 'userAgent':
+			return tr('llmOps.analytics.allUserAgents');
+	}
+}
+
+export function analyticsDimensionSearchLabel(dimension: AnalyticsDimension) {
+	switch (dimension) {
+		case 'model':
+			return tr('llmOps.analytics.searchModel');
+		case 'user':
+			return tr('llmOps.analytics.searchUser');
+		case 'group':
+			return tr('llmOps.analytics.searchGroup');
+		case 'provider':
+			return tr('llmOps.analytics.searchProvider');
+		case 'userAgent':
+			return tr('llmOps.analytics.searchUserAgent');
+	}
+}
 
 export function AnalyticsTimelineChart(props: {
 	data: AnalyticsTimelineRow[];
@@ -37,7 +109,7 @@ export function AnalyticsTimelineChart(props: {
 	return (
 		<div className="analytics-chart-frame">
 			{props.data.length ? null : (
-				<div className="activity-empty">No analytics in the selected window.</div>
+				<div className="activity-empty">{tr('llmOps.analytics.emptyWindow')}</div>
 			)}
 			<ResponsiveContainer width="100%" height="100%">
 				<RechartsBarChart data={props.data} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
@@ -100,7 +172,7 @@ export function AnalyticsBreakdownChart(props: {
 	return (
 		<div className="analytics-chart-frame compact horizontal breakdown">
 			{props.data.length ? null : (
-				<div className="activity-empty">No analytics in the selected window.</div>
+				<div className="activity-empty">{tr('llmOps.analytics.emptyWindow')}</div>
 			)}
 			<div className="analytics-breakdown-scroll" style={{ maxHeight: viewportHeight }}>
 				<div className="analytics-breakdown-chart" style={{ height: contentHeight }}>
@@ -227,11 +299,13 @@ function AnalyticsBreakdownTooltip(props: {
 			</span>
 			<span>
 				<i style={{ background: '#64748b' }} />
-				Tokens<code>{formatNumber(item.tokens ?? 0)}</code>
+				{tr('llmOps.shared.tokens')}
+				<code>{formatNumber(item.tokens ?? 0)}</code>
 			</span>
 			<span>
 				<i style={{ background: '#64748b' }} />
-				Calls<code>{formatNumber(item.requests ?? 0)}</code>
+				{tr('llmOps.analytics.calls')}
+				<code>{formatNumber(item.requests ?? 0)}</code>
 			</span>
 		</div>
 	);
@@ -402,7 +476,8 @@ export function analyticsTimelineData(
 	timeRange: TimeRange,
 	bucketSeconds: number,
 	dimensions: AnalyticsDimension[],
-	measure: AnalyticsMeasure
+	measure: AnalyticsMeasure,
+	language: AppLanguage = currentLanguage()
 ) {
 	const now = Date.now();
 	const start = timeRange.from ? new Date(timeRange.from).getTime() : now - 24 * 60 * 60 * 1000;
@@ -413,8 +488,9 @@ export function analyticsTimelineData(
 	const bucketMs = Math.max(1, bucketSeconds * 1000);
 	const bucketCount = Math.max(1, Math.ceil(rangeMs / bucketMs));
 	const dayMs = 24 * 60 * 60 * 1000;
+	const locale = language === 'en' ? undefined : language;
 	const axisFormatter = new Intl.DateTimeFormat(
-		undefined,
+		locale,
 		bucketMs >= dayMs
 			? { month: 'short', day: 'numeric' }
 			: rangeMs > 48 * 60 * 60 * 1000
@@ -425,7 +501,7 @@ export function analyticsTimelineData(
 					}
 	);
 	const tooltipFormatter = new Intl.DateTimeFormat(
-		undefined,
+		locale,
 		bucketMs >= dayMs
 			? { month: 'short', day: 'numeric' }
 			: rangeMs > 48 * 60 * 60 * 1000
@@ -516,8 +592,10 @@ export type AnalyticsBreakdownRow = {
 export function analyticsBreakdownData(
 	usage: AnalyticsGroup[],
 	dimensions: AnalyticsDimension[],
-	measure: AnalyticsMeasure
+	measure: AnalyticsMeasure,
+	language: AppLanguage = currentLanguage()
 ): AnalyticsBreakdownRow[] {
+	const locale = language === 'en' ? undefined : language;
 	const merged = new Map<
 		string,
 		{ name: string; tokens: number; requests: number; cost: number }
@@ -542,7 +620,13 @@ export function analyticsBreakdownData(
 	return [...merged.values()]
 		.map(item => ({ ...item, value: analyticsMeasureValue(item, measure) }))
 		.filter(item => item.value > 0 || item.tokens > 0 || item.requests > 0)
-		.sort((a, b) => b.value - a.value || b.tokens - a.tokens || b.requests - a.requests)
+		.sort(
+			(a, b) =>
+				b.value - a.value ||
+				b.tokens - a.tokens ||
+				b.requests - a.requests ||
+				a.name.localeCompare(b.name, locale)
+		)
 		.map((item, index) => ({
 			...item,
 			id: `breakdown_${stableSeriesKey(item.name)}`,
@@ -597,7 +681,7 @@ function analyticsGroupValue(group: Record<string, unknown>, dimension: Analytic
 }
 
 function analyticsDisplayName(values: Partial<Record<AnalyticsDimension, string>>) {
-	if (!Object.values(values).some(Boolean)) return 'Total';
+	if (!Object.values(values).some(Boolean)) return tr('llmOps.analytics.total');
 	const model = values.model || '';
 	const provider = values.provider || '';
 	const user = values.user || '';
@@ -606,7 +690,7 @@ function analyticsDisplayName(values: Partial<Record<AnalyticsDimension, string>
 	const base = model && provider ? `${provider}/${model}` : model || provider;
 	const suffix = [group, user, userAgent].filter(Boolean).join(' · ');
 	if (base && suffix) return `${base} · ${suffix}`;
-	return base || suffix || 'unknown';
+	return base || suffix || tr('llmOps.shared.unknown');
 }
 
 function providerColor(provider: string | undefined, fallbackIndex = 0) {
@@ -650,9 +734,9 @@ function formatAxisCost(value: number) {
 }
 
 function measureLabel(measure: AnalyticsMeasure) {
-	if (measure === 'requests') return 'Requests';
-	if (measure === 'cost') return 'Cost';
-	return 'Tokens';
+	if (measure === 'requests') return tr('llmOps.shared.requests');
+	if (measure === 'cost') return tr('llmOps.shared.cost');
+	return tr('llmOps.shared.tokens');
 }
 
 function formatMeasureValue(value: number, measure: AnalyticsMeasure) {

@@ -1,5 +1,5 @@
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Breadcrumb, Button, Dropdown, Layout, Menu, type MenuProps } from 'antd';
+import { Breadcrumb, Button, Dropdown, Layout, Menu, type MenuProps, Select } from 'antd';
 import {
 	BarChart3,
 	Bolt,
@@ -15,6 +15,7 @@ import {
 	Globe,
 	Home,
 	KeyRound,
+	Languages,
 	LogOut,
 	Menu as MenuIcon,
 	MessageSquarePlus,
@@ -38,6 +39,7 @@ import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
+import { type AppLanguage, setLanguage, tr, useAppLanguage } from '@/i18n';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -49,23 +51,25 @@ type NavItemConfig = {
 	exact?: boolean;
 };
 
-const projectLinks = [
-	{
-		label: 'GitHub',
-		href: 'https://github.com/agentgateway/agentgateway',
-		icon: GitFork
-	},
-	{
-		label: 'Documentation',
-		href: 'https://agentgateway.dev/docs/standalone/latest/',
-		icon: Globe
-	},
-	{
-		label: 'Feedback',
-		href: 'https://github.com/agentgateway/agentgateway/issues/new?title=UI%20feedback%3A%20&body=Thanks%20for%20trying%20the%20agentgateway%20UI.%0A%0AWhat%20happened%3F%0A%0AWhat%20did%20you%20expect%20instead%3F%0A%0AAny%20screenshots%2C%20logs%2C%20or%20config%20that%20would%20help%3F',
-		icon: MessageSquarePlus
-	}
-] as const;
+function getProjectLinks() {
+	return [
+		{
+			label: 'GitHub',
+			href: 'https://github.com/agentgateway/agentgateway',
+			icon: GitFork
+		},
+		{
+			label: tr('shell.documentation'),
+			href: 'https://agentgateway.dev/docs/standalone/latest/',
+			icon: Globe
+		},
+		{
+			label: tr('shell.feedback'),
+			href: 'https://github.com/agentgateway/agentgateway/issues/new?title=UI%20feedback%3A%20&body=Thanks%20for%20trying%20the%20agentgateway%20UI.%0A%0AWhat%20happened%3F%0A%0AWhat%20did%20you%20expect%20instead%3F%0A%0AAny%20screenshots%2C%20logs%2C%20or%20config%20that%20would%20help%3F',
+			icon: MessageSquarePlus
+		}
+	] as const;
+}
 
 export function Shell() {
 	const router = useRouterState();
@@ -75,6 +79,8 @@ export function Shell() {
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
 	const { theme, toggleTheme } = useTheme();
+	const language = useAppLanguage();
+	const projectLinks = getProjectLinks();
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
 		hasMcp: !dumpMode && (sections?.mcp ?? true),
@@ -112,14 +118,14 @@ export function Shell() {
 	return (
 		<Layout className="app-shell" hasSider>
 			<Layout.Sider className="sidebar" width={220}>
-				<Link to="/" className="brand" aria-label="agentgateway home">
+				<Link to="/" className="brand" aria-label={tr('shell.brandHome')}>
 					<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
 					<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
 					{runtime.data?.build.version && (
 						<small title={runtime.data.build.gitRevision}>{runtime.data.build.version}</small>
 					)}
 				</Link>
-				<nav className="nav-list" aria-label="Primary">
+				<nav className="nav-list" aria-label={tr('shell.primaryNavigation')}>
 					<Menu
 						mode="inline"
 						inlineIndent={9}
@@ -165,7 +171,7 @@ export function Shell() {
 						{matchedNav && currentGroup && (
 							<Breadcrumb
 								className="breadcrumb"
-								aria-label="Breadcrumb"
+								aria-label={tr('shell.breadcrumb')}
 								separator={<ChevronRight size={14} />}
 								items={[{ title: currentGroup.title }, { title: matchedNav.label }]}
 							/>
@@ -173,9 +179,23 @@ export function Shell() {
 					</div>
 					<div className="topbar-controls">
 						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
-						<Tooltip content="Toggle theme">
+						<Select<AppLanguage>
+							className="language-switcher"
+							aria-label={tr('language.select')}
+							value={language}
+							prefix={<Languages size={15} aria-hidden="true" />}
+							popupMatchSelectWidth={false}
+							options={[
+								{ value: 'en', label: tr('language.english') },
+								{ value: 'zh-CN', label: tr('language.simplifiedChinese') }
+							]}
+							onChange={next => {
+								void setLanguage(next);
+							}}
+						/>
+						<Tooltip content={tr('shell.toggleTheme')}>
 							<Button
-								aria-label="Toggle theme"
+								aria-label={tr('shell.toggleTheme')}
 								onClick={toggleTheme}
 								icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
 							/>
@@ -184,14 +204,13 @@ export function Shell() {
 				</Layout.Header>
 				<Layout.Content className="content">
 					{runtime.data?.configReload && !runtime.data.configReload.synchronized && (
-						<StatusBanner state="warn" title="Configuration reload failed">
-							The last configuration reload was rejected, so the gateway is still running the
-							previous configuration. Fix the configuration and save it to retry.
+						<StatusBanner state="warn" title={tr('shell.configReloadFailed')}>
+							{tr('shell.configReloadFailedBody')}
 						</StatusBanner>
 					)}
 					{runtime.data?.ui.configStoreMode === 'readOnly' && (
-						<StatusBanner state="info" title="Read-only mode">
-							The UI is configured as read-only. Editing is disabled.
+						<StatusBanner state="info" title={tr('shell.readOnlyMode')}>
+							{tr('shell.readOnlyModeBody')}
 						</StatusBanner>
 					)}
 					<Outlet />
@@ -208,7 +227,7 @@ function UserMenu({ user }: { user: RuntimeUser }) {
 		setOpen(false);
 		trigger.current?.focus();
 	});
-	const label = user.name || user.email || user.subject || 'Signed in';
+	const label = user.name || user.email || user.subject || tr('shell.signedIn');
 	const initials = user.name
 		? user.name
 				.split(/\s+/)
@@ -227,7 +246,7 @@ function UserMenu({ user }: { user: RuntimeUser }) {
 				ref={trigger}
 				type="text"
 				className="user-menu-trigger"
-				aria-label={`Account: ${label}`}
+				aria-label={tr('shell.accountLabel', { label })}
 				aria-expanded={open}
 				aria-controls="user-menu-panel"
 				onClick={() => setOpen(!open)}
@@ -239,16 +258,20 @@ function UserMenu({ user }: { user: RuntimeUser }) {
 				<ChevronDown size={14} aria-hidden="true" />
 			</Button>
 			{open && (
-				<section id="user-menu-panel" className="user-menu-panel" aria-label="Your account">
+				<section
+					id="user-menu-panel"
+					className="user-menu-panel"
+					aria-label={tr('shell.accountMenu')}
+				>
 					<div className="user-menu-identity">
-						<span className="user-menu-caption">Signed in as</span>
+						<span className="user-menu-caption">{tr('shell.signedInAs')}</span>
 						<strong>{label}</strong>
 						{user.email && user.email !== label && <span>{user.email}</span>}
 					</div>
 					{user.canLogout && (
 						<form action={`${apiBase}/api/auth/logout`} method="post">
 							<Button type="text" block htmlType="submit" icon={<LogOut size={16} />}>
-								Sign out
+								{tr('shell.signOut')}
 							</Button>
 						</form>
 					)}
@@ -267,65 +290,65 @@ function navigationGroups(options: {
 }): ReadonlyArray<{ title: string; items: readonly NavItemConfig[] }> {
 	const groups: Array<{ title: string; items: readonly NavItemConfig[] }> = [
 		{
-			title: 'Gateway',
-			items: [{ to: '/', label: 'Home', icon: Home }]
+			title: tr('nav.gateway'),
+			items: [{ to: '/', label: tr('nav.home'), icon: Home }]
 		}
 	];
 	if (!options.dumpMode) {
 		groups.push({
-			title: 'LLM',
+			title: tr('nav.llm'),
 			items: options.hasLlm
 				? [
-						{ to: '/llm/models', label: 'Models', icon: Bot },
-						{ to: '/llm/providers', label: 'Providers', icon: Boxes },
+						{ to: '/llm/models', label: tr('nav.models'), icon: Bot },
+						{ to: '/llm/providers', label: tr('nav.providers'), icon: Boxes },
 
 						{
 							to: '/llm/policies',
-							label: 'Policies',
+							label: tr('nav.policies'),
 							icon: Bolt,
 							groupStart: true
 						},
-						{ to: '/llm/guardrails', label: 'Guardrails', icon: Shield },
-						{ to: '/llm/keys', label: 'Virtual API Keys', icon: KeyRound },
-						{ to: '/llm/costs', label: 'Costs', icon: Coins },
+						{ to: '/llm/guardrails', label: tr('nav.guardrails'), icon: Shield },
+						{ to: '/llm/keys', label: tr('nav.keys'), icon: KeyRound },
+						{ to: '/llm/costs', label: tr('nav.costs'), icon: Coins },
 
 						{
 							to: '/llm/analytics',
-							label: 'Analytics',
+							label: tr('nav.analytics'),
 							icon: BarChart3,
 							groupStart: true
 						},
-						{ to: '/llm/logs', label: 'Logs', icon: ScrollText },
+						{ to: '/llm/logs', label: tr('nav.logs'), icon: ScrollText },
 
 						{
 							to: '/llm/client-setup',
-							label: 'Client Setup',
+							label: tr('nav.clientSetup'),
 							icon: Cable,
 							groupStart: true
 						},
-						{ to: '/llm/playground', label: 'Chat Playground', icon: Play }
+						{ to: '/llm/playground', label: tr('nav.chatPlayground'), icon: Play }
 					]
 				: [
 						{
 							to: '/llm/get-started',
-							label: 'Get started',
+							label: tr('nav.getStarted'),
 							icon: Bot,
 							placeholder: true
 						}
 					]
 		});
 		groups.push({
-			title: 'MCP',
+			title: tr('nav.mcp'),
 			items: options.hasMcp
 				? [
-						{ to: '/mcp/servers', label: 'Servers', icon: Server },
-						{ to: '/mcp/policies', label: 'Policies', icon: ShieldCheck },
-						{ to: '/mcp/playground', label: 'Tool Playground', icon: Play }
+						{ to: '/mcp/servers', label: tr('nav.servers'), icon: Server },
+						{ to: '/mcp/policies', label: tr('nav.policies'), icon: ShieldCheck },
+						{ to: '/mcp/playground', label: tr('nav.toolPlayground'), icon: Play }
 					]
 				: [
 						{
 							to: '/mcp/get-started',
-							label: 'Get started',
+							label: tr('nav.getStarted'),
 							icon: Server,
 							placeholder: true
 						}
@@ -333,59 +356,59 @@ function navigationGroups(options: {
 		});
 	} else {
 		groups.push({
-			title: 'LLM',
+			title: tr('nav.llm'),
 			items: [
-				{ to: '/llm/models', label: 'Models', icon: Bot },
-				{ to: '/llm/client-setup', label: 'Client Setup', icon: Cable }
+				{ to: '/llm/models', label: tr('nav.models'), icon: Bot },
+				{ to: '/llm/client-setup', label: tr('nav.clientSetup'), icon: Cable }
 			]
 		});
 	}
 	groups.push({
-		title: 'Traffic',
+		title: tr('nav.traffic'),
 		items: options.dumpMode
 			? [
-					{ to: '/traffic/listeners', label: 'Listeners', icon: Network },
-					{ to: '/traffic/routes', label: 'Routes', icon: Route },
-					{ to: '/traffic/policies', label: 'Policies', icon: ShieldCheck }
+					{ to: '/traffic/listeners', label: tr('nav.listeners'), icon: Network },
+					{ to: '/traffic/routes', label: tr('nav.routes'), icon: Route },
+					{ to: '/traffic/policies', label: tr('nav.policies'), icon: ShieldCheck }
 				]
 			: options.hasTraffic
 				? [
-						{ to: '/traffic/gateways', label: 'Gateways', icon: Network },
+						{ to: '/traffic/gateways', label: tr('nav.gateways'), icon: Network },
 						...(options.hasBinds
 							? [
 									{
 										to: '/traffic/listeners',
-										label: 'Listeners',
+										label: tr('nav.listeners'),
 										icon: Network
 									}
 								]
 							: []),
-						{ to: '/traffic/routes', label: 'Routes', icon: Route }
+						{ to: '/traffic/routes', label: tr('nav.routes'), icon: Route }
 					]
 				: [
 						{
 							to: '/traffic/get-started',
-							label: 'Get started',
+							label: tr('nav.getStarted'),
 							icon: Network,
 							placeholder: true
 						}
 					]
 	});
 	groups.push({
-		title: 'Tools',
+		title: tr('nav.tools'),
 		items: options.dumpMode
-			? [{ to: '/cel', label: 'CEL Playground', icon: Braces }]
+			? [{ to: '/cel', label: tr('nav.celPlayground'), icon: Braces }]
 			: [
-					{ to: '/cel', label: 'CEL Playground', icon: Braces },
+					{ to: '/cel', label: tr('nav.celPlayground'), icon: Braces },
 					{
 						to: '/raw-config',
-						label: 'Raw Configuration',
+						label: tr('nav.rawConfiguration'),
 						icon: FileCode2,
 						exact: true
 					},
 					{
 						to: '/settings',
-						label: 'Settings',
+						label: tr('nav.settings'),
 						icon: SlidersHorizontal
 					}
 				]

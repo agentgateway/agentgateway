@@ -8,6 +8,7 @@ import type {
 	LocalHealthPolicy,
 	PromptCachingConfig
 } from '@/gateway-config';
+import { tr } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -32,9 +33,9 @@ export function HealthPolicyEditor(props: {
 	return (
 		<div className="policy-editor-stack compact">
 			<FieldGroup
-				label="Unhealthy expression"
+				label={tr('models.policyEditors.health.unhealthyExpression')}
 				tooltip={props.help.field<LocalHealthPolicy>('LocalHealthPolicy', 'unhealthyExpression')}
-				hint="Leave empty to use default 5xx and connection failure handling."
+				hint={tr('models.policyEditors.health.unhealthyExpressionHint')}
 			>
 				<MiniMonacoEditor
 					language="cel"
@@ -45,7 +46,7 @@ export function HealthPolicyEditor(props: {
 			</FieldGroup>
 			<div className="form-grid">
 				<Field
-					label="Eviction duration"
+					label={tr('models.policyEditors.health.evictionDuration')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'duration')}
 				>
 					<Input
@@ -55,7 +56,7 @@ export function HealthPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Consecutive failures"
+					label={tr('models.policyEditors.health.consecutiveFailures')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'consecutiveFailures')}
 				>
 					<InputNumber
@@ -66,7 +67,7 @@ export function HealthPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Health threshold"
+					label={tr('models.policyEditors.health.healthThreshold')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'healthThreshold')}
 				>
 					<InputNumber
@@ -76,7 +77,7 @@ export function HealthPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Restore health"
+					label={tr('models.policyEditors.health.restoreHealth')}
 					tooltip={props.help.field<LocalEviction>('LocalEviction', 'restoreHealth')}
 				>
 					<InputNumber
@@ -112,29 +113,48 @@ export function YamlMappingEditor(props: {
 export function HeaderModifierEditor(props: {
 	value: LlmModel['requestHeaders'] | LlmModel['responseHeaders'] | null | undefined;
 	help: SchemaHelp;
+	kind?: 'request' | 'response';
 	onChange: (value: LlmModel['requestHeaders'] | null) => void;
 }) {
 	const value = props.value ?? {};
+	const addLabel =
+		props.kind === 'request'
+			? tr('models.policyEditors.headers.addRequestHeaders')
+			: props.kind === 'response'
+				? tr('models.policyEditors.headers.addResponseHeaders')
+				: tr('models.policyEditors.headers.addHeaders');
+	const setLabel =
+		props.kind === 'request'
+			? tr('models.policyEditors.headers.setRequestHeaders')
+			: props.kind === 'response'
+				? tr('models.policyEditors.headers.setResponseHeaders')
+				: tr('models.policyEditors.headers.setHeaders');
+	const removeLabel =
+		props.kind === 'request'
+			? tr('models.policyEditors.headers.removeRequestHeaders')
+			: props.kind === 'response'
+				? tr('models.policyEditors.headers.removeResponseHeaders')
+				: tr('models.policyEditors.headers.removeHeaders');
 	return (
 		<div className="policy-editor-stack compact">
 			<KeyValueEditor
-				label="Add headers"
+				label={addLabel}
 				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'add')}
 				values={value.add ?? {}}
 				keyPlaceholder="x-header"
-				valuePlaceholder="value"
+				valuePlaceholder={tr('schema.value')}
 				onChange={add => props.onChange({ ...value, add })}
 			/>
 			<KeyValueEditor
-				label="Set headers"
+				label={setLabel}
 				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'set')}
 				values={value.set ?? {}}
 				keyPlaceholder="x-header"
-				valuePlaceholder="value"
+				valuePlaceholder={tr('schema.value')}
 				onChange={set => props.onChange({ ...value, set })}
 			/>
 			<ListEditor
-				label="Remove headers"
+				label={removeLabel}
 				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'remove')}
 				values={value.remove ?? []}
 				placeholder="x-header"
@@ -155,16 +175,16 @@ export function PromptCachingEditor(props: {
 		props.onChange({ ...value, ...next });
 	}
 
+	const cacheOptions = [
+		['cacheSystem', tr('models.policyEditors.promptCaching.systemPrompt')],
+		['cacheMessages', tr('models.policyEditors.promptCaching.messages')],
+		['cacheTools', tr('models.policyEditors.promptCaching.tools')]
+	] as const;
+
 	return (
 		<div className="policy-editor-stack compact">
 			<div className="form-grid">
-				{(
-					[
-						['cacheSystem', 'System prompt'],
-						['cacheMessages', 'Messages'],
-						['cacheTools', 'Tools']
-					] as const
-				).map(([key, label]) => (
+				{cacheOptions.map(([key, label]) => (
 					<Checkbox
 						key={key}
 						className="prompt-cache-option"
@@ -178,7 +198,7 @@ export function PromptCachingEditor(props: {
 			</div>
 			<div className="form-grid">
 				<Field
-					label="Minimum tokens"
+					label={tr('models.policyEditors.promptCaching.minTokens')}
 					tooltip={props.help.field<PromptCachingConfig>('PromptCachingConfig', 'minTokens')}
 				>
 					<InputNumber
@@ -188,7 +208,7 @@ export function PromptCachingEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Message offset"
+					label={tr('models.policyEditors.promptCaching.messageOffset')}
 					tooltip={props.help.field<PromptCachingConfig>(
 						'PromptCachingConfig',
 						'cacheMessageOffset'
@@ -206,13 +226,23 @@ export function PromptCachingEditor(props: {
 }
 
 export function healthSummary(health: LlmModel['health'] | null | undefined) {
-	if (!health) return 'No health policy configured';
+	if (!health) return tr('models.policyEditors.health.noneConfigured');
 	const parts = [
-		health.unhealthyExpression ? 'custom expression' : null,
-		health.eviction?.duration ? `evict ${health.eviction.duration}` : null,
-		health.eviction?.consecutiveFailures ? `${health.eviction.consecutiveFailures} failures` : null
+		health.unhealthyExpression ? tr('models.policyEditors.health.customExpression') : null,
+		health.eviction?.duration
+			? tr('models.policyEditors.health.evictDuration', {
+					duration: health.eviction.duration
+				})
+			: null,
+		health.eviction?.consecutiveFailures
+			? tr('models.policyEditors.health.failureCount', {
+					count: health.eviction.consecutiveFailures
+				})
+			: null
 	].filter(Boolean);
-	return parts.join(', ') || 'Default unhealthy detection configured';
+	return (
+		parts.join(tr('models.listSeparator')) || tr('models.policyEditors.health.defaultConfigured')
+	);
 }
 
 export function headerModifierSummary(
@@ -223,16 +253,24 @@ export function headerModifierSummary(
 		Object.keys(value?.add ?? {}).length +
 		Object.keys(value?.set ?? {}).length +
 		(value?.remove?.length ?? 0);
-	if (count === 0) return `No ${label} header changes configured`;
-	return `${count} ${count === 1 ? 'header change' : 'header changes'} configured`;
+	if (count === 0) {
+		return label === 'request'
+			? tr('models.policyEditors.headers.noRequestHeaderChanges')
+			: tr('models.policyEditors.headers.noResponseHeaderChanges');
+	}
+	return tr('models.policyEditors.headers.headerChangesConfigured', { count });
 }
 
 export function promptCachingSummary(value: LlmModel['promptCaching'] | null | undefined) {
-	if (!value) return 'No prompt caching configured';
+	if (!value) return tr('models.policyEditors.promptCaching.noneConfigured');
 	const scopes = [
-		value.cacheSystem ? 'system' : null,
-		value.cacheMessages ? 'messages' : null,
-		value.cacheTools ? 'tools' : null
+		value.cacheSystem ? tr('models.policyEditors.promptCaching.scopeSystem') : null,
+		value.cacheMessages ? tr('models.policyEditors.promptCaching.scopeMessages') : null,
+		value.cacheTools ? tr('models.policyEditors.promptCaching.scopeTools') : null
 	].filter(Boolean);
-	return scopes.length ? `Cache ${scopes.join(', ')}` : 'Prompt caching configured';
+	return scopes.length
+		? tr('models.policyEditors.promptCaching.cacheScopes', {
+				scopes: scopes.join(tr('models.listSeparator'))
+			})
+		: tr('models.policyEditors.promptCaching.configured');
 }

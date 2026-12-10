@@ -1,5 +1,6 @@
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { providerLabel } from '@/config';
+import { tr } from '@/i18n';
 import {
 	isWildcardModelName,
 	resolvedProviderLabel,
@@ -42,10 +43,12 @@ export function failoverTargetGroups(
 }
 
 export function virtualModelStrategy(model: LlmVirtualModel) {
-	if (model.routing.conditional) return 'conditional';
-	if (model.routing.failover) return 'failover';
-	if (model.routing.weighted) return 'weighted';
-	return Object.keys(model.routing)[0] ?? 'none';
+	if (model.routing.conditional) return tr('models.virtual.strategyBadge.conditional');
+	if (model.routing.failover) return tr('models.virtual.strategyBadge.failover');
+	if (model.routing.weighted) return tr('models.virtual.strategyBadge.weighted');
+	const unknown = Object.keys(model.routing)[0];
+	if (unknown === 'callout') return tr('models.virtual.strategyBadge.callout');
+	return unknown ?? tr('models.virtual.strategyBadge.none');
 }
 
 export function virtualModelSummary(model: LlmVirtualModel) {
@@ -53,16 +56,21 @@ export function virtualModelSummary(model: LlmVirtualModel) {
 		const targets = model.routing.conditional.targets ?? [];
 		const rules = targets.filter(target => target.when?.trim()).length;
 		const hasFallback = targets.some(target => !target.when?.trim());
-		return `${rules} ${rules === 1 ? 'rule' : 'rules'}${hasFallback ? ', fallback' : ''}`;
+		return hasFallback
+			? tr('models.virtual.summary.conditionalWithFallback', { count: rules })
+			: tr('models.virtual.summary.conditional', { count: rules });
 	}
 	if (model.routing.failover) {
 		const targets = model.routing.failover.targets ?? [];
 		const priorities = new Set(targets.map(target => target.priority)).size;
-		return `${priorities} ${priorities === 1 ? 'priority' : 'priorities'}, ${targets.length} ${targets.length === 1 ? 'target' : 'targets'}`;
+		return tr('models.virtual.summary.failover', {
+			priorities: tr('models.virtual.summary.priorityCount', { count: priorities }),
+			targets: tr('models.virtual.summary.targetCount', { count: targets.length })
+		});
 	}
 	if (model.routing.weighted) {
 		const targets = model.routing.weighted.targets ?? [];
-		return `${targets.length} weighted ${targets.length === 1 ? 'target' : 'targets'}`;
+		return tr('models.virtual.summary.weighted', { count: targets.length });
 	}
 	return '';
 }

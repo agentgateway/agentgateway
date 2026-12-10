@@ -4,6 +4,7 @@ import { type ReactNode, useRef, useState } from 'react';
 
 import { Field, FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
+import { tr } from '@/i18n';
 import { isRecord, toYamlMappingText } from '@/policies/policyUtils';
 import type { TargetDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -35,16 +36,16 @@ export function TargetEditor(props: {
 					<Plus size={17} />
 				</span>
 				<div>
-					<h4>Target</h4>
-					<p>External service the gateway calls for this policy.</p>
+					<h4>{tr('policies.form.targetTitle')}</h4>
+					<p>{tr('policies.form.targetDescription')}</p>
 				</div>
 			</div>
 			<div className="policy-form-section-body">
-				<Field label="Host" tooltip={props.tooltip} path="host">
+				<Field label={tr('policies.common.host')} tooltip={props.tooltip} path="host">
 					<Input
 						value={props.value.host}
 						onChange={event => props.onChange({ ...props.value, host: event.target.value })}
-						placeholder="host:port or unix:/path/to/socket"
+						placeholder={tr('policies.form.hostPlaceholder')}
 					/>
 				</Field>
 				<BackendPoliciesField
@@ -97,13 +98,13 @@ export function KeyValueEditor(props: {
 									props.onChange(next);
 								}}
 							>
-								Remove
+								{tr('common.remove')}
 							</Button>
 						</div>
 					))}
 				</div>
 			) : (
-				<div className="empty-inline">No values configured.</div>
+				<div className="empty-inline">{tr('policies.common.noValuesConfigured')}</div>
 			)}
 			{props.quickKeys?.length ? (
 				<div className="kv-quick-row">
@@ -127,7 +128,7 @@ export function KeyValueEditor(props: {
 				<Input
 					value={keyDraft}
 					onChange={event => setKeyDraft(event.target.value)}
-					placeholder={props.keyPlaceholder ?? 'name'}
+					placeholder={props.keyPlaceholder ?? tr('policies.form.keyPlaceholder')}
 				/>
 				<Input
 					ref={valueRef}
@@ -141,10 +142,11 @@ export function KeyValueEditor(props: {
 						}
 					}}
 					placeholder={
-						props.valuePlaceholder ?? (props.valueKind === 'cel' ? 'request.path' : 'value')
+						props.valuePlaceholder ??
+						(props.valueKind === 'cel' ? 'request.path' : tr('policies.common.value'))
 					}
 				/>
-				<Button onClick={add}>Add</Button>
+				<Button onClick={add}>{tr('policies.common.add')}</Button>
 			</div>
 		</div>
 	);
@@ -179,25 +181,25 @@ export function BackendPoliciesField(props: {
 		setText(next);
 		try {
 			const parsed = parseSchemaYamlEditorValue(next);
-			if (!isRecord(parsed)) throw new Error('Backend policies must be a YAML mapping.');
+			if (!isRecord(parsed)) throw new Error(tr('policies.form.backendPoliciesMappingError'));
 			setError(null);
 			props.onChange(Object.keys(parsed).length ? parsed : undefined);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Invalid YAML');
+			setError(err instanceof Error ? err.message : tr('policies.common.invalidYaml'));
 		}
 	}
 
 	return (
 		<FieldGroup
-			label="Backend policies"
+			label={tr('policies.form.backendPoliciesLabel')}
 			tooltip={props.help.definition(
 				'SimpleLocalBackendPolicies',
-				'Policies applied when connecting to this service.'
+				tr('policies.form.backendPoliciesTooltip')
 			)}
-			hint="Optional. For example, backendAuth.key.value for an API key, or backendTLS."
+			hint={tr('policies.form.backendPoliciesHint')}
 		>
 			{error ? (
-				<StatusBanner state="bad" title="Invalid YAML">
+				<StatusBanner state="bad" title={tr('policies.common.invalidYaml')}>
 					{error}
 				</StatusBanner>
 			) : null}

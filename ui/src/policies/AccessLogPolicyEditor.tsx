@@ -7,6 +7,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { LoggingPolicy, OtlpLoggingConfig } from '@/gateway-config';
+import { tr } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import {
 	hasUnsupportedTarget,
@@ -69,7 +70,7 @@ export function AccessLogPolicyEditor(props: {
 	const policy = merged.value;
 
 	if (original?.otlp && hasUnsupportedTarget(original.otlp)) {
-		return <UnsupportedInForm supports="OTLP export to a host target" />;
+		return <UnsupportedInForm supports={tr('policies.accessLog.unsupportedTarget')} />;
 	}
 
 	return (
@@ -83,26 +84,30 @@ export function AccessLogPolicyEditor(props: {
 		>
 			<PolicySection
 				icon={<ScrollText size={17} />}
-				title="Log fields"
-				description="Which requests are logged and what each entry contains."
+				title={tr('policies.accessLog.logFieldsTitle')}
+				description={tr('policies.accessLog.logFieldsDescription')}
 			>
 				<FieldGroup
-					label="Stdout preset"
+					label={tr('policies.accessLog.stdoutPreset')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'preset')}
 				>
 					<EnumSelector
-						ariaLabel="Stdout preset"
+						ariaLabel={tr('policies.accessLog.stdoutPreset')}
 						value={preset}
 						options={[
-							{ value: 'default', label: 'Default', description: 'Human-oriented fields.' },
-							{ value: 'otel', label: 'OpenTelemetry' }
+							{
+								value: 'default',
+								label: tr('policies.accessLog.presetDefault'),
+								description: tr('policies.accessLog.presetDefaultDescription')
+							},
+							{ value: 'otel', label: tr('policies.accessLog.presetOtel') }
 						]}
 						schema={props.help.fieldNode<LoggingPolicy>('LoggingPolicy', 'preset')}
 						onChange={setPreset}
 					/>
 				</FieldGroup>
 				<FieldGroup
-					label="Filter"
+					label={tr('policies.accessLog.filter')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'filter')}
 				>
 					<MiniMonacoEditor
@@ -114,7 +119,7 @@ export function AccessLogPolicyEditor(props: {
 					/>
 				</FieldGroup>
 				<KeyValueEditor
-					label="Add fields"
+					label={tr('policies.accessLog.addFields')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'add')}
 					values={add}
 					keyPlaceholder="user"
@@ -123,7 +128,7 @@ export function AccessLogPolicyEditor(props: {
 					onChange={setAdd}
 				/>
 				<ListEditor
-					label="Remove fields"
+					label={tr('policies.accessLog.removeFields')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'remove')}
 					values={remove}
 					placeholder="http.user_agent"
@@ -132,18 +137,18 @@ export function AccessLogPolicyEditor(props: {
 			</PolicySection>
 			<PolicySection
 				icon={<Send size={17} />}
-				title="OTLP export"
-				description="Send access logs to an OpenTelemetry collector."
+				title={tr('policies.accessLog.otlpTitle')}
+				description={tr('policies.accessLog.otlpDescription')}
 			>
 				<OptionCheckbox
 					checked={otlpEnabled}
 					onChange={setOtlpEnabled}
-					title="Export logs over OTLP"
+					title={tr('policies.accessLog.exportOverOtlp')}
 				/>
 				{otlpEnabled ? (
 					<>
 						<div className="form-grid">
-							<Field label="Collector host">
+							<Field label={tr('policies.accessLog.collectorHost')}>
 								<Input
 									value={otlpHost}
 									onChange={event => setOtlpHost(event.target.value)}
@@ -151,11 +156,11 @@ export function AccessLogPolicyEditor(props: {
 								/>
 							</Field>
 							<FieldGroup
-								label="Protocol"
+								label={tr('policies.common.protocol')}
 								tooltip={props.help.field<OtlpLoggingConfig>('OtlpLoggingConfig', 'protocol')}
 							>
 								<EnumSelector
-									ariaLabel="OTLP protocol"
+									ariaLabel={tr('policies.accessLog.otlpProtocolAriaLabel')}
 									value={otlpProtocol}
 									options={otlpProtocolOptions}
 									schema={props.help.fieldNode<OtlpLoggingConfig>('OtlpLoggingConfig', 'protocol')}
@@ -164,7 +169,7 @@ export function AccessLogPolicyEditor(props: {
 							</FieldGroup>
 							{otlpProtocol === 'http' ? (
 								<Field
-									label="Path"
+									label={tr('policies.common.path')}
 									tooltip={props.help.field<OtlpLoggingConfig>('OtlpLoggingConfig', 'path')}
 								>
 									<Input
@@ -176,7 +181,7 @@ export function AccessLogPolicyEditor(props: {
 							) : null}
 						</div>
 						<FieldGroup
-							label="OTLP filter"
+							label={tr('policies.accessLog.otlpFilter')}
 							tooltip={props.help.field<OtlpLoggingConfig>('OtlpLoggingConfig', 'filter')}
 						>
 							<MiniMonacoEditor
@@ -192,27 +197,27 @@ export function AccessLogPolicyEditor(props: {
 			</PolicySection>
 			<PolicySection
 				icon={<Database size={17} />}
-				title="Database"
-				description="Logs stored for the UI's Logs and Analytics pages."
+				title={tr('policies.accessLog.databaseTitle')}
+				description={tr('policies.accessLog.databaseDescription')}
 			>
 				<FieldGroup
-					label="LLM detail"
+					label={tr('policies.accessLog.llmDetail')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'database.llm')}
 				>
 					<EnumSelector
-						ariaLabel="LLM detail"
+						ariaLabel={tr('policies.accessLog.llmDetail')}
 						value={llmMode}
 						options={[
-							{ value: 'default', label: 'Default' },
-							{ value: 'metadata', label: 'Metadata' },
-							{ value: 'full', label: 'Full' }
+							{ value: 'default', label: tr('policies.accessLog.llmDetailDefault') },
+							{ value: 'metadata', label: tr('policies.accessLog.llmDetailMetadata') },
+							{ value: 'full', label: tr('policies.accessLog.llmDetailFull') }
 						]}
 						schema={props.help.fieldNode<LoggingPolicy>('LoggingPolicy', 'database.llm')}
 						onChange={setLlmMode}
 					/>
 				</FieldGroup>
 				<KeyValueEditor
-					label="Database fields"
+					label={tr('policies.accessLog.databaseFields')}
 					tooltip={props.help.field<LoggingPolicy>('LoggingPolicy', 'database.add')}
 					values={databaseAdd}
 					keyPlaceholder="team"

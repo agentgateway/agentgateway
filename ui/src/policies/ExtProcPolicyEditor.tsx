@@ -6,6 +6,7 @@ import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { FieldGroup } from '@/components/Primitives';
 import type { ExtProc, ProcessingOptions } from '@/gateway-config';
+import { tr } from '@/i18n';
 import {
 	hasUnsupportedTarget,
 	KeyValueEditor,
@@ -21,17 +22,21 @@ import type { DeepPath, SchemaHelp } from '@/schemaHelp';
 type BodyMode = 'none' | 'buffered' | 'bufferedPartial' | 'fullDuplexStreamed';
 type SendMode = 'send' | 'skip';
 
-const bodyModes: Array<EnumSelectorOption<BodyMode>> = [
-	{ value: 'fullDuplexStreamed', label: 'Full duplex streamed' },
-	{ value: 'buffered', label: 'Buffered' },
-	{ value: 'bufferedPartial', label: 'Buffered partial' },
-	{ value: 'none', label: 'None' }
-];
+function getBodyModes(): Array<EnumSelectorOption<BodyMode>> {
+	return [
+		{ value: 'fullDuplexStreamed', label: tr('policies.extProc.bodyModeFullDuplexStreamed') },
+		{ value: 'buffered', label: tr('policies.extProc.bodyModeBuffered') },
+		{ value: 'bufferedPartial', label: tr('policies.extProc.bodyModeBufferedPartial') },
+		{ value: 'none', label: tr('common.none') }
+	];
+}
 
-const sendModes: Array<EnumSelectorOption<SendMode>> = [
-	{ value: 'send', label: 'Send' },
-	{ value: 'skip', label: 'Skip' }
-];
+function getSendModes(): Array<EnumSelectorOption<SendMode>> {
+	return [
+		{ value: 'send', label: tr('policies.extProc.sendModeSend') },
+		{ value: 'skip', label: tr('policies.extProc.sendModeSkip') }
+	];
+}
 
 export function ExtProcPolicyEditor(props: {
 	formId?: string;
@@ -79,7 +84,7 @@ export function ExtProcPolicyEditor(props: {
 	const merged = useMergedEdits(props.extProc, preview);
 
 	if (unsupportedTarget) {
-		return <UnsupportedInForm supports="host targets" />;
+		return <UnsupportedInForm supports={tr('policies.common.unsupportedHostTargets')} />;
 	}
 
 	function buildExtProc() {
@@ -113,9 +118,14 @@ export function ExtProcPolicyEditor(props: {
 			setMetadataError(null);
 			props.onSave(merged.value);
 		} catch (err) {
-			setMetadataError(err instanceof Error ? err.message : 'Invalid metadata YAML');
+			setMetadataError(
+				err instanceof Error ? err.message : tr('policies.extProc.invalidMetadataYaml')
+			);
 		}
 	}
+
+	const bodyModes = getBodyModes();
+	const sendModes = getSendModes();
 
 	return (
 		<form
@@ -135,19 +145,19 @@ export function ExtProcPolicyEditor(props: {
 			/>
 			<PolicySection
 				icon={<SlidersHorizontal size={17} />}
-				title="Processing behavior"
-				description="Choose failure behavior and which request/response phases are sent."
+				title={tr('policies.extProc.behaviorTitle')}
+				description={tr('policies.extProc.behaviorDescription')}
 			>
 				<FieldGroup
-					label="Failure mode"
+					label={tr('policies.common.failureMode')}
 					tooltip={props.help.field<ExtProc>('ExtProc', 'failureMode')}
 				>
 					<EnumSelector
-						ariaLabel="Failure mode"
+						ariaLabel={tr('policies.common.failureMode')}
 						value={failureMode}
 						options={[
-							{ value: 'failClosed', label: 'Fail closed' },
-							{ value: 'failOpen', label: 'Fail open' }
+							{ value: 'failClosed', label: tr('policies.common.failClosed') },
+							{ value: 'failOpen', label: tr('policies.common.failOpen') }
 						]}
 						schema={props.help.fieldNode<ExtProc>('ExtProc', 'failureMode')}
 						onChange={setFailureMode}
@@ -155,7 +165,7 @@ export function ExtProcPolicyEditor(props: {
 				</FieldGroup>
 				<div className="form-grid">
 					<ModeSelect
-						label="Request body"
+						label={tr('policies.extProc.requestBody')}
 						help={props.help}
 						field="requestBodyMode"
 						value={requestBodyMode}
@@ -163,7 +173,7 @@ export function ExtProcPolicyEditor(props: {
 						onChange={setRequestBodyMode}
 					/>
 					<ModeSelect
-						label="Response body"
+						label={tr('policies.extProc.responseBody')}
 						help={props.help}
 						field="responseBodyMode"
 						value={responseBodyMode}
@@ -171,7 +181,7 @@ export function ExtProcPolicyEditor(props: {
 						onChange={setResponseBodyMode}
 					/>
 					<ModeSelect
-						label="Request headers"
+						label={tr('policies.extProc.requestHeaders')}
 						help={props.help}
 						field="requestHeaderMode"
 						value={requestHeaderMode}
@@ -179,7 +189,7 @@ export function ExtProcPolicyEditor(props: {
 						onChange={setRequestHeaderMode}
 					/>
 					<ModeSelect
-						label="Response headers"
+						label={tr('policies.extProc.responseHeaders')}
 						help={props.help}
 						field="responseHeaderMode"
 						value={responseHeaderMode}
@@ -187,7 +197,7 @@ export function ExtProcPolicyEditor(props: {
 						onChange={setResponseHeaderMode}
 					/>
 					<ModeSelect
-						label="Request trailers"
+						label={tr('policies.extProc.requestTrailers')}
 						help={props.help}
 						field="requestTrailerMode"
 						value={requestTrailerMode}
@@ -195,7 +205,7 @@ export function ExtProcPolicyEditor(props: {
 						onChange={setRequestTrailerMode}
 					/>
 					<ModeSelect
-						label="Response trailers"
+						label={tr('policies.extProc.responseTrailers')}
 						help={props.help}
 						field="responseTrailerMode"
 						value={responseTrailerMode}
@@ -206,7 +216,7 @@ export function ExtProcPolicyEditor(props: {
 				<OptionCheckbox
 					checked={allowModeOverride}
 					onChange={setAllowModeOverride}
-					title="Allow mode override"
+					title={tr('policies.extProc.allowModeOverride')}
 					description={props.help.field<ProcessingOptions>(
 						'ProcessingOptions',
 						'allowModeOverride'
@@ -215,29 +225,29 @@ export function ExtProcPolicyEditor(props: {
 			</PolicySection>
 			<PolicySection
 				icon={<SlidersHorizontal size={17} />}
-				title="Attributes"
-				description="CEL expressions sent as attributes to the processor."
+				title={tr('policies.extProc.attributesTitle')}
+				description={tr('policies.extProc.attributesDescription')}
 			>
 				<KeyValueEditor
-					label="Request attributes"
+					label={tr('policies.extProc.requestAttributes')}
 					tooltip={props.help.field<ExtProc>('ExtProc', 'requestAttributes')}
 					values={requestAttributes}
-					keyPlaceholder="key"
-					valuePlaceholder="CEL expression"
+					keyPlaceholder={tr('policies.common.key')}
+					valuePlaceholder={tr('policies.common.celExpression')}
 					valueKind="cel"
 					onChange={setRequestAttributes}
 				/>
 				<KeyValueEditor
-					label="Response attributes"
+					label={tr('policies.extProc.responseAttributes')}
 					tooltip={props.help.field<ExtProc>('ExtProc', 'responseAttributes')}
 					values={responseAttributes}
-					keyPlaceholder="key"
-					valuePlaceholder="CEL expression"
+					keyPlaceholder={tr('policies.common.key')}
+					valuePlaceholder={tr('policies.common.celExpression')}
 					valueKind="cel"
 					onChange={setResponseAttributes}
 				/>
 				<FieldGroup
-					label="Metadata context YAML"
+					label={tr('policies.extProc.metadataContextYaml')}
 					tooltip={props.help.field<ExtProc>('ExtProc', 'metadataContext')}
 					className={metadataError ? 'invalid' : undefined}
 					hint={metadataError ?? undefined}
@@ -246,7 +256,7 @@ export function ExtProcPolicyEditor(props: {
 						language="yaml"
 						value={metadataText}
 						onChange={setMetadataText}
-						placeholder={'namespace:\n  key: CEL expression'}
+						placeholder={tr('policies.extProc.metadataContextPlaceholder')}
 					/>
 				</FieldGroup>
 			</PolicySection>

@@ -1,3 +1,5 @@
+import { tr } from '@/i18n';
+
 export async function sendChatCompletion(args: {
 	baseUrl: string;
 	model: string;
@@ -65,7 +67,12 @@ export async function sendMcpJsonRpc(args: {
 	const text = await response.text();
 	if (!response.ok) {
 		throw new Error(
-			text || `MCP gateway returned ${response.status} ${response.statusText} from ${args.baseUrl}`
+			text ||
+				tr('api.mcpGatewayStatus', {
+					status: response.status,
+					statusText: response.statusText,
+					url: args.baseUrl
+				})
 		);
 	}
 	return {
@@ -77,7 +84,7 @@ export async function sendMcpJsonRpc(args: {
 
 function playgroundFetchErrorMessage(url: string, err: unknown) {
 	const browserMessage = err instanceof Error ? err.message : String(err);
-	return `Could not reach ${url}: ${browserMessage}`;
+	return tr('api.couldNotReach', { url, message: browserMessage });
 }
 
 function parseMcpResponse(text: string, contentType: string) {

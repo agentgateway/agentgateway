@@ -7,6 +7,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { LocalOidcConfig } from '@/gateway-config';
+import { tr } from '@/i18n';
 import { ListEditor } from '@/policies/ListEditor';
 import { OptionCards } from '@/policies/PolicyFormControls';
 import { PolicySection } from '@/policies/PolicyLayout';
@@ -23,46 +24,52 @@ type SourceDraft = {
 	value: string;
 };
 
-const providerModes: Array<{
+function getProviderModes(): Array<{
 	value: ProviderMode;
 	label: string;
 	description: string;
-}> = [
-	{
-		value: 'discovery',
-		label: 'Discovery',
-		description: 'Use the issuer metadata endpoint unless an override is provided.'
-	},
-	{
-		value: 'explicit',
-		label: 'Explicit endpoints',
-		description: 'Manually provide authorization, token, and signing-key metadata.'
-	}
-];
+}> {
+	return [
+		{
+			value: 'discovery',
+			label: tr('policies.oidc.modeDiscovery'),
+			description: tr('policies.oidc.modeDiscoveryDescription')
+		},
+		{
+			value: 'explicit',
+			label: tr('policies.oidc.modeExplicit'),
+			description: tr('policies.oidc.modeExplicitDescription')
+		}
+	];
+}
 
-const sourceModes: Array<{ value: SourceMode; label: string }> = [
-	{ value: 'none', label: 'None' },
-	{ value: 'url', label: 'Remote URL' },
-	{ value: 'file', label: 'Local file' },
-	{ value: 'inline', label: 'Inline JSON' }
-];
+function getSourceModes(): Array<{ value: SourceMode; label: string }> {
+	return [
+		{ value: 'none', label: tr('common.none') },
+		{ value: 'url', label: tr('policies.jwt.jwksRemoteUrl') },
+		{ value: 'file', label: tr('policies.jwt.jwksLocalFile') },
+		{ value: 'inline', label: tr('policies.jwt.jwksInlineJson') }
+	];
+}
 
-const tokenEndpointAuthOptions: Array<{
+function getTokenEndpointAuthOptions(): Array<{
 	value: TokenEndpointAuth;
 	label: string;
 	searchText: string;
-}> = [
-	{
-		value: 'clientSecretBasic',
-		label: 'Client secret basic',
-		searchText: 'clientSecretBasic basic'
-	},
-	{
-		value: 'clientSecretPost',
-		label: 'Client secret post',
-		searchText: 'clientSecretPost post'
-	}
-];
+}> {
+	return [
+		{
+			value: 'clientSecretBasic',
+			label: tr('policies.oidc.tokenAuthBasic'),
+			searchText: 'clientSecretBasic basic'
+		},
+		{
+			value: 'clientSecretPost',
+			label: tr('policies.oidc.tokenAuthPost'),
+			searchText: 'clientSecretPost post'
+		}
+	];
+}
 
 const issuerSuggestions = [
 	{ label: 'Google', value: 'https://accounts.google.com' },
@@ -127,6 +134,9 @@ export function OidcPolicyEditor(props: {
 		props.onSave(merged.value);
 	}
 
+	const providerModes = getProviderModes();
+	const tokenEndpointAuthOptions = getTokenEndpointAuthOptions();
+
 	return (
 		<form
 			id={props.formId}
@@ -139,11 +149,11 @@ export function OidcPolicyEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<PolicySection
 				icon={<Fingerprint size={17} />}
-				title="Provider"
-				description="Configure where browser login starts and how returned ID tokens are validated."
+				title={tr('policies.oidc.providerTitle')}
+				description={tr('policies.oidc.providerDescription')}
 			>
 				<Field
-					label="Issuer"
+					label={tr('policies.jwt.issuer')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'issuer')}
 					path="issuer"
 				>
@@ -174,11 +184,11 @@ export function OidcPolicyEditor(props: {
 				</Field>
 
 				<FieldGroup
-					label="Provider metadata"
+					label={tr('policies.oidc.providerMetadata')}
 					tooltip={props.help.field<LocalOidcConfig>(
 						'LocalOidcConfig',
 						'authorizationEndpoint',
-						'OIDC provider endpoints can be discovered from the issuer or supplied explicitly.'
+						tr('policies.oidc.providerMetadataTooltip')
 					)}
 				>
 					<OptionCards value={providerMode} options={providerModes} onChange={setProviderMode} />
@@ -186,17 +196,17 @@ export function OidcPolicyEditor(props: {
 
 				{providerMode === 'discovery' ? (
 					<SourceEditor
-						label="Discovery override"
+						label={tr('policies.oidc.discoveryOverride')}
 						tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'discovery')}
 						value={discovery}
 						missing={discovery.mode === 'none' ? undefined : !discovery.value.trim()}
-						optionalText="Default: issuer + /.well-known/openid-configuration"
+						optionalText={tr('policies.oidc.discoveryDefaultHint')}
 						onChange={setDiscovery}
 					/>
 				) : (
 					<>
 						<Field
-							label="Authorization endpoint"
+							label={tr('policies.oidc.authorizationEndpoint')}
 							tooltip={props.help.field<LocalOidcConfig>(
 								'LocalOidcConfig',
 								'authorizationEndpoint'
@@ -210,7 +220,7 @@ export function OidcPolicyEditor(props: {
 							/>
 						</Field>
 						<Field
-							label="Token endpoint"
+							label={tr('policies.oidc.tokenEndpoint')}
 							tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'tokenEndpoint')}
 							missing={!tokenEndpoint.trim()}
 						>
@@ -221,12 +231,12 @@ export function OidcPolicyEditor(props: {
 							/>
 						</Field>
 						<FieldGroup
-							label="Token endpoint auth"
+							label={tr('policies.oidc.tokenEndpointAuth')}
 							tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'tokenEndpointAuth')}
 						>
 							<EnumSelector
 								value={tokenEndpointAuth}
-								ariaLabel="Token endpoint auth"
+								ariaLabel={tr('policies.oidc.tokenEndpointAuth')}
 								options={tokenEndpointAuthOptions}
 								schema={props.help.fieldNode<LocalOidcConfig>(
 									'LocalOidcConfig',
@@ -236,7 +246,7 @@ export function OidcPolicyEditor(props: {
 							/>
 						</FieldGroup>
 						<SourceEditor
-							label="JWKS"
+							label={tr('policies.oidc.jwks')}
 							tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'jwks')}
 							value={jwks}
 							missing={!sourceToConfig(jwks)}
@@ -248,11 +258,11 @@ export function OidcPolicyEditor(props: {
 
 			<PolicySection
 				icon={<KeyRound size={17} />}
-				title="Client"
-				description="Identify the OAuth2 client used by the gateway during the authorization code flow."
+				title={tr('policies.oidc.clientTitle')}
+				description={tr('policies.oidc.clientDescription')}
 			>
 				<Field
-					label="Client ID"
+					label={tr('policies.mcpAuth.clientId')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'clientId')}
 					path="clientId"
 				>
@@ -263,7 +273,7 @@ export function OidcPolicyEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Client secret"
+					label={tr('policies.oidc.clientSecret')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'clientSecret')}
 					path="clientSecret"
 				>
@@ -280,11 +290,11 @@ export function OidcPolicyEditor(props: {
 						spellCheck={false}
 						value={clientSecret}
 						onChange={event => setClientSecret(event.target.value)}
-						placeholder="OAuth2 client secret"
+						placeholder={tr('policies.oidc.clientSecretPlaceholder')}
 					/>
 				</Field>
 				<Field
-					label="Redirect URI"
+					label={tr('policies.oidc.redirectUri')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'redirectURI')}
 					path="redirectURI"
 				>
@@ -298,15 +308,15 @@ export function OidcPolicyEditor(props: {
 
 			<PolicySection
 				icon={<Globe2 size={17} />}
-				title="Scopes"
-				description="Request extra OAuth2 scopes. The gateway always includes openid."
+				title={tr('policies.oidc.scopesTitle')}
+				description={tr('policies.oidc.scopesDescription')}
 			>
 				<ListEditor
-					label="Additional scopes"
+					label={tr('policies.oidc.additionalScopes')}
 					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'scopes')}
 					values={scopes}
 					placeholder="profile"
-					emptyText="No additional scopes configured."
+					emptyText={tr('policies.oidc.noAdditionalScopes')}
 					suggestions={['profile', 'email', 'offline_access']}
 					onChange={setScopes}
 				/>
@@ -325,6 +335,7 @@ function SourceEditor(props: {
 	optionalText?: string;
 }) {
 	const activeMode = props.value.mode;
+	const sourceModes = getSourceModes();
 	const placeholder =
 		activeMode === 'file'
 			? './manifests/oidc/provider.json'
@@ -347,7 +358,9 @@ function SourceEditor(props: {
 					}
 				/>
 				{activeMode === 'none' ? (
-					<div className="empty-inline">{props.optionalText ?? 'No source configured.'}</div>
+					<div className="empty-inline">
+						{props.optionalText ?? tr('policies.oidc.noSourceConfigured')}
+					</div>
 				) : activeMode === 'inline' ? (
 					<MiniMonacoEditor
 						language="json"

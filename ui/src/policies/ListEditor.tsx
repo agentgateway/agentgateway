@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 import { FieldGroup } from '@/components/Primitives';
+import { tr } from '@/i18n';
 import { appendUnique } from '@/policies/policyUtils';
 
 export function ListEditor(props: {
@@ -36,7 +37,7 @@ export function ListEditor(props: {
 								<Button
 									type="text"
 									size="small"
-									aria-label={`Remove ${value}`}
+									aria-label={tr('policies.listEditor.removeItem', { value })}
 									icon={<X size={12} />}
 									onClick={() => props.onChange(props.values.filter(item => item !== value))}
 								/>
@@ -44,7 +45,9 @@ export function ListEditor(props: {
 						))}
 					</div>
 				) : (
-					<div className="empty-inline">{props.emptyText ?? 'No values configured.'}</div>
+					<div className="empty-inline">
+						{props.emptyText ?? tr('policies.common.noValuesConfigured')}
+					</div>
 				)}
 				<div className="list-editor-row">
 					<Input
@@ -56,7 +59,7 @@ export function ListEditor(props: {
 						}}
 						placeholder={props.placeholder}
 					/>
-					<Button onClick={() => add(draft)}>Add</Button>
+					<Button onClick={() => add(draft)}>{tr('policies.common.add')}</Button>
 					{props.actions}
 				</div>
 				{props.suggestions?.length ? (

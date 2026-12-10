@@ -1,4 +1,5 @@
 import { requestApi, requestJson } from '@/api/base';
+import { tr } from '@/i18n';
 import type {
 	AnalyticsSummaryRequest,
 	AnalyticsSummaryResponse,
@@ -60,7 +61,7 @@ export async function* streamLogs(
 				yield JSON.parse(data) as TailEvent;
 			}
 			if (eventName === 'error' && data) {
-				throw new Error(JSON.parse(data).message ?? 'log stream failed');
+				throw new Error(JSON.parse(data).message ?? tr('api.logStreamFailed'));
 			}
 		}
 	}

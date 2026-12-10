@@ -12,6 +12,7 @@ import {
 } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import { useConfigDumpMode } from '@/hooks';
+import { tr } from '@/i18n';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
 
 type TargetedPolicy = {
@@ -33,74 +34,77 @@ export function DumpPoliciesPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Policies"
-				description="Read-only top-level policies from the active gateway dump."
+				title={tr('nav.policies')}
+				description={tr('mcpTraffic.dumpPolicies.description')}
 			/>
 			<ReadonlyModeBanner />
 
 			<Panel>
 				{mode.isLoading ? (
-					<StatusBanner state="loading" title="Loading runtime policies" />
+					<StatusBanner state="loading" title={tr('mcpTraffic.dumpPolicies.loading')} />
 				) : mode.error ? (
-					<StatusBanner state="bad" title="Config dump unavailable">
+					<StatusBanner state="bad" title={tr('mcpTraffic.shared.configDumpUnavailable')}>
 						{mode.error.message}
 					</StatusBanner>
 				) : !dumpMode ? (
-					<StatusBanner state="warn" title="Readonly policies unavailable">
-						Top-level runtime policies are only available when the gateway is running from XDS
-						config.
+					<StatusBanner state="warn" title={tr('mcpTraffic.dumpPolicies.unavailableTitle')}>
+						{tr('mcpTraffic.dumpPolicies.unavailableDescription')}
 					</StatusBanner>
 				) : !policies.length ? (
 					<EmptyState
-						title="No top-level policies"
-						description="No top-level policies are present in the active gateway dump."
+						title={tr('mcpTraffic.dumpPolicies.emptyTitle')}
+						description={tr('mcpTraffic.dumpPolicies.emptyDescription')}
 					/>
 				) : (
 					<Table<TargetedPolicy>
 						rowKey="key"
 						scroll={{ x: 860 }}
-						locale={{ emptyText: 'No top-level policies' }}
+						locale={{ emptyText: tr('mcpTraffic.dumpPolicies.emptyTitle') }}
 						dataSource={policies}
 						pagination={false}
 						columns={[
 							{
-								title: 'Name',
+								title: tr('mcpTraffic.shared.name'),
 								key: 'name',
 								render: (_, policy) => (
 									<div className="resource-name-cell">
 										<strong>{policyName(policy)}</strong>
-										<small>{policy.name?.kind ?? 'Policy'}</small>
+										<small>{policy.name?.kind ?? tr('mcpTraffic.dumpPolicies.defaultKind')}</small>
 									</div>
 								)
 							},
 							{
-								title: 'Target',
+								title: tr('mcpTraffic.shared.target'),
 								key: 'target',
 								render: (_, policy) => policyTargetLabel(policy.target)
 							},
 							{
-								title: 'Type',
+								title: tr('mcpTraffic.shared.type'),
 								key: 'type',
 								render: (_, policy) => <Tag>{policyTypeLabel(policy.policy)}</Tag>
 							},
 							{
-								title: 'Inheritance',
+								title: tr('mcpTraffic.dumpPolicies.inheritance'),
 								key: 'inheritance',
 								render: (_, policy) => policyInheritanceLabel(policy.inheritance)
 							},
 							{
 								key: 'actions',
-								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+								onHeaderCell: () => ({ 'aria-label': tr('mcpTraffic.shared.actions') }),
 								align: 'right',
-								render: (_, policy) => (
-									<Tooltip content="View policy">
-										<Button
-											aria-label={`View ${policyName(policy)}`}
-											icon={<Eye size={16} />}
-											onClick={() => setSelectedKey(policy.key)}
-										/>
-									</Tooltip>
-								)
+								render: (_, policy) => {
+									const label =
+										policyName(policy).trim() || tr('mcpTraffic.dumpPolicies.defaultKind');
+									return (
+										<Tooltip content={tr('mcpTraffic.dumpPolicies.viewPolicy')}>
+											<Button
+												aria-label={tr('mcpTraffic.dumpPolicies.viewPolicyAria', { name: label })}
+												icon={<Eye size={16} />}
+												onClick={() => setSelectedKey(policy.key)}
+											/>
+										</Tooltip>
+									);
+								}
 							}
 						]}
 					/>
@@ -117,15 +121,15 @@ export function DumpPoliciesPage() {
 				>
 					<div className="drawer-summary-list">
 						<div>
-							<span>Target</span>
+							<span>{tr('mcpTraffic.shared.target')}</span>
 							<strong>{policyTargetLabel(selectedPolicy.target)}</strong>
 						</div>
 						<div>
-							<span>Type</span>
+							<span>{tr('mcpTraffic.shared.type')}</span>
 							<strong>{policyTypeLabel(selectedPolicy.policy)}</strong>
 						</div>
 					</div>
-					<FieldLabel>Policy YAML</FieldLabel>
+					<FieldLabel>{tr('mcpTraffic.dumpPolicies.policyYaml')}</FieldLabel>
 					<YamlBlock value={selectedPolicy} />
 				</Drawer>
 			) : null}
@@ -142,11 +146,13 @@ function policyName(policy: TargetedPolicy) {
 }
 
 function policyInheritanceLabel(value: unknown) {
-	return typeof value === 'string' && value ? value : 'default';
+	return typeof value === 'string' && value
+		? value
+		: tr('mcpTraffic.dumpPolicies.defaultInheritance');
 }
 
 function policyTypeLabel(policy: unknown) {
-	if (!policy || typeof policy !== 'object') return 'policy';
+	if (!policy || typeof policy !== 'object') return tr('mcpTraffic.dumpPolicies.defaultType');
 	const record = policy as Record<string, unknown>;
 	const outer = firstPolicyKey(record);
 	const inner = outer ? record[outer] : null;
@@ -154,7 +160,7 @@ function policyTypeLabel(policy: unknown) {
 		const child = firstPolicyKey(inner as Record<string, unknown>);
 		return child ?? outer;
 	}
-	return outer ?? 'policy';
+	return outer ?? tr('mcpTraffic.dumpPolicies.defaultType');
 }
 
 function firstPolicyKey(record: Record<string, unknown>) {
@@ -170,13 +176,13 @@ function isTargetedPolicy(value: unknown): value is TargetedPolicy {
 }
 
 function policyTargetLabel(target: unknown) {
-	if (!target || typeof target !== 'object') return 'unknown target';
+	if (!target || typeof target !== 'object') return tr('mcpTraffic.dumpPolicies.unknownTarget');
 	const record = target as Record<string, unknown>;
 	if ('gateway' in record) return gatewayTargetLabel(record.gateway);
 	if ('route' in record) return routeTargetLabel(record.route);
 	if ('backend' in record) return backendTargetLabel(record.backend);
 	if ('listenerSet' in record) return listenerSetTargetLabel(record.listenerSet);
-	return 'target';
+	return tr('mcpTraffic.dumpPolicies.fallbackTarget');
 }
 
 function gatewayTargetLabel(value: unknown) {
@@ -185,9 +191,11 @@ function gatewayTargetLabel(value: unknown) {
 		gatewayNamespace?: string;
 		listenerName?: string | null;
 	} | null;
-	if (!gateway) return 'Gateway';
+	if (!gateway) return tr('mcpTraffic.dumpPolicies.targetGateway');
 	const listener = gateway.listenerName ? ` · ${gateway.listenerName}` : '';
-	return `Gateway ${gateway.gatewayNamespace ?? 'default'}/${gateway.gatewayName ?? 'gateway'}${listener}`;
+	return tr('mcpTraffic.dumpPolicies.targetGatewayRef', {
+		ref: `${gateway.gatewayNamespace ?? 'default'}/${gateway.gatewayName ?? 'gateway'}${listener}`
+	});
 }
 
 function routeTargetLabel(value: unknown) {
@@ -197,15 +205,19 @@ function routeTargetLabel(value: unknown) {
 		ruleName?: string | null;
 		kind?: string | null;
 	} | null;
-	if (!route) return 'Route';
-	const kind = route.kind ? `${route.kind} ` : 'Route ';
+	if (!route) return tr('mcpTraffic.dumpPolicies.targetRoute');
 	const rule = route.ruleName ? ` · ${route.ruleName}` : '';
-	return `${kind}${route.namespace ?? 'default'}/${route.name ?? 'route'}${rule}`;
+	const ref = `${route.namespace ?? 'default'}/${route.name ?? 'route'}${rule}`;
+	return route.kind
+		? `${route.kind} ${ref}`
+		: tr('mcpTraffic.dumpPolicies.targetRouteRef', { ref });
 }
 
 function backendTargetLabel(value: unknown) {
-	if (typeof value === 'string') return `Backend ${value}`;
-	if (!value || typeof value !== 'object') return 'Backend';
+	if (typeof value === 'string') {
+		return tr('mcpTraffic.dumpPolicies.targetBackendRef', { ref: value });
+	}
+	if (!value || typeof value !== 'object') return tr('mcpTraffic.dumpPolicies.targetBackend');
 	const backend = value as Record<string, unknown>;
 	if ('backend' in backend) {
 		const named = backend.backend as {
@@ -214,7 +226,9 @@ function backendTargetLabel(value: unknown) {
 			section?: string | null;
 		} | null;
 		const section = named?.section ? ` · ${named.section}` : '';
-		return `Backend ${named?.namespace ?? 'default'}/${named?.name ?? 'backend'}${section}`;
+		return tr('mcpTraffic.dumpPolicies.targetBackendRef', {
+			ref: `${named?.namespace ?? 'default'}/${named?.name ?? 'backend'}${section}`
+		});
 	}
 	if ('service' in backend) {
 		const service = backend.service as {
@@ -222,9 +236,11 @@ function backendTargetLabel(value: unknown) {
 			hostname?: string;
 			port?: number | null;
 		} | null;
-		return `Service ${service?.namespace ?? 'default'}/${service?.hostname ?? 'service'}${service?.port ? `:${service.port}` : ''}`;
+		return tr('mcpTraffic.dumpPolicies.targetServiceRef', {
+			ref: `${service?.namespace ?? 'default'}/${service?.hostname ?? 'service'}${service?.port ? `:${service.port}` : ''}`
+		});
 	}
-	return 'Backend';
+	return tr('mcpTraffic.dumpPolicies.targetBackend');
 }
 
 function listenerSetTargetLabel(value: unknown) {

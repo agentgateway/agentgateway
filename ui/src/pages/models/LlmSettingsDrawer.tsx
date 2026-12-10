@@ -6,6 +6,7 @@ import { useChangedFields } from '@/components/EditorContracts';
 import { GatewayBindingEditor, type GatewayBindingValue } from '@/components/GatewayBindingEditor';
 import { Drawer, StatusBanner } from '@/components/Primitives';
 import { ensureLlm, llmSettingsFields } from '@/config';
+import { tr, translateBackendError } from '@/i18n';
 import { PolicySection } from '@/policies/PolicyLayout';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig, LlmConfig } from '@/types';
@@ -47,7 +48,7 @@ export function LlmSettingsDrawer(props: {
 	);
 
 	return (
-		<Drawer title="Settings" onClose={props.onClose}>
+		<Drawer title={tr('models.settings.title')} onClose={props.onClose}>
 			<form
 				className="policy-editor-stack"
 				onSubmit={event => {
@@ -57,20 +58,20 @@ export function LlmSettingsDrawer(props: {
 			>
 				<PolicySection
 					icon={<Server size={17} />}
-					title="Gateway binding"
-					description="Choose how LLM traffic is exposed."
+					title={tr('models.settings.gatewayBinding')}
+					description={tr('models.settings.gatewayBindingDescription')}
 				>
 					<div className="form-grid">
 						<GatewayBindingEditor
 							config={props.config}
 							value={binding}
 							defaultPort={4000}
-							portLabel="Port"
+							portLabel={tr('models.settings.port')}
 							portPlaceholder="4000"
 							portTooltip={props.help.field<LlmConfig>(
 								'LocalLLMConfig',
 								'port',
-								'Gateway port for LLM traffic.'
+								tr('models.settings.portTooltip')
 							)}
 							disabled={bindingReadOnly}
 							onChange={setBinding}
@@ -79,8 +80,8 @@ export function LlmSettingsDrawer(props: {
 				</PolicySection>
 				<ConfigDiffSaveActions
 					config={props.config}
-					diffTitle="LLM settings config diff"
-					saveLabel="Save settings"
+					diffTitle={tr('models.settings.diffTitle')}
+					saveLabel={tr('models.settings.saveSettings')}
 					saving={props.saving}
 					saveDisabled={props.databaseBacked && bindingReadOnly}
 					onSave={() => props.onSave(settings)}
@@ -89,8 +90,8 @@ export function LlmSettingsDrawer(props: {
 				/>
 			</form>
 			{props.saveError ? (
-				<StatusBanner state="bad" title="Save failed">
-					{props.saveError}
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
+					{translateBackendError(props.saveError)}
 				</StatusBanner>
 			) : null}
 		</Drawer>

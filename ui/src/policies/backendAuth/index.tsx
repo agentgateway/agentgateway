@@ -6,6 +6,7 @@ import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
+import { tr } from '@/i18n';
 import {
 	emptyPassthroughDraft,
 	type PassthroughDraft,
@@ -18,26 +19,27 @@ import type { SchemaHelp } from '@/schemaHelp';
 
 type AuthKind = 'passthrough' | 'raw';
 
-const authKindOptions: Array<EnumSelectorOption<AuthKind>> = [
-	{
-		value: 'passthrough',
-		label: 'Passthrough',
-		description: 'Forward the validated incoming JWT to the backend.',
-		icon: <ShieldCheck size={16} />
-	},
-	{
-		// "Raw YAML" is a permanent option, not just a fallback for shapes the
-		// structured editors can't handle: it keeps schema-autocompleted YAML
-		// authoring available for every method that doesn't have a structured
-		// editor yet (key, gcp, aws, azure, copilot, oauth, crossAppAccess), and
-		// stays as the escape hatch even once those land.
-		value: 'raw',
-		label: 'Raw YAML',
-		description:
-			'Edit the policy YAML directly, with schema autocompletion — for methods without a structured editor yet: key, AWS, GCP, Azure, Copilot, OAuth, cross-app access.',
-		icon: <FileCode2 size={16} />
-	}
-];
+function getAuthKindOptions(): Array<EnumSelectorOption<AuthKind>> {
+	return [
+		{
+			value: 'passthrough',
+			label: tr('policies.backendAuth.passthroughLabel'),
+			description: tr('policies.backendAuth.passthroughDescription'),
+			icon: <ShieldCheck size={16} />
+		},
+		{
+			// "Raw YAML" is a permanent option, not just a fallback for shapes the
+			// structured editors can't handle: it keeps schema-autocompleted YAML
+			// authoring available for every method that doesn't have a structured
+			// editor yet (key, gcp, aws, azure, copilot, oauth, crossAppAccess), and
+			// stays as the escape hatch even once those land.
+			value: 'raw',
+			label: tr('policies.backendAuth.rawYamlLabel'),
+			description: tr('policies.backendAuth.rawYamlDescription'),
+			icon: <FileCode2 size={16} />
+		}
+	];
+}
 
 export function BackendAuthPolicyEditor(props: {
 	formId?: string;
@@ -74,14 +76,16 @@ export function BackendAuthPolicyEditor(props: {
 			setError(null);
 			const parsed = parseSchemaYamlEditorValue(yamlText);
 			if (isEmptyValue(parsed)) {
-				setError('Backend auth cannot be empty.');
+				setError(tr('policies.backendAuth.cannotBeEmpty'));
 				return;
 			}
 			props.onSave(parsed as BackendAuth);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Invalid YAML');
+			setError(err instanceof Error ? err.message : tr('policies.common.invalidYaml'));
 		}
 	}
+
+	const authKindOptions = getAuthKindOptions();
 
 	return (
 		<form
@@ -93,14 +97,11 @@ export function BackendAuthPolicyEditor(props: {
 			}}
 		>
 			<FieldGroup
-				label="Auth method"
-				tooltip={props.help.definition(
-					'BackendAuth',
-					'Select how the gateway authenticates to the backend.'
-				)}
+				label={tr('policies.backendAuth.authMethod')}
+				tooltip={props.help.definition('BackendAuth', tr('policies.backendAuth.authMethodTooltip'))}
 			>
 				<EnumSelector
-					ariaLabel="Auth method"
+					ariaLabel={tr('policies.backendAuth.authMethod')}
 					value={kind}
 					options={authKindOptions}
 					onChange={next => {
@@ -115,11 +116,11 @@ export function BackendAuthPolicyEditor(props: {
 			) : (
 				<>
 					{error ? (
-						<StatusBanner state="bad" title="Invalid YAML">
+						<StatusBanner state="bad" title={tr('policies.common.invalidYaml')}>
 							{error}
 						</StatusBanner>
 					) : null}
-					<FieldGroup label="Backend auth YAML">
+					<FieldGroup label={tr('policies.backendAuth.yamlLabel')}>
 						<SchemaYamlEditor
 							path="agentgateway-policy-backend-auth-raw.yaml"
 							schema={schema ?? {}}

@@ -18,6 +18,7 @@ import {
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
+import { contentKeys } from '@/contentKeys';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type {
 	LocalAttachedRoute,
@@ -34,6 +35,7 @@ import {
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
+import { tr } from '@/i18n';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import { trafficGatewayMap } from '@/traffic';
@@ -175,56 +177,57 @@ export function TrafficGatewaysPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Traffic Gateways"
-				description="Configure named gateway listeners that LLM, MCP, UI, and routes can attach to."
+				title={tr('mcpTraffic.gateways.title')}
+				description={tr('mcpTraffic.gateways.description')}
 				actions={
 					<Button type="primary" icon={<Plus size={16} />} onClick={() => setDrawer('new')}>
-						Add gateway
+						{tr('mcpTraffic.gateways.addGateway')}
 					</Button>
 				}
 			/>
 
 			{saveError && !activeGateway && !activeListener ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{saved ? (
+				<StatusBanner state="ok" title={tr('mcpTraffic.shared.configurationSaved')} />
+			) : null}
 			{showLegacyBindsWarning ? (
 				<StatusBanner
 					state="warn"
-					title="Detected legacy binds config"
+					title={tr('mcpTraffic.gateways.legacyBindsTitle')}
 					action={
 						migration ? (
 							<Button icon={<GitBranch size={16} />} onClick={() => setMigrationOpen(true)}>
-								Review migration
+								{tr('mcpTraffic.gateways.reviewMigration')}
 							</Button>
 						) : null
 					}
 				>
-					This configuration uses legacy <code>binds</code> and has no <code>gateways</code>.
-					Consider moving listener ownership to <code>gateways</code>.
+					{renderInlineCode(tr('mcpTraffic.gateways.legacyBindsDescription'))}
 				</StatusBanner>
 			) : null}
 
 			<Panel>
 				{isLoading ? (
-					<StatusBanner state="loading" title="Loading gateways" />
+					<StatusBanner state="loading" title={tr('mcpTraffic.gateways.loading')} />
 				) : error ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
+					<StatusBanner state="bad" title={tr('mcpTraffic.shared.configurationApiUnavailable')}>
 						{error.message}
 					</StatusBanner>
 				) : gatewayQuery.forbidden ? (
-					<StatusBanner state="warn" title="Gateways are hidden">
-						Your access does not include viewing traffic gateways.
+					<StatusBanner state="warn" title={tr('mcpTraffic.gateways.hiddenTitle')}>
+						{tr('mcpTraffic.gateways.hiddenDescription')}
 					</StatusBanner>
 				) : gateways.length === 0 ? (
 					<EmptyState
-						title="No gateways configured"
-						description="Add a named gateway before attaching LLM, MCP, UI, or routes."
+						title={tr('mcpTraffic.gateways.emptyTitle')}
+						description={tr('mcpTraffic.gateways.emptyDescription')}
 						action={
 							<Button type="primary" icon={<Network size={16} />} onClick={() => setDrawer('new')}>
-								Add gateway
+								{tr('mcpTraffic.gateways.addGateway')}
 							</Button>
 						}
 					/>
@@ -235,23 +238,19 @@ export function TrafficGatewaysPage() {
 								<div className="traffic-bind-header">
 									<div>
 										<h3>{name}</h3>
-										<p>
-											Port {gatewayPortLabel(gateway)}
-											{gateway.listeners?.length
-												? `, ${gateway.listeners.length} named listeners`
-												: ''}
-											, {gatewayPolicyCount(gateway)} policies
-										</p>
+										<p>{gatewaySummary(gateway)}</p>
 									</div>
 									<div className="button-row">
 										<Tag>{gatewayProtocolLabel(gateway)}</Tag>
 										<Tag color={gatewayHasTls(gateway) ? 'success' : undefined}>
-											{gatewayHasTls(gateway) ? 'TLS' : 'Plain'}
+											{gatewayHasTls(gateway)
+												? tr('mcpTraffic.shared.tls')
+												: tr('mcpTraffic.shared.plain')}
 										</Tag>
 										{gateway.listeners?.length ? (
-											<Tooltip content="Add listener">
+											<Tooltip content={tr('mcpTraffic.shared.addListener')}>
 												<Button
-													aria-label="Add listener"
+													aria-label={tr('mcpTraffic.shared.addListener')}
 													icon={<Plus size={16} />}
 													disabled={hybrid && !databaseGateway(name)}
 													onClick={() => setDrawer(`listener:new:${name}`)}
@@ -261,12 +260,12 @@ export function TrafficGatewaysPage() {
 										<Tooltip
 											content={
 												hybrid && !databaseGateway(name)
-													? 'File-owned gateways must be edited in raw configuration'
-													: 'Edit gateway'
+													? tr('mcpTraffic.gateways.fileOwnedEditDisabled')
+													: tr('mcpTraffic.gateways.editGateway')
 											}
 										>
 											<Button
-												aria-label="Edit gateway"
+												aria-label={tr('mcpTraffic.gateways.editGateway')}
 												icon={<Pencil size={16} />}
 												disabled={hybrid && !databaseGateway(name)}
 												onClick={() => setDrawer(name)}
@@ -275,13 +274,13 @@ export function TrafficGatewaysPage() {
 										<Tooltip
 											content={
 												hybrid && !databaseGateway(name)
-													? 'File-owned gateways cannot be deleted here'
-													: 'Delete gateway'
+													? tr('mcpTraffic.gateways.fileOwnedDeleteDisabled')
+													: tr('mcpTraffic.gateways.deleteGateway')
 											}
 										>
 											<Button
 												danger
-												aria-label="Delete gateway"
+												aria-label={tr('mcpTraffic.gateways.deleteGateway')}
 												icon={<Trash2 size={16} />}
 												disabled={hybrid && !databaseGateway(name)}
 												onClick={() => deleteGateway(name)}
@@ -297,33 +296,35 @@ export function TrafficGatewaysPage() {
 										pagination={false}
 										columns={[
 											{
-												title: 'Name',
+												title: tr('mcpTraffic.shared.name'),
 												key: 'name',
 												render: (_, listener, listenerIndex) => (
 													<strong>{gatewayListenerName(listener, listenerIndex)}</strong>
 												)
 											},
 											{
-												title: 'Hostname',
+												title: tr('mcpTraffic.shared.hostname'),
 												key: 'hostname',
 												render: (_, listener) => listener.hostname || '*'
 											},
 											{
-												title: 'Protocol',
+												title: tr('mcpTraffic.shared.protocol'),
 												key: 'protocol',
 												render: (_, listener) => gatewayProtocolLabel(listener)
 											},
 											{
-												title: 'TLS',
+												title: tr('mcpTraffic.shared.tls'),
 												key: 'tls',
 												render: (_, listener) => (
 													<Tag color={listener.tls ? 'success' : undefined}>
-														{listener.tls ? 'TLS' : 'Plain'}
+														{listener.tls
+															? tr('mcpTraffic.shared.tls')
+															: tr('mcpTraffic.shared.plain')}
 													</Tag>
 												)
 											},
 											{
-												title: 'Policies',
+												title: tr('nav.policies'),
 												key: 'policies',
 												render: (_, listener) => gatewayListenerPolicyCount(listener)
 											},
@@ -335,12 +336,12 @@ export function TrafficGatewaysPage() {
 														<Tooltip
 															content={
 																hybrid && !databaseGateway(name)
-																	? 'File-owned listeners must be edited in raw configuration'
-																	: 'Edit listener'
+																	? tr('mcpTraffic.gateways.fileOwnedListenerEditDisabled')
+																	: tr('mcpTraffic.shared.editListener')
 															}
 														>
 															<Button
-																aria-label="Edit listener"
+																aria-label={tr('mcpTraffic.shared.editListener')}
 																icon={<Pencil size={16} />}
 																disabled={hybrid && !databaseGateway(name)}
 																onClick={() => setDrawer(`listener:edit:${name}:${listenerIndex}`)}
@@ -349,13 +350,13 @@ export function TrafficGatewaysPage() {
 														<Tooltip
 															content={
 																hybrid && !databaseGateway(name)
-																	? 'File-owned listeners cannot be deleted here'
-																	: 'Delete listener'
+																	? tr('mcpTraffic.gateways.fileOwnedListenerDeleteDisabled')
+																	: tr('mcpTraffic.shared.deleteListener')
 															}
 														>
 															<Button
 																danger
-																aria-label="Delete listener"
+																aria-label={tr('mcpTraffic.shared.deleteListener')}
 																icon={<Trash2 size={16} />}
 																disabled={hybrid && !databaseGateway(name)}
 																onClick={() =>
@@ -425,7 +426,7 @@ export function TrafficGatewaysPage() {
 
 			{migrationOpen && rawConfig.data && migration ? (
 				<ConfigDiffDrawer
-					title="Migrate binds to gateways"
+					title={tr('mcpTraffic.gateways.migrateTitle')}
 					{...configDiffText(rawConfig.data, migration.config)}
 					saving={update.isPending}
 					onClose={() => setMigrationOpen(false)}
@@ -502,7 +503,11 @@ function GatewayEditor(props: {
 
 	return (
 		<Drawer
-			title={props.initial.previousName ? 'Edit gateway' : 'Add gateway'}
+			title={
+				props.initial.previousName
+					? tr('mcpTraffic.gateways.editGateway')
+					: tr('mcpTraffic.gateways.addGateway')
+			}
 			onClose={props.onCancel}
 			error={props.saveError}
 			raw={{
@@ -531,8 +536,8 @@ function GatewayEditor(props: {
 								}
 							: undefined
 					}
-					diffTitle="Gateway config diff"
-					saveLabel="Save gateway"
+					diffTitle={tr('mcpTraffic.gateways.diffTitle')}
+					saveLabel={tr('mcpTraffic.gateways.saveGateway')}
 					saving={props.saving}
 					saveDisabled={invalidDefaultName || duplicateName}
 					onCancel={props.onCancel}
@@ -556,9 +561,9 @@ function GatewayEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<div className="form-grid gateway-identity-grid">
 				<Field
-					label="Name"
+					label={tr('mcpTraffic.shared.name')}
 					missing={!name.trim()}
-					tooltip="Features and routes reference this gateway by name."
+					tooltip={tr('mcpTraffic.gateways.nameTooltip')}
 				>
 					<Input
 						value={name}
@@ -568,7 +573,7 @@ function GatewayEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Port"
+					label={tr('mcpTraffic.shared.port')}
 					path="port"
 					tooltip={props.help.field<TrafficGateway>('LocalGateway', 'port')}
 				>
@@ -598,28 +603,31 @@ function GatewayEditor(props: {
 						);
 					}}
 				>
-					<strong>Default gateway</strong>
+					<strong>{tr('mcpTraffic.gateways.defaultGateway')}</strong>
 					<small>
 						{anotherDefaultGateway
-							? 'Another gateway is already the default gateway.'
-							: 'Use this gateway for enabled traffic without an explicit gateway selection.'}
+							? tr('mcpTraffic.gateways.defaultGatewayTaken')
+							: tr('mcpTraffic.gateways.defaultGatewayDescription')}
 					</small>
 				</Checkbox>
 
 				{invalidDefaultName ? (
-					<StatusBanner state="bad" title="Default name is reserved">
-						Select Default gateway to use the name <code>default</code>.
+					<StatusBanner state="bad" title={tr('mcpTraffic.gateways.defaultNameReservedTitle')}>
+						{renderInlineCode(tr('mcpTraffic.gateways.defaultNameReservedDescription'))}
 					</StatusBanner>
 				) : duplicateName ? (
-					<StatusBanner state="bad" title="Gateway name already exists">
-						Choose a unique gateway name.
+					<StatusBanner state="bad" title={tr('mcpTraffic.gateways.duplicateNameTitle')}>
+						{tr('mcpTraffic.gateways.duplicateNameDescription')}
 					</StatusBanner>
 				) : null}
 
 				{defaultGateway && props.initial.previousName !== 'default' ? (
-					<StatusBanner state="warn" title="Default gateway">
-						This will make the gateway the default gateway. This will impact{' '}
-						{props.defaultTraffic.length ? props.defaultTraffic.join(', ') : 'no enabled'} traffic.
+					<StatusBanner state="warn" title={tr('mcpTraffic.gateways.defaultGateway')}>
+						{props.defaultTraffic.length
+							? tr('mcpTraffic.gateways.defaultGatewayImpact', {
+									traffic: props.defaultTraffic.join(tr('mcpTraffic.gateways.trafficListSeparator'))
+								})
+							: tr('mcpTraffic.gateways.defaultGatewayNoImpact')}
 					</StatusBanner>
 				) : null}
 			</div>
@@ -627,12 +635,12 @@ function GatewayEditor(props: {
 			{!multipleListeners ? (
 				<div className="form-grid">
 					<Field
-						label="Protocol"
+						label={tr('mcpTraffic.shared.protocol')}
 						path="protocol"
 						tooltip={props.help.field<TrafficGateway>('LocalGateway', 'protocol')}
 					>
 						<Dropdown
-							ariaLabel="Protocol"
+							ariaLabel={tr('mcpTraffic.shared.protocol')}
 							value={protocol}
 							options={gatewayProtocolOptions}
 							onChange={value => {
@@ -674,11 +682,11 @@ function GatewayEditor(props: {
 						}
 					}}
 				>
-					<strong>Multiple listeners</strong>
+					<strong>{tr('mcpTraffic.gateways.multipleListeners')}</strong>
 					<small>
 						{!multipleListeners && !canEnableMultipleListeners
-							? 'Only available for HTTP gateways without policies.'
-							: 'Use named listeners for per-hostname TLS and policies.'}
+							? tr('mcpTraffic.gateways.multipleListenersDisabled')
+							: tr('mcpTraffic.gateways.multipleListenersDescription')}
 					</small>
 				</Checkbox>
 			</div>
@@ -697,7 +705,7 @@ function GatewayEditor(props: {
 
 			{!multipleListeners ? (
 				<TrafficPolicySection
-					title="Gateway policies"
+					title={tr('mcpTraffic.gateways.gatewayPolicies')}
 					schemaRoot="LocalGatewayPolicy"
 					policies={gatewayPolicies(gateway)}
 					onChange={policies => setGateway({ ...withoutGatewayPolicies(gateway), ...policies })}
@@ -736,10 +744,10 @@ function GatewayTLSFields(props: {
 }) {
 	return (
 		<details>
-			<summary>TLS</summary>
+			<summary>{tr('mcpTraffic.shared.tls')}</summary>
 			<div className="form-grid">
 				<Field
-					label="Certificate"
+					label={tr('mcpTraffic.shared.certificate')}
 					path="tls.cert"
 					tooltip={props.help.field<LocalTLSServerConfig>('LocalTLSServerConfig', 'cert')}
 				>
@@ -750,7 +758,7 @@ function GatewayTLSFields(props: {
 					/>
 				</Field>
 				<Field
-					label="Key"
+					label={tr('mcpTraffic.shared.key')}
 					path="tls.key"
 					tooltip={props.help.field<LocalTLSServerConfig>('LocalTLSServerConfig', 'key')}
 				>
@@ -812,7 +820,11 @@ function GatewayListenerEditor(props: {
 
 	return (
 		<Drawer
-			title={typeof props.editing.listenerIndex === 'number' ? 'Edit listener' : 'Add listener'}
+			title={
+				typeof props.editing.listenerIndex === 'number'
+					? tr('mcpTraffic.shared.editListener')
+					: tr('mcpTraffic.shared.addListener')
+			}
 			onClose={props.onCancel}
 			error={props.saveError}
 			raw={{
@@ -843,8 +855,8 @@ function GatewayListenerEditor(props: {
 								}
 							: undefined
 					}
-					diffTitle="Gateway listener config diff"
-					saveLabel="Save listener"
+					diffTitle={tr('mcpTraffic.gateways.listenerDiffTitle')}
+					saveLabel={tr('mcpTraffic.shared.saveListener')}
 					saving={props.saving}
 					onCancel={props.onCancel}
 					onSave={() => props.onSave(props.editing.gatewayName, saved, props.editing.listenerIndex)}
@@ -864,7 +876,7 @@ function GatewayListenerEditor(props: {
 			<LostFieldsWarning lost={merged.lost} />
 			<div className="form-grid">
 				<Field
-					label="Name"
+					label={tr('mcpTraffic.shared.name')}
 					path="name"
 					tooltip={props.help.field<TrafficGatewayListener>('LocalGatewayListener', 'name')}
 				>
@@ -875,12 +887,12 @@ function GatewayListenerEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Protocol"
+					label={tr('mcpTraffic.shared.protocol')}
 					path="protocol"
 					tooltip={props.help.field<TrafficGatewayListener>('LocalGatewayListener', 'protocol')}
 				>
 					<Dropdown
-						ariaLabel="Protocol"
+						ariaLabel={tr('mcpTraffic.shared.protocol')}
 						value={protocol}
 						options={gatewayProtocolOptions}
 						onChange={value => {
@@ -898,12 +910,12 @@ function GatewayListenerEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Hostname"
+					label={tr('mcpTraffic.shared.hostname')}
 					path="hostname"
 					tooltip={props.help.field<TrafficGatewayListener>(
 						'LocalGatewayListener',
 						'hostname',
-						'Can be an exact hostname or wildcard. Leave blank to match all hostnames.'
+						tr('mcpTraffic.shared.hostnameTooltip')
 					)}
 				>
 					<Input
@@ -923,7 +935,7 @@ function GatewayListenerEditor(props: {
 				/>
 			) : null}
 			<TrafficPolicySection
-				title="Listener policies"
+				title={tr('mcpTraffic.shared.listenerPolicies')}
 				schemaRoot="LocalGatewayPolicy"
 				policies={gatewayListenerPolicies(listener)}
 				onChange={policies =>
@@ -1243,8 +1255,31 @@ function uniqueGatewayName(gateways: NonNullable<GatewayConfig['gateways']>, bas
 	}
 }
 
-function gatewayPortLabel(gateway: TrafficGateway) {
-	return gateway.port?.toString() ?? 'Unset';
+function gatewaySummary(gateway: TrafficGateway) {
+	const port =
+		gateway.port != null
+			? tr('mcpTraffic.shared.portNumber', { port: gateway.port })
+			: tr('mcpTraffic.gateways.portUnset');
+	const policies = tr('mcpTraffic.gateways.policyCount', { count: gatewayPolicyCount(gateway) });
+	if (gateway.listeners?.length) {
+		const listeners = tr('mcpTraffic.gateways.namedListenerCount', {
+			count: gateway.listeners.length
+		});
+		return tr('mcpTraffic.gateways.summaryWithListeners', { port, listeners, policies });
+	}
+	return tr('mcpTraffic.gateways.summary', { port, policies });
+}
+
+function renderInlineCode(text: string) {
+	const parts = text.split(/(`[^`]+`)/g);
+	const keys = contentKeys(parts);
+	return parts.map((part, index) =>
+		part.startsWith('`') && part.endsWith('`') ? (
+			<code key={keys[index]}>{part.slice(1, -1)}</code>
+		) : (
+			part
+		)
+	);
 }
 
 function gatewayHasTls(gateway: TrafficGateway) {

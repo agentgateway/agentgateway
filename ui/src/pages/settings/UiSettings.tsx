@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { ConfirmDialog, Dropdown, Panel, StatusBanner } from '@/components/Primitives';
+import { contentKeys } from '@/contentKeys';
 import type { LocalUIConfig } from '@/gateway-config';
 import {
 	runtimeConfigError,
@@ -10,6 +11,7 @@ import {
 	useRuntimeInfo,
 	useUpdateConfig
 } from '@/hooks';
+import { tr } from '@/i18n';
 import { PolicyCatalogPage } from '@/pages/Policies';
 import type { PolicyKey } from '@/policies/types';
 import { trafficGatewayMap } from '@/traffic';
@@ -17,20 +19,15 @@ import type { GatewayConfig, TrafficGateway } from '@/types';
 
 const noneGateway = '__none__';
 
-const uiPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
-	{
-		title: 'UI access policies',
-		keys: [
-			'oidc',
-			'jwtAuth',
-			'authorization',
-			'extAuthz',
-			'basicAuth',
-			'apiKey',
-			'csrf',
-			'cors'
-		] as PolicyKey[]
-	}
+const uiPolicyKeys: PolicyKey[] = [
+	'oidc',
+	'jwtAuth',
+	'authorization',
+	'extAuthz',
+	'basicAuth',
+	'apiKey',
+	'csrf',
+	'cors'
 ];
 
 export function UiSettingsPage() {
@@ -48,14 +45,14 @@ export function UiSettingsPage() {
 		(runtime.data?.config?.ui && gateways.default ? 'default' : undefined);
 	return (
 		<PolicyCatalogPage
-			title="UI"
-			description="Expose the UI on a traffic gateway and configure policies that protect the UI."
+			title={tr('nav.ui')}
+			description={tr('tools.settings.ui.description')}
 			schemaRoot="LocalUIPolicy"
 			resourceKind="ui.policy"
-			sections={uiPolicySections}
-			yamlDescription="Read-only view of UI policies, including database-backed resources in hybrid mode."
+			sections={[{ title: tr('tools.settings.ui.accessPoliciesSection'), keys: uiPolicyKeys }]}
+			yamlDescription={tr('tools.settings.ui.yamlDescription')}
 			policiesDisabled={!selectedGateway}
-			policiesDisabledReason="UI policies require the UI to be exposed on a gateway."
+			policiesDisabledReason={tr('tools.settings.ui.policiesDisabledReason')}
 			beforePolicies={
 				<UiGatewayPanel
 					config={rawConfig.data}
@@ -83,7 +80,7 @@ function UiGatewayPanel(props: {
 }) {
 	const { selectedGateway } = props;
 	const update = useUpdateConfig();
-	const gatewayOptions = useMemo(() => gatewayReferenceOptions(props.gateways), [props.gateways]);
+	const gatewayOptions = gatewayReferenceOptions(props.gateways);
 	const [draftGateway, setDraftGateway] = useState(selectedGateway ?? noneGateway);
 	const [confirming, setConfirming] = useState(false);
 
@@ -115,23 +112,23 @@ function UiGatewayPanel(props: {
 
 	return (
 		<section className="policy-page-section">
-			<h3>Gateway</h3>
+			<h3>{tr('nav.gateway')}</h3>
 			<Panel className="settings-row">
 				<div className="settings-row-label">
-					<strong>Public gateway</strong>
+					<strong>{tr('tools.settings.ui.publicGateway')}</strong>
 					<p>
 						{props.gatewaysForbidden
-							? 'Gateways are hidden: you do not have access to list traffic gateways.'
+							? tr('tools.settings.ui.gatewaysForbidden')
 							: gatewayOptions.length
-								? 'Serve the UI on a traffic gateway in addition to the admin interface.'
-								: 'Add a traffic gateway to serve the UI outside the admin interface.'}
+								? tr('tools.settings.ui.publicGatewayDescription')
+								: tr('tools.settings.ui.addTrafficGatewayHint')}
 					</p>
 				</div>
 				<div className="settings-row-control">
 					<Dropdown
-						ariaLabel="Public UI gateway"
+						ariaLabel={tr('tools.settings.ui.publicGatewayAriaLabel')}
 						value={draftGateway}
-						options={[{ value: noneGateway, label: 'None' }, ...gatewayOptions]}
+						options={[{ value: noneGateway, label: tr('common.none') }, ...gatewayOptions]}
 						disabled={update.isPending || !gatewayOptions.length || Boolean(props.configError)}
 						onChange={setDraftGateway}
 					/>
@@ -139,8 +136,8 @@ function UiGatewayPanel(props: {
 						<div className="button-row">
 							<ConfigDiffSaveActions
 								config={props.config}
-								diffTitle="UI gateway config diff"
-								saveLabel="Save UI gateway"
+								diffTitle={tr('tools.settings.ui.diffTitle')}
+								saveLabel={tr('tools.settings.ui.saveGateway')}
 								saving={update.isPending}
 								saveDisabled={!props.config}
 								onSave={() => (selectedGateway ? setConfirming(true) : save())}
@@ -151,41 +148,59 @@ function UiGatewayPanel(props: {
 				</div>
 			</Panel>
 			{props.configError ? (
-				<StatusBanner state="bad" title="Configuration unavailable">
+				<StatusBanner state="bad" title={tr('tools.settings.ui.configUnavailable')}>
 					{props.configError.message}
 				</StatusBanner>
 			) : null}
 			{update.isError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{update.error.message}
 				</StatusBanner>
 			) : null}
 			{confirming ? (
 				<ConfirmDialog
-					title="Change UI gateway?"
+					title={tr('tools.settings.ui.confirmChangeTitle')}
 					destructive
-					confirmLabel="Save UI gateway"
+					confirmLabel={tr('tools.settings.ui.saveGateway')}
 					onCancel={() => setConfirming(false)}
 					onConfirm={save}
 				>
 					<p>
-						The UI will no longer be served on <strong>{selectedGateway}</strong>. If you are
-						accessing the UI through that gateway, you will lose access to this page.
+						{renderStrongTokens(
+							tr('tools.settings.ui.confirmRemovedFromGateway', {
+								gateway: '[[gateway]]'
+							}),
+							{ gateway: selectedGateway ?? '' }
+						)}
 					</p>
 					{draftGateway === noneGateway ? (
-						<p>
-							The UI will only be reachable on the admin interface, which listens on localhost by
-							default and may not be reachable when running in a container.
-						</p>
+						<p>{tr('tools.settings.ui.confirmAdminOnly')}</p>
 					) : (
 						<p>
-							The UI will be served on <strong>{draftGateway}</strong> instead.
+							{renderStrongTokens(
+								tr('tools.settings.ui.confirmNewGateway', {
+									gateway: '[[gateway]]'
+								}),
+								{ gateway: draftGateway }
+							)}
 						</p>
 					)}
 				</ConfirmDialog>
 			) : null}
 		</section>
 	);
+}
+
+function renderStrongTokens(text: string, values: Record<string, string>) {
+	const parts = text.split(/(\[\[[a-zA-Z0-9_]+\]\])/g).filter(Boolean);
+	const keys = contentKeys(parts);
+	return parts.map((part, index) => {
+		const match = /^\[\[([a-zA-Z0-9_]+)\]\]$/.exec(part);
+		if (match && Object.hasOwn(values, match[1])) {
+			return <strong key={keys[index]}>{values[match[1]]}</strong>;
+		}
+		return <Fragment key={keys[index]}>{part}</Fragment>;
+	});
 }
 
 function gatewayReferenceOptions(gateways: Record<string, TrafficGateway>) {
@@ -196,14 +211,14 @@ function gatewayReferenceOptions(gateways: Record<string, TrafficGateway>) {
 				{
 					value: name,
 					label: name,
-					description: gateway.port ? `Port ${gateway.port}` : undefined
+					description: gatewayDescription(gateway)
 				}
 			];
 		}
 		return [
 			{
 				value: name,
-				label: `${name} (all listeners)`,
+				label: tr('tools.settings.ui.gatewayAllListeners', { name }),
 				description: gatewayDescription(gateway)
 			},
 			...listeners.map((listener, index) => {
@@ -219,7 +234,7 @@ function gatewayReferenceOptions(gateways: Record<string, TrafficGateway>) {
 }
 
 function gatewayDescription(gateway: TrafficGateway) {
-	return gateway.port ? `Port ${gateway.port}` : undefined;
+	return gateway.port ? tr('tools.settings.ui.gatewayPort', { port: gateway.port }) : undefined;
 }
 
 function firstGatewayRef(gateways: LocalUIConfig['gateways'] | undefined) {

@@ -9,6 +9,7 @@ import {
 	rawConfigModelPath
 } from '@/configMonaco';
 import { getGatewayConfigValidationErrors } from '@/configValidation';
+import { tr } from '@/i18n';
 import type { LineEnding } from '@/lineEnding';
 import { configureConfigMonacoWorkers, monacoTheme } from '@/monacoWorkers';
 import { parseYamlText } from '@/policies/policyUtils';
@@ -40,6 +41,11 @@ export function RawConfigEditor({
 	const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
 	const monacoRef = useRef<typeof Monaco | null>(null);
 	const validationRun = useRef(0);
+	const yamlMustBeObject = tr('validation.yamlMustBeObject');
+	const invalidConfigValue = tr('validation.invalidConfigValue');
+	const invalidYaml = tr('validation.invalidYamlSentence');
+	const messagesRef = useRef({ yamlMustBeObject, invalidConfigValue, invalidYaml });
+	messagesRef.current = { yamlMustBeObject, invalidConfigValue, invalidYaml };
 
 	useEffect(() => {
 		saveRef.current = onSave;
@@ -58,11 +64,15 @@ export function RawConfigEditor({
 		if (!editor || !monaco || !model) return;
 
 		const run = ++validationRun.current;
-		validateEditorText(value, model, monaco).then(markers => {
+		validateEditorText(value, model, monaco, {
+			yamlMustBeObject,
+			invalidConfigValue,
+			invalidYaml
+		}).then(markers => {
 			if (run !== validationRun.current) return;
 			monaco.editor.setModelMarkers(model, 'agentgateway-config', markers);
 		});
-	}, [value]);
+	}, [value, yamlMustBeObject, invalidConfigValue, invalidYaml]);
 
 	function mountEditor(editor: Monaco.editor.IStandaloneCodeEditor, monaco: typeof Monaco) {
 		editorRef.current = editor;
@@ -76,7 +86,7 @@ export function RawConfigEditor({
 		const model = editor.getModel();
 		if (model) {
 			applyLineEnding(model, monaco, lineEndingRef.current);
-			void validateEditorText(value, model, monaco).then(markers => {
+			void validateEditorText(value, model, monaco, messagesRef.current).then(markers => {
 				monaco.editor.setModelMarkers(model, 'agentgateway-config', markers);
 			});
 		}
@@ -128,12 +138,17 @@ function applyLineEnding(
 async function validateEditorText(
 	value: string,
 	model: Monaco.editor.ITextModel,
-	monaco: typeof Monaco
+	monaco: typeof Monaco,
+	messages: {
+		yamlMustBeObject: string;
+		invalidConfigValue: string;
+		invalidYaml: string;
+	}
 ): Promise<Monaco.editor.IMarkerData[]> {
 	try {
 		const parsed = parseYamlText(value);
 		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return [marker(monaco, model, 1, 1, 'Configuration must be a YAML object.')];
+			return [marker(monaco, model, 1, 1, messages.yamlMustBeObject)];
 		}
 		const errors = await getGatewayConfigValidationErrors(parsed as GatewayConfig);
 		return errors.map(error => {
@@ -149,7 +164,7 @@ async function validateEditorText(
 				model,
 				position.lineNumber,
 				position.column,
-				error.message ?? 'Invalid configuration value.'
+				error.message ?? messages.invalidConfigValue
 			);
 		});
 	} catch (err) {
@@ -160,7 +175,7 @@ async function validateEditorText(
 				model,
 				typeof mark?.line === 'number' ? mark.line + 1 : 1,
 				typeof mark?.column === 'number' ? mark.column + 1 : 1,
-				err instanceof Error ? err.message : 'Invalid YAML.'
+				err instanceof Error ? err.message : messages.invalidYaml
 			)
 		];
 	}

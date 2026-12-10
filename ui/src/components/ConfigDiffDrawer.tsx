@@ -7,15 +7,11 @@ import { Drawer, DrawerCheckContext, Tooltip } from '@/components/Primitives';
 import { cloneConfig } from '@/config';
 import { configureConfigYamlMonaco } from '@/configMonaco';
 import { allowNextHybridFileWrite, useHybridFileWriteOverrideKeys, useRuntimeInfo } from '@/hooks';
+import { tr } from '@/i18n';
 import { monacoTheme } from '@/monacoWorkers';
 import { toYamlText } from '@/policies/policyUtils';
 import { useTheme } from '@/theme';
 import type { GatewayConfig } from '@/types';
-
-const hybridFileWriteMessage =
-	'File configuration is read-only in hybrid mode. Copy this diff and update the configuration file directly.';
-const hybridFileWriteOverrideMessage =
-	'Override active. Click to write this change to the configuration file.';
 
 export function ConfigSaveButton(props: {
 	children: ReactNode;
@@ -52,8 +48,8 @@ export function ConfigSaveButton(props: {
 		<Tooltip
 			content={
 				overrideKeysActive
-					? hybridFileWriteOverrideMessage
-					: (props.hybridFileWriteMessage ?? hybridFileWriteMessage)
+					? tr('components.configDiff.hybridFileWriteOverrideMessage')
+					: (props.hybridFileWriteMessage ?? tr('components.configDiff.hybridFileWriteMessage'))
 			}
 		>
 			<span style={{ display: 'inline-flex', cursor: blocked ? 'not-allowed' : undefined }}>
@@ -98,7 +94,7 @@ export function ConfigDiffDrawer(props: {
 			onClick={props.onSave}
 		>
 			<Save size={16} />
-			Save
+			{tr('common.save')}
 		</ConfigSaveButton>
 	) : null;
 	return (
@@ -108,7 +104,7 @@ export function ConfigDiffDrawer(props: {
 			onClose={props.onClose}
 			footer={
 				<div className="button-row">
-					<Button onClick={props.onClose}>Close</Button>
+					<Button onClick={props.onClose}>{tr('common.close')}</Button>
 					{saveButton}
 				</div>
 			}
@@ -205,15 +201,19 @@ export function ConfigDiffSaveActions(props: {
 			disabled={props.saving || !canDiff || props.diffDisabled || props.saveDisabled}
 			onClick={viewDiff}
 		>
-			View diff
+			{tr('common.viewDiff')}
 		</Button>
 	);
 
 	return (
 		<>
 			<div className="button-row">
-				{props.onCancel ? <Button onClick={props.onCancel}>Cancel</Button> : null}
-				{props.diffDisabled ? <Tooltip content="No diff">{diffButton}</Tooltip> : diffButton}
+				{props.onCancel ? <Button onClick={props.onCancel}>{tr('common.cancel')}</Button> : null}
+				{props.diffDisabled ? (
+					<Tooltip content={tr('components.configDiff.noDiff')}>{diffButton}</Tooltip>
+				) : (
+					diffButton
+				)}
 				<ConfigSaveButton
 					disabled={props.saving || props.saveDisabled}
 					allowHybridWrite={allowHybridWrite}

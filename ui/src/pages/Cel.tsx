@@ -9,6 +9,7 @@ import { evaluateCel } from '@/api/celApi';
 import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';
 import { FieldGroup, PageHeader, Panel, StatusBanner, YamlBlock } from '@/components/Primitives';
 import { configureConfigYamlMonaco } from '@/configMonaco';
+import { tr } from '@/i18n';
 import { monacoTheme } from '@/monacoWorkers';
 import sampleContext from '@/pages/celSampleContext.json';
 import { pendingCelExpression } from '@/policies/AuthorizationPolicyEditor';
@@ -37,7 +38,7 @@ export function CelPage() {
 			setResult(response.result);
 			setHasResult(true);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Evaluation failed');
+			setError(err instanceof Error ? err.message : tr('tools.cel.evaluationFailed'));
 		} finally {
 			setLoading(false);
 		}
@@ -56,8 +57,8 @@ export function CelPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="CEL Playground"
-				description="Evaluate policy expressions against a sample or custom request."
+				title={tr('nav.celPlayground')}
+				description={tr('tools.cel.description')}
 				actions={
 					<>
 						<Button
@@ -66,22 +67,22 @@ export function CelPage() {
 							target="_blank"
 							icon={<ExternalLink size={16} />}
 						>
-							CEL reference
+							{tr('tools.cel.reference')}
 						</Button>
 						<Button type="primary" loading={loading} icon={<Play size={16} />} onClick={run}>
-							Evaluate
+							{tr('tools.cel.evaluate')}
 						</Button>
 					</>
 				}
 			/>
 			{error ? (
-				<StatusBanner state="bad" title="CEL error">
+				<StatusBanner state="bad" title={tr('tools.cel.errorTitle')}>
 					{error}
 				</StatusBanner>
 			) : null}
 			<section className="two-column wide-left">
 				<Panel>
-					<FieldGroup label="Expression">
+					<FieldGroup label={tr('tools.cel.expression')}>
 						<div className="editor-wrap short">
 							<Editor
 								beforeMount={configureCelMonaco}
@@ -97,7 +98,7 @@ export function CelPage() {
 							/>
 						</div>
 					</FieldGroup>
-					<FieldGroup label="Request context YAML">
+					<FieldGroup label={tr('tools.cel.requestContextYaml')}>
 						<div className="editor-wrap">
 							<Editor
 								beforeMount={configureConfigYamlMonaco}
@@ -120,8 +121,8 @@ export function CelPage() {
 				</Panel>
 				<Panel>
 					<div className="section-heading">
-						<h3>Result</h3>
-						<p>YAML value returned by CEL evaluation.</p>
+						<h3>{tr('tools.cel.result')}</h3>
+						<p>{tr('tools.cel.resultDescription')}</p>
 					</div>
 					{hasResult ? <YamlBlock value={result ?? null} /> : null}
 				</Panel>

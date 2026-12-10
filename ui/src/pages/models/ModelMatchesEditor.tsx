@@ -3,6 +3,7 @@ import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 
 import { useRowKeys } from '@/components/EditorContracts';
 import { Tooltip } from '@/components/Primitives';
+import { tr } from '@/i18n';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import type { LlmModel } from '@/types';
 
@@ -29,8 +30,8 @@ export function ModelMatchesEditor(props: {
 	return (
 		<CollapsiblePolicySection
 			icon={<SlidersHorizontal size={17} />}
-			title="Matches"
-			description="At least one match group must match. Within a group, every header condition must match."
+			title={tr('models.matches.title')}
+			description={tr('models.matches.description')}
 			defaultOpen={matches.length > 0}
 		>
 			{matches.length ? (
@@ -46,7 +47,7 @@ export function ModelMatchesEditor(props: {
 					))}
 				</div>
 			) : (
-				<div className="empty-inline">No additional match conditions.</div>
+				<div className="empty-inline">{tr('models.matches.empty')}</div>
 			)}
 			<div className="button-row">
 				<Button
@@ -55,7 +56,7 @@ export function ModelMatchesEditor(props: {
 						props.onChange([...matches, { headers: [{ name: '', value: { exact: '' } }] }])
 					}
 				>
-					Add match
+					{tr('models.matches.addMatch')}
 				</Button>
 			</div>
 		</CollapsiblePolicySection>
@@ -100,10 +101,10 @@ function MatchCard(props: {
 		<section className="match-card">
 			<div className="match-card-header">
 				<span />
-				<Tooltip content="Remove match">
+				<Tooltip content={tr('models.matches.removeMatch')}>
 					<Button
 						danger
-						aria-label={`Remove match ${props.index + 1}`}
+						aria-label={tr('models.matches.removeMatchAria', { index: props.index + 1 })}
 						icon={<Trash2 size={15} />}
 						onClick={props.onRemove}
 					/>
@@ -122,7 +123,7 @@ function MatchCard(props: {
 						))}
 					</div>
 				) : (
-					<div className="empty-inline">No header conditions.</div>
+					<div className="empty-inline">{tr('models.matches.noHeaders')}</div>
 				)}
 				<Button
 					size="small"
@@ -134,7 +135,7 @@ function MatchCard(props: {
 						})
 					}
 				>
-					Add header
+					{tr('models.matches.addHeader')}
 				</Button>
 			</div>
 		</section>
@@ -170,24 +171,28 @@ function HeaderMatchRow(props: {
 	return (
 		<div className="header-match-row">
 			<Input
-				aria-label="Header name"
+				aria-label={tr('models.matches.headerName')}
 				value={props.header.name}
 				onChange={event => props.onChange({ ...props.header, name: event.target.value })}
-				placeholder="Header name"
+				placeholder={tr('models.matches.headerName')}
 			/>
 			<Input
-				aria-label="Header value"
+				aria-label={tr('models.matches.headerValue')}
 				value={text}
 				onChange={event => setText(event.target.value)}
-				placeholder={mode === 'regex' ? 'Regex value' : 'Exact value'}
+				placeholder={
+					mode === 'regex'
+						? tr('models.matches.regexValuePlaceholder')
+						: tr('models.matches.exactValuePlaceholder')
+				}
 			/>
 			<Checkbox checked={mode === 'regex'} onChange={event => setMode(event.target.checked)}>
-				Regex
+				{tr('models.matches.regex')}
 			</Checkbox>
-			<Tooltip content="Remove header condition">
+			<Tooltip content={tr('models.matches.removeHeader')}>
 				<Button
 					danger
-					aria-label="Remove header condition"
+					aria-label={tr('models.matches.removeHeader')}
 					icon={<Trash2 size={15} />}
 					onClick={props.onRemove}
 				/>

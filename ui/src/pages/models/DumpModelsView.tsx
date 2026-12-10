@@ -4,6 +4,7 @@ import { Eye } from 'lucide-react';
 import { Drawer, EmptyState, Panel, Tooltip, YamlBlock } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { DumpModel, VirtualModelRouting } from '@/gateway-admin';
+import { tr } from '@/i18n';
 import { routeBackendLabel } from '@/pages/traffic/TrafficConfigDumpPanel';
 
 export function DumpModelsView(props: { models: DumpModel[] }) {
@@ -15,8 +16,8 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 			<Panel>
 				{!props.models.length ? (
 					<EmptyState
-						title="No models"
-						description="No models are present in the active gateway dump."
+						title={tr('models.dump.emptyTitle')}
+						description={tr('models.dump.emptyDescription')}
 					/>
 				) : (
 					<div className="table-wrap">
@@ -28,7 +29,7 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 							pagination={false}
 							columns={[
 								{
-									title: 'Name',
+									title: tr('models.table.name'),
 									key: 'name',
 									render: (_, model) => (
 										<div className="resource-name-cell">
@@ -38,17 +39,17 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 									)
 								},
 								{
-									title: 'Type',
+									title: tr('models.dump.type'),
 									key: 'type',
 									render: (_, model) => <Tag>{modelTypeLabel(model)}</Tag>
 								},
 								{
-									title: 'Visibility',
+									title: tr('models.dump.visibility'),
 									key: 'visibility',
 									render: (_, model) => modelVisibilityLabel(model)
 								},
 								{
-									title: 'Target',
+									title: tr('models.dump.target'),
 									key: 'target',
 									render: (_, model) => {
 										const target = modelTarget(model);
@@ -60,15 +61,15 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 										);
 									}
 								},
-								{ title: 'Listener', dataIndex: 'listenerKey' },
+								{ title: tr('models.dump.listener'), dataIndex: 'listenerKey' },
 								{
 									key: 'actions',
-									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+									onHeaderCell: () => ({ 'aria-label': tr('models.table.actions') }),
 									align: 'right',
 									render: (_, model) => (
-										<Tooltip content="View model">
+										<Tooltip content={tr('models.dump.viewModel')}>
 											<Button
-												aria-label={`View ${model.name}`}
+												aria-label={tr('models.dump.viewModelAria', { name: model.name })}
 												icon={<Eye size={16} />}
 												onClick={() => setSelectedKey(model.key)}
 											/>
@@ -89,19 +90,19 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 				>
 					<div className="drawer-summary-list">
 						<div>
-							<span>Visibility</span>
+							<span>{tr('models.dump.visibility')}</span>
 							<strong>{modelVisibilityLabel(selectedModel)}</strong>
 						</div>
 						<div>
-							<span>Target</span>
+							<span>{tr('models.dump.target')}</span>
 							<strong>{modelTarget(selectedModel).summary}</strong>
 						</div>
 						<div>
-							<span>Listener</span>
+							<span>{tr('models.dump.listener')}</span>
 							<strong>{selectedModel.listenerKey}</strong>
 						</div>
 					</div>
-					<span className="field-label">Model YAML</span>
+					<span className="field-label">{tr('models.dump.modelYaml')}</span>
 					<YamlBlock value={selectedModel} />
 				</Drawer>
 			) : null}
@@ -110,11 +111,19 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 }
 
 function modelTypeLabel(model: DumpModel) {
-	return 'concrete' in model.kind ? 'Concrete' : 'Virtual';
+	return 'concrete' in model.kind ? tr('models.dump.typeConcrete') : tr('models.badge.virtual');
 }
 
 function modelVisibilityLabel(model: DumpModel) {
-	return 'concrete' in model.kind ? model.kind.concrete.visibility : '—';
+	if (!('concrete' in model.kind)) return '—';
+	switch (model.kind.concrete.visibility) {
+		case 'public':
+			return tr('models.dump.visibilityPublic');
+		case 'internal':
+			return tr('models.dump.visibilityInternal');
+		default:
+			return model.kind.concrete.visibility;
+	}
 }
 
 function modelTarget(model: DumpModel): { summary: string; detail?: string } {
@@ -128,9 +137,19 @@ function virtualRoutingTarget(routing: VirtualModelRouting): { summary: string; 
 	if ('weighted' in routing) {
 		const count = routing.weighted.length;
 		return {
-			summary: `${count} weighted ${count === 1 ? 'target' : 'targets'}`,
+			summary: tr('models.virtual.summary.weighted', { count }),
 			detail: routing.weighted
-				.map(target => `${target.model} (${target.weight})${target.invalid ? ' invalid' : ''}`)
+				.map(target =>
+					target.invalid
+						? tr('models.dump.weightedTargetInvalid', {
+								model: target.model,
+								weight: target.weight
+							})
+						: tr('models.dump.weightedTarget', {
+								model: target.model,
+								weight: target.weight
+							})
+				)
 				.join(', ')
 		};
 	}
@@ -138,18 +157,30 @@ function virtualRoutingTarget(routing: VirtualModelRouting): { summary: string; 
 		const rules = routing.conditional.filter(target => target.when?.trim()).length;
 		const hasFallback = routing.conditional.some(target => !target.when?.trim());
 		return {
-			summary: `${rules} ${rules === 1 ? 'rule' : 'rules'}${hasFallback ? ', fallback' : ''}`,
+			summary: hasFallback
+				? tr('models.virtual.summary.conditionalWithFallback', { count: rules })
+				: tr('models.virtual.summary.conditional', { count: rules }),
 			detail: routing.conditional
-				.map(target => `${target.model}${target.invalid ? ' invalid' : ''}`)
+				.map(target =>
+					target.invalid
+						? tr('models.dump.conditionalTargetInvalid', { model: target.model })
+						: target.model
+				)
 				.join(', ')
 		};
 	}
 	if ('callout' in routing) {
 		const { failureMode } = routing.callout;
 		return {
-			summary: 'Callout',
-			detail: typeof failureMode === 'object' ? `fallback ${failureMode.fallback}` : undefined
+			summary: tr('models.dump.callout'),
+			detail:
+				typeof failureMode === 'object'
+					? tr('models.dump.calloutFallback', { fallback: failureMode.fallback })
+					: undefined
 		};
 	}
-	return { summary: 'Failover', detail: routeBackendLabel(routing.failover.backend) };
+	return {
+		summary: tr('models.virtual.strategyOption.failover'),
+		detail: routeBackendLabel(routing.failover.backend)
+	};
 }

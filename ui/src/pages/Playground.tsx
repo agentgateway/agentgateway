@@ -42,6 +42,7 @@ import {
 	useStoredStringState,
 	useUpsertPolicyResource
 } from '@/hooks';
+import { tr } from '@/i18n';
 import { extractMcpTools, initializeMcpSession, type McpTool, nextRpcId } from '@/mcp';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import {
@@ -131,6 +132,7 @@ export function PlaygroundPage() {
 	const llmPolicyQuery = useConfigResourcesByKind('llm.policy');
 	const mcp = useMcpEndpoints();
 	const upsertPolicy = useUpsertPolicyResource();
+	const virtualModelLabel = tr('llmOps.shared.virtualModel');
 	const modelOptions = useMemo(
 		() => [
 			...models.map((item, index) => ({
@@ -146,13 +148,13 @@ export function PlaygroundPage() {
 				kind: 'virtual' as const,
 				name: item.name,
 				value: item.name,
-				description: 'Virtual model',
+				description: virtualModelLabel,
 				icon: <GitBranch size={16} />,
 				searchText: `${item.name} virtual`,
 				config: item
 			}))
 		],
-		[models, providers, virtualModels]
+		[models, providers, virtualModels, virtualModelLabel]
 	);
 	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
@@ -167,7 +169,7 @@ export function PlaygroundPage() {
 	const [apiKeyMode, setApiKeyMode] = useState<'saved' | 'raw'>(() => storedApiKeyMode());
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
 	const [apiKey, setApiKey] = useState('');
-	const [system, setSystem] = useState('You are a concise assistant.');
+	const [system, setSystem] = useState(() => tr('llmOps.playground.defaultSystemPrompt'));
 	const [systemOpen, setSystemOpen] = useState(false);
 	const [prompt, setPrompt] = useState('');
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -245,9 +247,9 @@ export function PlaygroundPage() {
 		apiKeyMode,
 		virtualKeysCount: rawVirtualKeys.length
 	});
-	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
+	if (!llmBaseUrl) sendBlockers.push(tr('llmOps.playground.blockerEnterBaseUrl'));
 	if (applyCors.isPending || applyCors.isError)
-		sendBlockers.push('Waiting for the LLM CORS policy.');
+		sendBlockers.push(tr('llmOps.playground.blockerWaitingForCors'));
 	const corsSaving = upsertPolicy.isPending || applyCors.isPending;
 	const corsSaveError = applyCors.error?.message ?? upsertPolicy.error?.message ?? null;
 
@@ -332,9 +334,9 @@ export function PlaygroundPage() {
 		setLoading(true);
 		setError(null);
 		setRunSteps([
-			{ label: 'Preparing request', state: 'active' },
-			{ label: 'Sending chat completion', state: 'pending' },
-			{ label: 'Waiting for model response', state: 'pending' }
+			{ label: tr('llmOps.playground.stepPreparingRequest'), state: 'active' },
+			{ label: tr('llmOps.playground.stepSendingChatCompletion'), state: 'pending' },
+			{ label: tr('llmOps.playground.stepWaitingForModelResponse'), state: 'pending' }
 		]);
 		try {
 			const requestModel = playgroundRequestModel(
@@ -347,16 +349,16 @@ export function PlaygroundPage() {
 			let activeMcpSessionId = mcpSessionId;
 			if (mcpEnabled && mcpTools.length === 0) {
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'active' },
-					{ label: 'Sending chat completion', state: 'pending' },
-					{ label: 'Waiting for model response', state: 'pending' }
+					{ label: tr('llmOps.playground.stepPreparingRequest'), state: 'done' },
+					{ label: tr('llmOps.playground.stepInitializingMcpTools'), state: 'active' },
+					{ label: tr('llmOps.playground.stepSendingChatCompletion'), state: 'pending' },
+					{ label: tr('llmOps.playground.stepWaitingForModelResponse'), state: 'pending' }
 				]);
 				const loaded = await loadMcpTools(selectedKeyValue);
 				availableMcpTools = loaded.tools;
 				activeMcpSessionId = loaded.sessionId;
 				if (availableMcpTools.length === 0) {
-					throw new Error('No MCP tools are available from the MCP gateway.');
+					throw new Error(tr('llmOps.playground.noMcpToolsAvailableError'));
 				}
 			}
 			const tools =
@@ -364,10 +366,12 @@ export function PlaygroundPage() {
 					? availableMcpTools.map(toolToOpenAiFunction)
 					: undefined;
 			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'active' },
-				{ label: 'Waiting for model response', state: 'pending' }
+				{ label: tr('llmOps.playground.stepPreparingRequest'), state: 'done' },
+				...(mcpEnabled
+					? [{ label: tr('llmOps.playground.stepInitializingMcpTools'), state: 'done' as const }]
+					: []),
+				{ label: tr('llmOps.playground.stepSendingChatCompletion'), state: 'active' },
+				{ label: tr('llmOps.playground.stepWaitingForModelResponse'), state: 'pending' }
 			]);
 			const started = performance.now();
 			const response = await sendChatCompletion({
@@ -380,13 +384,18 @@ export function PlaygroundPage() {
 			});
 			const firstLatencyMs = Math.round(performance.now() - started);
 			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'done' },
-				{ label: 'Waiting for model response', state: 'done' }
+				{ label: tr('llmOps.playground.stepPreparingRequest'), state: 'done' },
+				...(mcpEnabled
+					? [{ label: tr('llmOps.playground.stepInitializingMcpTools'), state: 'done' as const }]
+					: []),
+				{ label: tr('llmOps.playground.stepSendingChatCompletion'), state: 'done' },
+				{ label: tr('llmOps.playground.stepWaitingForModelResponse'), state: 'done' }
 			]);
 			const toolCalls = extractToolCalls(response);
 			if (mcpEnabled && toolCalls.length > 0) {
+				const callingMcpToolsLabel = tr('llmOps.playground.callingMcpTools', {
+					count: toolCalls.length
+				});
 				const assistantMessage: ChatMessage = {
 					role: 'assistant',
 					content: assistantContent(response),
@@ -402,15 +411,12 @@ export function PlaygroundPage() {
 				setMessages(current => [...current, userChatMessage, assistantMessage]);
 				setPrompt('');
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
-					{
-						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
-						state: 'active'
-					},
-					{ label: 'Sending tool results', state: 'pending' },
-					{ label: 'Waiting for final response', state: 'pending' }
+					{ label: tr('llmOps.playground.stepPreparingRequest'), state: 'done' },
+					{ label: tr('llmOps.playground.stepInitializingMcpTools'), state: 'done' },
+					{ label: tr('llmOps.playground.stepSendingChatCompletion'), state: 'done' },
+					{ label: callingMcpToolsLabel, state: 'active' },
+					{ label: tr('llmOps.playground.stepSendingToolResults'), state: 'pending' },
+					{ label: tr('llmOps.playground.stepWaitingForFinalResponse'), state: 'pending' }
 				]);
 				const executions = await executeToolCalls(
 					toolCalls,
@@ -431,15 +437,12 @@ export function PlaygroundPage() {
 				setMessages(current => [...current, ...toolMessages]);
 				const followUpMessages = [...outboundMessages, assistantMessage, ...toolMessages];
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
-					{
-						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
-						state: 'done'
-					},
-					{ label: 'Sending tool results', state: 'active' },
-					{ label: 'Waiting for final response', state: 'pending' }
+					{ label: tr('llmOps.playground.stepPreparingRequest'), state: 'done' },
+					{ label: tr('llmOps.playground.stepInitializingMcpTools'), state: 'done' },
+					{ label: tr('llmOps.playground.stepSendingChatCompletion'), state: 'done' },
+					{ label: callingMcpToolsLabel, state: 'done' },
+					{ label: tr('llmOps.playground.stepSendingToolResults'), state: 'active' },
+					{ label: tr('llmOps.playground.stepWaitingForFinalResponse'), state: 'pending' }
 				]);
 				const finalStarted = performance.now();
 				const finalResponse = await sendChatCompletion({
@@ -452,15 +455,12 @@ export function PlaygroundPage() {
 				});
 				const finalLatencyMs = Math.round(performance.now() - finalStarted);
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
-					{
-						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
-						state: 'done'
-					},
-					{ label: 'Sending tool results', state: 'done' },
-					{ label: 'Waiting for final response', state: 'done' }
+					{ label: tr('llmOps.playground.stepPreparingRequest'), state: 'done' },
+					{ label: tr('llmOps.playground.stepInitializingMcpTools'), state: 'done' },
+					{ label: tr('llmOps.playground.stepSendingChatCompletion'), state: 'done' },
+					{ label: callingMcpToolsLabel, state: 'done' },
+					{ label: tr('llmOps.playground.stepSendingToolResults'), state: 'done' },
+					{ label: tr('llmOps.playground.stepWaitingForFinalResponse'), state: 'done' }
 				]);
 				setMessages(current => [
 					...current,
@@ -498,7 +498,7 @@ export function PlaygroundPage() {
 			setRunSteps(current =>
 				current.map(step => (step.state === 'active' ? { ...step, state: 'error' } : step))
 			);
-			setError(err instanceof Error ? err.message : 'Request failed');
+			setError(err instanceof Error ? err.message : tr('llmOps.playground.requestFailedFallback'));
 		} finally {
 			setLoading(false);
 		}
@@ -507,90 +507,91 @@ export function PlaygroundPage() {
 	const messageKeys = contentKeys(messages.map(message => message.role));
 	return (
 		<div className="page-stack">
-			<PageHeader title="LLM Playground" description="Send test requests through the gateway." />
+			<PageHeader
+				title={tr('llmOps.playground.pageTitle')}
+				description={tr('llmOps.playground.pageDescription')}
+			/>
 			{configDataLoading ? (
-				<StatusBanner state="loading" title="Loading LLM configuration" />
+				<StatusBanner state="loading" title={tr('llmOps.shared.loadingLlmConfig')} />
 			) : configDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={tr('llmOps.shared.configApiUnavailable')}>
 					{configDataError.message}
 				</StatusBanner>
 			) : null}
 			{needsCors ? (
 				<StatusBanner
 					state="warn"
-					title="Browser access is not allowed"
+					title={tr('llmOps.playground.corsBannerTitle')}
 					action={
 						hybrid && fileCorsOwned ? (
 							<ButtonLink to="/llm/policies" hash="cors">
-								Configure CORS
+								{tr('llmOps.playground.configureCors')}
 							</ButtonLink>
 						) : (
 							<Button disabled={corsSaving} onClick={applyLlmCors}>
-								Apply CORS
+								{tr('llmOps.playground.applyCors')}
 							</Button>
 						)
 					}
 				>
-					Add {currentOrigin()} to the LLM CORS policy so this playground can call the gateway from
-					the browser.
+					{tr('llmOps.playground.corsBannerBody', { origin: currentOrigin() })}
 				</StatusBanner>
 			) : null}
 			{needsMcpCors ? (
 				<StatusBanner
 					state="warn"
-					title="MCP browser access is not allowed"
+					title={tr('llmOps.playground.mcpCorsBannerTitle')}
 					action={
 						hybrid && mcpCors?.fileOwned ? (
 							<ButtonLink to="/mcp/policies" hash="cors">
-								Configure CORS
+								{tr('llmOps.playground.configureCors')}
 							</ButtonLink>
 						) : (
 							<Button disabled={corsSaving} onClick={applyMcpCors}>
-								Apply MCP CORS
+								{tr('llmOps.playground.applyMcpCors')}
 							</Button>
 						)
 					}
 				>
-					Add {currentOrigin()} to the MCP CORS policy so the playground can list and call MCP tools
-					from the browser.
+					{tr('llmOps.playground.mcpCorsBannerBody', { origin: currentOrigin() })}
 				</StatusBanner>
 			) : null}
 			{!configDataLoading && !configDataError && modelOptions.length === 0 ? (
 				modelsHidden ? (
-					<StatusBanner state="info" title="Models are hidden">
-						Your access does not include viewing models.
+					<StatusBanner state="info" title={tr('llmOps.shared.modelsHiddenTitle')}>
+						{tr('llmOps.shared.modelsHiddenBody')}
 					</StatusBanner>
 				) : (
-					<StatusBanner state="warn" title="No configured models">
-						Create a model before testing chat traffic.
+					<StatusBanner state="warn" title={tr('llmOps.playground.noConfiguredModelsTitle')}>
+						{tr('llmOps.playground.noConfiguredModelsBody')}
 					</StatusBanner>
 				)
 			) : null}
 			{claudeSubscriptionWarning(selectedModelConfig, providers) ? (
-				<StatusBanner state="warn" title="Claude subscription key detected">
-					{claudeSubscriptionWarning(selectedModelConfig, providers)}
+				<StatusBanner state="warn" title={tr('llmOps.shared.claudeSubscriptionWarningTitle')}>
+					{tr('llmOps.shared.claudeSubscriptionWarningBody')}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="Playground request failed">
+				<StatusBanner state="bad" title={tr('llmOps.playground.requestFailedTitle')}>
 					{error}
 				</StatusBanner>
 			) : null}
 			{corsSaveError ? (
-				<StatusBanner state="bad" title="CORS update failed">
+				<StatusBanner state="bad" title={tr('llmOps.playground.corsUpdateFailedTitle')}>
 					{corsSaveError}
 				</StatusBanner>
 			) : null}
 			<section className="playground-shell">
 				<Panel className="playground-config-panel">
 					<div className="section-heading">
-						<h3>Configuration</h3>
+						<h3>{tr('llmOps.playground.configurationTitle')}</h3>
 					</div>
 					<div className="playground-setup-bar">
 						<div className="playground-control-row">
 							<Field
-								label="Gateway base URL"
-								hint="Requests are sent to /v1/chat/completions under this URL."
+								label={tr('llmOps.shared.gatewayBaseUrl')}
+								hint={tr('llmOps.playground.gatewayBaseUrlHint')}
 							>
 								<Input
 									value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
@@ -603,11 +604,11 @@ export function PlaygroundPage() {
 							</Field>
 						</div>
 						<div className="playground-control-row">
-							<FieldGroup label="Model">
+							<FieldGroup label={tr('llmOps.shared.model')}>
 								<Dropdown
-									ariaLabel="Model"
+									ariaLabel={tr('llmOps.shared.model')}
 									value={selectedModel}
-									placeholder="No models"
+									placeholder={tr('llmOps.shared.noModels')}
 									searchable
 									options={modelOptions.map(item => ({
 										value: item.value,
@@ -624,13 +625,13 @@ export function PlaygroundPage() {
 							</FieldGroup>
 							{selectedModelConfig && isWildcardModelName(selectedModelConfig.name) ? (
 								<Field
-									label="Specific model"
-									hint="Model uses a wildcard; specify the specific model."
+									label={tr('llmOps.shared.specificModel')}
+									hint={tr('llmOps.shared.wildcardModelHint')}
 								>
 									{(id, hintId) => (
 										<WildcardModelSelector
 											id={id}
-											ariaLabel="Specific model"
+											ariaLabel={tr('llmOps.shared.specificModel')}
 											aria-describedby={hintId}
 											model={selectedModelConfig}
 											value={specificModel}
@@ -644,9 +645,9 @@ export function PlaygroundPage() {
 							)}
 						</div>
 						<div className="playground-control-row">
-							<FieldGroup label="Virtual API key">
+							<FieldGroup label={tr('llmOps.shared.virtualApiKey')}>
 								<Dropdown
-									ariaLabel="Virtual API key"
+									ariaLabel={tr('llmOps.shared.virtualApiKey')}
 									value={
 										apiKeyMode === 'saved' && rawVirtualKeys.length > 0
 											? selectedKeyOptionRef
@@ -660,7 +661,7 @@ export function PlaygroundPage() {
 										})),
 										{
 											value: '__raw__',
-											label: 'Raw value',
+											label: tr('llmOps.shared.rawValue'),
 											icon: <TextCursorInput size={16} />
 										}
 									]}
@@ -675,7 +676,7 @@ export function PlaygroundPage() {
 								/>
 							</FieldGroup>
 							{apiKeyMode === 'raw' || rawVirtualKeys.length === 0 ? (
-								<Field label="Raw API key">
+								<Field label={tr('llmOps.shared.rawApiKey')}>
 									<Input
 										value={apiKey}
 										className="masked-secret-input"
@@ -688,7 +689,7 @@ export function PlaygroundPage() {
 										name="agw-playground-raw-api-key"
 										spellCheck={false}
 										onChange={event => setApiKey(event.target.value)}
-										placeholder="Optional Bearer token"
+										placeholder={tr('llmOps.playground.rawApiKeyPlaceholder')}
 									/>
 								</Field>
 							) : (
@@ -704,10 +705,9 @@ export function PlaygroundPage() {
 								>
 									<span>
 										<strong>
-											Include MCP tools ({mcpServerCount}{' '}
-											{mcpServerCount === 1 ? 'server' : 'servers'})
+											{tr('llmOps.playground.includeMcpTools', { count: mcpServerCount })}
 										</strong>
-										<small>Let the model call tools exposed by the MCP gateway.</small>
+										<small>{tr('llmOps.playground.includeMcpToolsDescription')}</small>
 									</span>
 								</Checkbox>
 							</div>
@@ -719,11 +719,15 @@ export function PlaygroundPage() {
 						onToggle={event => setSystemOpen(event.currentTarget.open)}
 					>
 						<summary>
-							<span>System prompt</span>
-							<small>{system.trim() ? truncateOneLine(system, 96) : 'No system prompt'}</small>
+							<span>{tr('llmOps.playground.systemPrompt')}</span>
+							<small>
+								{system.trim()
+									? truncateOneLine(system, 96)
+									: tr('llmOps.playground.noSystemPrompt')}
+							</small>
 							<ChevronDown size={16} />
 						</summary>
-						<Field label="System prompt">
+						<Field label={tr('llmOps.playground.systemPrompt')}>
 							<Input.TextArea
 								rows={4}
 								value={system}
@@ -736,7 +740,7 @@ export function PlaygroundPage() {
 					{runSteps.length ? <RunTimeline steps={runSteps} /> : null}
 					<div className="mini-chat">
 						{messages.length === 0 && !loading ? (
-							<div className="chat-empty">No messages yet.</div>
+							<div className="chat-empty">{tr('llmOps.playground.noMessagesYet')}</div>
 						) : (
 							messages.map((message, index) => (
 								<ChatMessageView message={message} key={messageKeys[index]} />
@@ -749,12 +753,12 @@ export function PlaygroundPage() {
 								</div>
 								<div className="chat-bubble">
 									<Loader2 className="spin" size={15} />
-									Sending
+									{tr('llmOps.playground.sending')}
 								</div>
 							</div>
 						) : null}
 					</div>
-					<Field label="User message">
+					<Field label={tr('llmOps.playground.userMessage')}>
 						<Input.TextArea
 							rows={6}
 							value={prompt}
@@ -765,7 +769,7 @@ export function PlaygroundPage() {
 									if (sendBlockers.length === 0) void send();
 								}
 							}}
-							placeholder="Ask a test question..."
+							placeholder={tr('llmOps.playground.promptPlaceholder')}
 						/>
 					</Field>
 					<div className="button-row">
@@ -775,7 +779,7 @@ export function PlaygroundPage() {
 							disabled={sendBlockers.length > 0}
 							onClick={send}
 						>
-							Send
+							{tr('llmOps.playground.send')}
 						</Button>
 						<Button
 							disabled={loading || messages.length === 0}
@@ -785,7 +789,7 @@ export function PlaygroundPage() {
 								setPrompt('');
 							}}
 						>
-							Clear
+							{tr('common.clear')}
 						</Button>
 					</div>
 					{sendBlockers.length ? (
@@ -859,7 +863,7 @@ function ChatMessageView(props: { message: ChatMessage }) {
 				)}
 				{message.meta ? <MessageMetaChips meta={message.meta} /> : null}
 				<details className="message-inspector">
-					<summary>Inspect</summary>
+					<summary>{tr('llmOps.playground.inspect')}</summary>
 					<JsonBlock value={inspectValue} />
 				</details>
 			</div>
@@ -877,7 +881,11 @@ function MessageMetaChips(props: { meta: MessageMeta }) {
 			? { key: 'provider', label: props.meta.provider, icon: <Bot size={13} /> }
 			: null,
 		props.meta.status
-			? { key: 'status', label: props.meta.status, icon: <Braces size={13} /> }
+			? {
+					key: 'status',
+					label: props.meta.status === 'OK' ? tr('llmOps.playground.statusOk') : props.meta.status,
+					icon: <Braces size={13} />
+				}
 			: null,
 		props.meta.model
 			? { key: 'model', label: props.meta.model, icon: <GitBranch size={13} /> }
@@ -941,8 +949,8 @@ function ToolCallSummary(props: { message: ChatMessage }) {
 			{props.message.content.trim() ? <p>{props.message.content}</p> : null}
 			{props.message.tool_calls?.map(call => (
 				<div className="tool-call-row" key={call.id}>
-					<Tag>Tool call</Tag>
-					<strong>{call.function?.name || 'unknown'}</strong>
+					<Tag>{tr('llmOps.shared.toolCall')}</Tag>
+					<strong>{call.function?.name || tr('llmOps.shared.unknown')}</strong>
 					<small>{summarizeValue(parseToolArguments(call.function?.arguments))}</small>
 				</div>
 			))}
@@ -954,8 +962,8 @@ function ToolResultSummary(props: { message: ChatMessage }) {
 	return (
 		<div className="tool-call-summary">
 			<div className="tool-call-row">
-				<Tag>Tool result</Tag>
-				<strong>{props.message.name || 'unknown'}</strong>
+				<Tag>{tr('llmOps.shared.toolResult')}</Tag>
+				<strong>{props.message.name || tr('llmOps.shared.unknown')}</strong>
 				<small>{summarizeToolResult(props.message.content)}</small>
 			</div>
 		</div>
@@ -1099,9 +1107,10 @@ function sendReadinessBlockers(args: {
 	virtualKeysCount: number;
 }) {
 	const blockers: string[] = [];
-	if (args.loading) blockers.push('Request in progress');
-	if (args.modelOptionsCount === 0) blockers.push('Configure a model first');
-	if (!args.displayRequestModel) blockers.push('Select a concrete model');
+	if (args.loading) blockers.push(tr('llmOps.playground.blockerRequestInProgress'));
+	if (args.modelOptionsCount === 0)
+		blockers.push(tr('llmOps.playground.blockerConfigureModelFirst'));
+	if (!args.displayRequestModel) blockers.push(tr('llmOps.playground.blockerSelectConcreteModel'));
 	return blockers;
 }
 
@@ -1187,7 +1196,7 @@ function summarizeValue(value: unknown) {
 		!value ||
 		(typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
 	) {
-		return 'no arguments';
+		return tr('llmOps.shared.noArguments');
 	}
 	return truncateOneLine(typeof value === 'string' ? value : JSON.stringify(value), 160);
 }
@@ -1211,9 +1220,14 @@ function formatNumber(value: number) {
 
 function formatTokenMeta(meta: MessageMeta) {
 	if (meta.inputTokens !== undefined || meta.outputTokens !== undefined) {
-		return `${formatNumber(meta.inputTokens ?? 0)} in · ${formatNumber(meta.outputTokens ?? 0)} out`;
+		return tr('llmOps.playground.tokenMetaInOut', {
+			input: formatNumber(meta.inputTokens ?? 0),
+			output: formatNumber(meta.outputTokens ?? 0)
+		});
 	}
-	return `${formatNumber(meta.totalTokens ?? 0)} tokens`;
+	return tr('llmOps.playground.tokenMetaTotal', {
+		total: formatNumber(meta.totalTokens ?? 0)
+	});
 }
 
 function formatCost(value: number) {

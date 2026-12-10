@@ -12,6 +12,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { EmptyState, Field, FieldGroup, StatusBanner } from '@/components/Primitives';
 import type { Processor } from '@/gateway-config';
+import { tr } from '@/i18n';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { cleanEmpty } from '@/policies/policyUtils';
 import type { McpGuardrailsDraft } from '@/policies/types';
@@ -48,27 +49,51 @@ const modeledFields = new Set([
 	'transform'
 ]);
 
-const kindOptions = [
-	{ value: 'remote', label: 'Remote', description: 'External MCP policy service' },
-	{ value: 'expression', label: 'Expression', description: 'In-process CEL' }
-];
+function getKindOptions() {
+	return [
+		{
+			value: 'remote',
+			label: tr('policies.mcpGuardrails.kindRemote'),
+			description: tr('policies.mcpGuardrails.kindRemoteDescription')
+		},
+		{
+			value: 'expression',
+			label: tr('policies.mcpGuardrails.kindExpression'),
+			description: tr('policies.mcpGuardrails.kindExpressionDescription')
+		}
+	];
+}
 
-const actionOptions = [
-	{ value: 'reject', label: 'Reject', description: 'Deny matching requests' },
-	{ value: 'transform', label: 'Transform', description: 'Rewrite params or result' }
-];
+function getActionOptions() {
+	return [
+		{
+			value: 'reject',
+			label: tr('policies.mcpGuardrails.actionReject'),
+			description: tr('policies.mcpGuardrails.actionRejectDescription')
+		},
+		{
+			value: 'transform',
+			label: tr('policies.mcpGuardrails.actionTransform'),
+			description: tr('policies.mcpGuardrails.actionTransformDescription')
+		}
+	];
+}
 
-const phaseOptions = [
-	{ value: 'off', label: 'Off' },
-	{ value: 'request', label: 'Request' },
-	{ value: 'response', label: 'Response' },
-	{ value: 'full', label: 'Full' }
-];
+function getPhaseOptions() {
+	return [
+		{ value: 'off', label: tr('policies.mcpGuardrails.phaseOff') },
+		{ value: 'request', label: tr('policies.mcpGuardrails.phaseRequest') },
+		{ value: 'response', label: tr('policies.mcpGuardrails.phaseResponse') },
+		{ value: 'full', label: tr('policies.mcpGuardrails.phaseFull') }
+	];
+}
 
-const failureOptions = [
-	{ value: 'failClosed', label: 'Fail closed' },
-	{ value: 'failOpen', label: 'Fail open' }
-];
+function getFailureOptions() {
+	return [
+		{ value: 'failClosed', label: tr('policies.common.failClosed') },
+		{ value: 'failOpen', label: tr('policies.common.failOpen') }
+	];
+}
 
 export function McpGuardrailsPolicyEditor(props: {
 	formId?: string;
@@ -86,9 +111,7 @@ export function McpGuardrailsPolicyEditor(props: {
 	const rows = useRowKeys(processors.length);
 
 	if (!initial) {
-		return (
-			<UnsupportedInForm supports="expression processors and remote processors with a host target" />
-		);
+		return <UnsupportedInForm supports={tr('policies.mcpGuardrails.unsupportedProcessors')} />;
 	}
 
 	function addProcessor() {
@@ -120,21 +143,24 @@ export function McpGuardrailsPolicyEditor(props: {
 
 	function save() {
 		const nextErrors: Record<number, string> = {};
-		if (!processors.length) nextErrors[0] = 'At least one processor is required.';
+		if (!processors.length) nextErrors[0] = tr('policies.mcpGuardrails.atLeastOneProcessor');
 		processors.forEach((processor, index) => {
 			const problem = processorProblem(processor);
 			if (problem) nextErrors[index] = problem;
 			if (!Object.keys(processor.methods).length)
-				nextErrors[index] = 'Add at least one MCP method match.';
+				nextErrors[index] = tr('policies.mcpGuardrails.atLeastOneMethodMatch');
 		});
 		setErrors(nextErrors);
 		if (Object.keys(nextErrors).length) {
-			setError('Fix the highlighted processors before saving.');
+			setError(tr('policies.mcpGuardrails.fixHighlightedProcessors'));
 			return;
 		}
 		setError(null);
 		props.onSave(merged.value);
 	}
+
+	const kindOptions = getKindOptions();
+	const failureOptions = getFailureOptions();
 
 	return (
 		<form
@@ -149,22 +175,22 @@ export function McpGuardrailsPolicyEditor(props: {
 			<div className="authz-rule-toolbar">
 				<div>
 					<strong>
-						{processors.length} {processors.length === 1 ? 'processor' : 'processors'}
+						{tr('policies.mcpGuardrails.processorCount', { count: processors.length })}
 					</strong>
-					<small>Processors run in order; the first rejection stops the request.</small>
+					<small>{tr('policies.mcpGuardrails.orderDescription')}</small>
 				</div>
 				<Button icon={<Plus size={16} />} onClick={addProcessor}>
-					Add processor
+					{tr('policies.mcpGuardrails.addProcessor')}
 				</Button>
 			</div>
 
 			{processors.length === 0 ? (
 				<EmptyState
-					title="No MCP guardrail processors"
-					description="Add a remote policy service or CEL expression to inspect MCP requests and responses."
+					title={tr('policies.mcpGuardrails.emptyTitle')}
+					description={tr('policies.mcpGuardrails.emptyDescription')}
 					action={
 						<Button type="primary" icon={<Plus size={16} />} onClick={addProcessor}>
-							Add processor
+							{tr('policies.mcpGuardrails.addProcessor')}
 						</Button>
 					}
 				/>
@@ -180,16 +206,22 @@ export function McpGuardrailsPolicyEditor(props: {
 									{processor.kind === 'remote' ? <Server size={16} /> : <Braces size={16} />}
 								</span>
 								<div className="mcp-processor-title">
-									<strong>Processor {index + 1}</strong>
+									<strong>
+										{tr('policies.mcpGuardrails.processorTitle', { index: index + 1 })}
+									</strong>
 									<code>{processorSummary(processor)}</code>
 								</div>
 								{processor.kind === 'remote' ? (
 									<Tag color={processor.failureMode === 'failOpen' ? 'warning' : undefined}>
-										{processor.failureMode === 'failOpen' ? 'Fail open' : 'Fail closed'}
+										{processor.failureMode === 'failOpen'
+											? tr('policies.mcpGuardrails.failOpenTag')
+											: tr('policies.mcpGuardrails.failClosedTag')}
 									</Tag>
 								) : (
 									<Tag color={processor.action === 'reject' ? 'warning' : undefined}>
-										{processor.action === 'reject' ? 'Reject' : 'Transform'}
+										{processor.action === 'reject'
+											? tr('policies.mcpGuardrails.actionReject')
+											: tr('policies.mcpGuardrails.actionTransform')}
 									</Tag>
 								)}
 								<Button
@@ -198,13 +230,18 @@ export function McpGuardrailsPolicyEditor(props: {
 									icon={<Trash2 size={14} />}
 									onClick={() => removeProcessor(index)}
 								>
-									Delete
+									{tr('common.delete')}
 								</Button>
 							</div>
 
-							<FieldGroup label="Type" tooltip={props.help.field<Processor>('Processor', 'kind')}>
+							<FieldGroup
+								label={tr('policies.common.type')}
+								tooltip={props.help.field<Processor>('Processor', 'kind')}
+							>
 								<EnumSelector
-									ariaLabel={`Processor ${index + 1} type`}
+									ariaLabel={tr('policies.mcpGuardrails.processorTypeAriaLabel', {
+										index: index + 1
+									})}
 									value={processor.kind}
 									options={kindOptions}
 									schema={props.help.fieldNode<Processor>('Processor', 'kind')}
@@ -214,7 +251,10 @@ export function McpGuardrailsPolicyEditor(props: {
 
 							{processor.kind === 'remote' ? (
 								<div className="mcp-processor-controls">
-									<Field label="Host" tooltip={props.help.field<Processor>('Processor', 'host')}>
+									<Field
+										label={tr('policies.common.host')}
+										tooltip={props.help.field<Processor>('Processor', 'host')}
+									>
 										<Input
 											value={processor.host}
 											onChange={event => updateProcessor(index, { host: event.target.value })}
@@ -222,11 +262,13 @@ export function McpGuardrailsPolicyEditor(props: {
 										/>
 									</Field>
 									<FieldGroup
-										label="Failure mode"
+										label={tr('policies.common.failureMode')}
 										tooltip={props.help.field<Processor>('Processor', 'failureMode')}
 									>
 										<EnumSelector
-											ariaLabel={`Processor ${index + 1} failure mode`}
+											ariaLabel={tr('policies.mcpGuardrails.processorFailureModeAriaLabel', {
+												index: index + 1
+											})}
 											value={processor.failureMode}
 											options={failureOptions}
 											schema={props.help.fieldNode<Processor>('Processor', 'failureMode')}
@@ -255,11 +297,11 @@ export function McpGuardrailsPolicyEditor(props: {
 
 							{processor.kind === 'remote' ? (
 								<KeyValueEditor
-									label="Metadata"
+									label={tr('policies.common.metadata')}
 									tooltip={props.help.field<Processor>('Processor', 'metadata')}
 									values={processor.metadata}
-									keyPlaceholder="metadata key"
-									valuePlaceholder="CEL expression"
+									keyPlaceholder={tr('policies.common.metadataKey')}
+									valuePlaceholder={tr('policies.common.celExpression')}
 									valueKind="cel"
 									onChange={metadata => updateProcessor(index, { metadata })}
 								/>
@@ -272,7 +314,7 @@ export function McpGuardrailsPolicyEditor(props: {
 			)}
 
 			{error ? (
-				<StatusBanner state="bad" title="Invalid MCP guardrails policy">
+				<StatusBanner state="bad" title={tr('policies.mcpGuardrails.invalidPolicyTitle')}>
 					{error}
 				</StatusBanner>
 			) : null}
@@ -296,8 +338,13 @@ function MethodPhaseEditor(props: {
 		setMethod('');
 	}
 
+	const phaseOptions = getPhaseOptions();
+
 	return (
-		<FieldGroup label="Method phases" tooltip={props.help.field<Processor>('Processor', 'methods')}>
+		<FieldGroup
+			label={tr('policies.mcpGuardrails.methodPhases')}
+			tooltip={props.help.field<Processor>('Processor', 'methods')}
+		>
 			<div className="mcp-method-editor">
 				{entries.length ? (
 					<div className="mcp-method-list">
@@ -316,28 +363,28 @@ function MethodPhaseEditor(props: {
 										props.onChange(next);
 									}}
 								>
-									Remove
+									{tr('common.remove')}
 								</Button>
 							</div>
 						))}
 					</div>
 				) : (
-					<div className="empty-inline">No MCP methods configured.</div>
+					<div className="empty-inline">{tr('policies.mcpGuardrails.noMethodsConfigured')}</div>
 				)}
 				<div className="mcp-method-add-row">
 					<Input
 						value={method}
 						onChange={event => setMethod(event.target.value)}
-						placeholder="tools/call, prompts/*, or *"
+						placeholder={tr('policies.mcpGuardrails.methodPlaceholder')}
 					/>
 					<EnumSelector
-						ariaLabel="Phase"
+						ariaLabel={tr('policies.mcpGuardrails.phaseAriaLabel')}
 						value={phase}
 						options={phaseOptions}
 						schema={props.help.node(['$defs', 'Phase'])}
 						onChange={value => setPhase(value as Phase)}
 					/>
-					<Button onClick={add}>Add</Button>
+					<Button onClick={add}>{tr('policies.common.add')}</Button>
 				</div>
 			</div>
 		</FieldGroup>
@@ -351,11 +398,12 @@ function ExpressionControls(props: {
 	onChange: (patch: Partial<ProcessorDraft>) => void;
 }) {
 	const { processor } = props;
+	const actionOptions = getActionOptions();
 	return (
 		<div className="policy-editor-stack">
 			<FieldGroup
-				label="Condition"
-				hint="Optional. When empty, the action applies to every matched method."
+				label={tr('policies.mcpGuardrails.condition')}
+				hint={tr('policies.mcpGuardrails.conditionHint')}
 				tooltip={props.help.propertyDescription('Processor', ['condition'])}
 			>
 				<MiniMonacoEditor
@@ -366,9 +414,11 @@ function ExpressionControls(props: {
 					placeholder={'mcp.tool.name == "delete_repo"'}
 				/>
 			</FieldGroup>
-			<FieldGroup label="Action">
+			<FieldGroup label={tr('policies.mcpGuardrails.action')}>
 				<EnumSelector
-					ariaLabel={`Processor ${props.index + 1} action`}
+					ariaLabel={tr('policies.mcpGuardrails.processorActionAriaLabel', {
+						index: props.index + 1
+					})}
 					value={processor.action}
 					options={actionOptions}
 					schema={props.help.node(['$defs', 'Processor', 'oneOf', 1])}
@@ -377,18 +427,18 @@ function ExpressionControls(props: {
 			</FieldGroup>
 			{processor.action === 'reject' ? (
 				<Field
-					label="Reject message"
+					label={tr('policies.mcpGuardrails.rejectMessage')}
 					tooltip={props.help.propertyDescription('Processor', ['reject'])}
 				>
 					<Input
 						value={processor.reject}
 						onChange={event => props.onChange({ reject: event.target.value })}
-						placeholder="This tool is not allowed"
+						placeholder={tr('policies.mcpGuardrails.rejectMessagePlaceholder')}
 					/>
 				</Field>
 			) : (
 				<FieldGroup
-					label="Transform"
+					label={tr('policies.mcpGuardrails.transform')}
 					tooltip={props.help.propertyDescription('Processor', ['transform'])}
 				>
 					<MiniMonacoEditor
@@ -405,15 +455,18 @@ function ExpressionControls(props: {
 
 function processorProblem(processor: ProcessorDraft): string | undefined {
 	if (processor.kind === 'remote')
-		return processor.host.trim() ? undefined : 'Processor host is required.';
+		return processor.host.trim() ? undefined : tr('policies.mcpGuardrails.processorHostRequired');
 	if (processor.action === 'reject')
-		return processor.reject.trim() ? undefined : 'Reject message is required.';
-	return processor.transform.trim() ? undefined : 'Transform expression is required.';
+		return processor.reject.trim() ? undefined : tr('policies.mcpGuardrails.rejectMessageRequired');
+	return processor.transform.trim()
+		? undefined
+		: tr('policies.mcpGuardrails.transformExpressionRequired');
 }
 
 function processorSummary(processor: ProcessorDraft) {
-	if (processor.kind === 'remote') return processor.host || 'No host configured';
-	return processor.condition.trim() || 'Always';
+	if (processor.kind === 'remote')
+		return processor.host || tr('policies.mcpGuardrails.noHostConfigured');
+	return processor.condition.trim() || tr('policies.mcpGuardrails.always');
 }
 
 // The form edits expression processors and remote processors with a host; any
@@ -532,7 +585,7 @@ const phaseColor: Record<Phase, string | undefined> = {
 };
 
 function phaseLabel(value: Phase) {
-	return phaseOptions.find(option => option.value === value)?.label ?? value;
+	return getPhaseOptions().find(option => option.value === value)?.label ?? value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

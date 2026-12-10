@@ -3,6 +3,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { CalendarDays, ChevronDown } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
+import { currentLanguage, tr } from '@/i18n';
 import type { TimeRange } from '@/types';
 
 const { RangePicker } = DatePicker;
@@ -12,17 +13,25 @@ export type LogTimeRange =
 	| { mode: 'preset'; preset: PresetRange }
 	| { mode: 'absolute'; fromLocal: string; toLocal: string };
 
+type PresetLabelKey =
+	| 'dateRange.last1Hour'
+	| 'dateRange.last12Hours'
+	| 'dateRange.last24Hours'
+	| 'dateRange.last7Days'
+	| 'dateRange.last14Days'
+	| 'dateRange.last30Days';
+
 export const RANGE_PRESETS: Array<{
 	value: PresetRange;
-	label: string;
+	labelKey: PresetLabelKey;
 	ms: number;
 }> = [
-	{ value: '1h', label: 'Last 1 hour', ms: 60 * 60 * 1000 },
-	{ value: '12h', label: 'Last 12 hours', ms: 12 * 60 * 60 * 1000 },
-	{ value: '24h', label: 'Last 24 hours', ms: 24 * 60 * 60 * 1000 },
-	{ value: '7d', label: 'Last 7 days', ms: 7 * 24 * 60 * 60 * 1000 },
-	{ value: '14d', label: 'Last 14 days', ms: 14 * 24 * 60 * 60 * 1000 },
-	{ value: '30d', label: 'Last 30 days', ms: 30 * 24 * 60 * 60 * 1000 }
+	{ value: '1h', labelKey: 'dateRange.last1Hour', ms: 60 * 60 * 1000 },
+	{ value: '12h', labelKey: 'dateRange.last12Hours', ms: 12 * 60 * 60 * 1000 },
+	{ value: '24h', labelKey: 'dateRange.last24Hours', ms: 24 * 60 * 60 * 1000 },
+	{ value: '7d', labelKey: 'dateRange.last7Days', ms: 7 * 24 * 60 * 60 * 1000 },
+	{ value: '14d', labelKey: 'dateRange.last14Days', ms: 14 * 24 * 60 * 60 * 1000 },
+	{ value: '30d', labelKey: 'dateRange.last30Days', ms: 30 * 24 * 60 * 60 * 1000 }
 ];
 
 export function DateRangePicker(props: {
@@ -34,6 +43,7 @@ export function DateRangePicker(props: {
 	const from = dayjs(absolute.fromLocal);
 	const to = dayjs(absolute.toLocal);
 	const presetLabel = props.value.mode === 'preset' ? logTimeRangeLabel(props.value) : undefined;
+	const dateFormat = currentLanguage() === 'zh-CN' ? 'M月D日 HH:mm' : 'MMM D, HH:mm';
 	const pickerRef = useRef<GetRef<typeof RangePicker>>(null);
 
 	// A preset hides the end input; keep it out of the tab order while it's hidden.
@@ -49,7 +59,7 @@ export function DateRangePicker(props: {
 			transitionName=""
 			ref={pickerRef}
 			className={presetLabel ? 'date-range-picker is-preset' : 'date-range-picker'}
-			aria-label="Time range"
+			aria-label={tr('dateRange.timeRange')}
 			suffixIcon={<ChevronDown size={15} />}
 			value={[from, to]}
 			showTime={{ format: 'HH:mm' }}
@@ -59,11 +69,11 @@ export function DateRangePicker(props: {
 				presetLabel
 					? (date: Dayjs) =>
 							date.isSame(to)
-								? 'Now'
+								? tr('dateRange.now')
 								: date.isSame(from)
 									? presetLabel
-									: date.format('MMM D, HH:mm')
-					: 'MMM D, HH:mm'
+									: date.format(dateFormat)
+					: dateFormat
 			}
 			prefix={<CalendarDays size={16} />}
 			presets={RANGE_PRESETS.map(preset => ({
@@ -75,7 +85,7 @@ export function DateRangePicker(props: {
 								: 'date-range-preset'
 						}
 					>
-						{preset.label}
+						{tr(preset.labelKey)}
 					</span>
 				),
 				value: () => {
@@ -85,7 +95,10 @@ export function DateRangePicker(props: {
 			}))}
 			renderExtraFooter={() => (
 				<span className="date-range-footer">
-					Interval: {formatBucketDuration(bucketSecondsForRange(props.value))} · {timezoneLabel()}
+					{tr('dateRange.intervalSummary', {
+						duration: formatBucketDuration(bucketSecondsForRange(props.value)),
+						timezone: timezoneLabel()
+					})}
 				</span>
 			)}
 			onChange={dates => {
@@ -137,7 +150,8 @@ export function logTimeRangeToApi(value: LogTimeRange): TimeRange {
 
 export function logTimeRangeLabel(value: LogTimeRange) {
 	if (value.mode === 'preset') {
-		return RANGE_PRESETS.find(item => item.value === value.preset)?.label ?? 'Last 24 hours';
+		const preset = RANGE_PRESETS.find(item => item.value === value.preset);
+		return tr(preset?.labelKey ?? 'dateRange.last24Hours');
 	}
 	return `${formatShortDateTime(new Date(value.fromLocal))} - ${formatShortDateTime(new Date(value.toLocal))}`;
 }
@@ -162,22 +176,14 @@ export function bucketSecondsForRange(value: LogTimeRange) {
 }
 
 export function formatBucketDuration(seconds: number) {
-	if (!Number.isFinite(seconds) || seconds <= 0) return 'Auto';
-	if (seconds < 60)
-		return `${Math.round(seconds)} ${Math.round(seconds) === 1 ? 'second' : 'seconds'}`;
+	if (!Number.isFinite(seconds) || seconds <= 0) return tr('common.auto');
+	if (seconds < 60) return tr('dateRange.second', { count: Math.round(seconds) });
 	const minutes = seconds / 60;
-	if (minutes < 60) {
-		const rounded = Math.round(minutes);
-		return `${rounded} ${rounded === 1 ? 'minute' : 'minutes'}`;
-	}
+	if (minutes < 60) return tr('dateRange.minute', { count: Math.round(minutes) });
 	const hours = minutes / 60;
-	if (hours < 24) {
-		const rounded = Math.round(hours);
-		return `${rounded} ${rounded === 1 ? 'hour' : 'hours'}`;
-	}
+	if (hours < 24) return tr('dateRange.hour', { count: Math.round(hours) });
 	const days = hours / 24;
-	const rounded = Math.round(days);
-	return `${rounded} ${rounded === 1 ? 'day' : 'days'}`;
+	return tr('dateRange.day', { count: Math.round(days) });
 }
 
 function presetAbsoluteRange(
@@ -229,8 +235,8 @@ export function toDateTimeLocal(date: Date) {
 }
 
 function formatShortDateTime(date: Date) {
-	if (!Number.isFinite(date.getTime())) return 'Invalid date';
-	return new Intl.DateTimeFormat(undefined, {
+	if (!Number.isFinite(date.getTime())) return tr('dateRange.invalidDate');
+	return new Intl.DateTimeFormat(currentLanguage(), {
 		month: 'short',
 		day: 'numeric',
 		hour: 'numeric',

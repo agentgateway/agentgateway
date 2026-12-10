@@ -25,13 +25,8 @@ import {
 	useStoredStringState,
 	useUpsertPolicyResource
 } from '@/hooks';
-import {
-	extractMcpTools,
-	type McpTool,
-	mcpEndpointLabel,
-	nextRpcId,
-	sendInitializedNotification
-} from '@/mcp';
+import { tr } from '@/i18n';
+import { extractMcpTools, type McpTool, nextRpcId, sendInitializedNotification } from '@/mcp';
 
 type JsonSchema = {
 	type?: string | string[];
@@ -138,7 +133,9 @@ export function McpPlaygroundPage() {
 				setToolName(nextTools[0].name);
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'MCP initialize failed');
+			setError(
+				err instanceof Error ? err.message : tr('mcpTraffic.mcpPlayground.initializeFailed')
+			);
 		} finally {
 			setLoading(null);
 		}
@@ -169,7 +166,7 @@ export function McpPlaygroundPage() {
 			setResult(response);
 			if (response.sessionId) setSessionId(response.sessionId);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'MCP tools/call failed');
+			setError(err instanceof Error ? err.message : tr('mcpTraffic.mcpPlayground.callFailed'));
 		} finally {
 			setLoading(null);
 		}
@@ -178,17 +175,17 @@ export function McpPlaygroundPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="MCP Playground"
-				description="List and call tools through the MCP gateway."
+				title={tr('mcpTraffic.mcpPlayground.title')}
+				description={tr('mcpTraffic.mcpPlayground.description')}
 			/>
 			{needsCors ? (
 				<StatusBanner
 					state="warn"
-					title="Browser access is not allowed"
+					title={tr('mcpTraffic.mcpPlayground.corsTitle')}
 					action={
 						hybrid && cors?.fileOwned ? (
 							<ButtonLink to="/mcp/policies" hash="cors">
-								Configure CORS
+								{tr('mcpTraffic.mcpPlayground.configureCors')}
 							</ButtonLink>
 						) : (
 							<Button
@@ -202,26 +199,25 @@ export function McpPlaygroundPage() {
 									});
 								}}
 							>
-								Apply CORS
+								{tr('mcpTraffic.mcpPlayground.applyCors')}
 							</Button>
 						)
 					}
 				>
-					Add {currentOrigin()} to the MCP CORS policy and expose Mcp-Session-Id so this playground
-					can keep a browser session.
+					{tr('mcpTraffic.mcpPlayground.corsDescription', { origin: currentOrigin() })}
 				</StatusBanner>
 			) : null}
 			{targetsHidden ? (
-				<StatusBanner state="info" title="MCP servers are hidden">
-					Your access does not include viewing MCP servers.
+				<StatusBanner state="info" title={tr('mcpTraffic.mcpServers.hiddenTitle')}>
+					{tr('mcpTraffic.mcpServers.hiddenDescription')}
 				</StatusBanner>
 			) : targets.length === 0 ? (
-				<StatusBanner state="warn" title="No MCP servers">
-					Create an MCP server before testing MCP traffic.
+				<StatusBanner state="warn" title={tr('mcpTraffic.mcpPlayground.noServersTitle')}>
+					{tr('mcpTraffic.mcpPlayground.noServersDescription')}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="MCP request failed">
+				<StatusBanner state="bad" title={tr('mcpTraffic.mcpPlayground.requestFailed')}>
 					{error}
 				</StatusBanner>
 			) : null}
@@ -229,9 +225,11 @@ export function McpPlaygroundPage() {
 				<Panel>
 					<div className="mcp-session-bar">
 						<div>
-							<span>Session</span>
+							<span>{tr('mcpTraffic.mcpPlayground.session')}</span>
 							<strong className="mono">
-								{initialized ? sessionId || 'initialized' : 'not initialized'}
+								{initialized
+									? sessionId || tr('mcpTraffic.mcpPlayground.sessionInitialized')
+									: tr('mcpTraffic.mcpPlayground.sessionNotInitialized')}
 							</strong>
 						</div>
 						{initialized ? (
@@ -246,7 +244,7 @@ export function McpPlaygroundPage() {
 									setError(null);
 								}}
 							>
-								Reset
+								{tr('common.reset')}
 							</Button>
 						) : (
 							<Button
@@ -256,12 +254,12 @@ export function McpPlaygroundPage() {
 								disabled={loading !== null || !baseUrl.trim()}
 								onClick={initialize}
 							>
-								Initialize
+								{tr('mcpTraffic.mcpPlayground.initialize')}
 							</Button>
 						)}
 					</div>
 
-					<Field label="MCP endpoint URL">
+					<Field label={tr('mcpTraffic.mcpPlayground.endpointUrl')}>
 						<Input
 							value={baseUrlTouched ? baseUrlOverride : derivedBaseUrl}
 							disabled={loading !== null}
@@ -279,14 +277,14 @@ export function McpPlaygroundPage() {
 					</Field>
 
 					{endpoints.length > 1 ? (
-						<FieldGroup label="Endpoint">
+						<FieldGroup label={tr('mcpTraffic.mcpServers.editor.endpoint')}>
 							<Dropdown
-								ariaLabel="Endpoint"
+								ariaLabel={tr('mcpTraffic.mcpServers.editor.endpoint')}
 								value={selectedEndpoint?.endpoint ?? ''}
 								disabled={loading !== null}
 								options={endpoints.map(endpoint => ({
 									value: endpoint.endpoint ?? '',
-									label: mcpEndpointLabel(endpoint)
+									label: endpoint.endpoint ?? tr('mcpTraffic.mcpServers.editor.endpointPlaceholder')
 								}))}
 								onChange={value => {
 									setEndpointPath(value);
@@ -303,8 +301,8 @@ export function McpPlaygroundPage() {
 					) : null}
 
 					<details className="schema-details mcp-auth-details">
-						<summary>Authorization header</summary>
-						<Field label="Bearer token">
+						<summary>{tr('mcpTraffic.mcpPlayground.authorizationHeader')}</summary>
+						<Field label={tr('mcpTraffic.mcpPlayground.bearerToken')}>
 							<Input
 								value={bearerToken}
 								className="masked-secret-input"
@@ -317,16 +315,20 @@ export function McpPlaygroundPage() {
 								name="agw-mcp-playground-bearer-token"
 								spellCheck={false}
 								onChange={event => setBearerToken(event.target.value)}
-								placeholder="Optional token"
+								placeholder={tr('mcpTraffic.mcpPlayground.optionalToken')}
 							/>
 						</Field>
 					</details>
 
-					<FieldGroup label="Tool">
+					<FieldGroup label={tr('mcpTraffic.mcpPlayground.tool')}>
 						<Dropdown
-							ariaLabel="Tool"
+							ariaLabel={tr('mcpTraffic.mcpPlayground.tool')}
 							value={toolName}
-							placeholder={initialized ? 'No tools returned' : 'Initialize first'}
+							placeholder={
+								initialized
+									? tr('mcpTraffic.mcpPlayground.noToolsReturned')
+									: tr('mcpTraffic.mcpPlayground.initializeFirst')
+							}
 							searchable
 							options={tools.map(tool => ({
 								value: tool.name,
@@ -343,15 +345,13 @@ export function McpPlaygroundPage() {
 					) : null}
 					{selectedTool?.inputSchema ? (
 						<details className="schema-details">
-							<summary>Input schema</summary>
+							<summary>{tr('mcpTraffic.mcpPlayground.inputSchema')}</summary>
 							<JsonBlock value={selectedTool.inputSchema} />
 						</details>
 					) : null}
 
 					{!selectedTool ? (
-						<div className="empty-inline">
-							Initialize the session and select a tool to configure arguments.
-						</div>
+						<div className="empty-inline">{tr('mcpTraffic.mcpPlayground.selectToolPrompt')}</div>
 					) : selectedTool.inputSchema && schemaHasSimpleProperties(selectedTool.inputSchema) ? (
 						<ToolArgumentsForm
 							schema={selectedTool.inputSchema}
@@ -360,7 +360,7 @@ export function McpPlaygroundPage() {
 							onSubmit={callTool}
 						/>
 					) : (
-						<FieldGroup label="Arguments JSON">
+						<FieldGroup label={tr('mcpTraffic.mcpPlayground.argumentsJson')}>
 							<MiniMonacoEditor
 								language="json"
 								value={argumentsJson}
@@ -377,20 +377,20 @@ export function McpPlaygroundPage() {
 							disabled={loading !== null || !initialized || !baseUrl.trim() || !toolName.trim()}
 							onClick={callTool}
 						>
-							Call tool
+							{tr('mcpTraffic.mcpPlayground.callTool')}
 						</Button>
 					</div>
 				</Panel>
 				<Panel className="playground-response-panel">
 					<div className="section-heading">
-						<h3>Result</h3>
+						<h3>{tr('mcpTraffic.mcpPlayground.result')}</h3>
 					</div>
 					{result ? (
 						<McpResultView response={result} />
 					) : (
 						<EmptyState
-							title="No response yet"
-							description="Initialize or send a tool request to inspect MCP behavior."
+							title={tr('mcpTraffic.mcpPlayground.noResponseTitle')}
+							description={tr('mcpTraffic.mcpPlayground.noResponseDescription')}
 						/>
 					)}
 				</Panel>
@@ -404,7 +404,7 @@ function parseArguments(value: string) {
 	if (!trimmed) return {};
 	const parsed = JSON.parse(trimmed) as unknown;
 	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-		throw new Error('Arguments must be a JSON object.');
+		throw new Error(tr('mcpTraffic.mcpPlayground.argumentsMustBeObject'));
 	}
 	return parsed;
 }
@@ -420,7 +420,7 @@ function ToolArgumentsForm(props: {
 	const required = new Set(schema.required ?? []);
 	const entries = Object.entries(properties);
 	if (entries.length === 0) {
-		return <div className="empty-inline">This tool does not declare arguments.</div>;
+		return <div className="empty-inline">{tr('mcpTraffic.mcpPlayground.noArgumentsDeclared')}</div>;
 	}
 	return (
 		<div className="tool-arguments-form">
@@ -607,19 +607,23 @@ function McpResultView(props: { response: McpResponse }) {
 		<div className="mcp-result-view">
 			<div className="mcp-result-status">
 				<Tag color={error || toolError ? 'error' : 'success'}>
-					{error ? 'error' : toolError ? 'tool error' : `HTTP ${props.response.status}`}
+					{error
+						? tr('mcpTraffic.mcpPlayground.statusError')
+						: toolError
+							? tr('mcpTraffic.mcpPlayground.statusToolError')
+							: tr('mcpTraffic.mcpPlayground.httpStatus', { status: props.response.status })}
 				</Tag>
 				{props.response.sessionId ? <span className="mono">{props.response.sessionId}</span> : null}
 			</div>
 
 			{error ? (
 				<div className="mcp-result-card">
-					<strong>Error</strong>
+					<strong>{tr('mcpTraffic.mcpPlayground.errorHeading')}</strong>
 					<JsonBlock value={error} />
 				</div>
 			) : tools.length > 0 ? (
 				<div className="mcp-result-card">
-					<strong>{tools.length} tools discovered</strong>
+					<strong>{tr('mcpTraffic.mcpPlayground.toolsDiscovered', { count: tools.length })}</strong>
 					<div className="mcp-tool-list">
 						{tools.map(tool => (
 							<div className="mcp-tool-row" key={tool.name}>
@@ -633,26 +637,34 @@ function McpResultView(props: { response: McpResponse }) {
 				</div>
 			) : content.length > 0 || structuredContent !== undefined ? (
 				<div className="mcp-result-card">
-					<strong>{toolError ? 'Tool error' : 'Tool output'}</strong>
+					<strong>
+						{toolError
+							? tr('mcpTraffic.mcpPlayground.toolErrorHeading')
+							: tr('mcpTraffic.mcpPlayground.toolOutputHeading')}
+					</strong>
 					{content.map((item, index) => (
 						<ContentBlock block={item} key={contentBlockKeys[index]} />
 					))}
 					{structuredContent !== undefined ? (
 						<details className="schema-details" open>
-							<summary>Structured content</summary>
+							<summary>{tr('mcpTraffic.mcpPlayground.structuredContent')}</summary>
 							<JsonBlock value={structuredContent} />
 						</details>
 					) : null}
 				</div>
 			) : (
 				<div className="mcp-result-card">
-					<strong>{toolError ? 'Tool error' : 'Response'}</strong>
+					<strong>
+						{toolError
+							? tr('mcpTraffic.mcpPlayground.toolErrorHeading')
+							: tr('mcpTraffic.mcpPlayground.responseHeading')}
+					</strong>
 					<JsonBlock value={result ?? props.response.body} />
 				</div>
 			)}
 
 			<details className="schema-details">
-				<summary>Raw JSON</summary>
+				<summary>{tr('mcpTraffic.mcpPlayground.rawJson')}</summary>
 				<JsonBlock value={props.response} />
 			</details>
 		</div>
@@ -684,14 +696,14 @@ function ContentBlock(props: { block: unknown }) {
 			<img
 				className="mcp-image-output"
 				src={`data:${mimeType};base64,${block.data}`}
-				alt="MCP tool output"
+				alt={tr('mcpTraffic.mcpPlayground.toolOutputImageAlt')}
 			/>
 		);
 	}
 	if (block.type === 'resource') {
 		return (
 			<details className="schema-details" open>
-				<summary>Resource</summary>
+				<summary>{tr('mcpTraffic.mcpPlayground.resource')}</summary>
 				<JsonBlock value={props.block} />
 			</details>
 		);

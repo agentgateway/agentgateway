@@ -41,18 +41,16 @@ import {
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
+import { tr } from '@/i18n';
 import { ReadonlyModeBanner, TrafficDumpRoutesView } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import {
-	backendSummary,
-	listenerDisplayName,
 	pathSummary,
 	type RouteContext,
 	type RouteKind,
 	routeArray,
 	routeContexts,
-	routeDisplayName,
 	trafficGatewayMap,
 	trafficStats
 } from '@/traffic';
@@ -86,11 +84,14 @@ export function TrafficRoutesPage() {
 		return (
 			<div className="page-stack">
 				<PageHeader
-					title="Traffic Routes"
-					description="Match incoming HTTP and TCP traffic and attach inline backends."
+					title={tr('mcpTraffic.routes.title')}
+					description={tr('mcpTraffic.routes.description')}
 				/>
 				<Panel>
-					<StatusBanner state="loading" title="Detecting traffic configuration mode" />
+					<StatusBanner
+						state="loading"
+						title={tr('mcpTraffic.shared.detectingTrafficConfigMode')}
+					/>
 				</Panel>
 			</div>
 		);
@@ -99,8 +100,8 @@ export function TrafficRoutesPage() {
 		return (
 			<div className="page-stack">
 				<PageHeader
-					title="Traffic Routes"
-					description="Read-only route inventory from the active gateway dump."
+					title={tr('mcpTraffic.routes.title')}
+					description={tr('mcpTraffic.routes.dumpDescription')}
 				/>
 				<ReadonlyModeBanner />
 				<TrafficDumpRoutesView dump={mode.data.dump} />
@@ -214,8 +215,8 @@ function TrafficRoutesEditorPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Traffic Routes"
-				description="Match incoming HTTP and TCP traffic and attach inline backends."
+				title={tr('mcpTraffic.routes.title')}
+				description={tr('mcpTraffic.routes.description')}
 				actions={
 					listeners.length ? (
 						<Button
@@ -226,38 +227,40 @@ function TrafficRoutesEditorPage() {
 								openAddRoute(first.bindIndex, first.listenerIndex, first.listener);
 							}}
 						>
-							Add route
+							{tr('mcpTraffic.routes.addRoute')}
 						</Button>
 					) : undefined
 				}
 			/>
 
 			{update.isError && !editing ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{update.error.message}
 				</StatusBanner>
 			) : null}
-			{update.isSuccess ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{update.isSuccess ? (
+				<StatusBanner state="ok" title={tr('mcpTraffic.shared.configurationSaved')} />
+			) : null}
 			{stats.invalidListeners ? (
-				<StatusBanner state="warn" title="Some listeners mix HTTP and TCP routes">
-					Split mixed listeners before using the route form.
+				<StatusBanner state="warn" title={tr('mcpTraffic.routes.mixedListenersTitle')}>
+					{tr('mcpTraffic.routes.mixedListenersDescription')}
 				</StatusBanner>
 			) : null}
 
 			<Panel>
 				{config.isLoading ? (
-					<StatusBanner state="loading" title="Loading traffic routes" />
+					<StatusBanner state="loading" title={tr('mcpTraffic.shared.loadingTrafficRoutes')} />
 				) : config.isError ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
+					<StatusBanner state="bad" title={tr('mcpTraffic.shared.configurationApiUnavailable')}>
 						{config.error?.message}
 					</StatusBanner>
 				) : !routes.length ? (
 					<EmptyState
-						title="No traffic routes configured"
+						title={tr('mcpTraffic.routes.emptyTitle')}
 						description={
 							hasLegacyBinds
-								? 'Add a route under an HTTP or TCP listener.'
-								: 'Use traffic gateways for new HTTP routing configuration.'
+								? tr('mcpTraffic.routes.emptyLegacyDescription')
+								: tr('mcpTraffic.listeners.emptyDescription')
 						}
 						action={
 							hasLegacyBinds ? (
@@ -270,7 +273,7 @@ function TrafficRoutesEditorPage() {
 										openAddRoute(first.bindIndex, first.listenerIndex, first.listener);
 									}}
 								>
-									Add route
+									{tr('mcpTraffic.routes.addRoute')}
 								</Button>
 							) : (
 								<ButtonLink
@@ -279,7 +282,7 @@ function TrafficRoutesEditorPage() {
 									icon={<RouteIcon size={16} />}
 									to="/traffic/gateways"
 								>
-									Manage gateways
+									{tr('mcpTraffic.shared.manageGateways')}
 								</ButtonLink>
 							)
 						}
@@ -294,20 +297,24 @@ function TrafficRoutesEditorPage() {
 						pagination={false}
 						columns={[
 							{
-								title: 'Name',
+								title: tr('mcpTraffic.shared.name'),
 								key: 'name',
 								render: (_, context) => (
-									<strong>{routeDisplayName(context.route, context.routeIndex)}</strong>
+									<strong>{localizedRouteDisplayName(context.route, context.routeIndex)}</strong>
 								)
 							},
 							{
-								title: 'Type',
+								title: tr('mcpTraffic.shared.type'),
 								key: 'type',
 								render: (_, context) => <Tag>{context.kind.toUpperCase()}</Tag>
 							},
-							{ title: 'Bind', key: 'bind', render: (_, context) => context.bind.port ?? '*' },
 							{
-								title: 'Listener',
+								title: tr('mcpTraffic.shared.bind'),
+								key: 'bind',
+								render: (_, context) => context.bind.port ?? '*'
+							},
+							{
+								title: tr('mcpTraffic.shared.listener'),
 								key: 'listener',
 								render: (_, context) => (
 									<Link
@@ -317,18 +324,18 @@ function TrafficRoutesEditorPage() {
 											drawer: `listener:${context.bindIndex}:${context.listenerIndex}`
 										}}
 									>
-										{listenerDisplayName(context.listener, context.listenerIndex)}
+										{localizedListenerDisplayName(context.listener, context.listenerIndex)}
 									</Link>
 								)
 							},
 							{
-								title: 'Match',
+								title: tr('mcpTraffic.shared.match'),
 								key: 'match',
 								render: (_, context) =>
 									context.kind === 'http' ? httpPathSummary(context.route) : 'TCP'
 							},
 							{
-								title: 'Backends',
+								title: tr('mcpTraffic.shared.backends'),
 								key: 'backends',
 								render: (_, context) => backendListSummary(context.route.backends)
 							},
@@ -337,17 +344,17 @@ function TrafficRoutesEditorPage() {
 								align: 'right',
 								render: (_, context) => (
 									<div className="row-actions">
-										<Tooltip content="Edit route">
+										<Tooltip content={tr('mcpTraffic.routes.editRoute')}>
 											<Button
-												aria-label="Edit route"
+												aria-label={tr('mcpTraffic.routes.editRoute')}
 												icon={<Pencil size={16} />}
 												onClick={() => openEditRoute(context)}
 											/>
 										</Tooltip>
-										<Tooltip content="Delete route">
+										<Tooltip content={tr('mcpTraffic.routes.deleteRoute')}>
 											<Button
 												danger
-												aria-label="Delete route"
+												aria-label={tr('mcpTraffic.routes.deleteRoute')}
 												icon={<Trash2 size={16} />}
 												disabled={update.isPending}
 												onClick={() => setDeletingRoute(context)}
@@ -388,9 +395,9 @@ function TrafficRoutesEditorPage() {
 			) : null}
 			{deletingRoute ? (
 				<ConfirmDialog
-					title="Delete route?"
+					title={tr('mcpTraffic.routes.deleteConfirmTitle')}
 					destructive
-					confirmLabel="Delete route"
+					confirmLabel={tr('mcpTraffic.routes.deleteRoute')}
 					confirmDisabled={update.isPending}
 					onCancel={() => setDeletingRoute(null)}
 					onConfirm={() =>
@@ -407,9 +414,9 @@ function TrafficRoutesEditorPage() {
 					}
 				>
 					<p>
-						Delete{' '}
-						<strong>{routeDisplayName(deletingRoute.route, deletingRoute.routeIndex)}</strong>?
-						Traffic matching this route will no longer reach its backends.
+						{renderDeleteRouteBody(
+							localizedRouteDisplayName(deletingRoute.route, deletingRoute.routeIndex)
+						)}
 					</p>
 				</ConfirmDialog>
 			) : null}
@@ -498,8 +505,8 @@ function GatewayRoutesEditorPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Traffic Routes"
-				description="Attach HTTP and TCP routes to traffic gateways."
+				title={tr('mcpTraffic.routes.title')}
+				description={tr('mcpTraffic.routes.gatewayDescription')}
 				actions={
 					<Button
 						type="primary"
@@ -507,33 +514,35 @@ function GatewayRoutesEditorPage() {
 						disabled={!hasGatewayOptions}
 						onClick={() => openAddRoute(httpGatewayOptions.length ? 'http' : 'tcp')}
 					>
-						Add route
+						{tr('mcpTraffic.routes.addRoute')}
 					</Button>
 				}
 			/>
 
 			{saveError && !editing ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{saved ? (
+				<StatusBanner state="ok" title={tr('mcpTraffic.shared.configurationSaved')} />
+			) : null}
 
 			<Panel>
 				{isLoading ? (
-					<StatusBanner state="loading" title="Loading traffic routes" />
+					<StatusBanner state="loading" title={tr('mcpTraffic.shared.loadingTrafficRoutes')} />
 				) : error ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
+					<StatusBanner state="bad" title={tr('mcpTraffic.shared.configurationApiUnavailable')}>
 						{error.message}
 					</StatusBanner>
 				) : forbidden ? (
-					<StatusBanner state="warn" title="Routes are hidden">
-						Your access does not include viewing traffic gateways and routes.
+					<StatusBanner state="warn" title={tr('mcpTraffic.routes.hiddenTitle')}>
+						{tr('mcpTraffic.routes.hiddenDescription')}
 					</StatusBanner>
 				) : !hasGatewayOptions ? (
 					<EmptyState
-						title="No traffic gateways configured"
-						description="Add a gateway before attaching routes."
+						title={tr('mcpTraffic.routes.noGatewaysTitle')}
+						description={tr('mcpTraffic.routes.noGatewaysDescription')}
 						action={
 							<ButtonLink
 								color="primary"
@@ -541,21 +550,21 @@ function GatewayRoutesEditorPage() {
 								icon={<RouteIcon size={16} />}
 								to="/traffic/gateways"
 							>
-								Manage gateways
+								{tr('mcpTraffic.shared.manageGateways')}
 							</ButtonLink>
 						}
 					/>
 				) : !routes.length ? (
 					<EmptyState
-						title="No traffic routes configured"
-						description="Attach a route to a gateway."
+						title={tr('mcpTraffic.routes.emptyTitle')}
+						description={tr('mcpTraffic.routes.emptyGatewayRoutesDescription')}
 						action={
 							<Button
 								type="primary"
 								icon={<RouteIcon size={16} />}
 								onClick={() => openAddRoute(httpGatewayOptions.length ? 'http' : 'tcp')}
 							>
-								Add route
+								{tr('mcpTraffic.routes.addRoute')}
 							</Button>
 						}
 					/>
@@ -567,30 +576,31 @@ function GatewayRoutesEditorPage() {
 						pagination={false}
 						columns={[
 							{
-								title: 'Name',
+								title: tr('mcpTraffic.shared.name'),
 								key: 'name',
 								render: (_, row) => (
-									<strong>{routeDisplayName(row.route, row.routeIndex ?? 0)}</strong>
+									<strong>{localizedRouteDisplayName(row.route, row.routeIndex ?? 0)}</strong>
 								)
 							},
 							{
-								title: 'Kind',
+								title: tr('mcpTraffic.routes.kind'),
 								key: 'kind',
 								render: (_, row) => <Tag>{row.kind.toUpperCase()}</Tag>
 							},
 							{
-								title: 'Gateway',
+								title: tr('mcpTraffic.routes.gateway'),
 								key: 'gateway',
 								render: (_, row) =>
-									effectiveGatewayRouteRef(row.route, gateways, row.kind) || 'Unassigned'
+									effectiveGatewayRouteRef(row.route, gateways, row.kind) ||
+									tr('mcpTraffic.routes.unassigned')
 							},
 							{
-								title: 'Match',
+								title: tr('mcpTraffic.shared.match'),
 								key: 'match',
 								render: (_, row) => (row.kind === 'http' ? httpPathSummary(row.route) : 'TCP')
 							},
 							{
-								title: 'Backends',
+								title: tr('mcpTraffic.shared.backends'),
 								key: 'backends',
 								render: (_, row) => backendListSummary(row.route.backends)
 							},
@@ -602,12 +612,12 @@ function GatewayRoutesEditorPage() {
 										<Tooltip
 											content={
 												resourceId
-													? 'Edit route'
-													: 'Unnamed routes must be edited in raw configuration'
+													? tr('mcpTraffic.routes.editRoute')
+													: tr('mcpTraffic.routes.unnamedEditDisabled')
 											}
 										>
 											<Button
-												aria-label="Edit route"
+												aria-label={tr('mcpTraffic.routes.editRoute')}
 												icon={<Pencil size={16} />}
 												disabled={!resourceId}
 												onClick={() =>
@@ -623,15 +633,15 @@ function GatewayRoutesEditorPage() {
 										<Tooltip
 											content={
 												!resourceId
-													? 'Unnamed routes must be deleted in raw configuration'
+													? tr('mcpTraffic.routes.unnamedDeleteDisabled')
 													: hybrid && !databaseRoute(kind, resourceId)
-														? 'File-owned routes cannot be deleted here'
-														: 'Delete route'
+														? tr('mcpTraffic.routes.fileOwnedDeleteDisabled')
+														: tr('mcpTraffic.routes.deleteRoute')
 											}
 										>
 											<Button
 												danger
-												aria-label="Delete route"
+												aria-label={tr('mcpTraffic.routes.deleteRoute')}
 												icon={<Trash2 size={16} />}
 												disabled={!resourceId || (hybrid && !databaseRoute(kind, resourceId))}
 												onClick={() => {
@@ -762,8 +772,8 @@ function GatewayRouteEditor(props: {
 		<Drawer
 			title={
 				props.editing.resourceId || typeof props.editing.routeIndex === 'number'
-					? 'Edit route'
-					: 'Add route'
+					? tr('mcpTraffic.routes.editRoute')
+					: tr('mcpTraffic.routes.addRoute')
 			}
 			onClose={props.onCancel}
 			error={props.saveError}
@@ -789,8 +799,8 @@ function GatewayRouteEditor(props: {
 								}
 							: undefined
 					}
-					diffTitle="Route config diff"
-					saveLabel="Save route"
+					diffTitle={tr('mcpTraffic.routes.diffTitle')}
+					saveLabel={tr('mcpTraffic.routes.saveRoute')}
 					saving={props.saving}
 					onCancel={props.onCancel}
 					onSave={save}
@@ -815,12 +825,17 @@ function GatewayRouteEditor(props: {
 			}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			{multipleGateways ? <UnsupportedInForm supports="routes attached to one gateway" /> : null}
+			{multipleGateways ? (
+				<UnsupportedInForm supports={tr('mcpTraffic.routes.supportsSingleGateway')} />
+			) : null}
 			<div className="route-editor-stack">
 				{!props.editing.resourceId && typeof props.editing.routeIndex !== 'number' ? (
-					<FieldGroup label="Kind" tooltip="Route protocol family.">
+					<FieldGroup
+						label={tr('mcpTraffic.routes.kind')}
+						tooltip={tr('mcpTraffic.routes.kindTooltip')}
+					>
 						<EnumSelector
-							ariaLabel="Route kind"
+							ariaLabel={tr('mcpTraffic.routes.routeKindAria')}
 							value={kind}
 							options={[
 								{ value: 'http', label: 'HTTP' },
@@ -838,13 +853,13 @@ function GatewayRouteEditor(props: {
 					</FieldGroup>
 				) : null}
 				<FieldGroup
-					label="Gateway"
+					label={tr('mcpTraffic.routes.gateway')}
 					path="gateways"
 					missing={!gateway}
-					tooltip="Gateway or gateway listener that owns this route."
+					tooltip={tr('mcpTraffic.routes.gatewayTooltip')}
 				>
 					<Dropdown
-						ariaLabel="Gateway"
+						ariaLabel={tr('mcpTraffic.routes.gateway')}
 						value={gateway}
 						options={gatewayOptions}
 						onChange={setGateway}
@@ -853,7 +868,7 @@ function GatewayRouteEditor(props: {
 
 				<div className="form-grid">
 					<Field
-						label="Name"
+						label={tr('mcpTraffic.shared.name')}
 						path="name"
 						missing={!route.name?.trim()}
 						tooltip={
@@ -869,19 +884,19 @@ function GatewayRouteEditor(props: {
 						/>
 					</Field>
 					<Field
-						label="Hostnames"
+						label={tr('mcpTraffic.routes.hostnames')}
 						path="hostnames"
 						tooltip={
 							kind === 'http'
 								? props.help.field<TrafficRoute>(
 										'LocalRoute',
 										'hostnames',
-										'Comma-separated hostnames. Wildcards are allowed.'
+										tr('mcpTraffic.routes.hostnamesTooltip')
 									)
 								: props.help.field<TrafficTcpRoute>(
 										'LocalTCPRoute',
 										'hostnames',
-										'Comma-separated hostnames. Wildcards are allowed.'
+										tr('mcpTraffic.routes.hostnamesTooltip')
 									)
 						}
 					>
@@ -909,7 +924,7 @@ function GatewayRouteEditor(props: {
 				/>
 
 				<TrafficPolicySection
-					title="Route policies"
+					title={tr('mcpTraffic.routes.routePolicies')}
 					schemaRoot={kind === 'http' ? 'FilterOrPolicy' : 'TCPFilterOrPolicy'}
 					policies={route.policies as Record<string, unknown> | null | undefined}
 					onChange={policies => setRoute({ ...route, policies })}
@@ -977,7 +992,11 @@ function RouteEditor(props: {
 
 	return (
 		<Drawer
-			title={typeof props.editing.routeIndex === 'number' ? 'Edit route' : 'Add route'}
+			title={
+				typeof props.editing.routeIndex === 'number'
+					? tr('mcpTraffic.routes.editRoute')
+					: tr('mcpTraffic.routes.addRoute')
+			}
 			onClose={props.onCancel}
 			error={props.saveError}
 			raw={{
@@ -994,8 +1013,8 @@ function RouteEditor(props: {
 			footer={requestClose => (
 				<ConfigDiffSaveActions
 					config={props.config}
-					diffTitle="Route config diff"
-					saveLabel="Save route"
+					diffTitle={tr('mcpTraffic.routes.diffTitle')}
+					saveLabel={tr('mcpTraffic.routes.saveRoute')}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={save}
@@ -1017,16 +1036,16 @@ function RouteEditor(props: {
 			<div className="route-editor-stack">
 				{typeof props.editing.routeIndex !== 'number' ? (
 					<FieldGroup
-						label="Listener"
-						tooltip="Listener that owns this route."
+						label={tr('mcpTraffic.shared.listener')}
+						tooltip={tr('mcpTraffic.routes.listenerTooltip')}
 						missing={!selectedListener}
 					>
 						<Dropdown
-							ariaLabel="Listener"
+							ariaLabel={tr('mcpTraffic.shared.listener')}
 							value={listenerKey}
 							options={props.listeners.map(item => ({
 								value: `${item.bindIndex}:${item.listenerIndex}`,
-								label: `:${item.bind.port ?? '*'} · ${listenerDisplayName(item.listener, item.listenerIndex)} · ${listenerRouteKind(item.listener).toUpperCase()}`
+								label: `:${item.bind.port ?? '*'} · ${localizedListenerDisplayName(item.listener, item.listenerIndex)} · ${listenerRouteKind(item.listener).toUpperCase()}`
 							}))}
 							onChange={value => {
 								setListenerKey(value);
@@ -1044,7 +1063,7 @@ function RouteEditor(props: {
 
 				<div className="form-grid">
 					<Field
-						label="Name"
+						label={tr('mcpTraffic.shared.name')}
 						path="name"
 						tooltip={
 							effectiveKind === 'http'
@@ -1059,12 +1078,12 @@ function RouteEditor(props: {
 						/>
 					</Field>
 					<Field
-						label="Hostnames"
+						label={tr('mcpTraffic.routes.hostnames')}
 						path="hostnames"
 						tooltip={props.help.field<TrafficRoute>(
 							'LocalRoute',
 							'hostnames',
-							'Comma-separated hostnames. Wildcards are allowed.'
+							tr('mcpTraffic.routes.hostnamesTooltip')
 						)}
 					>
 						<Input
@@ -1087,7 +1106,7 @@ function RouteEditor(props: {
 				/>
 
 				<TrafficPolicySection
-					title="Route policies"
+					title={tr('mcpTraffic.routes.routePolicies')}
 					schemaRoot={effectiveKind === 'http' ? 'FilterOrPolicy' : 'TCPFilterOrPolicy'}
 					policies={route.policies as Record<string, unknown> | null | undefined}
 					onChange={policies => setRoute({ ...route, policies })}
@@ -1116,12 +1135,12 @@ function HttpMatchEditor(props: {
 		<>
 			<div className="form-grid">
 				<FieldGroup
-					label="Path match"
+					label={tr('mcpTraffic.routes.pathMatch')}
 					path="matches.0.path"
 					tooltip={props.help.field<GeneratedRouteMatch>('RouteMatch', 'path')}
 				>
 					<EnumSelector
-						ariaLabel="Path match"
+						ariaLabel={tr('mcpTraffic.routes.pathMatch')}
 						value={pathType}
 						options={pathTypes.map(value => ({
 							value,
@@ -1137,7 +1156,7 @@ function HttpMatchEditor(props: {
 					/>
 				</FieldGroup>
 				<Field
-					label="Path"
+					label={tr('mcpTraffic.routes.path')}
 					path="matches.0.path"
 					tooltip={props.help.field<GeneratedRouteMatch>('RouteMatch', 'path')}
 				>
@@ -1153,7 +1172,7 @@ function HttpMatchEditor(props: {
 					/>
 				</Field>
 				<Field
-					label="Method"
+					label={tr('mcpTraffic.routes.method')}
 					path="matches.0.method"
 					tooltip={props.help.field<GeneratedRouteMatch>('RouteMatch', 'method')}
 				>
@@ -1187,15 +1206,15 @@ function HeaderConditionsEditor(props: {
 		<div className="traffic-match-editor">
 			<div className="traffic-match-editor-header">
 				<div>
-					<h4>Headers</h4>
-					<p>Every listed header condition must match.</p>
+					<h4>{tr('mcpTraffic.routes.headers')}</h4>
+					<p>{tr('mcpTraffic.routes.headersDescription')}</p>
 				</div>
 				<Button
 					size="small"
 					icon={<Plus size={16} />}
 					onClick={() => props.onChange([...props.headers, { name: '', value: { exact: '' } }])}
 				>
-					Add header
+					{tr('mcpTraffic.routes.addHeader')}
 				</Button>
 			</div>
 			{props.headers.length ? (
@@ -1217,7 +1236,7 @@ function HeaderConditionsEditor(props: {
 					))}
 				</div>
 			) : (
-				<div className="empty-inline">No header conditions.</div>
+				<div className="empty-inline">{tr('mcpTraffic.routes.noHeaderConditions')}</div>
 			)}
 		</div>
 	);
@@ -1244,26 +1263,30 @@ function HeaderConditionRow(props: {
 		<div className="header-match-row">
 			<div className="condition-inputs">
 				<Input
-					aria-label="Header name"
+					aria-label={tr('mcpTraffic.routes.headerName')}
 					value={props.header.name}
 					onChange={event => props.onChange({ ...props.header, name: event.target.value })}
-					placeholder="Header name"
+					placeholder={tr('mcpTraffic.routes.headerName')}
 				/>
 				<Input
-					aria-label="Header value"
+					aria-label={tr('mcpTraffic.routes.headerValue')}
 					value={text}
 					onChange={event => setText(event.target.value)}
-					placeholder={mode === 'regex' ? 'Regex value' : 'Exact value'}
+					placeholder={
+						mode === 'regex'
+							? tr('mcpTraffic.routes.regexValue')
+							: tr('mcpTraffic.routes.exactValue')
+					}
 				/>
 			</div>
 			<div className="condition-actions">
 				<Checkbox checked={mode === 'regex'} onChange={event => setMode(event.target.checked)}>
-					Regex
+					{tr('mcpTraffic.routes.regex')}
 				</Checkbox>
-				<Tooltip content="Remove header condition">
+				<Tooltip content={tr('mcpTraffic.routes.removeHeaderCondition')}>
 					<Button
 						danger
-						aria-label="Remove header condition"
+						aria-label={tr('mcpTraffic.routes.removeHeaderCondition')}
 						icon={<Trash2 size={15} />}
 						onClick={props.onRemove}
 					/>
@@ -1282,15 +1305,15 @@ function QueryConditionsEditor(props: {
 		<div className="traffic-match-editor">
 			<div className="traffic-match-editor-header">
 				<div>
-					<h4>Query</h4>
-					<p>Every listed query condition must match.</p>
+					<h4>{tr('mcpTraffic.routes.query')}</h4>
+					<p>{tr('mcpTraffic.routes.queryDescription')}</p>
 				</div>
 				<Button
 					size="small"
 					icon={<Plus size={16} />}
 					onClick={() => props.onChange([...props.query, { name: '', value: { exact: '' } }])}
 				>
-					Add query
+					{tr('mcpTraffic.routes.addQuery')}
 				</Button>
 			</div>
 			{props.query.length ? (
@@ -1312,7 +1335,7 @@ function QueryConditionsEditor(props: {
 					))}
 				</div>
 			) : (
-				<div className="empty-inline">No query conditions.</div>
+				<div className="empty-inline">{tr('mcpTraffic.routes.noQueryConditions')}</div>
 			)}
 		</div>
 	);
@@ -1339,26 +1362,30 @@ function QueryConditionRow(props: {
 		<div className="header-match-row">
 			<div className="condition-inputs">
 				<Input
-					aria-label="Query name"
+					aria-label={tr('mcpTraffic.routes.queryName')}
 					value={props.query.name}
 					onChange={event => props.onChange({ ...props.query, name: event.target.value })}
-					placeholder="Query name"
+					placeholder={tr('mcpTraffic.routes.queryName')}
 				/>
 				<Input
-					aria-label="Query value"
+					aria-label={tr('mcpTraffic.routes.queryValue')}
 					value={text}
 					onChange={event => setText(event.target.value)}
-					placeholder={mode === 'regex' ? 'Regex value' : 'Exact value'}
+					placeholder={
+						mode === 'regex'
+							? tr('mcpTraffic.routes.regexValue')
+							: tr('mcpTraffic.routes.exactValue')
+					}
 				/>
 			</div>
 			<div className="condition-actions">
 				<Checkbox checked={mode === 'regex'} onChange={event => setMode(event.target.checked)}>
-					Regex
+					{tr('mcpTraffic.routes.regex')}
 				</Checkbox>
-				<Tooltip content="Remove query condition">
+				<Tooltip content={tr('mcpTraffic.routes.removeQueryCondition')}>
 					<Button
 						danger
-						aria-label="Remove query condition"
+						aria-label={tr('mcpTraffic.routes.removeQueryCondition')}
 						icon={<Trash2 size={15} />}
 						onClick={props.onRemove}
 					/>
@@ -1388,15 +1415,15 @@ function RouteBackendsEditor(props: {
 		<div className="traffic-backend-editor">
 			<div className="traffic-match-editor-header">
 				<div>
-					<h4>Backends</h4>
-					<p>Traffic that matches this route is forwarded to these targets.</p>
+					<h4>{tr('mcpTraffic.shared.backends')}</h4>
+					<p>{tr('mcpTraffic.routes.backendsDescription')}</p>
 				</div>
 				<Button
 					size="small"
 					icon={<Plus size={16} />}
 					onClick={() => props.onChange([...props.backends, makeBackend(props.kind, 'host')])}
 				>
-					Add backend
+					{tr('mcpTraffic.routes.addBackend')}
 				</Button>
 			</div>
 			{props.backends.length ? (
@@ -1421,7 +1448,7 @@ function RouteBackendsEditor(props: {
 					))}
 				</div>
 			) : (
-				<div className="empty-inline">No backends configured.</div>
+				<div className="empty-inline">{tr('mcpTraffic.routes.noBackendsConfigured')}</div>
 			)}
 		</div>
 	);
@@ -1438,7 +1465,7 @@ function RouteBackendRow(props: {
 }) {
 	const type = editableBackendKind(props.backend);
 	if (!type || (props.kind === 'tcp' && (type === 'dynamic' || type === 'routeGroup'))) {
-		return <UnsupportedInForm supports="the backend types it lists" />;
+		return <UnsupportedInForm supports={tr('mcpTraffic.routes.supportsListedBackends')} />;
 	}
 
 	const backend = props.backend;
@@ -1449,13 +1476,13 @@ function RouteBackendRow(props: {
 			<div className="route-backend-main">
 				<div className="route-backend-inputs">
 					<FieldGroup
-						label="Target type"
+						label={tr('mcpTraffic.routes.targetType')}
 						tooltip={props.help.definition(
 							props.kind === 'http' ? 'LocalRouteBackend' : 'LocalTCPRouteBackend'
 						)}
 					>
 						<EnumSelector
-							ariaLabel="Backend target type"
+							ariaLabel={tr('mcpTraffic.routes.backendTargetTypeAria')}
 							value={type}
 							options={backendKindOptions(props.kind)}
 							schema={props.help.node([
@@ -1466,7 +1493,7 @@ function RouteBackendRow(props: {
 						/>
 					</FieldGroup>
 					<Field
-						label="Weight"
+						label={tr('mcpTraffic.routes.weight')}
 						path={`${props.path}.weight`}
 						tooltip={
 							props.kind === 'http'
@@ -1497,7 +1524,7 @@ function RouteBackendRow(props: {
 					onChange={props.onChange}
 				/>
 				<TrafficPolicySection
-					title="Backend policies"
+					title={tr('mcpTraffic.routes.backendPolicies')}
 					schemaRoot={policyRoot}
 					policies={backendPolicies(backend)}
 					onChange={policies =>
@@ -1505,10 +1532,10 @@ function RouteBackendRow(props: {
 					}
 				/>
 			</div>
-			<Tooltip content="Remove backend">
+			<Tooltip content={tr('mcpTraffic.routes.removeBackend')}>
 				<Button
 					danger
-					aria-label="Remove backend"
+					aria-label={tr('mcpTraffic.routes.removeBackend')}
 					icon={<Trash2 size={15} />}
 					onClick={props.onRemove}
 				/>
@@ -1529,7 +1556,7 @@ function BackendTargetFields(props: {
 		return (
 			<div className="route-backend-target-grid single">
 				<Field
-					label="Host"
+					label={tr('mcpTraffic.routes.host')}
 					path={`${props.path}.host`}
 					tooltip={
 						props.kind === 'http'
@@ -1558,7 +1585,7 @@ function BackendTargetFields(props: {
 		return (
 			<div className="route-backend-target-grid single">
 				<Field
-					label="Backend reference"
+					label={tr('mcpTraffic.routes.backendReference')}
 					path={`${props.path}.backend`}
 					tooltip={
 						props.kind === 'http'
@@ -1588,7 +1615,7 @@ function BackendTargetFields(props: {
 		const serviceName = splitServiceName(service.name);
 		return (
 			<div className="route-backend-target-grid service">
-				<Field label="Namespace" path={`${props.path}.service.name`}>
+				<Field label={tr('mcpTraffic.routes.namespace')} path={`${props.path}.service.name`}>
 					<Input
 						value={serviceName.namespace}
 						onChange={event =>
@@ -1605,7 +1632,7 @@ function BackendTargetFields(props: {
 						placeholder="default"
 					/>
 				</Field>
-				<Field label="Hostname" path={`${props.path}.service.name`}>
+				<Field label={tr('mcpTraffic.shared.hostname')} path={`${props.path}.service.name`}>
 					<Input
 						value={serviceName.hostname}
 						onChange={event =>
@@ -1622,7 +1649,7 @@ function BackendTargetFields(props: {
 						placeholder="api"
 					/>
 				</Field>
-				<Field label="Port" path={`${props.path}.service.port`}>
+				<Field label={tr('mcpTraffic.shared.port')} path={`${props.path}.service.port`}>
 					<InputNumber
 						min={1}
 						max={65535}
@@ -1647,7 +1674,7 @@ function BackendTargetFields(props: {
 	if (props.targetKind === 'routeGroup' && isRouteGroupBackend(props.backend)) {
 		return (
 			<div className="route-backend-target-grid single">
-				<Field label="Route group" path={`${props.path}.routeGroup`}>
+				<Field label={tr('mcpTraffic.routes.routeGroup')} path={`${props.path}.routeGroup`}>
 					<Input
 						value={props.backend.routeGroup}
 						onChange={event =>
@@ -1666,9 +1693,7 @@ function BackendTargetFields(props: {
 	}
 
 	if (props.targetKind === 'dynamic') {
-		return (
-			<div className="empty-inline">Dynamic backend selection is enabled for this backend.</div>
-		);
+		return <div className="empty-inline">{tr('mcpTraffic.routes.dynamicBackendEnabled')}</div>;
 	}
 
 	return null;
@@ -1706,15 +1731,15 @@ function cleanBackend(backend: TrafficRouteBackend | TrafficTcpRouteBackend) {
 
 function backendKindOptions(kind: RouteKind): Array<EnumSelectorOption<EditableBackendKind>> {
 	const base: Array<EnumSelectorOption<EditableBackendKind>> = [
-		{ value: 'host', label: 'Host' },
-		{ value: 'service', label: 'Service' },
-		{ value: 'backend', label: 'Backend reference' }
+		{ value: 'host', label: tr('mcpTraffic.routes.host') },
+		{ value: 'service', label: tr('mcpTraffic.routes.service') },
+		{ value: 'backend', label: tr('mcpTraffic.routes.backendReference') }
 	];
 	if (kind === 'tcp') return base;
 	return [
 		...base,
-		{ value: 'dynamic', label: 'Dynamic' },
-		{ value: 'routeGroup', label: 'Route group' }
+		{ value: 'dynamic', label: tr('mcpTraffic.routes.dynamic') },
+		{ value: 'routeGroup', label: tr('mcpTraffic.routes.routeGroup') }
 	];
 }
 
@@ -1869,8 +1894,62 @@ function cleanHttpMatch(match: HttpMatch): HttpMatch {
 function backendListSummary(
 	backends: Array<TrafficRouteBackend | TrafficTcpRouteBackend> | null | undefined
 ) {
-	if (!backends?.length) return 'No backends';
-	return backends.map(backendSummary).join(', ');
+	if (!backends?.length) return tr('mcpTraffic.routes.noBackends');
+	return backends.map(localizedBackendSummary).join(', ');
+}
+
+function localizedBackendSummary(backend: TrafficRouteBackend | TrafficTcpRouteBackend) {
+	if (typeof backend === 'string') return backend;
+	if ('host' in backend) return String(backend.host);
+	if ('service' in backend) {
+		const service = backend.service as {
+			name: { namespace: string; hostname: string } | string;
+			port: number;
+		};
+		const name =
+			typeof service.name === 'string'
+				? service.name
+				: `${service.name.namespace}/${service.name.hostname}`;
+		return `${name}:${service.port}`;
+	}
+	if ('dynamic' in backend) return tr('mcpTraffic.routes.backendSummaryDynamic');
+	if ('backend' in backend)
+		return tr('mcpTraffic.routes.backendSummaryRef', { name: String(backend.backend) });
+	if ('mcp' in backend) return tr('mcpTraffic.routes.backendSummaryLegacyMcp');
+	if ('ai' in backend) return tr('mcpTraffic.routes.backendSummaryLegacyLlm');
+	if ('aws' in backend) return tr('mcpTraffic.routes.backendSummaryAws');
+	if ('routeGroup' in backend)
+		return tr('mcpTraffic.routes.backendSummaryRouteGroup', { name: String(backend.routeGroup) });
+	return tr('mcpTraffic.routes.backendSummaryUnsupported');
+}
+
+function localizedRouteDisplayName(
+	route: TrafficRoute | TrafficTcpRoute | LocalAttachedGatewayRoute,
+	index: number
+) {
+	return (
+		route.name?.trim() ||
+		route.ruleName?.trim() ||
+		tr('mcpTraffic.routes.defaultRouteName', { index: index + 1 })
+	);
+}
+
+function localizedListenerDisplayName(listener: TrafficListener, index: number) {
+	return listener.name?.trim() || tr('mcpTraffic.shared.defaultListenerName', { index: index + 1 });
+}
+
+function renderDeleteRouteBody(name: string) {
+	const marker = '\uE000';
+	const text = tr('mcpTraffic.routes.deleteConfirmBody', { name: marker });
+	const [before, ...rest] = text.split(marker);
+	if (!rest.length) return text;
+	return (
+		<>
+			{before}
+			<strong>{name}</strong>
+			{rest.join(marker)}
+		</>
+	);
 }
 
 function httpPathSummary(route: TrafficRoute | TrafficTcpRoute | LocalAttachedGatewayRoute) {
@@ -1944,7 +2023,9 @@ function gatewayReferenceOptions(gateways: Record<string, TrafficGateway>, kind:
 				{
 					value: name,
 					label: name,
-					description: gateway.port ? `Port ${gateway.port}` : undefined
+					description: gateway.port
+						? tr('mcpTraffic.shared.portNumber', { port: gateway.port })
+						: undefined
 				}
 			];
 		}
@@ -1953,8 +2034,10 @@ function gatewayReferenceOptions(gateways: Record<string, TrafficGateway>, kind:
 		return [
 			{
 				value: name,
-				label: `${name} (all ${kind.toUpperCase()} listeners)`,
-				description: gateway.port ? `Port ${gateway.port}` : undefined
+				label: tr('mcpTraffic.routes.allKindListeners', { name, kind: kind.toUpperCase() }),
+				description: gateway.port
+					? tr('mcpTraffic.shared.portNumber', { port: gateway.port })
+					: undefined
 			},
 			...compatibleListeners.map(listener => {
 				const listenerIndex = listeners.indexOf(listener);
@@ -2049,9 +2132,9 @@ function writeTrafficRouteSearch(
 }
 
 function pathLabel(value: string) {
-	if (value === 'pathPrefix') return 'Prefix';
-	if (value === 'exact') return 'Exact';
-	return 'Regex';
+	if (value === 'pathPrefix') return tr('mcpTraffic.routes.pathPrefix');
+	if (value === 'exact') return tr('mcpTraffic.routes.pathExact');
+	return tr('mcpTraffic.routes.pathRegex');
 }
 
 function splitList(value: string) {

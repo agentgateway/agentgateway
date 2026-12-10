@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { marked } from 'marked';
 import {
+	Fragment,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -70,6 +71,7 @@ import {
 import { contentKeys } from '@/contentKeys';
 import { queryParam, useStickyQueryParam } from '@/drawerRouteState';
 import { useConfigResourcesByKind, useRawGatewayConfig, useUpdateConfig } from '@/hooks';
+import { currentLanguage, tr, useAppLanguage } from '@/i18n';
 import { llmModelOptions } from '@/llmModelOptions';
 import {
 	ANALYTICS_DIMENSIONS,
@@ -78,6 +80,11 @@ import {
 	type AnalyticsMeasure,
 	AnalyticsTimelineChart,
 	analyticsBreakdownData,
+	analyticsDimensionAllLabel,
+	analyticsDimensionFilterLabel,
+	analyticsDimensionLabel,
+	analyticsDimensionLowerLabel,
+	analyticsDimensionSearchLabel,
 	analyticsFilterOptions,
 	analyticsFilterOptionsFromResponse,
 	analyticsFiltersKey,
@@ -173,7 +180,7 @@ export function LogsPage() {
 			setResponse(logs);
 		} catch (err) {
 			if (loadSeq !== loadSeqRef.current) return;
-			setError(err instanceof Error ? err.message : 'Failed to load logs');
+			setError(err instanceof Error ? err.message : tr('llmOps.logs.loadLogsFailedFallback'));
 		} finally {
 			if (loadSeq === loadSeqRef.current) setLoading(false);
 		}
@@ -231,7 +238,7 @@ export function LogsPage() {
 				}
 			} catch (err) {
 				if (!controller.signal.aborted)
-					setError(err instanceof Error ? err.message : 'Log stream failed');
+					setError(err instanceof Error ? err.message : tr('llmOps.logs.streamFailedFallback'));
 			}
 		})();
 		return () => controller.abort();
@@ -290,7 +297,7 @@ export function LogsPage() {
 				setExpanded(nextLog);
 			} catch (err) {
 				if (detailSeq !== detailSeqRef.current) return;
-				setError(err instanceof Error ? err.message : 'Failed to load log detail');
+				setError(err instanceof Error ? err.message : tr('llmOps.logs.loadDetailFailedFallback'));
 			} finally {
 				if (detailSeq === detailSeqRef.current) stopDeferredExpandedLoading();
 			}
@@ -325,37 +332,37 @@ export function LogsPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Logs"
-				description="Inspect recent LLM calls and request/response payloads."
+				title={tr('nav.logs')}
+				description={tr('llmOps.logs.pageDescription')}
 				actions={
 					<div className="button-row">
 						<Button icon={<Settings size={16} />} onClick={() => setSettings('logs')}>
-							Settings
+							{tr('nav.settings')}
 						</Button>
 						<Button
 							icon={<RefreshCw size={16} className={loading ? 'spin' : undefined} />}
 							disabled={loading}
 							onClick={load}
 						>
-							Refresh
+							{tr('common.refresh')}
 						</Button>
 					</div>
 				}
 			/>
 			{configDataLoading ? (
-				<StatusBanner state="loading" title="Loading LLM configuration" />
+				<StatusBanner state="loading" title={tr('llmOps.shared.loadingLlmConfig')} />
 			) : configDataError ? (
-				<StatusBanner state="bad" title="Configuration API unavailable">
+				<StatusBanner state="bad" title={tr('llmOps.shared.configApiUnavailable')}>
 					{configDataError.message}
 				</StatusBanner>
 			) : null}
 			{error ? (
-				<StatusBanner state="bad" title="Logs API error">
+				<StatusBanner state="bad" title={tr('llmOps.logs.apiErrorTitle')}>
 					{error}
 				</StatusBanner>
 			) : null}
 			{updateConfig.isError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{updateConfig.error.message}
 				</StatusBanner>
 			) : null}
@@ -363,19 +370,20 @@ export function LogsPage() {
 				<div className="logs-filter-bar">
 					{ANALYTICS_DIMENSIONS.map(meta => {
 						const dimension = meta.value;
+						const allLabel = analyticsDimensionAllLabel(dimension);
 						return (
 							<MultiCheckboxDropdown
 								kind="filter"
 								key={dimension}
-								label={meta.filterLabel}
+								label={analyticsDimensionFilterLabel(dimension)}
 								options={filterOptionMap[dimension].map(value => ({
 									value,
 									label: value
 								}))}
 								values={logFilters[dimension]}
-								placeholder={`All ${meta.filterLabel.toLowerCase()}`}
-								allLabel={`All ${meta.filterLabel.toLowerCase()}`}
-								searchLabel={`Search ${meta.label.toLowerCase()}`}
+								placeholder={allLabel}
+								allLabel={allLabel}
+								searchLabel={analyticsDimensionSearchLabel(dimension)}
 								onChange={values =>
 									setLogFilters(current => withAnalyticsFilter(current, dimension, values))
 								}
@@ -384,19 +392,19 @@ export function LogsPage() {
 					})}
 					<MultiCheckboxDropdown
 						kind="filter"
-						label="HTTP status"
+						label={tr('llmOps.logs.httpStatus')}
 						options={[
-							{ value: '200', label: '200 OK' },
-							{ value: '400', label: '400 Bad request' },
-							{ value: '401', label: '401 Unauthorized' },
-							{ value: '403', label: '403 Forbidden' },
-							{ value: '404', label: '404 Not found' },
-							{ value: '429', label: '429 Rate limited' },
-							{ value: '500', label: '500 Server error' }
+							{ value: '200', label: tr('llmOps.logs.httpStatus200') },
+							{ value: '400', label: tr('llmOps.logs.httpStatus400') },
+							{ value: '401', label: tr('llmOps.logs.httpStatus401') },
+							{ value: '403', label: tr('llmOps.logs.httpStatus403') },
+							{ value: '404', label: tr('llmOps.logs.httpStatus404') },
+							{ value: '429', label: tr('llmOps.logs.httpStatus429') },
+							{ value: '500', label: tr('llmOps.logs.httpStatus500') }
 						]}
 						values={status ? [status] : []}
-						placeholder="Any status"
-						allLabel="Any status"
+						placeholder={tr('llmOps.logs.anyStatus')}
+						allLabel={tr('llmOps.logs.anyStatus')}
 						onChange={values => setStatus(values.at(-1) ?? '')}
 					/>
 					<Checkbox
@@ -404,7 +412,7 @@ export function LogsPage() {
 						checked={stream}
 						onChange={event => setStream(event.target.checked)}
 					>
-						Stream
+						{tr('llmOps.logs.stream')}
 					</Checkbox>
 					{hasAnalyticsFilters(logFilters) || status ? (
 						<Button
@@ -415,7 +423,7 @@ export function LogsPage() {
 								setStatus('');
 							}}
 						>
-							Clear filters
+							{tr('llmOps.logs.clearFilters')}
 						</Button>
 					) : null}
 				</div>
@@ -424,9 +432,9 @@ export function LogsPage() {
 			<Panel className="logs-results-panel">
 				{visibleLogs.length === 0 ? (
 					<EmptyState
-						title={loading ? 'Loading logs' : 'No log entries'}
+						title={loading ? tr('llmOps.logs.loadingTitle') : tr('llmOps.logs.emptyTitle')}
 						description={
-							loading ? 'Fetching recent LLM calls.' : 'No LLM calls match the current filters.'
+							loading ? tr('llmOps.logs.loadingDescription') : tr('llmOps.logs.emptyDescription')
 						}
 					/>
 				) : (
@@ -438,7 +446,7 @@ export function LogsPage() {
 						pagination={false}
 						scroll={{ x: 860 }}
 						dataSource={visibleLogs}
-						columns={[...LOG_COLUMNS, Table.EXPAND_COLUMN]}
+						columns={[...getLogColumns(), Table.EXPAND_COLUMN]}
 						rowClassName={entry =>
 							`log-row${expandedId === entry.id ? ' expanded' : ''}${logStatusBad(entry) ? ' bad' : ''}`
 						}
@@ -451,7 +459,11 @@ export function LogsPage() {
 									type="text"
 									size="small"
 									aria-expanded={open}
-									aria-label={open ? 'Collapse log' : 'Expand log'}
+									aria-label={
+										open
+											? tr('llmOps.logs.collapseLogAriaLabel')
+											: tr('llmOps.logs.expandLogAriaLabel')
+									}
 									icon={<ChevronDown className="log-call-chevron" size={16} />}
 									onClick={event => {
 										event.stopPropagation();
@@ -464,7 +476,7 @@ export function LogsPage() {
 								entry.id !== expandedId ? null : (
 									<div className="expanded-log">
 										{expandedLoading ? (
-											<StatusBanner state="loading" title="Loading log payload" />
+											<StatusBanner state="loading" title={tr('llmOps.logs.loadingPayloadTitle')} />
 										) : null}
 										<LogDetailView
 											entry={expanded ?? entry}
@@ -475,7 +487,11 @@ export function LogsPage() {
 								)
 						}}
 						footer={() =>
-							loading ? 'Refreshing...' : `Showing ${formatNumber(visibleLogs.length)} recent calls`
+							loading
+								? tr('llmOps.logs.refreshing')
+								: tr('llmOps.logs.showingRecentCalls', {
+										count: formatNumber(visibleLogs.length)
+									})
 						}
 					/>
 				)}
@@ -533,15 +549,15 @@ function LogsSettingsDrawer(props: {
 	};
 	return (
 		<Drawer
-			title="Log settings"
+			title={tr('llmOps.logs.settingsTitle')}
 			onClose={props.onClose}
 			dirty={dirty}
 			saving={props.saving}
 			footer={requestClose => (
 				<ConfigDiffSaveActions
 					config={props.config}
-					diffTitle="Log settings config diff"
-					saveLabel="Save settings"
+					diffTitle={tr('llmOps.logs.settingsDiffTitle')}
+					saveLabel={tr('llmOps.logs.saveSettings')}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={() => props.onSave(values)}
@@ -558,11 +574,8 @@ function LogsSettingsDrawer(props: {
 				onChange={event => setEnabled(event.target.checked)}
 			>
 				<span className="log-prompt-option-text">
-					<strong>Include prompts and completions in logs</strong>
-					<small>
-						Stores prompt and completion content in the database payload. Metadata, usage, timing,
-						and cost are always logged.
-					</small>
+					<strong>{tr('llmOps.logs.includePromptsLabel')}</strong>
+					<small>{tr('llmOps.logs.includePromptsDescription')}</small>
 				</span>
 			</Checkbox>
 			<section className="policy-form-section log-attribute-settings">
@@ -571,17 +584,14 @@ function LogsSettingsDrawer(props: {
 						<User size={16} />
 					</span>
 					<div>
-						<h4>Request log identity</h4>
-						<p>
-							Optional CEL expressions for populating user and group attributes in database logs. If
-							not set a default will be used.
-						</p>
+						<h4>{tr('llmOps.logs.requestIdentityTitle')}</h4>
+						<p>{tr('llmOps.logs.requestIdentityDescription')}</p>
 					</div>
 				</div>
 				<div className="policy-form-section-body">
 					<FieldGroup
-						label="User attribute"
-						tooltip="CEL expression used to populate the agentgateway.user request log attribute."
+						label={tr('llmOps.logs.userAttribute')}
+						tooltip={tr('llmOps.logs.userAttributeTooltip')}
 					>
 						<MiniMonacoEditor
 							className="micro"
@@ -592,8 +602,8 @@ function LogsSettingsDrawer(props: {
 						/>
 					</FieldGroup>
 					<FieldGroup
-						label="Group attribute"
-						tooltip="CEL expression used to populate the agentgateway.group request log attribute."
+						label={tr('llmOps.logs.groupAttribute')}
+						tooltip={tr('llmOps.logs.groupAttributeTooltip')}
 					>
 						<MiniMonacoEditor
 							className="micro"
@@ -606,7 +616,7 @@ function LogsSettingsDrawer(props: {
 				</div>
 			</section>
 			{props.saveError ? (
-				<StatusBanner state="bad" title="Save failed">
+				<StatusBanner state="bad" title={tr('common.saveFailed')}>
 					{props.saveError}
 				</StatusBanner>
 			) : null}
@@ -727,6 +737,7 @@ function uniqueAnalyticsDimensions(values: AnalyticsDimension[]) {
 }
 
 export function AnalyticsPage() {
+	const language = useAppLanguage();
 	const initialUrlState = useMemo(readAnalyticsUrlState, []);
 	const [timeRange, setTimeRange] = useState<LogTimeRange>(initialUrlState.timeRange);
 	const [groupBy, setGroupBy] = useState<AnalyticsDimension[]>(initialUrlState.groupBy);
@@ -805,7 +816,7 @@ export function AnalyticsPage() {
 			);
 		} catch (err) {
 			if (loadSeq !== loadSeqRef.current) return;
-			setError(err instanceof Error ? err.message : 'Failed to load analytics');
+			setError(err instanceof Error ? err.message : tr('llmOps.analytics.loadFailedFallback'));
 		} finally {
 			if (loadSeq === loadSeqRef.current) setLoading(false);
 		}
@@ -835,13 +846,22 @@ export function AnalyticsPage() {
 				summaryRange ?? requestedRange,
 				effectiveBucketSeconds,
 				selectedGroupBy,
-				metric
+				metric,
+				language
 			),
-		[buckets, summaryRange, requestedRange, effectiveBucketSeconds, selectedGroupBy, metric]
+		[
+			buckets,
+			summaryRange,
+			requestedRange,
+			effectiveBucketSeconds,
+			selectedGroupBy,
+			metric,
+			language
+		]
 	);
 	const chartData = useMemo(
-		() => analyticsBreakdownData(usage, selectedGroupBy, metric),
-		[usage, selectedGroupBy, metric]
+		() => analyticsBreakdownData(usage, selectedGroupBy, metric, language),
+		[usage, selectedGroupBy, metric, language]
 	);
 	const totalTokens = usage.reduce((sum, item) => sum + item.totalTokens, 0);
 	const totalRequests = usage.reduce((sum, item) => sum + item.requests, 0);
@@ -850,8 +870,8 @@ export function AnalyticsPage() {
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Analytics"
-				description="Analyze LLM traffic by model, user, and provider."
+				title={tr('nav.analytics')}
+				description={tr('llmOps.analytics.pageDescription')}
 				actions={
 					<div className="button-row">
 						<AnalyticsExportDropdown
@@ -864,7 +884,7 @@ export function AnalyticsPage() {
 				}
 			/>
 			{error ? (
-				<StatusBanner state="bad" title="Analytics API error">
+				<StatusBanner state="bad" title={tr('llmOps.analytics.apiErrorTitle')}>
 					{error}
 				</StatusBanner>
 			) : null}
@@ -873,45 +893,46 @@ export function AnalyticsPage() {
 					<div className="analytics-controls-left">
 						<MultiCheckboxDropdown
 							kind="group"
-							label="Group by"
+							label={tr('llmOps.analytics.groupBy')}
 							options={ANALYTICS_DIMENSIONS.map(dimension => ({
 								value: dimension.value,
-								label: dimension.label
+								label: analyticsDimensionLabel(dimension.value)
 							}))}
 							values={selectedGroupBy}
-							placeholder="Total"
-							allLabel="Total"
+							placeholder={tr('llmOps.analytics.total')}
+							allLabel={tr('llmOps.analytics.total')}
 							onChange={updateGroupBy}
 						/>
 						{ANALYTICS_DIMENSIONS.map(meta => {
 							const dimension = meta.value;
+							const allLabel = analyticsDimensionAllLabel(dimension);
 							return (
 								<MultiCheckboxDropdown
 									kind="filter"
 									key={dimension}
-									label={meta.filterLabel}
+									label={analyticsDimensionFilterLabel(dimension)}
 									options={filterOptionMap[dimension].map(value => ({
 										value,
 										label: value
 									}))}
 									values={filters[dimension]}
-									placeholder={`All ${meta.filterLabel.toLowerCase()}`}
-									allLabel={`All ${meta.filterLabel.toLowerCase()}`}
-									searchLabel={`Search ${meta.label.toLowerCase()}`}
+									placeholder={allLabel}
+									allLabel={allLabel}
+									searchLabel={analyticsDimensionSearchLabel(dimension)}
 									onChange={values => updateFilter(dimension, values)}
 								/>
 							);
 						})}
 					</div>
 					<div className="analytics-controls-right">
-						<FieldGroup label="Measure">
+						<FieldGroup label={tr('llmOps.analytics.measure')}>
 							<EnumSelector
-								ariaLabel="Measure"
+								ariaLabel={tr('llmOps.analytics.measure')}
 								value={metric}
 								options={[
-									{ value: 'tokens', label: 'Tokens' },
-									{ value: 'cost', label: 'Cost' },
-									{ value: 'requests', label: 'Requests' }
+									{ value: 'tokens', label: tr('llmOps.shared.tokens') },
+									{ value: 'cost', label: tr('llmOps.shared.cost') },
+									{ value: 'requests', label: tr('llmOps.shared.requests') }
 								]}
 								onChange={setMetric}
 							/>
@@ -922,11 +943,15 @@ export function AnalyticsPage() {
 			<Panel className="monitoring-activity-card">
 				<div className="monitoring-card-header">
 					<div>
-						<h3>Traffic over time</h3>
+						<h3>{tr('llmOps.analytics.trafficOverTime')}</h3>
 						<p>
 							{loading
-								? 'Loading analytics...'
-								: `${formatCost(totalCost)} / ${formatNumber(totalTokens)} tokens / ${formatNumber(totalRequests)} calls`}
+								? tr('llmOps.analytics.loadingAnalytics')
+								: tr('llmOps.analytics.trafficSummary', {
+										cost: formatCost(totalCost),
+										tokens: formatNumber(totalTokens),
+										calls: formatNumber(totalRequests)
+									})}
 						</p>
 					</div>
 					<span className="muted-copy">{logTimeRangeLabel(timeRange)}</span>
@@ -936,11 +961,18 @@ export function AnalyticsPage() {
 			<Panel className="monitoring-activity-card">
 				<div className="monitoring-card-header">
 					<div>
-						<h3>Breakdown</h3>
+						<h3>{tr('llmOps.analytics.breakdownTitle')}</h3>
 						<p>
 							{selectedGroupBy.length
-								? `${analyticsMetricLabel(metric)} by ${selectedGroupBy.map(dimension => ANALYTICS_DIMENSIONS.find(item => item.value === dimension)?.label.toLowerCase()).join(', ')}`
-								: `${analyticsMetricLabel(metric)} total`}
+								? tr('llmOps.analytics.breakdownBy', {
+										metric: analyticsMetricLabel(metric),
+										dimension: selectedGroupBy
+											.map(dimension => analyticsDimensionLowerLabel(dimension))
+											.join(tr('llmOps.analytics.dimensionSeparator'))
+									})
+								: tr('llmOps.analytics.breakdownTotal', {
+										metric: analyticsMetricLabel(metric)
+									})}
 						</p>
 					</div>
 				</div>
@@ -974,7 +1006,7 @@ function AnalyticsExportDropdown(props: {
 			}}
 		>
 			<Button disabled={props.disabled} icon={<Download size={16} />}>
-				Export
+				{tr('llmOps.analytics.export')}
 				<ChevronDown size={15} />
 			</Button>
 		</AntDropdown>
@@ -1020,9 +1052,9 @@ function csvCell(value: unknown) {
 }
 
 function analyticsMetricLabel(metric: AnalyticsMetric) {
-	if (metric === 'requests') return 'Requests';
-	if (metric === 'cost') return 'Cost';
-	return 'Tokens';
+	if (metric === 'requests') return tr('llmOps.shared.requests');
+	if (metric === 'cost') return tr('llmOps.shared.cost');
+	return tr('llmOps.shared.tokens');
 }
 
 function formatCost(value: number, minimumFractionDigits = 0) {
@@ -1121,10 +1153,10 @@ function logMessagePreview(entry: LogEntry) {
 
 function logTurn(entry: LogEntry) {
 	const labels = {
-		user: 'User',
-		assistant: 'Assistant',
-		toolCall: 'Tool call',
-		toolResult: 'Tool result'
+		user: tr('llmOps.logs.roleUser'),
+		assistant: tr('llmOps.logs.roleAssistant'),
+		toolCall: tr('llmOps.shared.toolCall'),
+		toolResult: tr('llmOps.shared.toolResult')
 	};
 	const input = entry.turn?.input ? labels[entry.turn.input] : null;
 	const output = entry.turn?.output ? labels[entry.turn.output] : null;
@@ -1134,7 +1166,7 @@ function logTurn(entry: LogEntry) {
 function LogTurnBadge(props: { entry: LogEntry }) {
 	const input = props.entry.turn?.input;
 	const output = props.entry.turn?.output;
-	const label = logTurn(props.entry) || 'Unknown turn';
+	const label = logTurn(props.entry) || tr('llmOps.logs.unknownTurn');
 	const variant = `${input ?? 'unknown'}-${output ?? 'unknown'}`;
 	const common =
 		(input === 'user' || input === 'toolResult') &&
@@ -1171,20 +1203,20 @@ function findLastMessage(
 }
 
 function formatDuration(ms: number | null | undefined) {
-	if (ms == null || !Number.isFinite(ms)) return 'n/a';
+	if (ms == null || !Number.isFinite(ms)) return tr('common.notAvailable');
 	if (ms < 1000) return `${formatNumber(Math.round(ms))} ms`;
 	if (ms < 10_000) return `${(ms / 1000).toFixed(2)} s`;
 	if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
 	return `${(ms / 60_000).toFixed(1)} min`;
 }
 
-const compactNumberFormat = new Intl.NumberFormat(undefined, {
-	notation: 'compact',
-	maximumFractionDigits: 1
-});
-
 function formatCompactNumber(value: number | null | undefined) {
-	return typeof value === 'number' ? compactNumberFormat.format(value) : '—';
+	if (typeof value !== 'number') return '—';
+	const language = currentLanguage();
+	return new Intl.NumberFormat(language === 'en' ? undefined : language, {
+		notation: 'compact',
+		maximumFractionDigits: 1
+	}).format(value);
 }
 
 // Telemetry reports some providers by their qualified gen_ai.provider.name.
@@ -1225,12 +1257,12 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 	const failedOpen = guards.some(guard => guard.action === 'failOpen');
 	const state = rejected ? 'rejected' : failedOpen ? 'failed-open' : masked ? 'masked' : 'inactive';
 	const label = rejected
-		? 'Guardrail rejected'
+		? tr('llmOps.logs.guardrailBadgeRejected')
 		: failedOpen
-			? 'Guardrail failed open'
+			? tr('llmOps.logs.guardrailBadgeFailedOpen')
 			: masked
-				? 'Guardrail masked content'
-				: 'Guardrail present — no action taken';
+				? tr('llmOps.logs.guardrailBadgeMasked')
+				: tr('llmOps.logs.guardrailBadgeInactive');
 	const Icon = rejected ? ShieldBan : masked ? ShieldEllipsis : Shield;
 	return (
 		<Tooltip
@@ -1239,8 +1271,9 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 					<strong>{label}</strong>
 					{guards.map((guard, index) => (
 						<div key={keys[index]}>
-							{String(guard.phase ?? '')}: {String(guard.guard ?? 'guardrail')} (
-							{String(guard.action ?? 'unknown')})
+							{String(guard.phase ?? '')}:{' '}
+							{String(guard.guard ?? tr('llmOps.logs.guardrailDefaultNameLower'))} (
+							{String(guard.action ?? tr('llmOps.shared.unknown'))})
 						</div>
 					))}
 				</>
@@ -1258,24 +1291,33 @@ function LogGuardrailDetails(props: { entry: LogEntry }) {
 	if (!guards.length) return null;
 	const keys = guardrailKeys(guards);
 	const outcomes: Record<string, { label: string; description: string }> = {
-		allow: { label: 'Allowed', description: 'Content passed without modification.' },
-		reject: { label: 'Rejected', description: 'The guardrail blocked the call.' },
-		mask: { label: 'Masked', description: 'The guardrail modified content before continuing.' },
+		allow: {
+			label: tr('llmOps.logs.guardrailOutcomeAllow'),
+			description: tr('llmOps.logs.guardrailOutcomeAllowDescription')
+		},
+		reject: {
+			label: tr('llmOps.logs.guardrailOutcomeReject'),
+			description: tr('llmOps.logs.guardrailOutcomeRejectDescription')
+		},
+		mask: {
+			label: tr('llmOps.logs.guardrailOutcomeMask'),
+			description: tr('llmOps.logs.guardrailOutcomeMaskDescription')
+		},
 		audit: {
-			label: 'Audit only',
-			description: 'The guardrail flagged content without blocking or masking it.'
+			label: tr('llmOps.logs.guardrailOutcomeAudit'),
+			description: tr('llmOps.logs.guardrailOutcomeAuditDescription')
 		},
 		failOpen: {
-			label: 'Failed open',
-			description: 'The guardrail could not complete its check; the call continued.'
+			label: tr('llmOps.logs.guardrailOutcomeFailOpen'),
+			description: tr('llmOps.logs.guardrailOutcomeFailOpenDescription')
 		}
 	};
 	return (
 		<section className="log-detail-section">
-			<h4>Guardrails</h4>
+			<h4>{tr('nav.guardrails')}</h4>
 			<div className="log-guardrail-list">
 				{guards.map((guard, index) => {
-					const action = String(guard.action ?? 'unknown');
+					const action = String(guard.action ?? tr('llmOps.shared.unknown'));
 					const outcome = outcomes[action];
 					const state =
 						action === 'reject'
@@ -1294,13 +1336,13 @@ function LogGuardrailDetails(props: { entry: LogEntry }) {
 							</span>
 							<div className="log-guardrail-context">
 								<div className="log-guardrail-heading">
-									<strong>{String(guard.guard ?? 'Guardrail')}</strong>
+									<strong>{String(guard.guard ?? tr('llmOps.logs.guardrailDefaultName'))}</strong>
 									<Tag className="log-op-chip">
 										{guard.phase === 'request'
-											? 'Request'
+											? tr('llmOps.logs.guardrailPhaseRequest')
 											: guard.phase === 'response'
-												? 'Response'
-												: String(guard.phase ?? 'Unknown phase')}
+												? tr('llmOps.logs.guardrailPhaseResponse')
+												: String(guard.phase ?? tr('llmOps.logs.guardrailPhaseUnknown'))}
 									</Tag>
 									<Tag
 										color={
@@ -1313,7 +1355,9 @@ function LogGuardrailDetails(props: { entry: LogEntry }) {
 								{outcome ? <p>{outcome.description}</p> : null}
 								{typeof guard.guardrailId === 'string' ? (
 									<p>
-										Guardrail ID: <code>{guard.guardrailId}</code>
+										{renderSlots(tr('llmOps.logs.guardrailIdLabel', { id: slotToken('id') }), {
+											id: <code>{guard.guardrailId}</code>
+										})}
 									</p>
 								) : null}
 							</div>
@@ -1353,7 +1397,7 @@ function LogModelCell(props: { entry: LogEntry }) {
 			<span className="log-model-cell">
 				<ModelDiscoveryIcon />
 				<span className="log-cell-lines">
-					<span className="log-cell-primary">Model discovery</span>
+					<span className="log-cell-primary">{tr('llmOps.logs.modelDiscovery')}</span>
 					<span className="log-cell-secondary log-model-name">{logRequestLine(props.entry)}</span>
 				</span>
 			</span>
@@ -1362,7 +1406,7 @@ function LogModelCell(props: { entry: LogEntry }) {
 	const originalModel = originalModelForLog(props.entry);
 	const requestModel = props.entry.genAi.requestModel ?? null;
 	const responseModel = props.entry.genAi.responseModel ?? null;
-	const primaryModel = originalModel ?? requestModel ?? 'unknown model';
+	const primaryModel = originalModel ?? requestModel ?? tr('llmOps.logs.unknownModel');
 	const resolvedModel = responseModel ?? requestModel;
 	const showResolved = Boolean(resolvedModel && resolvedModel !== primaryModel);
 	const operation = props.entry.genAi.operationName ?? 'chat';
@@ -1375,7 +1419,7 @@ function LogModelCell(props: { entry: LogEntry }) {
 				<span className="log-cell-secondary">
 					{operation !== 'chat' ? <Tag className="log-op-chip">{operation}</Tag> : null}
 					<span className="log-meta-item log-provider-label">
-						{providerDisplayName(provider ?? 'unknown')}
+						{provider ? providerDisplayName(provider) : tr('llmOps.shared.unknown')}
 					</span>
 					{showResolved ? (
 						<span className="log-meta-item log-model-resolved">
@@ -1399,117 +1443,133 @@ function logCacheReadTokens(entry: LogEntry) {
 	]);
 }
 
-const LOG_COLUMNS: TableColumnsType<LogEntry> = [
-	{
-		title: 'Time',
-		key: 'time',
-		onCell: () => ({ className: 'log-td-time' }),
-		width: 132,
-		render: (_, entry) => (
-			<span className="log-cell-lines">
-				<span className="log-cell-primary">{formatRelativeTime(entry.completedAt)}</span>
-				<span className="log-cell-secondary">{formatDate(entry.completedAt)}</span>
-			</span>
-		)
-	},
-	{
-		title: 'Status',
-		key: 'status',
-		width: 88,
-		align: 'center',
-		render: (_, entry) => (
-			<span className="log-status-indicators">
-				<Tag className="log-status-pill" color={logStatusBad(entry) ? 'error' : 'success'}>
-					{entry.httpStatus ?? 'err'}
-				</Tag>
-				<LogGuardrailBadge entry={entry} />
-			</span>
-		)
-	},
-	{
-		title: 'Model',
-		key: 'model',
-		width: 300,
-		render: (_, entry) => <LogModelCell entry={entry} />
-	},
-	{
-		title: 'Prompt',
-		key: 'prompt',
-		render: (_, entry) => {
-			const preview = logMessagePreview(entry);
-			return (
-				<span className={preview ? 'log-call-preview' : 'log-call-preview empty'}>
-					{preview || '—'}
+function getLogColumns(): TableColumnsType<LogEntry> {
+	return [
+		{
+			title: tr('llmOps.logs.columnTime'),
+			key: 'time',
+			onCell: () => ({ className: 'log-td-time' }),
+			width: 132,
+			render: (_, entry) => (
+				<span className="log-cell-lines">
+					<span className="log-cell-primary">{formatRelativeTime(entry.completedAt)}</span>
+					<span className="log-cell-secondary">{formatDate(entry.completedAt)}</span>
 				</span>
-			);
-		}
-	},
-	{ title: 'Turn', key: 'turn', width: 78, render: (_, entry) => <LogTurnBadge entry={entry} /> },
-	{
-		title: 'Duration',
-		key: 'duration',
-		width: 74,
-		align: 'right',
-		className: 'log-td-num',
-		render: (_, entry) => formatDuration(entry.durationMs)
-	},
-	{
-		title: 'In',
-		key: 'in',
-		width: 60,
-		align: 'right',
-		className: 'log-td-num',
-		onCell: entry => ({
-			title:
-				entry.usage.inputTokens != null
-					? `${formatNumber(entry.usage.inputTokens)} input tokens`
-					: undefined
-		}),
-		render: (_, entry) => formatCompactNumber(entry.usage.inputTokens)
-	},
-	{
-		title: 'Out',
-		key: 'out',
-		width: 60,
-		align: 'right',
-		className: 'log-td-num',
-		onCell: entry => ({
-			title:
-				entry.usage.outputTokens != null
-					? `${formatNumber(entry.usage.outputTokens)} output tokens`
-					: undefined
-		}),
-		render: (_, entry) => formatCompactNumber(entry.usage.outputTokens)
-	},
-	{
-		title: 'Cache',
-		key: 'cache',
-		width: 64,
-		align: 'right',
-		className: 'log-td-num',
-		onCell: entry => {
-			const cacheRead = logCacheReadTokens(entry);
-			return {
-				title: cacheRead != null ? `${formatNumber(cacheRead)} cached input tokens` : undefined
-			};
+			)
 		},
-		render: (_, entry) => {
-			const cacheRead = logCacheReadTokens(entry);
-			const input = entry.usage.inputTokens;
-			return cacheRead != null && cacheRead > 0 && input != null && input > 0
-				? `${Math.min(Math.round((cacheRead / input) * 100), 100)}%`
-				: '—';
+		{
+			title: tr('llmOps.logs.columnStatus'),
+			key: 'status',
+			width: 88,
+			align: 'center',
+			render: (_, entry) => (
+				<span className="log-status-indicators">
+					<Tag className="log-status-pill" color={logStatusBad(entry) ? 'error' : 'success'}>
+						{entry.httpStatus ?? tr('llmOps.logs.statusErrorShort')}
+					</Tag>
+					<LogGuardrailBadge entry={entry} />
+				</span>
+			)
+		},
+		{
+			title: tr('llmOps.shared.model'),
+			key: 'model',
+			width: 300,
+			render: (_, entry) => <LogModelCell entry={entry} />
+		},
+		{
+			title: tr('llmOps.logs.columnPrompt'),
+			key: 'prompt',
+			render: (_, entry) => {
+				const preview = logMessagePreview(entry);
+				return (
+					<span className={preview ? 'log-call-preview' : 'log-call-preview empty'}>
+						{preview || '—'}
+					</span>
+				);
+			}
+		},
+		{
+			title: tr('llmOps.logs.columnTurn'),
+			key: 'turn',
+			width: 78,
+			render: (_, entry) => <LogTurnBadge entry={entry} />
+		},
+		{
+			title: tr('llmOps.logs.columnDuration'),
+			key: 'duration',
+			width: 74,
+			align: 'right',
+			className: 'log-td-num',
+			render: (_, entry) => formatDuration(entry.durationMs)
+		},
+		{
+			title: tr('llmOps.logs.columnIn'),
+			key: 'in',
+			width: 60,
+			align: 'right',
+			className: 'log-td-num',
+			onCell: entry => ({
+				title:
+					entry.usage.inputTokens != null
+						? tr('llmOps.logs.inputTokensTooltip', {
+								formatted: formatNumber(entry.usage.inputTokens)
+							})
+						: undefined
+			}),
+			render: (_, entry) => formatCompactNumber(entry.usage.inputTokens)
+		},
+		{
+			title: tr('llmOps.logs.columnOut'),
+			key: 'out',
+			width: 60,
+			align: 'right',
+			className: 'log-td-num',
+			onCell: entry => ({
+				title:
+					entry.usage.outputTokens != null
+						? tr('llmOps.logs.outputTokensTooltip', {
+								formatted: formatNumber(entry.usage.outputTokens)
+							})
+						: undefined
+			}),
+			render: (_, entry) => formatCompactNumber(entry.usage.outputTokens)
+		},
+		{
+			title: tr('llmOps.logs.columnCache'),
+			key: 'cache',
+			width: 64,
+			align: 'right',
+			className: 'log-td-num',
+			onCell: entry => {
+				const cacheRead = logCacheReadTokens(entry);
+				return {
+					title:
+						cacheRead != null
+							? tr('llmOps.logs.cachedInputTokensTooltip', {
+									formatted: formatNumber(cacheRead)
+								})
+							: undefined
+				};
+			},
+			render: (_, entry) => {
+				const cacheRead = logCacheReadTokens(entry);
+				const input = entry.usage.inputTokens;
+				return cacheRead != null && cacheRead > 0 && input != null && input > 0
+					? `${Math.min(Math.round((cacheRead / input) * 100), 100)}%`
+					: '—';
+			}
+		},
+		{
+			title: tr('llmOps.shared.cost'),
+			key: 'cost',
+			width: 86,
+			align: 'right',
+			className: 'log-td-num',
+			render: (_, entry) => <CostSummary entry={entry} />
 		}
-	},
-	{
-		title: 'Cost',
-		key: 'cost',
-		width: 86,
-		align: 'right',
-		className: 'log-td-num',
-		render: (_, entry) => <CostSummary entry={entry} />
-	}
-];
+	];
+}
 type LogUsageDetail = {
 	inputTokens?: number;
 	outputTokens?: number;
@@ -1612,7 +1672,7 @@ function LogDetailHeader(props: { entry: LogEntry; icon: ReactNode; title: React
 				</Button>
 			</div>
 			{props.entry.error ? (
-				<StatusBanner state="bad" title="Gateway error">
+				<StatusBanner state="bad" title={tr('llmOps.logs.gatewayError')}>
 					{props.entry.error}
 				</StatusBanner>
 			) : null}
@@ -1623,7 +1683,7 @@ function LogDetailHeader(props: { entry: LogEntry; icon: ReactNode; title: React
 function LogRawDetails(props: { entry: LogEntry }) {
 	return (
 		<details className="log-raw-details">
-			<summary>Raw log JSON</summary>
+			<summary>{tr('llmOps.logs.rawLogJson')}</summary>
 			<JsonBlock value={props.entry} />
 		</details>
 	);
@@ -1639,23 +1699,36 @@ function ModelDiscoveryDetailView(props: { entry: LogEntry }) {
 				icon={<ModelDiscoveryIcon />}
 				title={
 					<>
-						Model discovery
+						{tr('llmOps.logs.modelDiscovery')}
 						<span className="log-detail-title-sep">/</span>
 						<span className="log-detail-title-model">{logRequestLine(props.entry)}</span>
 					</>
 				}
 			/>
 			<div className="log-stat-row">
-				<LogStat label="Duration" value={formatDuration(props.entry.durationMs)} />
-				<LogStat label="HTTP status" value={String(props.entry.httpStatus ?? 'n/a')} />
+				<LogStat
+					label={tr('llmOps.logs.columnDuration')}
+					value={formatDuration(props.entry.durationMs)}
+				/>
+				<LogStat
+					label={tr('llmOps.logs.httpStatus')}
+					value={String(props.entry.httpStatus ?? tr('common.notAvailable'))}
+				/>
 			</div>
 			<section className="log-detail-section">
-				<h4>Request</h4>
+				<h4>{tr('llmOps.logs.request')}</h4>
 				<div className="log-field-grid">
-					{userAgent ? <LogField label="Client" value={userAgent} /> : null}
-					{identity.user ? <LogField label="User" value={identity.user} /> : null}
-					{identity.group ? <LogField label="Group" value={identity.group} /> : null}
-					<LogField label="Completed" value={formatDate(props.entry.completedAt)} />
+					{userAgent ? <LogField label={tr('llmOps.logs.client')} value={userAgent} /> : null}
+					{identity.user ? (
+						<LogField label={tr('llmOps.shared.user')} value={identity.user} />
+					) : null}
+					{identity.group ? (
+						<LogField label={tr('llmOps.shared.group')} value={identity.group} />
+					) : null}
+					<LogField
+						label={tr('llmOps.logs.completed')}
+						value={formatDate(props.entry.completedAt)}
+					/>
 				</div>
 			</section>
 			<LogRawDetails entry={props.entry} />
@@ -1674,7 +1747,7 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 	const original = originalModelForLog(props.entry);
 	const request = props.entry.genAi.requestModel ?? null;
 	const response = props.entry.genAi.responseModel ?? null;
-	const primaryModel = original ?? request ?? 'unknown model';
+	const primaryModel = original ?? request ?? tr('llmOps.logs.unknownModel');
 	const hasRouting =
 		(original != null && request != null && original !== request) ||
 		(response != null && request != null && response !== request);
@@ -1707,7 +1780,7 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 				icon={<ProviderIcon provider={providerIconName(provider)} />}
 				title={
 					<>
-						{providerDisplayName(provider ?? 'unknown')}
+						{provider ? providerDisplayName(provider) : tr('llmOps.shared.unknown')}
 						<span className="log-detail-title-sep">/</span>
 						<span className="log-detail-title-model">{primaryModel}</span>
 					</>
@@ -1715,23 +1788,33 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 			/>
 
 			<div className="log-stat-row">
-				<LogStat label="Duration" value={formatDuration(props.entry.durationMs)} />
+				<LogStat
+					label={tr('llmOps.logs.columnDuration')}
+					value={formatDuration(props.entry.durationMs)}
+				/>
 				{usage.timeToFirstTokenMs != null ? (
-					<LogStat label="First token" value={formatDuration(usage.timeToFirstTokenMs)} />
+					<LogStat
+						label={tr('llmOps.logs.firstToken')}
+						value={formatDuration(usage.timeToFirstTokenMs)}
+					/>
 				) : null}
 				{usage.tokensPerSecond != null ? (
 					<LogStat
-						label="Speed"
-						value={`${formatNumber(Math.round(usage.tokensPerSecond))} tok/s`}
+						label={tr('llmOps.logs.speed')}
+						value={tr('llmOps.logs.speedValue', {
+							speed: formatNumber(Math.round(usage.tokensPerSecond))
+						})}
 					/>
 				) : null}
 				<LogStat
-					label="Tokens"
-					value={usage.totalTokens != null ? formatNumber(usage.totalTokens) : 'n/a'}
+					label={tr('llmOps.shared.tokens')}
+					value={
+						usage.totalTokens != null ? formatNumber(usage.totalTokens) : tr('common.notAvailable')
+					}
 				/>
 				{usage.cacheReadTokens != null && usage.inputTokens != null && usage.inputTokens > 0 ? (
 					<LogStat
-						label="Cache hit"
+						label={tr('llmOps.logs.cacheHit')}
 						value={`${Math.min(
 							Math.round((usage.cacheReadTokens / usage.inputTokens) * 100),
 							100
@@ -1739,11 +1822,11 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 					/>
 				) : null}
 				<LogStat
-					label="Cost"
+					label={tr('llmOps.shared.cost')}
 					value={
 						usage.totalCost != null && usage.totalCost > 0
 							? formatCost(usage.totalCost, usage.costDigits)
-							: 'n/a'
+							: tr('common.notAvailable')
 					}
 				/>
 			</div>
@@ -1752,27 +1835,55 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 
 			<div className="log-detail-grid">
 				<section className="log-detail-section">
-					<h4>Request</h4>
+					<h4>{tr('llmOps.logs.request')}</h4>
 					{hasRouting ? (
 						<div className="model-route">
-							<ModelRouteStep label="Client requested" value={original ?? request ?? 'n/a'} />
-							<ModelRouteStep label="Gateway sent" value={request ?? 'n/a'} />
-							<ModelRouteStep label="Provider returned" value={response ?? 'n/a'} last />
+							<ModelRouteStep
+								label={tr('llmOps.logs.clientRequested')}
+								value={original ?? request ?? tr('common.notAvailable')}
+							/>
+							<ModelRouteStep
+								label={tr('llmOps.logs.gatewaySent')}
+								value={request ?? tr('common.notAvailable')}
+							/>
+							<ModelRouteStep
+								label={tr('llmOps.logs.providerReturned')}
+								value={response ?? tr('common.notAvailable')}
+								last
+							/>
 						</div>
 					) : null}
 					<div className="log-field-grid">
-						{!hasRouting ? <LogField label="Model" value={primaryModel} mono /> : null}
-						<LogField label="Provider" value={providerDisplayName(provider ?? 'unknown')} />
-						<LogField label="Operation" value={props.entry.genAi.operationName ?? 'unknown'} />
-						<LogField label="HTTP status" value={String(props.entry.httpStatus ?? 'n/a')} />
-						{userAgent ? <LogField label="Client" value={userAgent} /> : null}
-						{identity.user ? <LogField label="User" value={identity.user} /> : null}
-						{identity.group ? <LogField label="Group" value={identity.group} /> : null}
-						<LogField label="Completed" value={formatDate(props.entry.completedAt)} />
+						{!hasRouting ? (
+							<LogField label={tr('llmOps.shared.model')} value={primaryModel} mono />
+						) : null}
+						<LogField
+							label={tr('llmOps.shared.provider')}
+							value={provider ? providerDisplayName(provider) : tr('llmOps.shared.unknown')}
+						/>
+						<LogField
+							label={tr('llmOps.logs.operation')}
+							value={props.entry.genAi.operationName ?? tr('llmOps.shared.unknown')}
+						/>
+						<LogField
+							label={tr('llmOps.logs.httpStatus')}
+							value={String(props.entry.httpStatus ?? tr('common.notAvailable'))}
+						/>
+						{userAgent ? <LogField label={tr('llmOps.logs.client')} value={userAgent} /> : null}
+						{identity.user ? (
+							<LogField label={tr('llmOps.shared.user')} value={identity.user} />
+						) : null}
+						{identity.group ? (
+							<LogField label={tr('llmOps.shared.group')} value={identity.group} />
+						) : null}
+						<LogField
+							label={tr('llmOps.logs.completed')}
+							value={formatDate(props.entry.completedAt)}
+						/>
 					</div>
 				</section>
 				<section className="log-detail-section">
-					<h4>Usage</h4>
+					<h4>{tr('llmOps.logs.usage')}</h4>
 					<LogUsagePanel usage={usage} />
 				</section>
 			</div>
@@ -1783,9 +1894,12 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 				<details className="log-conversation" ref={conversationRef}>
 					<summary>
 						<ChevronRight className="log-conversation-chevron" size={15} />
-						<span className="log-conversation-title">Conversation</span>
+						<span className="log-conversation-title">{tr('llmOps.logs.conversation')}</span>
 						<span className="log-conversation-count">
-							{messages.length === 1 ? '1 message' : `${formatNumber(messages.length)} messages`}
+							{tr('llmOps.logs.messageCount', {
+								count: messages.length,
+								formatted: formatNumber(messages.length)
+							})}
 						</span>
 					</summary>
 					<div className="log-thread">
@@ -1799,21 +1913,25 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 					</div>
 				</details>
 			) : props.promptLoggingEnabled ? (
-				<StatusBanner state="info" title="No prompt or completion content recorded">
-					Prompt logging is enabled, but no content was captured for this request. This can happen
-					in passthrough mode.
+				<StatusBanner state="info" title={tr('llmOps.logs.noPromptContentTitle')}>
+					{tr('llmOps.logs.noPromptContentBody')}
 				</StatusBanner>
 			) : (
-				<StatusBanner state="info" title="Prompt logging is off">
-					Enable "Include prompts and completions in logs" in{' '}
-					{props.onOpenSettings ? (
-						<Button type="link" className="inline-link-button" onClick={props.onOpenSettings}>
-							log settings
-						</Button>
-					) : (
-						'log settings'
-					)}{' '}
-					to capture request and response payloads.
+				<StatusBanner state="info" title={tr('llmOps.logs.promptLoggingOffTitle')}>
+					{renderSlots(
+						tr('llmOps.logs.promptLoggingOffBody', {
+							settingsLink: slotToken('settingsLink')
+						}),
+						{
+							settingsLink: props.onOpenSettings ? (
+								<Button type="link" className="inline-link-button" onClick={props.onOpenSettings}>
+									{tr('llmOps.logs.logSettingsLink')}
+								</Button>
+							) : (
+								tr('llmOps.logs.logSettingsLink')
+							)
+						}
+					)}
 				</StatusBanner>
 			)}
 
@@ -1834,12 +1952,14 @@ type TrajectoryEvent = {
 	system?: boolean;
 };
 
-const TRAJECTORY_LANES: Array<{ lane: TrajectoryLane; label: string }> = [
-	{ lane: 'input', label: 'Input' },
-	{ lane: 'model', label: 'Model' },
-	{ lane: 'tool-call', label: 'Tool call' },
-	{ lane: 'tool-result', label: 'Tool result' }
-];
+function getTrajectoryLanes(): Array<{ lane: TrajectoryLane; label: string }> {
+	return [
+		{ lane: 'input', label: tr('llmOps.logs.trajectoryLaneInput') },
+		{ lane: 'model', label: tr('llmOps.logs.trajectoryLaneModel') },
+		{ lane: 'tool-call', label: tr('llmOps.shared.toolCall') },
+		{ lane: 'tool-result', label: tr('llmOps.shared.toolResult') }
+	];
+}
 
 function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: string) => void }) {
 	const [selected, setSelected] = useState<number | null>(null);
@@ -1858,14 +1978,17 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 	return (
 		<section className="log-trajectory" aria-labelledby="log-trajectory-title">
 			<div className="log-trajectory-header">
-				<h3 id="log-trajectory-title">Trajectory</h3>
+				<h3 id="log-trajectory-title">{tr('llmOps.logs.trajectoryTitle')}</h3>
 				<span>
-					{formatNumber(props.events.length)} step{props.events.length === 1 ? '' : 's'}
+					{tr('llmOps.logs.stepCount', {
+						count: props.events.length,
+						formatted: formatNumber(props.events.length)
+					})}
 				</span>
 			</div>
 			<div className="log-trajectory-scroll">
 				<div className="log-trajectory-chart" style={chartStyle}>
-					{TRAJECTORY_LANES.map(({ lane, label }) => (
+					{getTrajectoryLanes().map(({ lane, label }) => (
 						<div className="log-trajectory-row" key={lane}>
 							<span className="log-trajectory-label">{label}</span>
 							<div className="log-trajectory-track" style={trackStyle}>
@@ -1873,7 +1996,10 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 									event.lane === lane ? (
 										<Button
 											type="text"
-											aria-label={`Step ${index + 1}: ${event.label}`}
+											aria-label={tr('llmOps.logs.trajectoryStepAriaLabel', {
+												step: index + 1,
+												label: event.label
+											})}
 											aria-pressed={selected === index}
 											className={`log-trajectory-bar ${lane}${event.system ? ' system' : ''}${selected === index ? ' selected' : ''}`}
 											key={`${lane}-${event.anchorId}`}
@@ -1881,7 +2007,10 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 											style={{
 												background: `var(--log-step-${event.system ? 'system' : lane})`
 											}}
-											title={`Step ${index + 1}: ${event.label}`}
+											title={tr('llmOps.logs.trajectoryStepAriaLabel', {
+												step: index + 1,
+												label: event.label
+											})}
 											onClick={() => setSelected(current => (current === index ? null : index))}
 											onDoubleClick={() => {
 												setSelected(index);
@@ -1904,8 +2033,11 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 			<div className="log-trajectory-caption" aria-live="polite">
 				<span>
 					{selected != null && selectedEvent
-						? `Step ${selected + 1} ${selectedEvent.label}`
-						: 'Width shows approximate tokens'}
+						? tr('llmOps.logs.trajectoryCaptionSelected', {
+								step: selected + 1,
+								label: selectedEvent.label
+							})
+						: tr('llmOps.logs.trajectoryCaptionDefault')}
 				</span>
 				{selectedEvent ? (
 					<a
@@ -1915,7 +2047,7 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 							props.onJump(selectedEvent.anchorId);
 						}}
 					>
-						Jump to conversation
+						{tr('llmOps.logs.jumpToConversation')}
 					</a>
 				) : null}
 			</div>
@@ -1937,7 +2069,11 @@ function trajectoryEvents(messages: RenderedLogMessage[]): TrajectoryEvent[] {
 							...base,
 							lane: model ? 'model' : 'input',
 							label: trajectoryMessageLabel(
-								model ? 'Model' : message.role === 'system' ? 'System' : 'User',
+								model
+									? tr('llmOps.logs.trajectoryLaneModel')
+									: message.role === 'system'
+										? tr('llmOps.logs.roleSystem')
+										: tr('llmOps.logs.roleUser'),
 								part.text
 							),
 							approxTokens: approximateTokenCount(part.text),
@@ -1949,7 +2085,7 @@ function trajectoryEvents(messages: RenderedLogMessage[]): TrajectoryEvent[] {
 						events.push({
 							...base,
 							lane: 'tool-call',
-							label: `Tool call: ${part.name}`,
+							label: tr('llmOps.logs.trajectoryToolCallLabel', { name: part.name }),
 							approxTokens: approximateTokenCount(
 								`${part.name}\n${trajectoryValueText(part.arguments)}`
 							)
@@ -1959,7 +2095,9 @@ function trajectoryEvents(messages: RenderedLogMessage[]): TrajectoryEvent[] {
 						events.push({
 							...base,
 							lane: 'tool-result',
-							label: `Tool result: ${part.name ?? 'unknown'}`,
+							label: tr('llmOps.logs.trajectoryToolResultLabel', {
+								name: part.name ?? tr('llmOps.shared.unknown')
+							}),
 							approxTokens: approximateTokenCount(trajectoryValueText(part.content))
 						});
 						break;
@@ -1975,7 +2113,7 @@ function trajectoryEvents(messages: RenderedLogMessage[]): TrajectoryEvent[] {
 			if (message.content.trim()) {
 				events.push({
 					lane: 'model',
-					label: trajectoryMessageLabel('Model', message.content),
+					label: trajectoryMessageLabel(tr('llmOps.logs.trajectoryLaneModel'), message.content),
 					approxTokens: approximateTokenCount(message.content),
 					messageIndex
 				});
@@ -1983,7 +2121,7 @@ function trajectoryEvents(messages: RenderedLogMessage[]): TrajectoryEvent[] {
 			for (const call of message.toolCalls ?? []) {
 				events.push({
 					lane: 'tool-call',
-					label: `Tool call: ${call.name}`,
+					label: tr('llmOps.logs.trajectoryToolCallLabel', { name: call.name }),
 					approxTokens: approximateTokenCount(
 						`${call.name}\n${trajectoryValueText(call.arguments)}`
 					),
@@ -1993,7 +2131,9 @@ function trajectoryEvents(messages: RenderedLogMessage[]): TrajectoryEvent[] {
 		} else if (message.role === 'tool') {
 			events.push({
 				lane: 'tool-result',
-				label: `Tool result: ${message.name ?? 'unknown'}`,
+				label: tr('llmOps.logs.trajectoryToolResultLabel', {
+					name: message.name ?? tr('llmOps.shared.unknown')
+				}),
 				approxTokens: approximateTokenCount(message.content),
 				messageIndex
 			});
@@ -2001,7 +2141,7 @@ function trajectoryEvents(messages: RenderedLogMessage[]): TrajectoryEvent[] {
 			events.push({
 				lane: 'input',
 				label: trajectoryMessageLabel(
-					message.role === 'system' ? 'System' : 'User',
+					message.role === 'system' ? tr('llmOps.logs.roleSystem') : tr('llmOps.logs.roleUser'),
 					message.content
 				),
 				approxTokens: approximateTokenCount(message.content),
@@ -2034,7 +2174,7 @@ function trajectoryMessageLabel(prefix: string, content: string) {
 	const compact = content.replace(/\s+/g, ' ').trim();
 	if (!compact) return prefix;
 	const preview = compact.length > 64 ? `${compact.slice(0, 61)}...` : compact;
-	return `${prefix}: ${preview}`;
+	return tr('llmOps.logs.trajectoryMessageLabel', { prefix, preview });
 }
 
 function LogStat(props: { label: string; value: string; sub?: string }) {
@@ -2096,6 +2236,8 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 		usage.outputAudioCost
 	].some(cost => cost != null && cost > 0);
 	const allRows: Array<{
+		id: string;
+		alwaysShow?: boolean;
 		label: string;
 		swatch?: 'input' | 'output' | 'reasoning' | 'audio' | 'cache-read' | 'cache-write';
 		tokens?: number | null;
@@ -2103,84 +2245,90 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 		kind?: 'input-group' | 'input-detail' | 'output-group' | 'output-detail';
 	}> = [
 		{
-			label: 'Input',
+			id: 'input',
+			alwaysShow: true,
+			label: tr('llmOps.logs.usageInput'),
 			kind: 'input-group'
 		},
 		{
-			label: 'Uncached',
+			id: 'uncached',
+			alwaysShow: true,
+			label: tr('llmOps.logs.usageUncached'),
 			swatch: 'input',
 			tokens: inputBreakdown?.uncached,
 			cost: usage.inputCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Cache write',
+			id: 'cache-write',
+			label: tr('llmOps.logs.usageCacheWrite'),
 			swatch: 'cache-write',
 			tokens: inputBreakdown?.cacheWrite ?? usage.cacheWriteTokens,
 			cost: usage.cacheWriteCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Cache read',
+			id: 'cache-read',
+			label: tr('llmOps.logs.usageCacheRead'),
 			swatch: 'cache-read',
 			tokens: inputBreakdown?.cacheRead ?? usage.cacheReadTokens,
 			cost: usage.cacheReadCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Audio',
+			id: 'input-audio',
+			label: tr('llmOps.logs.usageAudio'),
 			swatch: 'audio',
 			tokens: inputBreakdown?.audio ?? usage.inputAudioTokens,
 			cost: usage.inputAudioCost,
 			kind: 'input-detail'
 		},
 		{
-			label: 'Output',
+			id: 'output',
+			alwaysShow: true,
+			label: tr('llmOps.logs.usageOutput'),
 			kind: 'output-group'
 		},
 		{
-			label: 'Reported total',
+			id: 'reported-total',
+			label: tr('llmOps.logs.usageReportedTotal'),
 			tokens: outputBreakdownUnavailable ? usage.outputTokens : undefined,
 			kind: 'output-detail'
 		},
 		{
-			label: 'Generated',
+			id: 'generated',
+			alwaysShow: true,
+			label: tr('llmOps.logs.usageGenerated'),
 			swatch: 'output',
 			tokens: outputBreakdown?.generated,
 			cost: usage.outputCost,
 			kind: 'output-detail'
 		},
 		{
-			label: 'Reasoning',
+			id: 'reasoning',
+			label: tr('llmOps.logs.usageReasoning'),
 			swatch: 'reasoning',
 			tokens: outputBreakdown?.reasoning ?? usage.reasoningTokens,
 			cost: usage.reasoningCost,
 			kind: 'output-detail'
 		},
 		{
-			label: 'Audio',
+			id: 'output-audio',
+			label: tr('llmOps.logs.usageAudio'),
 			swatch: 'audio',
 			tokens: outputBreakdown?.audio ?? usage.outputAudioTokens,
 			cost: usage.outputAudioCost,
 			kind: 'output-detail'
 		}
 	];
-	const rows = allRows.filter(
-		row =>
-			row.label === 'Input' ||
-			row.label === 'Uncached' ||
-			row.label === 'Output' ||
-			row.label === 'Generated' ||
-			Boolean(row.tokens) ||
-			Boolean(row.cost)
-	);
+	const rows = allRows.filter(row => row.alwaysShow || Boolean(row.tokens) || Boolean(row.cost));
 	return (
 		<div className="log-usage">
 			{showBar || showCostBar ? (
 				<div className="log-usage-bars">
 					{showBar ? (
 						<div className="log-usage-bar-row">
-							<span className="log-usage-bar-label">Tokens</span>
+							<span className="log-usage-bar-label">{tr('llmOps.shared.tokens')}</span>
 							<TokenBar
 								input={inputTokens}
 								output={outputTokens}
@@ -2195,7 +2343,7 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 					) : null}
 					{showCostBar ? (
 						<div className="log-usage-bar-row">
-							<span className="log-usage-bar-label">Cost</span>
+							<span className="log-usage-bar-label">{tr('llmOps.shared.cost')}</span>
 							<CostBar usage={usage} />
 						</div>
 					) : null}
@@ -2204,13 +2352,13 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 			<div className="log-usage-table">
 				<div className="log-usage-row head">
 					<span />
-					<span>Tokens</span>
-					<span>Cost</span>
+					<span>{tr('llmOps.shared.tokens')}</span>
+					<span>{tr('llmOps.shared.cost')}</span>
 				</div>
 				{rows.map(row => (
 					<div
 						className={`log-usage-row${row.kind ? ` ${row.kind}` : ''}`}
-						key={`${row.kind ?? 'other'}-${row.label}`}
+						key={`${row.kind ?? 'other'}-${row.id}`}
 					>
 						<span className="log-usage-label">
 							{row.swatch ? (
@@ -2227,7 +2375,7 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 					</div>
 				))}
 				<div className="log-usage-row total">
-					<span className="log-usage-label">Total</span>
+					<span className="log-usage-label">{tr('llmOps.logs.usageTotal')}</span>
 					<span className="log-usage-tokens">
 						{usage.totalTokens != null ? formatNumber(usage.totalTokens) : ''}
 					</span>
@@ -2242,12 +2390,12 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 	);
 }
 
-const LOG_ROLE_LABELS: Record<RenderedLogMessage['role'], string> = {
-	system: 'System',
-	user: 'User',
-	assistant: 'Assistant',
-	tool: 'Tool'
-};
+function logRoleLabel(role: RenderedLogMessage['role']) {
+	if (role === 'system') return tr('llmOps.logs.roleSystem');
+	if (role === 'user') return tr('llmOps.logs.roleUser');
+	if (role === 'assistant') return tr('llmOps.logs.roleAssistant');
+	return tr('llmOps.logs.roleTool');
+}
 
 function LogMessageView(props: { message: RenderedLogMessage; events: TrajectoryEvent[] }) {
 	const message = props.message;
@@ -2288,19 +2436,23 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 			icon={collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
 			onClick={() => setCollapsed(current => !current)}
 		>
-			{collapsed ? `Show all (${formatNumber(content.length)} chars)` : 'Collapse'}
+			{collapsed
+				? tr('llmOps.logs.showAllChars', { formatted: formatNumber(content.length) })
+				: tr('llmOps.logs.collapse')}
 		</Button>
 	) : null;
 
 	return (
 		<article className={`log-msg ${message.role}`} id={messageAnchor}>
 			<header className="log-msg-header">
-				<span className="log-msg-role">{LOG_ROLE_LABELS[message.role]}</span>
+				<span className="log-msg-role">{logRoleLabel(message.role)}</span>
 				{message.role === 'tool' && message.name ? (
 					<code className="log-msg-name">{message.name}</code>
 				) : null}
 				{copyValue ? (
-					<span className="log-msg-meta">{formatNumber(copyValue.length)} chars</span>
+					<span className="log-msg-meta">
+						{tr('llmOps.logs.charCount', { formatted: formatNumber(copyValue.length) })}
+					</span>
 				) : null}
 				{copyValue ? <CopyButton value={copyValue} layout="icon" /> : null}
 			</header>
@@ -2318,7 +2470,11 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 						{collapseToggle}
 					</>
 				) : message.role === 'tool' && !hasToolResults ? (
-					<LogToolBlock kind="result" name={message.name ?? 'unknown'} value={content} />
+					<LogToolBlock
+						kind="result"
+						name={message.name ?? tr('llmOps.shared.unknown')}
+						value={content}
+					/>
 				) : content ? (
 					<>
 						<LogMarkdown content={content} collapsed={collapsed} />
@@ -2340,7 +2496,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 					? message.toolResults?.map((result, index) => (
 							<LogToolBlock
 								kind="result"
-								name={result.name ?? 'unknown'}
+								name={result.name ?? tr('llmOps.shared.unknown')}
 								value={result.content}
 								isError={result.isError}
 								key={toolResultKeys[index]}
@@ -2353,7 +2509,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 						))
 					: null}
 				{!content && !hasToolCalls && !hasToolResults && !hasReasoning ? (
-					<span className="log-msg-empty">empty message</span>
+					<span className="log-msg-empty">{tr('llmOps.logs.emptyMessage')}</span>
 				) : null}
 			</div>
 		</article>
@@ -2385,7 +2541,7 @@ function LogMessagePartView(props: {
 				<LogToolBlock
 					anchorId={props.anchorId}
 					kind="result"
-					name={part.name ?? 'unknown'}
+					name={part.name ?? tr('llmOps.shared.unknown')}
 					value={part.content}
 					isError={part.isError}
 				/>
@@ -2405,16 +2561,19 @@ function reasoningDisplayText(content: unknown) {
 	if (!content || typeof content !== 'object') {
 		return typeof content === 'string' && content.trim()
 			? content
-			: 'Reasoning details unavailable';
+			: tr('llmOps.logs.reasoningDetailsUnavailable');
 	}
 	const record = content as Record<string, unknown>;
 	const summary = reasoningSummaryText(record.summary);
 	if (summary) return summary;
 
 	const encrypted = record.encrypted_content ?? record.encryptedContent;
-	if (typeof encrypted !== 'string' || !encrypted) return 'Reasoning details unavailable';
+	if (typeof encrypted !== 'string' || !encrypted)
+		return tr('llmOps.logs.reasoningDetailsUnavailable');
 	const bytes = decodedBase64UrlLength(encrypted);
-	return bytes == null ? 'Encrypted' : `Encrypted (${formatNumber(bytes)} bytes)`;
+	return bytes == null
+		? tr('llmOps.logs.encrypted')
+		: tr('llmOps.logs.encryptedBytes', { bytes: formatNumber(bytes) });
 }
 
 function reasoningSummaryText(value: unknown): string {
@@ -2460,11 +2619,14 @@ function serializeLogMessage(message: RenderedLogMessage) {
 	);
 }
 
-const logMarkdownRenderer = new marked.Renderer();
-logMarkdownRenderer.html = ({ text }) => escapeLogMarkdownHtml(text).replaceAll('\n', '<br>');
-logMarkdownRenderer.link = ({ text }) => escapeLogMarkdownHtml(text);
-logMarkdownRenderer.image = ({ text }) =>
-	text ? `[image: ${escapeLogMarkdownHtml(text)}]` : '[image]';
+function createLogMarkdownRenderer(imagePlaceholder: string) {
+	const renderer = new marked.Renderer();
+	renderer.html = ({ text }) => escapeLogMarkdownHtml(text).replaceAll('\n', '<br>');
+	renderer.link = ({ text }) => escapeLogMarkdownHtml(text);
+	renderer.image = ({ text }) =>
+		text ? tr('llmOps.logs.imageAlt', { text: escapeLogMarkdownHtml(text) }) : imagePlaceholder;
+	return renderer;
+}
 
 const LOG_MARKDOWN_TAGS = [
 	'blockquote',
@@ -2504,6 +2666,7 @@ function escapeLogMarkdownHtml(value: string) {
 
 function LogMarkdown(props: { content: string; collapsed: boolean; anchorId?: string }) {
 	const ref = useRef<HTMLDivElement>(null);
+	const imagePlaceholder = tr('llmOps.logs.imagePlaceholder');
 	// Keep this div empty in JSX so React leaves the sanitized content alone.
 	useLayoutEffect(() => {
 		ref.current?.replaceChildren(
@@ -2512,7 +2675,7 @@ function LogMarkdown(props: { content: string; collapsed: boolean; anchorId?: st
 					async: false,
 					breaks: true,
 					gfm: true,
-					renderer: logMarkdownRenderer
+					renderer: createLogMarkdownRenderer(imagePlaceholder)
 				}) as string,
 				{
 					ALLOWED_ATTR: [],
@@ -2521,7 +2684,7 @@ function LogMarkdown(props: { content: string; collapsed: boolean; anchorId?: st
 				}
 			)
 		);
-	}, [props.content]);
+	}, [props.content, imagePlaceholder]);
 	return (
 		<div
 			className={`log-msg-content log-markdown${props.collapsed ? ' collapsed' : ''}`}
@@ -2566,12 +2729,16 @@ function LogToolBlock(props: {
 				>
 					{isCall ? <Wrench size={13} /> : <Braces size={13} />}
 					<span className="log-tool-kind">
-						{isCall ? 'tool call' : props.kind === 'reasoning' ? 'reasoning' : 'result'}
+						{isCall
+							? tr('llmOps.logs.toolBlockCall')
+							: props.kind === 'reasoning'
+								? tr('llmOps.logs.toolBlockReasoning')
+								: tr('llmOps.logs.toolBlockResult')}
 					</span>
 					{props.kind !== 'reasoning' ? <code className="log-tool-name">{props.name}</code> : null}
 					{!open ? (
 						<span className="log-tool-summary">
-							{summary || (isCall ? 'no args' : 'empty result')}
+							{summary || (isCall ? tr('llmOps.logs.noArgs') : tr('llmOps.logs.emptyResult'))}
 						</span>
 					) : null}
 					<ChevronDown className="log-tool-chevron" size={14} />
@@ -2581,13 +2748,15 @@ function LogToolBlock(props: {
 			{open ? (
 				<div className="log-tool-body">
 					{typeof props.value === 'string' && parsedResult == null ? (
-						<pre className="log-tool-text">{props.value || 'empty result'}</pre>
+						<pre className="log-tool-text">{props.value || tr('llmOps.logs.emptyResult')}</pre>
 					) : parsedResult != null ? (
 						<JsonBlock value={parsedResult} />
 					) : props.value != null ? (
 						<JsonBlock value={props.value} />
 					) : (
-						<pre className="log-tool-text">{isCall ? 'no arguments' : 'empty result'}</pre>
+						<pre className="log-tool-text">
+							{isCall ? tr('llmOps.shared.noArguments') : tr('llmOps.logs.emptyResult')}
+						</pre>
 					)}
 				</div>
 			) : null}
@@ -2863,15 +3032,56 @@ function TokenBar(props: {
 	const reasoningPct = (reasoning / total) * 100;
 	const outputAudioPct = (outputAudio / total) * 100;
 	const title = [
-		`input: ${formatNumber(input)}`,
-		`uncached: ${formatNumber(uncached)}`,
-		cacheRead ? `cache read: ${formatNumber(cacheRead)}` : null,
-		cacheWrite ? `cache write: ${formatNumber(cacheWrite)}` : null,
-		inputAudio ? `input audio: ${formatNumber(inputAudio)}` : null,
-		props.splitOutput ? `generated: ${formatNumber(generated)}` : null,
-		props.splitOutput && reasoning ? `reasoning: ${formatNumber(reasoning)}` : null,
-		props.splitOutput && outputAudio ? `output audio: ${formatNumber(outputAudio)}` : null,
-		!props.splitOutput ? `output: ${formatNumber(output)}` : null
+		tr('llmOps.logs.usageBarItem', {
+			label: tr('llmOps.logs.usageBarInput'),
+			amount: formatNumber(input)
+		}),
+		tr('llmOps.logs.usageBarItem', {
+			label: tr('llmOps.logs.usageBarUncached'),
+			amount: formatNumber(uncached)
+		}),
+		cacheRead
+			? tr('llmOps.logs.usageBarItem', {
+					label: tr('llmOps.logs.usageBarCacheRead'),
+					amount: formatNumber(cacheRead)
+				})
+			: null,
+		cacheWrite
+			? tr('llmOps.logs.usageBarItem', {
+					label: tr('llmOps.logs.usageBarCacheWrite'),
+					amount: formatNumber(cacheWrite)
+				})
+			: null,
+		inputAudio
+			? tr('llmOps.logs.usageBarItem', {
+					label: tr('llmOps.logs.usageBarInputAudio'),
+					amount: formatNumber(inputAudio)
+				})
+			: null,
+		props.splitOutput
+			? tr('llmOps.logs.usageBarItem', {
+					label: tr('llmOps.logs.usageBarGenerated'),
+					amount: formatNumber(generated)
+				})
+			: null,
+		props.splitOutput && reasoning
+			? tr('llmOps.logs.usageBarItem', {
+					label: tr('llmOps.logs.usageBarReasoning'),
+					amount: formatNumber(reasoning)
+				})
+			: null,
+		props.splitOutput && outputAudio
+			? tr('llmOps.logs.usageBarItem', {
+					label: tr('llmOps.logs.usageBarOutputAudio'),
+					amount: formatNumber(outputAudio)
+				})
+			: null,
+		!props.splitOutput
+			? tr('llmOps.logs.usageBarItem', {
+					label: tr('llmOps.logs.usageBarOutput'),
+					amount: formatNumber(output)
+				})
+			: null
 	]
 		.filter(Boolean)
 		.join(' / ');
@@ -2923,23 +3133,42 @@ function TokenBar(props: {
 function CostBar(props: { usage: LogUsageDetail }) {
 	const usage = props.usage;
 	const components = [
-		['input', usage.inputCost, 'token-bar-input'],
-		['cache read', usage.cacheReadCost, 'token-bar-cache-read'],
-		['cache write', usage.cacheWriteCost, 'token-bar-cache-write'],
-		['input audio', usage.inputAudioCost, 'token-bar-audio'],
-		['generated', usage.outputCost, 'token-bar-output'],
-		['reasoning', usage.reasoningCost, 'token-bar-reasoning'],
-		['output audio', usage.outputAudioCost, 'token-bar-audio']
+		['input', tr('llmOps.logs.usageBarInput'), usage.inputCost, 'token-bar-input'],
+		[
+			'cache read',
+			tr('llmOps.logs.usageBarCacheRead'),
+			usage.cacheReadCost,
+			'token-bar-cache-read'
+		],
+		[
+			'cache write',
+			tr('llmOps.logs.usageBarCacheWrite'),
+			usage.cacheWriteCost,
+			'token-bar-cache-write'
+		],
+		['input audio', tr('llmOps.logs.usageBarInputAudio'), usage.inputAudioCost, 'token-bar-audio'],
+		['generated', tr('llmOps.logs.usageBarGenerated'), usage.outputCost, 'token-bar-output'],
+		['reasoning', tr('llmOps.logs.usageBarReasoning'), usage.reasoningCost, 'token-bar-reasoning'],
+		[
+			'output audio',
+			tr('llmOps.logs.usageBarOutputAudio'),
+			usage.outputAudioCost,
+			'token-bar-audio'
+		]
 	] as const;
-	const total = components.reduce((sum, [, cost]) => sum + Math.max(cost ?? 0, 0), 0);
+	const total = components.reduce((sum, [, , cost]) => sum + Math.max(cost ?? 0, 0), 0);
 	if (!total) return null;
 	const title = components
-		.flatMap(([label, cost]) => (cost != null && cost > 0 ? [`${label}: ${formatCost(cost)}`] : []))
+		.flatMap(([, label, cost]) =>
+			cost != null && cost > 0
+				? [tr('llmOps.logs.usageBarItem', { label, amount: formatCost(cost) })]
+				: []
+		)
 		.join(' / ');
 	return (
 		<UsageBar
 			title={title}
-			segments={components.map(([key, cost, className]) => ({
+			segments={components.map(([key, , cost, className]) => ({
 				key,
 				value: (Math.max(cost ?? 0, 0) / total) * 100,
 				className
@@ -3000,4 +3229,20 @@ function splitOutputTokens(
 		reasoning,
 		audio
 	};
+}
+
+function slotToken(name: string) {
+	return `\uE000${name}\uE001`;
+}
+
+function renderSlots(text: string, slots: Record<string, ReactNode>): ReactNode {
+	const parts = text.split(/(\uE000[^\uE001]+\uE001)/);
+	const keys = contentKeys(parts);
+	return parts.map((part, index) => {
+		if (part.startsWith('\uE000') && part.endsWith('\uE001')) {
+			const name = part.slice(1, -1);
+			return <Fragment key={keys[index]}>{slots[name]}</Fragment>;
+		}
+		return part ? <Fragment key={keys[index]}>{part}</Fragment> : null;
+	});
 }
