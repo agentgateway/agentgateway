@@ -748,16 +748,19 @@ async fn upsert_config_resources_by_kind(
 	State(app): State<App>,
 	Extension(auth): Extension<AuthorizationContext>,
 	Path(kind): Path<String>,
+	headers: HeaderMap,
 	Json(mut request): Json<ConfigResourceUpsertRequest>,
 ) -> Result<Json<UiConfigResourcesResponse>, ErrorResponse> {
 	app.ensure_writable()?;
 	let kind = parse_api_kind(&kind)?;
+	let create_only = parse_if_none_match(&headers)?;
 	let generated = if kind == ConfigResourceKind::LlmApiKey {
 		crate::config_store::generate_api_keys(&mut request).map_err(resource_api_error)?
 	} else {
 		Vec::new()
 	};
-	let mut response = upsert_config_resources(&app, &auth, kind, request, None).await?;
+	let mut response =
+		upsert_config_resources(&app, &auth, kind, request, None, create_only).await?;
 	for (resource, key) in response.resources.iter_mut().zip(generated) {
 		if let Some(key) = key {
 			resource.value["key"] = key.into();
@@ -772,6 +775,7 @@ async fn upsert_config_resources(
 	kind: ConfigResourceKind,
 	mut request: ConfigResourceUpsertRequest,
 	expected: Option<i64>,
+	create_only: bool,
 ) -> Result<UiConfigResourcesResponse, ErrorResponse> {
 	if app.state.storage.mode == ConfigStoreMode::Hybrid && kind.settings_fields().is_some() {
 		let file_config = read_file_config(app).await?;
@@ -786,6 +790,7 @@ async fn upsert_config_resources(
 		for resource in &mut prepared {
 			let old = crate::config_store::file_config_resource(&config, kind, &resource.id);
 			let id = resource.id.clone();
+			ensure_absent(create_only, kind, &id, old.is_some())?;
 			auth.authorize_write(resource, &id, old)?;
 			crate::config_store::upsert_file_config_resource(&mut config, resource, None)
 				.map_err(resource_api_error)?;
@@ -802,12 +807,21 @@ async fn upsert_config_resources(
 			crate::config_store::prepare_resources(kind, request.clone()).map_err(resource_api_error)?;
 		let snapshot = store.snapshot(None).await.map_err(resource_api_error)?;
 		ensure_expected_generation(expected, snapshot.generation)?;
+		let file_config = if create_only {
+			Some(read_file_config(app).await?)
+		} else {
+			None
+		};
 		for resource in &mut prepared {
 			let old = snapshot
 				.resources
 				.iter()
 				.find(|old| old.kind == kind && old.id == resource.id);
 			let id = resource.id.clone();
+			let in_file = file_config.as_ref().is_some_and(|config| {
+				crate::config_store::file_config_resource(config, kind, &id).is_some()
+			});
+			ensure_absent(create_only, kind, &id, old.is_some() || in_file)?;
 			auth.authorize_write(resource, &id, old.map(|old| &old.value))?;
 		}
 
@@ -840,6 +854,34 @@ fn parse_if_match(headers: &HeaderMap) -> Result<Option<i64>, ErrorResponse> {
 			"If-Match must be a revision".into(),
 		)
 	})
+}
+
+/// Whether a collection write must only create resources: `If-None-Match: *`.
+fn parse_if_none_match(headers: &HeaderMap) -> Result<bool, ErrorResponse> {
+	let Some(value) = headers.get(axum::http::header::IF_NONE_MATCH) else {
+		return Ok(false);
+	};
+	if value.to_str().unwrap_or_default().trim() == "*" {
+		return Ok(true);
+	}
+	Err(ErrorResponse::Status(
+		StatusCode::BAD_REQUEST,
+		"If-None-Match must be *".into(),
+	))
+}
+
+fn ensure_absent(
+	create_only: bool,
+	kind: ConfigResourceKind,
+	id: &str,
+	exists: bool,
+) -> Result<(), ErrorResponse> {
+	if create_only && exists {
+		return Err(resource_api_error(ConfigResourceError::Conflict(format!(
+			"{kind}/{id} already exists"
+		))));
+	}
+	Ok(())
 }
 
 /// Rejects a write after a stale read. Writes require the generation of the snapshot `row` came
@@ -1219,6 +1261,7 @@ async fn refresh_base_costs(
 					resources: vec![crate::config_store::ConfigResourceUpsert { value }],
 				},
 				Some(snapshot.generation),
+				false,
 			)
 			.await
 			.map(|_| ())
@@ -1694,6 +1737,36 @@ mod tests {
 			send("PUT", policy, Some("1"), value).await,
 			StatusCode::PRECONDITION_FAILED
 		);
+	}
+
+	#[tokio::test]
+	async fn if_none_match_rejects_existing_collection_writes() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		fs_err::write(&path, "{}").unwrap();
+		let mut app = test_app(false);
+		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path));
+		let router = router(
+			app.state.clone(),
+			app.model_catalog.clone(),
+			app.config_resource_store.clone(),
+			app.resource_manager.clone(),
+			&EMPTY_ASSETS_DIR,
+		);
+		let create = async || {
+			let request = axum::extract::Request::builder()
+				.method("PUT")
+				.uri("/api/config/resources/llm.model")
+				.header("content-type", "application/json")
+				.header("if-none-match", "*")
+				.body(axum::body::Body::from(
+					r#"{"resources":[{"value":{"name":"openai/*","provider":"openai"}}]}"#,
+				))
+				.unwrap();
+			router.clone().oneshot(request).await.unwrap().status()
+		};
+		assert_eq!(create().await, StatusCode::OK);
+		assert_eq!(create().await, StatusCode::CONFLICT);
 	}
 
 	#[tokio::test]

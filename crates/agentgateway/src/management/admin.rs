@@ -229,6 +229,7 @@ fn add_cors_layer() -> CorsLayer {
 			AUTHORIZATION,
 			HeaderName::from_static("x-requested-with"),
 			http::header::IF_MATCH,
+			http::header::IF_NONE_MATCH,
 		])
 		.allow_methods([
 			Method::GET,
