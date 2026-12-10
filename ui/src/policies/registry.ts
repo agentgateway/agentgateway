@@ -34,6 +34,7 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'concurrencyLimit'
 				| 'basicAuth'
 				| 'accessLog'
 				| 'authorization'
@@ -74,7 +75,7 @@ export const policyUi: Partial<
 	basicAuth: { title: 'Basic auth', icon: UserLock, customEditor: 'basicAuth' },
 	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
 	compression: { title: 'Compression', icon: FoldVertical, customEditor: 'compression' },
-	concurrencyLimit: { title: 'Concurrency limit', icon: Layers },
+	concurrencyLimit: { title: 'Concurrency limit', icon: Layers, customEditor: 'concurrencyLimit' },
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
 	csrf: { title: 'CSRF', icon: Cookie },
 	delay: { title: 'Delay', icon: Hourglass },

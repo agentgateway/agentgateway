@@ -11,6 +11,7 @@ import type {
 	DirectResponse,
 	LocalBasicAuth,
 	LocalHealthPolicy,
+	LocalPolicyList_ConcurrencyLimit,
 	LoggingPolicy,
 	RetryPolicy,
 	TimeoutPolicy,
@@ -23,6 +24,7 @@ import { BasicAuthPolicyEditor } from '@/policies/BasicAuthPolicyEditor';
 import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
 import { CompressionPolicyEditor } from '@/policies/CompressionPolicyEditor';
+import { ConcurrencyLimitPolicyEditor } from '@/policies/ConcurrencyLimitPolicyEditor';
 import { CorsPolicyEditor } from '@/policies/CorsPolicyEditor';
 import { DirectResponsePolicyEditor } from '@/policies/DirectResponsePolicyEditor';
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
@@ -56,6 +58,7 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'concurrencyLimit'
 	| 'basicAuth'
 	| 'accessLog'
 	| 'authorization'
@@ -385,6 +388,16 @@ function CustomPolicyEditor(
 					<BasicAuthPolicyEditor
 						formId={props.formId}
 						basicAuth={props.policyValue as LocalBasicAuth | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'concurrencyLimit' ? (
+					<ConcurrencyLimitPolicyEditor
+						formId={props.formId}
+						concurrencyLimit={
+							props.policyValue as LocalPolicyList_ConcurrencyLimit | null | undefined
+						}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
