@@ -789,8 +789,8 @@ async fn upsert_config_resources(
 		for resource in &mut prepared {
 			let old = crate::config_store::file_config_resource(&config, kind, &resource.id);
 			let id = resource.id.clone();
-			ensure_absent(create_only, kind, &id, old.is_some())?;
 			auth.authorize_write(resource, &id, old)?;
+			ensure_absent(create_only, kind, &id, old.is_some())?;
 			crate::config_store::upsert_file_config_resource(&mut config, resource, None)
 				.map_err(resource_api_error)?;
 		}
@@ -822,8 +822,8 @@ async fn upsert_config_resources(
 				crate::config_store::file_config_resource(config, kind, &id).is_some()
 			});
 			let repeated = !seen.insert(id.clone());
-			ensure_absent(create_only, kind, &id, old.is_some() || in_file || repeated)?;
 			auth.authorize_write(resource, &id, old.map(|old| &old.value))?;
+			ensure_absent(create_only, kind, &id, old.is_some() || in_file || repeated)?;
 		}
 
 		let candidate = crate::config_store::apply_prepared_upsert(snapshot.resources, &prepared)
