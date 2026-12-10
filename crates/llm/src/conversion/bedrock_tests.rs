@@ -303,8 +303,9 @@ fn test_output_config_effort_without_thinking_is_passed_through() {
 	assert_eq!(inference.top_p, Some(0.8));
 }
 
+/// An empty `output_config` asks for nothing, so it is not sent.
 #[test]
-fn test_explicit_empty_output_config_is_preserved() {
+fn test_empty_output_config_is_omitted() {
 	let provider = Provider {
 		model_override: None,
 		region: strng::new("us-east-1"),
@@ -351,8 +352,7 @@ fn test_explicit_empty_output_config_is_preserved() {
 			"thinking": {
 				"type": "adaptive"
 			},
-			"top_k": 50,
-			"output_config": {}
+			"top_k": 50
 		}))
 	);
 

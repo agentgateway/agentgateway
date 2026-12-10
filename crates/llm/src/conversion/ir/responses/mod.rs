@@ -21,7 +21,7 @@ pub mod request {
 	use crate::conversion::ir::{
 		self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
 		Location, OutputFormat, Part, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, Role,
-		Source, Speed, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart, WriteFromIr,
+		Source, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart, WriteFromIr,
 		base64_data_url, keep_cache,
 	};
 	use crate::conversion::{
@@ -144,7 +144,8 @@ pub mod request {
 				tools,
 				parallel_tool_calls,
 				cache: None,
-				speed: service_tier.and_then(|tier| reader.read_speed(&tier)),
+				speed: service_tier.as_ref().and_then(super::read_speed),
+				service_tier: service_tier.as_ref().map(super::enum_name),
 			})
 		}
 	}
@@ -586,14 +587,6 @@ pub mod request {
 			Ok(out)
 		}
 
-		fn read_speed(&mut self, tier: &responses::ServiceTierResponses) -> Option<Speed> {
-			let speed = super::read_speed(tier);
-			if speed.is_none() {
-				self.dropped.unread("service_tier");
-			}
-			speed
-		}
-
 		fn read_tool_choice(&mut self, choice: responses::ToolChoiceParam) -> Option<ToolChoice> {
 			let choice = match choice {
 				responses::ToolChoiceParam::Option(responses::ToolChoiceOptions::Auto) => ToolChoice::Auto,
@@ -708,7 +701,11 @@ pub mod request {
 				parallel_tool_calls,
 				cache,
 				speed,
+				service_tier,
 			} = req;
+			if service_tier.is_some() && speed.is_none() {
+				writer.dropped.unsupported("service_tier");
+			}
 			let model_name = model.as_deref().unwrap_or_default();
 
 			// Responses lacks these; drop them rather than fail the request (#2662).
@@ -849,7 +846,12 @@ pub mod request {
 			} = reasoning;
 			if !supports_reasoning_effort(model) {
 				// Dropping the mode covers its display.
-				if let Some(mode) = mode.filter(|mode| mode.value != ReasoningMode::Off) {
+				if let Some(mode) = mode.filter(|mode| {
+					!matches!(
+						mode.value,
+						ReasoningMode::Off | ReasoningMode::BetweenTools | ReasoningMode::Effort
+					)
+				}) {
 					self.dropped.unsupported(mode.path);
 				}
 				if let Some(effort) = effort {
@@ -862,8 +864,8 @@ pub mod request {
 			}
 			let effort_value = effort.map(|effort| effort.value);
 			let rendered = match mode.map(|mode| mode.value) {
-				None => effort_value,
-				Some(ReasoningMode::Off) => {
+				None | Some(ReasoningMode::Effort) => effort_value,
+				Some(ReasoningMode::Off | ReasoningMode::BetweenTools) => {
 					if let Some(effort) = effort {
 						self.dropped.unsupported(effort.path);
 					}
@@ -1037,6 +1039,7 @@ pub mod request {
 						self.mark(&mut value, file.cache, path);
 						content.push(value);
 					},
+					Part::Unread { .. } => {},
 				}
 			}
 			push_input_message("user", content, out);
@@ -1065,6 +1068,7 @@ pub mod request {
 						content.push(value);
 					},
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
+					Part::Unread { .. } => {},
 				}
 			}
 			push_output_message(content, out);
@@ -1082,6 +1086,7 @@ pub mod request {
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
+					Part::Unread { .. } => {},
 				}
 			}
 			push_input_message(role, content, out);
@@ -1616,6 +1621,7 @@ pub mod reply {
 					let encrypted_content = ReasoningCarrier::RedactedThinking { data }.encode();
 					self.reasoning(String::new(), Some(encrypted_content));
 				},
+				ReplyPart::Image { .. } => self.dropped.unsupported("image"),
 				ReplyPart::ToolCall {
 					id,
 					name,
@@ -1679,8 +1685,8 @@ pub mod reply {
 			Option<responses::ResponseError>,
 		) {
 			let incomplete_reason = match reason {
-				StopReason::Completed => None,
-				StopReason::StopSequence(_) => {
+				StopReason::Completed | StopReason::ToolUse | StopReason::StopSequence(None) => None,
+				StopReason::StopSequence(Some(_)) => {
 					self.dropped.unsupported("stop_sequence");
 					None
 				},

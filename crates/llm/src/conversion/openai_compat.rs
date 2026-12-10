@@ -53,7 +53,9 @@ pub mod from_responses {
 			);
 		}
 		// Keep provider service-class selection under gateway control.
-		if request.speed.take().is_some() {
+		let speed = request.speed.take();
+		let service_tier = request.service_tier.take();
+		if speed.is_some() || service_tier.is_some() {
 			dropped.unread("service_tier");
 		}
 		let options = ir::completions::request::RequestOptions {
