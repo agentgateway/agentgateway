@@ -647,6 +647,21 @@ const keysRequire: Intent = {
 	variants: [
 		llmOff([links(['keys'])]),
 		variant(
+			'strict-no-keys',
+			ctx => ctx.keyMode === 'strict' && zero(ctx.keys),
+			() => [
+				card(
+					'warn',
+					'Keys are required, but you have none.',
+					'Every request gets a 401 until you create a key.'
+				),
+				text('Open Virtual API Keys to create one.'),
+				links(['keys'], 'configuration/security/authentication/apikey-authn/')
+			],
+			['keys.create', 'trouble.401'],
+			true
+		),
+		variant(
 			'strict',
 			ctx => ctx.keyMode === 'strict',
 			() => [

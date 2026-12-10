@@ -129,6 +129,25 @@ test('typed questions find answers or fall back', async ({ page }) => {
 	await expect(panel.locator('.assistant-chip', { hasText: 'Browse topics' })).toBeVisible();
 });
 
+test('strict mode with no keys warns that every request fails', async ({ page }) => {
+	const config = withoutKeys();
+	(config.llm as { policies: { apiKey: { mode: string } } }).policies.apiKey.mode = 'strict';
+	await mockGateway(page, config);
+	await page.goto('/');
+	const { launcher, lastReply } = guide(page);
+
+	await launcher.click();
+	await ask(page, 'Require a key');
+	await expect(lastReply.locator('.assistant-card.warn')).toContainText(
+		'Every request gets a 401 until you create a key.'
+	);
+	await expect(lastReply.locator('.assistant-card.ok')).toHaveCount(0);
+	await expect(lastReply.getByRole('link', { name: 'Virtual API Keys' }).first()).toHaveAttribute(
+		'href',
+		/\/llm\/keys$/
+	);
+});
+
 test('no logs points at the log database', async ({ page }) => {
 	const config = populatedConfig();
 	delete config.config;

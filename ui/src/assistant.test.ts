@@ -224,6 +224,12 @@ test('replies pick the variant for the facts', () => {
 	assert.equal(pick('keys.create', ctx({ keys: 0 })), 'no-keys');
 	assert.equal(pick('keys.require', ctx({ keyMode: 'optional' })), 'not-strict');
 	assert.equal(pick('keys.require', ctx()), 'strict');
+	const strictNoKeys = resolveReply('keys.require', registry, ctx({ keys: 0 }));
+	assert.equal(strictNoKeys.variant, 'strict-no-keys');
+	assert.deepEqual(
+		strictNoKeys.blocks.flatMap(block => (block.type === 'status' ? [block.state] : [])),
+		['warn']
+	);
 	// null: no key policy, so the warning is true. undefined: unknown, so no warning.
 	assert.equal(pick('keys.require', ctx({ keyMode: null, keys: null })), 'not-strict');
 	assert.equal(pick('keys.require', ctx({ keyMode: undefined, keys: 2 })), 'unknown');
