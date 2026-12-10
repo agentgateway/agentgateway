@@ -11,6 +11,7 @@ import {
 	matchIntent,
 	messageCap,
 	nextStep,
+	normalise,
 	parseChat,
 	type Registry,
 	resolveLinks,
@@ -53,7 +54,7 @@ const unknownCounts = ctx({
 	models: null,
 	providers: null,
 	keys: null,
-	keyMode: null,
+	keyMode: undefined,
 	mcpServers: null,
 	mcpPolicies: null,
 	gateways: null,
@@ -90,6 +91,32 @@ function blocksText(blocks: Block[]) {
 }
 
 // #region Matching
+
+test('each phrase keeps a word that means something', () => {
+	const generic = new Set([
+		'what',
+		'where',
+		'why',
+		'which',
+		'when',
+		'who',
+		'this',
+		'that',
+		'there'
+	]);
+	for (const intent of registry.intents) {
+		for (const phrase of intent.phrases) {
+			const words = normalise(phrase);
+			assert.ok(words.length > 0, `"${phrase}" for ${intent.id} is all stop words`);
+			assert.ok(
+				words.length > 1 || !generic.has(words[0]),
+				`"${phrase}" for ${intent.id} is one generic word`
+			);
+		}
+	}
+	const where = matchIntent('where are my keys', registry, ctx());
+	assert.ok(!(where.kind === 'match' && where.id === 'page.about'), JSON.stringify(where));
+});
 
 test('each title matches its own intent', () => {
 	for (const intent of registry.intents) {
@@ -206,6 +233,19 @@ test('replies pick the variant for the facts', () => {
 	assert.equal(pick('keys.create', ctx({ keys: 0 })), 'no-keys');
 	assert.equal(pick('keys.require', ctx({ keyMode: 'optional' })), 'not-strict');
 	assert.equal(pick('keys.require', ctx()), 'strict');
+	// null: no key policy, so the warning is true. undefined: unknown, so no warning.
+	assert.equal(pick('keys.require', ctx({ keyMode: null, keys: null })), 'not-strict');
+	assert.equal(pick('keys.require', ctx({ keyMode: undefined, keys: 2 })), 'unknown');
+	assert.equal(pick('trouble.401', ctx({ keyMode: null })), 'provider');
+	assert.equal(pick('trouble.401', ctx({ keyMode: undefined })), 'unknown');
+	assert.match(
+		blocksText(resolveReply('keys.create', registry, ctx({ keys: 0, keyMode: null })).blocks),
+		/Enable API key auth/
+	);
+	assert.doesNotMatch(
+		blocksText(resolveReply('keys.create', registry, ctx({ keys: 0, keyMode: undefined })).blocks),
+		/Enable API key auth/
+	);
 	assert.equal(pick('trouble.nologs', ctx({ logStore: false })), 'off');
 	assert.equal(pick('trouble.save', ctx({ readOnly: true })), 'read-only');
 	assert.equal(pick('settings.readonly', ctx({ dump: true })), 'dump');
@@ -258,6 +298,12 @@ test('a reply that edits config notes read-only mode first', () => {
 		blocksText(resolveReply('models.add', registry, ctx({ models: 0 })).blocks),
 		/read-only/
 	);
+	// A next step that changes nothing skips the note.
+	const next = (patch: Partial<AssistantContext>) =>
+		blocksText(resolveReply('next', registry, ctx({ readOnly: true, ...patch })).blocks);
+	assert.match(next({ models: 0 }), /This UI is read-only/);
+	assert.doesNotMatch(next({ logCount: 0 }), /read-only/);
+	assert.doesNotMatch(next({}), /read-only/);
 });
 
 test('a link to an area that is off opens its set up page', () => {

@@ -591,7 +591,7 @@ const keysCreate: Intent = {
 						: 'You have no keys yet.'
 				),
 				steps(
-					...(ctx.keyMode == null
+					...(ctx.keyMode === null
 						? ['Open Virtual API Keys and choose Enable API key auth. Save it.', 'Choose New key.']
 						: ['Open Virtual API Keys and choose New key.']),
 					'Name it after the app or person.',
@@ -619,8 +619,8 @@ const keysCreate: Intent = {
 				'default',
 				ctx => [
 					text(
-						ctx.keyMode == null
-							? 'Open Virtual API Keys. If it shows Enable API key auth, choose it and save. Then choose New key and copy the key when it shows.'
+						ctx.keyMode === null
+							? 'Open Virtual API Keys, choose Enable API key auth, and save. Then choose New key and copy the key when it shows.'
 							: 'Open Virtual API Keys and choose New key. Copy the key when it shows.'
 					),
 					links(['keys'], 'llm/cost-controls/virtual-keys/')
@@ -665,10 +665,10 @@ const keysRequire: Intent = {
 			['keys.create', 'trouble.401'],
 			true
 		),
-		// keyMode and keys both null: the policy is unknown, so no warning.
+		// The policy can't be read, so say nothing about its state.
 		variant(
 			'unknown',
-			ctx => ctx.keyMode == null && ctx.keys == null,
+			ctx => ctx.keyMode === undefined,
 			() => [
 				text('Open Virtual API Keys and set Validation mode to Strict.'),
 				links(['keys'], 'configuration/security/authentication/apikey-authn/')
@@ -682,7 +682,7 @@ const keysRequire: Intent = {
 				ctx => [
 					card('warn', 'Requests without a key still get through.'),
 					text(
-						ctx.keyMode == null
+						ctx.keyMode === null
 							? 'Open Virtual API Keys, choose Enable API key auth, and set Validation mode to Strict.'
 							: 'Open Virtual API Keys, choose Settings, and set Validation mode to Strict.'
 					),
@@ -1569,6 +1569,7 @@ const troubleRequest: Intent = {
 				text('What did you see?'),
 				choices([
 					'trouble.401',
+					'trouble.403',
 					'trouble.404',
 					'trouble.429',
 					'trouble.blocked',
@@ -1612,8 +1613,9 @@ const trouble401: Intent = {
 			],
 			['keys.create', 'keys.lost', 'logs.see']
 		),
-		always(
+		variant(
 			'provider',
+			ctx => ctx.keyMode === null || ctx.keyMode === 'permissive',
 			() => [
 				text(
 					'Your gateway does not require a key, so the provider turned the request down. Check the provider API key on the model.'
@@ -1622,6 +1624,40 @@ const trouble401: Intent = {
 				links(['keys', 'models', 'logs'], 'configuration/security/authentication/apikey-authn/')
 			],
 			['keys.create', 'keys.lost', 'logs.see']
+		),
+		always(
+			'unknown',
+			() => [
+				text(
+					'The gateway or the provider turned the request down. Check the virtual key still exists, and the provider API key on the model.'
+				),
+				text('Logs show which side said no.'),
+				links(['keys', 'models', 'logs'], 'configuration/security/authentication/apikey-authn/')
+			],
+			['keys.create', 'keys.lost', 'logs.see']
+		)
+	]
+};
+
+const trouble403: Intent = {
+	id: 'trouble.403',
+	area: 'trouble',
+	title: 'I get 403 Forbidden',
+	phrases: ['403', 'forbidden', 'permission denied', 'access denied'],
+	variants: [
+		always(
+			'about',
+			() => [
+				text(
+					'The gateway turned the request down. A key may not be allowed that model, or an authorization rule said no.'
+				),
+				text("Check the key's Model access and your LLM Policies. Logs show which rule said no."),
+				links(
+					['keys', 'llmPolicies', 'logs'],
+					'configuration/security/authentication/apikey-authn/'
+				)
+			],
+			['logs.see', 'trouble.401']
 		)
 	]
 };
@@ -1908,7 +1944,7 @@ const pageAbout: Intent = {
 	id: 'page.about',
 	area: 'meta',
 	title: 'What does this page do?',
-	phrases: ['this page', 'what is this', 'where am i', 'what does this do', 'explain page'],
+	phrases: ['this page', 'what is this', 'which page', 'what does this do', 'explain page'],
 	variants: [
 		always(
 			'page',
@@ -2189,6 +2225,7 @@ const nextSteps: NextRule[] = [
 	{
 		when: ctx => ctx.reloadFailed,
 		intent: 'trouble.save',
+		edits: true,
 		blocks: () => [
 			card(
 				'bad',
@@ -2201,6 +2238,7 @@ const nextSteps: NextRule[] = [
 	{
 		when: ctx => !ctx.llm && !ctx.mcp,
 		intent: 'start',
+		edits: true,
 		blocks: () => [
 			text('Nothing is set up yet. Pick an area to switch on.'),
 			choices(['start.llm', 'start.mcp', 'start.traffic'])
@@ -2209,6 +2247,7 @@ const nextSteps: NextRule[] = [
 	{
 		when: ctx => ctx.llm && zero(ctx.models),
 		intent: 'models.add',
+		edits: true,
 		blocks: () => [
 			text('You have no models yet. Add one to send your first request.'),
 			links(['addModel'])
@@ -2225,6 +2264,7 @@ const nextSteps: NextRule[] = [
 	{
 		when: ctx => has(ctx.models) && zero(ctx.keys),
 		intent: 'keys.create',
+		edits: true,
 		blocks: ctx => [
 			text(
 				`You have ${count(ctx.models ?? 0, 'model')} but no keys. Create a key before you connect an app.`
@@ -2235,6 +2275,7 @@ const nextSteps: NextRule[] = [
 	{
 		when: ctx => has(ctx.keys) && ctx.keyMode != null && ctx.keyMode !== 'strict',
 		intent: 'keys.require',
+		edits: true,
 		blocks: ctx => [
 			text(
 				`You have ${count(ctx.keys ?? 0, 'key')}, but requests without a key still get through.`
@@ -2251,21 +2292,25 @@ const nextSteps: NextRule[] = [
 	{
 		when: ctx => has(ctx.models) && !ctx.guardrails,
 		intent: 'guardrails.add',
+		edits: true,
 		blocks: () => [text('Nothing checks your prompts yet. Add a guardrail.'), links(['guardrails'])]
 	},
 	{
 		when: ctx => ctx.llm && !ctx.logStore,
 		intent: 'logs.enable',
+		edits: true,
 		blocks: () => [text("Logs are off, so you can't see your requests yet."), links(['rawConfig'])]
 	},
 	{
 		when: ctx => ctx.mcp && zero(ctx.mcpServers),
 		intent: 'mcp.add',
+		edits: true,
 		blocks: () => [text('MCP is on, but you have no servers.'), links(['addMcpServer'])]
 	},
 	{
 		when: ctx => has(ctx.mcpServers) && zero(ctx.mcpPolicies),
 		intent: 'mcp.policies',
+		edits: true,
 		blocks: () => [
 			text('Any caller can use every tool. Add a tool policy.'),
 			links(['mcpPolicies'])
@@ -2365,6 +2410,7 @@ export const assistantCatalogue: Catalogue = {
 		settingsTheme,
 		troubleRequest,
 		trouble401,
+		trouble403,
 		trouble404,
 		trouble429,
 		troubleBlocked,

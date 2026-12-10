@@ -6559,7 +6559,7 @@ textarea {
 }
 
 /* On wide screens the open panel keeps its width clear of the page; narrower ones overlay it. */
-@media (min-width: 1280px) {
+@media (min-width: 1440px) {
 	.main-area:has(> .assistant-panel) > .content {
 		padding-right: 444px;
 	}

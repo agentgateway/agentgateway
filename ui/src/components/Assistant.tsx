@@ -256,7 +256,7 @@ function useAssistantContext(reg: Registry): AssistantContext {
 		modelNames: (model.data?.resources ?? []).slice(0, 3).map(resource => resource.value.name),
 		providers: countOf(provider),
 		keys: countOf(apiKey),
-		keyMode: policies ? (apiKeyPolicy ? (apiKeyPolicy.mode ?? 'optional') : null) : null,
+		keyMode: policies ? (apiKeyPolicy ? (apiKeyPolicy.mode ?? 'optional') : null) : undefined,
 		guardrails: Boolean(guardrails?.request?.length || guardrails?.response?.length),
 		rateLimit: Boolean(policy('localRateLimit')),
 		mcpServers: countOf(mcpTarget),

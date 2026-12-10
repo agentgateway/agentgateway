@@ -18,7 +18,8 @@ export type AssistantContext = {
 	modelNames: string[];
 	providers: number | null;
 	keys: number | null;
-	keyMode: KeyMode | null;
+	/** null: no key policy. undefined: the policy can't be read. */
+	keyMode: KeyMode | null | undefined;
 	guardrails: boolean;
 	rateLimit: boolean;
 	mcpServers: number | null;
@@ -48,7 +49,7 @@ export const emptyContext: AssistantContext = {
 	modelNames: [],
 	providers: null,
 	keys: null,
-	keyMode: null,
+	keyMode: undefined,
 	guardrails: false,
 	rateLimit: false,
 	mcpServers: null,
@@ -168,6 +169,8 @@ export type NextRule = {
 	when: Predicate;
 	intent: string;
 	blocks?: (ctx: AssistantContext) => Block[];
+	/** The step tells the user to change config. */
+	edits?: boolean;
 	/** For an extension rule: goes ahead of the built-in rule with this intent, else before the last rule. */
 	before?: string;
 };
@@ -419,7 +422,7 @@ function nextVariants(registry: Registry): Variant[] {
 	return registry.nextSteps.map(rule => ({
 		id: `rule-${rule.intent}`,
 		when: ctx => nextRule(registry, ctx) === rule,
-		edits: rule.intent !== 'status' && rule.intent !== 'page.about',
+		edits: rule.edits === true,
 		blocks: (ctx, env) => [
 			...(rule.blocks?.(ctx) ?? [
 				{ type: 'text' as const, text: 'Try this next.' },
@@ -551,7 +554,7 @@ function phraseScore(input: string[], phrase: string[]) {
 	return 0;
 }
 
-/** 2 for the same word, 1 for one typo (a swap, or one letter off in words of 4+ letters). */
+/** 2 for the same word, 1 for one typo: two letters swapped, one added or dropped, or one changed. */
 function wordScore(a: string, b: string) {
 	if (a === b) return 2;
 	if (Math.min(a.length, b.length) < 3 || Math.abs(a.length - b.length) > 1) return 0;
@@ -561,7 +564,8 @@ function wordScore(a: string, b: string) {
 	if (sameLength && a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)) {
 		return 1;
 	}
-	if (Math.min(a.length, b.length) < 4) return 0;
+	// A changed letter needs 5+ letters, so "slow" and "show" stay apart.
+	if (Math.min(a.length, b.length) < (sameLength ? 5 : 4)) return 0;
 	const [long, short] = a.length >= b.length ? [a, b] : [b, a];
 	return long.slice(i + 1) === short.slice(sameLength ? i + 1 : i) ? 1 : 0;
 }
@@ -796,8 +800,9 @@ function validBlock(block: Block) {
 	switch (block?.type) {
 		case 'text':
 			return typeof block.text === 'string';
-		case 'steps':
 		case 'checklist':
+			return strings(block.items) && optionalString(block.title);
+		case 'steps':
 		case 'stats':
 			return strings(block.items);
 		case 'status':
