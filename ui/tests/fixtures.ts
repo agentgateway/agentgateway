@@ -528,6 +528,7 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 	const mcpUrls: string[] = [];
 	const mcpHeaders: Array<Record<string, string>> = [];
 	let configStoreMode: 'file' | 'hybrid' = 'file';
+	let emptyLogs = false;
 
 	await page.route('**/api/runtime', async route => {
 		await json(route, {
@@ -627,6 +628,18 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 	});
 
 	await page.route('**/api/logs/search', async route => {
+		// As the gateway does, log search fails without a log database.
+		if (!record(record(record(config.config).logging).database).url) {
+			await route.fulfill({
+				status: 500,
+				body: 'request log storage is not running (disabled, or no database configured)'
+			});
+			return;
+		}
+		if (emptyLogs) {
+			await json(route, { logs: [], nextCursor: null });
+			return;
+		}
 		await json(route, {
 			logs: [
 				{
@@ -865,6 +878,10 @@ ${Array.from({ length: 24 }, (_, index) => `/workspace/path-${index + 1}`).join(
 		/** Reports hybrid storage in /api/runtime; the config flags still follow the mocked config. */
 		useHybridStore() {
 			configStoreMode = 'hybrid';
+		},
+		/** Log search finds no requests, as on a gateway nothing has called yet. */
+		useEmptyLogs() {
+			emptyLogs = true;
 		},
 		postedConfigs,
 		postedRawConfigs,
