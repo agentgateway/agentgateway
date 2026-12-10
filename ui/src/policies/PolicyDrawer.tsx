@@ -1,10 +1,9 @@
-import { Button } from 'antd';
 import { Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { ConfigDiffSaveActions, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { EditorSchemaContext, EditorValueContext } from '@/components/EditorContracts';
-import { ConfirmDialog, Drawer, type DrawerRaw, Tooltip } from '@/components/Primitives';
+import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/components/Primitives';
 import type { BackendAuth, LoggingPolicy, TracingConfig } from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
@@ -108,17 +107,20 @@ export function PolicyDrawer(props: {
 				headerActions={
 					enabled ? (
 						<ConfigSaveButton
+							danger={{ icon: <Trash2 size={17} />, label: 'Delete policy' }}
 							disabled={props.saving}
 							allowHybridWrite={props.databaseBacked}
+							hybridFileWriteMessage="File configuration is read-only in hybrid mode. Update the configuration file directly."
 							onClick={() => setConfirmDelete(true)}
-						>
-							<Trash2 size={16} />
-							Delete policy
-						</ConfigSaveButton>
+						/>
 					) : (
-						<Tooltip content="Policy is not enabled">
-							<Button danger aria-label="Delete policy" icon={<Trash2 size={17} />} disabled />
-						</Tooltip>
+						<ReasonButton
+							danger
+							aria-label="Delete policy"
+							disabled
+							reason="Policy is not enabled"
+							icon={<Trash2 size={17} />}
+						/>
 					)
 				}
 				footer={(_requestClose, dirty) => (

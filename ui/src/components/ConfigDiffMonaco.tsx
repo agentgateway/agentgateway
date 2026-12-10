@@ -26,7 +26,8 @@ export function ConfigDiffMonaco(props: { modelPath: string; original: string; m
 				minimap: { enabled: false },
 				originalEditable: false,
 				readOnly: true,
-				renderSideBySide: true,
+				// Unified view: the drawer is too narrow for two readable columns.
+				renderSideBySide: false,
 				hideUnchangedRegions: {
 					enabled: true
 				},

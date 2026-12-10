@@ -197,7 +197,8 @@ export function ProvidersPage() {
 								{
 									title: 'Upstream model',
 									key: 'model',
-									render: (_, provider) => provider.params?.model || 'Incoming model'
+									render: (_, provider) =>
+										provider.params?.model || <span className="muted">Same as requested</span>
 								},
 								{
 									title: 'Used by',

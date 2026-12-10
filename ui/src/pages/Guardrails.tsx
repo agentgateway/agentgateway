@@ -540,6 +540,7 @@ function AddGuardModal(props: {
 					<Button onClick={requestClose}>Cancel</Button>
 					<DrawerSaveButton
 						disabled={!merged.value}
+						reason="Choose a guard type first."
 						onClick={() => guard && merged.value && props.onAdd(withValue(guard, merged.value))}
 					>
 						<Plus size={16} />

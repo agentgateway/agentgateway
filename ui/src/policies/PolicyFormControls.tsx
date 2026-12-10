@@ -165,6 +165,12 @@ export function targetFrom(value: unknown, fallbackHost = '127.0.0.1:9000'): Tar
 	};
 }
 
+const backendPoliciesExample = `# Example:
+# backendAuth:
+#   key:
+#     value: <api-key>
+# backendTLS: {}`;
+
 // Edits SimpleLocalBackendPolicies (backendAuth, backendTLS, ...) used when the
 // gateway calls an external service. Invalid YAML keeps the last valid value.
 export function BackendPoliciesField(props: {
@@ -194,22 +200,29 @@ export function BackendPoliciesField(props: {
 				'SimpleLocalBackendPolicies',
 				'Policies applied when connecting to this service.'
 			)}
-			hint="Optional. For example, backendAuth.key.value for an API key, or backendTLS."
+			hint="Optional. Settings the gateway uses when it calls this service, such as an API key or TLS."
 		>
 			{error ? (
 				<StatusBanner state="bad" title="Invalid YAML">
 					{error}
 				</StatusBanner>
 			) : null}
-			<SchemaYamlEditor
-				className="short"
-				path="agentgateway-backend-policies.yaml"
-				schema={props.help.node(['$defs', 'SimpleLocalBackendPolicies']) ?? {}}
-				showLineNumbers={false}
-				invalid={Boolean(error)}
-				value={text}
-				onChange={update}
-			/>
+			<div className="yaml-editor-with-placeholder">
+				<SchemaYamlEditor
+					className="short"
+					path="agentgateway-backend-policies.yaml"
+					schema={props.help.node(['$defs', 'SimpleLocalBackendPolicies']) ?? {}}
+					showLineNumbers={false}
+					invalid={Boolean(error)}
+					value={text}
+					onChange={update}
+				/>
+				{text.trim() ? null : (
+					<pre className="yaml-editor-placeholder" aria-hidden="true">
+						{backendPoliciesExample}
+					</pre>
+				)}
+			</div>
 		</FieldGroup>
 	);
 }

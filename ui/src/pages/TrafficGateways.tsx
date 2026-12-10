@@ -15,6 +15,7 @@ import {
 	Field,
 	PageHeader,
 	Panel,
+	ReasonButton,
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
@@ -258,35 +259,23 @@ export function TrafficGatewaysPage() {
 												/>
 											</Tooltip>
 										) : null}
-										<Tooltip
-											content={
-												hybrid && !databaseGateway(name)
-													? 'File-owned gateways must be edited in raw configuration'
-													: 'Edit gateway'
-											}
-										>
-											<Button
-												aria-label="Edit gateway"
-												icon={<Pencil size={16} />}
-												disabled={hybrid && !databaseGateway(name)}
-												onClick={() => setDrawer(name)}
-											/>
-										</Tooltip>
-										<Tooltip
-											content={
-												hybrid && !databaseGateway(name)
-													? 'File-owned gateways cannot be deleted here'
-													: 'Delete gateway'
-											}
-										>
-											<Button
-												danger
-												aria-label="Delete gateway"
-												icon={<Trash2 size={16} />}
-												disabled={hybrid && !databaseGateway(name)}
-												onClick={() => deleteGateway(name)}
-											/>
-										</Tooltip>
+										<ReasonButton
+											aria-label="Edit gateway"
+											icon={<Pencil size={16} />}
+											disabled={hybrid && !databaseGateway(name)}
+											reason="File-owned gateways must be edited in raw configuration"
+											tooltip="Edit gateway"
+											onClick={() => setDrawer(name)}
+										/>
+										<ReasonButton
+											danger
+											aria-label="Delete gateway"
+											icon={<Trash2 size={16} />}
+											disabled={hybrid && !databaseGateway(name)}
+											reason="File-owned gateways cannot be deleted here"
+											tooltip="Delete gateway"
+											onClick={() => deleteGateway(name)}
+										/>
 									</div>
 								</div>
 								{gateway.listeners?.length ? (
@@ -603,6 +592,7 @@ function GatewayEditor(props: {
 						{anotherDefaultGateway
 							? 'Another gateway is already the default gateway.'
 							: 'Use this gateway for enabled traffic without an explicit gateway selection.'}
+						{defaultGateway ? ' It is always named "default". Uncheck to rename it.' : null}
 					</small>
 				</Checkbox>
 

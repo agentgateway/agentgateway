@@ -2,15 +2,23 @@ import {
 	Activity,
 	Braces,
 	CircuitBoard,
+	Clock3,
+	Cookie,
 	FileKey2,
 	Fingerprint,
+	FoldVertical,
+	Hourglass,
 	KeyRound,
+	Layers,
 	LockKeyhole,
+	Repeat,
 	ScrollText,
-	Shield,
+	ShieldAlert,
 	ShieldCheck,
 	SlidersHorizontal,
 	Timer,
+	UserLock,
+	Wand,
 	Workflow
 } from 'lucide-react';
 import type { ComponentType } from 'react';
@@ -54,8 +62,12 @@ export const policyUi: Partial<
 		icon: LockKeyhole,
 		customEditor: 'backendAuth'
 	},
-	basicAuth: { title: 'Basic auth', icon: LockKeyhole },
+	basicAuth: { title: 'Basic auth', icon: UserLock },
+	compression: { title: 'Compression', icon: FoldVertical },
+	concurrencyLimit: { title: 'Concurrency limit', icon: Layers },
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
+	csrf: { title: 'CSRF', icon: Cookie },
+	delay: { title: 'Delay', icon: Hourglass },
 	extAuthz: {
 		title: 'External authz',
 		icon: CircuitBoard,
@@ -66,6 +78,7 @@ export const policyUi: Partial<
 		icon: SlidersHorizontal,
 		customEditor: 'extProc'
 	},
+	guardrails: { title: 'Guardrails', icon: ShieldAlert },
 	jwtAuth: { title: 'JWT auth', icon: FileKey2, customEditor: 'jwtAuth' },
 	localRateLimit: {
 		title: 'Local rate limit',
@@ -84,7 +97,7 @@ export const policyUi: Partial<
 	},
 	mcpGuardrails: {
 		title: 'MCP guardrails',
-		icon: Shield,
+		icon: ShieldAlert,
 		customEditor: 'mcpGuardrails'
 	},
 	oidc: { title: 'OIDC', icon: Fingerprint, customEditor: 'oidc' },
@@ -93,10 +106,12 @@ export const policyUi: Partial<
 		icon: Braces,
 		customEditor: 'remoteRateLimit'
 	},
+	retry: { title: 'Retry', icon: Repeat },
+	timeout: { title: 'Timeout', icon: Clock3 },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
 	transformations: {
 		title: 'Transformations',
-		icon: Shield,
+		icon: Wand,
 		customEditor: 'transformations'
 	}
 };

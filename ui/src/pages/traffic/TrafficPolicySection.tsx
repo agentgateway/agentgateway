@@ -4,7 +4,6 @@ import {
 	Braces,
 	Cable,
 	ChevronRight,
-	Clock3,
 	FileKey2,
 	Fingerprint,
 	GitBranch,
@@ -27,7 +26,13 @@ import type { ComponentType } from 'react';
 import { useMemo, useState } from 'react';
 
 import { EditorValueContext } from '@/components/EditorContracts';
-import { Drawer, DrawerSaveButton, EmptyState, Tooltip, YamlBlock } from '@/components/Primitives';
+import {
+	Drawer,
+	DrawerSaveButton,
+	EmptyState,
+	ReasonButton,
+	YamlBlock
+} from '@/components/Primitives';
 import { PolicyEditorBody, type PolicyEditorKind, usePolicyRaw } from '@/policies/PolicyDrawer';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
@@ -110,12 +115,9 @@ const trafficPolicyIcons: Record<string, ComponentType<{ size?: number }>> = {
 	backendAuth: LockKeyhole,
 	backendTLS: FileKey2,
 	backendTunnel: Cable,
-	basicAuth: LockKeyhole,
 	buffer: Server,
 	cors: Workflow,
-	csrf: Shield,
 	directResponse: Send,
-	extAuthz: ShieldCheck,
 	extProc: SlidersHorizontal,
 	health: RefreshCw,
 	inferenceRouting: GitBranch,
@@ -123,16 +125,12 @@ const trafficPolicyIcons: Record<string, ComponentType<{ size?: number }>> = {
 	localRateLimit: Timer,
 	mcpAuthentication: KeyRound,
 	mcpAuthorization: ShieldCheck,
-	mcpGuardrails: Shield,
 	oidc: Fingerprint,
 	remoteRateLimit: Braces,
 	requestHeaderModifier: SlidersHorizontal,
 	requestMirror: Network,
 	requestRedirect: Route,
 	responseHeaderModifier: SlidersHorizontal,
-	retry: RefreshCw,
-	timeout: Clock3,
-	transformations: Braces,
 	urlRewrite: Route
 };
 
@@ -335,15 +333,15 @@ function TrafficPolicyEditorDrawer(props: {
 			onClose={props.onClose}
 			raw={props.policy.customEditor ? policy.raw : undefined}
 			headerActions={
-				<Tooltip content={enabled ? 'Delete policy' : 'Policy is not enabled'}>
-					<Button
-						danger
-						aria-label="Delete policy"
-						disabled={!enabled}
-						icon={<Trash2 size={17} />}
-						onClick={() => props.onSave(null)}
-					/>
-				</Tooltip>
+				<ReasonButton
+					danger
+					aria-label="Delete policy"
+					disabled={!enabled}
+					reason="Policy is not enabled"
+					tooltip="Delete policy"
+					icon={<Trash2 size={17} />}
+					onClick={() => props.onSave(null)}
+				/>
 			}
 			footer={
 				<DrawerSaveButton onClick={policy.submit}>

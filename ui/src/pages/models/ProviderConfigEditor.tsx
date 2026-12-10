@@ -15,6 +15,7 @@ import {
 } from '@/config';
 import { CustomFormats } from '@/pages/models/CustomFormats';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
+import { canonicalProviderName } from '@/providerName';
 import type { SchemaHelp } from '@/schemaHelp';
 import type {
 	CanonicalProviderAuth,
@@ -42,7 +43,8 @@ export function ProviderConfigEditor(props: {
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const providerReference = providerReferenceName(props.provider);
-	const provider = providerLabel(props.provider) as ProviderName;
+	// Canonical, so `openAI` in the config selects the OpenAI option.
+	const provider = canonicalProviderName(providerLabel(props.provider)) as ProviderName;
 	const providerChoices = [
 		...visibleProviderNames(true).filter(name => name !== 'custom'),
 		'custom' as const

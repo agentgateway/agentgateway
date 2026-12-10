@@ -31,6 +31,7 @@ import {
 	formatRelativeTime,
 	PageHeader,
 	Panel,
+	ReasonButton,
 	SegmentedControl,
 	StatusBanner,
 	Tooltip
@@ -515,44 +516,69 @@ function AdvancedSettingsDrawer(props: {
 	onDisable: () => void;
 	onSave: (policy: Partial<LlmApiKeyPolicy>) => void;
 }) {
-	return (
-		<Drawer
-			title={props.policy ? 'Settings' : 'Enable API key auth'}
-			onClose={props.onClose}
-			error={props.saveError}
-		>
-			<PolicyControls
-				policy={props.policy}
-				databaseBacked={props.databaseBacked}
-				readOnly={props.readOnly}
-				config={props.config}
-				keyCount={props.keyCount}
-				help={props.help}
-				saving={props.saving}
-				onDisable={props.onDisable}
-				onSave={props.onSave}
-			/>
-		</Drawer>
-	);
-}
-
-function PolicyControls(props: {
-	config?: GatewayConfig | null;
-	policy?: LlmApiKeyPolicy | null;
-	databaseBacked?: boolean;
-	readOnly?: boolean;
-	keyCount: number;
-	help: SchemaHelp;
-	saving: boolean;
-	onDisable: () => void;
-	onSave: (policy: Partial<LlmApiKeyPolicy>) => void;
-}) {
 	const [mode, setMode] = useState(props.policy?.mode ?? 'optional');
 	const [location, setLocation] = useState(() => authorizationLocationFrom(props.policy?.location));
 	const patch: Partial<LlmApiKeyPolicy> = {
 		mode,
 		location: authorizationLocationToValue(location)
 	};
+	return (
+		<Drawer
+			title={props.policy ? 'Settings' : 'Enable API key auth'}
+			onClose={props.onClose}
+			error={props.saveError}
+			footer={requestClose => (
+				<ConfigDiffSaveActions
+					config={props.config}
+					resourceDiff={
+						props.databaseBacked
+							? () => ({
+									original: props.policy ? apiKeyPolicyResourceValue(props.policy) : {},
+									modified: patch
+								})
+							: undefined
+					}
+					diffTitle={props.policy ? 'API key policy config diff' : 'Enable API key authentication'}
+					saveLabel={props.policy ? 'Save policy' : 'Enable API key auth'}
+					saving={props.saving}
+					saveDisabled={props.readOnly}
+					hybridFileWriteMessage={fileOwnedPolicyMessage}
+					onCancel={requestClose}
+					onSave={() => props.onSave(patch)}
+					applyDiff={next => {
+						Object.assign(getApiKeyPolicy(next), patch);
+					}}
+				/>
+			)}
+		>
+			<PolicyControls
+				policy={props.policy}
+				readOnly={props.readOnly}
+				keyCount={props.keyCount}
+				help={props.help}
+				saving={props.saving}
+				mode={mode}
+				location={location}
+				onModeChange={setMode}
+				onLocationChange={setLocation}
+				onDisable={props.onDisable}
+			/>
+		</Drawer>
+	);
+}
+
+function PolicyControls(props: {
+	policy?: LlmApiKeyPolicy | null;
+	readOnly?: boolean;
+	keyCount: number;
+	help: SchemaHelp;
+	saving: boolean;
+	mode: NonNullable<LlmApiKeyPolicy['mode']>;
+	location: ReturnType<typeof authorizationLocationFrom>;
+	onModeChange: (mode: NonNullable<LlmApiKeyPolicy['mode']>) => void;
+	onLocationChange: (location: ReturnType<typeof authorizationLocationFrom>) => void;
+	onDisable: () => void;
+}) {
 	return (
 		<div className="policy-controls api-key-policy-controls">
 			<FieldGroup
@@ -565,15 +591,15 @@ function PolicyControls(props: {
 			>
 				<EnumSelector
 					ariaLabel="Validation mode"
-					value={mode}
+					value={props.mode}
 					schema={props.help.fieldNode<LlmApiKeyPolicy>('LocalAPIKeys', 'mode')}
 					labels={{ strict: 'Strict', optional: 'Optional', permissive: 'Permissive' }}
-					onChange={value => setMode(value as 'strict' | 'optional' | 'permissive')}
+					onChange={value => props.onModeChange(value as 'strict' | 'optional' | 'permissive')}
 				/>
 			</FieldGroup>
 			<CredentialLocationSetting
 				help={props.help}
-				value={location}
+				value={props.location}
 				defaultDescription={
 					props.help.field<LlmApiKeyPolicy>(
 						'LocalAPIKeys',
@@ -587,7 +613,7 @@ function PolicyControls(props: {
 						'Customize where virtual API keys are read from the request.'
 					) ?? 'Customize where virtual API keys are read from the request.'
 				}
-				onChange={setLocation}
+				onChange={props.onLocationChange}
 			/>
 			{props.policy && props.keyCount === 0 ? (
 				<AdvancedSettingRow
@@ -596,34 +622,18 @@ function PolicyControls(props: {
 					title="Disable API key policy"
 					description="Remove the API key policy entirely. Requests will not be validated against virtual API keys."
 					action={
-						<Tooltip content={props.readOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}>
-							<Button danger disabled={props.saving || props.readOnly} onClick={props.onDisable}>
-								Disable
-							</Button>
-						</Tooltip>
+						<ReasonButton
+							danger
+							disabled={props.saving || props.readOnly}
+							reason={props.readOnly ? fileOwnedPolicyMessage : undefined}
+							tooltip="Disable API key policy"
+							onClick={props.onDisable}
+						>
+							Disable
+						</ReasonButton>
 					}
 				/>
 			) : null}
-			<ConfigDiffSaveActions
-				config={props.config}
-				resourceDiff={
-					props.databaseBacked
-						? () => ({
-								original: props.policy ? apiKeyPolicyResourceValue(props.policy) : {},
-								modified: patch
-							})
-						: undefined
-				}
-				diffTitle={props.policy ? 'API key policy config diff' : 'Enable API key authentication'}
-				saveLabel={props.policy ? 'Save policy' : 'Enable API key auth'}
-				saving={props.saving}
-				saveDisabled={props.readOnly}
-				hybridFileWriteMessage={fileOwnedPolicyMessage}
-				onSave={() => props.onSave(patch)}
-				applyDiff={next => {
-					Object.assign(getApiKeyPolicy(next), patch);
-				}}
-			/>
 		</div>
 	);
 }
@@ -1418,7 +1428,7 @@ function BudgetSummary(props: {
 	status?: BudgetStatusResponse;
 }) {
 	const budgets = props.value ?? [];
-	if (!budgets.length) return <span className="muted">—</span>;
+	if (!budgets.length) return <span className="muted">unrestricted</span>;
 	const keys = contentKeys(budgets.map(budget => budget.name));
 	return (
 		<div className="key-budget-summary">
@@ -1452,7 +1462,7 @@ function BudgetSummary(props: {
 function MetadataSummary(props: { value: unknown }) {
 	const metadata = withoutManagedMetadata(metadataObject(props.value));
 	const entries = Object.entries(metadata);
-	if (!entries.length) return <span className="muted">—</span>;
+	if (!entries.length) return null;
 	return (
 		<div className="metadata-summary">
 			{entries.slice(0, 3).map(([key, value]) => (
