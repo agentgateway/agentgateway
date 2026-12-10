@@ -68,7 +68,6 @@ import {
 import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
-import { awsCredentialSummary } from '@/pages/models/awsAssumeRole';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
@@ -98,6 +97,7 @@ import {
 } from '@/pages/models/virtualModelUtils';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
 import { HealthFields } from '@/policies/HealthPolicyEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';

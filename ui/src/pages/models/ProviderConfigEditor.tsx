@@ -14,8 +14,8 @@ import {
 	visibleProviderNames
 } from '@/config';
 import type { AwsAssumeRole } from '@/gateway-config';
-import { AssumeRoleSetting } from '@/pages/models/AssumeRoleSetting';
 import { CustomFormats } from '@/pages/models/CustomFormats';
+import { AssumeRoleSetting } from '@/policies/backendAuth/AssumeRoleSetting';
 import {
 	PassthroughFields,
 	passthroughDraftFromValue,

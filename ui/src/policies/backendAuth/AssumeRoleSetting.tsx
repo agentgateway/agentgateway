@@ -12,7 +12,7 @@ import {
 	emptyAssumeRoleDraft,
 	roleArnPattern,
 	type SessionNameMode
-} from '@/pages/models/awsAssumeRole';
+} from '@/policies/backendAuth/awsAssumeRole';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { AdvancedSettingPanel, AdvancedSettingRow } from '@/policies/PolicyLayout';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -104,14 +104,15 @@ export function AssumeRoleSetting(props: {
 							ariaLabel="Session name"
 							value={draft.sessionMode}
 							options={[
-								{ value: 'auto', label: 'Auto' },
-								{ value: 'fixed', label: 'Fixed' },
-								{ value: 'cel', label: 'CEL' }
+								{ value: 'auto', label: 'AWS generated' },
+								{ value: 'fixed', label: 'Static' },
+								{ value: 'cel', label: 'CEL expression' }
 							]}
 							onChange={sessionMode => patch({ sessionMode, sessionName: '' })}
 						/>
 						{draft.sessionMode === 'cel' ? (
 							<MiniMonacoEditor
+								className="micro"
 								language="cel"
 								value={draft.sessionName}
 								onChange={sessionName => patch({ sessionName })}

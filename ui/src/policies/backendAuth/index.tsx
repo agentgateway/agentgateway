@@ -1,4 +1,4 @@
-import { Bot, Cloud, FileCode2, KeyRound, ShieldCheck } from 'lucide-react';
+import { Bot, Cloud, FileCode2, KeyRound, Server, ShieldCheck } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
@@ -6,6 +6,7 @@ import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
+import { AwsFields, awsDraftFrom, awsDraftToValue } from '@/policies/backendAuth/aws';
 import { GcpFields, gcpDraftFrom, gcpDraftToValue } from '@/policies/backendAuth/gcp';
 import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
 import {
@@ -35,6 +36,11 @@ const methods = {
 		from: gcpDraftFrom,
 		to: (draft: ReturnType<typeof gcpDraftFrom>) => ({ gcp: gcpDraftToValue(draft) }),
 		Fields: GcpFields
+	},
+	aws: {
+		from: awsDraftFrom,
+		to: (draft: ReturnType<typeof awsDraftFrom>) => ({ aws: awsDraftToValue(draft) }),
+		Fields: AwsFields
 	},
 	copilot: {
 		from: () => null,
@@ -67,6 +73,12 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		icon: <Cloud size={16} />
 	},
 	{
+		value: 'aws',
+		label: 'AWS',
+		description: 'Sign requests with AWS SigV4.',
+		icon: <Server size={16} />
+	},
+	{
 		value: 'copilot',
 		label: 'GitHub Copilot',
 		description: 'Authenticate to GitHub Copilot.',
@@ -76,7 +88,7 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		value: 'raw',
 		label: 'Raw YAML',
 		description:
-			'Edit the policy YAML directly, with schema autocompletion. Use for AWS, Azure, JWT signing, OAuth token exchange, and cross-app access.',
+			'Edit the policy YAML directly, with schema autocompletion. Use for Azure, JWT signing, OAuth token exchange, and cross-app access.',
 		icon: <FileCode2 size={16} />
 	}
 ];
@@ -220,6 +232,7 @@ function draftsFrom(value: unknown): Drafts {
 		passthrough: methods.passthrough.from(own('passthrough')),
 		key: methods.key.from(own('key')),
 		gcp: methods.gcp.from(own('gcp')),
+		aws: methods.aws.from(own('aws')),
 		copilot: methods.copilot.from()
 	};
 }
