@@ -1,4 +1,4 @@
-import { Bot, Cloud, FileCode2, KeyRound, Server, ShieldCheck } from 'lucide-react';
+import { Bot, Cloud, CloudCog, FileCode2, KeyRound, Server, ShieldCheck } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
@@ -7,6 +7,7 @@ import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
 import { AwsFields, awsDraftFrom, awsDraftToValue } from '@/policies/backendAuth/aws';
+import { AzureFields, azureDraftFrom, azureDraftToValue } from '@/policies/backendAuth/azure';
 import { GcpFields, gcpDraftFrom, gcpDraftToValue } from '@/policies/backendAuth/gcp';
 import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
 import {
@@ -41,6 +42,11 @@ const methods = {
 		from: awsDraftFrom,
 		to: (draft: ReturnType<typeof awsDraftFrom>) => ({ aws: awsDraftToValue(draft) }),
 		Fields: AwsFields
+	},
+	azure: {
+		from: azureDraftFrom,
+		to: (draft: ReturnType<typeof azureDraftFrom>) => ({ azure: azureDraftToValue(draft) }),
+		Fields: AzureFields
 	},
 	copilot: {
 		from: () => null,
@@ -79,6 +85,12 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		icon: <Server size={16} />
 	},
 	{
+		value: 'azure',
+		label: 'Azure',
+		description: 'Fetch an Azure access token.',
+		icon: <CloudCog size={16} />
+	},
+	{
 		value: 'copilot',
 		label: 'GitHub Copilot',
 		description: 'Authenticate to GitHub Copilot.',
@@ -88,7 +100,7 @@ const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		value: 'raw',
 		label: 'Raw YAML',
 		description:
-			'Edit the policy YAML directly, with schema autocompletion. Use for Azure, JWT signing, OAuth token exchange, and cross-app access.',
+			'Edit the policy YAML directly, with schema autocompletion. Use for JWT signing, OAuth token exchange, and cross-app access.',
 		icon: <FileCode2 size={16} />
 	}
 ];
@@ -233,6 +245,7 @@ function draftsFrom(value: unknown): Drafts {
 		key: methods.key.from(own('key')),
 		gcp: methods.gcp.from(own('gcp')),
 		aws: methods.aws.from(own('aws')),
+		azure: methods.azure.from(own('azure')),
 		copilot: methods.copilot.from()
 	};
 }
