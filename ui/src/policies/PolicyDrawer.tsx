@@ -6,6 +6,7 @@ import { EditorSchemaContext, EditorValueContext } from '@/components/EditorCont
 import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/components/Primitives';
 import type {
 	BackendAuth,
+	Buffer,
 	LoggingPolicy,
 	RetryPolicy,
 	TimeoutPolicy,
@@ -14,6 +15,7 @@ import type {
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
 import { CorsPolicyEditor } from '@/policies/CorsPolicyEditor';
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
@@ -49,6 +51,7 @@ export type PolicyEditorKind =
 	| 'accessLog'
 	| 'authorization'
 	| 'backendAuth'
+	| 'buffer'
 	| 'cors'
 	| 'extAuthz'
 	| 'extProc'
@@ -250,6 +253,14 @@ function CustomPolicyEditor(
 					<BackendAuthPolicyEditor
 						formId={props.formId}
 						backendAuth={props.policyValue as BackendAuth | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'buffer' ? (
+					<BufferPolicyEditor
+						formId={props.formId}
+						buffer={props.policyValue as Buffer | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

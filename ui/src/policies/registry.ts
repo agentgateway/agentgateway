@@ -13,6 +13,7 @@ import {
 	LockKeyhole,
 	Repeat,
 	ScrollText,
+	Server,
 	ShieldAlert,
 	ShieldCheck,
 	SlidersHorizontal,
@@ -35,6 +36,7 @@ export const policyUi: Partial<
 				| 'accessLog'
 				| 'authorization'
 				| 'backendAuth'
+				| 'buffer'
 				| 'cors'
 				| 'extAuthz'
 				| 'extProc'
@@ -65,6 +67,7 @@ export const policyUi: Partial<
 		customEditor: 'backendAuth'
 	},
 	basicAuth: { title: 'Basic auth', icon: UserLock },
+	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
 	compression: { title: 'Compression', icon: FoldVertical },
 	concurrencyLimit: { title: 'Concurrency limit', icon: Layers },
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
