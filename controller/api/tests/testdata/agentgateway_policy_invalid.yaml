@@ -2611,3 +2611,153 @@ spec:
           assertionAudience: https://idp.example.com/token
         method: ClientSecretPost
       redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'backend.activation may only target a Service, HTTPRoute, or GRPCRoute'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-listenerset
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: ListenerSet
+    name: dummy
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 10
+---
+_err: 'backend.activation may only target a Service, HTTPRoute, or GRPCRoute'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-listenerset-selector
+spec:
+  targetSelectors:
+  - group: gateway.networking.k8s.io
+    kind: ListenerSet
+    matchLabels:
+      app: dummy
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 10
+---
+_err: 'backend.activation may only target a Service, HTTPRoute, or GRPCRoute'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-inferencepool
+spec:
+  targetRefs:
+  - group: inference.networking.k8s.io
+    kind: InferencePool
+    name: dummy
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 10
+---
+_err: 'backend.activation may only target a Service, HTTPRoute, or GRPCRoute'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-inferencepool-selector
+spec:
+  targetSelectors:
+  - group: inference.networking.k8s.io
+    kind: InferencePool
+    matchLabels:
+      app: dummy
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 10
+---
+_err: 'spec.backend.activation.maxWait: Required value'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-missing-max-wait
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: scaled
+  backend:
+    activation:
+      maxPendingRequests: 10
+---
+_err: 'spec.backend.activation.maxPendingRequests: Required value'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-missing-max-pending
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: scaled
+  backend:
+    activation:
+      maxWait: 30s
+---
+_err: 'maxWait must be between 1ms and 2m'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-zero-max-wait
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: scaled
+  backend:
+    activation:
+      maxWait: 0s
+      maxPendingRequests: 10
+---
+_err: 'maxWait must be between 1ms and 2m'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-max-wait-too-long
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: scaled
+  backend:
+    activation:
+      maxWait: 121s
+      maxPendingRequests: 10
+---
+_err: 'should be greater than or equal to 1'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-zero-max-pending
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: scaled
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 0
+---
+_err: 'should be less than or equal to 1024'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-max-pending-too-high
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: scaled
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 1025

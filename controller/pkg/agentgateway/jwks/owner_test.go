@@ -23,7 +23,7 @@ func TestOwnersFromPolicyUseCanonicalSpecScopedPaths(t *testing.T) {
 			},
 		},
 	}
-	policy.Spec.Backend = &agentgateway.BackendFull{
+	policy.Spec.Backend = &agentgateway.BackendPolicy{
 		MCP: &agentgateway.BackendMCP{
 			Authentication: &agentgateway.MCPAuthentication{
 				JWKS: agentgateway.RemoteJWKS{},

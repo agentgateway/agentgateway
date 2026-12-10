@@ -1,0 +1,147 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: scaled
+  namespace: default
+spec:
+  ports:
+    - name: http
+      port: 8080
+    - name: admin
+      port: 9090
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: scaled-route
+  namespace: default
+spec:
+  parentRefs:
+    - name: test
+  rules:
+    - backendRefs:
+        - name: scaled
+          port: 8080
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: activation-service
+  namespace: default
+spec:
+  targetRefs:
+    - kind: Service
+      name: scaled
+      group: ""
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 100
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: activation-service-port
+  namespace: default
+spec:
+  targetRefs:
+    - kind: Service
+      name: scaled
+      group: ""
+      sectionName: "8080"
+  backend:
+    activation:
+      maxWait: 1500ms
+      maxPendingRequests: 1
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        activation:
+          maxPendingRequests: 1
+          maxWait: 1.500s
+      key: backend/default/activation-service-port:activation:default/scaled.default.svc.cluster.local/8080
+      name:
+        kind: AgentgatewayPolicy
+        name: activation-service-port
+        namespace: default
+      target:
+        service:
+          hostname: scaled.default.svc.cluster.local
+          namespace: default
+          port: 8080
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        activation:
+          maxPendingRequests: 100
+          maxWait: 30s
+      key: backend/default/activation-service:activation:default/scaled.default.svc.cluster.local
+      name:
+        kind: AgentgatewayPolicy
+        name: activation-service
+        namespace: default
+      target:
+        service:
+          hostname: scaled.default.svc.cluster.local
+          namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: activation-service
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: activation-service-port
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

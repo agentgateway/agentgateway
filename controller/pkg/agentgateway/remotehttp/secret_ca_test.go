@@ -40,7 +40,7 @@ func TestResolveSecretCAReactsToRotation(t *testing.T) {
 			TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
 				Kind: "Service", Name: "oauth2-discovery",
 			}},
-			Backend: &agentgateway.BackendFull{
+			Backend: &agentgateway.BackendPolicy{
 				TLS: &agentgateway.BackendTLS{CACertificateRefs: []agentgateway.LocalCACertificateRef{{Name: "ca", Kind: "Secret"}}}},
 		},
 	}}, krt.WithStop(stop))
@@ -109,7 +109,7 @@ func TestResolveSecretCA(t *testing.T) {
 				TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
 					Group: "", Kind: "Service", Name: "oauth2-discovery",
 				}},
-				Backend: &agentgateway.BackendFull{
+				Backend: &agentgateway.BackendPolicy{
 					TLS: &agentgateway.BackendTLS{CACertificateRefs: []agentgateway.LocalCACertificateRef{{Name: "ca", Kind: "Secret"}}}},
 			},
 		},
@@ -184,7 +184,7 @@ func TestResolveCAReferenceKindsAndErrors(t *testing.T) {
 						TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
 							Kind: "Service", Name: "oauth2-discovery",
 						}},
-						Backend: &agentgateway.BackendFull{
+						Backend: &agentgateway.BackendPolicy{
 							TLS: &agentgateway.BackendTLS{CACertificateRefs: []agentgateway.LocalCACertificateRef{tt.ref}}},
 					},
 				},
