@@ -108,6 +108,18 @@ impl<'a> From<&'a RouteTarget> for RouteTargetRef<'a> {
 	}
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpRouteSummary {
+	pub name: Strng,
+	pub port: u16,
+	pub listener: ListenerKey,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub description: Option<Strng>,
+	pub paths: Vec<String>,
+	pub targets: Vec<Strng>,
+}
+
 #[derive(Debug)]
 pub struct Store {
 	ipv6_enabled: bool,
@@ -922,6 +934,7 @@ impl Store {
 					rule_name: None,
 					kind: None,
 				},
+				description: None,
 				hostnames: vec![],
 				matches: crate::llm::model_router::serving_route_matches(),
 				backends: vec![RouteBackendReference {
@@ -1666,6 +1679,71 @@ impl Store {
 
 	pub fn bind_address(&self, key: &str) -> Option<std::net::SocketAddr> {
 		self.binds.get(key).map(|b| b.address)
+	}
+
+	/// Lists listener routes that directly reference at least one MCP backend.
+	pub fn mcp_routes(&self) -> Vec<McpRouteSummary> {
+		use crate::types::agent::{PathMatch, RouteBackendTarget};
+
+		let mut out = Vec::new();
+		for (bind_key, bind) in &self.binds {
+			let Some(listeners) = self.listeners.get(bind_key) else {
+				continue;
+			};
+			for listener in listeners.iter() {
+				let Some(routes) = self.get_listener_routes(&listener.key) else {
+					continue;
+				};
+				for route in routes.iter() {
+					// An MCP backend may be configured with no targets yet.
+					let mut targets: Option<Vec<Strng>> = None;
+					for backend in &route.backends {
+						if let RouteBackendTarget::Backend(key) = &backend.target
+							&& let Some(resolved) = self.backends.get(key)
+							&& let Backend::MCP(_, mcp) = &resolved.backend
+						{
+							targets
+								.get_or_insert_default()
+								.extend(mcp.targets.iter().map(|target| target.name.clone()));
+						}
+					}
+					let Some(mut targets) = targets else {
+						continue;
+					};
+					targets.sort_unstable();
+					targets.dedup();
+					let mut paths: Vec<_> = route
+						.matches
+						.iter()
+						.filter_map(|m| match &m.path {
+							PathMatch::Exact(p) | PathMatch::PathPrefix(p) => Some(p.to_string()),
+							PathMatch::Regex(r) => Some(PathMatch::regex_pattern(r).to_string()),
+							PathMatch::Invalid => None,
+						})
+						.collect();
+					paths.sort_unstable();
+					paths.dedup();
+					out.push(McpRouteSummary {
+						name: route.name.name.clone(),
+						port: bind.address.port(),
+						listener: listener.key.clone(),
+						description: route.description.clone(),
+						paths,
+						targets,
+					});
+				}
+			}
+		}
+		out.sort_by(|a, b| {
+			a.port
+				.cmp(&b.port)
+				.then_with(|| a.name.cmp(&b.name))
+				.then_with(|| a.listener.cmp(&b.listener))
+				.then_with(|| a.paths.cmp(&b.paths))
+				.then_with(|| a.targets.cmp(&b.targets))
+				.then_with(|| a.description.cmp(&b.description))
+		});
+		out
 	}
 
 	/// find_bind looks up a bind by address. Typically, this is done by the kernel for us, but in some cases
@@ -3573,6 +3651,7 @@ mod tests {
 				rule_name: None,
 				kind: None,
 			},
+			description: None,
 			hostnames: vec![],
 			matches: vec![],
 			llm_router: None,

@@ -333,6 +333,13 @@
             "null"
           ]
         },
+        "description": {
+          "description": "Human-readable description of this route, shown in the admin API.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "hostnames": {
           "description": "Can be a wildcard",
           "type": "array",
