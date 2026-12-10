@@ -3,6 +3,7 @@ import { Button, Input, InputNumber, Table, Tag } from 'antd';
 import {
 	Activity,
 	Check,
+	CornerDownRight,
 	FileText,
 	GitBranch,
 	Pencil,
@@ -28,7 +29,6 @@ import {
 	ButtonLink,
 	ConfirmDialog,
 	Drawer,
-	Dropdown,
 	EmptyState,
 	Field,
 	FieldGroup,
@@ -39,7 +39,6 @@ import {
 	Tooltip
 } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
-import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import {
 	invalidProviderApiKey,
 	isDatabaseConfigResource,
@@ -53,7 +52,6 @@ import {
 } from '@/config';
 import type {
 	LocalLLMConditionalRouting,
-	LocalLLMConditionalTarget,
 	LocalLLMFailoverRouting,
 	LocalLLMParams,
 	LocalLLMWeightedRouting
@@ -68,12 +66,7 @@ import {
 	useUpsertConfigResource
 } from '@/hooks';
 import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
-import {
-	catalogProviderName,
-	concreteModelName,
-	isWildcardModelName,
-	selectedConfiguredModelName
-} from '@/modelResolution';
+import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
@@ -85,6 +78,7 @@ import {
 	promptCachingSummary,
 	YamlMappingEditor
 } from '@/pages/models/ModelPolicyEditors';
+import { ModelTargetCombobox } from '@/pages/models/ModelTargetCombobox';
 import {
 	clearModelSearch,
 	type ModelHash,
@@ -98,7 +92,6 @@ import {
 	defaultVirtualTargetModel,
 	failoverTargetGroups,
 	isIncompleteWildcardTarget,
-	modelTargetOptions,
 	virtualModelStrategy,
 	virtualModelSummary
 } from '@/pages/models/virtualModelUtils';
@@ -688,7 +681,9 @@ function ModelEditor(props: {
 	const [reached, setReached] = useState<ModelStepNumber>(step);
 	const warnings = modelWarnings(model);
 	const invalidApiKey = invalidProviderApiKey(model.params?.apiKey);
-	const nameTaken = props.takenNames.includes(model.name.trim());
+	const nameTaken =
+		model.name.trim() !== (props.previousId ? props.initial.name : undefined) &&
+		props.takenNames.includes(model.name.trim());
 	const providerApiKeyError =
 		saveAttempted && invalidApiKey ? 'Enter an API key, or choose No API key.' : null;
 	const policyPatch = buildModelPolicyPatch({
@@ -987,6 +982,7 @@ function ModelEditor(props: {
 				onChange: value => {
 					setForm(modelFormFrom(value as LlmModel));
 					merged.reset(value);
+					openStep(3);
 				},
 				empty: makeEmptyModel()
 			}}
@@ -1509,22 +1505,13 @@ function VirtualModelEditor(props: {
 				? 'weighted'
 				: undefined;
 	const weightedTargets = model.routing.weighted?.targets ?? [];
+	const totalWeight = weightedTargets.reduce((sum, target) => sum + (target.weight ?? 1), 0);
 	const failoverTargets = model.routing.failover?.targets ?? [];
 	const conditionalTargets = model.routing.conditional?.targets ?? [];
-	const targetOptions = modelTargetOptions(props.baseModels, props.providers);
 	// Weighted and conditional targets may point at other virtual models; failover targets may not.
 	const nestedVirtualModels = props.virtualModels
 		.map(virtualModel => virtualModel.name)
 		.filter(name => name !== model.name && name !== props.previousName);
-	const nestedTargetOptions = [
-		...targetOptions,
-		...nestedVirtualModels.map(name => ({
-			value: name,
-			label: name,
-			icon: <GitBranch size={16} />,
-			searchText: `${name} virtual model`
-		}))
-	];
 	const merged = useMergedEdits(
 		props.previousName ? props.initial : undefined,
 		cleanEmpty(model) as LlmVirtualModel | undefined,
@@ -1545,8 +1532,8 @@ function VirtualModelEditor(props: {
 	);
 	const hasInvalidConditionalFallback =
 		strategy === 'conditional' &&
-		conditionalTargets.some(
-			(target, index) => !target.when?.trim() && index !== conditionalTargets.length - 1
+		conditionalTargets.some((target, index) =>
+			target.when == null ? index !== conditionalTargets.length - 1 : !target.when.trim()
 		);
 	const failoverGroups = failoverTargetGroups(failoverTargets);
 	const weightedRows = useRowKeys(weightedTargets.length);
@@ -1631,10 +1618,7 @@ function VirtualModelEditor(props: {
 	function updateConditional(index: number, patch: Partial<ConditionalVirtualTarget>) {
 		setModel(current => {
 			const targets = [...(current.routing.conditional?.targets ?? [])];
-			targets[index] = cleanEmpty({
-				...targets[index],
-				...patch
-			}) as ConditionalVirtualTarget;
+			targets[index] = { ...targets[index], ...patch };
 			return { ...current, routing: { conditional: { targets } } };
 		});
 	}
@@ -1709,46 +1693,56 @@ function VirtualModelEditor(props: {
 					tooltip={props.help.field<LocalLLMWeightedRouting>('LocalLLMWeightedRouting', 'targets')}
 				>
 					<div className="target-list">
-						{weightedTargets.map((target, index) => (
-							<div className="target-row weighted" key={weightedRows.keys[index]}>
-								<VirtualTargetSelector
-									label="Model"
-									targetModel={target.model}
-									baseModels={props.baseModels}
-									virtualModels={nestedVirtualModels}
-									options={nestedTargetOptions}
-									providers={props.providers}
-									onChange={value => updateWeighted(index, { model: value })}
-								/>
-								<div className="target-field">
-									<span className="target-label">Weight</span>
+						<div className="weighted-target-header" aria-hidden>
+							<span>Model</span>
+							<span>Weight</span>
+							<span>Share</span>
+						</div>
+						{weightedTargets.map((target, index) => {
+							const share = Math.round(((target.weight ?? 1) / totalWeight) * 100);
+							return (
+								<div className="target-row weighted" key={weightedRows.keys[index]}>
+									<ModelTargetCombobox
+										ariaLabel="Model"
+										value={target.model}
+										baseModels={props.baseModels}
+										virtualModels={nestedVirtualModels}
+										providers={props.providers}
+										onChange={value => updateWeighted(index, { model: value })}
+									/>
 									<InputNumber
 										aria-label="Weight"
 										value={target.weight ?? 1}
 										onChange={weight => updateWeighted(index, { weight: weight || 1 })}
 										min={1}
 									/>
-								</div>
-								<Button
-									danger
-									aria-label="Remove target"
-									onClick={() => {
-										weightedRows.remove(index);
-										setModel(current => ({
-											...current,
-											routing: {
-												weighted: {
-													targets: (current.routing.weighted?.targets ?? []).filter(
-														(_, itemIndex) => itemIndex !== index
-													)
+									<div className="weighted-target-share" title={`${share}% of requests`}>
+										<span>{share}%</span>
+										<div className="weighted-target-bar">
+											<div style={{ width: `${share}%` }} />
+										</div>
+									</div>
+									<Button
+										danger
+										aria-label="Remove target"
+										onClick={() => {
+											weightedRows.remove(index);
+											setModel(current => ({
+												...current,
+												routing: {
+													weighted: {
+														targets: (current.routing.weighted?.targets ?? []).filter(
+															(_, itemIndex) => itemIndex !== index
+														)
+													}
 												}
-											}
-										}));
-									}}
-									icon={<Trash2 size={16} />}
-								/>
-							</div>
-						))}
+											}));
+										}}
+										icon={<Trash2 size={16} />}
+									/>
+								</div>
+							);
+						})}
 					</div>
 					<Button
 						icon={<Plus size={16} />}
@@ -1771,17 +1765,16 @@ function VirtualModelEditor(props: {
 				</FieldGroup>
 			) : strategy === 'failover' ? (
 				<FieldGroup
-					label="Failover targets"
+					label="Try in order"
 					tooltip={props.help.field<LocalLLMFailoverRouting>('LocalLLMFailoverRouting', 'targets')}
 				>
-					<div className="failover-group-list">
+					<ol className="route-steps">
 						{failoverGroups.map((group, groupIndex) => (
-							<FailoverGroupCard
+							<FailoverStep
 								key={failoverRows.keys[groupIndex]}
 								group={group}
 								groupIndex={groupIndex}
 								baseModels={props.baseModels}
-								options={targetOptions}
 								providers={props.providers}
 								defaultTarget={defaultTarget}
 								onChange={next =>
@@ -1799,7 +1792,7 @@ function VirtualModelEditor(props: {
 								}}
 							/>
 						))}
-					</div>
+					</ol>
 					<Button
 						icon={<Plus size={16} />}
 						onClick={() =>
@@ -1809,28 +1802,40 @@ function VirtualModelEditor(props: {
 							])
 						}
 					>
-						Add fallback group
+						Add fallback
 					</Button>
 				</FieldGroup>
 			) : (
 				<FieldGroup
-					label="Conditional targets"
+					label="Rules"
 					tooltip={props.help.field<LocalLLMConditionalRouting>(
 						'LocalLLMConditionalRouting',
 						'targets'
 					)}
 				>
-					<div className="target-list">
+					<ol className="route-steps">
 						{conditionalTargets.map((target, index) => {
-							const isFallback = !target.when?.trim();
+							// A target without a condition is the fallback; a rule keeps its editor while blank.
+							const isFallback = target.when == null;
 							return (
-								<div className="conditional-target-card" key={conditionalRows.keys[index]}>
-									<div className="match-card-header">
-										<strong>{isFallback ? 'Fallback' : `Rule ${index + 1}`}</strong>
-										<Tooltip content="Remove rule">
+								<li className="route-step" key={conditionalRows.keys[index]}>
+									<span className="route-step-marker">
+										{isFallback ? <CornerDownRight size={14} /> : index + 1}
+									</span>
+									<div className="route-step-body">
+										<div className="route-step-head">
+											<span className="route-step-title">
+												{!isFallback
+													? 'If'
+													: conditionalTargets.length === 1
+														? 'Always use'
+														: 'Otherwise, use'}
+											</span>
 											<Button
 												danger
-												aria-label="Remove conditional target"
+												size="small"
+												type="text"
+												aria-label={isFallback ? 'Remove fallback' : `Remove rule ${index + 1}`}
 												onClick={() => {
 													conditionalRows.remove(index);
 													setModel(current => ({
@@ -1846,96 +1851,77 @@ function VirtualModelEditor(props: {
 												}}
 												icon={<Trash2 size={15} />}
 											/>
-										</Tooltip>
-									</div>
-									<div className="conditional-target-body">
-										<FieldGroup
-											label="Condition"
-											tooltip={props.help.field<LocalLLMConditionalTarget>(
-												'LocalLLMConditionalTarget',
-												'when'
-											)}
-										>
-											<MiniMonacoEditor
-												language="cel"
-												value={target.when ?? ''}
-												onChange={value =>
-													updateConditional(index, {
-														when: value.trim() ? value : undefined
-													})
-												}
-												placeholder={
-													index === conditionalTargets.length - 1
-														? 'Blank final condition means fallback'
-														: 'json(request.body).route == "code"'
-												}
-											/>
-										</FieldGroup>
-										<VirtualTargetSelector
-											label="Target model"
-											targetModel={target.model}
+										</div>
+										{isFallback ? null : (
+											<>
+												<MiniMonacoEditor
+													className="route-step-condition"
+													language="cel"
+													value={target.when ?? ''}
+													onChange={value => updateConditional(index, { when: value })}
+													placeholder='json(request.body).route == "code"'
+												/>
+												<span className="route-step-title">then use</span>
+											</>
+										)}
+										<ModelTargetCombobox
+											ariaLabel="Model"
+											value={target.model}
 											baseModels={props.baseModels}
 											virtualModels={nestedVirtualModels}
-											options={nestedTargetOptions}
 											providers={props.providers}
 											onChange={value => updateConditional(index, { model: value })}
 										/>
 									</div>
-								</div>
+								</li>
 							);
 						})}
-					</div>
+					</ol>
 					{hasInvalidConditionalFallback ? (
-						<StatusBanner
-							state="warn"
-							title="Only the final conditional target can omit a condition."
-						/>
+						<StatusBanner state="warn" title="Every rule needs a condition." />
 					) : null}
 					<div className="button-row">
 						<Button
 							icon={<Plus size={16} />}
 							onClick={() =>
-								setModel(current => ({
-									...current,
-									routing: {
-										conditional: {
-											targets: [
-												...(current.routing.conditional?.targets ?? []),
-												{
-													when: 'json(request.body).route == "code"',
-													model: defaultTarget
-												}
-											]
+								setModel(current => {
+									const targets = current.routing.conditional?.targets ?? [];
+									const fallback = targets.findIndex(item => item.when == null);
+									const at = fallback < 0 ? targets.length : fallback;
+									const rule = { when: '', model: defaultTarget };
+									return {
+										...current,
+										routing: {
+											conditional: {
+												targets: [...targets.slice(0, at), rule, ...targets.slice(at)]
+											}
 										}
-									}
-								}))
+									};
+								})
 							}
 						>
 							Add rule
 						</Button>
-						<Button
-							icon={<Plus size={16} />}
-							onClick={() => {
-								for (let index = conditionalTargets.length - 1; index >= 0; index--) {
-									if (!conditionalTargets[index].when?.trim()) conditionalRows.remove(index);
-								}
-								setModel(current => ({
-									...current,
-									routing: {
-										conditional: {
-											targets: [
-												...(current.routing.conditional?.targets ?? []).filter(target =>
-													target.when?.trim()
-												),
-												{ model: defaultTarget }
-											]
+						{conditionalTargets.some(target => target.when == null) ? null : (
+							<Button
+								icon={<Plus size={16} />}
+								onClick={() =>
+									setModel(current => ({
+										...current,
+										routing: {
+											conditional: {
+												targets: [
+													...(current.routing.conditional?.targets ?? []),
+													{ model: defaultTarget }
+												]
+											}
 										}
-									}
-								}));
-							}}
-						>
-							Add fallback
-						</Button>
+									}))
+								}
+							>
+								Add otherwise
+							</Button>
+						)}
 					</div>
 				</FieldGroup>
 			)}
@@ -1943,11 +1929,10 @@ function VirtualModelEditor(props: {
 	);
 }
 
-function FailoverGroupCard(props: {
+function FailoverStep(props: {
 	group: FailoverVirtualTarget[];
 	groupIndex: number;
 	baseModels: LlmModel[];
-	options: ReturnType<typeof modelTargetOptions>;
 	providers: LlmProvider[];
 	defaultTarget: string;
 	onChange: (group: FailoverVirtualTarget[]) => void;
@@ -1955,62 +1940,59 @@ function FailoverGroupCard(props: {
 }) {
 	const rows = useRowKeys(props.group.length);
 	return (
-		<section className="match-card">
-			<div className="match-card-header">
-				<strong>
-					{props.groupIndex === 0 ? 'First attempt' : `Fallback group ${props.groupIndex + 1}`}
-				</strong>
-				<Tooltip content="Remove group">
-					<Button
-						danger
-						aria-label={`Remove failover group ${props.groupIndex + 1}`}
-						onClick={props.onRemove}
-						icon={<Trash2 size={15} />}
-					/>
-				</Tooltip>
-			</div>
-			<div className="match-card-body">
-				<div className="target-list">
-					{props.group.map((target, targetIndex) => (
-						<div className="target-row failover" key={rows.keys[targetIndex]}>
-							<VirtualTargetSelector
-								label="Model"
-								targetModel={target.model}
-								baseModels={props.baseModels}
-								options={props.options}
-								providers={props.providers}
-								onChange={value =>
-									props.onChange(
-										props.group.map((groupTarget, groupTargetIndex) =>
-											groupTargetIndex === targetIndex
-												? { ...groupTarget, model: value }
-												: groupTarget
-										)
-									)
-								}
-							/>
-							<Button
-								danger
-								aria-label="Remove target"
-								onClick={() => {
-									// A group without targets is removed.
-									if (props.group.length === 1) {
-										props.onRemove();
-										return;
-									}
-									rows.remove(targetIndex);
-									props.onChange(
-										props.group.filter((_, groupTargetIndex) => groupTargetIndex !== targetIndex)
-									);
-								}}
-								icon={<Trash2 size={16} />}
-							/>
-						</div>
-					))}
+		<li className="route-step">
+			<span className="route-step-marker">{props.groupIndex + 1}</span>
+			<div className="route-step-body">
+				<div className="route-step-head">
+					<span className="route-step-title">
+						{props.groupIndex === 0 ? 'Try first' : 'If that fails, try'}
+					</span>
 				</div>
+				{props.group.map((target, targetIndex) => (
+					<div className="target-row failover" key={rows.keys[targetIndex]}>
+						<ModelTargetCombobox
+							ariaLabel="Model"
+							value={target.model}
+							baseModels={props.baseModels}
+							virtualModels={[]}
+							providers={props.providers}
+							onChange={value =>
+								props.onChange(
+									props.group.map((groupTarget, groupTargetIndex) =>
+										groupTargetIndex === targetIndex
+											? { ...groupTarget, model: value }
+											: groupTarget
+									)
+								)
+							}
+						/>
+						<Button
+							danger
+							type="text"
+							aria-label="Remove target"
+							onClick={() => {
+								// A step without targets is removed.
+								if (props.group.length === 1) {
+									props.onRemove();
+									return;
+								}
+								rows.remove(targetIndex);
+								props.onChange(
+									props.group.filter((_, groupTargetIndex) => groupTargetIndex !== targetIndex)
+								);
+							}}
+							icon={<Trash2 size={15} />}
+						/>
+					</div>
+				))}
+				{props.group.length > 1 ? (
+					<span className="route-step-hint">Requests are spread across these models.</span>
+				) : null}
 				<Button
+					type="link"
 					size="small"
-					icon={<Plus size={16} />}
+					className="route-step-add"
+					icon={<Plus size={14} />}
 					onClick={() =>
 						props.onChange([
 							...props.group,
@@ -2018,60 +2000,10 @@ function FailoverGroupCard(props: {
 						])
 					}
 				>
-					Add target
+					Add a model to this step
 				</Button>
 			</div>
-		</section>
-	);
-}
-
-function VirtualTargetSelector(props: {
-	label: string;
-	targetModel: string;
-	baseModels: LlmModel[];
-	virtualModels?: string[];
-	options: Array<{
-		value: string;
-		label: ReactNode;
-		icon?: ReactNode;
-		searchText?: string;
-	}>;
-	providers: LlmProvider[];
-	onChange: (model: string) => void;
-}) {
-	const isVirtualTarget = props.virtualModels?.includes(props.targetModel) ?? false;
-	const selectedModelName = isVirtualTarget
-		? props.targetModel
-		: selectedConfiguredModelName(props.targetModel, props.baseModels);
-	const selectedModel = isVirtualTarget
-		? undefined
-		: props.baseModels.find(model => model.name === selectedModelName);
-	const provider = selectedModel
-		? catalogProviderName(selectedModel.provider, props.providers)
-		: null;
-
-	return (
-		<div className="target-field">
-			<span className="target-label">{props.label}</span>
-			<Dropdown
-				ariaLabel={props.label}
-				value={selectedModelName}
-				searchable
-				options={props.options}
-				placeholder="No configured models"
-				onChange={value => props.onChange(concreteModelName(value, ''))}
-			/>
-			{selectedModel && isWildcardModelName(selectedModel.name) ? (
-				<WildcardModelSelector
-					ariaLabel="Specific model"
-					model={selectedModel}
-					value={props.targetModel}
-					provider={provider}
-					onChange={props.onChange}
-					placeholder="claude-haiku-4-5"
-				/>
-			) : null}
-		</div>
+		</li>
 	);
 }
 
