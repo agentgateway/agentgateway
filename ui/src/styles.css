@@ -6558,6 +6558,13 @@ textarea {
 	margin-top: 12px;
 }
 
+/* On wide screens the open panel keeps its width clear of the page; narrower ones overlay it. */
+@media (min-width: 1280px) {
+	.main-area:has(> .assistant-panel) > .content {
+		padding-right: 444px;
+	}
+}
+
 /* Guide panel. Hover is the pressed tint at half strength; nothing animates in. */
 .assistant-panel {
 	--assistant-hover: color-mix(in srgb, var(--primary) 8%, transparent);

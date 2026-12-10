@@ -207,6 +207,24 @@ test('the keyboard opens and closes the panel', async ({ page }) => {
 	await expect(panel).toBeHidden();
 });
 
+test('a wide window keeps page actions clear of the open panel', async ({ page }) => {
+	await page.setViewportSize({ width: 1920, height: 1080 });
+	await mockGateway(page, populatedConfig());
+	await page.goto('/llm/models');
+	const { launcher, panel } = guide(page);
+
+	await launcher.click();
+	await expect(panel).toBeVisible();
+	const action = page.locator('.page-actions .ant-btn-primary').first();
+	await expect(action).toBeVisible();
+	const onTop = await action.evaluate(button => {
+		const box = button.getBoundingClientRect();
+		const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+		return button.contains(hit);
+	});
+	expect(onTop).toBe(true);
+});
+
 test('a narrow window shows the panel as a full-width sheet', async ({ page }) => {
 	await page.setViewportSize({ width: 600, height: 800 });
 	await mockGateway(page, populatedConfig());
