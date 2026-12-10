@@ -1,0 +1,31 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-vllm_continuous_usage.json
+---
+data: {"id":"chatcmpl-7c1e","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}],"usage":{"prompt_tokens":23,"total_tokens":23,"completion_tokens":0,"completion_tokens_details":{"reasoning_tokens":0}},"prompt_token_ids":null,"prompt_text":null}
+
+data: {"id":"chatcmpl-7c1e","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"content":"Hello"},"logprobs":null,"finish_reason":null,"token_ids":null}],"usage":{"prompt_tokens":23,"total_tokens":24,"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":0}},"kv_transfer_params":null}
+
+data: {"id":"chatcmpl-7c1e","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"content":" world!"},"logprobs":null,"finish_reason":"stop","stop_reason":null,"token_ids":null,"weight_versions":null}],"usage":{"prompt_tokens":23,"total_tokens":27,"completion_tokens":4,"completion_tokens_details":{"reasoning_tokens":0}},"kv_transfer_params":null}
+
+data: {"id":"chatcmpl-7c1e","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[],"usage":{"prompt_tokens":23,"total_tokens":27,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":0,"created_cache_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 23,
+  "output_tokens": 4,
+  "total_tokens": 27,
+  "reasoning_tokens": 0,
+  "cached_input_tokens": 0,
+  "provider_model": "Qwen/Qwen3-8B",
+  "response_id": "chatcmpl-7c1e",
+  "finish_reasons": [
+    "stop"
+  ],
+  "completion": [
+    "Hello world!"
+  ]
+}

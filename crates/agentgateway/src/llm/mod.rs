@@ -3927,10 +3927,6 @@ impl agent_llm::StreamingUsageReporter for AmendOnDrop {
 	fn update(&self, f: &mut dyn FnMut(&mut llm::LLMInfo)) {
 		self.log.non_atomic_mutate(|info| f(info));
 	}
-
-	fn report_usage(&mut self) {
-		AmendOnDrop::report_usage(self);
-	}
 }
 
 impl Drop for AmendOnDrop {

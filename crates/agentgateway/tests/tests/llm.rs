@@ -2392,6 +2392,16 @@ async fn llm_streaming_remote_rate_limit_cost_amends_response_tokens() {
 	.await;
 }
 
+#[tokio::test]
+async fn llm_streaming_remote_rate_limit_cost_uses_final_usage() {
+	assert_llm_remote_rate_limit_cost(
+		llm_body!("response/completions/stream-vllm_continuous_usage.json"),
+		&completions_request_body(true),
+		4023,
+	)
+	.await;
+}
+
 #[rstest::rstest]
 #[case::drops_translated_query(None, None, "/v1/messages")]
 #[case::path_override(Some("/custom/chat/completions"), None, "/custom/chat/completions")]

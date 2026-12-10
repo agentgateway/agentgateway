@@ -320,9 +320,18 @@ impl<T: Clone> AsyncLog<T> {
 	// then stores the clone back. A concurrent store/non_atomic_mutate between those operations can be
 	// lost when we restore `cur`, so callers must not rely on this as an atomic read.
 	pub fn load_clone(&self) -> Option<T> {
-		let cur = self.0.take();
-		self.0.store(cur.clone());
-		cur
+		let cur = self.0.take()?;
+		self.0.store(Some(cur.clone()));
+		Some(cur)
+	}
+
+	// Like take, but while another handle exists it returns a clone and leaves the value for that
+	// handle. Best-effort in the same way as load_clone.
+	pub fn take_unless_shared(&mut self) -> Option<T> {
+		match Arc::get_mut(&mut self.0) {
+			Some(cell) => cell.take(),
+			None => self.load_clone(),
+		}
 	}
 }
 
@@ -1649,9 +1658,11 @@ impl Drop for DropOnLog {
 			let duration = end_time.duration_since(&log.start);
 			let enable_trace = log.tracer.is_some();
 
+			// With ext_proc, the body can outlive this log in a spawned task, and its drop charges the
+			// token rate limits from this value, so it is only taken when no other handle exists.
 			let mut llm_response: Option<LLMContext> = log
 				.llm_response
-				.take()
+				.take_unless_shared()
 				.map(|llm_info| LLMContext::from_llm_info(llm_info, Some(log.model_catalog.as_ref())));
 			if let Some(llm_response) = llm_response.as_mut() {
 				llm_response.set_token_timing(log.start.as_instant(), end_time.as_instant());

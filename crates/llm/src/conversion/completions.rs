@@ -723,7 +723,7 @@ pub(crate) fn build_output_messages(
 }
 
 pub fn passthrough_stream(
-	mut log: StreamingUsageGuard,
+	log: StreamingUsageGuard,
 	log_content: crate::LogContentFields,
 	resp: Response<Body>,
 ) -> Response<Body> {
@@ -846,14 +846,15 @@ pub fn passthrough_stream(
 									.completion_tokens_details
 									.as_ref()
 									.and_then(|d| d.reasoning_tokens);
-								if let Some(c) = completion.take() {
-									r.response.completion = Some(vec![c]);
+								// Usage may come with every chunk, so wait for the finish reason.
+								if finish_reason.is_some() {
+									if let Some(c) = completion.take() {
+										r.response.completion = Some(vec![c]);
+									}
+									let tool_parts = pending_tool_calls.as_mut().and_then(finalize_tool_calls);
+									build_output_messages(&mut r.response, tool_parts, finish_reason.take());
 								}
-								let tool_parts = pending_tool_calls.as_mut().and_then(finalize_tool_calls);
-								build_output_messages(&mut r.response, tool_parts, finish_reason.take());
 							});
-
-							log.report_usage();
 						}
 					},
 					Some(Err(e)) => {

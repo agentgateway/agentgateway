@@ -677,6 +677,56 @@ fn streaming_amend_on_drop_uses_cache_inclusive_input_tokens() {
 	assert!(rate_limit.charge_tokens(Some(6), &exec).is_ok());
 }
 
+#[rstest::rstest]
+// vLLM's continuous_usage_stats adds usage to every chunk, and the first has no output tokens.
+#[case::completions(
+	"response/completions/stream-vllm_continuous_usage.json",
+	|log, resp| conversion::completions::passthrough_stream(log, Default::default(), resp),
+	23 + 4
+)]
+// Gemini's first chunk has a totalTokenCount that covers only the prompt.
+#[case::detect(
+	"response/vertex-gemini/stream_max_tokens.json",
+	types::detect::passthrough_stream,
+	9 + 16
+)]
+#[tokio::test]
+async fn streaming_amend_on_drop_uses_final_usage(
+	#[case] fixture: &str,
+	#[case] stream: fn(agent_llm::StreamingUsageGuard, Response) -> Response,
+	#[case] tokens: u64,
+) {
+	let rate_limit =
+		crate::http::localratelimit::RateLimit::try_from(crate::http::localratelimit::RateLimitSpec {
+			max_tokens: 100,
+			tokens_per_fill: 100,
+			fill_interval: std::time::Duration::from_secs(60),
+			limit_type: crate::http::localratelimit::RateLimitType::Tokens,
+			key: None,
+		})
+		.unwrap();
+	let log = AsyncLog::default();
+	log.store(Some(LLMInfo {
+		request: llm_request_with_tokens(None),
+		response: LLMResponse::default(),
+	}));
+	let amend = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies {
+			local_rate_limit: vec![rate_limit.shared_bucket()],
+			..Default::default()
+		},
+		None,
+		None,
+	);
+
+	let body = Body::from(fs::read(fixture_path(fixture)).expect("Failed to read fixture"));
+	let resp = stream(amend.into_llm(), ::http::Response::new(body));
+	let _ = resp.into_body().collect().await.unwrap();
+
+	assert_eq!(rate_limit.shared_bucket().available(), 100 - tokens);
+}
+
 fn test_root() -> &'static Path {
 	Path::new("../llm/src/tests")
 }

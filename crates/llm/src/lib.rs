@@ -622,7 +622,6 @@ pub struct LogContentFields {
 
 pub trait StreamingUsageReporter: Send {
 	fn update(&self, f: &mut dyn FnMut(&mut LLMInfo));
-	fn report_usage(&mut self);
 }
 
 pub struct StreamingUsageGuard {
@@ -637,10 +636,6 @@ impl StreamingUsageGuard {
 	pub fn update(&self, mut f: impl FnMut(&mut LLMInfo)) {
 		self.reporter.update(&mut f);
 	}
-
-	pub fn report_usage(&mut self) {
-		self.reporter.report_usage();
-	}
 }
 
 impl Default for StreamingUsageGuard {
@@ -649,7 +644,6 @@ impl Default for StreamingUsageGuard {
 
 		impl StreamingUsageReporter for NoopReporter {
 			fn update(&self, _f: &mut dyn FnMut(&mut LLMInfo)) {}
-			fn report_usage(&mut self) {}
 		}
 
 		Self::new(Box::new(NoopReporter))

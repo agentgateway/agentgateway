@@ -1301,7 +1301,6 @@ mod passthrough {
 		fn update(&self, f: &mut dyn FnMut(&mut LLMInfo)) {
 			f(&mut self.0.lock().unwrap())
 		}
-		fn report_usage(&mut self) {}
 	}
 
 	fn captured_info() -> Arc<Mutex<LLMInfo>> {

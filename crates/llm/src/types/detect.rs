@@ -480,23 +480,13 @@ mod tests {
 	}
 
 	#[test]
-	fn amend_from_stream_response_reports_usage_once_output_is_known() {
+	fn amend_from_stream_response_accumulates_usage_across_events() {
 		use std::sync::{Arc, Mutex};
 
-		// Mirrors the gateway reporter: only the first report_usage call is acted on.
-		struct FirstReport {
-			info: Arc<Mutex<crate::LLMInfo>>,
-			reported: Arc<Mutex<Option<crate::LLMResponse>>>,
-		}
-		impl crate::StreamingUsageReporter for FirstReport {
+		struct Capture(Arc<Mutex<crate::LLMInfo>>);
+		impl crate::StreamingUsageReporter for Capture {
 			fn update(&self, f: &mut dyn FnMut(&mut crate::LLMInfo)) {
-				f(&mut self.info.lock().unwrap())
-			}
-			fn report_usage(&mut self) {
-				let mut reported = self.reported.lock().unwrap();
-				if reported.is_none() {
-					*reported = Some(self.info.lock().unwrap().response.clone());
-				}
+				f(&mut self.0.lock().unwrap())
 			}
 		}
 
@@ -504,24 +494,20 @@ mod tests {
 			llm_request(),
 			LLMResponse::default(),
 		)));
-		let reported = Arc::new(Mutex::new(None));
-		let mut log = StreamingUsageGuard::new(Box::new(FirstReport {
-			info: info.clone(),
-			reported: reported.clone(),
-		}));
+		let log = StreamingUsageGuard::new(Box::new(Capture(info.clone())));
 
 		for event in [
 			serde_json::json!({"type": "message_start", "message": {"model": "claude-haiku-4-5", "usage": {"input_tokens": 15, "output_tokens": 1, "service_tier": "standard", "speed": "fast"}}}),
 			serde_json::json!({"type": "message_delta", "usage": {"output_tokens": 21}}),
 		] {
-			amend_from_stream_response(&mut log, &StreamResponse { rest: event });
+			amend_from_stream_response(&log, &StreamResponse { rest: event });
 		}
 
-		let reported = reported.lock().unwrap().clone().expect("usage reported");
-		assert_eq!(reported.input_tokens, Some(15));
-		assert_eq!(reported.output_tokens, Some(21));
-		assert_eq!(reported.total_tokens, Some(36));
-		assert_eq!(reported.service_tier.as_deref(), Some("fast"));
+		let response = info.lock().unwrap().response.clone();
+		assert_eq!(response.input_tokens, Some(15));
+		assert_eq!(response.output_tokens, Some(21));
+		assert_eq!(response.total_tokens, Some(36));
+		assert_eq!(response.service_tier.as_deref(), Some("fast"));
 	}
 }
 
@@ -833,7 +819,7 @@ impl StreamResponse {
 	}
 }
 
-pub fn amend_from_stream_response(log: &mut StreamingUsageGuard, f: &StreamResponse) {
+pub fn amend_from_stream_response(log: &StreamingUsageGuard, f: &StreamResponse) {
 	let input_tokens = f.set_if(
 		log,
 		lookups::USAGE_INPUT_TOKENS,
@@ -882,7 +868,7 @@ pub fn amend_from_stream_response(log: &mut StreamingUsageGuard, f: &StreamRespo
 		|v| v.as_u64(),
 		|l, v| l.response.output_audio_tokens = Some(v),
 	);
-	let audio_seconds = f.set_if(
+	let _audio_seconds = f.set_if(
 		log,
 		lookups::AUDIO_SECONDS,
 		|v| v.as_f64(),
@@ -945,21 +931,16 @@ pub fn amend_from_stream_response(log: &mut StreamingUsageGuard, f: &StreamRespo
 			}
 		});
 	}
-	// Reporting usage is one-shot, so wait until output is known; reporting on input alone (e.g.
-	// Anthropic message_start) would drop the output tokens. Drop reports if this never happens.
-	if output_tokens.is_some() || total_tokens.is_some() || audio_seconds.is_some() {
-		log.report_usage();
-	}
 }
 
 pub fn passthrough_stream(
-	mut log: StreamingUsageGuard,
+	log: StreamingUsageGuard,
 	resp: agent_http::Response,
 ) -> agent_http::Response {
 	let buffer_limit = agent_http::response_buffer_limit(&resp);
 	resp.map(|b| {
 		parse::sse::permissive_json_passthrough::<StreamResponse>(b, buffer_limit, move |f| match f {
-			Some(Ok(f)) => amend_from_stream_response(&mut log, &f),
+			Some(Ok(f)) => amend_from_stream_response(&log, &f),
 			Some(Err(e)) => debug!("failed to parse streaming response: {e}"),
 			None => {},
 		})
@@ -967,7 +948,7 @@ pub fn passthrough_stream(
 }
 
 pub fn passthrough_aws_stream(
-	mut log: StreamingUsageGuard,
+	log: StreamingUsageGuard,
 	resp: agent_http::Response,
 ) -> agent_http::Response {
 	use base64::Engine;
@@ -983,9 +964,9 @@ pub fn passthrough_aws_stream(
 					&& let Ok(v) = serde_json::from_slice(by.as_slice())
 				{
 					let ns = crate::types::detect::StreamResponse { rest: v };
-					amend_from_stream_response(&mut log, &ns);
+					amend_from_stream_response(&log, &ns);
 				} else {
-					amend_from_stream_response(&mut log, &parsed);
+					amend_from_stream_response(&log, &parsed);
 				}
 			}
 		})

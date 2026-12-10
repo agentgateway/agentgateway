@@ -951,8 +951,6 @@ mod responses {
 		fn update(&self, f: &mut dyn FnMut(&mut LLMInfo)) {
 			f(&mut self.info.lock().unwrap());
 		}
-
-		fn report_usage(&mut self) {}
 	}
 
 	async fn test_streaming(
@@ -1339,6 +1337,9 @@ mod responses {
 		("stream_tool_empty_content", ALL_COMPLETIONS),
 		("stream-gemini_thinking", ALL_COMPLETIONS),
 		("stream-vllm_reasoning", ALL_COMPLETIONS),
+		// Captured from a vLLM-based NIM with continuous_usage_stats: usage in every chunk. The id,
+		// time and model are replaced and system_fingerprint is removed.
+		("stream-vllm_continuous_usage", ALL_COMPLETIONS),
 		("stream-gemini_tool_signature", ALL_COMPLETIONS),
 		// Captured from the API: four calls, each streamed whole before the next, then a usage chunk.
 		("stream-parallel_tool_calls", ALL_COMPLETIONS),
