@@ -7,6 +7,7 @@ import {
 	type Block,
 	buildRegistry,
 	chatForUser,
+	docsBase,
 	emptyContext,
 	matchIntent,
 	messageCap,
@@ -535,6 +536,12 @@ const extension: AssistantExtension = {
 	canVisit: to => to !== '/llm/budgets'
 };
 const extended = buildRegistry(assistantCatalogue, extension);
+
+test('docs links skip the docs site redirect', () => {
+	assert.equal(registry.docsUrl('llm/about/'), `${docsBase}documentation/llm/about/`);
+	assert.equal(registry.docsUrl('reference/cel/'), `${docsBase}reference/cel/`);
+	assert.equal(extended.docsUrl('quickstart/'), 'https://docs.test/documentation/quickstart/');
+});
 
 test('an extension adds and replaces intents', () => {
 	assert.deepEqual(matchIntent('How do teams work?', extended, ctx()), {

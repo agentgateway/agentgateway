@@ -219,6 +219,13 @@ export type Registry = {
 
 export const docsBase = 'https://agentgateway.dev/docs/standalone/latest/';
 
+/** Adds the `documentation/` prefix the docs sites serve without a redirect; `reference/` has none. */
+export function docsPath(path: string) {
+	return path.startsWith('documentation/') || path.startsWith('reference/')
+		? path
+		: `documentation/${path}`;
+}
+
 export const feedbackUrl =
 	'https://github.com/agentgateway/agentgateway/issues/new?title=UI%20feedback%3A%20&body=Thanks%20for%20trying%20the%20agentgateway%20UI.%0A%0AWhat%20happened%3F%0A%0AWhat%20did%20you%20expect%20instead%3F%0A%0AAny%20screenshots%2C%20logs%2C%20or%20config%20that%20would%20help%3F';
 
@@ -403,7 +410,7 @@ export function buildRegistry(catalogue: Catalogue, ext?: AssistantExtension): R
 		nextSteps,
 		greetingChecks: ctx => [...catalogue.greetingChecks(ctx), ...(ext?.greetingChecks ?? [])],
 		productName: ext?.productName ?? null,
-		docsUrl: ext?.docsUrl ?? (path => `${docsBase}${path}`),
+		docsUrl: path => (ext?.docsUrl ?? (full => `${docsBase}${full}`))(docsPath(path)),
 		canVisit: ext?.canVisit,
 		useFacts: ext?.useFacts
 	};
