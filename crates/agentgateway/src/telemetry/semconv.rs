@@ -121,13 +121,12 @@ pub(crate) fn apply_otel_attributes<'a>(
 			}
 		}
 	}
-	for (key, value) in attributes.iter_mut() {
-		match latest_attribute(key) {
-			Some(latest) if names == OtelAttributeNames::Latest => {
+	if names == OtelAttributeNames::Latest {
+		for (key, value) in attributes.iter_mut() {
+			if let Some(latest) = latest_attribute(key) {
 				*value = latest_value(key, value.take());
 				*key = latest;
-			},
-			_ => *key = http_attribute(key),
+			}
 		}
 	}
 }
@@ -227,7 +226,7 @@ mod tests {
 	#[test]
 	fn applies_attribute_names() {
 		let attributes = [
-			("http.method", Some(ValueBag::from("GET"))),
+			("src.addr", Some(ValueBag::from("127.0.0.1:1234"))),
 			("route", Some(ValueBag::from("default/route"))),
 			("grpc.status", Some(ValueBag::from(4_u8))),
 			("jwt.sub", None),
@@ -235,7 +234,7 @@ mod tests {
 		assert_eq!(
 			apply(OtelAttributeNames::Legacy, &attributes),
 			[
-				("http.request.method", Some("GET".into())),
+				("src.addr", Some("127.0.0.1:1234".into())),
 				("route", Some("default/route".into())),
 				("grpc.status", Some("4".into())),
 				("jwt.sub", None),
@@ -244,7 +243,7 @@ mod tests {
 		assert_eq!(
 			apply(OtelAttributeNames::Latest, &attributes),
 			[
-				("http.request.method", Some("GET".into())),
+				("src.addr", Some("127.0.0.1:1234".into())),
 				("agw.route", Some("default/route".into())),
 				("rpc.status_code", Some("DEADLINE_EXCEEDED".into())),
 				("agw.jwt.sub", None),
@@ -253,7 +252,7 @@ mod tests {
 		assert_eq!(
 			apply(OtelAttributeNames::Duplicate, &attributes),
 			[
-				("http.request.method", Some("GET".into())),
+				("src.addr", Some("127.0.0.1:1234".into())),
 				("route", Some("default/route".into())),
 				("grpc.status", Some("4".into())),
 				("jwt.sub", None),

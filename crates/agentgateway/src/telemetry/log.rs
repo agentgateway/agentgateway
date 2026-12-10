@@ -122,6 +122,7 @@ impl<'a> HttpSemconvAttributes<'a> {
 				},
 				_ => {},
 			}
+			*key = semconv::http_attribute(key);
 		}
 
 		attributes.push((semconv::attribute::URL_SCHEME, Some(self.url_scheme.into())));
