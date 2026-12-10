@@ -271,12 +271,11 @@ export function KeysPage() {
 				</StatusBanner>
 			) : null}
 			{keyCreated && !keyEditorOpen ? (
-				<StatusBanner state="ok" title="Key created">
-					<NextSteps
-						steps={['playground', 'clientSetup']}
-						docs="documentation/configuration/security/authentication/apikey-authn/"
-					/>
-				</StatusBanner>
+				<NextSteps
+					title="Key created"
+					steps={['playground', 'clientSetup']}
+					docs="documentation/configuration/security/authentication/apikey-authn/"
+				/>
 			) : null}
 			{policy && (policy.mode ?? 'optional') !== 'strict' ? (
 				<StatusBanner state="warn" title={`Policy mode is ${modeLabel(policy.mode ?? 'optional')}`}>

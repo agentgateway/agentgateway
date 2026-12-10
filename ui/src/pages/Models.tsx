@@ -394,12 +394,11 @@ function ModelsEditorPage() {
 				</StatusBanner>
 			) : null}
 			{created ? (
-				<StatusBanner state="ok" title="Model added">
-					<NextSteps
-						steps={['playground', 'keys', 'clientSetup']}
-						docs="documentation/llm/about/"
-					/>
-				</StatusBanner>
+				<NextSteps
+					title="Model added"
+					steps={['playground', 'keys', 'clientSetup']}
+					docs="documentation/llm/about/"
+				/>
 			) : saved ? (
 				<StatusBanner state="ok" title="Configuration saved" />
 			) : null}

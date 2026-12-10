@@ -339,9 +339,7 @@ export function PolicyCatalogPage(props: {
 				</StatusBanner>
 			) : null}
 			{savedTitle && playground && !selected ? (
-				<StatusBanner state="ok" title={`${savedTitle} saved`}>
-					<NextSteps steps={[playground]} />
-				</StatusBanner>
+				<NextSteps title={`${savedTitle} saved`} steps={[playground]} />
 			) : null}
 			{props.beforePolicies}
 			{policiesDisabled ? (

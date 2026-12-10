@@ -195,14 +195,16 @@ export function McpServersPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{upsertResource.isSuccess || deleteResource.isSuccess ? (
-				<StatusBanner state="ok" title="Configuration saved">
-					{upsertResource.isSuccess &&
-					upsertResource.variables?.kind === 'mcp.target' &&
-					!upsertResource.variables.previousId ? (
-						<NextSteps steps={['mcpPlayground']} docs="documentation/quickstart/mcp/" />
-					) : null}
-				</StatusBanner>
+			{upsertResource.isSuccess &&
+			upsertResource.variables?.kind === 'mcp.target' &&
+			!upsertResource.variables.previousId ? (
+				<NextSteps
+					title="Configuration saved"
+					steps={['mcpPlayground']}
+					docs="documentation/quickstart/mcp/"
+				/>
+			) : upsertResource.isSuccess || deleteResource.isSuccess ? (
+				<StatusBanner state="ok" title="Configuration saved" />
 			) : null}
 
 			{isLoading || error || targetQuery.forbidden || scopedPaths.size === 0 ? (

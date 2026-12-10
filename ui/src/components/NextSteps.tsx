@@ -46,34 +46,50 @@ const stepIcons: Record<string, LucideIcon> = {
 	'/traffic/routes': Route
 };
 
-/** Links to the pages that usually come next; an active goal's next step leads. */
-export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
+/** A banner linking to the pages that usually come next; an active goal's next step leads. */
+export function NextSteps(props: {
+	title: string;
+	state?: 'ok' | 'info';
+	steps: NextStep[];
+	docs?: string;
+}) {
 	const { flow, progress, config, enable, go, start, end } = useFlow();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const nextStep = flow && progress && progress.next >= 0 ? flow.steps[progress.next] : undefined;
 	const others = props.steps.filter(step => destinations[step].to !== nextStep?.to);
 
 	return (
-		<div className="next-steps-stack">
-			{flow && progress ? (
-				<div className="next-steps-goal">
-					<span>
-						{progress.next < 0
-							? 'Pick another goal'
-							: `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`}
-					</span>
+		<StatusBanner
+			layout="row"
+			state={props.state ?? 'ok'}
+			title={
+				<>
+					<span>{props.title}</span>
+					{flow && progress ? (
+						<span className="next-steps-goal">
+							{progress.next < 0
+								? 'Pick another goal'
+								: `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`}
+						</span>
+					) : null}
+				</>
+			}
+			action={
+				flow && progress ? (
 					<Button
+						className="next-steps-dismiss"
 						size="small"
 						type="text"
 						aria-label="Dismiss goal"
 						icon={<X size={14} />}
 						onClick={end}
 					/>
-				</div>
-			) : null}
+				) : null
+			}
+		>
 			<FlowStartError error={enable.error} />
 			<div className="next-steps">
-				<span>Next:</span>
+				<span className="next-steps-label">Next:</span>
 				{nextStep?.to === pathname ? (
 					<Button
 						size="small"
@@ -134,7 +150,7 @@ export function NextSteps(props: { steps: NextStep[]; docs?: string }) {
 					</Button>
 				) : null}
 			</div>
-		</div>
+		</StatusBanner>
 	);
 }
 
@@ -145,12 +161,11 @@ export function FlowBanner() {
 	// Hidden while the next step is this page; its form is the guide.
 	if (!flow || !progress || flow.steps[progress.next]?.to === pathname) return null;
 	return (
-		<StatusBanner
+		<NextSteps
 			state={progress.next < 0 ? 'ok' : 'info'}
 			title={progress.next < 0 ? `${flow.title} done` : 'Next step'}
-		>
-			<NextSteps steps={[]} />
-		</StatusBanner>
+			steps={[]}
+		/>
 	);
 }
 

@@ -255,9 +255,11 @@ export function GuardrailsPage() {
 				</StatusBanner>
 			) : null}
 			{upsertPolicy.isSuccess ? (
-				<StatusBanner state="ok" title="Guardrails saved">
-					<NextSteps steps={['playground']} docs="documentation/llm/prompt-guards/" />
-				</StatusBanner>
+				<NextSteps
+					title="Guardrails saved"
+					steps={['playground']}
+					docs="documentation/llm/prompt-guards/"
+				/>
 			) : null}
 
 			<Panel>

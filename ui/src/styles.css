@@ -597,18 +597,14 @@ td.row-actions > * + * {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
-	margin-top: 6px;
 	color: var(--muted);
 	font-size: 13px;
 }
 
 .next-steps-goal {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	margin-top: 4px;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: 13px;
+	font-weight: 500;
 }
 
 .flow-menu h2 {
@@ -2204,6 +2200,49 @@ details summary {
 
 .status-banner.ant-alert .ant-alert-title:only-child {
 	margin-bottom: 0;
+}
+
+/* Row banner: title and body share a line; the body drops below as one block when it can't fit. */
+.status-banner.row-layout.ant-alert {
+	align-items: flex-start;
+}
+
+.status-banner.row-layout .ant-alert-icon {
+	display: flex;
+	align-items: center;
+	height: 24px;
+	margin-top: 0;
+}
+
+.status-banner.row-layout .ant-alert-section {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 20px;
+	min-width: 0;
+}
+
+.status-banner.row-layout .ant-alert-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 10px;
+	min-height: 24px;
+	margin: 0;
+	align-content: center;
+}
+
+.status-banner.row-layout .ant-alert-description {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	flex: 1 1 max-content;
+	min-width: 0;
+}
+
+.status-banner.row-layout .ant-alert-actions {
+	align-self: flex-start;
+	margin-inline-start: 12px;
 }
 
 .status-banner.ok.ant-alert {
