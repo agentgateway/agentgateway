@@ -28,6 +28,7 @@ enum Endpoint {
 struct Listener {
 	reference: String,
 	port: u16,
+	hostname: Option<String>,
 	scheme: &'static str,
 }
 
@@ -70,11 +71,12 @@ pub(super) fn endpoints(config: &Value) -> RuntimeEndpoints {
 	}
 }
 
-/// The port and scheme of the first gateway listener the UI is attached to.
-pub(super) fn ui_listener(config: &Value) -> Option<(u16, &'static str)> {
+/// The port, scheme and hostname (unless a wildcard) of the first gateway listener the UI is attached to.
+pub(super) fn ui_listener(config: &Value) -> Option<(u16, &'static str, Option<String>)> {
 	listeners(config, &config["ui"], true)
-		.first()
-		.map(|listener| (listener.port, listener.scheme))
+		.into_iter()
+		.next()
+		.map(|listener| (listener.port, listener.scheme, listener.hostname))
 }
 
 fn port(value: &Value) -> Option<u16> {
@@ -115,6 +117,10 @@ fn listeners(config: &Value, surface: &Value, implicit_default: bool) -> Vec<Lis
 			listeners.push(Listener {
 				reference,
 				port,
+				hostname: listener["hostname"]
+					.as_str()
+					.filter(|host| !host.starts_with('*'))
+					.map(str::to_owned),
 				scheme,
 			});
 		};

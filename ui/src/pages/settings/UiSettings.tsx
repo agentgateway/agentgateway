@@ -124,7 +124,7 @@ function UiGatewayPanel(props: {
 							? 'Gateways are hidden: you do not have access to list traffic gateways.'
 							: gatewayOptions.length
 								? 'Pick which gateway serves the UI.'
-								: 'Add a gateway first. The UI needs one.'}
+								: 'Add a gateway first to serve the UI on it.'}
 					</p>
 				</div>
 				<div className="settings-row-control">
@@ -173,7 +173,7 @@ function UiGatewayPanel(props: {
 						accessing the UI through that gateway, you will lose access to this page.
 					</p>
 					{draftGateway === noneGateway ? (
-						<p>The UI stops working once no gateway serves it.</p>
+						<p>No gateway will serve the UI.</p>
 					) : (
 						<p>
 							The UI will be served on <strong>{draftGateway}</strong> instead.

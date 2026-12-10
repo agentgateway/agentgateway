@@ -25,7 +25,8 @@ type TargetedPolicy = {
 
 export function DumpPoliciesPage() {
 	const mode = useConfigDumpMode();
-	const runtimeUi = useRuntimeInfo().data?.ui;
+	const runtime = useRuntimeInfo();
+	const runtimeUi = runtime.data?.ui;
 	const hybrid = runtimeUi?.configStoreMode === 'hybrid';
 	const xds = runtimeUi?.gatewayMode === 'xds';
 	const [selectedKey, setSelectedKey] = useStickyQueryParam('policy');
@@ -42,11 +43,15 @@ export function DumpPoliciesPage() {
 			{dumpMode ? <ReadonlyModeBanner /> : null}
 
 			<Panel>
-				{mode.isLoading ? (
+				{mode.isLoading || runtime.isLoading ? (
 					<StatusBanner state="loading" title="Loading runtime policies" />
 				) : mode.error ? (
 					<StatusBanner state="bad" title="Config dump unavailable">
 						{mode.error.message}
+					</StatusBanner>
+				) : !dumpMode && !runtimeUi ? (
+					<StatusBanner state="bad" title="Config dump unavailable">
+						The gateway's runtime info couldn't be read.
 					</StatusBanner>
 				) : !dumpMode && xds ? (
 					<StatusBanner state="bad" title="Config dump unavailable">

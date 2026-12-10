@@ -36,7 +36,8 @@ pnpm build
 `--frozen-lockfile` installs exactly what `ui/pnpm-lock.yaml` records and fails
 if it disagrees with `package.json`. CI, the release build and the Docker images
 run the same command. CI runs `pnpm lint` and `pnpm test:e2e`.
-`pnpm dev` starts the dev server on http://localhost:19000.
+`pnpm dev` starts the dev server on http://localhost:19000. It calls the API on the
+admin port, so run agentgateway with `ADMIN_UI_ENABLED=true`.
 
 Dependencies are pinned to exact versions. To change one, edit
 `ui/package.json`, run `pnpm install` without `--frozen-lockfile`, and commit

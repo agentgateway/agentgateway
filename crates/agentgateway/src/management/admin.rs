@@ -263,7 +263,7 @@ pub(crate) fn dashboard(notice: &str) -> Response {
 		),
 		(
 			"logging",
-			"Shows current log levels. Send a POST with <code>?level=debug</code> to change them.",
+			"Send a POST to list log levels. Add <code>?level=debug</code> to change them.",
 		),
 	];
 	// The CPU profile route only exists on Linux; elsewhere it's listed as unavailable.
@@ -301,8 +301,14 @@ pub(crate) fn dashboard(notice: &str) -> Response {
 	let mut api_rows = String::new();
 
 	for (path, description) in apis {
+		// POST-only routes get no link, since a GET returns 405.
+		let endpoint = if matches!(path, "quitquitquit" | "logging") {
+			format!("/{path}")
+		} else {
+			format!("<a href=\"/{path}\">/{path}</a>")
+		};
 		api_rows.push_str(&format!(
-			"<tr><td class=\"home-data\"><a href=\"/{path}\">/{path}</a></td><td class=\"home-data\">{description}</td></tr>\n"
+			"<tr><td class=\"home-data\">{endpoint}</td><td class=\"home-data\">{description}</td></tr>\n"
 		));
 	}
 	let unavailable = if unavailable.is_empty() {

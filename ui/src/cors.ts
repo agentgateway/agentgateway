@@ -74,7 +74,7 @@ function originAllowed(allowOrigins: string[] | undefined, origin: string) {
 }
 
 function parseOrigin(value: string) {
-	const match = /^(https?):\/\/([^/?#:]+)(?::(\d+))?$/i.exec(value);
+	const match = /^(https?):\/\/(\[[^\]]+\]|[^/?#:]+)(?::(\d+))?$/i.exec(value);
 	if (!match) return null;
 	const scheme = match[1].toLowerCase();
 	const port = Number(match[3] ?? (scheme === 'https' ? 443 : 80));

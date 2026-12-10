@@ -265,11 +265,7 @@ async fn admin_listener_guard(
 		.and_then(|host| host.to_str().ok())
 		.and_then(|host| host.parse::<http::uri::Authority>().ok())
 		.map(|authority| authority.host().to_owned())
-		.filter(|host| {
-			host
-				.chars()
-				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
-		})
+		.filter(|host| is_plain_host(host))
 		.unwrap_or_else(|| "localhost".to_owned());
 	let xds = app.state.xds.address.is_some();
 	let (file, config) = if xds {
@@ -306,8 +302,9 @@ async fn admin_listener_guard(
 	let enable_url = config.as_ref().and_then(|config| {
 		let mut config = config.clone();
 		config["ui"] = serde_json::json!({});
-		runtime_endpoints::ui_listener(&config)
-			.map(|(port, scheme)| format!("{scheme}://{host}:{port}/ui/"))
+		runtime_endpoints::ui_listener(&config).map(|(port, scheme, hostname)| {
+			format!("{scheme}://{}:{port}/ui/", link_host(hostname, &host))
+		})
 	});
 	let enable_hint = format!(
 		"Enable UI adds <code>ui: {{}}</code> to the config file. \
@@ -329,7 +326,7 @@ async fn admin_listener_guard(
 				status(
 					false,
 					"Not available",
-					"This gateway gets its config over XDS.",
+					"This gateway gets its config over XDS. Set <code>ADMIN_UI_ENABLED=true</code> to serve the UI on this port.",
 				),
 			)],
 			None,
@@ -346,14 +343,16 @@ async fn admin_listener_guard(
 			)],
 			None,
 		)
-	} else if let Some((port, scheme)) = config.as_ref().and_then(runtime_endpoints::ui_listener) {
+	} else if let Some((port, scheme, hostname)) =
+		config.as_ref().and_then(runtime_endpoints::ui_listener)
+	{
 		let (open, url) = match base_path {
 			Some(base_path) => (
 				format!("<code>{base_path}/ui/</code> through your reverse proxy"),
 				format!("{base_path}/ui/"),
 			),
 			None => {
-				let url = format!("{scheme}://{host}:{port}/ui/");
+				let url = format!("{scheme}://{}:{port}/ui/", link_host(hostname, &host));
 				(format!("<a href=\"{url}\">{url}</a>"), url)
 			},
 		};
@@ -507,6 +506,27 @@ async fn admin_listener_guard(
 		{button}</section>"
 	))
 	.map(axum::body::Body::new)
+}
+
+/// The listener's hostname when it's a plain name, otherwise `fallback`.
+fn link_host(hostname: Option<String>, fallback: &str) -> String {
+	hostname
+		.filter(|host| is_plain_host(host))
+		.map(|host| {
+			if host.contains(':') && !host.starts_with('[') {
+				format!("[{host}]")
+			} else {
+				host
+			}
+		})
+		.unwrap_or_else(|| fallback.to_owned())
+}
+
+fn is_plain_host(host: &str) -> bool {
+	!host.is_empty()
+		&& host
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
 }
 
 fn html_escape(text: &str) -> String {
@@ -991,21 +1011,27 @@ pub(crate) async fn startup_ui_message(
 	config: &Config,
 	store: Option<&ConfigResourceStore>,
 ) -> Option<String> {
-	if config.admin_ui_enabled {
-		return Some(format!("serving UI at http://{}/ui/", config.admin_addr));
-	}
+	let admin = config
+		.admin_ui_enabled
+		.then(|| format!("serving UI at http://{}/ui/", config.admin_addr));
 	if config.xds.address.is_some() {
-		return None;
+		return admin;
 	}
-	let local = loaded_config(config, store).await.ok()?;
+	let Ok(local) = loaded_config(config, store).await else {
+		return admin;
+	};
 	let base_path = local["ui"]["basePath"]
 		.as_str()
 		.filter(|path| !path.is_empty());
-	Some(match (runtime_endpoints::ui_listener(&local), base_path) {
+	let gateway = match (runtime_endpoints::ui_listener(&local), base_path) {
 		(Some(_), Some(base_path)) => {
 			format!("serving UI through your reverse proxy at {base_path}/ui/")
 		},
-		(Some((port, scheme)), None) => format!("serving UI at {scheme}://localhost:{port}/ui/"),
+		(Some((port, scheme, hostname)), None) => format!(
+			"serving UI at {scheme}://{}:{port}/ui/",
+			link_host(hostname, "localhost")
+		),
+		_ if admin.is_some() => return admin,
 		(None, _) if local["ui"].is_null() => {
 			"not serving the UI: add `ui: {}` to the config to serve it on the default gateway".to_owned()
 		},
@@ -1014,6 +1040,10 @@ pub(crate) async fn startup_ui_message(
 			or add a gateway named default"
 				.to_owned()
 		},
+	};
+	Some(match admin {
+		Some(_) => format!("{gateway}, and at http://{}/ui/", config.admin_addr),
+		None => gateway,
 	})
 }
 
@@ -3000,32 +3030,36 @@ mod tests {
 			"{body}"
 		);
 
-		// ADMIN_UI_ENABLED serves the full UI and its API on the admin port.
-		Arc::get_mut(&mut xds.state).unwrap().admin_ui_enabled = true;
-		let router = super::router(
-			xds.state.clone(),
-			xds.model_catalog.clone(),
-			None,
-			xds.resource_manager.clone(),
-			&TEST_UI_ASSETS,
-		);
-		for (uri, text) in [("/ui/", "./assets/index.js"), ("/api/runtime", "")] {
-			let response = router
-				.clone()
-				.oneshot(
-					axum::extract::Request::builder()
-						.uri(uri)
-						.extension(AdminListener)
-						.body(axum::body::Body::empty())
-						.unwrap(),
-				)
-				.await
-				.unwrap();
-			assert_eq!(response.status(), StatusCode::OK, "{uri}");
-			let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-				.await
-				.unwrap();
-			assert!(String::from_utf8_lossy(&body).contains(text), "{uri}");
+		// ADMIN_UI_ENABLED serves the full UI and its API on the admin port, in both modes.
+		let state = Arc::get_mut(&mut xds.state).unwrap();
+		state.admin_ui_enabled = true;
+		for address in [Some("http://xds.invalid:15010".into()), None] {
+			Arc::get_mut(&mut xds.state).unwrap().xds.address = address;
+			let router = super::router(
+				xds.state.clone(),
+				xds.model_catalog.clone(),
+				None,
+				xds.resource_manager.clone(),
+				&TEST_UI_ASSETS,
+			);
+			for (uri, text) in [("/ui/", "./assets/index.js"), ("/api/runtime", "")] {
+				let response = router
+					.clone()
+					.oneshot(
+						axum::extract::Request::builder()
+							.uri(uri)
+							.extension(AdminListener)
+							.body(axum::body::Body::empty())
+							.unwrap(),
+					)
+					.await
+					.unwrap();
+				assert_eq!(response.status(), StatusCode::OK, "{uri}");
+				let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+					.await
+					.unwrap();
+				assert!(String::from_utf8_lossy(&body).contains(text), "{uri}");
+			}
 		}
 	}
 
@@ -3136,12 +3170,41 @@ mod tests {
 				"gateways:\n  default:\n    port: 4000\n",
 				"not serving the UI: add `ui: {}` to the config to serve it on the default gateway",
 			),
+			(
+				"gateways:\n  default:\n    port: 4000\n    listeners:\n    - hostname: agw.example.com\nui: {}\n",
+				"serving UI at http://agw.example.com:4000/ui/",
+			),
+			(
+				"gateways:\n  default:\n    port: 4000\n    listeners:\n    - hostname: '*.example.com'\nui: {}\n",
+				"serving UI at http://localhost:4000/ui/",
+			),
+			(
+				"gateways:\n  default:\n    port: 4000\n    listeners:\n    - hostname: '::1'\nui: {}\n",
+				"serving UI at http://[::1]:4000/ui/",
+			),
 		] {
 			fs_err::write(&path, config).unwrap();
 			assert_eq!(
 				startup_ui_message(&app.state, None).await.as_deref(),
 				Some(expected)
 			);
+		}
+
+		// ADMIN_UI_ENABLED adds the admin port, or names only it when no gateway serves the UI.
+		Arc::get_mut(&mut app.state).unwrap().admin_ui_enabled = true;
+		let admin = format!("http://{}/ui/", app.state.admin_addr);
+		for (config, expected) in [
+			(
+				"gateways:\n  default:\n    port: 4000\nui: {}\n",
+				format!("serving UI at http://localhost:4000/ui/, and at {admin}"),
+			),
+			(
+				"gateways:\n  default:\n    port: 4000\n",
+				format!("serving UI at {admin}"),
+			),
+		] {
+			fs_err::write(&path, config).unwrap();
+			assert_eq!(startup_ui_message(&app.state, None).await, Some(expected));
 		}
 	}
 
