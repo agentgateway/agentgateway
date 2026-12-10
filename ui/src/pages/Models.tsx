@@ -25,6 +25,7 @@ import {
 	useRowKeys
 } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
+import { NextSteps } from '@/components/NextSteps';
 import {
 	ButtonLink,
 	ConfirmDialog,
@@ -193,6 +194,8 @@ function ModelsEditorPage() {
 		name: string;
 	} | null>(null);
 	const [modelHash, setModelHashState] = useState<ModelHash | null>(() => modelHashFromUrl());
+	// Closing the editor resets the save, so a new model is tracked here.
+	const [created, setCreated] = useState(false);
 	const hashEditModel =
 		modelHash?.kind === 'edit'
 			? (models.find(model => modelIdentity(model) === modelHash.modelId) ??
@@ -318,6 +321,7 @@ function ModelsEditorPage() {
 	}
 
 	function resetSaves() {
+		setCreated(false);
 		resetFinishedSaves(upsertResource, deleteResource);
 	}
 
@@ -325,7 +329,12 @@ function ModelsEditorPage() {
 		if (hybrid) model.id ??= randomUuid();
 		upsertResource.mutate(
 			{ kind: 'llm.model', value: model, previousId, row: editingRow },
-			{ onSuccess: closeModelEditor }
+			{
+				onSuccess: () => {
+					closeModelEditor();
+					setCreated(!previousId);
+				}
+			}
 		);
 	}
 
@@ -341,7 +350,12 @@ function ModelsEditorPage() {
 	function saveVirtualModel(model: LlmVirtualModel, previousName?: string) {
 		upsertResource.mutate(
 			{ kind: 'llm.virtualModel', value: model, previousId: previousName, row: editingVirtualRow },
-			{ onSuccess: closeVirtualModelEditor }
+			{
+				onSuccess: () => {
+					closeVirtualModelEditor();
+					setCreated(!previousName);
+				}
+			}
 		);
 	}
 
@@ -376,7 +390,16 @@ function ModelsEditorPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{created ? (
+				<StatusBanner state="ok" title="Model added">
+					<NextSteps
+						steps={['playground', 'keys', 'clientSetup']}
+						docs="documentation/llm/about/"
+					/>
+				</StatusBanner>
+			) : saved ? (
+				<StatusBanner state="ok" title="Configuration saved" />
+			) : null}
 
 			<Panel>
 				{isLoading ? (

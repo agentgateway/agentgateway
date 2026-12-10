@@ -20,6 +20,7 @@ import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
+import { NextSteps } from '@/components/NextSteps';
 import {
 	ConfirmDialog,
 	Drawer,
@@ -450,6 +451,10 @@ export function KeysPage() {
 				>
 					<p>This key will not be shown again. Copy it now.</p>
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
+					<NextSteps
+						steps={['playground', 'clientSetup']}
+						docs="documentation/configuration/security/authentication/apikey-authn/"
+					/>
 				</ConfirmDialog>
 			) : null}
 			{disablePolicyOpen ? (
