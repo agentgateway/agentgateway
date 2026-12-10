@@ -1,24 +1,47 @@
-import { FileCode2, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { Bot, FileCode2, KeyRound, ShieldCheck } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 
-import { useMergedEdits } from '@/components/EditorContracts';
+import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
+import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
 import {
-	emptyPassthroughDraft,
-	type PassthroughDraft,
 	PassthroughFields,
 	passthroughDraftFromValue,
 	passthroughDraftToValue
 } from '@/policies/backendAuth/passthrough';
-import { toYamlText } from '@/policies/policyUtils';
+import { isRecord, toYamlText } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 
-type AuthKind = 'passthrough' | 'raw';
+// Each structured method: how to read its draft from the method's value, write
+// it back, and edit it.
+const methods = {
+	passthrough: {
+		from: (value: unknown) => passthroughDraftFromValue(isRecord(value) ? value : {}),
+		to: (draft: ReturnType<typeof passthroughDraftFromValue>) => ({
+			passthrough: passthroughDraftToValue(draft)
+		}),
+		Fields: PassthroughFields
+	},
+	key: {
+		from: keyDraftFrom,
+		to: (draft: ReturnType<typeof keyDraftFrom>) => ({ key: keyDraftToValue(draft) }),
+		Fields: KeyFields
+	},
+	copilot: {
+		from: () => null,
+		to: () => 'copilot',
+		Fields: () => null
+	}
+};
 
-const authKindOptions: Array<EnumSelectorOption<AuthKind>> = [
+type Method = keyof typeof methods;
+type AuthKind = Method | 'raw';
+type Drafts = { [M in Method]: ReturnType<(typeof methods)[M]['from']> };
+
+const kindOptions: Array<EnumSelectorOption<AuthKind>> = [
 	{
 		value: 'passthrough',
 		label: 'Passthrough',
@@ -26,15 +49,22 @@ const authKindOptions: Array<EnumSelectorOption<AuthKind>> = [
 		icon: <ShieldCheck size={16} />
 	},
 	{
-		// "Raw YAML" is a permanent option, not just a fallback for shapes the
-		// structured editors can't handle: it keeps schema-autocompleted YAML
-		// authoring available for every method that doesn't have a structured
-		// editor yet (key, gcp, aws, azure, copilot, oauth, crossAppAccess), and
-		// stays as the escape hatch even once those land.
+		value: 'key',
+		label: 'API key',
+		description: 'Send a secret, or a value computed from the request.',
+		icon: <KeyRound size={16} />
+	},
+	{
+		value: 'copilot',
+		label: 'GitHub Copilot',
+		description: 'Authenticate to GitHub Copilot.',
+		icon: <Bot size={16} />
+	},
+	{
 		value: 'raw',
 		label: 'Raw YAML',
 		description:
-			'Edit the policy YAML directly, with schema autocompletion — for methods without a structured editor yet: key, AWS, GCP, Azure, Copilot, OAuth, cross-app access.',
+			'Edit the policy YAML directly, with schema autocompletion. Use for AWS, GCP, Azure, JWT signing, OAuth token exchange, and cross-app access.',
 		icon: <FileCode2 size={16} />
 	}
 ];
@@ -46,27 +76,21 @@ export function BackendAuthPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: BackendAuth) => void;
 }) {
-	const [initial] = useState(() => draftFromBackendAuth(props.backendAuth));
-	const [kind, setKind] = useState<AuthKind>(initial.kind);
-	const [passthrough, setPassthrough] = useState<PassthroughDraft>(initial.passthrough);
+	const [kind, setKind] = useState<AuthKind>(() => kindOf(props.backendAuth));
+	const [drafts, setDrafts] = useState<Drafts>(() => draftsFrom(props.backendAuth));
 	const [yamlText, setYamlText] = useState(() => initialYamlText(props.backendAuth));
 	const [error, setError] = useState<string | null>(null);
 
-	// Deliberately validates/autocompletes against the canonical BackendAuth
-	// schema, not the BackendAuthCompat shim. The proxy still accepts the legacy
-	// `key: <string|{file}>` shorthand, but the editor flags it so users are
-	// steered toward the current `key.value` form — don't switch this to Compat.
+	// Validates against the canonical BackendAuth schema, which flags the legacy
+	// `key: <string|{file}>` shorthand the gateway still accepts.
 	const schema = props.help.node(['$defs', 'BackendAuth']);
-	const passthroughPreview = {
-		passthrough: passthroughDraftToValue(passthrough)
-	} as BackendAuth;
 	const merged = useMergedEdits(
 		props.backendAuth,
-		kind === 'passthrough' ? passthroughPreview : parseOrUndefined(yamlText)
+		kind === 'raw' ? parseOrUndefined(yamlText) : authValue(kind, drafts)
 	);
 
 	function save() {
-		if (kind === 'passthrough') {
+		if (kind !== 'raw') {
 			props.onSave(merged.value as BackendAuth);
 			return;
 		}
@@ -92,6 +116,7 @@ export function BackendAuthPolicyEditor(props: {
 				save();
 			}}
 		>
+			{kind === 'raw' ? null : <LostFieldsWarning lost={merged.lost} />}
 			<FieldGroup
 				label="Auth method"
 				tooltip={props.help.definition(
@@ -102,7 +127,7 @@ export function BackendAuthPolicyEditor(props: {
 				<EnumSelector
 					ariaLabel="Auth method"
 					value={kind}
-					options={authKindOptions}
+					options={kindOptions}
 					onChange={next => {
 						setKind(next);
 						setError(null);
@@ -110,9 +135,7 @@ export function BackendAuthPolicyEditor(props: {
 				/>
 			</FieldGroup>
 
-			{kind === 'passthrough' ? (
-				<PassthroughFields value={passthrough} help={props.help} onChange={setPassthrough} />
-			) : (
+			{kind === 'raw' ? (
 				<>
 					{error ? (
 						<StatusBanner state="bad" title="Invalid YAML">
@@ -137,9 +160,60 @@ export function BackendAuthPolicyEditor(props: {
 						/>
 					</FieldGroup>
 				</>
+			) : (
+				<MethodFields
+					kind={kind}
+					drafts={drafts}
+					help={props.help}
+					onChange={next => setDrafts(current => ({ ...current, [kind]: next }))}
+				/>
 			)}
 		</form>
 	);
+}
+
+function MethodFields<M extends Method>(props: {
+	kind: M;
+	drafts: Drafts;
+	help: SchemaHelp;
+	onChange: (next: Drafts[M]) => void;
+}) {
+	const Fields = methods[props.kind].Fields as (props: {
+		value: Drafts[M];
+		help: SchemaHelp;
+		onChange: (next: Drafts[M]) => void;
+	}) => ReactNode;
+	return <Fields value={props.drafts[props.kind]} help={props.help} onChange={props.onChange} />;
+}
+
+// The method a value configures: the string `copilot`, or the object's one key
+// besides the shared `credentials`.
+function methodOf(value: unknown): string | undefined {
+	if (value === 'copilot') return 'copilot';
+	if (!isRecord(value)) return undefined;
+	return Object.keys(value).find(key => key !== 'credentials');
+}
+
+// A new policy opens on passthrough; a method without a form opens as raw YAML.
+function kindOf(value: unknown): AuthKind {
+	if (value === null || value === undefined) return 'passthrough';
+	const method = methodOf(value);
+	return method && method in methods ? (method as Method) : 'raw';
+}
+
+function draftsFrom(value: unknown): Drafts {
+	const method = methodOf(value);
+	const own = (name: Method) => (method === name && isRecord(value) ? value[name] : undefined);
+	return {
+		passthrough: methods.passthrough.from(own('passthrough')),
+		key: methods.key.from(own('key')),
+		copilot: methods.copilot.from()
+	};
+}
+
+function authValue(kind: Method, drafts: Drafts): unknown {
+	const method = methods[kind] as { to: (draft: unknown) => unknown };
+	return method.to(drafts[kind]);
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -148,33 +222,6 @@ function isEmptyValue(value: unknown): boolean {
 
 function initialYamlText(value: unknown) {
 	return isEmptyValue(value) ? '' : toYamlText(value);
-}
-
-// -- Draft parsing --
-
-type Draft = { kind: AuthKind; passthrough: PassthroughDraft };
-
-// A brand-new policy (null/undefined) opens in the passthrough form. Anything
-// already configured opens in the editor that can represent it: a recognized
-// passthrough shape gets the structured form, everything else (key, gcp, aws,
-// azure, the string-valued `copilot`, oauth, crossAppAccess) opens in the Raw
-// YAML editor, which round-trips the value untouched, until its own structured
-// editor lands in a follow-up PR.
-function draftFromBackendAuth(value: BackendAuth | null | undefined): Draft {
-	if (value && typeof value === 'object') {
-		const v = value as Record<string, unknown>;
-		if (v.passthrough !== undefined) {
-			return {
-				kind: 'passthrough',
-				passthrough: passthroughDraftFromValue(v.passthrough as Record<string, unknown>)
-			};
-		}
-		return { kind: 'raw', passthrough: emptyPassthroughDraft() };
-	}
-	return {
-		kind: value === null || value === undefined ? 'passthrough' : 'raw',
-		passthrough: emptyPassthroughDraft()
-	};
 }
 
 function parseOrUndefined(text: string) {
