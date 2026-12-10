@@ -321,7 +321,7 @@ function ProviderEditor(props: {
 	const preview = merged.value;
 	const invalidApiKey = invalidProviderApiKey(provider.params?.apiKey);
 	const providerApiKeyError =
-		saveAttempted && invalidApiKey ? 'Enter a value, or choose Unset.' : null;
+		saveAttempted && invalidApiKey ? 'Enter an API key, or choose No API key.' : null;
 
 	function save() {
 		setSaveAttempted(true);

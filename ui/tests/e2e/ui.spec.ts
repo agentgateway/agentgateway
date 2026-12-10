@@ -625,7 +625,7 @@ test('dropdown menu stays on screen at the right edge', async ({ page }) => {
 test('dropdown menu in a drawer', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
 	await page.goto('/llm/models');
-	await page.getByRole('button', { name: 'Add model' }).first().click();
+	await page.getByRole('button', { name: 'Edit model' }).first().click();
 	const provider = page.getByRole('combobox', { name: 'Provider', exact: true });
 	const menu = page.locator('.custom-select-menu:visible');
 	const trigger = page.locator('.custom-select').filter({ has: provider });
@@ -664,8 +664,12 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 	await page.goto('/llm/models');
 
 	await page.getByRole('button', { name: 'Add model' }).first().click();
-	await page.getByRole('combobox', { name: 'Provider' }).click();
-	await page.getByRole('option', { name: 'openai-shared configured' }).click();
+	await page.locator('.provider-tile', { hasText: 'openai-shared' }).click();
+	await page.getByRole('button', { name: 'Continue' }).click();
+	await page
+		.locator('label')
+		.filter({ has: page.getByRole('radio', { name: 'Custom', exact: true }) })
+		.click();
 	await page.getByLabel('Incoming model match').fill('  my-model ');
 	await page
 		.locator('label')

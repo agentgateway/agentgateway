@@ -2,6 +2,7 @@ import { createLink } from '@tanstack/react-router';
 import { Button, Input, InputNumber, Table, Tag } from 'antd';
 import {
 	Activity,
+	Check,
 	FileText,
 	GitBranch,
 	Pencil,
@@ -563,6 +564,12 @@ function ModelsEditorPage() {
 					initial={activeEditing.model}
 					databaseBacked={editingDatabaseModel}
 					providers={providers}
+					takenNames={[
+						...models
+							.filter(model => modelIdentity(model) !== activeEditing.previousId)
+							.map(model => model.name),
+						...virtualModels.map(model => model.name)
+					]}
 					help={help}
 					saving={saving}
 					saveError={saveError}
@@ -613,6 +620,8 @@ type ModelForm = ReturnType<typeof modelFormFrom>;
 // The form state for a model: from the saved config, or from raw mode. A model
 // without a name matches its provider's default name until one is entered.
 function modelFormFrom(model: LlmModel) {
+	const exposeMode = initialExposeMode(model, initialUpstreamMode(model));
+	const upstreamMode = exposeMode === 'all' ? 'strip' : initialUpstreamMode(model);
 	return {
 		// The model itself, for which policy sections start open.
 		source: model,
@@ -621,8 +630,8 @@ function modelFormFrom(model: LlmModel) {
 				? model
 				: { ...model, name: defaultIncomingModelMatch(model.provider) },
 		autoModelMatch: !model.name,
-		// The provider's default name strips its prefix, as when a provider is picked.
-		upstreamMode: !model.name && model.provider ? 'strip' : initialUpstreamMode(model),
+		exposeMode,
+		upstreamMode,
 		explicitModel: model.params?.model ?? '',
 		customModelExpression: model.transformation?.model ?? 'llmRequest.model',
 		transformation: expressionMap(model.transformation),
@@ -641,6 +650,8 @@ function ModelEditor(props: {
 	initial: LlmModel;
 	databaseBacked: boolean;
 	providers: LlmProvider[];
+	// Names of the other models and virtual models, which this one cannot reuse.
+	takenNames: string[];
 	previousId?: string;
 	help: SchemaHelp;
 	saving: boolean;
@@ -653,6 +664,7 @@ function ModelEditor(props: {
 	const {
 		source,
 		model,
+		exposeMode,
 		upstreamMode,
 		explicitModel,
 		customModelExpression,
@@ -668,10 +680,17 @@ function ModelEditor(props: {
 	} = form;
 	const [policyError, setPolicyError] = useState<string | null>(null);
 	const [saveAttempted, setSaveAttempted] = useState(false);
+	// A new model is set up in steps; an existing one is edited in a single form.
+	const wizard = !props.previousId;
+	const [step, setStep] = useState<ModelStepNumber>(() =>
+		providerReferenceName(props.initial.provider) ? 3 : props.initial.provider ? 2 : 1
+	);
+	const [reached, setReached] = useState<ModelStepNumber>(step);
 	const warnings = modelWarnings(model);
 	const invalidApiKey = invalidProviderApiKey(model.params?.apiKey);
+	const nameTaken = props.takenNames.includes(model.name.trim());
 	const providerApiKeyError =
-		saveAttempted && invalidApiKey ? 'Enter a value, or choose Unset.' : null;
+		saveAttempted && invalidApiKey ? 'Enter an API key, or choose No API key.' : null;
 	const policyPatch = buildModelPolicyPatch({
 		transformation,
 		finalTransformation,
@@ -711,10 +730,53 @@ function ModelEditor(props: {
 		setForm(current => ({ ...current, ...patch }));
 	}
 
+	function setExposeMode(next: ExposeMode) {
+		if (next === 'all') {
+			update({
+				exposeMode: next,
+				autoModelMatch: true,
+				upstreamMode: 'strip',
+				model: { ...model, name: defaultIncomingModelMatch(model.provider) }
+			});
+		} else if (next === 'single') {
+			update({
+				exposeMode: next,
+				autoModelMatch: false,
+				upstreamMode: 'incoming',
+				model: { ...model, name: isWildcardModelName(model.name) ? '' : model.name }
+			});
+		} else {
+			update({ exposeMode: next });
+		}
+	}
+
+	function openStep(next: ModelStepNumber) {
+		setStep(next);
+		setReached(current => (next > current ? next : current));
+	}
+
+	function continueToModels() {
+		setSaveAttempted(true);
+		if (invalidApiKey) return;
+		setSaveAttempted(false);
+		openStep(3);
+	}
+
+	// The section holding a field that blocks saving.
+	function blockingStep(): ModelStepNumber | null {
+		if (!preview?.provider) return 1;
+		if (invalidApiKey) return 2;
+		if (nameTaken || !model.name.trim()) return 3;
+		return null;
+	}
+
 	function save() {
 		setSaveAttempted(true);
-		if (!preview?.provider) return;
-		if (invalidApiKey) return;
+		const blocking = blockingStep();
+		if (blocking) {
+			if (wizard) openStep(blocking);
+			return;
+		}
 		if (policyPatch.error) {
 			setPolicyError(policyPatch.error);
 			return;
@@ -725,8 +787,11 @@ function ModelEditor(props: {
 
 	function validateBeforeDiff() {
 		setSaveAttempted(true);
-		if (!preview?.provider) return false;
-		if (invalidApiKey) return false;
+		const blocking = blockingStep();
+		if (blocking) {
+			if (wizard) openStep(blocking);
+			return false;
+		}
 		if (policyPatch.error) {
 			setPolicyError(policyPatch.error);
 			return false;
@@ -734,6 +799,180 @@ function ModelEditor(props: {
 		setPolicyError(null);
 		return true;
 	}
+
+	function providerEditor(section?: 'provider' | 'credentials') {
+		return (
+			<ProviderConfigEditor
+				section={section}
+				provider={model.provider}
+				params={model.params}
+				auth={model.auth}
+				providers={props.providers}
+				help={props.help}
+				apiKeyError={providerApiKeyError}
+				onProviderChange={(provider, params) => {
+					if (step === 1) setReached(1);
+					setForm(current => {
+						const currentDefault = defaultIncomingModelMatch(current.model.provider);
+						const nextDefault = defaultIncomingModelMatch(provider);
+						const all = current.exposeMode === 'all';
+						const shouldUseDefault =
+							all ||
+							current.autoModelMatch ||
+							!current.model.name.trim() ||
+							current.model.name === currentDefault;
+						return {
+							...current,
+							autoModelMatch: current.autoModelMatch || shouldUseDefault,
+							upstreamMode:
+								all || (!props.previousId && shouldUseDefault && stripPrefixCandidate(nextDefault))
+									? 'strip'
+									: current.upstreamMode,
+							model: {
+								...current.model,
+								provider,
+								params,
+								name: shouldUseDefault ? nextDefault : current.model.name
+							}
+						};
+					});
+				}}
+				onParamsChange={params =>
+					setForm(current => ({ ...current, model: { ...current.model, params } }))
+				}
+				onAuthChange={auth =>
+					setForm(current => ({ ...current, model: { ...current.model, auth } }))
+				}
+			/>
+		);
+	}
+
+	const modelFields = (
+		<>
+			{nameTaken ? (
+				<div className="model-warning-block">
+					<StatusBanner state="bad" title={`A model named ${model.name.trim()} already exists`}>
+						Edit that model instead, or choose One model or Custom to use a different name.
+					</StatusBanner>
+				</div>
+			) : null}
+			<FieldGroup label="Models" tooltip="Which models clients can request through this entry.">
+				<SegmentedControl<ExposeMode>
+					ariaLabel="Models"
+					value={exposeMode}
+					options={[
+						{ value: 'all', label: 'All models' },
+						{ value: 'single', label: 'One model' },
+						{ value: 'custom', label: 'Custom' }
+					]}
+					onChange={setExposeMode}
+				/>
+			</FieldGroup>
+			{exposeMode === 'all' ? (
+				<p className="model-expose-summary">
+					Clients can use any model from this provider by adding the{' '}
+					<code>{stripPrefixCandidate(model.name)}</code> prefix, for example{' '}
+					<code>{stripPrefixCandidate(model.name)}&lt;model&gt;</code>.
+				</p>
+			) : null}
+			{exposeMode === 'single' ? (
+				<Field
+					label="Model name"
+					path="name"
+					tooltip="The provider's model name. Clients request it by this name."
+				>
+					<CatalogModelSelector
+						ariaLabel="Model name"
+						value={model.name}
+						provider={model.provider ? catalogProviderName(model.provider, props.providers) : null}
+						onChange={name => update({ model: { ...model, name } })}
+					/>
+				</Field>
+			) : null}
+			{exposeMode === 'custom' ? (
+				<>
+					<details className="schema-details model-help-details">
+						<summary>Help</summary>
+						<div className="model-help-copy">
+							<p>
+								Agentgateway routes requests by matching an incoming model name, and then sending it
+								to the configured model. The outgoing model can be passed through from the incoming
+								model, be transformed, or be a static model.
+							</p>
+							<p>Some examples:</p>
+							<ul>
+								<li>
+									Match <code>fast</code> and send to <code>gpt-mini</code>.
+								</li>
+								<li>
+									Match <code>*</code> and forward the model as-is.
+								</li>
+								<li>
+									Match <code>openai/*</code> and strip the <code>openai/</code> prefix, forwarding
+									the remaining model as-is.
+								</li>
+							</ul>
+						</div>
+					</details>
+
+					<div className="form-grid">
+						<Field
+							label="Incoming model match"
+							path="name"
+							tooltip={props.help.field<LlmModel>(
+								'LocalLLMModels',
+								'name',
+								'The model name matched from incoming requests. Use an exact name like gpt-4.1-mini or a wildcard like openai/*.'
+							)}
+						>
+							<Input
+								value={model.name}
+								onChange={event => {
+									const name = event.target.value;
+									update({
+										model: { ...model, name },
+										autoModelMatch:
+											!name.trim() || name === defaultIncomingModelMatch(model.provider)
+									});
+								}}
+								placeholder={
+									model.provider ? defaultIncomingModelMatch(model.provider) : 'openai/*'
+								}
+							/>
+						</Field>
+						<Field
+							label="Display name"
+							path="displayName"
+							tooltip={props.help.field<LlmModel>(
+								'LocalLLMModels',
+								'displayName',
+								'Optional label for lists and pickers. Matching still uses the incoming model match.'
+							)}
+						>
+							<Input
+								value={model.displayName ?? ''}
+								onChange={event =>
+									update({ model: { ...model, displayName: event.target.value || undefined } })
+								}
+								placeholder="Defaults to the model match"
+							/>
+						</Field>
+					</div>
+					<UpstreamModelFields
+						mode={upstreamMode}
+						explicitModel={explicitModel}
+						customModelExpression={customModelExpression}
+						gatewayModelName={model.name}
+						provider={model.provider ? catalogProviderName(model.provider, props.providers) : null}
+						help={props.help}
+						setMode={value => update({ upstreamMode: value })}
+						setExplicitModel={value => update({ explicitModel: value })}
+						setCustomModelExpression={value => update({ customModelExpression: value })}
+					/>
+				</>
+			) : null}
+		</>
+	);
 
 	return (
 		<Drawer
@@ -760,6 +999,7 @@ function ModelEditor(props: {
 					}}
 					diffTitle="Model resource diff"
 					saveLabel="Save model"
+					saveDisabled={wizard && reached < 3}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={save}
@@ -771,163 +1011,107 @@ function ModelEditor(props: {
 				<UnsupportedInForm supports="either a fixed upstream model or a model transformation" />
 			) : null}
 			<LostFieldsWarning lost={merged.lost} />
-			<details className="schema-details model-help-details">
-				<summary>Help</summary>
-				<div className="model-help-copy">
-					<p>
-						Agentgateway routes requests by matching an incoming model name, and then sending it to
-						the configured model. The outgoing model can be passed through from the incoming model,
-						be transformed, or be a static model.
-					</p>
-					<p>Some examples:</p>
-					<ul>
-						<li>
-							Match <code>fast</code> and send to <code>gpt-mini</code>.
-						</li>
-						<li>
-							Match <code>*</code> and forward the model as-is.
-						</li>
-						<li>
-							Match <code>openai/*</code> and strip the <code>openai/</code> prefix, forwarding the
-							remaining model as-is.
-						</li>
-					</ul>
-				</div>
-			</details>
-
-			<div className="form-grid">
-				<Field
-					label="Incoming model match"
-					path="name"
-					tooltip={props.help.field<LlmModel>(
-						'LocalLLMModels',
-						'name',
-						'The model name matched from incoming requests. Use an exact name like gpt-4.1-mini or a wildcard like openai/*.'
-					)}
-				>
-					<Input
-						value={model.name}
-						onChange={event => {
-							const name = event.target.value;
-							update({
-								model: { ...model, name },
-								autoModelMatch: !name.trim() || name === defaultIncomingModelMatch(model.provider)
-							});
-						}}
-						placeholder={model.provider ? defaultIncomingModelMatch(model.provider) : 'openai/*'}
-					/>
-				</Field>
-				<Field
-					label="Display name"
-					path="displayName"
-					tooltip={props.help.field<LlmModel>(
-						'LocalLLMModels',
-						'displayName',
-						'Optional label for lists and pickers. Matching still uses the incoming model match.'
-					)}
-				>
-					<Input
-						value={model.displayName ?? ''}
-						onChange={event =>
-							update({ model: { ...model, displayName: event.target.value || undefined } })
-						}
-						placeholder="Defaults to the model match"
-					/>
-				</Field>
-			</div>
-
-			<ProviderConfigEditor
-				provider={model.provider}
-				params={model.params}
-				auth={model.auth}
-				providers={props.providers}
-				help={props.help}
-				apiKeyError={providerApiKeyError}
-				onProviderChange={(provider, params) =>
-					setForm(current => {
-						const currentDefault = defaultIncomingModelMatch(current.model.provider);
-						const nextDefault = defaultIncomingModelMatch(provider);
-						const shouldUseDefault =
-							current.autoModelMatch ||
-							!current.model.name.trim() ||
-							current.model.name === currentDefault;
-						return {
-							...current,
-							autoModelMatch: current.autoModelMatch || shouldUseDefault,
-							upstreamMode:
-								!props.previousId && shouldUseDefault && stripPrefixCandidate(nextDefault)
-									? 'strip'
-									: current.upstreamMode,
-							model: {
-								...current.model,
-								provider,
-								params,
-								name: shouldUseDefault ? nextDefault : current.model.name
-							}
-						};
-					})
-				}
-				onParamsChange={params =>
-					setForm(current => ({ ...current, model: { ...current.model, params } }))
-				}
-				onAuthChange={auth =>
-					setForm(current => ({ ...current, model: { ...current.model, auth } }))
-				}
-			/>
-
-			{providerSelected ? (
+			{wizard ? (
 				<>
-					<UpstreamModelFields
-						mode={upstreamMode}
-						explicitModel={explicitModel}
-						customModelExpression={customModelExpression}
-						gatewayModelName={model.name}
-						provider={model.provider ? catalogProviderName(model.provider, props.providers) : null}
-						help={props.help}
-						setMode={value => update({ upstreamMode: value })}
-						setExplicitModel={value => update({ explicitModel: value })}
-						setCustomModelExpression={value => update({ customModelExpression: value })}
-					/>
-
-					<CollapsiblePolicySection
-						icon={<SlidersHorizontal size={17} />}
-						title="Advanced"
-						description="Match conditions and model-specific policies"
+					<ModelStep
+						number={1}
+						title="Provider"
+						open={step === 1}
+						done={providerSelected && reached > 1}
+						summary={
+							model.provider ? (
+								<>
+									<ProviderIcon provider={providerLabel(model.provider) as ProviderName} />
+									{providerReferenceName(model.provider) ??
+										providerDisplayName(providerLabel(model.provider))}
+								</>
+							) : null
+						}
+						onOpen={() => openStep(1)}
 					>
-						<div className="policy-editor-stack">
-							<ModelMatchesEditor
-								matches={model.matches ?? []}
-								onChange={matches => update({ model: { ...model, matches } })}
-							/>
-
-							<ModelPoliciesInline
-								model={source}
-								help={props.help}
-								transformation={transformation}
-								finalTransformation={finalTransformation}
-								health={health}
-								defaultsText={defaultsText}
-								overridesText={overridesText}
-								requestHeaders={requestHeaders}
-								responseHeaders={responseHeaders}
-								promptCaching={promptCaching}
-								authorization={authorization}
-								setTransformation={value => update({ transformation: value })}
-								setFinalTransformation={value => update({ finalTransformation: value })}
-								setHealth={value => update({ health: value })}
-								setDefaultsText={value => update({ defaultsText: value })}
-								setOverridesText={value => update({ overridesText: value })}
-								setRequestHeaders={value => update({ requestHeaders: value })}
-								setResponseHeaders={value => update({ responseHeaders: value })}
-								setPromptCaching={value => update({ promptCaching: value })}
-								setAuthorization={value => update({ authorization: value })}
-							/>
+						{providerEditor('provider')}
+						<div className="model-step-actions">
+							<Button
+								type="primary"
+								disabled={!providerSelected}
+								onClick={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
+							>
+								Continue
+							</Button>
 						</div>
-					</CollapsiblePolicySection>
+					</ModelStep>
+					<ModelStep
+						number={2}
+						title="Connect"
+						open={step === 2}
+						done={reached > 2}
+						locked={Boolean(providerReferenceName(model.provider))}
+						summary={credentialSummary(model)}
+						onOpen={() => openStep(2)}
+					>
+						{providerEditor('credentials')}
+						<div className="model-step-actions">
+							<Button type="primary" onClick={continueToModels}>
+								Continue
+							</Button>
+						</div>
+					</ModelStep>
+					<ModelStep
+						number={3}
+						title="Models"
+						open={step === 3}
+						done={reached > 2}
+						summary={<code>{model.name}</code>}
+						onOpen={() => openStep(3)}
+					>
+						{modelFields}
+					</ModelStep>
 				</>
+			) : (
+				<>
+					{providerEditor()}
+					{providerSelected ? modelFields : null}
+				</>
+			)}
+			{providerSelected && (!wizard || reached > 2) ? (
+				<CollapsiblePolicySection
+					icon={<SlidersHorizontal size={17} />}
+					title="Advanced"
+					description="Match conditions and model-specific policies"
+				>
+					<div className="policy-editor-stack">
+						<ModelMatchesEditor
+							matches={model.matches ?? []}
+							onChange={matches => update({ model: { ...model, matches } })}
+						/>
+
+						<ModelPoliciesInline
+							model={source}
+							help={props.help}
+							transformation={transformation}
+							finalTransformation={finalTransformation}
+							health={health}
+							defaultsText={defaultsText}
+							overridesText={overridesText}
+							requestHeaders={requestHeaders}
+							responseHeaders={responseHeaders}
+							promptCaching={promptCaching}
+							authorization={authorization}
+							setTransformation={value => update({ transformation: value })}
+							setFinalTransformation={value => update({ finalTransformation: value })}
+							setHealth={value => update({ health: value })}
+							setDefaultsText={value => update({ defaultsText: value })}
+							setOverridesText={value => update({ overridesText: value })}
+							setRequestHeaders={value => update({ requestHeaders: value })}
+							setResponseHeaders={value => update({ responseHeaders: value })}
+							setPromptCaching={value => update({ promptCaching: value })}
+							setAuthorization={value => update({ authorization: value })}
+						/>
+					</div>
+				</CollapsiblePolicySection>
 			) : null}
 
-			{providerSelected && warnings.length ? (
+			{providerSelected && warnings.length && (!wizard || saveAttempted) ? (
 				<div className="model-warning-block">
 					<StatusBanner state="warn" title="Model warnings">
 						<ul>
@@ -948,6 +1132,48 @@ function ModelEditor(props: {
 }
 
 type UpstreamModelMode = 'incoming' | 'explicit' | 'strip' | 'custom';
+type ModelStepNumber = 1 | 2 | 3;
+
+function ModelStep(props: {
+	number: ModelStepNumber;
+	title: string;
+	open: boolean;
+	done: boolean;
+	locked?: boolean;
+	summary?: ReactNode;
+	onOpen: () => void;
+	children: ReactNode;
+}) {
+	const folded = !props.open && props.done;
+	return (
+		<section className={['model-step', props.open ? 'open' : null].filter(Boolean).join(' ')}>
+			<div className="model-step-header">
+				<span className={['model-step-number', folded ? 'done' : null].filter(Boolean).join(' ')}>
+					{folded ? <Check size={14} /> : props.number}
+				</span>
+				<h3>{props.title}</h3>
+				{folded ? <span className="model-step-summary">{props.summary}</span> : null}
+				{folded && !props.locked ? (
+					<Button size="small" onClick={props.onOpen}>
+						Edit
+					</Button>
+				) : null}
+			</div>
+			{props.open ? <div className="model-step-body">{props.children}</div> : null}
+		</section>
+	);
+}
+
+function credentialSummary(model: LlmModel) {
+	const reference = providerReferenceName(model.provider);
+	if (reference) return `Uses ${reference} credentials`;
+	const key = model.params?.apiKey;
+	if (typeof key === 'string') return key.startsWith('$') ? `Env var ${key.slice(1)}` : 'API key';
+	if (key && typeof key === 'object' && 'file' in key) return `File ${key.file}`;
+	if (model.auth) return 'Custom credentials';
+	return 'No API key';
+}
+type ExposeMode = 'all' | 'single' | 'custom';
 
 function UpstreamModelFields(props: {
 	mode: UpstreamModelMode;
@@ -1930,6 +2156,15 @@ function initialUpstreamMode(model: LlmModel): UpstreamModelMode {
 		return 'strip';
 	if (expression) return 'custom';
 	return 'incoming';
+}
+
+function initialExposeMode(model: LlmModel, upstreamMode: UpstreamModelMode): ExposeMode {
+	if (model.displayName || (model.params?.model && model.transformation?.model)) return 'custom';
+	if (!model.name) return 'all';
+	if (model.name === defaultIncomingModelMatch(model.provider) && upstreamMode === 'strip')
+		return 'all';
+	if (!isWildcardModelName(model.name) && upstreamMode === 'incoming') return 'single';
+	return 'custom';
 }
 
 function stripPrefixCandidate(name: string) {
