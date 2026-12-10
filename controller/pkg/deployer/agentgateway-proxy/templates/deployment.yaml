@@ -6,7 +6,7 @@ metadata:
   name: {{ include "kgateway.gateway.fullname" . }}
   {{- with $gateway.gatewayAnnotations }}
   annotations:
-    {{- toYaml . | nindent 4 }}
+    {{- toJson . | nindent 4 }}
   {{- end }}
   labels:
     {{- include "kgateway.gateway.allLabels" . | nindent 4 }}
