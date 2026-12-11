@@ -481,6 +481,8 @@
 |`binds[].listeners[].routes[].policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`binds[].listeners[].routes[].policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`binds[].listeners[].routes[].policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`binds[].listeners[].routes[].policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`binds[].listeners[].routes[].policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`binds[].listeners[].routes[].policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`binds[].listeners[].routes[].policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`binds[].listeners[].routes[].policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -1607,6 +1609,8 @@
 |`binds[].listeners[].policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`binds[].listeners[].policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`binds[].listeners[].policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`binds[].listeners[].policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`binds[].listeners[].policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`binds[].listeners[].policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`binds[].listeners[].policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`binds[].listeners[].policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -2100,6 +2104,8 @@
 |`policies[].policy.apiKey.keys[].budgets[].limit.amount`|number||
 |`policies[].policy.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`policies[].policy.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`policies[].policy.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`policies[].policy.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`policies[].policy.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`policies[].policy.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`policies[].policy.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -3254,6 +3260,8 @@
 |`routeGroups[].routes[].policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`routeGroups[].routes[].policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`routeGroups[].routes[].policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`routeGroups[].routes[].policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`routeGroups[].routes[].policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`routeGroups[].routes[].policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`routeGroups[].routes[].policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`routeGroups[].routes[].policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -4340,6 +4348,8 @@
 |`gateways.*.listeners[].apiKey.keys[].budgets[].limit.amount`|number||
 |`gateways.*.listeners[].apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`gateways.*.listeners[].apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`gateways.*.listeners[].apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`gateways.*.listeners[].apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`gateways.*.listeners[].apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`gateways.*.listeners[].apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`gateways.*.listeners[].apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -4583,6 +4593,8 @@
 |`gateways.*.apiKey.keys[].budgets[].limit.amount`|number||
 |`gateways.*.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`gateways.*.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`gateways.*.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`gateways.*.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`gateways.*.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`gateways.*.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`gateways.*.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -4903,6 +4915,8 @@
 |`routes[].policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`routes[].policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`routes[].policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`routes[].policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`routes[].policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`routes[].policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`routes[].policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`routes[].policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -6268,6 +6282,8 @@
 |`llm.policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`llm.policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`llm.policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`llm.policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`llm.policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`llm.policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`llm.policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`llm.policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -6651,6 +6667,8 @@
 |`mcp.policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`mcp.policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`mcp.policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`mcp.policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`mcp.policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`mcp.policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`mcp.policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`mcp.policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -7185,6 +7203,8 @@
 |`mcp.endpoints[].policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`mcp.endpoints[].policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`mcp.endpoints[].policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`mcp.endpoints[].policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`mcp.endpoints[].policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`mcp.endpoints[].policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`mcp.endpoints[].policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`mcp.endpoints[].policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|
@@ -7536,6 +7556,8 @@
 |`ui.policies.apiKey.keys[].budgets[].limit.amount`|number||
 |`ui.policies.apiKey.keys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
 |`ui.policies.apiKey.keys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`ui.policies.apiKey.keys[].budgets[].window.calendar`|enum|Based on day it resets every midnight, based on week it resets every Monday at midnight, and<br>based on month it resets on the 1st of every month.<br>Possible values: `day`, `week`, `month`.|
+|`ui.policies.apiKey.keys[].budgets[].window.timeZone`|string|Time is reset according to this time zone. If time zone is not set, it would use UTC.|
 |`ui.policies.apiKey.keys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`ui.policies.apiKey.keys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`ui.policies.apiKey.mode`|enum|Controls whether requests must include a valid API key.<br>Possible values: `strict`, `optional`, `permissive`.|

@@ -734,7 +734,7 @@ function KeyEditor(props: {
 		budgets.some(
 			budget =>
 				!budget.name.trim() ||
-				(budget.window && !budget.window.rolling.trim()) ||
+				(budget.window && !budget.window.calendar && !budget.window.rolling?.trim()) ||
 				!Number.isFinite(budget.limit.amount) ||
 				budget.limit.amount < 0 ||
 				(budget.limit.unit === 'Tokens' && !Number.isInteger(budget.limit.amount))
@@ -1146,23 +1146,29 @@ function BudgetEditor(props: {
 												placeholder="monthly-spend"
 											/>
 										</Field>
-										<Field
-											label="Rolling window"
-											hint="Examples: 24h, 7d, or 30d. Leave empty for a budget that never resets."
-										>
-											<Input
-												value={budget.window?.rolling ?? ''}
-												onChange={event =>
-													updateBudget(index, {
-														...budget,
-														window: event.target.value.trim()
-															? { rolling: event.target.value }
-															: undefined
-													})
-												}
-												placeholder="30d"
-											/>
-										</Field>
+										{budget.window?.calendar ? (
+											<Field label="Calendar window" hint="Edit calendar windows in the config.">
+												<Input value={budgetWindowLabel(budget.window)} disabled />
+											</Field>
+										) : (
+											<Field
+												label="Rolling window"
+												hint="Examples: 24h, 7d, or 30d. Leave empty for a budget that never resets."
+											>
+												<Input
+													value={budget.window?.rolling ?? ''}
+													onChange={event =>
+														updateBudget(index, {
+															...budget,
+															window: event.target.value.trim()
+																? { rolling: event.target.value }
+																: undefined
+														})
+													}
+													placeholder="30d"
+												/>
+											</Field>
+										)}
 										<Field label="Limit amount">
 											<InputNumber
 												style={{ width: '100%' }}
@@ -1230,6 +1236,11 @@ function BudgetEditor(props: {
 	);
 }
 
+function budgetWindowLabel(window: NonNullable<VirtualApiKeyBudget['window']>) {
+	if (!window.calendar) return window.rolling ?? '';
+	return `calendar ${window.calendar} (${window.timeZone ?? 'UTC'})`;
+}
+
 function BudgetUsage(props: {
 	budget: VirtualApiKeyBudget;
 	live?: BudgetStatus;
@@ -1259,7 +1270,7 @@ function BudgetUsage(props: {
 									: `resets ${formatRelativeTime(new Date(live.window.end).toISOString())}`
 							}`
 						: `No usage recorded yet · ${
-								budget.window ? `${budget.window.rolling} rolling window` : 'never resets'
+								budget.window ? `${budgetWindowLabel(budget.window)} window` : 'never resets'
 							}`}
 				</span>
 			</div>
@@ -1428,7 +1439,7 @@ function BudgetSummary(props: {
 						content={`${budgetAmountLabel(used, budget.limit.unit)} of ${budgetAmountLabel(
 							budget.limit.amount,
 							budget.limit.unit
-						)} ${budget.window ? `per ${budget.window.rolling}` : 'total'}`}
+						)} ${budget.window ? `per ${budgetWindowLabel(budget.window)}` : 'total'}`}
 					>
 						<div className="key-budget-summary-row">
 							<span className="key-budget-summary-name">{budget.name}</span>

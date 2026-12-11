@@ -12,11 +12,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::cel::LLMContext;
 use crate::proxy::ProxyError;
-use crate::{apply, schema_de, serde_dur};
+use crate::{apply, schema_de, serde_dur_option};
 
+mod calendar;
 mod database;
 mod status;
 
+pub use calendar::CalendarPeriod;
+use chrono_tz::Tz;
 pub use status::{
 	BudgetStatus, BudgetStatusLimit, BudgetStatusResponse, BudgetStatusUsage, BudgetStatusWindow,
 };
@@ -32,8 +35,7 @@ struct BudgetCounter {
 	amount: Decimal,
 	pending: Decimal,
 	unit: Option<BudgetLimitUnit>,
-	/// [`UNBOUNDED_WINDOW`] for a budget without a window, whose usage never resets.
-	rolling: Duration,
+	schedule: WindowSchedule,
 	window_start: UnixDate,
 	window_end: UnixDate,
 	updated_at: UnixDate,
@@ -42,17 +44,14 @@ struct BudgetCounter {
 impl BudgetCounter {
 	fn configured(definition: &BudgetDefinition, now: UnixDate) -> anyhow::Result<Self> {
 		let budget = &definition.budget;
-		let rolling = budget
-			.window
-			.as_ref()
-			.map_or(UNBOUNDED_WINDOW, |window| window.rolling);
-		let (window_start, window_end) = budget_window(now, rolling)?;
+		let schedule = WindowSchedule::of(budget)?;
+		let (window_start, window_end) = schedule.window(now)?;
 		Ok(Self {
 			definition: Some(definition.clone()),
 			amount: Decimal::ZERO,
 			pending: Decimal::ZERO,
 			unit: Some(budget.limit.unit),
-			rolling,
+			schedule,
 			window_start,
 			window_end,
 			updated_at: now,
@@ -62,30 +61,32 @@ impl BudgetCounter {
 	/// Attaches the latest definition and resets runtime state if its window or unit changed.
 	fn configure(&mut self, definition: &BudgetDefinition, now: UnixDate) -> anyhow::Result<()> {
 		let budget = &definition.budget;
-		let rolling = budget
-			.window
-			.as_ref()
-			.map_or(UNBOUNDED_WINDOW, |window| window.rolling);
-		if now >= self.window_end || self.rolling != rolling || self.unit != Some(budget.limit.unit) {
-			(self.window_start, self.window_end) = budget_window(now, rolling)?;
+		let schedule = WindowSchedule::of(budget)?;
+		if now >= self.window_end
+			|| !schedule.matches(self.window_start, self.window_end)
+			|| self.unit != Some(budget.limit.unit)
+		{
+			(self.window_start, self.window_end) = schedule.window(now)?;
 			self.amount = Decimal::ZERO;
 			self.pending = Decimal::ZERO;
 			self.unit = Some(budget.limit.unit);
 			self.updated_at = now;
 		}
-		self.rolling = rolling;
+		self.schedule = schedule;
 		self.definition = Some(definition.clone());
 		Ok(())
 	}
 
-	/// Advances an expired counter to the epoch-aligned fixed window containing `now`. Counters
+	/// Advances an expired counter to the window containing `now`. Counters
 	/// without a window never expire.
 	fn refresh(&mut self, now: UnixDate) {
 		if now < self.window_end {
 			return;
 		}
-		(self.window_start, self.window_end) =
-			budget_window(now, self.rolling).expect("budget duration was validated");
+		(self.window_start, self.window_end) = self
+			.schedule
+			.window(now)
+			.expect("budget window was validated");
 		self.amount = Decimal::ZERO;
 		self.pending = Decimal::ZERO;
 		self.updated_at = now;
@@ -230,9 +231,83 @@ pub struct BudgetWindow {
 	/// Windows are aligned to the Unix epoch rather than starting with the first request: `1h`
 	/// follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day
 	/// periods rather than calendar months.
-	#[serde(with = "serde_dur")]
-	#[cfg_attr(feature = "schema", schemars(with = "String"))]
-	pub rolling: Duration,
+	#[serde(default, with = "serde_dur_option")]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	pub rolling: Option<Duration>,
+	/// Based on day it resets every midnight, based on week it resets every Monday at midnight, and
+	/// based on month it resets on the 1st of every month.
+	#[serde(default)]
+	pub calendar: Option<CalendarPeriod>,
+	/// Time is reset according to this time zone. If time zone is not set, it would use UTC.
+	#[serde(default)]
+	pub time_zone: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum WindowSchedule {
+	Unbounded,
+	Rolling(Duration),
+	Calendar(CalendarPeriod, Tz),
+}
+
+impl WindowSchedule {
+	fn of(budget: &Budget) -> anyhow::Result<Self> {
+		budget
+			.window
+			.as_ref()
+			.map_or(Ok(Self::Unbounded), BudgetWindow::schedule)
+	}
+
+	fn window(self, at: UnixDate) -> anyhow::Result<(UnixDate, UnixDate)> {
+		match self {
+			Self::Unbounded => budget_window(at, UNBOUNDED_WINDOW),
+			Self::Rolling(rolling) => budget_window(at, rolling),
+			Self::Calendar(period, time_zone) => calendar::calendar_window(at, period, time_zone),
+		}
+	}
+
+	fn matches(self, start: UnixDate, end: UnixDate) -> bool {
+		self
+			.window(start)
+			.is_ok_and(|window| window == (start, end))
+	}
+}
+
+impl BudgetWindow {
+	pub(crate) fn validate(&self) -> anyhow::Result<()> {
+		self.schedule().map(|_| ())
+	}
+
+	fn schedule(&self) -> anyhow::Result<WindowSchedule> {
+		match (self.rolling, self.calendar) {
+			(Some(rolling), None) => {
+				anyhow::ensure!(
+					self.time_zone.is_none(),
+					"budget timeZone can only be used with calendar windows"
+				);
+				let window_ms = rolling.as_millis();
+				anyhow::ensure!(
+					window_ms > 0,
+					"budget rolling windows must be greater than zero"
+				);
+				anyhow::ensure!(
+					window_ms <= i64::MAX as u128,
+					"budget rolling window is too large"
+				);
+				Ok(WindowSchedule::Rolling(rolling))
+			},
+			(None, Some(period)) => {
+				let time_zone = match &self.time_zone {
+					Some(name) => name
+						.parse()
+						.map_err(|_| anyhow::anyhow!("unknown budget timeZone {name:?}"))?,
+					None => Tz::UTC,
+				};
+				Ok(WindowSchedule::Calendar(period, time_zone))
+			},
+			_ => anyhow::bail!("budget windows must set exactly one of rolling or calendar"),
+		}
+	}
 }
 
 #[apply(schema_de!)]
@@ -449,13 +524,13 @@ impl BudgetPolicy {
 		let mut blocked = None;
 		for budget in &budgets.budgets {
 			let budget_id = budget_id(&budgets.api_key_id, budget);
-			let (used, window_end, rolling) = {
+			let (used, window_end, schedule) = {
 				let mut counter = self
 					.counters
 					.get_mut(&budget_id)
 					.context("budget counter was not registered")?;
 				counter.refresh(now);
-				(counter.amount, counter.window_end, counter.rolling)
+				(counter.amount, counter.window_end, counter.schedule)
 			};
 			let exceeded = used >= budget.limit.amount.decimal();
 			if exceeded {
@@ -487,7 +562,7 @@ impl BudgetPolicy {
 				&& blocked.is_none()
 			{
 				// Retry-After is whole seconds, rounded up from the remaining window duration.
-				let retry_after = (rolling != UNBOUNDED_WINDOW).then(|| {
+				let retry_after = (!matches!(schedule, WindowSchedule::Unbounded)).then(|| {
 					let remaining = (window_end - now).to_std().unwrap_or_default();
 					remaining
 						.as_secs()
@@ -739,7 +814,9 @@ CREATE TABLE budget_usage (
 				amount: BudgetAmount(Decimal::from(100)),
 			},
 			window: Some(BudgetWindow {
-				rolling: Duration::from_secs(60 * 60),
+				rolling: Some(Duration::from_secs(60 * 60)),
+				calendar: None,
+				time_zone: None,
 			}),
 			on_budget_exceeded: BudgetExceededAction::Block,
 		};
@@ -820,7 +897,9 @@ CREATE TABLE budget_usage (
 				amount: BudgetAmount(Decimal::ONE),
 			},
 			window: Some(BudgetWindow {
-				rolling: Duration::from_secs(60 * 60),
+				rolling: Some(Duration::from_secs(60 * 60)),
+				calendar: None,
+				time_zone: None,
 			}),
 			on_budget_exceeded: BudgetExceededAction::Block,
 		};
@@ -1039,7 +1118,9 @@ CREATE TABLE budget_usage (
 		// older window.
 		let mut rolling = budgets.budgets[0].clone();
 		rolling.window = Some(BudgetWindow {
-			rolling: Duration::from_secs(60 * 60),
+			rolling: Some(Duration::from_secs(60 * 60)),
+			calendar: None,
+			time_zone: None,
 		});
 		{
 			let mut counter = restarted.counters.get_mut(&budget_id).unwrap();
@@ -1055,6 +1136,72 @@ CREATE TABLE budget_usage (
 			restarted.counters.get(&budget_id).unwrap().amount,
 			Decimal::from(3)
 		);
+	}
+
+	#[tokio::test]
+	async fn calendar_usage_survives_a_restart() {
+		let pool = sqlx::sqlite::SqlitePoolOptions::new()
+			.max_connections(1)
+			.connect("sqlite::memory:")
+			.await
+			.unwrap();
+		let keys: crate::http::apikey::LocalAPIKeys = serde_json::from_value(serde_json::json!({
+			"keys": [{
+				"key": "sk-budget",
+				"metadata": {"name": "budgeted-key"},
+				"budgets": [{
+					"name": "monthly",
+					"limit": {"unit": "Tokens", "amount": 10},
+					"window": {"calendar": "month", "timeZone": "Asia/Karachi"},
+					"onBudgetExceeded": "Block"
+				}]
+			}]
+		}))
+		.unwrap();
+		let authentication = keys.compile().unwrap();
+		let budgets = authentication
+			.users
+			.values()
+			.find_map(|policy| policy.budgets.clone())
+			.unwrap();
+		let budget_id = budget_id(&budgets.api_key_id, &budgets.budgets[0]);
+		let policy = Arc::new(BudgetPolicy::default());
+		policy
+			.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
+			.await
+			.unwrap();
+		policy.register(&authentication, true).unwrap();
+		{
+			let mut counter = policy.counters.get_mut(&budget_id).unwrap();
+			counter.amount = Decimal::from(10);
+			counter.pending = Decimal::from(10);
+		}
+		policy.flush().await.unwrap();
+
+		let restarted = Arc::new(BudgetPolicy::default());
+		restarted
+			.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
+			.await
+			.unwrap();
+		restarted.register(&authentication, true).unwrap();
+		assert_eq!(
+			restarted.counters.get(&budget_id).unwrap().amount,
+			Decimal::from(10)
+		);
+		assert!(restarted.check(&budgets).unwrap().is_some());
+	}
+
+	#[test]
+	fn invalid_windows_are_rejected() {
+		for window in [
+			serde_json::json!({}),
+			serde_json::json!({"rolling": "1h", "calendar": "day"}),
+			serde_json::json!({"rolling": "1h", "timeZone": "UTC"}),
+			serde_json::json!({"calendar": "day", "timeZone": "Mars/Olympus"}),
+		] {
+			let parsed: BudgetWindow = serde_json::from_value(window.clone()).unwrap();
+			assert!(parsed.validate().is_err(), "{window}");
+		}
 	}
 
 	/// A stored window, a later write for another window, and the row that must remain.
@@ -1088,7 +1235,17 @@ CREATE TABLE budget_usage (
 		};
 		let kept = |stored| (stored, UPSERT_STORED_AMOUNT);
 		let replaced = |incoming| (incoming, UPSERT_INCOMING_AMOUNT);
+		let shifted_hour = (
+			hour.0 - Duration::from_secs(30 * 60),
+			hour.1 - Duration::from_secs(30 * 60),
+		);
 		vec![
+			case(
+				"earlier overlapping window of the same length replaces",
+				hour,
+				shifted_hour,
+				replaced(shifted_hour),
+			),
 			case(
 				"same window adds usage",
 				hour,

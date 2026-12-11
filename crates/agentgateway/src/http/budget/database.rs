@@ -9,7 +9,7 @@ use rust_decimal::prelude::ToPrimitive;
 
 use super::{
 	BudgetCounter, BudgetLimitUnit, BudgetPolicy, NANODOLLARS_PER_USD, PendingBudgetUsage,
-	PersistedBudgetUsage, UnixDate,
+	PersistedBudgetUsage, UNBOUNDED_WINDOW, UnixDate, WindowSchedule,
 };
 
 const FLUSH_INTERVAL: Duration = Duration::from_secs(5);
@@ -272,8 +272,12 @@ impl BudgetPolicy {
 				.iter()
 				.filter_map(|counter| {
 					let legacy_id = counter.definition.as_ref()?.legacy_id.clone()?;
-					let rolling = i64::try_from(counter.rolling.as_millis()).ok()?;
-					Some((legacy_id, counter.key().clone(), counter.unit?, rolling))
+					Some((
+						legacy_id,
+						counter.key().clone(),
+						counter.unit?,
+						counter.schedule,
+					))
 				})
 				.collect::<Vec<_>>();
 			// Only rows that were loaded. A configured budget under the key hash belongs to a key without
@@ -292,7 +296,7 @@ impl BudgetPolicy {
 			match pool {
 				crate::database::DatabasePool::Sqlite(pool) => {
 					let mut transaction = pool.begin().await?;
-					for (legacy_id, budget_id, unit, rolling) in &moves {
+					for (legacy_id, budget_id, unit, schedule) in &moves {
 						let row = sqlx::query_as::<_, (i64, i64, Option<String>, i64, i64)>(
 							"DELETE FROM budget_usage WHERE budget_id = ? \
 							RETURNING window_start, window_end, unit, used_amount, updated_at",
@@ -303,7 +307,10 @@ impl BudgetPolicy {
 						let Some((window_start, window_end, row_unit, used_amount, updated_at)) = row else {
 							continue;
 						};
-						if row_unit.as_deref() != Some(unit.as_str()) || window_end - window_start != *rolling {
+						let same_window = UnixDate::from_timestamp_millis(window_start)
+							.zip(UnixDate::from_timestamp_millis(window_end))
+							.is_some_and(|(start, end)| schedule.matches(start, end));
+						if row_unit.as_deref() != Some(unit.as_str()) || !same_window {
 							continue;
 						}
 						sqlx::query(SQLITE_UPSERT)
@@ -320,7 +327,7 @@ impl BudgetPolicy {
 				},
 				crate::database::DatabasePool::Postgres(pool) => {
 					let mut transaction = pool.begin().await?;
-					for (legacy_id, budget_id, unit, rolling) in &moves {
+					for (legacy_id, budget_id, unit, schedule) in &moves {
 						let row = sqlx::query_as::<_, (i64, i64, Option<String>, i64, i64)>(
 							"DELETE FROM budget_usage WHERE budget_id = $1 \
 							RETURNING window_start, window_end, unit, used_amount, updated_at",
@@ -331,7 +338,10 @@ impl BudgetPolicy {
 						let Some((window_start, window_end, row_unit, used_amount, updated_at)) = row else {
 							continue;
 						};
-						if row_unit.as_deref() != Some(unit.as_str()) || window_end - window_start != *rolling {
+						let same_window = UnixDate::from_timestamp_millis(window_start)
+							.zip(UnixDate::from_timestamp_millis(window_end))
+							.is_some_and(|(start, end)| schedule.matches(start, end));
+						if row_unit.as_deref() != Some(unit.as_str()) || !same_window {
 							continue;
 						}
 						sqlx::query(POSTGRES_UPSERT)
@@ -401,6 +411,15 @@ async fn migrate_postgres(pool: &sqlx::PgPool) -> anyhow::Result<()> {
 	}
 }
 
+impl WindowSchedule {
+	fn from_persisted(start: UnixDate, end: UnixDate) -> Self {
+		match (end - start).to_std().unwrap_or(Duration::ZERO) {
+			UNBOUNDED_WINDOW => Self::Unbounded,
+			rolling => Self::Rolling(rolling),
+		}
+	}
+}
+
 impl BudgetCounter {
 	fn from_persisted(row: &PersistedBudgetUsage) -> Self {
 		Self {
@@ -412,9 +431,7 @@ impl BudgetCounter {
 			},
 			pending: Decimal::ZERO,
 			unit: row.unit,
-			rolling: (row.window_end - row.window_start)
-				.to_std()
-				.unwrap_or(Duration::ZERO),
+			schedule: WindowSchedule::from_persisted(row.window_start, row.window_end),
 			window_start: row.window_start,
 			window_end: row.window_end,
 			updated_at: row.updated_at,
@@ -432,9 +449,7 @@ impl BudgetCounter {
 		self.refresh(now);
 		let row = row.filter(|row| {
 			row.window_end > now
-				&& (row.window_end - row.window_start)
-					.to_std()
-					.is_ok_and(|rolling| rolling == self.rolling)
+				&& self.schedule.matches(row.window_start, row.window_end)
 				&& row.unit == self.unit
 		});
 		let Some(row) = row else {

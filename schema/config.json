@@ -7878,12 +7878,40 @@
       "properties": {
         "rolling": {
           "description": "Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.\nWindows are aligned to the Unix epoch rather than starting with the first request: `1h`\nfollows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day\nperiods rather than calendar months.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "calendar": {
+          "description": "Based on day it resets every midnight, based on week it resets every Monday at midnight, and\nbased on month it resets on the 1st of every month.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalendarPeriod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeZone": {
+          "description": "Time is reset according to this time zone. If time zone is not set, it would use UTC.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "rolling"
+      "additionalProperties": false
+    },
+    "CalendarPeriod": {
+      "type": "string",
+      "enum": [
+        "day",
+        "week",
+        "month"
       ]
     },
     "BudgetExceededAction": {

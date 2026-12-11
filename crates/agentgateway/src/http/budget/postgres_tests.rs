@@ -312,7 +312,9 @@ async fn initialization_prunes_expired_rows_and_preloads_live_ones() {
 			amount: BudgetAmount(Decimal::from(100)),
 		},
 		window: Some(BudgetWindow {
-			rolling: Duration::from_secs(60 * 60),
+			rolling: Some(Duration::from_secs(60 * 60)),
+			calendar: None,
+			time_zone: None,
 		}),
 		on_budget_exceeded: BudgetExceededAction::Block,
 	};

@@ -63,6 +63,7 @@ bytes.workspace = true
 cookie.workspace = true
 cel.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 clocksource.workspace = true
 core_affinity.workspace = true
 crossbeam.workspace = true
