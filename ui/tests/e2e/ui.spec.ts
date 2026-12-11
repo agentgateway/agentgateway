@@ -807,7 +807,10 @@ test('walks the Connect a model goal from Home to Logs', async ({ page }) => {
 test('starts a teams goal from the header and finishes it from the live config', async ({
 	page
 }) => {
-	const gateway = await mockGateway(page, populatedConfig());
+	// Budgets need a database, so the goal shows only with one.
+	const config = populatedConfig() as { config: Record<string, unknown> };
+	config.config = { ...config.config, database: { url: 'sqlite:///tmp/gw.db' } };
+	const gateway = await mockGateway(page, config);
 	await page.goto('/llm/analytics');
 
 	await page.getByRole('button', { name: 'Goals', exact: true }).click();

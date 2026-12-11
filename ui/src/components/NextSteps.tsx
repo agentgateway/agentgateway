@@ -87,7 +87,9 @@ export function NextSteps(props: {
 					{flow && progress ? (
 						<span className="next-steps-goal">
 							{progress.next < 0
-								? 'Pick another goal'
+								? nextGoals.length
+									? 'Pick another goal'
+									: 'All goals done'
 								: `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`}
 						</span>
 					) : null}

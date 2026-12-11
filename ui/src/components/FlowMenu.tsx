@@ -31,7 +31,9 @@ import {
 	flowProgress,
 	flowStages,
 	flows,
+	shownFlows,
 	stepCheck,
+	stepVisitable,
 	suggestedFlows
 } from '@/flows';
 import {
@@ -65,6 +67,8 @@ export const flowIcons: Record<string, LucideIcon> = {
 
 // The MCP Policies step is about who can call which tools.
 const mcpAccessPolicies = ['mcpAuthorization', 'authorization'];
+// Search params that open a drawer on the pages goals visit.
+const drawerParams = ['key', 'server', 'guard'];
 // Model fields that change a gateway-wide policy for one model.
 const modelPolicyFields = [
 	'defaults',
@@ -157,7 +161,11 @@ function setGoalsOpen(open: boolean) {
 	notify();
 }
 
-function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined {
+function useFlowConfig(
+	enabled: boolean,
+	binds: boolean,
+	database: boolean
+): FlowConfig | undefined {
 	const options = { enabled };
 	const models = useConfigResourcesByKind('llm.model', options);
 	const virtualModels = useConfigResourcesByKind('llm.virtualModel', options);
@@ -198,10 +206,12 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 	const config: FlowConfig | undefined = loading
 		? undefined
 		: {
-				models:
-					unread(models) && unread(virtualModels)
-						? undefined
-						: (models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0),
+				// A hidden list may hold models, so a count of 0 is unknown.
+				models: (count =>
+					count === 0 && (unread(models) || unread(virtualModels)) ? undefined : count)(
+					(models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0)
+				),
+				database,
 				modelPolicies: readable(
 					models,
 					() =>
@@ -300,6 +310,8 @@ function useOpenPage() {
 			// Some pages change the hash behind the router, so a same-page open writes the URL itself.
 			// The popstate makes the router and the page's form re-read it.
 			const url = new URL(window.location.href);
+			// Other params stay; an open drawer the target doesn't ask for closes.
+			for (const name of drawerParams) url.searchParams.delete(name);
 			for (const [name, value] of Object.entries(target.search ?? {})) {
 				url.searchParams.set(name, value);
 			}
@@ -345,7 +357,8 @@ export function useFlow(loadConfig = false) {
 	);
 	const config = useFlowConfig(
 		available && (loadConfig || Boolean(stored) || Boolean(finishedHere)),
-		Boolean(runtime.data?.config?.binds)
+		Boolean(runtime.data?.config?.binds),
+		Boolean(runtime.data?.config?.database)
 	);
 	const { enable, ensureSurface, go, open } = useOpenPage();
 	const flow = available
@@ -363,7 +376,10 @@ export function useFlow(loadConfig = false) {
 		if (!stored || !active || !config) return;
 		const step = active.steps[flowProgress(active, config, stored.visited).next];
 		const visited =
-			step?.to === pathname && stepCheck(step, config) === undefined
+			step?.to === pathname &&
+			stepCheck(step, config) === undefined &&
+			stepVisitable(active, step, config) &&
+			!stored.visited.includes(pathname)
 				? [...stored.visited, pathname]
 				: stored.visited;
 		if (flowProgress(active, config, visited).next === -1) {
@@ -420,6 +436,8 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 	if (props.compact) {
 		// Goals wait for the config, so done ones never flash in; the row keeps its height.
 		const next = config ? suggested().slice(0, 3) : [];
+		// With every goal done, the header still lists them.
+		if (config && !next.length) return null;
 		return (
 			<section className="flow-menu compact" aria-label="Up next">
 				<strong>
@@ -450,7 +468,7 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 				<div key={stage.id} className="flow-stage">
 					<h3>{stage.title}</h3>
 					<div className="flow-card-grid">
-						{flows
+						{shownFlows(config)
 							.filter(flow => flow.stage === stage.id)
 							.map(flow => {
 								const Icon = flowIcons[flow.id];
@@ -495,7 +513,7 @@ function FlowSteps(props: { id?: string; flow: Flow; done: boolean[] }) {
 		<span id={props.id} className="flow-card-steps">
 			{props.flow.steps.map((step, index) => (
 				<span key={step.label} className={props.done[index] ? 'done' : undefined}>
-					{props.done[index] ? <Check size={12} aria-label="Done" /> : null}
+					{props.done[index] ? <Check size={12} role="img" aria-label="Done" /> : null}
 					{step.label}
 				</span>
 			))}
@@ -537,7 +555,8 @@ export function GoalsButton() {
 		setGoalsOpen(false);
 		trigger.current?.focus();
 	});
-	const flow = useFlow(open);
+	// The config loads up front, so the goals are ready when the panel opens.
+	const flow = useFlow(true);
 	const { config, enable, start, active, complete } = flow;
 	const [showSuggestions, setShowSuggestions] = useSuggestions();
 	const switchId = useId();
@@ -575,7 +594,7 @@ export function GoalsButton() {
 						{flowStages.map(stage => (
 							<div key={stage.id} className="goals-stage">
 								<h3>{stage.title}</h3>
-								{flows
+								{shownFlows(config)
 									.filter(item => item.stage === stage.id)
 									.map(item => {
 										const Icon = flowIcons[item.id];

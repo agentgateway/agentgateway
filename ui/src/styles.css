@@ -708,13 +708,13 @@ td.row-actions > * + * {
 	white-space: normal;
 }
 
-.flow-card.ant-btn:not(:disabled):hover {
+.flow-card.ant-btn.ant-btn-variant-outlined:not(:disabled):hover {
 	border-color: color-mix(in srgb, var(--primary) 50%, var(--line));
 	background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
 	color: var(--text);
 }
 
-.flow-card.ant-btn:not(:disabled):active {
+.flow-card.ant-btn.ant-btn-variant-outlined:not(:disabled):active {
 	border-color: var(--primary);
 	background: var(--accent-soft);
 	color: var(--text);
@@ -892,6 +892,14 @@ td.row-actions > * + * {
 .goals-panel-footer label strong {
 	font-size: 13px;
 	font-weight: 600;
+}
+
+.goals-panel-footer label:hover strong {
+	color: color-mix(in srgb, var(--primary) 50%, var(--text));
+}
+
+.goals-panel-footer label:active strong {
+	color: var(--primary);
 }
 
 .goals-panel-footer label span {

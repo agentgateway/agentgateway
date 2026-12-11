@@ -7,6 +7,7 @@ import {
 	flowProgress,
 	flowStages,
 	flows,
+	shownFlows,
 	suggestedFlows
 } from '#flows.ts';
 
@@ -123,4 +124,13 @@ test('an unreadable check on a shared page needs the config, not a visit', () =>
 		flowProgress(flow('overrides'), { ...empty, llmPolicies: ['localRateLimit'] }, []).next,
 		1
 	);
+});
+
+test('budget goals need a database', () => {
+	const ids = (database?: boolean) => shownFlows({ ...empty, database }).map(item => item.id);
+	assert.ok(!ids(false).includes('teams'));
+	assert.ok(!ids(false).includes('monitor'));
+	assert.ok(ids(true).includes('teams'));
+	assert.ok(ids(undefined).includes('monitor'));
+	assert.ok(!suggestedFlows({ ...empty, database: false }, []).some(item => item.id === 'teams'));
 });

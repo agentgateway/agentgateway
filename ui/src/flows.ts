@@ -16,6 +16,8 @@ export type FlowConfig = {
 	routes?: number;
 	// Frontend policies, such as tracing and access logs.
 	frontendPolicies?: string[];
+	// Whether `config.database` is set; budgets need it.
+	database?: boolean;
 };
 
 export type FlowStep = {
@@ -47,6 +49,8 @@ export type Flow = {
 	// The area a goal turns on before it opens; unset when it needs none.
 	surface?: 'llm' | 'mcp' | 'traffic';
 	steps: FlowStep[];
+	// Hidden without `config.database`, which key budgets need.
+	needsDatabase?: boolean;
 };
 
 const playground = { to: '/llm/playground', label: 'LLM Playground' };
@@ -162,6 +166,7 @@ export const flows: Flow[] = [
 	},
 	{
 		id: 'teams',
+		needsDatabase: true,
 		title: 'Manage team budgets and models',
 		description: 'Tag keys with a team, then set budgets and allowed models.',
 		stage: 'teams',
@@ -171,6 +176,7 @@ export const flows: Flow[] = [
 				to: '/llm/keys',
 				search: { key: 'new' },
 				label: 'Team tag',
+				hint: 'Add a team in Metadata.',
 				done: c => some(c.taggedKeys)
 			},
 			{
@@ -214,6 +220,7 @@ export const flows: Flow[] = [
 	},
 	{
 		id: 'monitor',
+		needsDatabase: true,
 		title: 'Monitor models and budgets',
 		description: 'Check requests, cost and budget use per model.',
 		stage: 'day2',
@@ -244,6 +251,7 @@ export const flows: Flow[] = [
 		title: 'Find errors and traces',
 		description: 'Turn on tracing and find failed requests in Logs.',
 		stage: 'day2',
+		surface: 'llm',
 		steps: [
 			{
 				to: '/settings/observability',
@@ -258,14 +266,22 @@ export const flows: Flow[] = [
 
 /** Which steps are done, and the index of the first one left (-1 once all are done). */
 export function flowProgress(flow: Flow, config: FlowConfig | undefined, visited: string[]) {
-	// An unreadable check falls back to the visit, unless another step shares the page:
-	// one visit would then finish them all.
-	const visitable = (step: FlowStep) =>
-		!step.done || (config && flow.steps.filter(other => other.to === step.to).length === 1);
 	const done = flow.steps.map(
-		step => stepCheck(step, config) ?? (visitable(step) ? visited.includes(step.to) : false)
+		step =>
+			stepCheck(step, config) ??
+			(stepVisitable(flow, step, config) ? visited.includes(step.to) : false)
 	);
 	return { done, next: done.indexOf(false) };
+}
+
+/**
+ * Whether a visit can mark the step done: it has no check, or its check can't be read.
+ * A shared page needs the check, since one visit would finish every step on it.
+ */
+export function stepVisitable(flow: Flow, step: FlowStep, config: FlowConfig | undefined) {
+	return (
+		!step.done || Boolean(config && flow.steps.filter(other => other.to === step.to).length === 1)
+	);
 }
 
 /** The step's config check, or undefined when it has none or the config can't tell. */
@@ -288,7 +304,12 @@ export function suggestedFlows(
 	finished: string[],
 	exclude?: string
 ) {
-	return flows.filter(
+	return shownFlows(config).filter(
 		flow => flow.id !== exclude && !flowComplete(flow, config, finished.includes(flow.id))
 	);
+}
+
+/** The goals this gateway can do. */
+export function shownFlows(config: FlowConfig | undefined) {
+	return flows.filter(flow => !flow.needsDatabase || config?.database !== false);
 }
