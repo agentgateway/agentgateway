@@ -122,6 +122,7 @@ pub fn router(
 		.route("/api/logs/tail", post(tail_logs))
 		.route("/api/logs/analytics/summary", post(analytics_summary))
 		.route("/api/costs/models", get(cost_models))
+		.route("/api/costs/catalog", get(cost_catalog))
 		.route("/api/costs/refresh-base", post(refresh_base_costs))
 		.route("/api/budgets/status", get(budget_status));
 	let router = if assets_dir.entries().is_empty() {
@@ -1310,6 +1311,11 @@ async fn refresh_base_costs(
 		);
 	}
 	Ok(Json(response))
+}
+
+async fn cost_catalog(State(app): State<App>) -> Response {
+	let snapshot = app.model_catalog.snapshot();
+	Json(snapshot.catalog()).into_response()
 }
 
 async fn cost_models(

@@ -78,6 +78,7 @@ import {
 	promptCachingSummary,
 	YamlMappingEditor
 } from '@/pages/models/ModelPolicyEditors';
+import { ModelRoutingPreview, type RoutingUpstream } from '@/pages/models/ModelRoutingPreview';
 import { ModelTargetCombobox } from '@/pages/models/ModelTargetCombobox';
 import {
 	clearModelSearch,
@@ -562,6 +563,7 @@ function ModelsEditorPage() {
 					initial={activeEditing.model}
 					databaseBacked={editingDatabaseModel}
 					providers={providers}
+					otherModels={models.filter(model => modelIdentity(model) !== activeEditing.previousId)}
 					takenNames={[
 						...models
 							.filter(model => modelIdentity(model) !== activeEditing.previousId)
@@ -648,6 +650,7 @@ function ModelEditor(props: {
 	initial: LlmModel;
 	databaseBacked: boolean;
 	providers: LlmProvider[];
+	otherModels: LlmModel[];
 	// Names of the other models and virtual models, which this one cannot reuse.
 	takenNames: string[];
 	previousId?: string;
@@ -847,6 +850,26 @@ function ModelEditor(props: {
 		);
 	}
 
+	const catalogProvider = model.provider
+		? catalogProviderName(model.provider, props.providers)
+		: null;
+	const routed = preview?.name ? preview : model;
+	const routingPreview = (
+		<ModelRoutingPreview
+			match={routed.name}
+			upstream={routingUpstream(routed, props.providers)}
+			provider={catalogProvider}
+			configuredModels={props.otherModels
+				.filter(
+					other =>
+						!isWildcardModelName(other.name) &&
+						JSON.stringify(other.provider) === JSON.stringify(model.provider)
+				)
+				.map(other => other.name)}
+			onCustomize={exposeMode === 'custom' ? undefined : () => setExposeMode('custom')}
+		/>
+	);
+
 	const modelFields = (
 		<>
 			{nameTaken ? (
@@ -868,13 +891,7 @@ function ModelEditor(props: {
 					onChange={setExposeMode}
 				/>
 			</FieldGroup>
-			{exposeMode === 'all' ? (
-				<p className="model-expose-summary">
-					Clients can use any model from this provider by adding the{' '}
-					<code>{stripPrefixCandidate(model.name)}</code> prefix, for example{' '}
-					<code>{stripPrefixCandidate(model.name)}&lt;model&gt;</code>.
-				</p>
-			) : null}
+			{exposeMode === 'all' ? routingPreview : null}
 			{exposeMode === 'single' ? (
 				<Field
 					label="Model name"
@@ -884,11 +901,12 @@ function ModelEditor(props: {
 					<CatalogModelSelector
 						ariaLabel="Model name"
 						value={model.name}
-						provider={model.provider ? catalogProviderName(model.provider, props.providers) : null}
+						provider={catalogProvider}
 						onChange={name => update({ model: { ...model, name } })}
 					/>
 				</Field>
 			) : null}
+			{exposeMode === 'single' ? routingPreview : null}
 			{exposeMode === 'custom' ? (
 				<>
 					<details className="schema-details model-help-details">
@@ -963,12 +981,13 @@ function ModelEditor(props: {
 						explicitModel={explicitModel}
 						customModelExpression={customModelExpression}
 						gatewayModelName={model.name}
-						provider={model.provider ? catalogProviderName(model.provider, props.providers) : null}
+						provider={catalogProvider}
 						help={props.help}
 						setMode={value => update({ upstreamMode: value })}
 						setExplicitModel={value => update({ explicitModel: value })}
 						setCustomModelExpression={value => update({ customModelExpression: value })}
 					/>
+					{routingPreview}
 				</>
 			) : null}
 		</>
@@ -2126,6 +2145,18 @@ function initialExposeMode(model: LlmModel, upstreamMode: UpstreamModelMode): Ex
 		return 'all';
 	if (!isWildcardModelName(model.name) && upstreamMode === 'incoming') return 'single';
 	return 'custom';
+}
+
+function routingUpstream(model: LlmModel, providers: LlmProvider[]): RoutingUpstream {
+	const source = model.provider ? outgoingModel(model, providers) : null;
+	if (source?.kind === 'fixed') return { kind: 'fixed', model: source.value };
+	if (source?.kind === 'expression') {
+		const prefix = stripPrefixCandidate(model.name);
+		return prefix && source.value === stripPrefixExpression(prefix)
+			? { kind: 'strip', prefix }
+			: { kind: 'expression' };
+	}
+	return { kind: 'same' };
 }
 
 function stripPrefixCandidate(name: string) {
