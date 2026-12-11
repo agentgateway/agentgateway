@@ -103,7 +103,7 @@ func validateTLSUncached(certInfo *TLSInfo) *ConfigError {
 		}
 	}
 	if certInfo.CaCert != nil {
-		if !x509.NewCertPool().AppendCertsFromPEM(certInfo.Cert) {
+		if !x509.NewCertPool().AppendCertsFromPEM(certInfo.CaCert) {
 			return &ConfigError{
 				Reason:  InvalidTLSCA,
 				Message: fmt.Sprintf("invalid CA certificate reference, the bundle is malformed"),
