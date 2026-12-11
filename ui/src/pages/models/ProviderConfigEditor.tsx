@@ -818,7 +818,7 @@ function databricksAuth(
 	return {
 		...auth,
 		oauthClientCredentials: {
-			...(auth?.oauthClientCredentials ?? { scopes: ['all-apis'] }),
+			...(auth?.oauthClientCredentials ?? { scopes: ['ai-gateway'] }),
 			host: databricksTokenUrl(workspace),
 			path: undefined,
 			...(clientAuth ? { clientAuth } : {})
