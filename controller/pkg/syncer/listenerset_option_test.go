@@ -27,7 +27,7 @@ var testNamespaces = []*corev1.Namespace{
 	{Name: "other", Labels: map[string]string{"team": "platform"}},
 }
 
-// baseListenerSet is dotted so fixtures can exercise InternalGatewayName not being injective.
+// baseListenerSet is dotted so fixtures can exercise names that differ only in where the dot falls.
 var baseListenerSet = testListenerSet("default", "ls.one", "http")
 
 func testGateway(from *gwv1.FromNamespaces) *gwv1.Gateway {
@@ -42,13 +42,13 @@ func testGateway(from *gwv1.FromNamespaces) *gwv1.Gateway {
 
 func testListenerSet(namespace, name, section string) *translator.ListenerSet {
 	return &translator.ListenerSet{
-		Name:          utils.InternalGatewayName(namespace, name, section),
+		Name:          utils.InternalListenerSetName(testGatewayParent, namespace, name, section),
 		ParentObject:  utils.TypedNamespacedName{Kind: "ListenerSet", NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}},
 		ParentGateway: testGatewayParent,
 		Valid:         true,
 		ParentInfo: plugins.ParentInfo{
 			ParentGateway: testGatewayParent,
-			ListenerKey:   utils.InternalGatewayName(namespace, name, section),
+			ListenerKey:   utils.InternalListenerSetName(testGatewayParent, namespace, name, section),
 			SectionName:   gwv1.SectionName(section),
 			Port:          8080,
 			Protocol:      gwv1.HTTPProtocolType,
@@ -126,21 +126,31 @@ func TestJoinExtraListenerSetsHonoursNamespaceSelector(t *testing.T) {
 	}
 
 	f := newJoinFixture(t, gw, nil, staticExtra(testListenerSet("other", "b", "http")))
-	assert.ElementsMatch(t, []string{baseListenerSet.Name, "other/b.http"}, f.names())
+	assert.ElementsMatch(t, []string{baseListenerSet.Name, "default/example/other/b/http"}, f.names())
+	assert.Empty(t, f.rejected.List())
+}
+
+// "ls" + "one.http" and "ls.one" + "http" are different listeners and must not share a name.
+func TestJoinExtraListenerSetsAdmitsDottedSectionName(t *testing.T) {
+	dottedSection := testListenerSet("default", "ls", "one.http")
+	require.NotEqual(t, baseListenerSet.Name, dottedSection.Name)
+
+	f := newJoinFixture(t, testGateway(new(gwv1.NamespacesFromAll)), nil, staticExtra(dottedSection))
+	assert.ElementsMatch(t, []string{baseListenerSet.Name, dottedSection.Name}, f.names())
 	assert.Empty(t, f.rejected.List())
 }
 
 func TestJoinExtraListenerSetsRejects(t *testing.T) {
 	// Name and ListenerKey agree, so only the derivation check can catch this.
 	undrivedName := testListenerSet("other", "b", "http")
-	undrivedName.Name = "other/zzz.http"
+	undrivedName.Name = "default/example/other/zzz/http"
 	undrivedName.ParentInfo.ListenerKey = undrivedName.Name
 
-	// "default/ls" + "." + "one.http" is the same string as "default/ls.one" + "." + "http".
-	dottedSection := testListenerSet("default", "ls", "one.http")
+	// Same name as baseListenerSet, whose ListenerSet is not in the fixture.
+	duplicateName := testListenerSet("default", "ls.one", "http")
 
 	mismatchedListenerKey := testListenerSet("other", "b", "http")
-	mismatchedListenerKey.ParentInfo.ListenerKey = "other/b.https"
+	mismatchedListenerKey.ParentInfo.ListenerKey = "default/example/other/b/https"
 
 	emptySection := testListenerSet("other", "b", "")
 
@@ -170,9 +180,9 @@ func TestJoinExtraListenerSetsRejects(t *testing.T) {
 			reason:       gwv1.ListenerSetReasonInvalid,
 		},
 		{
-			name:    "dotted section name derives a name a listener set listener owns",
+			name:    "name a listener set listener owns",
 			gateway: testGateway(new(gwv1.NamespacesFromAll)),
-			extra:   dottedSection,
+			extra:   duplicateName,
 			reason:  gwv1.ListenerSetReasonInvalid,
 		},
 		{
@@ -209,6 +219,8 @@ func TestJoinExtraListenerSetsDropsUnparentedContributions(t *testing.T) {
 	orphan := testListenerSet("other", "b", "http")
 	orphan.ParentGateway = types.NamespacedName{Namespace: "default", Name: "missing"}
 	orphan.ParentInfo.ParentGateway = orphan.ParentGateway
+	orphan.Name = utils.InternalListenerSetName(orphan.ParentGateway, "other", "b", "http")
+	orphan.ParentInfo.ListenerKey = orphan.Name
 
 	f := newJoinFixture(t, testGateway(new(gwv1.NamespacesFromAll)), nil, staticExtra(orphan))
 	assert.Equal(t, []string{baseListenerSet.Name}, f.names())
@@ -231,7 +243,7 @@ func TestWithAllowedListenersResolver(t *testing.T) {
 				return &gwv1.AllowedListeners{Namespaces: &gwv1.ListenerNamespaces{From: new(gwv1.NamespacesFromAll)}}
 			},
 		))
-		assert.ElementsMatch(t, []string{baseListenerSet.Name, "other/b.http"}, f.names())
+		assert.ElementsMatch(t, []string{baseListenerSet.Name, "default/example/other/b/http"}, f.names())
 		assert.Empty(t, f.rejected.List())
 	})
 

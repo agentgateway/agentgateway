@@ -86,8 +86,8 @@ output:
             hostname: infra-backend-v1.default.svc.cluster.local
             namespace: default
         weight: 1
-      key: default/nondisruptive-conflict-route.00.default.nondisruptive-ls-alpha.shared-listener
-      listenerKey: default/nondisruptive-ls-alpha.shared-listener
+      key: default/nondisruptive-conflict-route.00/ListenerSet/default/nondisruptive-ls-alpha/shared-listener
+      listenerKey: default/nondisruptive-listenerset-conflict/default/nondisruptive-ls-alpha/shared-listener
       matches:
       - path:
           pathPrefix: /test
@@ -107,8 +107,8 @@ output:
             hostname: infra-backend-v1.default.svc.cluster.local
             namespace: default
         weight: 1
-      key: default/nondisruptive-conflict-route.00.default.nondisruptive-ls-beta.shared-listener
-      listenerKey: default/nondisruptive-ls-beta.shared-listener
+      key: default/nondisruptive-conflict-route.00/ListenerSet/default/nondisruptive-ls-beta/shared-listener
+      listenerKey: default/nondisruptive-listenerset-conflict/default/nondisruptive-ls-beta/shared-listener
       matches:
       - path:
           pathPrefix: /test

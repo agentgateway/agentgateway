@@ -178,9 +178,10 @@ func routeMatchesRouteGroup(obj *gwv1.HTTPRoute, binding routeGroupBindingKey) b
 	return false
 }
 
+// delegatedRouteKey returns the key of a delegated route under a route group.
+// Format: routeNs/routeName.rule/routegroup/sourceNamespace/sourceName/routeNamespace/routeSelector
 func delegatedRouteKey(routeKey, routeGroupKey string) string {
-	replacer := strings.NewReplacer("/", ".", "*", "wildcard")
-	return routeKey + ".routegroup." + replacer.Replace(routeGroupKey)
+	return routeKey + "/routegroup/" + routeGroupKey
 }
 
 func buildHTTPRouteGroupBindings(
@@ -873,9 +874,9 @@ func resourceMapper(t any, parent RouteParentReference) *api.Resource {
 
 func routeKeySuffix(parent RouteParentReference) string {
 	if parent.ServiceKey != nil {
-		suffix := ".svc." + parent.ServiceKey.Namespace + "." + parent.ServiceKey.Name
+		suffix := "/svc/" + parent.ServiceKey.Namespace + "/" + parent.ServiceKey.Name
 		if parent.Port != 0 {
-			suffix += fmt.Sprintf(".%d", parent.Port)
+			suffix += fmt.Sprintf("/%d", parent.Port)
 		}
 		return suffix
 	}
@@ -884,9 +885,9 @@ func routeKeySuffix(parent RouteParentReference) string {
 		return ""
 	}
 	if parent.ParentKey.Kind != wellknown.GatewayGVK.Kind {
-		return "." + parent.ParentKey.Namespace + "." + parent.ParentKey.Name + "." + section
+		return "/" + parent.ParentKey.Kind + "/" + parent.ParentKey.Namespace + "/" + parent.ParentKey.Name + "/" + section
 	}
-	return "." + section
+	return "/" + section
 }
 
 // reasonResolvedRefs picks a ResolvedRefs reason from a conversion failure condition.

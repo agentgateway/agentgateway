@@ -164,7 +164,7 @@ output:
                       namespace: default
             name: backend
             openai: {}
-      key: default/guarded-model/backend.llm
+      key: default/guarded-model/backend/llm
       name:
         name: guarded-model
         namespace: default
@@ -194,11 +194,11 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/guarded-model/backend.llm
+          backend: default/guarded-model/backend/llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/guarded-model.llm
+      key: default/guarded-model/llm
       listenerKey: default/llm-gateway.llm
       match:
         model: guarded-model

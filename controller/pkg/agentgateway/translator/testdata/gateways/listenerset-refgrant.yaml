@@ -136,8 +136,24 @@ output:
   resource:
     listener:
       bindKey: 443/gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant
+      hostname: gateway-listener.com
+      key: gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant.gateway-listener
+      name:
+        gatewayName: gateway-with-listener-sets-test-reference-grant
+        gatewayNamespace: gateway-conformance-infra
+        listenerName: gateway-listener
+      protocol: HTTPS
+      tls:
+        cert: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJiakNDQVJPZ0F3SUJBZ0lVTFpDLzFkMEhpMlRFUGk5MUtwamVZbzgzZ1pBd0NnWUlLb1pJemowRUF3SXcKRERFS01BZ0dBMVVFQXd3QllUQWVGdzB5TlRFeE1qVXlNRFE0TURKYUZ3MHlOVEV4TWpZeU1EUTRNREphTUF3eApDakFJQmdOVkJBTU1BV0V3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkNBQVIvc1UybWRnbkhab2Z6CmR0b0tRZm5FMWdrVE9HY2JJaWFUeDdXUGpZcXF1c1p5ZWYybTBpbkgrcnJVRFBJY2tTRlQ5dnlzRVJFVTBKcGMKL3JTZmVVOG9vMU13VVRBZEJnTlZIUTRFRmdRVWdNQ01qYnRKZnQ2VjAyT1JWMzZQcmpBWWNPd3dId1lEVlIwagpCQmd3Rm9BVWdNQ01qYnRKZnQ2VjAyT1JWMzZQcmpBWWNPd3dEd1lEVlIwVEFRSC9CQVV3QXdFQi96QUtCZ2dxCmhrak9QUVFEQWdOSkFEQkdBaUVBcW9ISTVENUt2VFR4YVVubW1mc0Nzem1vazZWR0dsZ3hpVm5HVmpKNHJ5VUMKSVFENExVcTRZMjVPbG4zQnNlbE1nT0M5VWNFS3dLRGlOTDZlMkc4S09EcU0wZz09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+        privateKey: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSUxRblhESm5qZFRianhhV2NKQkJOK0FDVjh3UDRxR3RZdVA0VjdZSXdJdGRvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFZjdGTnBuWUp4MmFIODNiYUNrSDV4TllKRXpobkd5SW1rOGUxajQyS3Fyckdjbm45cHRJcAp4L3E2MUF6eUhKRWhVL2I4ckJFUkZOQ2FYUDYwbjNsUEtBPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=
+- gateway:
+    Name: gateway-with-listener-sets-test-reference-grant
+    Namespace: gateway-conformance-infra
+  resource:
+    listener:
+      bindKey: 443/gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant
       hostname: listenerset-without-reference-grant-listener-1.com
-      key: gateway-api-listener-sets-test-reference-grant-ns/listenerset-without-reference-grant.listenerset-without-reference-grant-listener
+      key: gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant/gateway-api-listener-sets-test-reference-grant-ns/listenerset-without-reference-grant/listenerset-without-reference-grant-listener
       name:
         gatewayName: gateway-with-listener-sets-test-reference-grant
         gatewayNamespace: gateway-conformance-infra
@@ -155,24 +171,8 @@ output:
   resource:
     listener:
       bindKey: 443/gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant
-      hostname: gateway-listener.com
-      key: gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant.gateway-listener
-      name:
-        gatewayName: gateway-with-listener-sets-test-reference-grant
-        gatewayNamespace: gateway-conformance-infra
-        listenerName: gateway-listener
-      protocol: HTTPS
-      tls:
-        cert: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJiakNDQVJPZ0F3SUJBZ0lVTFpDLzFkMEhpMlRFUGk5MUtwamVZbzgzZ1pBd0NnWUlLb1pJemowRUF3SXcKRERFS01BZ0dBMVVFQXd3QllUQWVGdzB5TlRFeE1qVXlNRFE0TURKYUZ3MHlOVEV4TWpZeU1EUTRNREphTUF3eApDakFJQmdOVkJBTU1BV0V3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkNBQVIvc1UybWRnbkhab2Z6CmR0b0tRZm5FMWdrVE9HY2JJaWFUeDdXUGpZcXF1c1p5ZWYybTBpbkgrcnJVRFBJY2tTRlQ5dnlzRVJFVTBKcGMKL3JTZmVVOG9vMU13VVRBZEJnTlZIUTRFRmdRVWdNQ01qYnRKZnQ2VjAyT1JWMzZQcmpBWWNPd3dId1lEVlIwagpCQmd3Rm9BVWdNQ01qYnRKZnQ2VjAyT1JWMzZQcmpBWWNPd3dEd1lEVlIwVEFRSC9CQVV3QXdFQi96QUtCZ2dxCmhrak9QUVFEQWdOSkFEQkdBaUVBcW9ISTVENUt2VFR4YVVubW1mc0Nzem1vazZWR0dsZ3hpVm5HVmpKNHJ5VUMKSVFENExVcTRZMjVPbG4zQnNlbE1nT0M5VWNFS3dLRGlOTDZlMkc4S09EcU0wZz09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
-        privateKey: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSUxRblhESm5qZFRianhhV2NKQkJOK0FDVjh3UDRxR3RZdVA0VjdZSXdJdGRvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFZjdGTnBuWUp4MmFIODNiYUNrSDV4TllKRXpobkd5SW1rOGUxajQyS3Fyckdjbm45cHRJcAp4L3E2MUF6eUhKRWhVL2I4ckJFUkZOQ2FYUDYwbjNsUEtBPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=
-- gateway:
-    Name: gateway-with-listener-sets-test-reference-grant
-    Namespace: gateway-conformance-infra
-  resource:
-    listener:
-      bindKey: 443/gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant
       hostname: listenerset-with-reference-grant-listener.com
-      key: gateway-conformance-infra/listenerset-with-reference-grant.listenerset-with-reference-grant-listener
+      key: gateway-conformance-infra/gateway-with-listener-sets-test-reference-grant/gateway-conformance-infra/listenerset-with-reference-grant/listenerset-with-reference-grant-listener
       name:
         gatewayName: gateway-with-listener-sets-test-reference-grant
         gatewayNamespace: gateway-conformance-infra

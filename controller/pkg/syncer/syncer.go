@@ -550,9 +550,9 @@ func (s *Syncer) reviewExtraListenerSet(
 	if ls.ParentInfo.SectionName == "" {
 		return reject(gwv1.ListenerSetReasonInvalid, "section name is empty")
 	}
-	if want := utils.InternalGatewayName(ls.ParentObject.Namespace, ls.ParentObject.Name, string(ls.ParentInfo.SectionName)); ls.Name != want {
+	if want := utils.InternalListenerSetName(ls.ParentGateway, ls.ParentObject.Namespace, ls.ParentObject.Name, string(ls.ParentInfo.SectionName)); ls.Name != want {
 		return reject(gwv1.ListenerSetReasonInvalid,
-			fmt.Sprintf("name %q is not derived from parent %v and section name %q", ls.Name, ls.ParentObject.NamespacedName, ls.ParentInfo.SectionName))
+			fmt.Sprintf("name %q is not derived from parent gateway %v, parent %v and section name %q", ls.Name, ls.ParentGateway, ls.ParentObject.NamespacedName, ls.ParentInfo.SectionName))
 	}
 	if ls.ParentInfo.ListenerKey != ls.Name {
 		return reject(gwv1.ListenerSetReasonInvalid,
@@ -563,8 +563,8 @@ func (s *Syncer) reviewExtraListenerSet(
 			fmt.Sprintf("parent gateway %v does not match %v", ls.ParentInfo.ParentGateway, ls.ParentGateway))
 	}
 
-	// Status, policy and listener keys are shared with Gateway API objects, and
-	// InternalGatewayName is not injective, so a contribution must not collide with one.
+	// Status, policy and listener keys are shared with Gateway API objects, so a
+	// contribution must not collide with one.
 	if krt.FetchOne(ctx, s.agwCollections.ListenerSets, krt.FilterObjectName(ls.ParentObject.NamespacedName)) != nil {
 		return reject(gwv1.ListenerSetReasonInvalid, fmt.Sprintf("parent %v is a ListenerSet", ls.ParentObject.NamespacedName))
 	}

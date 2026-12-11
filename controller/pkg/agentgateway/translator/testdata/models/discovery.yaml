@@ -75,7 +75,7 @@ output:
         - providers:
           - gemini: {}
             name: backend
-      key: default/catalog/backend.llm
+      key: default/catalog/backend/llm
       name:
         name: catalog
         namespace: default
@@ -97,7 +97,7 @@ output:
               service:
                 hostname: groq.default.svc.cluster.local
                 namespace: default
-      key: default/custom/backend.llm
+      key: default/custom/backend/llm
       name:
         name: custom
         namespace: default
@@ -127,11 +127,11 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/catalog/backend.llm
+          backend: default/catalog/backend/llm
         discoveryProvider: gcp.gemini
         discoveryProviderConfig:
           gemini: {}
-      key: default/catalog.llm
+      key: default/catalog/llm
       listenerKey: default/virtual-models.llm
       match:
         model: '*'
@@ -145,14 +145,14 @@ output:
           model: llmRequest.model.stripPrefix("groq/")
       concreteModel:
         backend:
-          backend: default/custom/backend.llm
+          backend: default/custom/backend/llm
         discoveryProvider: groq
         discoveryProviderConfig:
           custom:
             formats:
             - format: COMPLETIONS
             providerOverride: groq
-      key: default/custom.llm
+      key: default/custom/llm
       listenerKey: default/virtual-models.llm
       match:
         model: groq/*

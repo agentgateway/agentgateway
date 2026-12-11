@@ -105,7 +105,7 @@ output:
               resourceName: example
               resourceType: FOUNDRY
             name: backend
-      key: default/azure-foundry/backend.llm
+      key: default/azure-foundry/backend/llm
       name:
         name: azure-foundry
         namespace: default
@@ -120,7 +120,7 @@ output:
           - bedrock:
               region: us-east-1
             name: backend
-      key: default/bedrock/backend.llm
+      key: default/bedrock/backend/llm
       name:
         name: bedrock
         namespace: default
@@ -134,7 +134,7 @@ output:
         - providers:
           - copilot: {}
             name: backend
-      key: default/copilot/backend.llm
+      key: default/copilot/backend/llm
       name:
         name: copilot
         namespace: default
@@ -149,7 +149,7 @@ output:
           - databricks:
               workspace: example.cloud.databricks.com
             name: backend
-      key: default/databricks/backend.llm
+      key: default/databricks/backend/llm
       name:
         name: databricks
         namespace: default
@@ -165,7 +165,7 @@ output:
             vertex:
               projectId: test-project
               region: global
-      key: default/vertexai/backend.llm
+      key: default/vertexai/backend/llm
       name:
         name: vertexai
         namespace: default
@@ -195,14 +195,14 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/azure-foundry/backend.llm
+          backend: default/azure-foundry/backend/llm
         discoveryProvider: azure
         discoveryProviderConfig:
           azure:
             projectName: test-project
             resourceName: example
             resourceType: FOUNDRY
-      key: default/azure-foundry.llm
+      key: default/azure-foundry/llm
       listenerKey: default/llm-only.llm
       match:
         model: deployment-alias
@@ -213,12 +213,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/bedrock/backend.llm
+          backend: default/bedrock/backend/llm
         discoveryProvider: aws.bedrock
         discoveryProviderConfig:
           bedrock:
             region: us-east-1
-      key: default/bedrock.llm
+      key: default/bedrock/llm
       listenerKey: default/llm-only.llm
       match:
         model: bedrock
@@ -229,11 +229,11 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/copilot/backend.llm
+          backend: default/copilot/backend/llm
         discoveryProvider: copilot
         discoveryProviderConfig:
           copilot: {}
-      key: default/copilot.llm
+      key: default/copilot/llm
       listenerKey: default/llm-only.llm
       match:
         model: copilot
@@ -244,12 +244,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/databricks/backend.llm
+          backend: default/databricks/backend/llm
         discoveryProvider: databricks
         discoveryProviderConfig:
           databricks:
             workspace: example.cloud.databricks.com
-      key: default/databricks.llm
+      key: default/databricks/llm
       listenerKey: default/llm-only.llm
       match:
         model: system.ai.claude-sonnet-4-5
@@ -260,13 +260,13 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/vertexai/backend.llm
+          backend: default/vertexai/backend/llm
         discoveryProvider: gcp.vertex_ai
         discoveryProviderConfig:
           vertex:
             projectId: test-project
             region: global
-      key: default/vertexai.llm
+      key: default/vertexai/llm
       listenerKey: default/llm-only.llm
       match:
         model: vertexai
