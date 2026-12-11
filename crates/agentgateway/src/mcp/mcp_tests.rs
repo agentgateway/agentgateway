@@ -10843,3 +10843,437 @@ async fn upstream_calls_proxy_grpc_policy() {
 		"application/grpc"
 	);
 }
+
+#[test]
+fn test_instructions_resources_per_target() {
+	use rmcp::model::{
+		Implementation, InitializeResult, ListResourcesResult, ProtocolVersion, ServerCapabilities,
+		ServerResult,
+	};
+
+	let deny_beta = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![],
+		vec![Arc::new(
+			cel::Expression::new_strict(r#"mcp.resource.name == "instructions://beta""#).unwrap(),
+		)],
+		vec![],
+	)));
+	let relay = Relay::new_for_request(
+		McpBackendGroup {
+			targets: vec![
+				fake_streamable_target("alpha", SocketAddr::from(([127, 0, 0, 1], 30111))),
+				fake_streamable_target("beta", SocketAddr::from(([127, 0, 0, 1], 30112))),
+				fake_streamable_target("gamma", SocketAddr::from(([127, 0, 0, 1], 30113))),
+			],
+			..Default::default()
+		},
+		crate::mcp::McpAuthorizationSet::new(crate::http::authorization::RuleSets::from(vec![
+			deny_beta.into_inner(),
+		])),
+		PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+		&crate::mcp::upstream::IncomingRequestContext::empty(),
+	)
+	.unwrap();
+
+	let init = |name: &str| {
+		ServerResult::InitializeResult(
+			InitializeResult::new(ServerCapabilities::default())
+				.with_protocol_version(ProtocolVersion::V_2025_06_18)
+				.with_server_info(Implementation::new(name, "1.0"))
+				.with_instructions(format!("{name} instructions")),
+		)
+	};
+	relay.merge_initialize(ProtocolVersion::V_2025_06_18, true)(
+		vec![
+			("alpha".into(), init("alpha")),
+			("beta".into(), init("beta")),
+			(
+				"gamma".into(),
+				ServerResult::InitializeResult(InitializeResult::new(ServerCapabilities::default())),
+			),
+		],
+		&empty_cel(),
+	)
+	.unwrap();
+
+	let empty = || ServerResult::ListResourcesResult(ListResourcesResult::default());
+	let list = |first_page: bool| {
+		let ServerResult::ListResourcesResult(listed) = relay.merge_resources(first_page)(
+			vec![
+				("alpha".into(), empty()),
+				("beta".into(), empty()),
+				("gamma".into(), empty()),
+			],
+			&empty_cel(),
+		)
+		.unwrap() else {
+			panic!("expected ListResourcesResult");
+		};
+		listed
+			.resources
+			.iter()
+			.map(|r| r.uri.to_string())
+			.collect::<Vec<_>>()
+	};
+	// beta is denied by the policy. gamma sent no instructions at initialize, but HTTP targets are
+	// asked on read, so it is listed too.
+	assert_eq!(
+		list(true),
+		vec!["instructions://alpha", "instructions://gamma"]
+	);
+	// Later pages of a paginated list do not repeat them.
+	assert!(list(false).is_empty());
+
+	assert_eq!(
+		relay.instructions_target("instructions://alpha"),
+		Some("alpha")
+	);
+	assert_eq!(
+		relay.upstreams.instructions("alpha").as_deref(),
+		Some("alpha instructions")
+	);
+	assert!(
+		relay
+			.instructions_target("instructions://missing")
+			.is_none()
+	);
+	assert!(relay.instructions_target("alpha+file:///x").is_none());
+
+	// Re-initialize: alpha no longer sends instructions, so its resource is gone.
+	relay.merge_initialize(ProtocolVersion::V_2025_06_18, true)(
+		vec![
+			(
+				"alpha".into(),
+				ServerResult::InitializeResult(InitializeResult::new(ServerCapabilities::default())),
+			),
+			("beta".into(), init("beta")),
+		],
+		&empty_cel(),
+	)
+	.unwrap();
+	// alpha's recorded instructions are forgotten; it stays listed and would be asked on read.
+	assert!(relay.upstreams.instructions("alpha").is_none());
+	assert_eq!(
+		list(true),
+		vec!["instructions://alpha", "instructions://gamma"]
+	);
+}
+
+#[tokio::test]
+async fn instructions_resources_read_through_gateway() {
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let deny_b = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![],
+		vec![Arc::new(
+			cel::Expression::new_strict(r#"mcp.resource.name == "instructions://b""#).unwrap(),
+		)],
+		vec![],
+	)));
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_policies(
+			"mcp",
+			vec![("a", mock_a.addr, false), ("b", mock_b.addr, false)],
+			true,
+			vec![BackendTrafficPolicy::McpAuthorization(deny_b)],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let listed = client.list_resources(None).await.unwrap();
+	let uris: Vec<_> = listed.resources.iter().map(|r| r.uri.as_str()).collect();
+	assert!(uris.contains(&"instructions://a"), "got: {uris:?}");
+	assert!(!uris.contains(&"instructions://b"), "got: {uris:?}");
+
+	let read = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"instructions://a",
+		))
+		.await
+		.unwrap();
+	let [rmcp::model::ResourceContents::TextResourceContents { uri, text, .. }] =
+		read.contents.as_slice()
+	else {
+		panic!("expected one text content, got: {:?}", read.contents);
+	};
+	assert_eq!(uri, "instructions://a");
+	assert_eq!(text, "This server provides counter tools and prompts.");
+
+	let Err(rmcp::ServiceError::McpError(err)) = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"instructions://b",
+		))
+		.await
+	else {
+		panic!("expected denied read to fail");
+	};
+	assert_eq!(err.message.as_ref(), "unknown resource");
+}
+
+#[tokio::test]
+async fn instructions_resources_read_on_a_stateless_route() {
+	let a = mock_streamable_http_server(false).await;
+	let b = mock_streamable_http_server(false).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend(
+			"mcp",
+			vec![("a", a.addr, false), ("b", b.addr, false)],
+			false,
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let listed = client.list_resources(None).await.unwrap();
+	let uris: Vec<_> = listed.resources.iter().map(|r| r.uri.as_str()).collect();
+	assert!(uris.contains(&"instructions://a"), "got: {uris:?}");
+
+	let read = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"instructions://a",
+		))
+		.await
+		.unwrap();
+	let [rmcp::model::ResourceContents::TextResourceContents { text, .. }] = read.contents.as_slice()
+	else {
+		panic!("expected one text content, got: {:?}", read.contents);
+	};
+	assert_eq!(text, "This server provides counter tools and prompts.");
+}
+
+#[tokio::test]
+async fn instructions_read_is_empty_for_a_target_without_instructions() {
+	let with = mock_streamable_http_server(true).await;
+	let without = mock_paging_streamable_http_server().await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend(
+			"mcp",
+			vec![("a", with.addr, false), ("b", without.addr, false)],
+			true,
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	// b is an MCP target over HTTP, so it is listed and asked on read.
+	let listed = client.list_resources(None).await.unwrap();
+	let uris: Vec<_> = listed.resources.iter().map(|r| r.uri.as_str()).collect();
+	assert!(uris.contains(&"instructions://b"), "got: {uris:?}");
+
+	let read = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"instructions://b",
+		))
+		.await
+		.unwrap();
+	let [rmcp::model::ResourceContents::TextResourceContents { text, .. }] = read.contents.as_slice()
+	else {
+		panic!("expected one text content, got: {:?}", read.contents);
+	};
+	assert_eq!(text, "");
+}
+
+/// A 2026-07-28-only target: answers `server/discover` with instructions and rejects `initialize`.
+async fn mock_discover_only_server(instructions: &'static str) -> MockServer {
+	let (tx, rx) = tokio::sync::oneshot::channel();
+	let router = axum::Router::new().route(
+		"/mcp",
+		axum::routing::post(move |body: axum::Json<serde_json::Value>| async move {
+			let id = body.get("id").cloned().unwrap_or(serde_json::Value::Null);
+			let reply = match body.get("method").and_then(|m| m.as_str()) {
+				Some("server/discover") => serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {
+					"resultType": "complete",
+					"supportedVersions": ["2026-07-28"],
+					"capabilities": {"tools": {}},
+					"serverInfo": {"name": "discover-only", "version": "0.0.1"},
+					"instructions": instructions,
+					"ttlMs": 0,
+					"cacheScope": "private",
+				}}),
+				_ => serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {
+					"code": -32602, "message": "unsupported protocol version",
+				}}),
+			};
+			axum::Json(reply)
+		}),
+	);
+	let tcp_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = tcp_listener.local_addr().unwrap();
+	tokio::spawn(async move {
+		let _ = axum::serve(tcp_listener, router)
+			.with_graceful_shutdown(async {
+				let _ = rx.await;
+			})
+			.await;
+	});
+	MockServer {
+		addr,
+		init_counter: Default::default(),
+		_cancel: tx,
+	}
+}
+
+#[tokio::test]
+async fn instructions_read_asks_discover_only_targets_with_server_discover() {
+	let legacy = mock_streamable_http_server(true).await;
+	let modern = mock_discover_only_server("Modern target: use the echo tool.").await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_failure_mode(
+			"mcp",
+			vec![("a", legacy.addr, false), ("b", modern.addr, false)],
+			true,
+			FailureMode::FailOpen,
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let read = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"instructions://b",
+		))
+		.await
+		.unwrap();
+	let [rmcp::model::ResourceContents::TextResourceContents { text, .. }] = read.contents.as_slice()
+	else {
+		panic!("expected one text content, got: {:?}", read.contents);
+	};
+	assert_eq!(text, "Modern target: use the echo tool.");
+}
+
+#[tokio::test]
+async fn instructions_read_fails_when_the_target_is_unreachable() {
+	let mock = mock_streamable_http_server(true).await;
+	// A port with nothing listening.
+	let dead = std::net::TcpListener::bind("127.0.0.1:0")
+		.unwrap()
+		.local_addr()
+		.unwrap();
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_failure_mode(
+			"mcp",
+			vec![("a", mock.addr, false), ("b", dead, false)],
+			true,
+			FailureMode::FailOpen,
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	assert!(
+		client
+			.read_resource(rmcp::model::ReadResourceRequestParams::new(
+				"instructions://a",
+			))
+			.await
+			.is_ok()
+	);
+	let failed = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"instructions://b",
+		))
+		.await;
+	assert!(failed.is_err(), "{failed:?}");
+}
+
+#[tokio::test]
+async fn instructions_resources_skip_stdio_and_openapi_targets() {
+	let addr = SocketAddr::from(([127, 0, 0, 1], 30121));
+	let relay = Relay::new_for_request(
+		McpBackendGroup {
+			targets: vec![
+				fake_streamable_target("http", addr),
+				fake_sse_target("sse", addr),
+				fake_openapi_target("api", addr),
+				fake_stdio_target("proc"),
+			],
+			..Default::default()
+		},
+		empty_mcp_policies(),
+		PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+		&crate::mcp::upstream::IncomingRequestContext::empty(),
+	)
+	.unwrap();
+	let rmcp::model::ServerResult::ListResourcesResult(listed) =
+		relay.merge_resources(true)(vec![], &empty_cel()).unwrap()
+	else {
+		panic!("expected ListResourcesResult");
+	};
+	let uris: Vec<_> = listed.resources.iter().map(|r| r.uri.to_string()).collect();
+	// Nothing recorded yet: only targets that can be asked on read are listed.
+	assert_eq!(uris, vec!["instructions://http", "instructions://sse"]);
+}
+
+#[tokio::test]
+async fn instructions_resources_not_listed_for_single_target() {
+	let mock = mock_streamable_http_server(true).await;
+	let (_bind, io) = setup_proxy(&mock, true, false).await;
+	let client = mcp_streamable_client(io).await;
+
+	let listed = client.list_resources(None).await.unwrap();
+	assert!(
+		!listed
+			.resources
+			.iter()
+			.any(|r| r.uri.starts_with("instructions://")),
+		"got: {:?}",
+		listed.resources
+	);
+}
+
+#[tokio::test]
+async fn instructions_resources_read_runs_guardrails() {
+	use protos::ext_mcp::authorization_error::Code;
+
+	use crate::test_helpers::extmcpmock::{
+		closure_mock, pass_request, pass_response, reject_request,
+	};
+
+	let extmcp_mock = closure_mock(
+		|req| {
+			if req.method != "resources/read" {
+				return pass_request();
+			}
+			reject_request(Code::PermissionDenied, "denied by mock mcpGuardrails")
+		},
+		|_| pass_response(),
+	)
+	.spawn()
+	.await;
+	let mock_a = mock_streamable_http_server(true).await;
+	let mock_b = mock_streamable_http_server(true).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_policies(
+			"mcp",
+			vec![("a", mock_a.addr, false), ("b", mock_b.addr, false)],
+			true,
+			vec![guardrails_test_support::policy(extmcp_mock.address)],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+
+	let err = client
+		.read_resource(rmcp::model::ReadResourceRequestParams::new(
+			"instructions://a",
+		))
+		.await
+		.expect_err("guardrails should deny the instructions read");
+	let rmcp::ServiceError::McpError(err) = err else {
+		panic!("expected McpError, got: {err:?}");
+	};
+	assert_eq!(err.message.as_ref(), "denied by mock mcpGuardrails");
+}
