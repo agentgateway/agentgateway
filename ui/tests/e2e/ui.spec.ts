@@ -1217,9 +1217,10 @@ test('creates an OpenAPI MCP target', async ({ page }) => {
 
 	await page.getByRole('button', { name: 'Add server' }).first().click();
 	await page.getByLabel('Server name').fill('weather');
+	await page.getByLabel('Server type').click();
 	await page
-		.locator('label')
-		.filter({ has: page.getByRole('radio', { name: 'OpenAPI' }) })
+		.locator('.custom-select-menu .ant-select-item-option')
+		.filter({ hasText: 'OpenAPI' })
 		.click();
 	for (const name of ['URL', 'Schema']) {
 		const formControls = await page.evaluate(text => {

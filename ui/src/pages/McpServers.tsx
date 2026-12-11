@@ -1,6 +1,19 @@
 import { Link } from '@tanstack/react-router';
-import { Button, Checkbox, Input, Table, Tag } from 'antd';
-import { Info, Pencil, Plus, Server, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Button, Input, Table, Tag } from 'antd';
+import {
+	FileCode2,
+	Globe,
+	Info,
+	KeyRound,
+	Pencil,
+	Plus,
+	RadioTower,
+	Server,
+	ShieldCheck,
+	SlidersHorizontal,
+	SquareTerminal,
+	Trash2
+} from 'lucide-react';
 import { useId, useState } from 'react';
 
 import type {
@@ -10,7 +23,7 @@ import type {
 } from '@/api/configResourcesApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { LostFieldsWarning, useChangedFields, useMergedEdits } from '@/components/EditorContracts';
-import { EnumSelector } from '@/components/EnumSelector';
+import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
 import { GatewayBindingEditor, type GatewayBindingValue } from '@/components/GatewayBindingEditor';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
@@ -37,6 +50,13 @@ import {
 } from '@/hooks';
 import { splitMcpResourceId, trimTrailingSlash } from '@/mcp';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
+import {
+	type AuthKind,
+	BackendAuthFields,
+	backendAuthDraft,
+	backendAuthDraftValue
+} from '@/policies/backendAuth';
+import { OptionCheckbox } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection, PolicySection } from '@/policies/PolicyLayout';
 import { parseYamlText, toYamlMappingText } from '@/policies/policyUtils';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
@@ -51,7 +71,47 @@ import type {
 	McpTargetKind
 } from '@/types';
 
-const targetKinds: McpTargetKind[] = ['mcp', 'sse', 'stdio', 'openapi'];
+const sourceOptions: Array<EnumSelectorOption<McpTargetKind>> = [
+	{
+		value: 'mcp',
+		label: 'MCP server',
+		description: 'Connect to a remote server over Streamable HTTP.',
+		icon: <Globe size={16} />
+	},
+	{
+		value: 'sse',
+		label: 'MCP server (legacy SSE)',
+		description: 'Connect to a server that only supports the older HTTP+SSE transport.',
+		icon: <RadioTower size={16} />
+	},
+	{
+		value: 'stdio',
+		label: 'Local command',
+		description: 'Start a server process and talk to it over stdio.',
+		icon: <SquareTerminal size={16} />
+	},
+	{
+		value: 'openapi',
+		label: 'OpenAPI',
+		description: 'Expose each operation of an HTTP API as a tool.',
+		icon: <FileCode2 size={16} />
+	}
+];
+
+const editedPolicies = ['backendAuth'];
+
+const mcpAuthMethods: AuthKind[] = [
+	'none',
+	'passthrough',
+	'key',
+	'oauthTokenExchange',
+	'crossAppAccess',
+	'jwtSign',
+	'aws',
+	'gcp',
+	'azure',
+	'raw'
+];
 
 type McpSettingsPatch = Partial<
 	Omit<McpConfig, 'gateways' | 'port' | 'statefulMode' | 'dnsRebindingProtection'>
@@ -827,7 +887,8 @@ function formFrom(target: McpTarget) {
 		clearEnv: Boolean(stdio?.clear_env),
 		schemaMode,
 		schemaValue: schemaSourceValue(schema, schemaMode),
-		policies: target.policies
+		auth: backendAuthDraft(target.policies?.backendAuth, true),
+		policies: withoutBackendAuth(target.policies)
 	};
 }
 
@@ -869,6 +930,7 @@ function McpServerEditor(props: {
 		clearEnv,
 		schemaMode,
 		schemaValue,
+		auth,
 		policies
 	} = form;
 	const network = networkTarget(source);
@@ -884,14 +946,26 @@ function McpServerEditor(props: {
 		'$defs',
 		'LocalMcpTarget'
 	]);
-	const resource = { ...(merged.value as McpTarget), endpoint };
+	// Raw auth YAML is the whole backendAuth value, so it replaces the original's.
+	const rawAuth =
+		auth.kind === 'raw' && kind !== 'stdio' && !backendReference
+			? backendAuthDraftValue(auth)
+			: undefined;
+	const target =
+		rawAuth === undefined || !merged.value
+			? merged.value
+			: ({
+					...merged.value,
+					policies: { ...merged.value.policies, backendAuth: rawAuth }
+				} as McpTarget);
+	const resource = { ...(target as McpTarget), endpoint };
 
 	function targetPreview() {
 		const base = {
 			...source,
 			name: name.trim(),
 			// The gateway rejects target policies on stdio and backend references.
-			policies: kind === 'stdio' || backendReference ? undefined : policies
+			policies: kind === 'stdio' || backendReference ? undefined : targetPolicies()
 		} as McpTarget;
 		delete (base as Record<string, unknown>).mcp;
 		delete (base as Record<string, unknown>).sse;
@@ -919,6 +993,15 @@ function McpServerEditor(props: {
 		if (kind === 'openapi')
 			return { ...base, openapi: { ...target, schema: schemaFromSource(schemaValue, schemaMode) } };
 		return { ...base, mcp: target };
+	}
+
+	function targetPolicies() {
+		const backendAuth = backendAuthDraftValue(auth);
+		if (auth.kind === 'raw' && backendAuth === undefined)
+			throw new Error('Authentication YAML is invalid.');
+		const next = { ...policies, backendAuth } as Record<string, unknown>;
+		if (backendAuth === undefined) delete next.backendAuth;
+		return Object.keys(next).length ? (next as McpTarget['policies']) : undefined;
 	}
 
 	function update(patch: Partial<McpServerForm>) {
@@ -957,7 +1040,7 @@ function McpServerEditor(props: {
 			error={props.saveError}
 			raw={{
 				schemaPath: ['$defs', 'LocalMcpTarget'],
-				value: () => merged.value ?? undefined,
+				value: () => target ?? undefined,
 				onChange: value => {
 					setForm(formFrom(value as McpTarget));
 					merged.reset(value);
@@ -1020,15 +1103,11 @@ function McpServerEditor(props: {
 					/>
 				</Field>
 			</div>
-			<FieldGroup label="Transport" tooltip="How the gateway connects to this MCP target.">
-				<SegmentedControl
-					ariaLabel="Transport"
+			<FieldGroup label="Server type" tooltip="How the gateway reaches this server.">
+				<EnumSelector
+					ariaLabel="Server type"
 					value={kind}
-					className="mcp-transport-control"
-					options={targetKinds.map(value => ({
-						value,
-						label: transportLabel(value)
-					}))}
+					options={sourceOptions}
 					onChange={value =>
 						update({
 							kind: value,
@@ -1085,13 +1164,12 @@ function McpServerEditor(props: {
 							onChange={value => update({ envText: value })}
 						/>
 					</FieldGroup>
-					<Checkbox
-						className="toggle-row"
+					<OptionCheckbox
+						title="Clear environment"
+						description="Start the process with only the variables above, instead of inheriting the gateway's environment."
 						checked={clearEnv}
-						onChange={event => update({ clearEnv: event.target.checked })}
-					>
-						Clear environment
-					</Checkbox>
+						onChange={value => update({ clearEnv: value })}
+					/>
 				</>
 			) : (
 				<>
@@ -1188,17 +1266,30 @@ function McpServerEditor(props: {
 							)}
 						</>
 					) : null}
-					{backendReference ? null : (
-						<TrafficPolicySection
-							title="Backend policies"
-							schemaRoot="SimpleLocalBackendPolicies"
-							policies={policies as Record<string, unknown> | null | undefined}
-							onChange={value =>
-								update({ policies: (value ?? undefined) as McpTarget['policies'] })
-							}
-						/>
-					)}
 				</>
+			)}
+			{kind === 'stdio' || backendReference ? null : (
+				<PolicySection
+					icon={<KeyRound size={17} />}
+					title="Authentication"
+					description="How the gateway authenticates to this server."
+				>
+					<BackendAuthFields
+						draft={auth}
+						help={props.help}
+						methods={mcpAuthMethods}
+						onChange={next => update({ auth: next })}
+					/>
+				</PolicySection>
+			)}
+			{kind === 'stdio' || backendReference ? null : (
+				<TrafficPolicySection
+					title="Advanced policies"
+					schemaRoot="SimpleLocalBackendPolicies"
+					exclude={editedPolicies}
+					policies={policies as Record<string, unknown> | null | undefined}
+					onChange={value => update({ policies: (value ?? undefined) as McpTarget['policies'] })}
+				/>
 			)}
 			{error ? (
 				<StatusBanner state="bad" title="Invalid server">
@@ -1207,6 +1298,12 @@ function McpServerEditor(props: {
 			) : null}
 		</Drawer>
 	);
+}
+
+function withoutBackendAuth(policies: McpTarget['policies']) {
+	if (!policies?.backendAuth) return policies;
+	const { backendAuth: _, ...rest } = policies;
+	return Object.keys(rest).length ? rest : undefined;
 }
 
 function targetKind(target: McpTarget): McpTargetKind {
