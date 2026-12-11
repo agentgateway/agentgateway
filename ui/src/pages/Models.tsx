@@ -25,7 +25,7 @@ import {
 	useRowKeys
 } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
-import { NextSteps } from '@/components/NextSteps';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import {
 	ButtonLink,
 	ConfirmDialog,
@@ -402,9 +402,9 @@ function ModelsEditorPage() {
 					steps={['playground', 'keys', 'clientSetup']}
 					docs="documentation/llm/about/"
 				/>
-			) : saved ? (
-				<StatusBanner state="ok" title="Configuration saved" />
-			) : null}
+			) : (
+				<FlowBanner saved={saved ? 'Configuration saved' : undefined} />
+			)}
 
 			<Panel>
 				{isLoading ? (

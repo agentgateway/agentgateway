@@ -20,7 +20,7 @@ import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
-import { NextSteps } from '@/components/NextSteps';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import {
 	ConfirmDialog,
 	Drawer,
@@ -277,7 +277,9 @@ export function KeysPage() {
 					steps={['playground', 'clientSetup']}
 					docs="documentation/configuration/security/authentication/apikey-authn/"
 				/>
-			) : null}
+			) : (
+				<FlowBanner />
+			)}
 			{policy && (policy.mode ?? 'optional') !== 'strict' ? (
 				<StatusBanner state="warn" title={`Policy mode is ${modeLabel(policy.mode ?? 'optional')}`}>
 					Use strict mode when keys should be mandatory.

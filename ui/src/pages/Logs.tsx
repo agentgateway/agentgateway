@@ -867,6 +867,7 @@ export function AnalyticsPage() {
 					</div>
 				}
 			/>
+			<FlowBanner />
 			{error ? (
 				<StatusBanner state="bad" title="Analytics API error">
 					{error}

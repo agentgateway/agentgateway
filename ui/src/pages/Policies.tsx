@@ -5,7 +5,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PolicyResourceKind } from '@/api/configResourcesApi';
-import { NextSteps } from '@/components/NextSteps';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import { Dropdown, PageHeader, StatusBanner, YamlBlock } from '@/components/Primitives';
 import { ensureLlm, ensureMcpPolicies } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
@@ -340,7 +340,9 @@ export function PolicyCatalogPage(props: {
 			) : null}
 			{savedTitle && playground && !selected ? (
 				<NextSteps title={`${savedTitle} saved`} steps={[playground]} />
-			) : null}
+			) : selected ? null : (
+				<FlowBanner />
+			)}
 			{props.beforePolicies}
 			{policiesDisabled ? (
 				<StatusBanner state="warn" title={props.policiesDisabledReason ?? 'Policies disabled'} />

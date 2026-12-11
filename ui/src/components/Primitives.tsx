@@ -432,7 +432,7 @@ export function Tooltip(props: {
 			placement={props.side ?? 'top'}
 			arrow={false}
 			trigger={['hover']}
-			open={hovered || focused}
+			open={(hovered || focused) && props.content != null}
 			onOpenChange={open => {
 				setHovered(open);
 				if (!open) setFocused(false);

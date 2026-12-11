@@ -1,6 +1,7 @@
 import { useRouterState } from '@tanstack/react-router';
 import { Button } from 'antd';
 import {
+	Activity,
 	BarChart3,
 	Bolt,
 	BookOpen,
@@ -17,16 +18,22 @@ import {
 	X
 } from 'lucide-react';
 
-import { FlowStartError, flowIcons, stepTarget, useFlow } from '@/components/FlowMenu';
+import {
+	FlowStartError,
+	flowIcons,
+	stepTarget,
+	useFlow,
+	useSuggestions,
+	ViewGoalsButton
+} from '@/components/FlowMenu';
 import { ButtonLink, StatusBanner } from '@/components/Primitives';
-import { flows } from '@/flows';
 
-// Icons match the sidebar entries they open.
+// Labels and icons match the sidebar entries they open.
 const destinations = {
-	playground: { to: '/llm/playground', label: 'Chat Playground', icon: Play },
+	playground: { to: '/llm/playground', label: 'LLM Playground', icon: Play },
 	keys: { to: '/llm/keys', label: 'Virtual API Keys', icon: KeyRound },
 	clientSetup: { to: '/llm/client-setup', label: 'Client Setup', icon: Cable },
-	mcpPlayground: { to: '/mcp/playground', label: 'Tool Playground', icon: Play },
+	mcpPlayground: { to: '/mcp/playground', label: 'MCP Playground', icon: Play },
 	logs: { to: '/llm/logs', label: 'Logs', icon: ScrollText },
 	analytics: { to: '/llm/analytics', label: 'Analytics', icon: BarChart3 }
 } as const;
@@ -40,23 +47,35 @@ const stepIcons: Record<string, LucideIcon> = {
 	'/llm/guardrails': Shield,
 	'/llm/keys': KeyRound,
 	'/llm/policies': Bolt,
+	'/llm/client-setup': Cable,
+	'/llm/analytics': BarChart3,
 	'/mcp/servers': Server,
 	'/mcp/policies': ShieldCheck,
 	'/mcp/playground': Play,
-	'/traffic/routes': Route
+	'/traffic/routes': Route,
+	'/settings/observability': Activity
 };
 
-/** A banner linking to the pages that usually come next; an active goal's next step leads. */
+/**
+ * A save banner that links to the pages that usually come next; an active goal's next step leads.
+ * With suggestions off, only the title shows.
+ */
 export function NextSteps(props: {
 	title: string;
 	state?: 'ok' | 'info';
 	steps: NextStep[];
 	docs?: string;
 }) {
-	const { flow, progress, config, enable, go, start, end } = useFlow();
+	const { flow, progress, config, enable, go, start, end, suggested } = useFlow();
+	const [showSuggestions] = useSuggestions();
 	const pathname = useRouterState({ select: state => state.location.pathname });
+	if (!showSuggestions) return <StatusBanner state={props.state ?? 'ok'} title={props.title} />;
+
 	const nextStep = flow && progress && progress.next >= 0 ? flow.steps[progress.next] : undefined;
 	const others = props.steps.filter(step => destinations[step].to !== nextStep?.to);
+	const finishedGoal = flow && progress?.next === -1;
+	// Two goals to try next; the goals panel lists the rest.
+	const nextGoals = finishedGoal ? suggested(flow.id).slice(0, 2) : [];
 
 	return (
 		<StatusBanner
@@ -89,7 +108,7 @@ export function NextSteps(props: {
 		>
 			<FlowStartError error={enable.error} />
 			<div className="next-steps">
-				<span className="next-steps-label">Next:</span>
+				<span className="next-steps-label">Next</span>
 				{nextStep?.to === pathname ? (
 					<Button
 						size="small"
@@ -111,24 +130,20 @@ export function NextSteps(props: {
 						{nextStep.label}
 					</ButtonLink>
 				) : null}
-				{flow && progress?.next === -1
-					? flows
-							.filter(item => item.id !== flow.id)
-							.map(item => {
-								const Icon = flowIcons[item.id];
-								return (
-									<Button
-										key={item.id}
-										size="small"
-										icon={<Icon size={14} />}
-										disabled={enable.isPending || !config}
-										onClick={() => void start(item)}
-									>
-										{item.title}
-									</Button>
-								);
-							})
-					: null}
+				{nextGoals.map(item => {
+					const Icon = flowIcons[item.id];
+					return (
+						<Button
+							key={item.id}
+							size="small"
+							icon={<Icon size={14} />}
+							disabled={enable.isPending || !config}
+							onClick={() => void start(item)}
+						>
+							{item.title}
+						</Button>
+					);
+				})}
 				{others.map(step => {
 					const { to, label, icon: Icon } = destinations[step];
 					return (
@@ -137,33 +152,42 @@ export function NextSteps(props: {
 						</ButtonLink>
 					);
 				})}
-				{props.docs ? (
-					<Button
-						size="small"
-						type="link"
-						icon={<BookOpen size={14} />}
-						href={`https://agentgateway.dev/docs/standalone/latest/${props.docs}`}
-						target="_blank"
-						rel="noreferrer"
-					>
-						Docs
-					</Button>
-				) : null}
+				<span className="next-steps-end">
+					{props.docs ? (
+						<Button
+							size="small"
+							type="text"
+							icon={<BookOpen size={14} />}
+							href={`https://agentgateway.dev/docs/standalone/latest/${props.docs}`}
+							target="_blank"
+							rel="noreferrer"
+						>
+							Docs
+						</Button>
+					) : null}
+					<ViewGoalsButton />
+				</span>
 			</div>
 		</StatusBanner>
 	);
 }
 
-/** A goal's banner on pages without a save of their own, such as Logs. */
-export function FlowBanner() {
+/**
+ * A goal's banner on pages without next steps of their own, such as Logs.
+ * `saved` titles it after a save, and still shows when no goal is active.
+ */
+export function FlowBanner(props: { saved?: string }) {
 	const { flow, progress } = useFlow();
+	const [showSuggestions] = useSuggestions();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	// Hidden while the next step is this page; its form is the guide.
-	if (!flow || !progress || flow.steps[progress.next]?.to === pathname) return null;
+	if (!showSuggestions || !flow || !progress || flow.steps[progress.next]?.to === pathname) {
+		return props.saved ? <StatusBanner state="ok" title={props.saved} /> : null;
+	}
 	return (
 		<NextSteps
-			state={progress.next < 0 ? 'ok' : 'info'}
-			title={progress.next < 0 ? `${flow.title} done` : 'Next step'}
+			state={progress.next < 0 || props.saved ? 'ok' : 'info'}
+			title={props.saved ?? (progress.next < 0 ? `${flow.title} done` : 'Next step')}
 			steps={[]}
 		/>
 	);

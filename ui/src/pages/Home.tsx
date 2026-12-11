@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 
 import type { ConfigResource, LlmSettingsResource } from '@/api/configResourcesApi';
 import type { RuntimeEndpoint } from '@/api/runtimeApi';
-import { FlowMenu, useFlow } from '@/components/FlowMenu';
+import { FlowMenu, useFlow, useSuggestions } from '@/components/FlowMenu';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
 import { configWarnings, llmSettingsFields, mcpSettingsFields } from '@/config';
 import {
@@ -86,6 +86,7 @@ export function HomePage() {
 		(runtimeConfig?.ui && gateways.default ? 'default' : undefined);
 	const update = useUpdateConfig();
 	const flow = useFlow(enabled);
+	const [showSuggestions] = useSuggestions();
 	const { enable, open } = flow;
 	const upsertResource = useUpsertConfigResource();
 	const help = useSchemaHelp();
@@ -130,6 +131,8 @@ export function HomePage() {
 		!tcpRoutes.length &&
 		Object.keys(gateways).join() === 'default';
 	const firstRun = !readOnly && !hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold);
+	// With suggestions off, the surface rows keep their own buttons.
+	const goalsShown = showSuggestions && !readOnly && !pageDataError;
 
 	if (mode.isLoading || (!dumpMode && pageDataLoading)) {
 		return (
@@ -202,7 +205,7 @@ export function HomePage() {
 				</StatusBanner>
 			) : null}
 
-			{pageDataError || readOnly ? null : <FlowMenu compact={!firstRun} flow={flow} />}
+			{goalsShown ? <FlowMenu compact={!firstRun} flow={flow} /> : null}
 			{pageDataError ? null : (
 				<section className="surface-overview-list" aria-label="Gateway surfaces">
 					<SurfaceRow
@@ -210,7 +213,7 @@ export function HomePage() {
 						icon={<Bot size={18} />}
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
-						quiet={firstRun}
+						quiet={firstRun && goalsShown}
 						onEnable={() => void open('llm', { to: '/llm/models', hash: 'add=model' })}
 						description="Send requests to any model through one endpoint."
 						docs="documentation/quickstart/llm/"
@@ -251,7 +254,7 @@ export function HomePage() {
 						icon={<Server size={18} />}
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
-						quiet={firstRun}
+						quiet={firstRun && goalsShown}
 						onEnable={() => void open('mcp', { to: '/mcp/servers', search: { server: 'new' } })}
 						description="Serve tools from your MCP servers on one endpoint."
 						docs="documentation/quickstart/mcp/"
@@ -285,7 +288,7 @@ export function HomePage() {
 						icon={<Network size={18} />}
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
-						quiet={firstRun}
+						quiet={firstRun && goalsShown}
 						onEnable={() => void open('traffic', { to: '/traffic/routes' })}
 						enableLabel="Set up traffic"
 						description="Route HTTP and TCP traffic to your backends."

@@ -1,21 +1,39 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
-import { Button, Dropdown } from 'antd';
+import { Button, Switch } from 'antd';
 import {
+	Activity,
+	BarChart3,
 	Bot,
 	Check,
-	ChevronDown,
 	CircleAlert,
-	Compass,
+	Fingerprint,
+	KeyRound,
 	type LucideIcon,
 	Network,
+	ScrollText,
 	Server,
-	Shield
+	Shield,
+	SlidersHorizontal,
+	Target,
+	Users
 } from 'lucide-react';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import { getRuntimeInfo } from '@/api/runtimeApi';
-import { type Flow, type FlowConfig, type FlowStep, flowProgress, flows, stepCheck } from '@/flows';
+import { Tooltip, useDismissiblePopover } from '@/components/Primitives';
+import { keyHintMetadata } from '@/credentialDisplay';
+import {
+	type Flow,
+	type FlowConfig,
+	type FlowStep,
+	flowComplete,
+	flowProgress,
+	flowStages,
+	flows,
+	stepCheck,
+	suggestedFlows
+} from '@/flows';
 import {
 	useConfigDumpMode,
 	useConfigResourcesByKind,
@@ -25,23 +43,46 @@ import {
 } from '@/hooks';
 import { mcpTargetEndpoints, splitMcpResourceId } from '@/mcp';
 import { trafficStats } from '@/traffic';
-import type { GatewayConfig } from '@/types';
+import type { GatewayConfig, LlmModel } from '@/types';
 
-// Icons match the sidebar.
+/** The icon for goals, wherever they show. */
+export const GoalsIcon = Target;
+
+// Icons match the sidebar entry each goal starts on.
 export const flowIcons: Record<string, LucideIcon> = {
 	model: Bot,
 	secure: Shield,
+	identity: Fingerprint,
 	mcp: Server,
-	traffic: Network
+	traffic: Network,
+	users: KeyRound,
+	teams: Users,
+	overrides: SlidersHorizontal,
+	monitor: BarChart3,
+	guardrailLogs: ScrollText,
+	debug: Activity
 };
 
 // The MCP Policies step is about who can call which tools.
 const mcpAccessPolicies = ['mcpAuthorization', 'authorization'];
+// Model fields that change a gateway-wide policy for one model.
+const modelPolicyFields = [
+	'defaults',
+	'overrides',
+	'authorization',
+	'promptCaching',
+	'health',
+	'requestHeaders',
+	'responseHeaders'
+] as const;
 
-const storageKey = 'agentgateway.flow';
+const flowKey = 'agentgateway.flow';
+const finishedKey = 'agentgateway.goals.finished';
+const suggestionsKey = 'agentgateway.suggestions';
 const listeners = new Set<() => void>();
 // A finished goal stays on screen until its last page is left.
 let finished: { id: string; path: string; seen: boolean } | null = null;
+let panelOpen = false;
 
 type StoredFlow = { id: string; visited: string[] };
 
@@ -54,10 +95,18 @@ function subscribe(listener: () => void) {
 	};
 }
 
-function saveFlow(value: StoredFlow | null) {
-	if (value) localStorage.setItem(storageKey, JSON.stringify(value));
-	else localStorage.removeItem(storageKey);
+function notify() {
 	for (const listener of listeners) listener();
+}
+
+function store(key: string, value: string | null) {
+	if (value === null) localStorage.removeItem(key);
+	else localStorage.setItem(key, value);
+	notify();
+}
+
+function saveFlow(value: StoredFlow | null) {
+	store(flowKey, value ? JSON.stringify(value) : null);
 }
 
 function parseFlow(raw: string | null): StoredFlow | null {
@@ -74,6 +123,40 @@ function parseFlow(raw: string | null): StoredFlow | null {
 	}
 }
 
+function parseFinished(raw: string | null): string[] {
+	try {
+		const value = raw ? JSON.parse(raw) : [];
+		return Array.isArray(value) ? value.filter(id => typeof id === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
+function markFinished(id: string) {
+	const ids = parseFinished(localStorage.getItem(finishedKey));
+	if (!ids.includes(id)) store(finishedKey, JSON.stringify([...ids, id]));
+}
+
+/** Whether pages suggest next steps and goals; the goals stay in the header either way. */
+export function useSuggestions() {
+	const hidden = useSyncExternalStore(subscribe, () => localStorage.getItem(suggestionsKey));
+	return [
+		hidden !== 'hidden',
+		(show: boolean) => store(suggestionsKey, show ? null : 'hidden')
+	] as const;
+}
+
+/** Opens the goals panel in the header. */
+export function openGoals() {
+	panelOpen = true;
+	notify();
+}
+
+function setGoalsOpen(open: boolean) {
+	panelOpen = open;
+	notify();
+}
+
 function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined {
 	const options = { enabled };
 	const models = useConfigResourcesByKind('llm.model', options);
@@ -84,14 +167,23 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 	const mcpPolicies = useConfigResourcesByKind('mcp.policy', options);
 	const routes = useConfigResourcesByKind('traffic.route', options);
 	const tcpRoutes = useConfigResourcesByKind('traffic.tcpRoute', options);
+	const frontendPolicies = useConfigResourcesByKind('frontend.policy', options);
 	// Binds keep their routes on listeners in the config file.
 	const raw = useRawGatewayConfig({ enabled: enabled && binds });
 	const loading =
 		!enabled ||
 		(binds && raw.isLoading) ||
-		[models, virtualModels, apiKeys, llmPolicies, mcpTargets, mcpPolicies, routes, tcpRoutes].some(
-			query => query.isLoading
-		);
+		[
+			models,
+			virtualModels,
+			apiKeys,
+			llmPolicies,
+			mcpTargets,
+			mcpPolicies,
+			routes,
+			tcpRoutes,
+			frontendPolicies
+		].some(query => query.isLoading);
 	const listenerRoutes = raw.data
 		? (stats => stats.httpRoutes + stats.tcpRoutes)(
 				trafficStats({ binds: raw.data.binds } as GatewayConfig)
@@ -102,6 +194,7 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 		query.forbidden || Boolean(query.error);
 	const readable = <T,>(query: { forbidden: boolean; error: unknown }, value: () => T) =>
 		unread(query) ? undefined : value();
+	const keys = apiKeys.data?.resources.map(resource => resource.value) ?? [];
 	const config: FlowConfig | undefined = loading
 		? undefined
 		: {
@@ -109,7 +202,18 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 					unread(models) && unread(virtualModels)
 						? undefined
 						: (models.data?.resources.length ?? 0) + (virtualModels.data?.resources.length ?? 0),
-				apiKeys: readable(apiKeys, () => apiKeys.data?.resources.length ?? 0),
+				modelPolicies: readable(
+					models,
+					() =>
+						(models.data?.resources ?? []).filter(resource => hasModelPolicy(resource.value)).length
+				),
+				apiKeys: readable(apiKeys, () => keys.length),
+				taggedKeys: readable(
+					apiKeys,
+					() => keys.filter(key => hasOwnMetadata(key.metadata)).length
+				),
+				budgetKeys: readable(apiKeys, () => keys.filter(key => key.budgets?.length).length),
+				modelLimitedKeys: readable(apiKeys, () => keys.filter(key => key.allowedModels).length),
 				llmPolicies: readable(llmPolicies, () =>
 					(llmPolicies.data?.resources ?? []).filter(r => r.value).map(r => r.id)
 				),
@@ -128,11 +232,33 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 					? undefined
 					: (routes.data?.resources.length ?? 0) +
 						(tcpRoutes.data?.resources.length ?? 0) +
-						listenerRoutes
+						listenerRoutes,
+				frontendPolicies: readable(frontendPolicies, () =>
+					(frontendPolicies.data?.resources ?? []).filter(r => r.value).map(r => r.id)
+				)
 			};
 	// Keyed on the values, so the visit effect reruns only when a count changes.
 	const key = JSON.stringify(config);
 	return useMemo(() => (key === undefined ? undefined : (JSON.parse(key) as FlowConfig)), [key]);
+}
+
+function hasModelPolicy(model: LlmModel) {
+	return modelPolicyFields.some(field => {
+		const value = model[field];
+		return value !== undefined && value !== null && !isEmptyObject(value);
+	});
+}
+
+function isEmptyObject(value: unknown) {
+	return typeof value === 'object' && !Array.isArray(value) && !Object.keys(value ?? {}).length;
+}
+
+// Metadata other than the key's name and the gateway's own fields, such as a team.
+function hasOwnMetadata(metadata: unknown) {
+	if (!metadata || typeof metadata !== 'object') return false;
+	return Object.keys(metadata).some(
+		key => key !== 'name' && key !== keyHintMetadata && !key.startsWith('agentgateway.dev/')
+	);
 }
 
 type PageTarget = { to: string; hash?: string; search?: Record<string, string> };
@@ -146,6 +272,7 @@ function useOpenPage() {
 	// One mutation covers the runtime read and the enable, so either error shows.
 	const enable = useMutation({
 		mutationFn: async (surface: Flow['surface']) => {
+			if (!surface) return;
 			const runtime = await queryClient.ensureQueryData({
 				queryKey: ['runtime'],
 				queryFn: getRuntimeInfo
@@ -200,8 +327,10 @@ export function stepTarget(step: FlowStep) {
  * The config loads only while a goal is active or `loadConfig` is set.
  */
 export function useFlow(loadConfig = false) {
-	const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(storageKey));
+	const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(flowKey));
 	const stored = useMemo(() => parseFlow(raw), [raw]);
+	const finishedRaw = useSyncExternalStore(subscribe, () => localStorage.getItem(finishedKey));
+	const finishedIds = useMemo(() => parseFinished(finishedRaw), [finishedRaw]);
 	const finishedNow = useSyncExternalStore(subscribe, () => finished);
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const finishedHere = finishedNow?.path === pathname ? finishedNow : null;
@@ -237,6 +366,7 @@ export function useFlow(loadConfig = false) {
 				: stored.visited;
 		if (flowProgress(active, config, visited).next === -1) {
 			finished = { id: active.id, path: pathname, seen: true };
+			markFinished(active.id);
 			saveFlow(null);
 		} else if (visited !== stored.visited) {
 			saveFlow({ ...stored, visited });
@@ -249,6 +379,7 @@ export function useFlow(loadConfig = false) {
 		const target = first === -1 ? { to: next.steps[0].to } : stepTarget(next.steps[first]);
 		if (!(await ensureSurface(next.surface)) || !(await go(target))) return;
 		finished = first === -1 ? { id: next.id, path: target.to, seen: true } : null;
+		if (first === -1) markFinished(next.id);
 		saveFlow(first === -1 ? null : { id: next.id, visited: [] });
 	}
 
@@ -257,17 +388,39 @@ export function useFlow(loadConfig = false) {
 		saveFlow(null);
 	}
 
-	return { flow, progress, config, enable, go, open, start, end };
+	/** Whether the goal is complete in the live config. */
+	function complete(item: Flow) {
+		return flowComplete(item, config, finishedIds.includes(item.id));
+	}
+
+	return {
+		flow,
+		progress,
+		config,
+		active: stored?.id,
+		complete,
+		suggested: (exclude?: string) =>
+			suggestedFlows(config, finishedIds, exclude).filter(item => item.id !== stored?.id),
+		enable,
+		go,
+		open,
+		start,
+		end
+	};
 }
 
-/** The "What do you want to do?" goals on Home: a full section, or a compact row. */
+/** The goals on Home: cards by stage on first run, or a row of suggestions. */
 export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useFlow> }) {
-	const { config, enable, start } = props.flow;
+	const { config, enable, start, complete, suggested } = props.flow;
 	if (props.compact) {
+		const next = suggested().slice(0, 3);
 		return (
-			<section className="flow-menu compact" aria-label="What do you want to do?">
-				<strong>What do you want to do?</strong>
-				{flows.map(flow => {
+			<section className="flow-menu compact" aria-label="Up next">
+				<strong>
+					<GoalsIcon size={16} aria-hidden="true" />
+					Up next
+				</strong>
+				{next.map(flow => {
 					const Icon = flowIcons[flow.id];
 					return (
 						<Button
@@ -280,45 +433,76 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 						</Button>
 					);
 				})}
+				<ViewGoalsButton />
 			</section>
 		);
 	}
 	return (
 		<section className="flow-menu" aria-label="What do you want to do?">
 			<h2>What do you want to do?</h2>
-			<div className="flow-card-grid">
-				{flows.map(flow => {
-					const Icon = flowIcons[flow.id];
-					const { done } = flowProgress(flow, config, []);
-					return (
-						<Button
-							key={flow.id}
-							className="flow-card"
-							aria-label={flow.title}
-							aria-describedby={`flow-${flow.id}-description flow-${flow.id}-steps`}
-							disabled={enable.isPending || !config}
-							onClick={() => void start(flow)}
-						>
-							<span className="flow-card-title">
-								<Icon size={18} />
-								<strong>{flow.title}</strong>
-							</span>
-							<span id={`flow-${flow.id}-description`} className="flow-card-description">
-								{flow.description}
-							</span>
-							<span id={`flow-${flow.id}-steps`} className="flow-card-steps">
-								{flow.steps.map((step, index) => (
-									<span key={step.label} className={done[index] ? 'done' : undefined}>
-										{done[index] ? <Check size={12} aria-label="Done" /> : null}
-										{step.label}
-									</span>
-								))}
-							</span>
-						</Button>
-					);
-				})}
-			</div>
+			{flowStages.map(stage => (
+				<div key={stage.id} className="flow-stage">
+					<h3>{stage.title}</h3>
+					<div className="flow-card-grid">
+						{flows
+							.filter(flow => flow.stage === stage.id)
+							.map(flow => {
+								const Icon = flowIcons[flow.id];
+								const { done } = flowProgress(flow, config, []);
+								const isComplete = complete(flow);
+								return (
+									<Button
+										key={flow.id}
+										className={isComplete ? 'flow-card complete' : 'flow-card'}
+										aria-label={flow.title}
+										aria-describedby={`flow-${flow.id}-description flow-${flow.id}-steps`}
+										disabled={enable.isPending || !config}
+										onClick={() => void start(flow)}
+									>
+										<span className="flow-card-title">
+											<Icon size={18} />
+											<strong>{flow.title}</strong>
+											{isComplete ? <span className="flow-done-tag">Done</span> : null}
+										</span>
+										<span id={`flow-${flow.id}-description`} className="flow-card-description">
+											{flow.description}
+										</span>
+										<FlowSteps id={`flow-${flow.id}-steps`} flow={flow} done={done} />
+									</Button>
+								);
+							})}
+					</div>
+				</div>
+			))}
 		</section>
+	);
+}
+
+function FlowSteps(props: { id?: string; flow: Flow; done: boolean[] }) {
+	return (
+		<span id={props.id} className="flow-card-steps">
+			{props.flow.steps.map((step, index) => (
+				<span key={step.label} className={props.done[index] ? 'done' : undefined}>
+					{props.done[index] ? <Check size={12} aria-label="Done" /> : null}
+					{step.label}
+				</span>
+			))}
+		</span>
+	);
+}
+
+/** Opens the goals panel; it carries the goals icon so suggestions point back to it. */
+export function ViewGoalsButton() {
+	return (
+		<Button
+			className="view-goals-button"
+			size="small"
+			type="text"
+			icon={<GoalsIcon size={14} />}
+			onClick={openGoals}
+		>
+			View goals
+		</Button>
 	);
 }
 
@@ -333,42 +517,103 @@ export function FlowStartError(props: { error: Error | null }) {
 	);
 }
 
-/** Header button that opens the same goals as a dropdown. */
-export function FlowMenuButton() {
-	const [open, setOpen] = useState(false);
-	const { config, enable, start } = useFlow(open);
+/** Header button that opens every goal by stage, and the suggestions setting. */
+export function GoalsButton() {
+	const open = useSyncExternalStore(subscribe, () => panelOpen);
+	const trigger = useRef<HTMLButtonElement>(null);
+	const ref = useDismissiblePopover<HTMLDivElement>(open, () => {
+		setGoalsOpen(false);
+		trigger.current?.focus();
+	});
+	const flow = useFlow(open);
+	const { config, enable, start, active, complete } = flow;
+	const [showSuggestions, setShowSuggestions] = useSuggestions();
+	const switchId = useId();
+
+	// Leaving the page closes the panel, as it does for a goal started from it.
+	const pathname = useRouterState({ select: state => state.location.pathname });
+	useEffect(() => {
+		if (pathname) setGoalsOpen(false);
+	}, [pathname]);
+
 	return (
-		<>
+		<div className="goals-menu" ref={ref}>
 			<FlowStartError error={enable.error} />
-			<Dropdown
-				transitionName=""
-				trigger={['click']}
-				onOpenChange={setOpen}
-				disabled={enable.isPending}
-				menu={{
-					// Items wait for the config, so a goal starts at its first open step.
-					items: flows.map(flow => {
-						const Icon = flowIcons[flow.id];
-						return {
-							key: flow.id,
-							icon: <Icon size={16} />,
-							label: flow.title,
-							disabled: !config
-						};
-					}),
-					onClick: ({ key }) => {
-						const flow = flows.find(item => item.id === key);
+			<Tooltip content={open ? null : 'Goals'} side="bottom">
+				<Button
+					ref={trigger}
+					className="goals-trigger"
+					aria-label="Goals"
+					aria-expanded={open}
+					aria-controls="goals-panel"
+					icon={<GoalsIcon size={18} />}
+					onClick={() => {
 						enable.reset();
-						if (flow) void start(flow);
-					}
-				}}
-			>
-				<Button className="flow-menu-trigger" aria-label="Goals: what do you want to do?">
-					<Compass size={16} />
-					<span>Goals</span>
-					<ChevronDown size={14} />
-				</Button>
-			</Dropdown>
-		</>
+						setGoalsOpen(!open);
+					}}
+				/>
+			</Tooltip>
+			{open ? (
+				<section id="goals-panel" className="goals-panel" aria-label="Goals">
+					<header className="goals-panel-header">
+						<GoalsIcon size={16} aria-hidden="true" />
+						<strong>Goals</strong>
+					</header>
+					<div className="goals-panel-list">
+						{flowStages.map(stage => (
+							<div key={stage.id} className="goals-stage">
+								<h3>{stage.title}</h3>
+								{flows
+									.filter(item => item.stage === stage.id)
+									.map(item => {
+										const Icon = flowIcons[item.id];
+										const isComplete = complete(item);
+										return (
+											<Button
+												key={item.id}
+												type="text"
+												className="goal-row"
+												aria-label={item.title}
+												aria-describedby={`goal-${item.id}-description`}
+												disabled={enable.isPending || !config}
+												onClick={() => {
+													setGoalsOpen(false);
+													void start(item);
+												}}
+											>
+												<Icon size={16} aria-hidden="true" />
+												<span className="goal-row-text">
+													<strong>{item.title}</strong>
+													<span id={`goal-${item.id}-description`}>{item.description}</span>
+												</span>
+												{active === item.id ? (
+													<span className="goal-row-state">In progress</span>
+												) : isComplete ? (
+													<span className="goal-row-state done">
+														<Check size={12} aria-hidden="true" />
+														Done
+													</span>
+												) : null}
+											</Button>
+										);
+									})}
+							</div>
+						))}
+					</div>
+					<footer className="goals-panel-footer">
+						<label htmlFor={switchId}>
+							<strong>Show suggestions</strong>
+							<span>Next steps after you save, and goal banners.</span>
+						</label>
+						<Switch
+							id={switchId}
+							size="small"
+							checked={showSuggestions}
+							onChange={setShowSuggestions}
+						/>
+					</footer>
+				</section>
+			) : null}
+		</div>
 	);
 }

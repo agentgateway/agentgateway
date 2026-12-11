@@ -1,12 +1,21 @@
 // Counts from the live config that tell which goal steps are done; unset when the kind is hidden.
 export type FlowConfig = {
 	models?: number;
+	// Models with their own policies, such as overrides or authorization.
+	modelPolicies?: number;
 	apiKeys?: number;
+	// Keys tagged with metadata of the user's own, such as a team.
+	taggedKeys?: number;
+	budgetKeys?: number;
+	// Keys limited to some models.
+	modelLimitedKeys?: number;
 	llmPolicies?: string[];
 	mcpServers?: number;
 	// Authorization and tool access policies only.
 	mcpPolicies?: number;
 	routes?: number;
+	// Frontend policies, such as tracing and access logs.
+	frontendPolicies?: string[];
 };
 
 export type FlowStep = {
@@ -20,30 +29,45 @@ export type FlowStep = {
 
 const some = (count: number | undefined) => (count === undefined ? undefined : count > 0);
 
+export type FlowStage = 'setup' | 'teams' | 'day2';
+
+export const flowStages: Array<{ id: FlowStage; title: string }> = [
+	{ id: 'setup', title: 'Set up' },
+	{ id: 'teams', title: 'Teams and users' },
+	{ id: 'day2', title: 'Day 2' }
+];
+
 export type Flow = {
 	id: string;
 	title: string;
 	description: string;
-	surface: 'llm' | 'mcp' | 'traffic';
+	stage: FlowStage;
+	// The area a goal turns on before it opens; unset when it needs none.
+	surface?: 'llm' | 'mcp' | 'traffic';
 	steps: FlowStep[];
 };
+
+const playground = { to: '/llm/playground', label: 'LLM Playground' };
+const logs = { to: '/llm/logs', label: 'Logs' };
 
 export const flows: Flow[] = [
 	{
 		id: 'model',
-		title: 'Try a model',
-		description: 'Connect a model and send it a prompt.',
+		title: 'Connect a model',
+		description: 'Add a model, then send it a test prompt.',
+		stage: 'setup',
 		surface: 'llm',
 		steps: [
 			{ to: '/llm/models', hash: 'add=model', label: 'Models', done: c => some(c.models) },
-			{ to: '/llm/playground', label: 'Chat Playground' },
-			{ to: '/llm/logs', label: 'Logs' }
+			playground,
+			logs
 		]
 	},
 	{
 		id: 'secure',
-		title: 'Secure model access',
-		description: 'Add guardrails, keys and a rate limit.',
+		title: 'Set default policies',
+		description: 'Set guardrails, API keys and a rate limit that apply to all models.',
+		stage: 'setup',
 		surface: 'llm',
 		steps: [
 			{
@@ -64,13 +88,35 @@ export const flows: Flow[] = [
 				label: 'Rate limit',
 				done: c => c.llmPolicies?.includes('localRateLimit')
 			},
-			{ to: '/llm/playground', label: 'Chat Playground' }
+			playground
+		]
+	},
+	{
+		id: 'identity',
+		title: 'Add an identity provider',
+		description: 'Validate JWTs from your IdP and authorize by claim.',
+		stage: 'setup',
+		surface: 'llm',
+		steps: [
+			{
+				to: '/llm/policies',
+				hash: 'jwtAuth',
+				label: 'JWT auth',
+				done: c => c.llmPolicies?.includes('jwtAuth')
+			},
+			{
+				to: '/llm/policies',
+				hash: 'authorization',
+				label: 'Authorization',
+				done: c => c.llmPolicies?.includes('authorization')
+			}
 		]
 	},
 	{
 		id: 'mcp',
 		title: 'Connect MCP tools',
 		description: 'Connect a server and call its tools.',
+		stage: 'setup',
 		surface: 'mcp',
 		steps: [
 			{
@@ -85,15 +131,106 @@ export const flows: Flow[] = [
 				label: 'MCP Policies',
 				done: c => some(c.mcpPolicies)
 			},
-			{ to: '/mcp/playground', label: 'Tool Playground' }
+			{ to: '/mcp/playground', label: 'MCP Playground' }
 		]
 	},
 	{
 		id: 'traffic',
 		title: 'Route traffic',
 		description: 'Send HTTP traffic to your backends.',
+		stage: 'setup',
 		surface: 'traffic',
 		steps: [{ to: '/traffic/routes', label: 'Routes', done: c => some(c.routes) }]
+	},
+	{
+		id: 'users',
+		title: 'Onboard users',
+		description: 'Issue a key to each user or app.',
+		stage: 'teams',
+		surface: 'llm',
+		steps: [
+			{
+				to: '/llm/keys',
+				search: { key: 'new' },
+				label: 'Virtual API Keys',
+				done: c => some(c.apiKeys)
+			},
+			{ to: '/llm/client-setup', label: 'Client Setup' }
+		]
+	},
+	{
+		id: 'teams',
+		title: 'Manage team budgets and models',
+		description: 'Tag keys with a team, then set budgets and allowed models.',
+		stage: 'teams',
+		surface: 'llm',
+		steps: [
+			{
+				to: '/llm/keys',
+				search: { key: 'new' },
+				label: 'Team tag',
+				done: c => some(c.taggedKeys)
+			},
+			{ to: '/llm/keys', label: 'Budgets', done: c => some(c.budgetKeys) },
+			{ to: '/llm/keys', label: 'Model access', done: c => some(c.modelLimitedKeys) }
+		]
+	},
+	{
+		id: 'overrides',
+		title: 'Override policies per model',
+		description: 'Use shared defaults and change them where a model needs it.',
+		stage: 'day2',
+		surface: 'llm',
+		steps: [
+			{
+				to: '/llm/policies',
+				label: 'Default policies',
+				done: c => (c.llmPolicies === undefined ? undefined : c.llmPolicies.length > 0)
+			},
+			{ to: '/llm/models', label: 'Model policies', done: c => some(c.modelPolicies) }
+		]
+	},
+	{
+		id: 'monitor',
+		title: 'Monitor models and budgets',
+		description: 'Check requests, cost and budget use per model.',
+		stage: 'day2',
+		surface: 'llm',
+		steps: [
+			{ to: '/llm/analytics', label: 'Analytics' },
+			{ to: '/llm/keys', label: 'Budget use' }
+		]
+	},
+	{
+		id: 'guardrailLogs',
+		title: 'Monitor guardrails',
+		description: 'Add guardrails and review their hits in Logs.',
+		stage: 'day2',
+		surface: 'llm',
+		steps: [
+			{
+				to: '/llm/guardrails',
+				search: { guard: 'request:new' },
+				label: 'Guardrails',
+				done: c => c.llmPolicies?.includes('guardrails')
+			},
+			logs
+		]
+	},
+	{
+		id: 'debug',
+		title: 'Find errors and traces',
+		description: 'Turn on tracing and find failed requests in Logs.',
+		stage: 'day2',
+		steps: [
+			{
+				to: '/settings/observability',
+				hash: 'tracing',
+				label: 'Tracing',
+				done: c => c.frontendPolicies?.includes('tracing')
+			},
+			logs
+		]
 	}
 ];
 
@@ -108,4 +245,24 @@ export function flowProgress(flow: Flow, config: FlowConfig | undefined, visited
 /** The step's config check, or undefined when it has none or the config can't tell. */
 export function stepCheck(step: FlowStep, config: FlowConfig | undefined) {
 	return step.done && config ? step.done(config) : undefined;
+}
+
+/**
+ * A goal is complete when the config shows every checkable step, and its other steps
+ * were walked once, which `finished` records.
+ */
+export function flowComplete(flow: Flow, config: FlowConfig | undefined, finished: boolean) {
+	if (!config) return false;
+	return flow.steps.every(step => stepCheck(step, config) ?? finished);
+}
+
+/** Goals not yet complete, in stage order. */
+export function suggestedFlows(
+	config: FlowConfig | undefined,
+	finished: string[],
+	exclude?: string
+) {
+	return flows.filter(
+		flow => flow.id !== exclude && !flowComplete(flow, config, finished.includes(flow.id))
+	);
 }

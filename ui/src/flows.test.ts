@@ -1,21 +1,42 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type FlowConfig, flowProgress, flows } from '#flows.ts';
+import {
+	type FlowConfig,
+	flowComplete,
+	flowProgress,
+	flowStages,
+	flows,
+	suggestedFlows
+} from '#flows.ts';
 
 const empty: FlowConfig = {
 	models: 0,
+	modelPolicies: 0,
 	apiKeys: 0,
+	taggedKeys: 0,
+	budgetKeys: 0,
+	modelLimitedKeys: 0,
 	llmPolicies: [],
 	mcpServers: 0,
 	mcpPolicies: 0,
-	routes: 0
+	routes: 0,
+	frontendPolicies: []
 };
 const flow = (id: string) => {
 	const found = flows.find(flow => flow.id === id);
 	assert.ok(found);
 	return found;
 };
+
+test('every goal belongs to a stage and has unique step labels', () => {
+	const stages = new Set(flowStages.map(stage => stage.id));
+	for (const item of flows) {
+		assert.ok(stages.has(item.stage), item.id);
+		assert.equal(new Set(item.steps.map(step => step.label)).size, item.steps.length, item.id);
+	}
+	assert.equal(new Set(flows.map(item => item.id)).size, flows.length);
+});
 
 test('a goal starts at its first step', () => {
 	assert.deepEqual(flowProgress(flow('model'), empty, []), {
@@ -35,6 +56,12 @@ test('config steps are done from the live config', () => {
 			.next,
 		0
 	);
+	assert.equal(flowProgress(flow('identity'), { ...empty, llmPolicies: ['jwtAuth'] }, []).next, 1);
+	assert.equal(flowProgress(flow('teams'), { ...empty, taggedKeys: 1, budgetKeys: 1 }, []).next, 2);
+	assert.equal(
+		flowProgress(flow('debug'), { ...empty, frontendPolicies: ['tracing'] }, []).next,
+		1
+	);
 });
 
 test('pages without config are done once visited', () => {
@@ -53,4 +80,28 @@ test('pages without config are done once visited', () => {
 test('a re-run goal keeps its done steps', () => {
 	const config = { ...empty, mcpServers: 1, mcpPolicies: 1 };
 	assert.deepEqual(flowProgress(flow('mcp'), config, []), { done: [true, true, false], next: 2 });
+});
+
+test('a goal is complete from the config, and from a finished walk for page visits', () => {
+	assert.equal(flowComplete(flow('traffic'), { ...empty, routes: 1 }, false), true);
+	assert.equal(flowComplete(flow('model'), { ...empty, models: 1 }, false), false);
+	assert.equal(flowComplete(flow('model'), { ...empty, models: 1 }, true), true);
+	// A finished goal whose config was removed is open again.
+	assert.equal(flowComplete(flow('model'), empty, true), false);
+	assert.equal(flowComplete(flow('traffic'), undefined, true), false);
+});
+
+test('suggestions skip complete goals and keep stage order', () => {
+	const suggested = suggestedFlows({ ...empty, routes: 1, models: 1 }, ['model'], 'secure');
+	const ids = suggested.map(item => item.id);
+	assert.ok(!ids.includes('traffic'));
+	assert.ok(!ids.includes('model'));
+	assert.ok(!ids.includes('secure'));
+	assert.equal(ids[0], 'identity');
+	const order = flowStages.map(stage => stage.id);
+	const stageIndexes = suggested.map(item => order.indexOf(item.stage));
+	assert.deepEqual(
+		stageIndexes,
+		[...stageIndexes].sort((a, b) => a - b)
+	);
 });
