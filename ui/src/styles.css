@@ -598,6 +598,342 @@ td.row-actions > * + * {
 	flex-wrap: nowrap;
 }
 
+.next-steps {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.next-steps-goal {
+	color: var(--muted);
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.next-steps-label {
+	margin-right: 2px;
+	font-weight: 500;
+}
+
+.next-steps-hint {
+	color: var(--text);
+}
+
+.next-steps-hint strong {
+	margin-right: 4px;
+	font-weight: 600;
+}
+
+/* Docs and View goals sit at the row's end, apart from the pages to open. */
+.next-steps-end {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+}
+
+.view-goals-button.ant-btn,
+.next-steps-end .ant-btn {
+	color: var(--muted);
+}
+
+.view-goals-button.ant-btn svg {
+	color: var(--primary);
+}
+
+.flow-menu h2 {
+	margin: 0 0 12px;
+	font-size: 15px;
+}
+
+.flow-stage + .flow-stage {
+	margin-top: 18px;
+}
+
+.flow-stage h3,
+.goals-stage h3 {
+	margin: 0 0 8px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+}
+
+.flow-done-tag,
+.goal-row-state {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 3px;
+	margin-left: auto;
+	padding: 1px 8px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 18px;
+}
+
+.flow-done-tag,
+.goal-row-state.done {
+	border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
+	background: var(--ok-bg);
+	color: var(--ok);
+}
+
+.flow-card-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 12px;
+}
+
+.flow-card.ant-btn {
+	display: grid;
+	align-content: start;
+	justify-content: stretch;
+	justify-items: start;
+	gap: 6px;
+	height: auto;
+	padding: 16px;
+	border-color: var(--line);
+	background: var(--surface);
+	box-shadow: var(--shadow);
+	color: var(--text);
+	text-align: left;
+	white-space: normal;
+}
+
+.flow-card.ant-btn.ant-btn-variant-outlined:not(:disabled):hover {
+	border-color: color-mix(in srgb, var(--primary) 50%, var(--line));
+	background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
+	color: var(--text);
+}
+
+.flow-card.ant-btn.ant-btn-variant-outlined:not(:disabled):active {
+	border-color: var(--primary);
+	background: var(--accent-soft);
+	color: var(--text);
+}
+
+.flow-card-title {
+	display: flex;
+	align-items: center;
+	align-self: stretch;
+	gap: 8px;
+}
+
+.flow-card-title svg {
+	color: var(--primary);
+}
+
+.flow-card-description {
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 1.45;
+}
+
+.flow-card-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.flow-card-steps span {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+
+.flow-card-steps .done {
+	color: var(--ok);
+}
+
+.flow-menu.compact {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	/* The goal buttons load with the config; the row keeps their height meanwhile. */
+	min-height: 32px;
+}
+
+.flow-menu.compact > strong {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-right: 4px;
+	font-size: 13px;
+}
+
+.flow-menu.compact > strong svg {
+	color: var(--primary);
+}
+
+.goals-menu {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.goals-panel {
+	position: absolute;
+	top: calc(100% + 8px);
+	right: 0;
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	width: min(400px, calc(100vw - 32px));
+	max-height: min(640px, calc(100vh - 80px));
+	border: 1px solid var(--line-strong);
+	border-radius: 8px;
+	background: var(--surface);
+	box-shadow: var(--shadow-popover);
+}
+
+.goals-panel-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 14px;
+	border-bottom: 1px solid var(--line);
+	font-size: 14px;
+}
+
+.goals-panel-header svg {
+	color: var(--primary);
+}
+
+.goals-panel-list {
+	display: grid;
+	gap: 14px;
+	padding: 12px 8px;
+	overflow-y: auto;
+}
+
+.goals-stage h3 {
+	padding: 0 8px;
+}
+
+.goals-stage {
+	display: grid;
+	gap: 2px;
+}
+
+.goal-row.ant-btn {
+	display: flex;
+	align-items: flex-start;
+	justify-content: flex-start;
+	gap: 10px;
+	width: 100%;
+	height: auto;
+	padding: 8px;
+	color: var(--text);
+	text-align: left;
+	white-space: normal;
+}
+
+.goal-row.ant-btn > svg {
+	flex: none;
+	margin-top: 2px;
+	color: var(--primary);
+}
+
+.goal-row.ant-btn.ant-btn-variant-text:not(:disabled):hover {
+	background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
+	color: var(--text);
+}
+
+.goal-row.ant-btn.ant-btn-variant-text:not(:disabled):active {
+	background: var(--accent-soft);
+	color: var(--text);
+}
+
+.goal-row-text {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+	min-width: 0;
+}
+
+.goal-row-text strong {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.goal-row-text span {
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+.goals-panel-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 14px;
+	border-top: 1px solid var(--line);
+}
+
+.goals-panel-footer label {
+	display: grid;
+	gap: 2px;
+	cursor: pointer;
+}
+
+.goals-panel-footer label strong {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.goals-panel-footer label:hover strong {
+	color: color-mix(in srgb, var(--primary) 50%, var(--text));
+}
+
+.goals-panel-footer label:active strong {
+	color: var(--primary);
+}
+
+.goals-panel-footer label span {
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.flow-menu-error {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 320px;
+	color: var(--bad);
+	font-size: 13px;
+}
+
+.flow-menu-error span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+	/* Visually hidden, but still read out with the alert. */
+	.flow-menu-error span {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+}
+
 .panel {
 	border: 1px solid var(--line);
 	border-radius: 8px;
@@ -2142,6 +2478,49 @@ details summary {
 	margin-bottom: 0;
 }
 
+/* Row banner: title and body share a line; the body drops below as one block when it can't fit. */
+.status-banner.row-layout.ant-alert {
+	align-items: flex-start;
+}
+
+.status-banner.row-layout .ant-alert-icon {
+	display: flex;
+	align-items: center;
+	height: 24px;
+	margin-top: 0;
+}
+
+.status-banner.row-layout .ant-alert-section {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 20px;
+	min-width: 0;
+}
+
+.status-banner.row-layout .ant-alert-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 10px;
+	min-height: 24px;
+	margin: 0;
+	align-content: center;
+}
+
+.status-banner.row-layout .ant-alert-description {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	flex: 1 1 max-content;
+	min-width: 0;
+}
+
+.status-banner.row-layout .ant-alert-actions {
+	align-self: flex-start;
+	margin-inline-start: 12px;
+}
+
 .status-banner.ok.ant-alert {
 	border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
 }
@@ -2200,11 +2579,6 @@ details summary {
 	background: var(--surface);
 	box-shadow: var(--shadow);
 	padding: 18px;
-}
-
-.surface-row.compact {
-	min-height: 58px;
-	padding: 10px 14px;
 }
 
 .surface-row.needs-setup {
@@ -2280,57 +2654,6 @@ details summary {
 }
 
 /* Home, playgrounds, raw config (antd) */
-.startup-modal h2 {
-	margin: 0;
-	font-size: 20px;
-	line-height: 1.15;
-}
-
-.startup-intro {
-	color: var(--muted);
-	margin: 0 0 18px;
-}
-
-.startup-chip-grid {
-	display: grid;
-	gap: 8px;
-}
-
-.startup-chip.ant-btn {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	align-items: center;
-	justify-items: start;
-	column-gap: 12px;
-	row-gap: 2px;
-	height: auto;
-	padding: 12px 14px;
-	text-align: left;
-	white-space: normal;
-}
-
-.startup-chip svg {
-	grid-row: span 2;
-}
-
-.startup-chip strong {
-	font-size: 14px;
-}
-
-.startup-chip span {
-	color: var(--muted);
-	font-size: 13px;
-	line-height: 1.45;
-}
-
-.startup-chip.enabled.ant-btn:disabled {
-	border-color: var(--primary);
-	background: var(--accent-soft);
-	color: var(--primary-strong);
-	cursor: default;
-	opacity: 1;
-}
-
 .option-checkbox.ant-checkbox-wrapper {
 	align-items: flex-start;
 	width: 100%;

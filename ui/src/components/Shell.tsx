@@ -37,6 +37,7 @@ import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
 import { buildVersionLabel } from '@/buildVersion';
+import { GoalsButton } from '@/components/FlowMenu';
 import { preloadEditors } from '@/components/lazyEditor';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
@@ -182,6 +183,10 @@ export function Shell() {
 						)}
 					</div>
 					<div className="topbar-controls">
+						{mode.data &&
+							!dumpMode &&
+							runtime.data &&
+							runtime.data.ui.configStoreMode !== 'readOnly' && <GoalsButton />}
 						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
 						<Tooltip content="Toggle theme">
 							<Button

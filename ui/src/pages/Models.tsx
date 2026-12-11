@@ -25,6 +25,7 @@ import {
 	useRowKeys
 } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import {
 	ButtonLink,
 	ConfirmDialog,
@@ -196,6 +197,8 @@ function ModelsEditorPage() {
 		name: string;
 	} | null>(null);
 	const [modelHash, setModelHashState] = useState<ModelHash | null>(() => modelHashFromUrl());
+	// Closing the editor resets the save, so a new model is tracked here.
+	const [created, setCreated] = useState(false);
 	const hashEditModel =
 		modelHash?.kind === 'edit'
 			? (models.find(model => modelIdentity(model) === modelHash.modelId) ??
@@ -261,6 +264,7 @@ function ModelsEditorPage() {
 	useEffect(() => {
 		function syncSelectedFromUrl() {
 			resetFinishedSaves(upsertResource, deleteResource);
+			setCreated(false);
 			setEditing(null);
 			setEditingVirtual(null);
 			setModelHashState(modelHashFromUrl());
@@ -321,6 +325,7 @@ function ModelsEditorPage() {
 	}
 
 	function resetSaves() {
+		setCreated(false);
 		resetFinishedSaves(upsertResource, deleteResource);
 	}
 
@@ -328,11 +333,17 @@ function ModelsEditorPage() {
 		if (hybrid) model.id ??= randomUuid();
 		upsertResource.mutate(
 			{ kind: 'llm.model', value: model, previousId, row: editingRow },
-			{ onSuccess: closeModelEditor }
+			{
+				onSuccess: () => {
+					closeModelEditor();
+					setCreated(!previousId);
+				}
+			}
 		);
 	}
 
 	function deleteModel(id: string) {
+		setCreated(false);
 		deleteResource.mutate(
 			{ kind: 'llm.model', id, row: deletingRow },
 			{
@@ -344,11 +355,17 @@ function ModelsEditorPage() {
 	function saveVirtualModel(model: LlmVirtualModel, previousName?: string) {
 		upsertResource.mutate(
 			{ kind: 'llm.virtualModel', value: model, previousId: previousName, row: editingVirtualRow },
-			{ onSuccess: closeVirtualModelEditor }
+			{
+				onSuccess: () => {
+					closeVirtualModelEditor();
+					setCreated(!previousName);
+				}
+			}
 		);
 	}
 
 	function deleteVirtualModel(name: string) {
+		setCreated(false);
 		deleteResource.mutate(
 			{ kind: 'llm.virtualModel', id: name, row: deletingRow },
 			{
@@ -379,7 +396,15 @@ function ModelsEditorPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{created ? (
+				<NextSteps
+					title="Model added"
+					steps={['playground', 'keys', 'clientSetup']}
+					docs="documentation/llm/about/"
+				/>
+			) : (
+				<FlowBanner saved={saved ? 'Configuration saved' : undefined} />
+			)}
 
 			<Panel>
 				{isLoading ? (

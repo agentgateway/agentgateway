@@ -27,6 +27,7 @@ import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector
 import { FreeformCombobox } from '@/components/FreeformCombobox';
 import { GatewayBindingEditor, type GatewayBindingValue } from '@/components/GatewayBindingEditor';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import {
 	ConfirmDialog,
 	Drawer,
@@ -254,9 +255,21 @@ export function McpServersPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{upsertResource.isSuccess || deleteResource.isSuccess ? (
-				<StatusBanner state="ok" title="Configuration saved" />
-			) : null}
+			{upsertResource.isSuccess &&
+			upsertResource.variables?.kind === 'mcp.target' &&
+			!upsertResource.variables.previousId ? (
+				<NextSteps
+					title="Configuration saved"
+					steps={['mcpPlayground']}
+					docs="documentation/quickstart/mcp/"
+				/>
+			) : (
+				<FlowBanner
+					saved={
+						upsertResource.isSuccess || deleteResource.isSuccess ? 'Configuration saved' : undefined
+					}
+				/>
+			)}
 
 			{isLoading || error || targetQuery.forbidden || scopedPaths.size === 0 ? (
 				<Panel>

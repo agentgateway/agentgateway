@@ -20,6 +20,7 @@ import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import {
 	ConfirmDialog,
 	Drawer,
@@ -104,6 +105,10 @@ export function KeysPage() {
 	} | null>(null);
 	const [deleteKey, setDeleteKey] = useState<VirtualApiKey | null>(null);
 	const [createdKey, setCreatedKey] = useState<string | null>(null);
+	// The next steps wait until the key dialog closes, so leaving can't lose the key.
+	const [keyCreated, setKeyCreated] = useState(false);
+	// A replaced key value on an edit shows the same dialog, but not the next steps.
+	const [createdKeyIsNew, setCreatedKeyIsNew] = useState(false);
 	const [disablePolicyOpen, setDisablePolicyOpen] = useState(false);
 	const [keyDrawer, setKeyDrawer] = useStickyQueryParam('key');
 	const linkedKey = linkedVirtualKey(keyDrawer, keys);
@@ -114,8 +119,12 @@ export function KeysPage() {
 			: linkedKey
 				? { previousKey: keyValue(linkedKey), key: structuredClone(linkedKey) }
 				: null);
-	const advancedOpen = !policyHidden && keyDrawer === 'settings';
+	// A new key needs API key auth, so `key=new` opens its settings until auth is on.
+	const advancedOpen =
+		!policyHidden && (keyDrawer === 'settings' || (keyDrawer === 'new' && !policy));
 	const saving = upsertResource.isPending || upsertPolicy.isPending || deleteResource.isPending;
+	// Any other drawer or dialog replaces the Key created banner.
+	if (keyCreated && (keyDrawer || deleteKey)) setKeyCreated(false);
 	const saveError =
 		upsertResource.error?.message ??
 		upsertPolicy.error?.message ??
@@ -170,7 +179,10 @@ export function KeysPage() {
 					const generated =
 						saved && hasKeyValue(saved) && 'keyHash' in saved ? saved.key : undefined;
 					const created = createdRawKey ?? generated;
-					if (created) setCreatedKey(created);
+					if (created) {
+						setCreatedKey(created);
+						setCreatedKeyIsNew(!previousKey);
+					} else if (!previousKey) setKeyCreated(true);
 				}
 			}
 		);
@@ -189,6 +201,7 @@ export function KeysPage() {
 
 	function openNewKey() {
 		setEditing(null);
+		setKeyCreated(false);
 		setKeyDrawer('new');
 	}
 
@@ -207,6 +220,7 @@ export function KeysPage() {
 		const onSuccess = () => {
 			setDisablePolicyOpen(false);
 			closeKeyDrawer();
+			upsertPolicy.reset();
 		};
 		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey', row: policyRow }, { onSuccess });
 	}
@@ -257,6 +271,15 @@ export function KeysPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
+			{keyCreated && !keyEditorOpen ? (
+				<NextSteps
+					title="Key created"
+					steps={['playground', 'clientSetup']}
+					docs="documentation/configuration/security/authentication/apikey-authn/"
+				/>
+			) : (
+				<FlowBanner />
+			)}
 			{policy && (policy.mode ?? 'optional') !== 'strict' ? (
 				<StatusBanner state="warn" title={`Policy mode is ${modeLabel(policy.mode ?? 'optional')}`}>
 					Use strict mode when keys should be mandatory.
@@ -452,7 +475,10 @@ export function KeysPage() {
 					confirmLabel="Done"
 					cancelLabel={null}
 					onCancel={() => {}}
-					onConfirm={() => setCreatedKey(null)}
+					onConfirm={() => {
+						setCreatedKey(null);
+						setKeyCreated(createdKeyIsNew);
+					}}
 				>
 					<p>This key will not be shown again. Copy it now.</p>
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
@@ -481,7 +507,11 @@ export function KeysPage() {
 					readOnly={policyReadOnly}
 					keyCount={keys.length}
 					help={help}
-					saving={saving}
+					// From `key=new`, stay busy until the saved policy loads and the key form opens.
+					saving={
+						saving ||
+						(upsertPolicy.isSuccess && keyDrawer === 'new' && !policy && !policyQuery.isError)
+					}
 					saveError={saveError}
 					onClose={closeKeyDrawer}
 					onDisable={disablePolicy}
@@ -494,7 +524,12 @@ export function KeysPage() {
 								value: nextPolicy,
 								row: policyRow
 							},
-							{ onSuccess: closeKeyDrawer }
+							{
+								// From `key=new`, the key form opens once the policy loads.
+								onSuccess: () => {
+									if (keyDrawer !== 'new') closeKeyDrawer();
+								}
+							}
 						);
 					}}
 				/>

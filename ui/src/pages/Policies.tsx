@@ -5,6 +5,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PolicyResourceKind } from '@/api/configResourcesApi';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import { Dropdown, PageHeader, StatusBanner, YamlBlock } from '@/components/Primitives';
 import { ensureLlm, ensureMcpPolicies } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
@@ -196,6 +197,13 @@ export function PolicyCatalogPage(props: {
 		policyDataLoading || Boolean(policyDataError) || policyQuery.forbidden;
 	const policiesDisabled = props.policiesDisabled ?? false;
 	const [selected, setSelected] = useState<PolicyKey | null>(() => policyKeyFromHash());
+	const [savedTitle, setSavedTitle] = useState<string | null>(null);
+	const playground =
+		props.resourceKind === 'llm.policy'
+			? 'playground'
+			: props.resourceKind === 'mcp.policy'
+				? 'mcpPlayground'
+				: null;
 	const pendingScrollRestore = useRef<{ x: number; y: number } | null>(null);
 	const help = useSchemaHelp();
 	const policyCatalog = useMemo(() => {
@@ -278,6 +286,7 @@ export function PolicyCatalogPage(props: {
 	useEffect(() => {
 		function syncSelectedFromUrl() {
 			resetFinishedSaves(upsertPolicy, deleteResource);
+			setSavedTitle(null);
 			setSelected(policyKeyFromHash());
 		}
 		window.addEventListener('hashchange', syncSelectedFromUrl);
@@ -298,12 +307,14 @@ export function PolicyCatalogPage(props: {
 
 	function openPolicy(policyKey: PolicyKey) {
 		resetFinishedSaves(upsertPolicy, deleteResource);
+		setSavedTitle(null);
 		setSelected(policyKey);
 		setPolicyHash(policyKey, 'push');
 	}
 
 	function closePolicy() {
 		resetFinishedSaves(upsertPolicy, deleteResource);
+		setSavedTitle(null);
 		pendingScrollRestore.current = { x: window.scrollX, y: window.scrollY };
 		setSelected(null);
 		setPolicyHash(null, 'replace');
@@ -327,6 +338,11 @@ export function PolicyCatalogPage(props: {
 					{saveError}
 				</StatusBanner>
 			) : null}
+			{savedTitle && playground && !selected ? (
+				<NextSteps title={`${savedTitle} saved`} steps={[playground]} />
+			) : selected ? null : (
+				<FlowBanner />
+			)}
 			{props.beforePolicies}
 			{policiesDisabled ? (
 				<StatusBanner state="warn" title={props.policiesDisabledReason ?? 'Policies disabled'} />
@@ -398,7 +414,12 @@ export function PolicyCatalogPage(props: {
 					onSave={value => {
 						upsertPolicy.mutate(
 							{ kind: props.resourceKind, id: selectedId ?? selected, value, row: selectedRow },
-							{ onSuccess: closePolicy }
+							{
+								onSuccess: () => {
+									closePolicy();
+									setSavedTitle(selectedMeta.title);
+								}
+							}
 						);
 					}}
 					onDisable={() => {

@@ -1,0 +1,227 @@
+import { useRouterState } from '@tanstack/react-router';
+import { Button } from 'antd';
+import {
+	Activity,
+	BarChart3,
+	Bolt,
+	BookOpen,
+	Bot,
+	Cable,
+	KeyRound,
+	type LucideIcon,
+	Play,
+	Route,
+	ScrollText,
+	Server,
+	Shield,
+	ShieldCheck,
+	X
+} from 'lucide-react';
+
+import {
+	FlowStartError,
+	flowIcons,
+	stepTarget,
+	useFlow,
+	useSuggestions,
+	ViewGoalsButton
+} from '@/components/FlowMenu';
+import { ButtonLink, StatusBanner } from '@/components/Primitives';
+import type { FlowStep } from '@/flows';
+
+// Labels and icons match the sidebar entries they open.
+const destinations = {
+	playground: { to: '/llm/playground', label: 'LLM Playground', icon: Play },
+	keys: { to: '/llm/keys', label: 'Virtual API Keys', icon: KeyRound },
+	clientSetup: { to: '/llm/client-setup', label: 'Client Setup', icon: Cable },
+	mcpPlayground: { to: '/mcp/playground', label: 'MCP Playground', icon: Play },
+	logs: { to: '/llm/logs', label: 'Logs', icon: ScrollText },
+	analytics: { to: '/llm/analytics', label: 'Analytics', icon: BarChart3 }
+} as const;
+
+export type NextStep = keyof typeof destinations;
+
+const stepIcons: Record<string, LucideIcon> = {
+	'/llm/models': Bot,
+	'/llm/playground': Play,
+	'/llm/logs': ScrollText,
+	'/llm/guardrails': Shield,
+	'/llm/keys': KeyRound,
+	'/llm/policies': Bolt,
+	'/llm/client-setup': Cable,
+	'/llm/analytics': BarChart3,
+	'/mcp/servers': Server,
+	'/mcp/policies': ShieldCheck,
+	'/mcp/playground': Play,
+	'/traffic/routes': Route,
+	'/settings/observability': Activity
+};
+
+/**
+ * A save banner that links to the pages that usually come next; an active goal's next step leads.
+ * With suggestions off, only the title shows.
+ */
+export function NextSteps(props: {
+	title: string;
+	state?: 'ok' | 'info';
+	steps: NextStep[];
+	docs?: string;
+}) {
+	const { flow, progress, config, available, enable, go, start, end, suggested } = useFlow();
+	const [showSuggestions] = useSuggestions();
+	const pathname = useRouterState({ select: state => state.location.pathname });
+	if (!showSuggestions) return <StatusBanner state={props.state ?? 'ok'} title={props.title} />;
+
+	const nextStep = flow && progress && progress.next >= 0 ? flow.steps[progress.next] : undefined;
+	const others = props.steps.filter(step => destinations[step].to !== nextStep?.to);
+	const finishedGoal = flow && progress?.next === -1;
+	// Two goals to try next; the goals panel lists the rest.
+	const nextGoals = finishedGoal ? suggested(flow.id).slice(0, 2) : [];
+
+	return (
+		<StatusBanner
+			layout="row"
+			state={props.state ?? 'ok'}
+			title={
+				<>
+					<span>{props.title}</span>
+					{flow && progress ? (
+						<span className="next-steps-goal">
+							{progress.next < 0
+								? nextGoals.length
+									? 'Pick another goal'
+									: 'All goals done'
+								: `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`}
+						</span>
+					) : null}
+				</>
+			}
+			action={
+				flow && progress ? (
+					<Button
+						className="next-steps-dismiss"
+						size="small"
+						type="text"
+						aria-label="Dismiss goal"
+						icon={<X size={14} />}
+						onClick={end}
+					/>
+				) : null
+			}
+		>
+			<FlowStartError error={enable.error} />
+			<div className="next-steps">
+				<span className="next-steps-label">Next</span>
+				{nextStep?.to === pathname && !(nextStep.hash || nextStep.search) ? (
+					// Nothing to open on this page, so the hint says what to do.
+					nextStep.hint ? (
+						<span className="next-steps-hint">
+							<strong>{nextStep.label}</strong> {nextStep.hint}
+						</span>
+					) : null
+				) : nextStep?.to === pathname ? (
+					<Button
+						size="small"
+						color="primary"
+						variant="solid"
+						icon={<StepIcon to={nextStep.to} />}
+						onClick={() => void go(stepTarget(nextStep))}
+					>
+						{nextStep.label}
+					</Button>
+				) : nextStep ? (
+					<ButtonLink
+						size="small"
+						color="primary"
+						variant="solid"
+						icon={<StepIcon to={nextStep.to} />}
+						{...stepTarget(nextStep)}
+					>
+						{nextStep.label}
+					</ButtonLink>
+				) : null}
+				{nextStep?.to === pathname && nextStep.hint && (nextStep.hash || nextStep.search) ? (
+					<span className="next-steps-hint">{nextStep.hint}</span>
+				) : null}
+				{nextGoals.map(item => {
+					const Icon = flowIcons[item.id];
+					return (
+						<Button
+							key={item.id}
+							size="small"
+							icon={<Icon size={14} />}
+							disabled={enable.isPending || !config}
+							onClick={() => void start(item)}
+						>
+							{item.title}
+						</Button>
+					);
+				})}
+				{others.map(step => {
+					const { to, label, icon: Icon } = destinations[step];
+					return (
+						<ButtonLink key={step} size="small" icon={<Icon size={14} />} to={to}>
+							{label}
+						</ButtonLink>
+					);
+				})}
+				<span className="next-steps-end">
+					{props.docs ? (
+						<Button
+							size="small"
+							type="text"
+							icon={<BookOpen size={14} />}
+							href={`https://agentgateway.dev/docs/standalone/latest/${props.docs}`}
+							target="_blank"
+							rel="noreferrer"
+						>
+							Docs
+						</Button>
+					) : null}
+					{available ? <ViewGoalsButton /> : null}
+				</span>
+			</div>
+		</StatusBanner>
+	);
+}
+
+/**
+ * A goal's banner on pages without next steps of their own, such as Logs.
+ * `saved` titles it after a save, and still shows when no goal is active.
+ */
+export function FlowBanner(props: { saved?: string }) {
+	const { flow, progress } = useFlow();
+	const [showSuggestions] = useSuggestions();
+	const pathname = useRouterState({ select: state => state.location.pathname });
+	// Pages open and close their forms through the URL, which the router tracks.
+	const search = useRouterState({ select: state => state.location.searchStr });
+	const hash = useRouterState({ select: state => state.location.hash });
+	const here = progress ? flow?.steps[progress.next] : undefined;
+	// Hidden while the next step's form is open on this page; the form is the guide.
+	const hidden = here?.to === pathname && formOpen(here, search, hash);
+	if (!showSuggestions || !flow || !progress || hidden) {
+		return props.saved ? <StatusBanner state="ok" title={props.saved} /> : null;
+	}
+	return (
+		<NextSteps
+			state={progress.next < 0 || props.saved ? 'ok' : 'info'}
+			title={props.saved ?? (progress.next < 0 ? `${flow.title} done` : 'Next step')}
+			steps={[]}
+		/>
+	);
+}
+
+// Whether the URL opens the step's form; pages read it from the hash or the search.
+function formOpen(step: FlowStep, search: string, hash: string) {
+	if (step.hint || !(step.hash || step.search)) return false;
+	const params = new URLSearchParams(search);
+	return (
+		(!step.hash || hash === step.hash) &&
+		Object.entries(step.search ?? {}).every(([name, value]) => params.get(name) === value)
+	);
+}
+
+function StepIcon(props: { to: string }) {
+	const Icon = stepIcons[props.to] ?? Play;
+	return <Icon size={14} />;
+}
