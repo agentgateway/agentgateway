@@ -271,6 +271,7 @@ function TrafficListenersEditorPage() {
 												},
 												{
 													key: 'actions',
+													className: 'col-fit',
 													align: 'right',
 													render: (_, listener, listenerIndex) => (
 														<div className="row-actions">

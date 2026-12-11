@@ -484,6 +484,7 @@ function ModelsEditorPage() {
 								},
 								{
 									key: 'actions',
+									className: 'col-fit',
 									align: 'right',
 									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 									render: (_, row) => {

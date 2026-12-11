@@ -465,13 +465,13 @@ function McpServerTable(props: {
 			rowKey="id"
 			dataSource={props.rows}
 			pagination={false}
-			tableLayout="fixed"
+			scroll={{ x: 'max-content' }}
 			columns={[
 				{
 					title: 'Name',
 					key: 'name',
-					width: '24%',
-					className: 'strong',
+					className: 'strong col-cap',
+					onCell: ({ target }) => ({ title: target.name }),
 					render: (_, { target }) => {
 						const warnings = targetWarnings(target);
 						return (
@@ -491,19 +491,20 @@ function McpServerTable(props: {
 				{
 					title: 'Transport',
 					key: 'transport',
-					width: 160,
+					className: 'col-fit',
 					render: (_, { target }) => <Tag>{transportLabel(targetKind(target))}</Tag>
 				},
 				{
 					title: 'Target',
 					key: 'target',
-					ellipsis: true,
+					className: 'col-fill',
+					onCell: ({ target }) => ({ title: targetEndpoint(target) }),
 					render: (_, { target }) => <code>{targetEndpoint(target)}</code>
 				},
 				{
 					key: 'actions',
 					align: 'right',
-					width: 104,
+					className: 'col-fit',
 					onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 					render: (_, { id, source }) => {
 						const canDelete = !props.hybrid || source === 'database';

@@ -2364,6 +2364,36 @@ details summary {
 	overflow-y: hidden;
 }
 
+.ant-table-wrapper .ant-table .col-fit {
+	width: 1%;
+	white-space: nowrap;
+}
+
+.ant-table-wrapper .ant-table :is(.col-fill, .col-cap) {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ant-table-wrapper .ant-table .col-fill {
+	width: 100%;
+	min-width: var(--col-min, 120px);
+	max-width: 0;
+}
+
+.ant-table-wrapper .ant-table .col-cap {
+	max-width: min(var(--col-max, 280px), 18vw);
+}
+
+.ant-table-wrapper .ant-table :is(.col-fit, .col-cap) > * {
+	width: max-content;
+	max-width: 100%;
+}
+
+.ant-table-wrapper .ant-table-expanded-row > td > * {
+	contain: inline-size;
+}
+
 .panel > .table-wrap,
 .panel > .ant-table-wrapper {
 	margin-right: -18px;
@@ -5374,12 +5404,8 @@ textarea {
 	background: var(--surface-3);
 }
 
-.key-name-cell {
-	overflow-wrap: anywhere;
-}
-
-.key-cell {
-	overflow: hidden;
+.key-cell .virtual-key-value code {
+	max-width: 360px;
 }
 
 .api-key-budget-list {
@@ -5477,18 +5503,16 @@ textarea {
 
 .key-budget-summary {
 	display: grid;
-	gap: 6px;
+	grid-template-columns: minmax(56px, max-content) minmax(72px, 1fr) 34px;
+	gap: 6px 8px;
 }
 
-.key-budget-summary .tooltip-wrap {
-	display: block;
-}
-
+.key-budget-summary .tooltip-wrap,
 .key-budget-summary-row {
 	display: grid;
-	grid-template-columns: minmax(56px, 0.55fr) minmax(72px, 1fr) 34px;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
 	align-items: center;
-	gap: 8px;
 	font-size: 12px;
 }
 

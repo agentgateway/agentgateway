@@ -318,6 +318,7 @@ export function TrafficGatewaysPage() {
 											},
 											{
 												key: 'actions',
+												className: 'col-fit',
 												align: 'right',
 												render: (_, _listener, listenerIndex) => (
 													<div className="row-actions">

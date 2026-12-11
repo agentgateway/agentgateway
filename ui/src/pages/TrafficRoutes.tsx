@@ -334,6 +334,7 @@ function TrafficRoutesEditorPage() {
 							},
 							{
 								key: 'actions',
+								className: 'col-fit',
 								align: 'right',
 								render: (_, context) => (
 									<div className="row-actions">
@@ -600,6 +601,7 @@ function GatewayRoutesEditorPage() {
 							},
 							{
 								key: 'actions',
+								className: 'col-fit',
 								align: 'right',
 								render: (_, { kind, route, routeIndex, resourceId }) => (
 									<div className="row-actions">

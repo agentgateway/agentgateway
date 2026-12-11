@@ -58,7 +58,7 @@ export function DumpPoliciesPage() {
 				) : (
 					<Table<TargetedPolicy>
 						rowKey="key"
-						scroll={{ x: 860 }}
+						scroll={{ x: 'max-content' }}
 						locale={{ emptyText: 'No top-level policies' }}
 						dataSource={policies}
 						pagination={false}
@@ -90,6 +90,7 @@ export function DumpPoliciesPage() {
 							},
 							{
 								key: 'actions',
+								className: 'col-fit',
 								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 								align: 'right',
 								render: (_, policy) => (
