@@ -1,0 +1,200 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/responses/history-edge-cases.json
+info:
+  model: gpt-4o
+  instructions: "case: instructions go first"
+  text:
+    format:
+      type: text
+  tool_choice:
+    type: function
+    name: lookup
+  tools:
+    - type: function
+      name: lookup
+      parameters:
+        type: object
+        properties:
+          q:
+            type: string
+  input:
+    - role: system
+      content: "case: system easy message"
+    - role: user
+      content:
+        - type: input_text
+          text: "case: office files and odd filenames"
+        - type: input_file
+          filename: Q3 report!!  final.doc
+          file_data: "data:application/msword;base64,b25l"
+        - type: input_file
+          filename: Q3 report!!  final.doc
+          file_data: "data:application/msword;base64,dHdv"
+        - type: input_file
+          filename: "???.xls"
+          file_data: "data:application/vnd.ms-excel;base64,dGhyZWU="
+    - type: message
+      id: msg_1
+      role: assistant
+      status: completed
+      content:
+        - type: output_text
+          text: "case: output message with a refusal"
+          annotations: []
+        - type: refusal
+          refusal: "I can't open that."
+    - type: function_call
+      call_id: call_1
+      name: lookup
+      arguments: "{\"q\":\"one\"}"
+    - type: function_call_output
+      call_id: call_1
+      output:
+        - type: input_text
+          text: "case: tool output keeps only text"
+        - type: input_image
+          image_url: "https://example.com/chart.png"
+    - type: function_call_output
+      call_id: ""
+      output: "case: output without a call id"
+    - type: item_reference
+      id: msg_previous
+    - role: user
+      content: Summarize.
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "case: office files and odd filenames"
+          },
+          {
+            "inlineData": {
+              "mimeType": "application/msword",
+              "data": "b25l"
+            }
+          },
+          {
+            "inlineData": {
+              "mimeType": "application/msword",
+              "data": "dHdv"
+            }
+          },
+          {
+            "inlineData": {
+              "mimeType": "application/vnd.ms-excel",
+              "data": "dGhyZWU="
+            }
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "case: output message with a refusal"
+          },
+          {
+            "text": "I can't open that."
+          },
+          {
+            "functionCall": {
+              "name": "lookup",
+              "args": {
+                "q": "one"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "lookup",
+              "response": {
+                "content": "case: tool output keeps only text"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Summarize."
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "case: instructions go first\ncase: system easy message"
+        }
+      ]
+    },
+    "tools": [
+      {
+        "functionDeclarations": [
+          {
+            "name": "lookup",
+            "parametersJsonSchema": {
+              "type": "object",
+              "properties": {
+                "q": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "toolConfig": {
+      "functionCallingConfig": {
+        "mode": "ANY",
+        "allowedFunctionNames": [
+          "lookup"
+        ]
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "system",
+        "content": "case: instructions go first"
+      },
+      {
+        "role": "system",
+        "content": "case: system easy message"
+      },
+      {
+        "role": "user",
+        "content": "case: office files and odd filenames"
+      },
+      {
+        "role": "assistant",
+        "content": "case: output message with a refusal"
+      },
+      {
+        "role": "user",
+        "content": "Summarize."
+      }
+    ]
+  }
+}

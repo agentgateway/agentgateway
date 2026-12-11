@@ -1,0 +1,193 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/messages/history-edge-cases.json
+info:
+  model: claude-sonnet-4-5
+  max_tokens: 1024
+  thinking:
+    type: disabled
+  tools: []
+  messages:
+    - role: user
+      content:
+        - type: text
+          text: "case: duplicate document titles"
+        - type: document
+          title: notes.txt
+          source:
+            type: base64
+            media_type: text/plain
+            data: b25l
+        - type: document
+          title: notes.txt
+          source:
+            type: base64
+            media_type: text/plain
+            data: dHdv
+    - role: assistant
+      content:
+        - type: tool_use
+          id: toolu_1
+          name: lookup
+          input:
+            q: one
+    - role: system
+      content:
+        - type: text
+          text: "case: reminder while a tool result is pending"
+        - type: image
+          source:
+            type: base64
+            media_type: image/png
+            data: iVBORw0KGgo=
+    - role: assistant
+      content:
+        - type: text
+          text: "case: reminder held across an assistant turn"
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: toolu_1
+          is_error: false
+          content: found
+        - type: text
+          text: "case: tool result marked not an error"
+    - role: assistant
+      content:
+        - type: tool_use
+          id: toolu_2
+          name: lookup
+          input:
+            q: two
+    - role: system
+      content:
+        - type: text
+          text: "case: reminder left pending at the end"
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "case: duplicate document titles"
+          },
+          {
+            "inlineData": {
+              "mimeType": "text/plain",
+              "data": "b25l"
+            }
+          },
+          {
+            "inlineData": {
+              "mimeType": "text/plain",
+              "data": "dHdv"
+            }
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "lookup",
+              "args": {
+                "q": "one"
+              }
+            }
+          },
+          {
+            "text": "case: reminder held across an assistant turn"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "lookup",
+              "response": {
+                "content": "found"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "case: tool result marked not an error"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "lookup",
+              "args": {
+                "q": "two"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "case: reminder while a tool result is pending\ncase: reminder left pending at the end"
+        }
+      ]
+    },
+    "generationConfig": {
+      "maxOutputTokens": 1024
+    }
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-4-5",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "case: duplicate document titles"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "system",
+        "content": "case: reminder while a tool result is pending"
+      },
+      {
+        "role": "assistant",
+        "content": "case: reminder held across an assistant turn"
+      },
+      {
+        "role": "user",
+        "content": "case: tool result marked not an error"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "system",
+        "content": "case: reminder left pending at the end"
+      }
+    ]
+  }
+}

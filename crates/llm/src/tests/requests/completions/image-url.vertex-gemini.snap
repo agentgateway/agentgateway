@@ -13,7 +13,24 @@ info:
             url: "https://example.com/image.png"
 ---
 {
-  "error": "unsupported conversion: native Gemini path rejects http(s) image_url (https://example.com/image.png); upload to gs:// or send inline data:",
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "What's in this image?"
+          },
+          {
+            "fileData": {
+              "mimeType": "image/png",
+              "fileUri": "https://example.com/image.png"
+            }
+          }
+        ]
+      }
+    ]
+  },
   "parsed": {
     "input_format": "Completions",
     "cache_convention": "InputIncludesCache",

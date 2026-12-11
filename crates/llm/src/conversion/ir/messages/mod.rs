@@ -1478,7 +1478,7 @@ pub mod reply {
 				stop_reason: Some(stop_reason),
 				stop_sequence,
 				usage: messages::Usage {
-					service_tier,
+					service_tier: service_tier.and_then(|tier| writer.service_tier(&tier)),
 					speed: speed.map(messages::Speed::from),
 					..usage.map_or_default(messages::Usage::from)
 				},
@@ -1513,6 +1513,20 @@ pub mod reply {
 	}
 
 	impl Writer<'_> {
+		/// Messages names only `standard`, `priority` and `batch`; `default` is OpenAI's `standard`.
+		fn service_tier(&mut self, tier: &str) -> Option<String> {
+			let tier = match tier {
+				"standard" | "default" => "standard",
+				"priority" => "priority",
+				"batch" => "batch",
+				_ => {
+					self.dropped.unsupported("service_tier");
+					return None;
+				},
+			};
+			Some(tier.to_string())
+		}
+
 		/// Messages takes tool input only as an object, so a call with cut-off or non-object arguments
 		/// is left out unless `keep_unparsed_tool_input` is set.
 		fn content_block(&mut self, part: ReplyPart) -> Option<messages::ContentBlock> {

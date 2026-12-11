@@ -939,3 +939,133 @@ pub mod to_completions {
 		}
 	}
 }
+
+pub mod from_messages {
+	use super::*;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+
+	pub fn translate(req: &types::messages::Request) -> Result<Vec<u8>, AIError> {
+		let mut dropped =
+			ir::Drops::logged("messages request fields not sent to gemini generateContent");
+		let request = req.into_ir(&mut dropped)?;
+		let request = vg::GenerateContentRequest::from_ir(request, (Default::default(), &mut dropped))?;
+		serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
+	}
+}
+
+pub mod from_responses {
+	use super::*;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::conversion::namespace_tools::NamespaceToolMap;
+	use crate::types::responses::typed as responses;
+	use crate::{InputFormat, json};
+
+	/// Namespaced tools are flattened for the request; the map restores them on the reply.
+	pub fn translate(
+		req: &types::responses::Request,
+	) -> Result<(Vec<u8>, NamespaceToolMap), AIError> {
+		let mut typed = json::convert::<_, responses::CreateResponse>(req)
+			.map_err(|err| AIError::RequestParsing(InputFormat::Responses, err))?;
+		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
+		let mut dropped =
+			ir::Drops::logged("responses request fields not sent to gemini generateContent");
+		let request = typed.into_ir(&mut dropped)?;
+		let request = vg::GenerateContentRequest::from_ir(request, (Default::default(), &mut dropped))?;
+		let body = serde_json::to_vec(&request).map_err(AIError::RequestMarshal)?;
+		Ok((body, namespaces))
+	}
+}
+
+pub mod to_messages {
+	use super::*;
+	use crate::conversion::ir::{self, WriteFromIr};
+	use crate::types::messages::typed as messages;
+
+	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
+		let (reply, meta) = read_reply(bytes)?;
+		let mut dropped = ir::Drops::logged("gemini generateContent reply fields not sent to messages");
+		let Ok(response) =
+			messages::MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+		Ok(meta.wrap(response))
+	}
+}
+
+pub mod to_responses {
+	use super::*;
+	use crate::conversion::ir::{self, WriteFromIr};
+	use crate::conversion::namespace_tools::NamespaceToolMap;
+	use crate::json;
+	use crate::types::responses::typed as responses;
+
+	pub fn translate_response(
+		bytes: &Bytes,
+		namespaces: Option<&NamespaceToolMap>,
+	) -> Result<Box<dyn ResponseType>, AIError> {
+		let (reply, meta) = read_reply(bytes)?;
+		let mut dropped =
+			ir::Drops::logged("gemini generateContent reply fields not sent to responses");
+		let Ok(mut typed) = responses::Response::from_ir(reply, &mut dropped);
+		// The IR derives the total, but Gemini's can count more, such as tool-use prompt tokens.
+		if let (Some(usage), Some(total)) = (typed.usage.as_mut(), meta.total_tokens) {
+			usage.total_tokens = u32::try_from(total).unwrap_or(u32::MAX);
+		}
+		if let Some(namespaces) = namespaces {
+			namespaces.restore_response(&mut typed);
+		}
+		let response =
+			json::convert::<_, types::responses::Response>(&typed).map_err(AIError::ResponseParsing)?;
+		Ok(meta.wrap(response))
+	}
+}
+
+/// What the client format has no place for but the gateway logs.
+struct ReplyMeta {
+	id: Option<Strng>,
+	finish_reasons: Option<Vec<Strng>>,
+	total_tokens: Option<u64>,
+	/// Messages has no field for reasoning tokens.
+	usage: Option<super::ProviderUsage>,
+}
+
+impl ReplyMeta {
+	fn wrap<T: ResponseType + 'static>(self, response: T) -> Box<dyn ResponseType> {
+		Box::new(super::ProviderResponse {
+			response,
+			usage: self.usage,
+			id: self.id,
+			finish_reasons: self.finish_reasons,
+			tool_calls: super::ToolCallSource::ClientResponse,
+		})
+	}
+}
+
+/// Reads the first candidate; Messages and Responses replies have room for only one.
+fn read_reply(bytes: &Bytes) -> Result<(crate::conversion::ir::Reply, ReplyMeta), AIError> {
+	use crate::conversion::ir::{self, ReadIntoIr};
+
+	let resp: vg::GenerateContentResponse =
+		serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
+	let usage = resp.usage_metadata.as_ref();
+	let meta = ReplyMeta {
+		id: resp.response_id.as_deref().map(strng::new),
+		finish_reasons: resp.finish_reasons(),
+		total_tokens: usage.map(|metadata| metadata.counts().2),
+		usage: usage.map(|metadata| {
+			let (input_tokens, _, total_tokens) = metadata.counts();
+			super::ProviderUsage {
+				input_tokens,
+				total_tokens,
+				reasoning_tokens: metadata.thoughts_token_count,
+				service_tier: metadata
+					.service_tier
+					.as_deref()
+					.or(metadata.traffic_type.as_deref())
+					.map(strng::new),
+				..Default::default()
+			}
+		}),
+	};
+	let mut dropped = ir::Drops::logged("gemini generateContent reply fields not read");
+	let Ok(reply) = resp.into_ir(&mut dropped);
+	Ok((reply, meta))
+}
