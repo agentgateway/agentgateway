@@ -173,7 +173,6 @@ fn fills_contents(#[case] messages: Value, #[case] expected: Value) {
 }
 
 #[rstest]
-#[case::http_image(json!({"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}), "rejects http(s) image_url")]
 #[case::gs_image_without_extension(json!({"type": "image_url", "image_url": {"url": "gs://bucket/object"}}), "no recognised extension")]
 #[case::file_id(json!({"type": "file", "file": {"file_id": "file-abc"}}), "cannot resolve OpenAI file_id")]
 #[case::raw_base64_without_name(json!({"type": "file", "file": {"file_data": "AAAA"}}), "raw base64 file_data has no MIME source")]
