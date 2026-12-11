@@ -56,7 +56,7 @@ runs:
     with:
       key: ${{ github.repository }}-rust-target-${{ inputs.cache-key }}-${{ runner.os }}-${{ runner.arch }}
       path: target
-      commit: ${{ inputs.save == 'true' && 'on-change' || 'false' }}
+      commit: ${{ inputs.save }}
 
   - name: Mount Cargo registry cache
     if: ${{ runner.os == 'Linux' }}
@@ -74,14 +74,18 @@ runs:
       path: ${{ steps.rust-cache-generation.outputs.cargo_home }}/git
       commit: ${{ inputs.save == 'true' && 'on-change' || 'false' }}
 
-  - name: Prune stale Rust build artifacts
+  - name: Enforce Rust target cache size cap
     if: ${{ runner.os == 'Linux' && inputs.save == 'true' }}
     shell: bash
     run: |
       if mountpoint -q target; then
         rm -rf target/cargo-timings
-        find target -mindepth 1 -type f -atime +7 ! -path 'target/.rust-cache-state/*' -delete
-        find target -mindepth 1 -type d -empty -delete
+        target_mb="$(du -sm target | cut -f1)"
+        echo "Rust target cache size: ${target_mb} MB"
+        if (( target_mb > 20480 )); then
+          echo "Rust target cache exceeds 20480 MB; resetting target directory"
+          find target -mindepth 1 -maxdepth 1 ! -name 'lost+found' -exec rm -rf {} +
+        fi
       fi
 
   - name: Restore Rust cache
