@@ -163,8 +163,6 @@ mod tests {
 		assert_eq!(translated["error"], expected);
 	}
 
-	/// A reply the gateway wrote goes back as the next turn's history: signed and redacted
-	/// thinking replay in order before the tool call, which keeps its ID and namespaced name.
 	#[test]
 	fn responses_second_turn_replays_reply_history() {
 		let model = "claude-opus-4-6";
@@ -244,8 +242,6 @@ mod tests {
 		);
 	}
 
-	/// The destination would answer without the history these fields point at, or could not keep
-	/// the tool choice the client asked for.
 	#[rstest::rstest]
 	#[case::previous_response(
 		serde_json::json!({"previous_response_id": "resp_1"}),
@@ -306,6 +302,13 @@ mod tests {
 		]}),
 		"responses custom tool call history cannot be represented by messages"
 	)]
+	#[case::custom_tool_output_without_call(
+		serde_json::json!({"input": [
+			{"role": "user", "content": "Rename foo to bar."},
+			{"type": "custom_tool_call_output", "id": "ctco_1", "call_id": "call_1", "output": "Done."}
+		]}),
+		"responses custom tool call history cannot be represented by messages"
+	)]
 	#[case::item_reference(
 		serde_json::json!({"input": [
 			{"type": "item_reference", "id": "msg_previous"},
@@ -351,7 +354,6 @@ mod tests {
 		}
 	}
 
-	/// A tool that returns a PDF, alone or after text, sends it to Messages as a document.
 	#[rstest::rstest]
 	#[case::pdf_only(
 		serde_json::json!([{"type": "input_file", "filename": "report.pdf", "file_data": "data:application/pdf;base64,UERG"}]),
@@ -381,7 +383,6 @@ mod tests {
 		assert_eq!(body["messages"][2]["content"][0]["content"], expected);
 	}
 
-	/// A request whose history ends with a call to `lookup` and its output.
 	fn tool_output(output: serde_json::Value) -> serde_json::Value {
 		serde_json::json!({"input": [
 			{"role": "user", "content": "Look it up."},
@@ -605,7 +606,6 @@ pub fn translate_google_error(bytes: &Bytes) -> Result<Bytes, AIError> {
 	))
 }
 
-/// Writes a Messages request from the IR, then applies the prompt caching policy.
 fn write_request(
 	request: ir::Request,
 	prompt_caching: Option<&crate::PromptCachingConfig>,
@@ -708,8 +708,7 @@ fn content_cache_control(
 	}
 }
 
-/// Reads a buffered Messages reply and hands it to a client format's writer. The usage, ID and
-/// finish reason come from the Messages reply, so every client format accounts for it the same way.
+// Use upstream metadata for accounting across client formats.
 fn translate_reply<T>(
 	bytes: &Bytes,
 	drops: &'static str,
@@ -781,8 +780,6 @@ pub mod from_completions {
 		Ok(Box::new(response))
 	}
 
-	/// Keeps the Anthropic error's category, so a client can tell a rate limit or an overload from
-	/// a bad request.
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
 		let error = match serde_json::from_slice::<messages::MessagesErrorResponse>(bytes) {
 			Ok(res) => openai_error(res.error),
@@ -816,7 +813,6 @@ pub mod from_completions {
 		}
 	}
 
-	/// Anthropic error type → OpenAI type and code.
 	fn openai_error(error: messages::MessagesError) -> async_openai::error::ApiError {
 		let (r#type, code) = match error.r#type.as_str() {
 			"rate_limit_error" => ("rate_limit_error", Some("rate_limit_exceeded")),
@@ -1120,7 +1116,7 @@ pub mod from_completions {
 	}
 }
 
-/// Translates an OpenAI Responses client to an Anthropic Messages provider. Buffered replies only.
+/// Buffered translation between OpenAI Responses clients and Anthropic Messages providers.
 pub mod from_responses {
 	use agent_core::strng;
 	use bytes::Bytes;
@@ -1134,7 +1130,7 @@ pub mod from_responses {
 
 	pub struct TranslatedRequest {
 		pub request: messages::Request,
-		/// Restores namespaced tool names in the reply.
+		/// Aliases used to restore tool namespaces in the reply.
 		pub namespaces: NamespaceToolMap,
 	}
 
@@ -1143,7 +1139,6 @@ pub mod from_responses {
 		prompt_caching: Option<&crate::PromptCachingConfig>,
 		catalog: crate::model_catalog::Catalog<'_>,
 	) -> Result<TranslatedRequest, AIError> {
-		// TODO(mk): Translate the Messages event stream to Responses events.
 		if req.stream == Some(true) {
 			return Err(AIError::UnsupportedConversion(strng::literal!(
 				"streaming responses to messages"
@@ -1184,10 +1179,8 @@ pub mod from_responses {
 		super::from_completions::translate_error(bytes)
 	}
 
-	/// Refuses requests that point at state stored by OpenAI, since Anthropic would answer without
-	/// that history, and background runs, moderation policies, custom tool history and forced
-	/// built-in tools Messages cannot honor.
 	fn refuse_what_messages_cannot_honor(req: &responses::CreateResponse) -> Result<(), AIError> {
+		// Messages cannot resolve OpenAI-managed state.
 		let refused = if req.previous_response_id.is_some() {
 			"responses previous_response_id cannot be represented by messages"
 		} else if req.conversation.is_some() {
@@ -1208,10 +1201,12 @@ pub mod from_responses {
 			&& items.iter().any(|item| {
 				matches!(
 					item,
-					responses::InputItem::Item(responses::Item::CustomToolCall(_))
+					responses::InputItem::Item(
+						responses::Item::CustomToolCall(_) | responses::Item::CustomToolCallOutput(_)
+					)
 				)
 			}) {
-			// Messages tool input must be an object, and dropping the call would orphan its output.
+			// Messages requires object inputs and a matching call for each tool result.
 			"responses custom tool call history cannot be represented by messages"
 		} else if matches!(
 			req.tool_choice,

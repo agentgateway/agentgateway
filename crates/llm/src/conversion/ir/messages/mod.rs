@@ -1162,8 +1162,7 @@ pub mod request {
 		})
 	}
 
-	/// Messages reads an inline file only as a PDF or as plain text. A generic media type falls back
-	/// to the one the filename suggests.
+	// Messages accepts inline PDFs and plain text. Use the extension for missing or generic MIME types.
 	fn inline_file_source(
 		media_type: &str,
 		data: String,

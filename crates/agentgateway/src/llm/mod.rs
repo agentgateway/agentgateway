@@ -379,7 +379,7 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		// Responses
 		chat(InputFormat::Responses, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Responses, ChatFormat::BedrockConverse),
-		// Buffered only: streamed requests are refused until the event stream is translated.
+		// Buffered requests only.
 		chat(InputFormat::Responses, ChatFormat::AnthropicMessages),
 	]
 });
@@ -1169,11 +1169,8 @@ impl AIProvider {
 			},
 			AIProvider::Azure(_) => vec![ChatFormat::OpenAIResponses, ChatFormat::OpenAICompletions],
 
-			// Claude: Completions is translated to native Messages rather than sent to Databricks'
-			// OpenAI-compatible API, which keeps prompt caching, thinking and cache-token usage intact.
-			// Responses still passes through to that API only because streamed Responses -> Messages
-			// is not translated yet; once it is, drop OpenAIResponses here and Responses from
-			// supported_formats so Claude always uses Messages.
+			// Native Messages preserves Claude prompt caching, thinking and cache-token usage.
+			// Keep Responses passthrough for streaming, which the Messages converter rejects.
 			AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
 				vec![ChatFormat::AnthropicMessages, ChatFormat::OpenAIResponses]
 			},

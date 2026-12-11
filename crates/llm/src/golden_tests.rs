@@ -307,7 +307,7 @@ mod requests {
 		("system-roles", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
 		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
 		("history-edge-cases", &[BEDROCK]),
-		// The edge cases above without the item reference and office files, which Messages refuses.
+		// Messages rejects the stored item reference and inline Office files in `history-edge-cases`.
 		("history-edge-cases-stateless", &[ANTHROPIC]),
 		("empty-tools", &[COMPLETIONS]),
 		("async_tools", &[BEDROCK, COMPLETIONS, GEMINI]),
@@ -524,7 +524,6 @@ mod requests {
 			let path = format!("requests/responses/{name}.json");
 			for provider in *providers {
 				match *provider {
-					// Streamed requests are refused, so this covers the buffered translation.
 					ANTHROPIC => test_request(ANTHROPIC, &path, |i: &mut types::responses::Request| {
 						let mut buffered = i.clone();
 						buffered.stream = Some(false);

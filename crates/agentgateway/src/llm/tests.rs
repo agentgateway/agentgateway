@@ -331,7 +331,6 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	}
 }
 
-/// Anthropic offers only Messages, so a Responses client is translated; its event stream is not yet.
 #[rstest::rstest]
 #[case::buffered(false, None)]
 #[case::streamed(true, Some("streaming responses to messages"))]
@@ -376,8 +375,6 @@ fn responses_inbound_to_anthropic_renders_messages(
 	}
 }
 
-/// The reply names a namespaced tool by its flattened alias; the provider state carries the map
-/// that restores the namespace, also after Vertex rewrites the body.
 #[rstest::rstest]
 #[case::anthropic(AIProvider::Anthropic(anthropic::Provider {
 	model_override: None,
