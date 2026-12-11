@@ -503,7 +503,7 @@ func (in *AgentgatewayModelSpec) DeepCopyInto(out *AgentgatewayModelSpec) {
 	}
 	if in.Custom != nil {
 		in, out := &in.Custom, &out.Custom
-		*out = new(CustomProviderSettings)
+		*out = new(CustomProvider)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.BaseURL != nil {

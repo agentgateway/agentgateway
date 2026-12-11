@@ -923,7 +923,7 @@ func modelLLMProvider(model *agentgateway.AgentgatewayModelSpec) (*agentgateway.
 		if model.Custom == nil {
 			return nil, fmt.Errorf("custom provider requires custom configuration")
 		}
-		provider.Custom = &agentgateway.CustomProvider{CustomProviderSettings: *model.Custom}
+		provider.Custom = model.Custom
 	default:
 		return nil, fmt.Errorf("unsupported model provider %q", *model.Provider)
 	}
