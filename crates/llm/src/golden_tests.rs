@@ -1498,25 +1498,26 @@ mod responses {
 		}
 
 		let throttled = "response/bedrock/error-429-throttled.json";
-		check(
-			BEDROCK_TO_COMPLETIONS,
-			throttled,
-			conversion::bedrock::from_completions::translate_error,
-		);
-		check(
-			BEDROCK_TO_MESSAGES,
-			throttled,
-			conversion::bedrock::from_messages::translate_error,
-		);
+		check(BEDROCK_TO_COMPLETIONS, throttled, |body| {
+			conversion::bedrock::translate_openai_error(body, StatusCode::TOO_MANY_REQUESTS)
+		});
+		check(BEDROCK_TO_MESSAGES, throttled, |body| {
+			conversion::bedrock::from_messages::translate_error(body, StatusCode::TOO_MANY_REQUESTS)
+		});
 		check(
 			BEDROCK_TO_COMPLETIONS,
 			"response/bedrock/error-503-plaintext",
-			conversion::bedrock::from_completions::translate_error,
+			|body| conversion::bedrock::translate_openai_error(body, StatusCode::SERVICE_UNAVAILABLE),
 		);
 		check(
 			MESSAGES_TO_COMPLETIONS,
 			"response/anthropic/error-503-unavailable.json",
-			conversion::messages::from_completions::translate_error,
+			|body| {
+				conversion::messages::from_completions::translate_error(
+					body,
+					StatusCode::SERVICE_UNAVAILABLE,
+				)
+			},
 		);
 		check(
 			COMPLETIONS_TO_MESSAGES,

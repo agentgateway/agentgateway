@@ -8,7 +8,7 @@ info:
   "response": {
     "type": "error",
     "error": {
-      "type": "invalid_request_error",
+      "type": "rate_limit_error",
       "message": "Slow down"
     }
   }

@@ -7,7 +7,7 @@ info: Service unavailable
   "response": {
     "event_id": null,
     "error": {
-      "type": "invalid_request_error",
+      "type": "api_error",
       "message": "Service unavailable"
     }
   }

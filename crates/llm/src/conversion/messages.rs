@@ -313,16 +313,6 @@ mod tests {
 	}
 }
 
-fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
-	match status {
-		::http::StatusCode::BAD_REQUEST => "invalid_request_error",
-		::http::StatusCode::UNAUTHORIZED | ::http::StatusCode::FORBIDDEN => "authentication_error",
-		::http::StatusCode::NOT_FOUND => "not_found_error",
-		::http::StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
-		_ => "api_error",
-	}
-}
-
 pub fn translate_anthropic_error(
 	bytes: &Bytes,
 	status: ::http::StatusCode,
@@ -333,8 +323,8 @@ pub fn translate_anthropic_error(
 	let m = messages::MessagesErrorResponse {
 		r#type: "error".to_string(),
 		error: messages::MessagesError {
-			r#type: anthropic_error_type(status).to_string(),
-			message: String::from_utf8_lossy(bytes).into_owned(),
+			r#type: super::error_type(status).to_string(),
+			message: super::error_message(bytes),
 		},
 	};
 	Ok(Bytes::from(
@@ -509,23 +499,14 @@ pub mod from_completions {
 		}))
 	}
 
-	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
-		let res = serde_json::from_slice::<messages::MessagesErrorResponse>(bytes).ok();
-		let m = completions::ChatCompletionErrorResponse {
-			event_id: None,
-			error: completions::ChatCompletionError {
-				r#type: Some("invalid_request_error".to_string()),
-				message: res
-					.map(|res| res.error.message)
-					.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()),
-				param: None,
-				code: None,
-				event_id: None,
-			},
-		};
-		Ok(Bytes::from(
-			serde_json::to_vec(&m).map_err(AIError::ResponseMarshal)?,
-		))
+	pub fn translate_error(bytes: &Bytes, status: ::http::StatusCode) -> Result<Bytes, AIError> {
+		match serde_json::from_slice::<messages::MessagesErrorResponse>(bytes) {
+			Ok(res) => crate::conversion::openai_error(&res.error.r#type, res.error.message),
+			Err(_) => crate::conversion::openai_error(
+				crate::conversion::error_type(status),
+				crate::conversion::error_message(bytes),
+			),
+		}
 	}
 
 	// Same shape as OpenAI's mid-stream error, which the SDKs raise on.

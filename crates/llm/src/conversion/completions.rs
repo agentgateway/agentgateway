@@ -629,16 +629,6 @@ pub mod from_messages {
 		})
 	}
 
-	fn normalized_error_type(status: ::http::StatusCode, error_type: Option<&str>) -> &str {
-		error_type.unwrap_or(match status {
-			::http::StatusCode::BAD_REQUEST => "invalid_request_error",
-			::http::StatusCode::UNAUTHORIZED | ::http::StatusCode::FORBIDDEN => "authentication_error",
-			::http::StatusCode::NOT_FOUND => "not_found_error",
-			::http::StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
-			_ => "api_error",
-		})
-	}
-
 	pub fn translate_error(bytes: &Bytes, status: ::http::StatusCode) -> Result<Bytes, AIError> {
 		let mut res = super::parse_chat_completion_error(bytes)?;
 		// Claude Code uses this marker to compact and retry a rejected prompt.
@@ -673,7 +663,10 @@ pub mod from_messages {
 		let m = messages::MessagesErrorResponse {
 			r#type: "error".to_string(),
 			error: messages::MessagesError {
-				r#type: normalized_error_type(status, res.error.r#type.as_deref()).to_string(),
+				r#type: res
+					.error
+					.r#type
+					.unwrap_or_else(|| crate::conversion::error_type(status).to_string()),
 				message: res.error.message,
 			},
 		};

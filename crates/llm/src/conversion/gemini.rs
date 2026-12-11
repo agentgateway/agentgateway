@@ -533,7 +533,8 @@ pub(crate) fn google_error_type(status: Option<&str>) -> &'static str {
 	match status {
 		Some("INVALID_ARGUMENT") | Some("FAILED_PRECONDITION") => "invalid_request_error",
 		Some("NOT_FOUND") => "not_found_error",
-		Some("PERMISSION_DENIED") | Some("UNAUTHENTICATED") => "authentication_error",
+		Some("UNAUTHENTICATED") => "authentication_error",
+		Some("PERMISSION_DENIED") => "permission_error",
 		Some("RESOURCE_EXHAUSTED") => "rate_limit_error",
 		_ => "api_error",
 	}
@@ -551,13 +552,7 @@ fn error_code(error: &GoogleError) -> Option<String> {
 /// Uses Google's status when it names a known type, otherwise the HTTP status.
 fn error_type(error: &GoogleError, status: http::StatusCode) -> &'static str {
 	match google_error_type(error.status.as_deref()) {
-		"api_error" => match status {
-			http::StatusCode::BAD_REQUEST => "invalid_request_error",
-			http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN => "authentication_error",
-			http::StatusCode::NOT_FOUND => "not_found_error",
-			http::StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
-			_ => "api_error",
-		},
+		"api_error" => super::error_type(status),
 		error_type => error_type,
 	}
 }

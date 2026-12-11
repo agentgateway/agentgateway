@@ -8,8 +8,9 @@ info:
   "response": {
     "event_id": null,
     "error": {
-      "type": "invalid_request_error",
-      "message": "Slow down"
+      "type": "rate_limit_error",
+      "message": "Slow down",
+      "code": "rate_limit_exceeded"
     }
   }
 }

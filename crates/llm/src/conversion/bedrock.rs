@@ -282,28 +282,11 @@ impl CanonicalImage {
 	}
 }
 
-fn error_message(bytes: &[u8]) -> String {
-	serde_json::from_slice::<bedrock::ConverseErrorResponse>(bytes)
-		.map(|res| res.message)
-		.unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned())
-}
-
-/// Translate a Bedrock error body into the OpenAI-shaped error envelope clients expect.
-/// Bedrock returns the same error format across models, so every `from_*` module shares this.
-fn invalid_request_error(bytes: &[u8]) -> Result<bytes::Bytes, AIError> {
-	let m = crate::types::completions::typed::ChatCompletionErrorResponse {
-		event_id: None,
-		error: crate::types::completions::typed::ChatCompletionError {
-			r#type: Some("invalid_request_error".to_string()),
-			message: error_message(bytes),
-			param: None,
-			code: None,
-			event_id: None,
-		},
-	};
-	Ok(bytes::Bytes::from(
-		serde_json::to_vec(&m).map_err(AIError::ResponseMarshal)?,
-	))
+pub fn translate_openai_error(
+	bytes: &[u8],
+	status: ::http::StatusCode,
+) -> Result<bytes::Bytes, AIError> {
+	super::openai_error(super::error_type(status), super::error_message(bytes))
 }
 
 impl ReasoningCarrier {
@@ -423,10 +406,6 @@ pub mod from_rerank {
 			rest: serde_json::Value::Null,
 		};
 		Ok(Box::new(out))
-	}
-
-	pub fn translate_error(bytes: &bytes::Bytes) -> Result<bytes::Bytes, AIError> {
-		super::invalid_request_error(bytes)
 	}
 }
 
@@ -654,10 +633,6 @@ pub mod from_embeddings {
 				.map_err(AIError::ResponseParsing)?;
 			Ok(Box::new(openai_resp))
 		}
-	}
-
-	pub fn translate_error(bytes: &bytes::Bytes) -> Result<bytes::Bytes, AIError> {
-		super::invalid_request_error(bytes)
 	}
 }
 
@@ -1251,23 +1226,6 @@ pub mod from_completions {
 	) -> Result<types::completions::typed::Response, AIError> {
 		let adapter = super::ConverseResponseAdapter::from_response(resp, model)?;
 		Ok(adapter.to_completions(tool_name_map))
-	}
-
-	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
-		let message = super::error_message(bytes);
-		let m = completions::ChatCompletionErrorResponse {
-			event_id: None,
-			error: completions::ChatCompletionError {
-				r#type: Some("invalid_request_error".to_string()),
-				message,
-				param: None,
-				code: None,
-				event_id: None,
-			},
-		};
-		Ok(Bytes::from(
-			serde_json::to_vec(&m).map_err(AIError::ResponseMarshal)?,
-		))
 	}
 
 	pub fn translate_stream(
@@ -2257,12 +2215,12 @@ pub mod from_messages {
 		adapter.to_anthropic(tool_name_map)
 	}
 
-	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
-		let message = super::error_message(bytes);
+	pub fn translate_error(bytes: &Bytes, status: ::http::StatusCode) -> Result<Bytes, AIError> {
+		let message = crate::conversion::error_message(bytes);
 		let m = types::messages::typed::MessagesErrorResponse {
 			r#type: "error".to_owned(),
 			error: types::messages::typed::MessagesError {
-				r#type: "invalid_request_error".to_string(),
+				r#type: crate::conversion::error_type(status).to_string(),
 				message,
 			},
 		};
@@ -3422,23 +3380,6 @@ pub mod from_responses {
 			finish_reasons,
 			tool_calls: ToolCallSource::ClientResponse,
 		}))
-	}
-
-	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
-		let message = super::error_message(bytes);
-		let m = crate::types::completions::typed::ChatCompletionErrorResponse {
-			event_id: None,
-			error: crate::types::completions::typed::ChatCompletionError {
-				r#type: Some("invalid_request_error".to_string()),
-				message,
-				param: None,
-				code: None,
-				event_id: None,
-			},
-		};
-		Ok(Bytes::from(
-			serde_json::to_vec(&m).map_err(AIError::ResponseMarshal)?,
-		))
 	}
 
 	#[allow(clippy::too_many_arguments)]

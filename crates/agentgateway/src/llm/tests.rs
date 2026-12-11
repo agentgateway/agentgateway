@@ -2756,7 +2756,7 @@ async fn bedrock_throttling_preserves_status_and_headers() {
 	assert_eq!(response.headers()["x-request-id"], "req-123");
 	let bytes = response.collect().await.unwrap().to_bytes();
 	let error: Value = serde_json::from_slice(&bytes).unwrap();
-	assert_eq!(error["error"]["type"], "invalid_request_error");
+	assert_eq!(error["error"]["type"], "rate_limit_error");
 }
 
 #[tokio::test]

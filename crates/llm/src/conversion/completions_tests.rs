@@ -97,7 +97,7 @@ mod context_overflow {
 	fn other_http_statuses_keep_their_error_classification() {
 		for (status, error_type) in [
 			(StatusCode::UNAUTHORIZED, "authentication_error"),
-			(StatusCode::FORBIDDEN, "authentication_error"),
+			(StatusCode::FORBIDDEN, "permission_error"),
 			(StatusCode::PAYLOAD_TOO_LARGE, "api_error"),
 			(StatusCode::TOO_MANY_REQUESTS, "rate_limit_error"),
 			(StatusCode::INTERNAL_SERVER_ERROR, "api_error"),
