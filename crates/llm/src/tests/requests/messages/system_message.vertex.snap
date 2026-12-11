@@ -19,6 +19,9 @@ info:
 ---
 {
   "request": {
+    "anthropic_version": "vertex-2023-10-16",
+    "max_tokens": 1024,
+    "system": "Answer in Spanish.",
     "messages": [
       {
         "role": "user",
@@ -40,10 +43,7 @@ info:
         "role": "system",
         "content": "The following skills are available for use."
       }
-    ],
-    "anthropic_version": "vertex-2023-10-16",
-    "system": "Answer in Spanish.",
-    "max_tokens": 1024
+    ]
   },
   "parsed": {
     "input_format": "Messages",

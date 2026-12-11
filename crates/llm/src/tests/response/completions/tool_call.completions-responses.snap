@@ -46,7 +46,6 @@ info:
         "arguments": "{\"location\": \"San Francisco\", \"unit\": \"celsius\"}",
         "call_id": "call_abc123",
         "name": "get_weather",
-        "id": "[id]",
         "status": "completed"
       },
       {
@@ -54,11 +53,11 @@ info:
         "arguments": "{\"query\": \"Claude AI\"}",
         "call_id": "call_xyz789",
         "name": "search_web",
-        "id": "[id]",
         "status": "completed"
       }
     ],
     "model": "input-model",
+    "service_tier": "default",
     "usage": {
       "input_tokens": 25,
       "output_tokens": 18,
@@ -79,6 +78,7 @@ info:
     "total_tokens": 43,
     "reasoning_tokens": 0,
     "cached_input_tokens": 0,
+    "service_tier": "default",
     "provider_model": "input-model",
     "response_id": "chatcmpl-tool-call-test",
     "finish_reasons": [

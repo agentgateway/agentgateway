@@ -19,7 +19,7 @@ info:
               arguments: "{\"location\":\"Berlin\"}"
           - id: call_custom
             type: custom
-            custom_tool:
+            custom:
               name: run_sql
               input: select 1
       finish_reason: tool_calls
@@ -38,7 +38,6 @@ info:
         "arguments": "{\"location\":\"Berlin\"}",
         "call_id": "call_fn",
         "name": "get_weather",
-        "id": "[id]",
         "status": "completed"
       }
     ],

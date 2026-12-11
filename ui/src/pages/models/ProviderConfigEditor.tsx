@@ -13,8 +13,16 @@ import {
 	providerReferenceName,
 	visibleProviderNames
 } from '@/config';
+import type { AwsAssumeRole } from '@/gateway-config';
 import { CustomFormats } from '@/pages/models/CustomFormats';
+import { AssumeRoleSetting } from '@/policies/backendAuth/AssumeRoleSetting';
+import {
+	PassthroughFields,
+	passthroughDraftFromValue,
+	passthroughDraftToValue
+} from '@/policies/backendAuth/passthrough';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
+import { canonicalProviderName } from '@/providerName';
 import type { SchemaHelp } from '@/schemaHelp';
 import type {
 	CanonicalProviderAuth,
@@ -37,12 +45,15 @@ export function ProviderConfigEditor(props: {
 	apiKeyError?: string | null;
 	// Shows only the provider picker or only its credentials and settings.
 	section?: 'provider' | 'credentials';
+	// Keeps the tile grid after a provider is chosen, instead of collapsing it to a dropdown.
+	tiles?: boolean;
 	onProviderChange: (provider: ModelProvider, params: LlmParams) => void;
 	onParamsChange: (params: LlmParams) => void;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const providerReference = providerReferenceName(props.provider);
-	const provider = providerLabel(props.provider) as ProviderName;
+	// Canonical, so `openAI` in the config selects the OpenAI option.
+	const provider = canonicalProviderName(providerLabel(props.provider)) as ProviderName;
 	const providerChoices = [
 		...visibleProviderNames(true).filter(name => name !== 'custom'),
 		'custom' as const
@@ -53,6 +64,11 @@ export function ProviderConfigEditor(props: {
 			? `builtin:${provider}`
 			: '';
 	const azureResourceType = props.params?.azureResourceType ?? 'openAI';
+	// Every provider honours a base URL; outside Ollama it is shown only once set.
+	const [hadBaseUrl] = useState(() => Boolean(props.params?.baseUrl));
+	const showBaseUrl =
+		provider === 'ollama' ||
+		(provider !== 'custom' && (hadBaseUrl || Boolean(props.params?.baseUrl)));
 	const options = [
 		...(props.providers ?? []).map(item => {
 			const itemProvider = providerLabel(item.provider) as ProviderName;
@@ -119,7 +135,7 @@ export function ProviderConfigEditor(props: {
 					path="provider"
 					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
 				>
-					{props.provider && props.section !== 'provider' ? (
+					{props.provider && props.section !== 'provider' && !props.tiles ? (
 						<Dropdown
 							ariaLabel="Provider"
 							value={selectedProviderValue}
@@ -156,29 +172,31 @@ export function ProviderConfigEditor(props: {
 
 			{props.section !== 'provider' && props.provider && !providerReference ? (
 				<>
-					{provider === 'bedrock' ? (
-						<AwsCredentials value={props.auth} onChange={props.onAuthChange} />
+					{(provider === 'bedrock' || provider === 'vertex') && isPassthroughAuth(props.auth) ? (
+						<UnsupportedInForm supports="ambient or static cloud credentials" />
+					) : provider === 'bedrock' ? (
+						<AwsCredentials value={props.auth} help={props.help} onChange={props.onAuthChange} />
 					) : provider === 'vertex' ? (
 						<GcpCredentials value={props.auth} onChange={props.onAuthChange} />
 					) : provider === 'azure' ? (
 						<AzureCredentials
 							auth={props.auth}
+							help={props.help}
 							apiKey={props.params?.apiKey}
 							onAuthChange={props.onAuthChange}
 							onApiKeyChange={apiKey => patchParams({ apiKey })}
 						/>
 					) : (
-						<FieldGroup
-							label="API key"
-							tooltip={props.help.field<LlmParams>('LocalLLMParams', 'apiKey')}
-							className={props.apiKeyError ? 'invalid' : undefined}
-							hint={props.apiKeyError ?? undefined}
-						>
-							<ApiKeyInput
-								value={props.params?.apiKey}
-								onChange={apiKey => patchParams({ apiKey })}
-							/>
-						</FieldGroup>
+						<KeyOrPassthroughCredentials
+							key={provider}
+							providerAllowsPassthrough={providersWithPassthrough.has(provider)}
+							auth={props.auth}
+							apiKey={props.params?.apiKey}
+							apiKeyError={props.apiKeyError}
+							help={props.help}
+							onAuthChange={props.onAuthChange}
+							onApiKeyChange={apiKey => patchParams({ apiKey })}
+						/>
 					)}
 
 					{provider === 'vertex' ? (
@@ -255,20 +273,24 @@ export function ProviderConfigEditor(props: {
 							/>
 						</FieldGroup>
 					) : null}
-					{provider === 'ollama' ? (
+					{showBaseUrl ? (
 						<Field
 							label="Base URL"
 							tooltip={props.help.field<LlmParams>(
 								'LocalLLMParams',
 								'baseUrl',
-								'Override when Ollama is hosted somewhere other than the local default.'
+								"Override the provider's default endpoint."
 							)}
-							hint="Optional. Defaults to http://localhost:11434/v1."
+							hint={
+								provider === 'ollama'
+									? 'Optional. Defaults to http://localhost:11434/v1.'
+									: "Optional. Clear to use the provider's default endpoint."
+							}
 						>
 							<Input
 								value={props.params?.baseUrl ?? ''}
 								onChange={event => patchParams({ baseUrl: event.target.value || null })}
-								placeholder="http://localhost:11434/v1"
+								placeholder={provider === 'ollama' ? 'http://localhost:11434/v1' : undefined}
 							/>
 						</Field>
 					) : null}
@@ -426,9 +448,11 @@ const providersWithoutApiKey = new Set<ProviderName>([
 	'custom'
 ]);
 
+const providersWithPassthrough = new Set<ProviderName>(['azure', 'custom', 'ollama']);
+
 type AwsCredentialMode = 'ambient' | 'static';
 type GcpCredentialMode = 'ambient' | 'file';
-type AzureCredentialMode = 'default' | 'managedIdentity' | 'apiKey';
+type AzureCredentialMode = 'default' | 'managedIdentity' | 'apiKey' | 'passthrough';
 
 type ProviderAuthKey = 'aws' | 'gcp' | 'azure';
 type ProviderAuthVariant<K extends ProviderAuthKey> = Extract<
@@ -447,6 +471,7 @@ function canonicalAuth<K extends ProviderAuthKey>(
 
 function AwsCredentials(props: {
 	value?: ProviderAuth | null;
+	help: SchemaHelp;
 	onChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const aws = canonicalAuth(props.value, 'aws')?.aws ?? null;
@@ -456,22 +481,27 @@ function AwsCredentials(props: {
 	const [secretAccessKey, setSecretAccessKey] = useState(staticAws?.secretAccessKey ?? '');
 	const [sessionToken, setSessionToken] = useState(staticAws?.sessionToken ?? '');
 	const [showSecret, setShowSecret] = useState(false);
+	// Static keys can't assume a role; hold it so switching back to Ambient restores it.
+	const [droppedRole, setDroppedRole] = useState<AwsAssumeRole | null>(null);
+	const assumeRole = aws && 'assumeRole' in aws ? (aws.assumeRole ?? null) : null;
+
+	function saveAmbient(role: AwsAssumeRole | null) {
+		// Ambient credentials keep the region, service, and assumed role.
+		const implicit = cleanEmpty({ region: aws?.region, serviceName: aws?.serviceName });
+		const next = { ...(isRecord(implicit) ? implicit : {}), ...(role ? { assumeRole: role } : {}) };
+		const credentials =
+			isRecord(props.value) && 'credentials' in props.value ? props.value.credentials : undefined;
+		props.onChange?.(
+			Object.keys(next).length || credentials
+				? ({ aws: next, ...(credentials ? { credentials } : {}) } as CanonicalProviderAuth)
+				: null
+		);
+	}
 
 	function setAmbient() {
 		setMode('ambient');
-		// Ambient credentials keep the region, service, and assumed role.
-		const implicit = aws
-			? cleanEmpty({
-					region: aws.region,
-					serviceName: aws.serviceName,
-					assumeRole: 'assumeRole' in aws ? aws.assumeRole : undefined
-				})
-			: undefined;
-		props.onChange?.(
-			isRecord(implicit) && Object.keys(implicit).length
-				? ({ aws: implicit } as CanonicalProviderAuth)
-				: null
-		);
+		saveAmbient(assumeRole ?? droppedRole);
+		setDroppedRole(null);
 	}
 
 	function saveStatic(next: {
@@ -518,6 +548,7 @@ function AwsCredentials(props: {
 							return;
 						}
 						setMode('static');
+						if (assumeRole) setDroppedRole(assumeRole);
 						saveStatic({});
 					}}
 				/>
@@ -556,6 +587,14 @@ function AwsCredentials(props: {
 					</div>
 				) : null}
 			</div>
+			{mode === 'ambient' ? (
+				<AssumeRoleSetting value={assumeRole} help={props.help} onChange={saveAmbient} />
+			) : droppedRole ? (
+				<small>
+					Static keys can't assume an IAM role, so the role is removed. Switch back to Ambient to
+					restore it.
+				</small>
+			) : null}
 		</FieldGroup>
 	);
 }
@@ -623,6 +662,7 @@ function GcpCredentials(props: {
 
 function AzureCredentials(props: {
 	auth?: ProviderAuth | null;
+	help: SchemaHelp;
 	apiKey?: SecretFromFile | string | null;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
@@ -637,7 +677,13 @@ function AzureCredentials(props: {
 			? azure.explicitConfig.managedIdentity
 			: null;
 	const [mode, setMode] = useState<AzureCredentialMode>(
-		props.apiKey ? 'apiKey' : managed ? 'managedIdentity' : 'default'
+		isPassthroughAuth(props.auth)
+			? 'passthrough'
+			: props.apiKey
+				? 'apiKey'
+				: managed
+					? 'managedIdentity'
+					: 'default'
 	);
 	const [clientId, setClientId] = useState(azureManagedIdentityClientId(managed));
 	if (azure && ('developerImplicit' in azure || ('explicitConfig' in azure && !managed))) {
@@ -672,10 +718,20 @@ function AzureCredentials(props: {
 		props.onAuthChange?.(null);
 	}
 
+	function setPassthrough() {
+		setMode('passthrough');
+		props.onApiKeyChange(null);
+		props.onAuthChange?.({ passthrough: {} });
+	}
+
 	return (
 		<FieldGroup
 			label="Azure credentials"
-			tooltip="Use Azure default credentials, managed identity, or an Azure API key."
+			tooltip={
+				mode === 'passthrough'
+					? passthroughHelp
+					: 'Use Azure default credentials, managed identity, or an Azure API key.'
+			}
 		>
 			<div className="credential-row">
 				<SegmentedControl<AzureCredentialMode>
@@ -684,10 +740,17 @@ function AzureCredentials(props: {
 					options={[
 						{ value: 'default', label: 'Default' },
 						{ value: 'managedIdentity', label: 'Managed' },
-						{ value: 'apiKey', label: 'API key' }
+						{ value: 'apiKey', label: 'API key' },
+						{ value: 'passthrough', label: 'Forward JWT' }
 					]}
 					onChange={next =>
-						next === 'default' ? setDefault() : next === 'apiKey' ? setApiKeyMode() : setManaged()
+						next === 'default'
+							? setDefault()
+							: next === 'apiKey'
+								? setApiKeyMode()
+								: next === 'passthrough'
+									? setPassthrough()
+									: setManaged()
 					}
 				/>
 				{mode === 'managedIdentity' ? (
@@ -698,10 +761,113 @@ function AzureCredentials(props: {
 					/>
 				) : mode === 'apiKey' ? (
 					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
+				) : mode === 'passthrough' ? (
+					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
 				) : null}
 			</div>
 		</FieldGroup>
 	);
+}
+
+type KeyCredentialMode = 'apiKey' | 'passthrough';
+
+const passthroughHelp =
+	"When a JWT policy validates the client's JWT at the Gateway, passes that JWT on to the provider instead of removing it.";
+
+function KeyOrPassthroughCredentials(props: {
+	providerAllowsPassthrough: boolean;
+	auth?: ProviderAuth | null;
+	apiKey?: SecretFromFile | string | null;
+	apiKeyError?: string | null;
+	help: SchemaHelp;
+	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
+	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
+}) {
+	const mode: KeyCredentialMode = isPassthroughAuth(props.auth) ? 'passthrough' : 'apiKey';
+	const [loadedWithPassthrough] = useState(() => isPassthroughAuth(props.auth));
+	const allowPassthrough = props.providerAllowsPassthrough || loadedWithPassthrough;
+
+	function choose(next: KeyCredentialMode) {
+		if (next === mode) return;
+		if (next === 'passthrough') {
+			props.onApiKeyChange(null);
+			props.onAuthChange?.({ passthrough: {} });
+		} else {
+			props.onAuthChange?.(null);
+			props.onApiKeyChange(null);
+		}
+	}
+
+	return (
+		<FieldGroup
+			label="Credentials"
+			tooltip={
+				mode === 'passthrough'
+					? passthroughHelp
+					: props.help.field<LlmParams>('LocalLLMParams', 'apiKey')
+			}
+			className={props.apiKeyError ? 'invalid' : undefined}
+			hint={props.apiKeyError ?? undefined}
+		>
+			<div className="credential-row">
+				{props.onAuthChange && allowPassthrough ? (
+					<SegmentedControl<KeyCredentialMode>
+						ariaLabel="Credentials"
+						value={mode}
+						options={[
+							{ value: 'apiKey', label: 'API key' },
+							{ value: 'passthrough', label: 'Forward JWT' }
+						]}
+						onChange={choose}
+					/>
+				) : null}
+				{mode === 'passthrough' ? (
+					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
+				) : (
+					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
+				)}
+			</div>
+		</FieldGroup>
+	);
+}
+
+export function PassthroughSettings(props: {
+	auth?: ProviderAuth | null;
+	help: SchemaHelp;
+	onChange?: (auth: CanonicalProviderAuth | null) => void;
+}) {
+	const value =
+		isPassthroughAuth(props.auth) && isRecord(props.auth.passthrough) ? props.auth.passthrough : {};
+	const valueKey = JSON.stringify(value);
+	const [draft, setDraft] = useState(() => passthroughDraftFromValue(value));
+	const [seenKey, setSeenKey] = useState(valueKey);
+	// Resync on external edits; skip when the value is just our own draft echoed back.
+	if (valueKey !== seenKey) {
+		setSeenKey(valueKey);
+		if (valueKey !== JSON.stringify(passthroughDraftToValue(draft))) {
+			setDraft(passthroughDraftFromValue(value));
+		}
+	}
+	return (
+		<PassthroughFields
+			value={draft}
+			help={props.help}
+			onChange={next => {
+				setDraft(next);
+				// Keep sibling fields like `credentials`.
+				props.onChange?.({
+					...(isPassthroughAuth(props.auth) ? props.auth : {}),
+					passthrough: passthroughDraftToValue(next)
+				} as CanonicalProviderAuth);
+			}}
+		/>
+	);
+}
+
+export function isPassthroughAuth(
+	auth: ProviderAuth | null | undefined
+): auth is Extract<CanonicalProviderAuth, { passthrough: unknown }> {
+	return typeof auth === 'object' && auth !== null && 'passthrough' in auth;
 }
 
 type ApiKeyMode = 'unset' | 'env' | 'key' | 'file';

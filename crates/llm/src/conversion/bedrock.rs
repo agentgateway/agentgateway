@@ -7,6 +7,7 @@ use rand::RngExt;
 use tracing::trace;
 
 use crate::AIError;
+use crate::conversion::ir::responses::ReasoningCarrier;
 use crate::types::completions::typed::UsagePromptDetails;
 use crate::types::{bedrock, messages, responses};
 
@@ -305,24 +306,7 @@ fn invalid_request_error(bytes: &[u8]) -> Result<bytes::Bytes, AIError> {
 	))
 }
 
-/// Bedrock reasoning in a Responses reasoning item's `encrypted_content`: a JSON list of Anthropic
-/// thinking blocks. Replay needs only this, as clients may drop `content`.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ReasoningCarrier {
-	Thinking { thinking: String, signature: String },
-	RedactedThinking { data: String },
-}
-
 impl ReasoningCarrier {
-	fn encode(self) -> String {
-		serde_json::to_string(&[self]).expect("serializing strings cannot fail")
-	}
-
-	fn decode(carrier: &str) -> Option<Vec<Self>> {
-		serde_json::from_str(carrier).ok()
-	}
-
 	fn into_bedrock(self) -> bedrock::ContentBlock {
 		bedrock::ContentBlock::ReasoningContent(match self {
 			Self::Thinking {

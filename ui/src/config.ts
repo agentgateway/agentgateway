@@ -1,6 +1,7 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
 import { keyValue } from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
+import { providerNames } from '@/providerName';
 import type {
 	GatewayConfig,
 	LlmApiKeyPolicy,
@@ -49,35 +50,6 @@ export const mcpSettingsFields = [
 	'dnsRebindingProtection',
 	'server'
 ] as const;
-
-export const providerNames: ProviderName[] = [
-	'openai',
-	'anthropic',
-	'gemini',
-	'vertex',
-	'bedrock',
-	'azure',
-	'copilot',
-	'typesafe',
-	'cohere',
-	'ollama',
-	'baseten',
-	'cerebras',
-	'deepinfra',
-	'deepseek',
-	'groq',
-	'huggingface',
-	'mistral',
-	'openrouter',
-	'togetherai',
-	'xai',
-	'fireworks',
-	'meta',
-	'perplexity',
-	'nebius',
-	'coreweave',
-	'custom'
-];
 
 export const coreProviderNames = new Set<ProviderName>([
 	'openai',
@@ -434,11 +406,8 @@ export function makeEmptyVirtualModel(model = ''): LlmVirtualModel {
 export function makeEmptyLlmProvider(): LlmProvider {
 	return {
 		name: '',
-		provider: 'openai',
-		params: {
-			apiKey: null
-		}
-	};
+		provider: null
+	} as unknown as LlmProvider;
 }
 
 export function makeEmptyMcpTarget(): McpTarget {

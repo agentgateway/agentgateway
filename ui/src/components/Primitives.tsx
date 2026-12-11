@@ -91,24 +91,85 @@ export const PinRawContext = createContext<((reason: string) => void) | null>(nu
 // (with the errors shown on the form) when it is invalid.
 export const DrawerCheckContext = createContext<(() => boolean) | null>(null);
 
+// Marks the enclosing drawer as changed, for edits its own change tracking does
+// not see, such as a save in a nested drawer.
+export const DrawerChangedContext = createContext<(() => void) | null>(null);
+
+// A button that stays focusable while disabled, so keyboard users reach its reason.
+export function ReasonButton({
+	disabled,
+	reason,
+	tooltip,
+	tooltipSide,
+	className,
+	onClick,
+	...props
+}: ComponentProps<typeof Button> & {
+	// Shown and announced while disabled.
+	reason?: string;
+	// Shown while enabled.
+	tooltip?: ReactNode;
+	tooltipSide?: 'top' | 'right' | 'bottom' | 'left';
+}) {
+	const reasonId = useId();
+	const described = Boolean(disabled && reason);
+	// Without a reason there is nothing to announce, so use native disabled.
+	if (disabled && !reason) {
+		const native = <Button {...props} className={className} disabled />;
+		return tooltip ? (
+			<Tooltip content={tooltip} side={tooltipSide}>
+				{native}
+			</Tooltip>
+		) : (
+			native
+		);
+	}
+	const button = (
+		<Button
+			{...props}
+			aria-disabled={disabled || undefined}
+			aria-describedby={described ? reasonId : undefined}
+			className={[className, disabled && 'ant-btn-disabled'].filter(Boolean).join(' ') || undefined}
+			onClick={event => {
+				if (!disabled) onClick?.(event);
+			}}
+		/>
+	);
+	if (!reason && !tooltip) return button;
+	return (
+		<Tooltip content={disabled && reason ? reason : tooltip} side={tooltipSide}>
+			{button}
+			{described ? (
+				<span id={reasonId} className="visually-hidden">
+					{reason}
+				</span>
+			) : null}
+		</Tooltip>
+	);
+}
+
 // A drawer footer's primary button, which checks the form first (see
 // DrawerCheckContext).
 export function DrawerSaveButton(props: {
 	disabled?: boolean;
+	reason?: string;
 	onClick: () => void;
 	children: ReactNode;
 }) {
 	const check = useContext(DrawerCheckContext);
 	return (
-		<Button
+		<ReasonButton
 			type="primary"
 			disabled={props.disabled}
+			reason={props.reason}
+			// Footers sit at the window's right edge.
+			tooltipSide="left"
 			onClick={() => {
 				if (!check || check()) props.onClick();
 			}}
 		>
 			{props.children}
-		</Button>
+		</ReasonButton>
 	);
 }
 
@@ -526,6 +587,7 @@ export function Drawer(props: {
 		props.raw.onChange(checked.value);
 	}
 	const [formChanged, setFormChanged] = useState(false);
+	const markChanged = useCallback(() => setFormChanged(true), []);
 	const [confirmClose, setConfirmClose] = useState(false);
 	const dirty = (props.dirty ?? formChanged) || rawEdited;
 
@@ -680,9 +742,11 @@ export function Drawer(props: {
 						</div>
 					) : (
 						<PinRawContext.Provider value={props.raw ? pinRaw : null}>
-							<FieldErrorsContext.Provider value={fieldErrors}>
-								{props.children}
-							</FieldErrorsContext.Provider>
+							<DrawerChangedContext.Provider value={markChanged}>
+								<FieldErrorsContext.Provider value={fieldErrors}>
+									{props.children}
+								</FieldErrorsContext.Provider>
+							</DrawerChangedContext.Provider>
 						</PinRawContext.Provider>
 					)}
 					{rawBlocked && rawText === null ? (

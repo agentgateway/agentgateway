@@ -68,11 +68,11 @@ import {
 } from '@/hooks';
 import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
+import { outgoingModel } from '@/outgoingModel';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
 	HeaderModifierEditor,
-	HealthPolicyEditor,
 	headerModifierSummary,
 	healthSummary,
 	PromptCachingEditor,
@@ -88,7 +88,7 @@ import {
 	providerFromUrl,
 	setModelHash
 } from '@/pages/models/modelRouteState';
-import { ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
+import { isPassthroughAuth, ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
 import {
 	defaultVirtualTargetModel,
 	failoverTargetGroups,
@@ -98,10 +98,13 @@ import {
 } from '@/pages/models/virtualModelUtils';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
+import { HealthFields } from '@/policies/HealthPolicyEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { cleanEmpty, parseYamlText, toYamlText } from '@/policies/policyUtils';
 import type { AuthorizationDraft } from '@/policies/types';
+import { canonicalProviderName } from '@/providerName';
 import { randomUuid } from '@/randomUuid';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { LlmModel, LlmProvider, LlmVirtualModel, ProviderName } from '@/types';
@@ -484,9 +487,11 @@ function ModelsEditorPage() {
 									title: 'Outgoing model',
 									key: 'outgoing',
 									render: (_, row) =>
-										row.kind === 'virtual'
-											? virtualModelSummary(row.model)
-											: row.model.params?.model || 'Incoming model'
+										row.kind === 'virtual' ? (
+											virtualModelSummary(row.model)
+										) : (
+											<OutgoingModel model={row.model} providers={providers} />
+										)
 								},
 								{
 									title: 'Policy state',
@@ -1185,12 +1190,21 @@ function ModelStep(props: {
 	);
 }
 
+function editableAwsSummary(model: LlmModel) {
+	return canonicalProviderName(providerLabel(model.provider)) === 'bedrock'
+		? awsCredentialSummary(model.auth)
+		: null;
+}
+
 function credentialSummary(model: LlmModel) {
 	const reference = providerReferenceName(model.provider);
 	if (reference) return `Uses ${reference} credentials`;
 	const key = model.params?.apiKey;
 	if (typeof key === 'string') return key.startsWith('$') ? `Env var ${key.slice(1)}` : 'API key';
 	if (key && typeof key === 'object' && 'file' in key) return `File ${key.file}`;
+	const aws = editableAwsSummary(model);
+	if (aws) return aws;
+	if (isPassthroughAuth(model.auth)) return 'Passthrough';
 	if (model.auth) return 'Custom credentials';
 	return 'No API key';
 }
@@ -1220,7 +1234,7 @@ function UpstreamModelFields(props: {
 					ariaLabel="Outgoing model"
 					value={mode}
 					options={[
-						{ value: 'incoming', label: 'Incoming model' },
+						{ value: 'incoming', label: 'Same as requested' },
 						{ value: 'explicit', label: 'Explicit' },
 						...(prefix ? [{ value: 'strip' as const, label: stripLabel }] : []),
 						{ value: 'custom', label: 'Custom' }
@@ -1397,7 +1411,7 @@ function ModelPoliciesInline(props: {
 					description={healthSummary(props.health)}
 					defaultOpen={Boolean(props.model.health)}
 				>
-					<HealthPolicyEditor health={props.health} help={props.help} onChange={props.setHealth} />
+					<HealthFields health={props.health} help={props.help} onChange={props.setHealth} />
 				</CollapsiblePolicySection>
 				<CollapsiblePolicySection
 					icon={<ShieldCheck size={17} />}
@@ -2040,6 +2054,20 @@ function ProviderBadge(props: { provider: ProviderName }) {
 	);
 }
 
+function OutgoingModel(props: { model: LlmModel; providers: LlmProvider[] }) {
+	const outgoing = outgoingModel(props.model, props.providers);
+	if (outgoing?.kind === 'fixed') return <>{outgoing.value}</>;
+	if (outgoing?.kind === 'expression') {
+		return (
+			<Tooltip content={outgoing.value}>
+				<span className="muted">CEL expression</span>
+				<span className="visually-hidden">: {outgoing.value}</span>
+			</Tooltip>
+		);
+	}
+	return <span className="muted">Same as requested</span>;
+}
+
 function ModelProviderBadge(props: { model: LlmModel; providers: LlmProvider[] }) {
 	const reference = providerReferenceName(props.model.provider);
 	if (reference) {
@@ -2076,7 +2104,8 @@ function ModelPolicyState(props: { model: LlmModel; warnings: number }) {
 		props.model.promptCaching ? 'promptCaching' : null
 	].filter(Boolean);
 	if (props.warnings > 0) return <Tag color="warning">{props.warnings} warnings</Tag>;
-	if (props.model.auth) return <Tag>Custom auth detected</Tag>;
+	if (props.model.auth && !editableAwsSummary(props.model) && !isPassthroughAuth(props.model.auth))
+		return <Tag>Custom auth detected</Tag>;
 	if (policies.length > 0)
 		return (
 			<Tag color="success">

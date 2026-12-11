@@ -119,7 +119,7 @@ export function ModelTargetCombobox(props: {
 	}
 
 	const selectedName = selectedConfiguredModelName(props.value, props.baseModels);
-	// The lookup falls back to the first model; only a real match gets its icon.
+	// A bare wildcard prefix gets no icon.
 	const selected = props.baseModels.find(
 		model =>
 			model.name === selectedName &&

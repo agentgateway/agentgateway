@@ -1,94 +1,12 @@
-import { Checkbox, Input, InputNumber } from 'antd';
+import { Checkbox, InputNumber } from 'antd';
 
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
-import type {
-	HeaderModifier,
-	LocalEviction,
-	LocalHealthPolicy,
-	PromptCachingConfig
-} from '@/gateway-config';
+import type { HeaderModifier, PromptCachingConfig } from '@/gateway-config';
 import { ListEditor } from '@/policies/ListEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { LlmModel } from '@/types';
-
-export function HealthPolicyEditor(props: {
-	health: LlmModel['health'] | null | undefined;
-	help: SchemaHelp;
-	onChange: (value: LlmModel['health'] | null) => void;
-}) {
-	const health = props.health ?? {};
-	const eviction = health.eviction ?? {};
-
-	function patchHealth(value: Partial<NonNullable<LlmModel['health']>>) {
-		props.onChange({ ...health, ...value });
-	}
-
-	function patchEviction(value: Partial<NonNullable<NonNullable<LlmModel['health']>['eviction']>>) {
-		patchHealth({ eviction: { ...eviction, ...value } });
-	}
-
-	return (
-		<div className="policy-editor-stack compact">
-			<FieldGroup
-				label="Unhealthy expression"
-				tooltip={props.help.field<LocalHealthPolicy>('LocalHealthPolicy', 'unhealthyExpression')}
-				hint="Leave empty to use default 5xx and connection failure handling."
-			>
-				<MiniMonacoEditor
-					language="cel"
-					value={health.unhealthyExpression ?? ''}
-					onChange={value => patchHealth({ unhealthyExpression: value || null })}
-					placeholder="response.code >= 500"
-				/>
-			</FieldGroup>
-			<div className="form-grid">
-				<Field
-					label="Eviction duration"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'duration')}
-				>
-					<Input
-						value={eviction.duration ?? ''}
-						onChange={event => patchEviction({ duration: event.target.value || null })}
-						placeholder="30s"
-					/>
-				</Field>
-				<Field
-					label="Consecutive failures"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'consecutiveFailures')}
-				>
-					<InputNumber
-						min={1}
-						value={eviction.consecutiveFailures ?? null}
-						onChange={value => patchEviction({ consecutiveFailures: value })}
-						placeholder="3"
-					/>
-				</Field>
-				<Field
-					label="Health threshold"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'healthThreshold')}
-				>
-					<InputNumber
-						value={eviction.healthThreshold ?? null}
-						onChange={value => patchEviction({ healthThreshold: value })}
-						placeholder="0.5"
-					/>
-				</Field>
-				<Field
-					label="Restore health"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'restoreHealth')}
-				>
-					<InputNumber
-						value={eviction.restoreHealth ?? null}
-						onChange={value => patchEviction({ restoreHealth: value })}
-						placeholder="1"
-					/>
-				</Field>
-			</div>
-		</div>
-	);
-}
 
 export function YamlMappingEditor(props: {
 	label: string;

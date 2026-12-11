@@ -23,6 +23,7 @@ import {
 	StatusBanner,
 	YamlBlock
 } from '@/components/Primitives';
+import { ProviderOptionIcon } from '@/components/ProviderIcon';
 import { setLlmGuardrails } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type {
@@ -45,7 +46,7 @@ import {
 	useUpsertPolicyResource
 } from '@/hooks';
 import { deepEqual, mergeEdits } from '@/mergeEdits';
-import { BackendPoliciesField } from '@/policies/PolicyFormControls';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { cleanEmpty } from '@/policies/policyUtils';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig, LlmGuardrail } from '@/types';
@@ -166,32 +167,28 @@ const requestGuardKinds: Array<EnumSelectorOption<GuardKind>> = [
 	{
 		value: 'openAIModeration',
 		label: 'OpenAI Moderation',
-		icon: <GuardrailProviderIcon src={openAiIcon} alt="" />
+		icon: <ProviderOptionIcon src={openAiIcon} />
 	},
 	{
 		value: 'bedrockGuardrails',
 		label: 'Bedrock Guardrails',
-		icon: <GuardrailProviderIcon src={bedrockIcon} alt="" />
+		icon: <ProviderOptionIcon src={bedrockIcon} />
 	},
 	{
 		value: 'googleModelArmor',
 		label: 'Google Model Armor',
-		icon: <GuardrailProviderIcon src={googleCloudIcon} alt="" />
+		icon: <ProviderOptionIcon src={googleCloudIcon} />
 	},
 	{
 		value: 'azureContentSafety',
 		label: 'Azure Content Safety',
-		icon: <GuardrailProviderIcon src={azureIcon} alt="" />
+		icon: <ProviderOptionIcon src={azureIcon} />
 	}
 ];
 
 const responseGuardKinds: Array<EnumSelectorOption<GuardKind>> = requestGuardKinds.filter(
 	kind => kind.value !== 'openAIModeration'
 );
-
-function GuardrailProviderIcon(props: { src: string; alt: string }) {
-	return <img className="guardrail-provider-icon" src={props.src} alt={props.alt} />;
-}
 
 export function GuardrailsPage() {
 	const runtime = useRuntimeInfo();
@@ -551,6 +548,7 @@ function AddGuardModal(props: {
 					<Button onClick={requestClose}>Cancel</Button>
 					<DrawerSaveButton
 						disabled={!merged.value}
+						reason="Choose a guard type first."
 						onClick={() => guard && merged.value && props.onAdd(withValue(guard, merged.value))}
 					>
 						<Plus size={16} />
@@ -755,11 +753,11 @@ function GuardFields(props: {
 			{props.guard.kind !== 'builtin' && props.guard.kind !== 'regex' ? (
 				<>
 					<RemoteGuardFields help={props.help} guard={props.guard} onChange={patch} />
-					<BackendPoliciesField
-						key={props.guard.kind}
-						help={props.help}
-						value={props.guard.policies}
-						onChange={policies => patch({ policies })}
+					<TrafficPolicySection
+						title="Backend policies"
+						schemaRoot="SimpleLocalBackendPolicies"
+						policies={props.guard.policies as Record<string, unknown> | null | undefined}
+						onChange={policies => patch({ policies: policies ?? undefined })}
 					/>
 					{props.guard.action === 'reject' ? (
 						<RejectionFields

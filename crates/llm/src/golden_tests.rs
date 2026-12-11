@@ -278,6 +278,7 @@ mod requests {
 			&[RESPONSES, BEDROCK, COMPLETIONS],
 		),
 		("history-edge-cases", &[BEDROCK]),
+		("async_tools", &[ANTHROPIC, RESPONSES, COMPLETIONS, BEDROCK]),
 	];
 	const RESPONSES_REQUESTS: &[(&str, &[&str])] = &[
 		("namespace-tools", &[BEDROCK, GEMINI]),
@@ -301,6 +302,7 @@ mod requests {
 		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
 		("history-edge-cases", &[BEDROCK]),
 		("empty-tools", &[COMPLETIONS]),
+		("async_tools", &[BEDROCK, COMPLETIONS, GEMINI]),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, VERTEX]),

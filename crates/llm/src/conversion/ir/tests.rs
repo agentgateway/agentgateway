@@ -120,6 +120,63 @@ fn joins_consecutive_assistant_messages_for_completions() {
 	assert_eq!(wire["messages"].as_array().map(Vec::len), Some(2));
 }
 
+#[test]
+fn records_responses_to_completions_request_drops() {
+	let request: responses::CreateResponse = serde_json::from_value(json!({
+		"model": "gpt-5.6-luna",
+		"previous_response_id": "resp_previous",
+		"store": true,
+		"text": {"format": {"type": "text"}, "verbosity": "low"},
+		"tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": []},
+		"input": [
+			{"type": "item_reference", "id": "msg_earlier"},
+			{
+				"type": "message",
+				"id": "msg_1",
+				"role": "assistant",
+				"status": "completed",
+				"content": [
+					{"type": "output_text", "text": "Checking.", "annotations": []},
+					{"type": "refusal", "refusal": "No."},
+				],
+			},
+			{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
+			{"type": "function_call_output", "call_id": "", "output": "orphaned"},
+			{"type": "function_call_output", "call_id": "call_1", "output": [
+				{"type": "input_text", "text": "ok"},
+				{"type": "input_image", "image_url": "https://example.com/a.png"},
+			]},
+		],
+	}))
+	.expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let request = request.into_ir(&mut dropped).expect("reads");
+	types::completions::typed::Request::from_ir(
+		request,
+		(
+			ir::completions::request::RequestOptions::default(),
+			&mut dropped,
+		),
+	)
+	.expect("writes");
+	assert_eq!(
+		dropped
+			.list
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![
+			("previous_response_id", DropReason::Unread),
+			("store", DropReason::Unread),
+			("input[0]", DropReason::Unread),
+			("input[3]", DropReason::Unread),
+			("text.verbosity", DropReason::Unread),
+			("tool_choice", DropReason::Unread),
+			("input[4].content[1]", DropReason::Unsupported),
+		]
+	);
+}
+
 fn drop_request() -> types::messages::Request {
 	serde_json::from_value(json!({
 		"model": "gpt-5.6-terra",
@@ -671,7 +728,13 @@ fn messages_to_completions(
 ) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped)?;
-	let request = types::completions::typed::Request::from_ir(request, &mut dropped)?;
+	let request = types::completions::typed::Request::from_ir(
+		request,
+		(
+			ir::completions::request::RequestOptions::default(),
+			&mut dropped,
+		),
+	)?;
 	Ok((request, dropped.list))
 }
 
@@ -764,7 +827,10 @@ fn drops_completions_legacy_function_call() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");
@@ -816,7 +882,10 @@ fn reads_tool_arguments(
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	let dropped = dropped
 		.list
@@ -826,14 +895,83 @@ fn reads_tool_arguments(
 	match expected {
 		Some(input) => {
 			assert_eq!(wire["content"][0]["input"], input);
-			assert!(dropped.is_empty());
+			assert_eq!(dropped, [] as [&str; 0]);
 		},
 		None => {
 			assert_eq!(wire["content"], json!([]));
-			assert_eq!(dropped, ["choices[0].message.tool_calls[0]"]);
+			assert_eq!(dropped, ["tool call call_1"]);
 		},
 	}
 	assert_eq!(wire["stop_reason"], expected_stop_reason);
+}
+
+/// A Gemini signature belongs to its call, so a call left out takes its signature with it.
+#[test]
+fn drops_gemini_signature_with_its_tool_call() {
+	let reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "length", "message": {
+			"role": "assistant",
+			"content": null,
+			"tool_calls": [{
+				"type": "function",
+				"id": "call_1",
+				"function": {"name": "lookup", "arguments": "{\"city\":"},
+				"extra_content": {"google": {"thought_signature": "sig_1"}},
+			}],
+		}},
+	]));
+	let mut dropped = ir::Drops::new(true);
+	let reply = reply.into_ir(&mut dropped).expect("reads");
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
+	let wire = serde_json::to_value(response).expect("serializes");
+	assert_eq!(wire["content"], json!([]));
+	assert_eq!(wire["stop_reason"], "max_tokens");
+}
+
+/// A signature Gemini put on a call comes back on that call after a Chat Completions round trip.
+#[test]
+fn returns_gemini_thought_signature_through_completions() {
+	let reply: types::vertex_gemini::GenerateContentResponse = serde_json::from_value(json!({
+		"responseId": "resp_1",
+		"candidates": [{
+			"content": {"role": "model", "parts": [
+				{"functionCall": {"name": "get_weather", "args": {}}, "thoughtSignature": "sig_call"},
+			]},
+			"finishReason": "STOP",
+		}],
+	}))
+	.expect("failed to parse reply");
+	let mut dropped = ir::Drops::new(true);
+	let Ok(reply) = reply.into_ir(&mut dropped);
+	let Ok(reply) = types::completions::typed::Response::from_ir(reply, &mut dropped);
+	let message = serde_json::to_value(&reply.choices[0].message).expect("message serializes");
+	let request: types::completions::typed::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"messages": [
+			{"role": "user", "content": "weather?"},
+			{"role": "assistant", "content": null, "tool_calls": message["tool_calls"]},
+			{"role": "tool", "tool_call_id": "call_resp_1_0", "content": "sunny"},
+		],
+	}))
+	.expect("failed to parse request");
+	let request = request.into_ir(&mut dropped).expect("reads");
+	let request = types::vertex_gemini::GenerateContentRequest::from_ir(
+		request,
+		(ir::gemini::request::Extras::default(), &mut dropped),
+	)
+	.expect("writes");
+	let request = serde_json::to_value(request).expect("gemini request serializes");
+	assert_eq!(
+		request["contents"][1]["parts"][0]["thoughtSignature"],
+		"sig_call"
+	);
+	assert_eq!(
+		request["contents"][2]["parts"][0]["functionResponse"]["name"],
+		"get_weather"
+	);
 }
 
 #[test]
@@ -845,8 +983,12 @@ fn skips_empty_completions_text_and_refusal() {
 			"refusal": "",
 		}},
 	]));
-	let reply = reply.into_ir(&mut ir::Drops::new(true)).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let mut dropped = ir::Drops::new(true);
+	let reply = reply.into_ir(&mut dropped).expect("reads");
+	let Ok(response) = MessagesResponse::from_ir(
+		reply,
+		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");
@@ -884,7 +1026,10 @@ fn splits_cache_from_input() {
 fn responses_reply_to_messages(reply: responses::Response) -> (MessagesResponse, Vec<Dropped>) {
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(reply, ());
+	let options = ir::messages::reply::ReplyOptions {
+		keep_unparsed_tool_input: true,
+	};
+	let Ok(response) = MessagesResponse::from_ir(reply, (options, &mut dropped));
 	(response, dropped.list)
 }
 
@@ -908,16 +1053,54 @@ fn records_messages_to_completions_reply_drops() {
 			.map(|dropped| (dropped.path.as_str(), dropped.reason))
 			.collect::<Vec<_>>(),
 		vec![
-			("content[0]", DropReason::Unread),
 			("content[1].citations[1]", DropReason::Unread),
 			("content[2]", DropReason::Unread),
 			("stop_sequence", DropReason::Unsupported),
+			("redacted_reasoning", DropReason::Unsupported),
 			("citations", DropReason::Unsupported),
 		]
 	);
 	let wire = serde_json::to_value(reply).expect("completions reply serializes");
 	assert_eq!(wire["choices"][0]["message"]["content"], "See the docs.");
 	assert_eq!(wire["choices"][0]["finish_reason"], "stop");
+}
+
+#[test]
+fn records_completions_to_responses_reply_drops() {
+	let mut reply = completions_reply(&json!([
+		{"index": 0, "finish_reason": "stop", "stop_reason": "</end>", "message": {
+			"role": "assistant",
+			"content": "Done.",
+		}},
+	]));
+	reply.service_tier = Some("batch".to_string().into());
+	reply.usage = Some(
+		serde_json::from_value(json!({
+			"prompt_tokens": 10,
+			"completion_tokens": 5,
+			"total_tokens": 15,
+			"prompt_tokens_details": {"audio_tokens": 4},
+		}))
+		.expect("failed to parse usage"),
+	);
+	let mut dropped = ir::Drops::new(true);
+	let reply = reply.into_ir(&mut dropped).expect("reads");
+	let Ok(response) = responses::Response::from_ir(reply, &mut dropped);
+	assert_eq!(
+		dropped
+			.list
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![
+			("stop_sequence", DropReason::Unsupported),
+			("usage audio tokens", DropReason::Unsupported),
+			("service_tier", DropReason::Unsupported),
+		]
+	);
+	let wire = serde_json::to_value(response).expect("responses reply serializes");
+	assert_eq!(wire["status"], "completed");
+	assert_eq!(wire["output"][0]["content"][0]["text"], "Done.");
 }
 
 /// Chat Completions has no finish reason for a paused turn or an exceeded context window.

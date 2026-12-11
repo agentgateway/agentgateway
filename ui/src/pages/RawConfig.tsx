@@ -95,6 +95,7 @@ function RawConfigEditorPage() {
 			await validateGatewayConfig(parsed as GatewayConfig);
 			await update.mutateAsync(text);
 			setSavedText(text);
+			setDiffOpen(false);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Invalid configuration YAML.');
 		}
@@ -197,6 +198,7 @@ function RawConfigEditorPage() {
 					original={initialText}
 					modified={text}
 					saving={update.isPending}
+					error={error}
 					onClose={() => setDiffOpen(false)}
 					onSave={() => void save()}
 				/>
@@ -265,14 +267,14 @@ function DatabaseResourcesPanel(props: {
 								title: 'Revision',
 								dataIndex: 'revision',
 								width: '10%',
-								render: (revision?: number) => revision ?? '—'
+								render: (revision?: number) => revision ?? ''
 							},
 							{
 								title: 'Updated',
 								dataIndex: 'updatedAt',
 								width: '28%',
 								render: (updatedAt?: string) =>
-									updatedAt ? new Date(updatedAt).toLocaleString() : '—'
+									updatedAt ? new Date(updatedAt).toLocaleString() : ''
 							},
 							{
 								title: 'Value',

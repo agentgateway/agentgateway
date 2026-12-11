@@ -26,21 +26,6 @@ pub enum ChatRequest {
 	Gemini(gemini::GenerateContentRequest),
 }
 
-pub(crate) fn thinking_budget_for_reasoning_effort(
-	effort: &completions::typed::ReasoningEffort,
-) -> Option<u64> {
-	use completions::typed::ReasoningEffort;
-
-	match effort {
-		ReasoningEffort::None => None,
-		ReasoningEffort::Minimal | ReasoningEffort::Low => Some(1024),
-		ReasoningEffort::Medium => Some(2048),
-		ReasoningEffort::High => Some(4096),
-		ReasoningEffort::Xhigh => Some(8192),
-		ReasoningEffort::Max => Some(16384),
-	}
-}
-
 pub(crate) fn anthropic_effort_for_reasoning_effort(
 	effort: &completions::typed::ReasoningEffort,
 ) -> Option<messages::typed::ThinkingEffort> {

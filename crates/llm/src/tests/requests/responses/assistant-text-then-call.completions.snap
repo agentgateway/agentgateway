@@ -60,7 +60,16 @@ info:
       },
       {
         "role": "assistant",
-        "content": "Let me check."
+        "content": [
+          {
+            "type": "text",
+            "text": "Let me check."
+          },
+          {
+            "type": "text",
+            "text": "I will not guess."
+          }
+        ]
       },
       {
         "role": "assistant",
@@ -77,7 +86,12 @@ info:
       },
       {
         "role": "tool",
-        "content": "Cloudy, 15C.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Cloudy, 15C."
+          }
+        ],
         "tool_call_id": "call_1"
       }
     ],

@@ -127,7 +127,7 @@ button {
 }
 
 /* Disabled buttons keep their colours at 60% opacity (theme.tsx sets the default ones). */
-.ant-btn:disabled {
+.ant-btn:is(:disabled, .ant-btn-disabled) {
 	cursor: not-allowed;
 	opacity: 0.6;
 }
@@ -138,13 +138,16 @@ button {
 }
 
 /* Outlined danger buttons: red ink on a soft border; icon-only ones use the neutral border. */
-.ant-btn.ant-btn-variant-outlined.ant-btn-color-dangerous:not(:disabled):not(:hover) {
+.ant-btn.ant-btn-variant-outlined.ant-btn-color-dangerous:not(:disabled, .ant-btn-disabled):not(
+	:hover
+) {
 	border-color: color-mix(in srgb, var(--bad) 35%, var(--line));
 }
 
-.ant-btn.ant-btn-icon-only.ant-btn-variant-outlined.ant-btn-color-dangerous:not(:disabled):not(
-	:hover
-) {
+.ant-btn.ant-btn-icon-only.ant-btn-variant-outlined.ant-btn-color-dangerous:not(
+	:disabled,
+	.ant-btn-disabled
+):not(:hover) {
 	border-color: var(--ant-button-default-border-color);
 }
 
@@ -170,11 +173,14 @@ button {
 	color: var(--bad);
 }
 
-.ant-btn.ant-btn.ant-btn-variant-outlined.ant-btn-color-dangerous:not(.ant-btn-icon-only):disabled {
+.ant-btn.ant-btn.ant-btn-variant-outlined.ant-btn-color-dangerous:not(.ant-btn-icon-only):is(
+	:disabled,
+	.ant-btn-disabled
+) {
 	border-color: color-mix(in srgb, var(--bad) 35%, var(--line));
 }
 
-.ant-btn.ant-btn-variant-solid.ant-btn-color-primary:disabled {
+.ant-btn.ant-btn-variant-solid.ant-btn-color-primary:is(:disabled, .ant-btn-disabled) {
 	border-color: var(--ant-color-primary);
 	background: var(--ant-color-primary);
 	color: #fff;
@@ -1117,10 +1123,7 @@ details summary {
 
 .client-recipe-toolbar {
 	display: grid;
-	grid-template-columns: minmax(240px, 360px) auto;
-	gap: 12px;
-	align-items: end;
-	justify-content: space-between;
+	grid-template-columns: minmax(240px, 360px);
 	margin-bottom: 16px;
 }
 
@@ -1234,6 +1237,20 @@ details summary {
 	margin: 0;
 	padding: 14px;
 	white-space: pre;
+}
+
+.client-code-wrap {
+	position: relative;
+}
+
+.client-code-wrap > .client-code-block {
+	padding-right: 96px;
+}
+
+.client-code-copy {
+	position: absolute;
+	top: 8px;
+	right: 8px;
 }
 
 .client-code-block .code-keyword {
@@ -1617,7 +1634,7 @@ details summary {
 	flex: 0 0 16px;
 }
 
-.guardrail-provider-icon {
+.provider-option-icon {
 	width: 16px;
 	height: 16px;
 	object-fit: contain;
@@ -1715,6 +1732,12 @@ details summary {
 }
 
 .location-override-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.assume-role-fields {
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
@@ -2033,6 +2056,41 @@ details summary {
 	color: var(--muted);
 	font-family: var(--mono);
 	font-size: 12px;
+}
+
+.ordered-choice-list {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ordered-choice {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface-2);
+	padding: 7px 10px;
+}
+
+.ordered-choice[draggable='true'] {
+	cursor: grab;
+}
+
+.ordered-choice.dragging {
+	opacity: 0.5;
+}
+
+.ordered-choice .drag-handle {
+	color: var(--muted);
+	flex: none;
+}
+
+.ordered-choice .drag-handle.hidden {
+	visibility: hidden;
 }
 
 .kv-add-row {
@@ -2918,6 +2976,12 @@ details summary {
 	text-transform: uppercase;
 }
 
+.log-usage-empty {
+	margin: 0;
+	color: var(--muted);
+	font-size: 13px;
+}
+
 /* Model routing steps */
 .model-route {
 	display: flex;
@@ -3595,6 +3659,22 @@ details summary {
 	text-align: center;
 }
 
+.log-status-pill.ant-tag:has(> svg) {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 2px 6px;
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
 .log-op-chip.ant-tag {
 	border: 0;
 	border-radius: 4px;
@@ -3760,10 +3840,6 @@ details summary {
 	white-space: nowrap;
 }
 
-.log-call-preview.empty {
-	color: var(--muted);
-}
-
 .ant-btn.log-turn-badge {
 	height: 26px;
 	gap: 3px;
@@ -3870,10 +3946,6 @@ details summary {
 	white-space: nowrap;
 }
 
-.log-cost-summary.empty {
-	color: color-mix(in srgb, var(--muted) 55%, transparent);
-}
-
 .log-call-chevron {
 	color: var(--muted);
 	vertical-align: middle;
@@ -3972,11 +4044,17 @@ details summary {
 .form-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: start;
 	gap: 14px;
 	margin-bottom: 14px;
 }
 
+.form-grid.three {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .gateway-identity-grid {
+	align-items: start;
 	margin-bottom: 0;
 }
 
@@ -5862,6 +5940,7 @@ textarea {
 	.playground-shell,
 	.client-setup-layout,
 	.form-grid,
+	.form-grid.three,
 	.logs-filter-bar,
 	.policy-controls,
 	.playground-control-row,

@@ -44,6 +44,7 @@ info:
       }
     ],
     "model": "input-model",
+    "service_tier": "default",
     "usage": {
       "input_tokens": 1000,
       "output_tokens": 10,
@@ -66,6 +67,7 @@ info:
     "reasoning_tokens": 0,
     "cache_creation_input_tokens": 200,
     "cached_input_tokens": 300,
+    "service_tier": "default",
     "provider_model": "input-model",
     "response_id": "chatcmpl-cache-write",
     "finish_reasons": [

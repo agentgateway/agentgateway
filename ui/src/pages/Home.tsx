@@ -219,6 +219,7 @@ export function HomePage() {
 						setupTo="/llm/models"
 						setupHash="add=model"
 						setupLabel="Add a model"
+						manageLabel="Manage models"
 						overview={[
 							countLabel(models.length, 'model', 'models', modelQuery.forbidden),
 							countLabel(
@@ -259,6 +260,7 @@ export function HomePage() {
 						setupTo="/mcp/servers"
 						setupSearch={{ server: 'new' }}
 						setupLabel="Add an MCP server"
+						manageLabel="Manage servers"
 						overview={[
 							countLabel(
 								mcpServers.length,
@@ -297,6 +299,7 @@ export function HomePage() {
 						}
 						setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
 						setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
+						manageLabel={hasBinds ? 'Manage listeners' : 'Manage gateways'}
 						overview={
 							hasBinds
 								? [
@@ -413,6 +416,7 @@ function SurfaceRow(props: {
 	enableLabel?: string;
 	icon: ReactNode;
 	actions?: ReactNode;
+	manageLabel: string;
 	onEnable: () => void;
 	overview: Array<string | undefined>;
 	// On first run the goal cards carry the actions, so the row drops its primary button.
@@ -477,17 +481,26 @@ function SurfaceRow(props: {
 				)}
 			</div>
 			<div className="surface-row-actions">
-				{props.setupNeeded ? docsLink : props.actions}
-				{props.quiet ? null : (
-					<ButtonLink
-						color="primary"
-						variant="solid"
-						to={props.setupTo}
-						hash={props.setupHash}
-						search={props.setupSearch}
-					>
-						{props.setupLabel}
-					</ButtonLink>
+				{props.setupNeeded ? (
+					<>
+						{docsLink}
+						{props.quiet ? null : (
+							<ButtonLink
+								color="primary"
+								variant="solid"
+								to={props.setupTo}
+								hash={props.setupHash}
+								search={props.setupSearch}
+							>
+								{props.setupLabel}
+							</ButtonLink>
+						)}
+					</>
+				) : (
+					<>
+						{props.actions}
+						<ButtonLink to={props.setupTo}>{props.manageLabel}</ButtonLink>
+					</>
 				)}
 			</div>
 		</div>

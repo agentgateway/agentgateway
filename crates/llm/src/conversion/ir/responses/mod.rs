@@ -9,21 +9,675 @@ use crate::conversion::ir::{self, Speed};
 use crate::types::responses::typed as responses;
 
 pub mod request {
+
+	use std::collections::BTreeMap;
+
 	use agent_core::strng;
 	use rand::RngExt;
 	use serde_json::{Map, Value, json};
 
-	use super::unsupported;
+	use super::{ReasoningCarrier, unsupported};
 	use crate::AIError;
 	use crate::conversion::ir::{
-		self, CacheMark, Document, Drops, Effort, Instructions, Item, ItemKind, Location, Part,
-		Reasoning, ReasoningMode, Role, Source, TextPart, Tool, ToolResultContent, ToolResultPart,
-		WriteFromIr, base64_data_url, keep_cache,
+		self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
+		Location, OutputFormat, Part, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, Role,
+		Source, Speed, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart, WriteFromIr,
+		base64_data_url, keep_cache,
 	};
-	use crate::conversion::{supports_prompt_cache_breakpoint, supports_reasoning_effort};
+	use crate::conversion::{
+		GeminiThoughtSignature, supports_prompt_cache_breakpoint, supports_reasoning_effort,
+	};
 	use crate::types::responses::{
 		RawInputItem, Request as PassthroughRequest, RequestInput, RequestReasoning, typed as responses,
 	};
+
+	impl ReadIntoIr<ir::Request> for responses::CreateResponse {
+		type Context<'a> = &'a mut Drops;
+		type Error = AIError;
+
+		/// Callers flatten tool namespaces and keep the reply name map. Routes that reject
+		/// stored conversation state must check it before this reader records it as dropped.
+		fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Request, Self::Error> {
+			let mut reader = Reader { dropped };
+			#[expect(
+				deprecated,
+				reason = "deprecated fields are still recorded when a client sends them"
+			)]
+			let Self {
+				background,
+				conversation,
+				include,
+				input,
+				instructions,
+				max_output_tokens,
+				max_tool_calls,
+				metadata,
+				model,
+				parallel_tool_calls,
+				previous_response_id,
+				prompt,
+				prompt_cache_key,
+				prompt_cache_retention,
+				reasoning,
+				safety_identifier,
+				service_tier,
+				store,
+				stream,
+				stream_options,
+				temperature,
+				text,
+				tool_choice,
+				tools,
+				top_logprobs,
+				top_p,
+				truncation,
+				context_management,
+				prompt_cache_options,
+				moderation,
+				access_programs,
+			} = self;
+			for (field, present) in [
+				("background", background.is_some()),
+				("conversation", conversation.is_some()),
+				("include", include.is_some()),
+				("max_tool_calls", max_tool_calls.is_some()),
+				("previous_response_id", previous_response_id.is_some()),
+				("prompt", prompt.is_some()),
+				("prompt_cache_key", prompt_cache_key.is_some()),
+				("prompt_cache_retention", prompt_cache_retention.is_some()),
+				("store", store.is_some()),
+				("stream_options", stream_options.is_some()),
+				("top_logprobs", top_logprobs.is_some()),
+				("truncation", truncation.is_some()),
+				("context_management", context_management.is_some()),
+				("prompt_cache_options", prompt_cache_options.is_some()),
+				("moderation", moderation.is_some()),
+				("access_programs", access_programs.is_some()),
+			] {
+				if present {
+					reader.dropped.unread(field);
+				}
+			}
+
+			let history = match input {
+				responses::InputParam::Text(text) => {
+					let location = Location {
+						field: "input",
+						index: 0,
+						part: None,
+						member: None,
+					};
+					vec![Item {
+						location,
+						kind: ItemKind::Message {
+							role: Role::User,
+							parts: vec![(location, Part::Text(text.into()))],
+							plain: false,
+						},
+					}]
+				},
+				responses::InputParam::Items(items) => reader.read_items(items)?,
+			};
+			let tools = reader.read_tools(tools.unwrap_or_default())?;
+			let (output_format, verbosity) = text
+				.map(|text| (read_output_format(text.format), text.verbosity))
+				.unzip();
+			if verbosity.flatten().is_some() {
+				reader.dropped.unread("text.verbosity");
+			}
+
+			Ok(ir::Request {
+				model,
+				max_output_tokens: max_output_tokens.map(|tokens| tokens as usize),
+				instructions: instructions.map(Instructions::Text),
+				history,
+				temperature,
+				top_p,
+				top_k: None,
+				stop_sequences: Vec::new(),
+				stream: stream.unwrap_or_default(),
+				reasoning: reasoning.map_or_default(|reasoning| reader.read_reasoning(reasoning)),
+				output_format: output_format.flatten(),
+				user_id: safety_identifier,
+				metadata: metadata.map_or_default(BTreeMap::from_iter),
+				tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
+				tools,
+				parallel_tool_calls,
+				cache: None,
+				speed: service_tier.and_then(|tier| reader.read_speed(&tier)),
+			})
+		}
+	}
+
+	struct Reader<'a> {
+		dropped: &'a mut Drops,
+	}
+
+	impl Reader<'_> {
+		fn read_items(&mut self, items: Vec<responses::InputItem>) -> Result<Vec<Item>, AIError> {
+			let mut history = Vec::with_capacity(items.len());
+			for (index, item) in items.into_iter().enumerate() {
+				let location = Location {
+					field: "input",
+					index,
+					part: None,
+					member: None,
+				};
+				if let responses::InputItem::Item(responses::Item::Reasoning(reasoning)) = item {
+					let kinds = self.read_reasoning_item(reasoning, location);
+					history.extend(kinds.into_iter().map(|kind| Item { location, kind }));
+					continue;
+				}
+				if let Some(kind) = self.read_item(item, location)? {
+					history.push(Item { location, kind });
+				}
+			}
+			Ok(history)
+		}
+
+		fn read_reasoning_item(
+			&mut self,
+			reasoning: responses::ReasoningItem,
+			location: Location,
+		) -> Vec<ItemKind> {
+			let Some(encrypted) = reasoning.encrypted_content else {
+				self.dropped.unread(|| location.to_string());
+				return Vec::new();
+			};
+			if GeminiThoughtSignature::decode(&encrypted).is_some() {
+				return vec![ItemKind::Reasoning {
+					text: String::new(),
+					signature: encrypted,
+				}];
+			}
+			let Some(blocks) = ReasoningCarrier::decode(&encrypted) else {
+				self.dropped.unread(|| location.to_string());
+				return Vec::new();
+			};
+			blocks
+				.into_iter()
+				.map(|block| match block {
+					ReasoningCarrier::Thinking {
+						thinking,
+						signature,
+					} => ItemKind::Reasoning {
+						text: thinking,
+						signature,
+					},
+					ReasoningCarrier::RedactedThinking { data } => ItemKind::RedactedReasoning { data },
+				})
+				.collect()
+		}
+
+		fn read_item(
+			&mut self,
+			item: responses::InputItem,
+			location: Location,
+		) -> Result<Option<ItemKind>, AIError> {
+			let item = match item {
+				responses::InputItem::EasyMessage(responses::EasyInputMessage {
+					role,
+					content,
+					phase,
+					..
+				}) => {
+					if phase.is_some() {
+						self.dropped.unread(|| format!("{location}.phase"));
+					}
+					let role = match role {
+						responses::Role::User => Role::User,
+						responses::Role::Assistant => Role::Assistant,
+						responses::Role::System => Role::System,
+						responses::Role::Developer => Role::Developer,
+					};
+					let kind = match content {
+						responses::EasyInputContent::Text(text) => ItemKind::Message {
+							role,
+							parts: vec![(location, Part::Text(text.into()))],
+							plain: true,
+						},
+						responses::EasyInputContent::ContentList(parts) => ItemKind::Message {
+							role,
+							parts: self.read_content(role, parts, location)?,
+							plain: false,
+						},
+					};
+					return Ok(Some(kind));
+				},
+				responses::InputItem::Item(item) => item,
+				responses::InputItem::ItemReference(_)
+				| responses::InputItem::Program(_)
+				| responses::InputItem::ProgramOutput(_)
+				| responses::InputItem::CompactionTrigger(_) => {
+					self.dropped.unread(|| location.to_string());
+					return Ok(None);
+				},
+			};
+			Ok(Some(match item {
+				responses::Item::Message(responses::MessageItem::Input(responses::InputMessage {
+					content,
+					role,
+					..
+				})) => {
+					let role = match role {
+						responses::InputRole::User => Role::User,
+						responses::InputRole::System => Role::System,
+						responses::InputRole::Developer => Role::Developer,
+					};
+					ItemKind::Message {
+						role,
+						parts: self.read_content(role, content, location)?,
+						plain: false,
+					}
+				},
+				responses::Item::Message(responses::MessageItem::Output(message)) => ItemKind::Message {
+					role: Role::Assistant,
+					parts: self.read_output_content(message.content, location),
+					plain: true,
+				},
+				responses::Item::FunctionCall(responses::FunctionToolCall {
+					arguments,
+					call_id,
+					name,
+					namespace,
+					..
+				}) => {
+					if namespace.is_some_and(|namespace| !namespace.is_empty()) {
+						self.dropped.unread(|| format!("{location}.namespace"));
+					}
+					ItemKind::ToolCall {
+						id: call_id,
+						name,
+						arguments,
+						custom: false,
+						cache: None,
+					}
+				},
+				responses::Item::FunctionCallOutput(responses::FunctionCallOutputItemParam {
+					call_id: Some(call_id),
+					output,
+					..
+				}) if !call_id.is_empty() => ItemKind::ToolResult {
+					call_id,
+					content: match output {
+						responses::FunctionCallOutput::Text(text) => ToolResultContent::Text(text),
+						responses::FunctionCallOutput::Content(parts) => self.read_tool_output(parts, location),
+					},
+					is_error: None,
+					cache: None,
+				},
+				responses::Item::CustomToolCall(responses::CustomToolCall {
+					call_id,
+					input,
+					name,
+					..
+				}) => ItemKind::ToolCall {
+					id: call_id,
+					name,
+					arguments: input,
+					custom: true,
+					cache: None,
+				},
+				responses::Item::CustomToolCallOutput(responses::CustomToolCallOutput {
+					call_id,
+					output,
+					..
+				}) => ItemKind::ToolResult {
+					call_id,
+					content: match output {
+						responses::CustomToolCallOutputOutput::Text(text) => ToolResultContent::Text(text),
+						responses::CustomToolCallOutputOutput::List(parts) => {
+							self.read_tool_output(parts, location)
+						},
+					},
+					is_error: None,
+					cache: None,
+				},
+				_ => {
+					self.dropped.unread(|| location.to_string());
+					return Ok(None);
+				},
+			}))
+		}
+
+		fn read_content(
+			&mut self,
+			role: Role,
+			content: Vec<responses::InputContent>,
+			location: Location,
+		) -> Result<Vec<(Location, Part)>, AIError> {
+			let mut parts = Vec::with_capacity(content.len());
+			for (index, part) in content.into_iter().enumerate() {
+				let location = Location {
+					part: Some(index),
+					..location
+				};
+				let part = match part {
+					responses::InputContent::InputText(responses::InputTextContent {
+						text,
+						prompt_cache_breakpoint,
+					}) => Part::Text(TextPart {
+						text,
+						citations: None,
+						cache: prompt_cache_breakpoint.map(CacheMark::from),
+					}),
+					responses::InputContent::InputImage(_) | responses::InputContent::InputFile(_)
+						if role != Role::User =>
+					{
+						return unsupported(
+							"responses image and file inputs are allowed only in user messages",
+						);
+					},
+					responses::InputContent::InputImage(responses::InputImageContent {
+						detail,
+						file_id,
+						image_url,
+						prompt_cache_breakpoint,
+					}) => Part::Image {
+						source: read_image_source(image_url, file_id),
+						detail: Some(detail.into()),
+						cache: prompt_cache_breakpoint.map(CacheMark::from),
+					},
+					responses::InputContent::InputFile(responses::InputFileContent {
+						file_data,
+						file_id,
+						file_url,
+						filename,
+						detail,
+						prompt_cache_breakpoint,
+					}) => {
+						if detail.is_some() {
+							self.dropped.unread(|| format!("{location}.detail"));
+						}
+						Part::File(File {
+							data: file_data,
+							id: file_id,
+							url: file_url,
+							filename,
+							cache: prompt_cache_breakpoint.map(CacheMark::from),
+						})
+					},
+				};
+				parts.push((location, part));
+			}
+			Ok(parts)
+		}
+
+		fn read_output_content(
+			&mut self,
+			content: Vec<responses::OutputMessageContent>,
+			location: Location,
+		) -> Vec<(Location, Part)> {
+			let mut parts = Vec::with_capacity(content.len());
+			for (index, part) in content.into_iter().enumerate() {
+				let location = Location {
+					part: Some(index),
+					..location
+				};
+				let text = match part {
+					responses::OutputMessageContent::OutputText(responses::OutputTextContent {
+						text,
+						annotations,
+						..
+					}) => {
+						if !annotations.is_empty() {
+							self.dropped.unread(|| format!("{location}.annotations"));
+						}
+						text
+					},
+					responses::OutputMessageContent::Refusal(refusal) => refusal.refusal,
+				};
+				parts.push((location, Part::Text(text.into())));
+			}
+			parts
+		}
+
+		fn read_tool_output(
+			&mut self,
+			content: Vec<responses::InputContent>,
+			location: Location,
+		) -> ToolResultContent {
+			let mut parts = Vec::with_capacity(content.len());
+			for (index, part) in content.into_iter().enumerate() {
+				parts.push(match part {
+					responses::InputContent::InputText(responses::InputTextContent {
+						text,
+						prompt_cache_breakpoint,
+					}) => ToolResultPart::Text(TextPart {
+						text,
+						citations: None,
+						cache: prompt_cache_breakpoint.map(CacheMark::from),
+					}),
+					responses::InputContent::InputImage(responses::InputImageContent {
+						file_id,
+						image_url,
+						prompt_cache_breakpoint,
+						..
+					}) => ToolResultPart::Image {
+						source: read_image_source(image_url, file_id),
+						cache: prompt_cache_breakpoint.map(CacheMark::from),
+					},
+					responses::InputContent::InputFile(responses::InputFileContent {
+						file_data,
+						file_id,
+						file_url,
+						filename,
+						detail,
+						prompt_cache_breakpoint,
+					}) => {
+						if detail.is_some() {
+							self
+								.dropped
+								.unread(|| format!("{location}.output[{index}].detail"));
+						}
+						ToolResultPart::Document(Document {
+							source: tool_output_file_source(file_data, file_url, file_id),
+							title: filename,
+							context: None,
+							citations: None,
+							cache: prompt_cache_breakpoint.map(CacheMark::from),
+						})
+					},
+				});
+			}
+			ToolResultContent::Parts(parts)
+		}
+
+		fn read_reasoning(&mut self, reasoning: responses::Reasoning) -> Reasoning {
+			let responses::Reasoning {
+				effort,
+				summary,
+				mode,
+				context,
+			} = reasoning;
+			if mode.is_some() {
+				self.dropped.unread("reasoning.mode");
+			}
+			if context.is_some() {
+				self.dropped.unread("reasoning.context");
+			}
+			// TODO(mk): Decide whether a summary request maps to a summarized display.
+			let display = match summary {
+				Some(_) => {
+					self.dropped.unread("reasoning.summary");
+					None
+				},
+				None => None,
+			};
+			Reasoning {
+				mode: None,
+				effort: self
+					.read_effort(effort)
+					.map(|effort| ReasoningField::new(effort, "reasoning.effort")),
+				display,
+			}
+		}
+
+		fn read_effort(&mut self, effort: Option<responses::ReasoningEffort>) -> Option<ir::Effort> {
+			match effort? {
+				responses::ReasoningEffort::None => {
+					self.dropped.unread("reasoning.effort");
+					None
+				},
+				effort => Some(effort.into()),
+			}
+		}
+
+		fn read_tools(&mut self, tools: Vec<responses::Tool>) -> Result<Vec<Tool>, AIError> {
+			let mut out = Vec::with_capacity(tools.len());
+			for (index, tool) in tools.into_iter().enumerate() {
+				out.push(match tool {
+					responses::Tool::Function(responses::FunctionTool {
+						name,
+						parameters,
+						strict,
+						description,
+						defer_loading,
+						r#async,
+						output_schema,
+						allowed_callers,
+					}) => {
+						for (field, present) in [
+							("defer_loading", defer_loading.is_some()),
+							("async", r#async.is_some()),
+							("output_schema", output_schema.is_some()),
+							("allowed_callers", allowed_callers.is_some()),
+						] {
+							if present {
+								self.dropped.unread(|| format!("tools[{index}].{field}"));
+							}
+						}
+						Tool::Function {
+							name,
+							description,
+							parameters,
+							strict,
+							cache: None,
+						}
+					},
+					responses::Tool::Custom(responses::CustomToolParam {
+						name,
+						description,
+						format,
+						..
+					}) => Tool::Custom {
+						name,
+						description,
+						format: serde_json::to_value(format).map_err(AIError::RequestMarshal)?,
+					},
+					tool => {
+						let Value::Object(mut config) =
+							serde_json::to_value(tool).map_err(AIError::RequestMarshal)?
+						else {
+							unreachable!("Responses tools serialize as objects");
+						};
+						let Some(Value::String(kind)) = config.remove("type") else {
+							unreachable!("Responses tools are tagged by type");
+						};
+						Tool::Server {
+							name: kind.clone(),
+							kind,
+							cache: None,
+							config: config.into_iter().collect(),
+						}
+					},
+				});
+			}
+			Ok(out)
+		}
+
+		fn read_speed(&mut self, tier: &responses::ServiceTierResponses) -> Option<Speed> {
+			let speed = super::read_speed(tier);
+			if speed.is_none() {
+				self.dropped.unread("service_tier");
+			}
+			speed
+		}
+
+		fn read_tool_choice(&mut self, choice: responses::ToolChoiceParam) -> Option<ToolChoice> {
+			let choice = match choice {
+				responses::ToolChoiceParam::Option(responses::ToolChoiceOptions::Auto) => ToolChoice::Auto,
+				responses::ToolChoiceParam::Option(responses::ToolChoiceOptions::Required) => {
+					ToolChoice::Required
+				},
+				responses::ToolChoiceParam::Option(responses::ToolChoiceOptions::None) => ToolChoice::None,
+				responses::ToolChoiceParam::Function(responses::ToolChoiceFunction { name }) => {
+					ToolChoice::Tool(name)
+				},
+				responses::ToolChoiceParam::Custom(responses::ToolChoiceCustom { name }) => {
+					ToolChoice::Custom(name)
+				},
+				responses::ToolChoiceParam::BuiltIn(_)
+				| responses::ToolChoiceParam::AllowedTools(_)
+				| responses::ToolChoiceParam::Mcp(_)
+				| responses::ToolChoiceParam::ProgrammaticToolCalling
+				| responses::ToolChoiceParam::ApplyPatch
+				| responses::ToolChoiceParam::Shell => {
+					self.dropped.unread("tool_choice");
+					return None;
+				},
+			};
+			Some(choice)
+		}
+	}
+
+	fn read_image_source(image_url: Option<String>, file_id: Option<String>) -> Source {
+		match (
+			image_url.filter(|url| !url.is_empty()),
+			file_id.filter(|id| !id.is_empty()),
+		) {
+			(Some(url), _) => Source::Url(url),
+			(None, Some(id)) => Source::File(id),
+			(None, None) => Source::Incomplete("responses input_image missing image_url and file_id"),
+		}
+	}
+
+	/// Messages tool results accept inline PDFs and cannot resolve OpenAI file IDs.
+	fn tool_output_file_source(
+		file_data: Option<String>,
+		file_url: Option<String>,
+		file_id: Option<String>,
+	) -> Source {
+		match (file_data, file_url, file_id) {
+			(Some(data), _, _) => match crate::conversion::completions::parse_data_url(&data) {
+				Some((media_type, _)) if media_type.eq_ignore_ascii_case("application/pdf") => {
+					Source::Url(data)
+				},
+				_ => Source::Incomplete(
+					"responses input_file in a tool output must be a base64 PDF data URL for messages",
+				),
+			},
+			(None, Some(url), _) => Source::Url(url),
+			(None, None, Some(_)) => Source::Incomplete(
+				"responses input_file file_id cannot be resolved by messages; send file_data",
+			),
+			(None, None, None) => {
+				Source::Incomplete("responses input_file needs file_data, file_url or file_id")
+			},
+		}
+	}
+
+	fn read_output_format(
+		format: responses::TextResponseFormatConfiguration,
+	) -> Option<OutputFormat> {
+		match format {
+			responses::TextResponseFormatConfiguration::Text => None,
+			responses::TextResponseFormatConfiguration::JsonObject => Some(OutputFormat::JsonObject),
+			responses::TextResponseFormatConfiguration::JsonSchema(
+				responses::ResponseFormatJsonSchema {
+					description,
+					name,
+					schema,
+					strict,
+				},
+			) => Some(OutputFormat::JsonSchema {
+				name: Some(name),
+				description,
+				schema,
+				strict,
+			}),
+		}
+	}
 
 	impl WriteFromIr<ir::Request> for PassthroughRequest {
 		type Context<'a> = &'a mut Drops;
@@ -47,7 +701,8 @@ pub mod request {
 				stream,
 				reasoning,
 				output_format,
-				metadata,
+				user_id,
+				mut metadata,
 				tools,
 				tool_choice,
 				parallel_tool_calls,
@@ -77,6 +732,9 @@ pub mod request {
 					verbosity: None,
 				};
 				rest.insert("text".to_string(), json!(text));
+			}
+			if let Some(user_id) = user_id {
+				metadata.entry("user_id".to_string()).or_insert(user_id);
 			}
 			if !metadata.is_empty() {
 				let metadata = metadata
@@ -257,7 +915,20 @@ pub mod request {
 						value.insert("strict".to_string(), Value::Bool(strict.unwrap_or(false)));
 						out.push(Value::Object(value));
 					},
-					Tool::Custom { .. } => self.dropped.unsupported(|| format!("tools[{index}]")),
+					Tool::Custom {
+						name,
+						description,
+						format,
+					} => {
+						let mut value = Map::new();
+						value.insert("type".to_string(), Value::String("custom".to_string()));
+						value.insert("name".to_string(), Value::String(name));
+						if let Some(description) = description {
+							value.insert("description".to_string(), Value::String(description));
+						}
+						value.insert("format".to_string(), format);
+						out.push(Value::Object(value));
+					},
 					// Responses cannot run an Anthropic server tool; drop it rather than fail the request.
 					Tool::Server { kind, .. } => {
 						tracing::warn!(%kind, "unsupported server tool in responses conversion");
@@ -275,19 +946,28 @@ pub mod request {
 				ItemKind::Message {
 					role: Role::User,
 					parts,
+					..
 				} => self.user_message(parts, out)?,
 				ItemKind::Message {
 					role: Role::Assistant,
 					parts,
+					..
 				} => self.assistant_message(parts, out),
 				ItemKind::Message {
-					role: Role::System | Role::Developer,
+					role: Role::System,
 					parts,
-				} => self.system_message(parts, out),
+					..
+				} => self.system_message("system", parts, out),
+				ItemKind::Message {
+					role: Role::Developer,
+					parts,
+					..
+				} => self.system_message("developer", parts, out),
 				ItemKind::ToolCall {
 					id,
 					name,
 					arguments,
+					custom: _,
 					cache,
 				} => {
 					if cache.is_some() {
@@ -342,13 +1022,21 @@ pub mod request {
 				let path = || location.to_string();
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
-					Part::Image { source, cache, .. } => {
-						let mut value = image(source)?;
+					Part::Image {
+						source,
+						detail,
+						cache,
+					} => {
+						let mut value = image(source, detail)?;
 						self.mark(&mut value, cache, path);
 						content.push(value);
 					},
 					Part::Document(document) => content.push(self.document(document, path)?),
-					Part::File(_) => self.dropped.unsupported(path),
+					Part::File(file) => {
+						let mut value = input_file(file.data, file.id, file.url, file.filename);
+						self.mark(&mut value, file.cache, path);
+						content.push(value);
+					},
 				}
 			}
 			push_input_message("user", content, out);
@@ -382,7 +1070,12 @@ pub mod request {
 			push_output_message(content, out);
 		}
 
-		fn system_message(&mut self, parts: Vec<(Location, Part)>, out: &mut Vec<RawInputItem>) {
+		fn system_message(
+			&mut self,
+			role: &'static str,
+			parts: Vec<(Location, Part)>,
+			out: &mut Vec<RawInputItem>,
+		) {
 			let mut content = Vec::with_capacity(parts.len());
 			for (location, part) in parts {
 				let path = || location.to_string();
@@ -391,7 +1084,7 @@ pub mod request {
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
 				}
 			}
-			push_input_message("system", content, out);
+			push_input_message(role, content, out);
 		}
 
 		fn input_text(&mut self, part: TextPart, path: impl Fn() -> String) -> Value {
@@ -500,7 +1193,7 @@ pub mod request {
 						values.push(value);
 					},
 					ToolResultPart::Image { source, cache } => {
-						let mut value = image(source)?;
+						let mut value = image(source, None)?;
 						self.mark(&mut value, cache, part_path);
 						values.push(value);
 					},
@@ -562,28 +1255,55 @@ pub mod request {
 		}
 	}
 
-	fn image(source: Source) -> Result<Value, AIError> {
+	fn image(source: Source, detail: Option<ImageDetail>) -> Result<Value, AIError> {
+		let detail = match detail {
+			None | Some(ImageDetail::Auto) => "auto",
+			Some(ImageDetail::Low) => "low",
+			Some(ImageDetail::High) => "high",
+			Some(ImageDetail::Original) => "original",
+		};
 		match source {
 			Source::Base64 { media_type, data } => Ok(json!({
 				"type": "input_image",
 				"image_url": base64_data_url(&media_type, &data),
-				"detail": "auto",
+				"detail": detail,
 			})),
 			Source::Url(url) => Ok(json!({
 				"type": "input_image",
 				"image_url": url,
-				"detail": "auto",
+				"detail": detail,
 			})),
 			Source::File(file_id) => Ok(json!({
 				"type": "input_image",
 				"file_id": file_id,
-				"detail": "auto",
+				"detail": detail,
 			})),
 			Source::Text(_) | Source::Other(_) => {
 				unsupported("messages image source cannot be represented by responses")
 			},
 			Source::Incomplete(reason) => unsupported(reason),
 		}
+	}
+
+	fn input_file(
+		data: Option<String>,
+		id: Option<String>,
+		url: Option<String>,
+		filename: Option<String>,
+	) -> Value {
+		let mut part = Map::new();
+		part.insert("type".to_string(), Value::String("input_file".to_string()));
+		for (key, field) in [
+			("file_data", data),
+			("file_id", id),
+			("file_url", url),
+			("filename", filename),
+		] {
+			if let Some(field) = field {
+				part.insert(key.to_string(), Value::String(field));
+			}
+		}
+		Value::Object(part)
 	}
 
 	/// An `input_text` part that takes ownership of `text`; `json!` would copy it.
@@ -630,14 +1350,17 @@ pub mod request {
 
 pub mod reply {
 	use agent_core::strng;
+	use rand::RngExt;
 	use serde::Deserialize;
 
-	use super::unsupported;
+	use super::{ReasoningCarrier, unsupported};
+	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{
-		Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, Usage,
+		Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, ToolArguments, Usage,
+		WriteFromIr,
 	};
 	use crate::types::responses::typed as responses;
-	use crate::{AIError, conversion, types};
+	use crate::{AIError, types};
 
 	impl ReadIntoIr<Reply> for responses::Response {
 		type Context<'a> = &'a mut Drops;
@@ -741,7 +1464,7 @@ pub mod reply {
 							);
 						}
 						parts.push(ReplyPart::ToolCall {
-							arguments: conversion::tool_arguments_to_input(&call.arguments),
+							arguments: ToolArguments(call.arguments),
 							id: call.call_id,
 							name: call.name,
 						});
@@ -800,10 +1523,287 @@ pub mod reply {
 			)))
 		}
 	}
+
+	impl WriteFromIr<Reply> for responses::Response {
+		type Context<'a> = &'a mut Drops;
+		type Error = std::convert::Infallible;
+
+		/// An early stop marks only the final output item incomplete.
+		fn from_ir(reply: Reply, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
+			let mut writer = Writer {
+				dropped,
+				output: Vec::new(),
+				message: Vec::new(),
+			};
+			let Reply {
+				id,
+				model,
+				parts,
+				stop_reason,
+				usage,
+				speed,
+				service_tier,
+			} = reply;
+			for part in parts {
+				writer.part(part);
+			}
+			writer.end_message();
+			let (status, incomplete_details, error) = writer.status(&stop_reason);
+			let usage = usage.map(|usage| writer.usage(usage));
+			let service_tier = writer.service_tier(speed, service_tier);
+
+			let builder = types::responses::ResponseBuilder::new(id, model);
+			let mut response = builder.response(status, usage, error, incomplete_details);
+			response.output = writer.output;
+			if matches!(response.status, responses::Status::Incomplete)
+				&& let Some(item) = response.output.last_mut()
+			{
+				mark_incomplete(item);
+			}
+			response.service_tier = service_tier;
+			Ok(response)
+		}
+	}
+
+	struct Writer<'a> {
+		dropped: &'a mut Drops,
+		output: Vec<responses::OutputItem>,
+		/// Text and refusals waiting to become one message item.
+		message: Vec<responses::OutputMessageContent>,
+	}
+
+	impl Writer<'_> {
+		fn part(&mut self, part: ReplyPart) {
+			match part {
+				ReplyPart::Text { text, citations } => {
+					// A Responses citation needs the cited span, which the IR does not keep.
+					if !citations.is_empty() {
+						self.dropped.unsupported("citations");
+					}
+					self
+						.message
+						.push(responses::OutputMessageContent::OutputText(
+							responses::OutputTextContent {
+								annotations: Vec::new(),
+								logprobs: None,
+								text,
+							},
+						));
+				},
+				ReplyPart::Refusal(refusal) => self.message.push(responses::OutputMessageContent::Refusal(
+					responses::RefusalContent { refusal },
+				)),
+				ReplyPart::Reasoning { text, signature } => {
+					let encrypted_content = if signature.is_empty() {
+						None
+					} else if GeminiThoughtSignature::decode(&signature).is_some() {
+						Some(signature)
+					} else {
+						Some(
+							ReasoningCarrier::Thinking {
+								thinking: text.clone(),
+								signature,
+							}
+							.encode(),
+						)
+					};
+					if text.is_empty() && encrypted_content.is_none() {
+						return;
+					}
+					self.reasoning(text, encrypted_content);
+				},
+				ReplyPart::RedactedReasoning { data } => {
+					let encrypted_content = ReasoningCarrier::RedactedThinking { data }.encode();
+					self.reasoning(String::new(), Some(encrypted_content));
+				},
+				ReplyPart::ToolCall {
+					id,
+					name,
+					arguments,
+				} => {
+					self.end_message();
+					self.output.push(responses::OutputItem::FunctionCall(
+						responses::FunctionToolCall {
+							arguments: arguments.into_text(),
+							call_id: id,
+							name,
+							caller: None,
+							id: None,
+							status: Some(responses::OutputStatus::Completed),
+							namespace: None,
+							r#async: None,
+						},
+					));
+				},
+			}
+		}
+
+		fn reasoning(&mut self, text: String, encrypted_content: Option<String>) {
+			self.end_message();
+			self
+				.output
+				.push(responses::OutputItem::Reasoning(responses::ReasoningItem {
+					id: Some(item_id("rs")),
+					summary: Vec::new(),
+					content: (!text.is_empty()).then(|| {
+						vec![responses::ReasoningItemContent::ReasoningText(
+							responses::ReasoningTextContent { text },
+						)]
+					}),
+					encrypted_content,
+					status: Some(responses::OutputStatus::Completed),
+				}));
+		}
+
+		fn end_message(&mut self) {
+			if self.message.is_empty() {
+				return;
+			}
+			self
+				.output
+				.push(responses::OutputItem::Message(responses::OutputMessage {
+					id: item_id("msg"),
+					role: responses::AssistantRole::Assistant,
+					phase: None,
+					content: std::mem::take(&mut self.message),
+					status: responses::OutputStatus::Completed,
+				}));
+		}
+
+		fn status(
+			&mut self,
+			reason: &StopReason,
+		) -> (
+			responses::Status,
+			Option<responses::IncompleteDetails>,
+			Option<responses::ResponseError>,
+		) {
+			let incomplete_reason = match reason {
+				StopReason::Completed => None,
+				StopReason::StopSequence(_) => {
+					self.dropped.unsupported("stop_sequence");
+					None
+				},
+				StopReason::Length | StopReason::ContextWindow => Some("max_output_tokens"),
+				StopReason::ContentFilter => Some("content_filter"),
+			};
+			match incomplete_reason {
+				None => (responses::Status::Completed, None, None),
+				Some(reason) => (
+					responses::Status::Incomplete,
+					Some(responses::IncompleteDetails {
+						reason: reason.to_string(),
+					}),
+					None,
+				),
+			}
+		}
+
+		/// The totals already include cached input and reasoning output.
+		fn usage(&mut self, usage: Usage) -> responses::ResponseUsage {
+			let Usage {
+				input_tokens,
+				output_tokens,
+				cache_read_tokens,
+				cache_write_tokens,
+				reasoning_tokens,
+				input_audio_tokens,
+				output_audio_tokens,
+			} = usage;
+			if input_audio_tokens.is_some() || output_audio_tokens.is_some() {
+				self.dropped.unsupported("usage audio tokens");
+			}
+			responses::ResponseUsage {
+				input_tokens: token_count(input_tokens),
+				input_tokens_details: responses::InputTokenDetails {
+					cached_tokens: token_count(cache_read_tokens.unwrap_or_default()),
+					cache_write_tokens: cache_write_tokens
+						.map(|tokens| i64::try_from(tokens).unwrap_or(i64::MAX)),
+					cache_write_tokens_details: None,
+				},
+				output_tokens: token_count(output_tokens),
+				output_tokens_details: responses::OutputTokenDetails {
+					reasoning_tokens: token_count(reasoning_tokens.unwrap_or_default()),
+				},
+				total_tokens: token_count(input_tokens.saturating_add(output_tokens)),
+			}
+		}
+
+		fn service_tier(
+			&mut self,
+			speed: Option<Speed>,
+			service_tier: Option<String>,
+		) -> Option<responses::ServiceTierResponses> {
+			if let Some(speed) = speed {
+				return Some(speed.into());
+			}
+			let tier = serde_json::from_value(serde_json::Value::String(service_tier?)).ok();
+			if tier.is_none() {
+				self.dropped.unsupported("service_tier");
+			}
+			tier
+		}
+	}
+
+	fn mark_incomplete(item: &mut responses::OutputItem) {
+		let incomplete = responses::OutputStatus::Incomplete;
+		match item {
+			responses::OutputItem::Message(message) => message.status = incomplete,
+			responses::OutputItem::Reasoning(reasoning) => reasoning.status = Some(incomplete),
+			responses::OutputItem::FunctionCall(call) => call.status = Some(incomplete),
+			_ => unreachable!("the reply writer writes only messages, reasoning and function calls"),
+		}
+	}
+
+	fn item_id(prefix: &str) -> String {
+		format!("{prefix}_{:016x}", rand::rng().random::<u64>())
+	}
+
+	fn token_count(tokens: u64) -> u32 {
+		u32::try_from(tokens).unwrap_or(u32::MAX)
+	}
+}
+
+/// Clients may omit `content` on replay, so `encrypted_content` carries the complete
+/// signed or redacted Anthropic thinking blocks.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ReasoningCarrier {
+	Thinking { thinking: String, signature: String },
+	RedactedThinking { data: String },
+}
+
+impl ReasoningCarrier {
+	pub fn encode(self) -> String {
+		serde_json::to_string(&[self]).expect("serializing strings cannot fail")
+	}
+
+	pub fn decode(carrier: &str) -> Option<Vec<Self>> {
+		serde_json::from_str(carrier).ok()
+	}
 }
 
 fn unsupported<T>(reason: &'static str) -> Result<T, AIError> {
 	Err(AIError::UnsupportedConversion(strng::new(reason)))
+}
+
+fn enum_name(value: &impl serde::Serialize) -> String {
+	match serde_json::to_value(value) {
+		Ok(serde_json::Value::String(name)) => name,
+		Ok(serde_json::Value::Object(mut object)) => match object.remove("type") {
+			Some(serde_json::Value::String(name)) => name,
+			other => unreachable!("tagged enum without a type: {other:?}"),
+		},
+		other => unreachable!("not a named enum value: {other:?}"),
+	}
+}
+
+impl From<responses::PromptCacheBreakpointConfig> for ir::CacheMark {
+	fn from(breakpoint: responses::PromptCacheBreakpointConfig) -> Self {
+		Self {
+			ttl: breakpoint.ttl.map(|ttl| enum_name(&ttl)),
+		}
+	}
 }
 
 impl From<ir::OutputFormat> for responses::TextResponseFormatConfiguration {
@@ -833,6 +1833,7 @@ impl From<ir::ToolChoice> for responses::ToolChoiceParam {
 			ir::ToolChoice::Required => Self::Option(responses::ToolChoiceOptions::Required),
 			ir::ToolChoice::None => Self::Option(responses::ToolChoiceOptions::None),
 			ir::ToolChoice::Tool(name) => Self::Function(responses::ToolChoiceFunction { name }),
+			ir::ToolChoice::Custom(name) => Self::Custom(responses::ToolChoiceCustom { name }),
 		}
 	}
 }
@@ -851,6 +1852,7 @@ impl From<&responses::ResponseUsage> for ir::Usage {
 				.cache_write_tokens
 				.and_then(|tokens| u64::try_from(tokens).ok())
 				.and_then(reported),
+			reasoning_tokens: reported(u64::from(usage.output_tokens_details.reasoning_tokens)),
 			input_audio_tokens: None,
 			output_audio_tokens: None,
 		}
@@ -866,7 +1868,7 @@ impl From<Speed> for responses::ServiceTierResponses {
 	}
 }
 
-fn read_speed(tier: &responses::ServiceTierResponses) -> Option<Speed> {
+const fn read_speed(tier: &responses::ServiceTierResponses) -> Option<Speed> {
 	match tier {
 		responses::ServiceTierResponses::Priority | responses::ServiceTierResponses::Fast => {
 			Some(Speed::Fast)

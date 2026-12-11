@@ -25,13 +25,13 @@ const_string!(AccessToken = "accessToken");
 #[apply(schema!)]
 #[serde(untagged)]
 pub enum GcpAuth {
-	/// Fetch an id token
+	/// Fetch an ID token, for services that verify the caller's identity, such as Cloud Run and IAP.
 	#[serde(rename_all = "camelCase")]
 	IdToken {
 		r#type: IdToken,
 		/// Audience for the token. If not set, the destination host will be used.
 		audience: Option<String>,
-		/// ADC-compatible Google credential JSON. If not set, ambient credentials are used.
+		/// ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.
 		#[serde(
 			default,
 			serialize_with = "ser_redact",
@@ -41,11 +41,11 @@ pub enum GcpAuth {
 		#[cfg_attr(feature = "schema", schemars(with = "Option<FileOrInline>"))]
 		credential: Option<GcpCredential>,
 	},
-	/// Fetch an access token
+	/// Fetch an OAuth access token, for Google Cloud APIs.
 	AccessToken {
 		#[serde(default)]
 		r#type: Option<AccessToken>,
-		/// ADC-compatible Google credential JSON. If not set, ambient credentials are used.
+		/// ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.
 		#[serde(
 			default,
 			serialize_with = "ser_redact",

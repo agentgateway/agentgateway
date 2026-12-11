@@ -85,7 +85,7 @@ export function selectedConfiguredModelName(concreteModel: string, models: LlmMo
 				wildcardSpecificity(right.model.name) - wildcardSpecificity(left.model.name);
 			return specificity || left.index - right.index;
 		})[0]?.model;
-	return wildcard?.name ?? models[0]?.name ?? '';
+	return wildcard?.name ?? '';
 }
 
 export function concreteModelName(configuredModelName: string, specificModel: string) {
