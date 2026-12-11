@@ -2217,6 +2217,17 @@ func (this *OAuthTokenExchange_TokenCache_InMemory) UnmarshalJSON(b []byte) erro
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for OAuthClientCredentials
+func (this *OAuthClientCredentials) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for OAuthClientCredentials
+func (this *OAuthClientCredentials) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for CrossAppAccessAuth
 func (this *CrossAppAccessAuth) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)

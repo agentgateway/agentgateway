@@ -1567,6 +1567,17 @@ fn backend_auth_kind_from_proto(
 				)),
 			}
 		},
+		Some(proto::agent::backend_auth_policy::Kind::OauthClientCredentials(mut s)) => {
+			match s.translation_error.take() {
+				Some(reason) => BackendAuthKind::Invalid {
+					kind: "oauthClientCredentials",
+					reason,
+				},
+				None => BackendAuthKind::OAuthClientCredentials(Box::new(
+					auth::oauth::OAuthClientCredentialsAuth::from_proto(s, diagnostics)?,
+				)),
+			}
+		},
 		Some(proto::agent::backend_auth_policy::Kind::CrossAppAccess(mut s)) => {
 			match s.translation_error.take() {
 				Some(reason) => BackendAuthKind::Invalid {
