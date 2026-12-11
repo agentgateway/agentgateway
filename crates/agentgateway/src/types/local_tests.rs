@@ -284,7 +284,7 @@ binds:
 	};
 	assert_eq!(
 		backend_key,
-		"/ns/name/bind/1080/listener0/default/route0/backend0"
+		"/ns/name/bind/1080/listener-1080-0/default/route0/backend0"
 	);
 
 	let backend = normalized
@@ -297,7 +297,7 @@ binds:
 		.expect("normalized dynamic backend");
 	assert_eq!(
 		backend.to_string(),
-		"/ns/name/bind/1080/listener0/default/route0/backend0"
+		"/ns/name/bind/1080/listener-1080-0/default/route0/backend0"
 	);
 }
 

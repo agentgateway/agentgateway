@@ -3459,6 +3459,9 @@ async fn convert(
 			}
 			all_policies.extend_from_slice(&pol);
 			all_backends.extend_from_slice(&backends);
+			if ls.contains(&l.key) {
+				bail!("duplicate listener name '{}'", l.name.listener_name);
+			}
 			ls.insert(l)
 		}
 		if is_udp
@@ -3726,6 +3729,13 @@ async fn convert(
 			routes.push(route);
 		}
 		all_route_groups.push((rg_key, routes));
+	}
+
+	let mut listener_names = HashSet::new();
+	for l in all_binds.iter().flat_map(|b| b.listeners.iter()) {
+		if !listener_names.insert(&l.name) {
+			bail!("duplicate listener name '{}'", l.name.listener_name);
+		}
 	}
 
 	// Add frontend policies targeted to this listener
@@ -4049,6 +4059,9 @@ async fn convert_gateways(
 				all_listener_routes.push((listener.key.clone(), Vec::new()));
 				all_listener_tcp_routes.push((listener.key.clone(), Vec::new()));
 				all_policies.extend(policies);
+				if listeners.contains(&listener.key) {
+					bail!("duplicate listener name '{}'", listener.name.listener_name);
+				}
 				listeners.insert(listener);
 			}
 			refs.insert(gateway_name, listener_keys);
@@ -5720,9 +5733,15 @@ async fn convert_listener(
 		bail!("only one of 'routes', 'tcpRoutes', or 'udpRoutes' may be set");
 	}
 
-	let listener_name = name
-		.name
-		.unwrap_or_else(|| strng::format!("listener{}", idx));
+	// Unnamed listeners default to `listener-<port>-<idx>` (`listener-53-udp-0`, `listener-wildcard-0`)
+	// so names stay unique across binds within the shared gateway.
+	let listener_name = name.name.unwrap_or_else(|| {
+		let bind = bind_key
+			.strip_prefix("bind/")
+			.unwrap_or(&bind_key)
+			.replace('/', "-");
+		strng::format!("listener-{bind}-{idx}")
+	});
 	let gateway_name = gateway.gateway_name.clone();
 	let gateway_namespace = gateway.gateway_namespace.clone();
 	let name = ListenerName {
