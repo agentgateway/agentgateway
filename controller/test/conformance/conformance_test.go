@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/gateway-api/conformance"
+	"sigs.k8s.io/gateway-api/conformance/tests"
 	"sigs.k8s.io/gateway-api/conformance/utils/suite"
 	"sigs.k8s.io/gateway-api/pkg/features"
 	"sigs.k8s.io/yaml"
@@ -90,6 +91,13 @@ func TestConformance(t *testing.T) {
 	options.TimeoutConfig.DefaultPollInterval = 25 * time.Millisecond
 	if os.Getenv("GITHUB_EVENT_NAME") == "pull_request" {
 		options.TimeoutConfig.RequiredConsecutiveSuccesses = 1
+		// Enable upstream parallel execution for audited tests that provision
+		// isolated Gateways and resources without colliding on shared state.
+		for i := range tests.ConformanceTests {
+			if presubmitParallelTests.Has(tests.ConformanceTests[i].ShortName) {
+				tests.ConformanceTests[i].Parallel = true
+			}
+		}
 	}
 
 	t.Logf("Running conformance tests with\nprofiles: %+v %v\n", profiles, options.RunTest)
@@ -454,3 +462,42 @@ func serviceAddresses(svc corev1.Service) []string {
 	}
 	return addresses
 }
+
+var presubmitParallelTests = sets.New(
+	"GRPCRouteListenerHostnameMatching",
+	"GRPCRouteMultipleRoutesAttachmentSameHostnameIntersection",
+	"HTTPRouteHostnameIntersection",
+	"HTTPRouteMultipleRoutesAttachmentSameHostnameIntersection",
+	"ListenerSetDualParentRefIndependence",
+	"ListenerSetGatewayParentSectionNameNotFound",
+	"TCPRouteInvalidBackendRefNonexistent",
+	"TCPRouteInvalidCrossNamespaceBackendRef",
+	"TCPRouteInvalidNonTCPListener",
+	"TCPRouteMultipleRoutesAttachment",
+	"TCPRouteParentRefAttachAll",
+	"TCPRouteParentRefPortAndSectionName",
+	"TCPRouteReferenceGrant",
+	"TCPRouteWeightedRouting",
+	"TLSRouteHostnameIntersection",
+	"TLSRouteInvalidBackendRefNonexistent",
+	"TLSRouteInvalidBackendRefUnknownKind",
+	"TLSRouteInvalidNoMatchingListener",
+	"TLSRouteInvalidNoMatchingListenerHostname",
+	"TLSRouteListenerMixedTerminationNotSupported",
+	"TLSRouteListenerPassthroughSupportedKinds",
+	"TLSRouteListenerTerminateNotSupported",
+	"TLSRouteListenerTerminateSupportedKinds",
+	"TLSRouteMixedTerminationSameNamespace",
+	"TLSRouteMultipleRoutesAttachmentSameHostnameIntersection",
+	"TLSRouteSimpleSameNamespace",
+	"TLSRouteTerminateSimpleSameNamespace",
+	"UDPRoute",
+	"UDPRouteInvalidBackendRefNonexistent",
+	"UDPRouteInvalidCrossNamespaceBackendRef",
+	"UDPRouteMultipleRoutesAttachment",
+	"UDPRouteNotAllowedByListeners",
+	"UDPRouteParentRefAttachAllListeners",
+	"UDPRouteParentRefPortAndSectionName",
+	"UDPRouteReferenceGrant",
+	"UDPRouteWeightedRouting",
+)
