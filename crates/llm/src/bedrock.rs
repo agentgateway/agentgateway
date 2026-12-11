@@ -101,7 +101,7 @@ impl Provider {
 		use BedrockEndpointPreference::*;
 
 		use crate::model_catalog::tags;
-		let has = |tag| model_id.is_some_and(|m| catalog.is_some_and(|c| c.model_has_tag(m, tag)));
+		let has = |tag| model_id.is_some_and(|m| catalog.model_has_tag(m, tag));
 		match self.endpoint_preference {
 			RuntimeOnly => Runtime,
 			MantleOnly => Mantle,
@@ -248,7 +248,7 @@ impl Provider {
 		if self.is_anthropic_model(request_model) {
 			return vec![ChatFormat::AnthropicMessages];
 		}
-		if let Some(tags) = catalog.and_then(|c| c.get_model_tags(request_model)) {
+		if let Some(tags) = catalog.get_model_tags(request_model) {
 			let declared: Vec<ChatFormat> = NATIVE
 				.into_iter()
 				.filter(|f| tags.contains(f.tag()))
@@ -375,6 +375,7 @@ pub fn rewrite_native_thinking(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::model_catalog::EMPTY_CATALOG;
 	use crate::{ChatFormat, RouteType};
 
 	#[test]
@@ -405,7 +406,7 @@ mod tests {
 				.unwrap()
 				.extend(extra.as_object().unwrap().clone());
 			let mut r: crate::types::messages::Request = serde_json::from_value(body).unwrap();
-			rewrite_native_thinking(&mut r, Some(&cat));
+			rewrite_native_thinking(&mut r, &cat);
 			(
 				r.rest.get("thinking").cloned(),
 				r.output_config.map(|c| serde_json::to_value(c).unwrap()),
@@ -464,11 +465,11 @@ mod tests {
 		let mantle = provider(BedrockEndpointPreference::MantleOnly);
 		let runtime = provider(BedrockEndpointPreference::RuntimeOnly);
 		assert_eq!(
-			mantle.resolve_endpoint(RouteType::Messages, Some("any-model"), None),
+			mantle.resolve_endpoint(RouteType::Messages, Some("any-model"), EMPTY_CATALOG),
 			BedrockEndpoint::Mantle
 		);
 		assert_eq!(
-			runtime.resolve_endpoint(RouteType::Messages, Some("any-model"), None),
+			runtime.resolve_endpoint(RouteType::Messages, Some("any-model"), EMPTY_CATALOG),
 			BedrockEndpoint::Runtime
 		);
 	}
@@ -478,15 +479,15 @@ mod tests {
 		// These routes resolve by route type alone (no catalog lookup), so this is deterministic.
 		let p = provider(BedrockEndpointPreference::RuntimePreferred);
 		assert_eq!(
-			p.resolve_endpoint(RouteType::Embeddings, None, None),
+			p.resolve_endpoint(RouteType::Embeddings, None, EMPTY_CATALOG),
 			BedrockEndpoint::Runtime
 		);
 		assert_eq!(
-			p.resolve_endpoint(RouteType::Rerank, None, None),
+			p.resolve_endpoint(RouteType::Rerank, None, EMPTY_CATALOG),
 			BedrockEndpoint::Runtime
 		);
 		assert_eq!(
-			p.resolve_endpoint(RouteType::Models, None, None),
+			p.resolve_endpoint(RouteType::Models, None, EMPTY_CATALOG),
 			BedrockEndpoint::Mantle
 		);
 	}
@@ -496,7 +497,7 @@ mod tests {
 		use crate::model_catalog::{TestCatalog, tags};
 		let mut p = provider(BedrockEndpointPreference::RuntimePreferred);
 		let cat = TestCatalog::new([("openai.gpt-oss-120b", &[tags::MANTLE][..])]);
-		let catalog: crate::model_catalog::Catalog = Some(&cat);
+		let catalog: crate::model_catalog::Catalog = &cat;
 		assert_eq!(
 			p.resolve_endpoint(RouteType::Completions, Some("openai.gpt-oss-120b"), catalog),
 			BedrockEndpoint::Mantle
@@ -526,7 +527,7 @@ mod tests {
 			("only.runtime", &[tags::RUNTIME][..]),
 			("both.endpoints", &[tags::MANTLE, tags::RUNTIME][..]),
 		]);
-		let catalog: crate::model_catalog::Catalog = Some(&cat);
+		let catalog: crate::model_catalog::Catalog = &cat;
 		assert_eq!(
 			p.resolve_endpoint(RouteType::Completions, Some("only.runtime"), catalog),
 			BedrockEndpoint::Runtime
@@ -544,7 +545,11 @@ mod tests {
 			BedrockEndpoint::Mantle
 		);
 		assert_eq!(
-			p.resolve_endpoint(RouteType::Completions, Some("untagged.model"), None),
+			p.resolve_endpoint(
+				RouteType::Completions,
+				Some("untagged.model"),
+				EMPTY_CATALOG
+			),
 			BedrockEndpoint::Mantle
 		);
 		assert_eq!(
@@ -614,27 +619,27 @@ mod tests {
 	}
 
 	#[test]
-	fn supported_chat_formats_without_catalog_falls_back_to_model_family() {
+	fn supported_chat_formats_with_empty_catalog_falls_back_to_model_family() {
 		let mantle = provider(BedrockEndpointPreference::MantleOnly);
 		assert_eq!(
-			mantle.supported_chat_formats("deepseek.v3.1", None),
+			mantle.supported_chat_formats("deepseek.v3.1", EMPTY_CATALOG),
 			vec![ChatFormat::OpenAICompletions]
 		);
 		assert_eq!(
-			mantle.supported_chat_formats("openai.gpt-oss-120b", None),
+			mantle.supported_chat_formats("openai.gpt-oss-120b", EMPTY_CATALOG),
 			vec![ChatFormat::OpenAICompletions, ChatFormat::OpenAIResponses]
 		);
 		assert_eq!(
-			mantle.supported_chat_formats("xai.grok-4-6", None),
+			mantle.supported_chat_formats("xai.grok-4-6", EMPTY_CATALOG),
 			vec![ChatFormat::OpenAICompletions, ChatFormat::OpenAIResponses]
 		);
 		assert_eq!(
-			mantle.supported_chat_formats("anthropic.claude-3-sonnet", None),
+			mantle.supported_chat_formats("anthropic.claude-3-sonnet", EMPTY_CATALOG),
 			vec![ChatFormat::AnthropicMessages]
 		);
 		let runtime = provider(BedrockEndpointPreference::RuntimeOnly);
 		assert_eq!(
-			runtime.supported_chat_formats("any", None),
+			runtime.supported_chat_formats("any", EMPTY_CATALOG),
 			vec![ChatFormat::BedrockConverse]
 		);
 	}
@@ -647,14 +652,14 @@ mod tests {
 			"openai.gpt-oss-safeguard-120b",
 			&[tags::MANTLE, tags::OPENAI_COMPLETIONS][..],
 		)]);
-		let catalog: crate::model_catalog::Catalog = Some(&cat);
+		let catalog: crate::model_catalog::Catalog = &cat;
 		assert_eq!(
 			mantle.supported_chat_formats("openai.gpt-oss-safeguard-120b", catalog),
 			vec![ChatFormat::OpenAICompletions]
 		);
 		// A Mantle model with no format tags still falls back to the model-family guess
 		let untagged = TestCatalog::new([("some.model", &[tags::MANTLE][..])]);
-		let untagged: crate::model_catalog::Catalog = Some(&untagged);
+		let untagged: crate::model_catalog::Catalog = &untagged;
 		assert_eq!(
 			mantle.supported_chat_formats("some.model", untagged),
 			vec![ChatFormat::OpenAICompletions]
@@ -677,7 +682,7 @@ mod tests {
 				tags::OPENAI_RESPONSES,
 			][..],
 		)]);
-		let catalog: crate::model_catalog::Catalog = Some(&cat);
+		let catalog: crate::model_catalog::Catalog = &cat;
 		assert_eq!(
 			mantle.supported_chat_formats("anthropic.claude-sonnet-5", catalog),
 			vec![ChatFormat::AnthropicMessages]
@@ -693,7 +698,7 @@ mod tests {
 			"openai.gpt-oss-120b",
 			&[tags::MANTLE, tags::OPENAI_COMPLETIONS][..],
 		)]);
-		let catalog: crate::model_catalog::Catalog = Some(&cat);
+		let catalog: crate::model_catalog::Catalog = &cat;
 		assert_eq!(
 			p.resolve_endpoint(RouteType::Completions, Some("openai.gpt-oss-120b"), catalog),
 			BedrockEndpoint::Mantle
@@ -733,7 +738,7 @@ mod tests {
 				| GenerateContent | Detect | Passthrough => BedrockEndpoint::Runtime,
 			};
 			assert_eq!(
-				mantle.resolve_endpoint(rt, Some("m"), None),
+				mantle.resolve_endpoint(rt, Some("m"), EMPTY_CATALOG),
 				expected,
 				"{rt:?} resolved to the wrong endpoint"
 			);
@@ -754,13 +759,13 @@ mod tests {
 			RouteType::GeminiCountTokens,
 		] {
 			assert_eq!(
-				p.resolve_endpoint(rt, Some("m"), None),
+				p.resolve_endpoint(rt, Some("m"), EMPTY_CATALOG),
 				BedrockEndpoint::Runtime,
 				"{rt:?} must stay on Runtime under MantleOnly"
 			);
 		}
 		// Host + path for embeddings must be the Runtime invoke path, not a Mantle path.
-		let ep = p.resolve_endpoint(RouteType::Embeddings, Some("m"), None);
+		let ep = p.resolve_endpoint(RouteType::Embeddings, Some("m"), EMPTY_CATALOG);
 		assert_eq!(
 			p.get_host(RouteType::Embeddings, ep).as_str(),
 			"bedrock-runtime.us-east-1.amazonaws.com"
@@ -776,7 +781,8 @@ mod tests {
 	fn anthropic_count_tokens_uses_mantle_native_api() {
 		// Runtime count_tokens is answered locally; only Mantle forwards upstream.
 		let mantle = provider(BedrockEndpointPreference::MantleOnly);
-		let mantle_ep = mantle.resolve_endpoint(RouteType::AnthropicTokenCount, Some("m"), None);
+		let mantle_ep =
+			mantle.resolve_endpoint(RouteType::AnthropicTokenCount, Some("m"), EMPTY_CATALOG);
 		assert_eq!(mantle_ep, BedrockEndpoint::Mantle);
 		assert_eq!(
 			mantle

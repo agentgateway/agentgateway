@@ -708,7 +708,13 @@ fn completions_to_messages(
 		serde_json::from_value(request).expect("failed to parse request");
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped)?;
-	let request = types::messages::typed::Request::from_ir(request, (None, &mut dropped))?;
+	let request = types::messages::typed::Request::from_ir(
+		request,
+		(
+			crate::model_catalog::ProviderCatalog::empty("anthropic"),
+			&mut dropped,
+		),
+	)?;
 	Ok((request, dropped.list))
 }
 

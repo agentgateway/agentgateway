@@ -1,3 +1,4 @@
+use agent_llm::model_catalog::EMPTY_CATALOG;
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 
@@ -495,8 +496,15 @@ fn render_anthropic_messages(
 ) -> Result<RenderedChatRequest, AIError> {
 	let (body, fast) = match req {
 		types::ChatRequest::Completions(req) => {
-			let xlated =
-				conversion::messages::from_completions::translate(&req, ctx.prompt_caching, ctx.catalog)?;
+			let provider = ctx.provider.provider();
+			let xlated = conversion::messages::from_completions::translate(
+				&req,
+				ctx.prompt_caching,
+				agent_llm::model_catalog::ProviderCatalog {
+					catalog: ctx.catalog,
+					provider: &provider,
+				},
+			)?;
 			let fast = xlated.speed == Some(types::messages::typed::Speed::Fast);
 			(
 				serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)?,
@@ -1330,7 +1338,7 @@ impl AIProvider {
 			AIProvider::Vertex(p) => Target::Hostname(p.get_host(route_type), 443),
 			AIProvider::Bedrock(p) => {
 				// endpoint depends on model so gets reresolved here
-				let endpoint = p.resolve_endpoint(route_type, None, None);
+				let endpoint = p.resolve_endpoint(route_type, None, EMPTY_CATALOG);
 				Target::Hostname(p.get_host(route_type, endpoint), 443)
 			},
 			AIProvider::Azure(p) => Target::Hostname(p.get_host(route_type), 443),
@@ -2792,7 +2800,7 @@ impl AIProvider {
 		rate_limit: LLMResponsePolicies,
 		req_snapshot: Option<Arc<RequestSnapshot>>,
 		logging: LLMLogging,
-		model_catalog: Option<&Arc<catalog::ModelCatalog>>,
+		model_catalog: &Arc<catalog::ModelCatalog>,
 		resp: Response,
 	) -> Result<Response, AIError> {
 		// Detect requests are opaque, so the response decides how it is handled: event streams are
@@ -2812,7 +2820,7 @@ impl AIProvider {
 						.extensions
 						.insert(crate::cel::LLMContext::from_llm_info(
 							llm_info.clone(),
-							model_catalog.map(Arc::as_ref),
+							Some(model_catalog),
 						));
 					let resp = Response::from_parts(parts, body);
 					// There is no usage to read, but remote rate limits with a `cost` expression still charge.
@@ -2835,11 +2843,11 @@ impl AIProvider {
 				rate_limit,
 				req_snapshot,
 				logging,
-				model_catalog.cloned(),
+				model_catalog.clone(),
 				resp,
 			);
 		}
-		let model_catalog = model_catalog.map(Arc::as_ref);
+		let model_catalog = model_catalog.as_ref();
 
 		let buffered = Self::buffer_response(resp).await?;
 
@@ -2910,7 +2918,7 @@ impl AIProvider {
 		rate_limit: LLMResponsePolicies,
 		req_snapshot: Option<Arc<RequestSnapshot>>,
 		logging: LLMLogging,
-		model_catalog: Option<&catalog::ModelCatalog>,
+		model_catalog: &catalog::ModelCatalog,
 		buffered: BufferedResponse,
 	) -> Result<Response, AIError> {
 		let LLMLogging {
@@ -2925,19 +2933,11 @@ impl AIProvider {
 		} = buffered;
 
 		let (llm_resp, body) = if !parts.status.is_success() {
-			let body = self.process_error(
-				&req,
-				parts.status,
-				&bytes,
-				model_catalog.map(|c| c.as_handle()),
-			)?;
+			let body = self.process_error(&req, parts.status, &bytes, model_catalog.as_handle())?;
 			(LLMResponse::default(), body)
 		} else {
-			let mut resp = self.translate_chat_or_detect_response(
-				&req,
-				&bytes,
-				model_catalog.map(|c| c.as_handle()),
-			)?;
+			let mut resp =
+				self.translate_chat_or_detect_response(&req, &bytes, model_catalog.as_handle())?;
 			let prompt_guard_headers =
 				response_prompt_guard_headers(&parts.headers, rate_limit.request_traceparent.as_ref());
 
@@ -2948,7 +2948,7 @@ impl AIProvider {
 						req.clone(),
 						resp.to_llm_response(LogContentFields::default()),
 					),
-					model_catalog,
+					Some(model_catalog),
 				));
 				if let Some(dr) = Policy::apply_response_prompt_guard(
 					&client,
@@ -2998,7 +2998,7 @@ impl AIProvider {
 			.extensions
 			.insert(crate::cel::LLMContext::from_llm_info(
 				llm_info.clone(),
-				model_catalog,
+				Some(model_catalog),
 			));
 		managed_body.replace_bytes(body);
 		let resp = Response::from_parts(parts, managed_body);
@@ -3049,7 +3049,7 @@ impl AIProvider {
 		mut managed_body: Body,
 		req: LLMRequest,
 		llm_resp: LLMResponse,
-		model_catalog: Option<&catalog::ModelCatalog>,
+		model_catalog: &catalog::ModelCatalog,
 		log: &AsyncLog<llm::LLMInfo>,
 	) -> Response {
 		let llm_info = LLMInfo::new(req, llm_resp);
@@ -3057,7 +3057,7 @@ impl AIProvider {
 			.extensions
 			.insert(crate::cel::LLMContext::from_llm_info(
 				llm_info.clone(),
-				model_catalog,
+				Some(model_catalog),
 			));
 		log.store(Some(llm_info));
 		managed_body.replace_bytes(bytes);
@@ -3068,7 +3068,7 @@ impl AIProvider {
 		&self,
 		req: LLMRequest,
 		buffered: BufferedResponse,
-		model_catalog: Option<&catalog::ModelCatalog>,
+		model_catalog: &catalog::ModelCatalog,
 		log: &AsyncLog<llm::LLMInfo>,
 	) -> Result<Response, AIError> {
 		let BufferedResponse {
@@ -3078,12 +3078,7 @@ impl AIProvider {
 		} = buffered;
 		parts.headers.remove(header::CONTENT_LENGTH);
 		if !parts.status.is_success() {
-			let body = self.process_error(
-				&req,
-				parts.status,
-				&bytes,
-				model_catalog.map(|c| c.as_handle()),
-			)?;
+			let body = self.process_error(&req, parts.status, &bytes, model_catalog.as_handle())?;
 			return Ok(Self::finalize_response(
 				parts,
 				body,
@@ -3142,7 +3137,7 @@ impl AIProvider {
 		&self,
 		req: LLMRequest,
 		buffered: BufferedResponse,
-		model_catalog: Option<&catalog::ModelCatalog>,
+		model_catalog: &catalog::ModelCatalog,
 		log: &AsyncLog<llm::LLMInfo>,
 	) -> Result<Response, AIError> {
 		let BufferedResponse {
@@ -3152,12 +3147,7 @@ impl AIProvider {
 		} = buffered;
 		parts.headers.remove(header::CONTENT_LENGTH);
 		if !parts.status.is_success() {
-			let body = self.process_error(
-				&req,
-				parts.status,
-				&bytes,
-				model_catalog.map(|c| c.as_handle()),
-			)?;
+			let body = self.process_error(&req, parts.status, &bytes, model_catalog.as_handle())?;
 			return Ok(Self::finalize_response(
 				parts,
 				body,
@@ -3190,7 +3180,7 @@ impl AIProvider {
 		rate_limit: LLMResponsePolicies,
 		req_snapshot: Option<&RequestSnapshot>,
 		buffered: BufferedResponse,
-		model_catalog: Option<&catalog::ModelCatalog>,
+		model_catalog: &catalog::ModelCatalog,
 		log: &AsyncLog<llm::LLMInfo>,
 		process: impl FnOnce(
 			&LLMRequest,
@@ -3205,12 +3195,7 @@ impl AIProvider {
 		} = buffered;
 		parts.headers.remove(header::CONTENT_LENGTH);
 		let (llm_resp, bytes) = if !parts.status.is_success() {
-			let body = self.process_error(
-				&req,
-				parts.status,
-				&bytes,
-				model_catalog.map(|c| c.as_handle()),
-			)?;
+			let body = self.process_error(&req, parts.status, &bytes, model_catalog.as_handle())?;
 			(LLMResponse::default(), body)
 		} else {
 			process(&req, &parts.headers, bytes)?
@@ -3373,7 +3358,7 @@ impl AIProvider {
 		response_policies: LLMResponsePolicies,
 		req_snapshot: Option<Arc<RequestSnapshot>>,
 		logging: LLMLogging,
-		model_catalog: Option<Arc<catalog::ModelCatalog>>,
+		model_catalog: Arc<catalog::ModelCatalog>,
 		resp: Response,
 	) -> Result<Response, AIError> {
 		let LLMLogging {
@@ -3387,11 +3372,7 @@ impl AIProvider {
 		let bedrock_tool_name_map = bedrock_tool_name_map(&req).cloned();
 		let namespaces = namespace_tool_map(&req).cloned();
 		let chat_translation = if input_format.is_chat() {
-			Some(self.chat_translation(
-				input_format,
-				&model,
-				model_catalog.as_deref().map(|c| c.as_handle()),
-			)?)
+			Some(self.chat_translation(input_format, &model, model_catalog.as_handle())?)
 		} else {
 			None
 		};
@@ -3945,7 +3926,7 @@ pub struct AmendOnDrop {
 	log: AsyncLog<llm::LLMInfo>,
 	pol: Option<LLMResponsePolicies>,
 	req: Option<Arc<RequestSnapshot>>,
-	catalog: Option<Arc<catalog::ModelCatalog>>,
+	catalog: Arc<catalog::ModelCatalog>,
 }
 
 impl AmendOnDrop {
@@ -3953,7 +3934,7 @@ impl AmendOnDrop {
 		log: AsyncLog<llm::LLMInfo>,
 		pol: LLMResponsePolicies,
 		req: Option<Arc<RequestSnapshot>>,
-		catalog: Option<Arc<catalog::ModelCatalog>>,
+		catalog: Arc<catalog::ModelCatalog>,
 	) -> Self {
 		Self {
 			log,
@@ -3970,7 +3951,7 @@ impl AmendOnDrop {
 			&& (!pol.local_rate_limit.is_empty() || pol.remote_rate_limit.is_some())
 		{
 			self.log.non_atomic_mutate(|r| {
-				let ctx = LLMContext::from_llm_info(r.clone(), self.catalog.as_deref());
+				let ctx = LLMContext::from_llm_info(r.clone(), Some(&self.catalog));
 				let exec = cel::Executor::new_llm_rate_limit_streaming(self.req.as_deref(), &ctx);
 				amend_tokens(pol, r, exec)
 			});

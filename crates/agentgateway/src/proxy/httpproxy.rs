@@ -3187,7 +3187,7 @@ async fn send_backend_call(
 						llm_request_policies.llm.as_deref(),
 						req,
 						&mut log,
-						Some(inputs.model_catalog.as_handle()),
+						inputs.model_catalog.as_handle(),
 					)
 					.await?;
 					let (mut req, llm_request, upstream_route_type) = match r {
@@ -3234,7 +3234,7 @@ async fn send_backend_call(
 							llm.path_prefix.as_deref(),
 							llm.host_override.is_some(),
 							Some(&mut backend_call.target),
-							Some(inputs.model_catalog.as_handle()),
+							inputs.model_catalog.as_handle(),
 						)
 						.map_err(ProxyError::Processing)?;
 
@@ -3286,7 +3286,7 @@ async fn send_backend_call(
 							llm.path_prefix.as_deref(),
 							llm.host_override.is_some(),
 							Some(&mut backend_call.target),
-							Some(inputs.model_catalog.as_handle()),
+							inputs.model_catalog.as_handle(),
 						)
 						.map_err(ProxyError::Processing)?;
 					if route_type == RouteType::Realtime {
@@ -3533,7 +3533,7 @@ async fn send_backend_call(
 					llm_response_policies,
 					log.as_ref().expect("must be set").request_snapshot.clone(),
 					llm_logging.expect("must be set"),
-					Some(&inputs.model_catalog),
+					&inputs.model_catalog,
 					resp,
 				)
 				.assert_size::<{ LLM_PROCESS_RESPONSE_FUTURE_SIZE }>(),

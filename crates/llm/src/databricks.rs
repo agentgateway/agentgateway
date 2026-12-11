@@ -153,7 +153,7 @@ mod tests {
 		let cat = TestCatalog::new([("claude-opus-4-7", &[tags::ADAPTIVE_THINKING][..])]);
 		for model in ["system.ai.claude-opus-4-7", "databricks-claude-opus-4-7"] {
 			assert!(
-				anthropic_thinking_capabilities(model, Some(&cat)).adaptive,
+				anthropic_thinking_capabilities(model, &cat).adaptive,
 				"{model}"
 			);
 		}

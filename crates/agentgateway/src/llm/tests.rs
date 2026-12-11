@@ -1,3 +1,5 @@
+use crate::llm::catalog::ModelCatalog;
+use agent_llm::model_catalog::EMPTY_CATALOG;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -38,7 +40,7 @@ async fn retry_replays_input_and_records_each_rendered_llm_attempt() {
 				req,
 				false,
 				&mut None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.await
 			.unwrap()
@@ -87,7 +89,7 @@ fn vertex_gemini_uses_native_completions_and_compat_fallbacks() {
 
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, model, None)
+			.chat_translation(InputFormat::Completions, model, EMPTY_CATALOG)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -95,7 +97,7 @@ fn vertex_gemini_uses_native_completions_and_compat_fallbacks() {
 	for input in [InputFormat::Messages, InputFormat::Responses] {
 		assert_eq!(
 			provider
-				.chat_translation(input, model, None)
+				.chat_translation(input, model, EMPTY_CATALOG)
 				.unwrap()
 				.output,
 			ChatFormat::OpenAICompletions
@@ -124,7 +126,11 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	] {
 		assert_eq!(
 			runtime
-				.chat_translation(input, "anthropic.claude-3-5-sonnet-20241022-v2:0", None)
+				.chat_translation(
+					input,
+					"anthropic.claude-3-5-sonnet-20241022-v2:0",
+					EMPTY_CATALOG
+				)
 				.unwrap()
 				.output,
 			output,
@@ -138,7 +144,7 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 			"openai.gpt-oss-120b":{"tags":["mantle","openai_completions","openai_responses"]}
 		}}}}"#,
 	);
-	let catalog = Some(catalog.as_handle());
+	let catalog = catalog.as_handle();
 	let mantle = bedrock(bedrock::BedrockEndpointPreference::MantleOnly);
 	// gpt-oss-120b serves the two OpenAI-compatible formats on Mantle.
 	for (input, expected) in [
@@ -211,17 +217,17 @@ async fn bedrock_chat_cache_convention_follows_upstream_format() {
 		let result = match input {
 			InputFormat::Completions => {
 				provider
-					.process_completions_request(&backend_info, None, req, false, &mut None, None)
+					.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 					.await
 			},
 			InputFormat::Responses => {
 				provider
-					.process_responses_request(&backend_info, None, req, false, &mut None, None)
+					.process_responses_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 					.await
 			},
 			InputFormat::Messages => {
 				provider
-					.process_messages_request(&backend_info, None, req, false, &mut None, None)
+					.process_messages_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 					.await
 			},
 			_ => unreachable!(),
@@ -259,7 +265,7 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 			.chat_translation(
 				InputFormat::Completions,
 				"anthropic.claude-sonnet-5",
-				Some(catalog.as_handle()),
+				catalog.as_handle(),
 			)
 			.unwrap()
 			.output,
@@ -270,7 +276,11 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 	// Untagged fallback: the is_anthropic_model heuristic must also keep Completions off completions.
 	assert_eq!(
 		mantle
-			.chat_translation(InputFormat::Completions, "anthropic.claude-opus-4-8", None)
+			.chat_translation(
+				InputFormat::Completions,
+				"anthropic.claude-opus-4-8",
+				EMPTY_CATALOG
+			)
 			.unwrap()
 			.output,
 		ChatFormat::AnthropicMessages,
@@ -287,7 +297,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", EMPTY_CATALOG)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -295,7 +305,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	// Vertex with a non-Gemini model has no Gemini-input translation.
 	assert!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", None)
+			.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", EMPTY_CATALOG)
 			.is_err()
 	);
 
@@ -304,7 +314,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		gemini
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", EMPTY_CATALOG)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -313,7 +323,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	// OpenAI-compat shim, matching Vertex with a Gemini model.
 	assert_eq!(
 		gemini
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", EMPTY_CATALOG)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -323,7 +333,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	for input in [InputFormat::Messages, InputFormat::Responses] {
 		assert_eq!(
 			gemini
-				.chat_translation(input, "gemini-2.5-flash", None)
+				.chat_translation(input, "gemini-2.5-flash", EMPTY_CATALOG)
 				.unwrap()
 				.output,
 			ChatFormat::OpenAICompletions
@@ -336,7 +346,8 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 	let anthropic = AIProvider::Anthropic(anthropic::Provider {
 		model_override: None,
 	});
-	let Err(err) = anthropic.chat_translation(InputFormat::Gemini, "claude-opus-4", None) else {
+	let Err(err) = anthropic.chat_translation(InputFormat::Gemini, "claude-opus-4", EMPTY_CATALOG)
+	else {
 		panic!("expected unsupported conversion");
 	};
 	assert!(matches!(err, AIError::UnsupportedConversion(_)));
@@ -348,7 +359,8 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 		model_override: None,
 		region: None,
 	});
-	let Err(err) = vertex.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", None) else {
+	let Err(err) = vertex.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", EMPTY_CATALOG)
+	else {
 		panic!("expected unsupported conversion");
 	};
 	let msg = err.to_string();
@@ -362,7 +374,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	// Native Gemini input takes the direct passthrough.
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", EMPTY_CATALOG)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -371,7 +383,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	// Vertex with a Gemini model (the CHAT_TRANSLATIONS quirk).
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", EMPTY_CATALOG)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -381,7 +393,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	let undeclared = custom_provider(custom::ProviderFormat::Completions);
 	assert!(
 		undeclared
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", EMPTY_CATALOG)
 			.is_err()
 	);
 }
@@ -412,7 +424,7 @@ async fn custom_provider_completions_inbound_renders_native_gemini() {
 			req,
 			false,
 			&mut None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.await
 		.expect("completions request should process")
@@ -435,7 +447,7 @@ async fn custom_provider_completions_inbound_renders_native_gemini() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 	assert_eq!(
@@ -480,7 +492,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", EMPTY_CATALOG)
 		.unwrap();
 
 	let raw = json!({
@@ -520,7 +532,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		.render_request(
 			types::ChatRequest::Gemini(inner),
 			&ChatRequestContext {
-				catalog: None,
+				catalog: EMPTY_CATALOG,
 				provider: &provider,
 				headers: &HeaderMap::new(),
 				prompt_caching: None,
@@ -546,7 +558,7 @@ fn gemini_error_passes_google_shape_through() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", EMPTY_CATALOG)
 		.unwrap();
 	assert!(matches!(
 		provider.chat_error_format(translation, "gemini-2.5-flash"),
@@ -621,7 +633,7 @@ fn streaming_amend_on_drop_updates_local_rate_limit() {
 			..Default::default()
 		},
 		None,
-		None,
+		ModelCatalog::empty(),
 	);
 	amend.report_usage();
 
@@ -665,7 +677,7 @@ fn streaming_amend_on_drop_uses_cache_inclusive_input_tokens() {
 			..Default::default()
 		},
 		None,
-		None,
+		ModelCatalog::empty(),
 	);
 	amend.report_usage();
 
@@ -803,7 +815,7 @@ async fn openai_inline_moderation_injected_for_completions() {
 		upstream_route_type,
 		..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -850,7 +862,7 @@ async fn openai_inline_moderation_overrides_client_value_for_completions() {
 	let RequestResult::Success {
 		request: forwarded, ..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -900,7 +912,7 @@ async fn openai_client_moderation_passthrough_without_config() {
 	let RequestResult::Success {
 		request: forwarded, ..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -954,7 +966,7 @@ async fn openai_inline_moderation_injected_for_responses() {
 		upstream_route_type,
 		..
 	} = provider
-		.process_responses_request(&backend_info, None, req, false, &mut None, None)
+		.process_responses_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("OpenAI responses request should process")
 	else {
@@ -998,7 +1010,7 @@ fn openai_inline_moderation_injected_after_messages_translation() {
 					provider: &provider,
 					headers: &HeaderMap::new(),
 					prompt_caching: None,
-					catalog: None,
+					catalog: EMPTY_CATALOG,
 				},
 			)
 			.unwrap();
@@ -1081,7 +1093,7 @@ fn messages_to_responses_keeps_stream_flag() {
 				provider: &provider,
 				headers: &HeaderMap::new(),
 				prompt_caching: None,
-				catalog: None,
+				catalog: EMPTY_CATALOG,
 			},
 		)
 		.unwrap();
@@ -1170,7 +1182,7 @@ async fn openai_provider_normalizes_max_tokens_before_forwarding() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -1228,7 +1240,14 @@ async fn openai_provider_normalizes_max_tokens_after_model_alias() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			EMPTY_CATALOG,
+		)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -1280,7 +1299,7 @@ async fn openai_provider_preserves_max_tokens_for_non_gpt_models() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("OpenAI-compatible completions request should process")
 	else {
@@ -1336,7 +1355,7 @@ async fn count_tokens_resolves_model_alias_once_for_upstream_request() {
 		llm_request,
 		..
 	} = provider
-		.process_count_tokens_request(&backend_info, req, Some(&policy), &mut None, None)
+		.process_count_tokens_request(&backend_info, req, Some(&policy), &mut None, EMPTY_CATALOG)
 		.await
 		.expect("count_tokens request should process")
 	else {
@@ -1394,7 +1413,7 @@ async fn count_tokens_uses_native_endpoint_after_model_alias() {
 		upstream_route_type,
 		..
 	} = provider
-		.process_count_tokens_request(&backend_info, req, Some(&policy), &mut None, None)
+		.process_count_tokens_request(&backend_info, req, Some(&policy), &mut None, EMPTY_CATALOG)
 		.await
 		.expect("count_tokens request should process")
 	else {
@@ -1450,7 +1469,14 @@ async fn gemini_generate_content_forwards_unknown_top_level_fields() {
 		llm_request,
 		..
 	} = provider
-		.process_gemini_request(&vertex_backend_info(), None, req, false, &mut None, None)
+		.process_gemini_request(
+			&vertex_backend_info(),
+			None,
+			req,
+			false,
+			&mut None,
+			EMPTY_CATALOG,
+		)
 		.await
 		.expect("generateContent request should process")
 	else {
@@ -1498,7 +1524,7 @@ async fn gemini_stream_without_alt_sse_is_a_json_stream() {
 				gemini_generate_content_request(uri),
 				false,
 				&mut None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.await
 			.expect("streaming request should process")
@@ -1621,7 +1647,7 @@ async fn gemini_count_tokens_applies_model_alias_and_rewrites_upstream_path() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 	assert_eq!(
@@ -1681,7 +1707,7 @@ fn gemini_count_tokens_response_reports_total_tokens() {
 
 	let log = AsyncLog::<llm::LLMInfo>::default();
 	let resp = provider
-		.process_gemini_count_tokens_response(req, buffered, None, &log)
+		.process_gemini_count_tokens_response(req, buffered, &ModelCatalog::empty(), &log)
 		.expect("countTokens response should process");
 	assert_eq!(
 		log.take().expect("llm info").response.count_tokens,
@@ -1717,7 +1743,7 @@ async fn anthropic_count_tokens_preserves_upstream_errors() {
 	};
 
 	let resp = provider
-		.process_count_tokens_response(req, buffered, None, &Default::default())
+		.process_count_tokens_response(req, buffered, &ModelCatalog::empty(), &Default::default())
 		.expect("error response should process");
 	assert_eq!(resp.status(), ::http::StatusCode::BAD_REQUEST);
 	assert_eq!(resp.into_body().collect().await.unwrap().to_bytes(), body);
@@ -1756,7 +1782,7 @@ async fn bedrock_count_tokens(
 		)))
 		.unwrap();
 	provider
-		.process_count_tokens_request(&backend_info, req, None, &mut None, None)
+		.process_count_tokens_request(&backend_info, req, None, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("count_tokens request should process")
 }
@@ -1839,7 +1865,7 @@ async fn vertex_anthropic_messages_prepares_vertex_body() {
 		upstream_route_type,
 		..
 	} = provider
-		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.process_messages_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("Vertex Anthropic messages request should process")
 	else {
@@ -1894,7 +1920,7 @@ async fn vertex_anthropic_fast_mode_keeps_speed_without_unsupported_beta() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.process_messages_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("Vertex Anthropic messages request should process")
 	else {
@@ -1909,7 +1935,7 @@ async fn vertex_anthropic_fast_mode_keeps_speed_without_unsupported_beta() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -1960,7 +1986,7 @@ async fn completions_to_anthropic_adds_fast_mode_beta_for_service_tier(
 	let RequestResult::Success {
 		request: forwarded, ..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("completions request should process")
 	else {
@@ -2054,7 +2080,14 @@ async fn provider_model_is_set_before_llm_transformations() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			EMPTY_CATALOG,
+		)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -2086,7 +2119,7 @@ async fn messages_to_completions_final_transformation() {
 			upstream_route_type,
 			..
 		} = provider
-			.process_messages_request(&backend_info, policy, req, false, &mut None, None)
+			.process_messages_request(&backend_info, policy, req, false, &mut None, EMPTY_CATALOG)
 			.await
 			.expect("Anthropic messages request should translate to OpenAI completions")
 		else {
@@ -2310,7 +2343,14 @@ async fn bedrock_transformed_provider_model_is_used_for_upstream_path() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			EMPTY_CATALOG,
+		)
 		.await
 		.expect("Bedrock completions request should process")
 	else {
@@ -2327,7 +2367,7 @@ async fn bedrock_transformed_provider_model_is_used_for_upstream_path() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("Bedrock upstream request should be finalized");
 	assert_eq!(
@@ -2373,7 +2413,7 @@ async fn bedrock_provider_model_overrides_client_model() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("Bedrock completions request should process")
 	else {
@@ -2390,7 +2430,7 @@ async fn bedrock_provider_model_overrides_client_model() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("Bedrock upstream request should be finalized");
 	assert_eq!(
@@ -2443,7 +2483,14 @@ async fn llm_transformations_can_set_missing_model() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			EMPTY_CATALOG,
+		)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -2523,7 +2570,7 @@ async fn copilot_anthropic_model_uses_messages_route() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.process_messages_request(&backend_info, None, req, false, &mut None, EMPTY_CATALOG)
 		.await
 		.expect("Copilot Anthropic messages request should process")
 	else {
@@ -2547,7 +2594,7 @@ async fn copilot_anthropic_model_uses_messages_route() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 	assert_eq!(setup_req.uri().path(), "/v1/messages");
@@ -2611,8 +2658,12 @@ fn test_completions_reasoning_effort_maps_to_enabled_thinking_budget() {
 	}))
 	.expect("valid completions request");
 
-	let translated = conversion::messages::from_completions::translate(&request, None, None)
-		.expect("completions->messages translation");
+	let translated = conversion::messages::from_completions::translate(
+		&request,
+		None,
+		agent_llm::model_catalog::ProviderCatalog::empty("anthropic"),
+	)
+	.expect("completions->messages translation");
 	let translated =
 		serde_json::to_value(translated).expect("translated request should be valid json");
 
@@ -2648,8 +2699,12 @@ fn test_completions_json_schema_response_format_maps_to_anthropic_output_config(
 	}))
 	.expect("valid completions request");
 
-	let translated = conversion::messages::from_completions::translate(&request, None, None)
-		.expect("completions->messages translation");
+	let translated = conversion::messages::from_completions::translate(
+		&request,
+		None,
+		agent_llm::model_catalog::ProviderCatalog::empty("anthropic"),
+	)
+	.expect("completions->messages translation");
 	let translated =
 		serde_json::to_value(translated).expect("translated request should be valid json");
 
@@ -2759,7 +2814,7 @@ async fn process_response_routes_streaming_error_to_buffered_path() {
 			LLMResponsePolicies::default(),
 			None,
 			Default::default(),
-			None,
+			&ModelCatalog::empty(),
 			resp,
 		)
 		.await
@@ -2813,7 +2868,7 @@ async fn upstream_encoding_is_applied_after_messages_response_translation() {
 			LLMResponsePolicies::default(),
 			None,
 			Default::default(),
-			None,
+			&ModelCatalog::empty(),
 			upstream,
 		)
 		.await
@@ -2870,7 +2925,7 @@ fn openai_completions_error_translates_to_messages_client() {
 		br#"{"error":{"message":"bad request","type":"invalid_request_error","param":null,"code":400}}"#,
 	);
 	let translated = provider
-		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, None)
+		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, EMPTY_CATALOG)
 		.expect("OpenAI error should translate to messages error");
 	let body: Value = serde_json::from_slice(&translated).expect("translated error should be JSON");
 
@@ -2904,7 +2959,7 @@ async fn context_overflow_reaches_messages_client_with_status_and_request_id() {
 	] {
 		assert_eq!(
 			provider
-				.chat_translation(InputFormat::Messages, model, None)
+				.chat_translation(InputFormat::Messages, model, EMPTY_CATALOG)
 				.unwrap()
 				.output,
 			format,
@@ -2929,7 +2984,7 @@ async fn context_overflow_reaches_messages_client_with_status_and_request_id() {
 					LLMResponsePolicies::default(),
 					None,
 					Default::default(),
-					None,
+					&ModelCatalog::empty(),
 					upstream,
 				)
 				.await
@@ -2960,7 +3015,7 @@ fn custom_messages_error_translates_to_completions_client() {
 		br#"{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}"#,
 	);
 	let translated = provider
-		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, None)
+		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, EMPTY_CATALOG)
 		.expect("Anthropic error should translate to completions error");
 	let body: Value = serde_json::from_slice(&translated).expect("translated error should be JSON");
 
@@ -2985,7 +3040,7 @@ fn foundry_claude_messages_error_uses_anthropic_shape() {
 		br#"{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}"#,
 	);
 	let translated = provider
-		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, None)
+		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, EMPTY_CATALOG)
 		.expect("Foundry Claude messages error should stay Anthropic-shaped");
 	let body: Value = serde_json::from_slice(&translated).expect("translated error should be JSON");
 
@@ -3034,7 +3089,7 @@ async fn process_streaming_bedrock_completions_normalizes_sse_headers_and_done()
 			LLMResponsePolicies::default(),
 			None,
 			Default::default(),
-			None,
+			ModelCatalog::empty(),
 			resp,
 		)
 		.expect("Bedrock streaming translation should succeed");
@@ -3088,7 +3143,7 @@ async fn process_streaming_exposes_request_llm_context_to_response_cel() {
 			LLMResponsePolicies::default(),
 			None,
 			Default::default(),
-			None,
+			ModelCatalog::empty(),
 			resp,
 		)
 		.expect("streaming translation should succeed");
@@ -3131,7 +3186,7 @@ fn setup_request_openai_applies_prefixed_path_without_host_override() {
 			Some("/v1/custom"),
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3167,7 +3222,7 @@ fn setup_request_custom_detect_replaces_v1_with_path_prefix(
 		Some(path_prefix),
 		true,
 		None,
-		None,
+		EMPTY_CATALOG,
 	)
 	.expect("setup_request should succeed");
 
@@ -3205,7 +3260,7 @@ fn setup_request_custom_detect_uses_format_path(
 		None,
 		true,
 		None,
-		None,
+		EMPTY_CATALOG,
 	)
 	.expect("setup_request should succeed");
 
@@ -3233,7 +3288,7 @@ fn setup_request_openai_normalizes_trailing_slash_in_path_prefix() {
 			Some("/v1/custom/"),
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3272,7 +3327,7 @@ fn setup_request_custom_path_override_wins_over_format_path() {
 			None,
 			true,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3329,7 +3384,7 @@ fn setup_request_drops_inbound_query_only_when_translated() {
 				None,
 				false,
 				None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.expect("setup_request should succeed");
 		assert_eq!(req.uri().query(), expected_query, "{route_type:?}");
@@ -3371,7 +3426,7 @@ fn setup_request_preserves_gemini_query_auth_with_host_override() {
 			None,
 			true,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3414,7 +3469,7 @@ fn setup_request_drops_gemini_query_auth_when_api_key_header_is_present() {
 			None,
 			true,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3450,7 +3505,7 @@ fn setup_request_drops_translated_query_with_host_override() {
 			None,
 			true,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3498,7 +3553,7 @@ fn setup_request_custom_generate_content_defaults_to_the_native_path() {
 				None,
 				false,
 				None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.expect("setup_request should succeed");
 
@@ -3533,7 +3588,7 @@ fn setup_request_custom_count_tokens_defaults_to_the_native_path() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3575,7 +3630,7 @@ fn assert_prefixed_host_override_path(
 			Some("/proxy/"),
 			true,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3615,7 +3670,7 @@ fn setup_request_gemini_native_builds_generate_content_path() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3653,7 +3708,7 @@ fn setup_request_gemini_native_streaming_adds_alt_sse_and_strips_client_api_keys
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3698,7 +3753,7 @@ fn setup_request_strips_query_api_keys_only_for_native_gemini() {
 				None,
 				true,
 				None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.expect("setup_request should succeed");
 
@@ -3735,7 +3790,7 @@ fn setup_request_gemini_without_native_state_keeps_compat_path() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -3809,7 +3864,7 @@ fn setup_request_bedrock_sets_signing_region_with_host_override() {
 			None,
 			true,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 
@@ -4000,7 +4055,7 @@ fn setup_request_azure_foundry_systemone(
 			path_prefix,
 			has_host_override,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.unwrap();
 	assert_eq!(req.uri().to_string(), expected_uri);
@@ -4022,7 +4077,11 @@ fn copilot_decisions_capability(
 	);
 	assert!(
 		provider
-			.chat_translation(InputFormat::Completions, "microsoft-decision-1", None)
+			.chat_translation(
+				InputFormat::Completions,
+				"microsoft-decision-1",
+				EMPTY_CATALOG
+			)
 			.is_err()
 	);
 }
@@ -4146,7 +4205,7 @@ fn setup_request_copilot_systemone(
 			path_prefix,
 			has_host_override,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.unwrap();
 	assert_eq!(req.uri().to_string(), expected_uri);
@@ -4219,7 +4278,13 @@ async fn bedrock_from_messages_stream_captures_completion() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let buffer_limit = 1024 * 1024;
 	let body = conversion::bedrock::from_messages::translate_stream(
 		body,
@@ -4266,7 +4331,13 @@ async fn bedrock_from_messages_stream_skips_completion_when_disabled() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let buffer_limit = 1024 * 1024;
 	let body = conversion::bedrock::from_messages::translate_stream(
 		body,
@@ -4310,7 +4381,13 @@ async fn bedrock_from_messages_stream_captures_tool_calls() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let body = conversion::bedrock::from_messages::translate_stream(
 		body,
 		1024 * 1024,
@@ -4366,7 +4443,13 @@ async fn messages_passthrough_stream_captures_completion() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let buffer_limit = 1024 * 1024;
 	let body = conversion::messages::passthrough_stream(
 		body,
@@ -4411,7 +4494,13 @@ async fn messages_passthrough_stream_skips_completion_when_disabled() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let buffer_limit = 1024 * 1024;
 	let body = conversion::messages::passthrough_stream(
 		body,
@@ -4452,7 +4541,13 @@ async fn messages_passthrough_stream_captures_tool_calls() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let body = conversion::messages::passthrough_stream(
 		body,
 		1024 * 1024,
@@ -4504,7 +4599,13 @@ async fn responses_passthrough_stream_captures_completion_and_tool_calls() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let buffer_limit = 1024 * 1024;
 	let body = conversion::responses::passthrough_stream(
 		body,
@@ -4564,7 +4665,13 @@ data: [DONE]
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let buffer_limit = 1024 * 1024;
 	let body = conversion::responses::passthrough_stream(
 		body,
@@ -4598,7 +4705,13 @@ async fn responses_passthrough_stream_skips_completion_when_disabled() {
 		response: LLMResponse::default(),
 	};
 	log.store(Some(llmresp));
-	let logger = AmendOnDrop::new(log, LLMResponsePolicies::default(), None, None).into_llm();
+	let logger = AmendOnDrop::new(
+		log,
+		LLMResponsePolicies::default(),
+		None,
+		ModelCatalog::empty(),
+	)
+	.into_llm();
 	let buffer_limit = 1024 * 1024;
 	let body = conversion::responses::passthrough_stream(
 		body,
@@ -4748,7 +4861,7 @@ fn render_as_completions_part(provider: &AIProvider, part: Value) -> Result<Valu
 			provider,
 			headers: &HeaderMap::new(),
 			prompt_caching: None,
-			catalog: None,
+			catalog: EMPTY_CATALOG,
 		},
 	)?;
 	let body: Value = serde_json::from_slice(&rendered.body).unwrap();

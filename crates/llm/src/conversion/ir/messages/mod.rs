@@ -18,7 +18,7 @@ pub mod request {
 		WriteFromIr, turns,
 	};
 	use crate::conversion::{self, GeminiThoughtSignature};
-	use crate::model_catalog::{self, Catalog};
+	use crate::model_catalog::{self, Catalog, ProviderCatalog};
 	use crate::types::messages::typed as messages;
 	use crate::types::{anthropic_effort_for_thinking_budget, thinking_budget_for_anthropic_effort};
 	use crate::{AIError, InputFormat, json, types};
@@ -482,11 +482,11 @@ pub mod request {
 		}
 	}
 
-	/// Messages requires a token limit; this is the one sent when the client gave none.
+	/// Fallback when neither the client nor the catalog supplies the required Messages limit.
 	const DEFAULT_MAX_TOKENS: usize = 4096;
 
 	impl WriteFromIr<ir::Request> for messages::Request {
-		type Context<'a> = (Catalog<'a>, &'a mut Drops);
+		type Context<'a> = (ProviderCatalog<'a>, &'a mut Drops);
 		type Error = AIError;
 
 		/// Writes a Messages request. System and developer turns join the system prompt, and blank
@@ -517,7 +517,9 @@ pub mod request {
 				speed,
 			} = req;
 			let model = model.unwrap_or_default();
-			let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+			let max_tokens = max_output_tokens
+				.or_else(|| catalog.max_output_tokens(&model))
+				.unwrap_or(DEFAULT_MAX_TOKENS);
 
 			let (system_turns, history): (Vec<_>, Vec<_>) = history
 				.into_iter()
@@ -526,7 +528,7 @@ pub mod request {
 			let messages = writer.messages(history)?;
 			let tools = writer.tools(tools, tool_choice.as_ref())?;
 			let tool_choice = writer.tool_choice(tool_choice, parallel_tool_calls, !tools.is_empty());
-			let (thinking, effort) = writer.reasoning(reasoning, &model, max_tokens, catalog);
+			let (thinking, effort) = writer.reasoning(reasoning, &model, max_tokens, catalog.catalog);
 			let format = output_format.map(messages::OutputFormat::from);
 			let metadata = writer.metadata(user_id, &metadata);
 			let cache_control = cache.map(|CacheMark { ttl }| {

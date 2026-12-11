@@ -1,3 +1,5 @@
+use crate::llm::catalog::ModelCatalog;
+use agent_llm::model_catalog::EMPTY_CATALOG;
 use std::collections::HashMap;
 
 use agent_core::strng;
@@ -289,7 +291,7 @@ fn setup(
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 	req
@@ -456,7 +458,7 @@ async fn process_and_setup(
 			generate_content_body(uri),
 			false,
 			&mut None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.await
 		.expect("generateContent request should process")
@@ -472,7 +474,7 @@ async fn process_and_setup(
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 	(llm_request, req)
@@ -497,7 +499,7 @@ async fn generate_content_keeps_its_route_type_upstream() {
 				generate_content_body("https://example.com/v1beta/models/gemini-2.5-flash:generateContent"),
 				false,
 				&mut None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.await
 			.expect("generateContent request should process")
@@ -535,7 +537,7 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 			req,
 			false,
 			&mut None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.await
 		.expect("completions request should process")
@@ -558,7 +560,7 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 	assert_eq!(
@@ -689,7 +691,14 @@ async fn a_traversal_model_in_the_client_path_is_rejected_before_a_path_is_built
 				"the client's percent-encoding reaches model extraction undecoded"
 			);
 			let err = provider
-				.process_gemini_request(&backend_info(host), None, request, false, &mut None, None)
+				.process_gemini_request(
+					&backend_info(host),
+					None,
+					request,
+					false,
+					&mut None,
+					EMPTY_CATALOG,
+				)
 				.await
 				.expect_err("a traversal model must not resolve to an upstream request");
 			// The model is dropped at extraction and the Gemini body carries none, so the request
@@ -809,7 +818,7 @@ async fn process_and_setup_count_tokens(
 			None,
 			false,
 			None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.expect("setup_request should succeed");
 	(llm_request, req)
@@ -888,7 +897,7 @@ async fn a_client_body_model_never_outranks_the_path() {
 			),
 			false,
 			&mut None,
-			None,
+			EMPTY_CATALOG,
 		)
 		.await
 		.expect("generateContent request should process")
@@ -972,7 +981,7 @@ fn a_client_alt_query_is_stripped_from_count_tokens() {
 
 fn native_translation() -> &'static crate::llm::ChatTranslation {
 	vertex_provider(None, None)
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", EMPTY_CATALOG)
 		.expect("gemini inbound on a gemini upstream")
 }
 
@@ -1053,7 +1062,7 @@ async fn count_tokens_errors_pass_through_unchanged() {
 		.process_gemini_count_tokens_response(
 			count_tokens_request("gemini-2.5-flash"),
 			buffered,
-			None,
+			&ModelCatalog::empty(),
 			&Default::default(),
 		)
 		.expect("error response should process");
@@ -1108,7 +1117,7 @@ async fn gemini_inbound_requires_a_gemini_upstream() {
 				generate_content_body("https://example.com/v1beta/models/gemini-2.5-flash:generateContent"),
 				false,
 				&mut None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.await
 			.expect_err("Gemini inbound must not reach a non-Gemini upstream");
@@ -1195,7 +1204,7 @@ async fn gemini_decisions_converts_both_client_formats() {
 				None,
 				false,
 				None,
-				None,
+				EMPTY_CATALOG,
 			)
 			.unwrap();
 		assert_eq!(request.uri().path(), "/v1beta/decisions");
@@ -1238,7 +1247,12 @@ async fn gemini_decisions_converts_both_client_formats() {
 		}
 		let error = bytes::Bytes::from_static(br#"{"error":{"code":"safety","message":"blocked"}}"#);
 		let error = provider
-			.process_error(&llm_request, ::http::StatusCode::BAD_REQUEST, &error, None)
+			.process_error(
+				&llm_request,
+				::http::StatusCode::BAD_REQUEST,
+				&error,
+				EMPTY_CATALOG,
+			)
 			.unwrap();
 		let error: Value = serde_json::from_slice(&error).unwrap();
 		if path.ends_with("systemone") {

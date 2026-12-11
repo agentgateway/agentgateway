@@ -54,7 +54,7 @@ impl Provider {
 		let m = request_model;
 		let normalized_model = m.to_ascii_lowercase();
 		// TODO: also support endpoint parsing from copilot models and add a tool to grab specific setups in agctl
-		if let Some(tags) = catalog.and_then(|c| c.get_model_tags(&normalized_model)) {
+		if let Some(tags) = catalog.get_model_tags(&normalized_model) {
 			let formats: Vec<ChatFormat> = [
 				ChatFormat::OpenAICompletions,
 				ChatFormat::OpenAIResponses,
@@ -117,12 +117,13 @@ pub fn path_suffix(route: RouteType) -> &'static str {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::model_catalog::EMPTY_CATALOG;
 	use crate::model_catalog::{Catalog, TestCatalog, tags};
 
 	#[test]
 	fn catalog_format_tags_are_case_insensitive() {
 		let cat = TestCatalog::new([("grok-2", &[tags::OPENAI_COMPLETIONS][..])]);
-		let catalog: Catalog = Some(&cat);
+		let catalog: Catalog = &cat;
 		assert_eq!(
 			Provider::supported_formats_for_model("Grok-2", catalog),
 			vec![ChatFormat::OpenAICompletions]
@@ -133,7 +134,7 @@ mod tests {
 	fn catalog_format_tags_override_builtins() {
 		// grok-* defaults to Responses; a catalog tag forces Completions instead.
 		let cat = TestCatalog::new([("grok-2", &[tags::OPENAI_COMPLETIONS][..])]);
-		let catalog: Catalog = Some(&cat);
+		let catalog: Catalog = &cat;
 		assert_eq!(
 			Provider::supported_formats_for_model("grok-2", catalog),
 			vec![ChatFormat::OpenAICompletions]
@@ -142,14 +143,16 @@ mod tests {
 
 	#[test]
 	fn decision_model_has_no_chat_formats_and_uses_systemone_path() {
-		assert!(Provider::supported_formats_for_model("microsoft-decision-1", None).is_empty());
+		assert!(
+			Provider::supported_formats_for_model("microsoft-decision-1", EMPTY_CATALOG).is_empty()
+		);
 		assert_eq!(path_suffix(RouteType::SystemOne), "/v1/systemone");
 	}
 
 	#[test]
 	fn untagged_model_falls_back_to_builtins() {
 		let cat = TestCatalog::new([("grok-2", &[][..])]);
-		let catalog: Catalog = Some(&cat);
+		let catalog: Catalog = &cat;
 		assert_eq!(
 			Provider::supported_formats_for_model("grok-2", catalog),
 			vec![ChatFormat::OpenAIResponses]
@@ -158,7 +161,9 @@ mod tests {
 
 	#[test]
 	fn embedding_model_has_no_chat_formats_and_uses_embeddings_path() {
-		assert!(Provider::supported_formats_for_model("text-embedding-3-small", None).is_empty());
+		assert!(
+			Provider::supported_formats_for_model("text-embedding-3-small", EMPTY_CATALOG).is_empty()
+		);
 		assert_eq!(path_suffix(RouteType::Embeddings), "/embeddings");
 	}
 }
