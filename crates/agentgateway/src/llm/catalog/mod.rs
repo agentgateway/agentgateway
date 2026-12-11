@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
 
 use super::{
-	CacheTokenConvention, LLMInfo, LLMResponse, Provider, anthropic, azure, bedrock, gemini, openai,
-	vertex,
+	CacheTokenConvention, LLMInfo, LLMResponse, Provider, anthropic, azure, bedrock, databricks,
+	gemini, openai, vertex,
 };
 use crate::{ModelCatalogSource, apply, schema, schema_enum};
 
@@ -100,6 +100,12 @@ impl PricingTier {
 				"priority" => Self::Priority,
 				"reserved" => Self::Reserved,
 				"ultrafast" => Self::Ultrafast,
+				_ => return None,
+			},
+			// Databricks reports the service tier of the vendor API it serves the model through.
+			(provider, tier) if provider == databricks::Provider::NAME.as_str() => match tier {
+				"default" | "standard" => Self::Standard,
+				"priority" => Self::Priority,
 				_ => return None,
 			},
 			_ => return None,
