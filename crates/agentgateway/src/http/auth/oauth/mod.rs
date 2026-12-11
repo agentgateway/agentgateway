@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,11 +27,13 @@ use crate::types::agent_xds::{
 use crate::types::proto::{ProtoError, agent as proto};
 use crate::{apply, cel, schema_enum};
 
+mod actor_token_file;
 mod cache;
 pub(crate) mod client_auth;
 mod cross_app_access;
 mod transport;
 
+use actor_token_file::ActorTokenFile;
 use cache::InMemoryTokenCache;
 use client_auth::sign_client_assertion;
 pub use client_auth::{OAuthClientAuth, OAuthClientAuthMethod, PrivateKeyJwt};
@@ -362,6 +365,35 @@ impl OAuthTokenExchangeAuth {
 		evaluate_additional_params(&self.additional_params, req)
 	}
 
+	async fn exchange_request(&self, req: &mut Request) -> Result<ExchangeRequest, ProxyError> {
+		let mut exchange = self.build_exchange_request(req)?;
+		let Some(spec) = &self.actor_token else {
+			return Ok(exchange);
+		};
+		let token = match &spec.source {
+			// Request-sourced actor tokens are extracted in build_exchange_request.
+			ActorTokenSource::Request(_) => return Ok(exchange),
+			ActorTokenSource::Inline { token } => token.clone(),
+			ActorTokenSource::File(file) => {
+				if spec.enforce_may_act
+					&& subject_may_act(req, exchange.subject_token.expose_secret()).is_none()
+				{
+					// The file is not read on this path, so the event has no actor identity.
+					log_actor_token_exchange(spec, None, MayActOutcome::Denied);
+					return Err(ProxyError::AuthorizationFailed);
+				}
+				file.token().await.map_err(BackendAuthError::local)?
+			},
+		};
+		exchange.actor = Some(authorize_actor_token(
+			spec,
+			req,
+			exchange.subject_token.expose_secret(),
+			token,
+		)?);
+		Ok(exchange)
+	}
+
 	fn build_exchange_request(&self, req: &Request) -> Result<ExchangeRequest, ProxyError> {
 		// Extract everything up front so a bad request fails before we touch it.
 		let subject_token =
@@ -389,7 +421,8 @@ impl OAuthTokenExchangeAuth {
 			.actor_token
 			.as_ref()
 			.map(|spec| actor_token_from_request(spec, req, &subject_token))
-			.transpose()?;
+			.transpose()?
+			.flatten();
 		let extra_params = self.evaluate_additional_params(req).map_err(|e| {
 			debug!("oauth token exchange additional parameter evaluation failed: {e}");
 			ProxyError::InvalidRequest
@@ -429,8 +462,12 @@ impl OAuthTokenExchangeAuth {
 			.remove(req)
 			.map_err(BackendAuthError::local)?;
 
-		if let Some(actor) = &self.actor_token {
-			actor.source.remove(req).map_err(BackendAuthError::local)?;
+		if let Some(ActorTokenSpec {
+			source: ActorTokenSource::Request(location),
+			..
+		}) = &self.actor_token
+		{
+			location.remove(req).map_err(BackendAuthError::local)?;
 		}
 
 		super::insert_local_auth(&self.authorization_location, req, access_token)?;
@@ -533,7 +570,8 @@ pub struct ActorTokenSpec {
 	/// Where the actor token is read from in the incoming request. The CEL
 	/// `expression` source is permitted (extraction only). Unlike subject tokens,
 	/// actor tokens have no default source.
-	source: AuthorizationLocation,
+	#[cfg_attr(feature = "schema", schemars(with = "ActorTokenSourceSchema"))]
+	source: ActorTokenSource,
 	/// RFC 8693 actor token type URN; when omitted defaults to access_token and is still sent
 	#[serde(default)]
 	#[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -541,6 +579,194 @@ pub struct ActorTokenSpec {
 	/// Enforce that the subject's `may_act` claim authorizes the actor before exchanging.
 	#[serde(default)]
 	enforce_may_act: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(untagged)]
+pub enum ActorTokenSource {
+	File(ActorTokenFile),
+	/// Token supplied by the control plane over xDS, for example read from a
+	/// Kubernetes Secret. Not available in local configuration.
+	Inline {
+		#[serde(serialize_with = "crate::ser_redact")]
+		token: SecretString,
+	},
+	Request(AuthorizationLocation),
+}
+
+impl<'de> serde::Deserialize<'de> for ActorTokenSource {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: serde::Deserializer<'de>,
+	{
+		serde_untagged::UntaggedEnumVisitor::new()
+			.map(|map| {
+				let StrictValue(value) = map.deserialize()?;
+				if value.get("file").is_some() {
+					let RawActorTokenFile { file } =
+						serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+					crate::resource_manager::parse_fetcher()
+						.check_file_access(&file)
+						.map_err(|e| serde::de::Error::custom(format!("{e:#}")))?;
+					Ok(Self::File(ActorTokenFile::new(file)))
+				} else {
+					serde_json::from_value(value)
+						.map(Self::Request)
+						.map_err(serde::de::Error::custom)
+				}
+			})
+			.deserialize(deserializer)
+	}
+}
+
+struct StrictValue(Value);
+
+impl<'de> serde::Deserialize<'de> for StrictValue {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: serde::Deserializer<'de>,
+	{
+		struct StrictVisitor;
+
+		impl<'de> serde::de::Visitor<'de> for StrictVisitor {
+			type Value = StrictValue;
+
+			fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+				f.write_str("any value")
+			}
+
+			fn visit_map<A>(self, mut map: A) -> Result<StrictValue, A::Error>
+			where
+				A: serde::de::MapAccess<'de>,
+			{
+				let mut out = Map::new();
+				while let Some(key) = map.next_key::<String>()? {
+					if out.contains_key(&key) {
+						return Err(serde::de::Error::custom(format_args!(
+							"duplicate field `{key}`"
+						)));
+					}
+					let StrictValue(value) = map.next_value()?;
+					out.insert(key, value);
+				}
+				Ok(StrictValue(Value::Object(out)))
+			}
+
+			fn visit_seq<A>(self, mut seq: A) -> Result<StrictValue, A::Error>
+			where
+				A: serde::de::SeqAccess<'de>,
+			{
+				let mut out = Vec::new();
+				while let Some(StrictValue(value)) = seq.next_element()? {
+					out.push(value);
+				}
+				Ok(StrictValue(Value::Array(out)))
+			}
+
+			fn visit_bool<E>(self, v: bool) -> Result<StrictValue, E> {
+				Ok(StrictValue(Value::Bool(v)))
+			}
+
+			fn visit_i64<E>(self, v: i64) -> Result<StrictValue, E> {
+				Ok(StrictValue(v.into()))
+			}
+
+			fn visit_u64<E>(self, v: u64) -> Result<StrictValue, E> {
+				Ok(StrictValue(v.into()))
+			}
+
+			fn visit_f64<E>(self, v: f64) -> Result<StrictValue, E> {
+				Ok(StrictValue(
+					serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number),
+				))
+			}
+
+			fn visit_str<E>(self, v: &str) -> Result<StrictValue, E> {
+				Ok(StrictValue(Value::String(v.to_string())))
+			}
+
+			fn visit_string<E>(self, v: String) -> Result<StrictValue, E> {
+				Ok(StrictValue(Value::String(v)))
+			}
+
+			fn visit_none<E>(self) -> Result<StrictValue, E> {
+				Ok(StrictValue(Value::Null))
+			}
+
+			fn visit_unit<E>(self) -> Result<StrictValue, E> {
+				Ok(StrictValue(Value::Null))
+			}
+
+			fn visit_some<D>(self, deserializer: D) -> Result<StrictValue, D::Error>
+			where
+				D: serde::Deserializer<'de>,
+			{
+				serde::Deserialize::deserialize(deserializer)
+			}
+		}
+
+		deserializer.deserialize_any(StrictVisitor)
+	}
+}
+
+/// Schema for `ActorTokenSource`, by contract: configuration input accepts a file
+/// or request source only, while serialized output (the admin configuration dump)
+/// can also hold a control-plane token, shown redacted.
+#[cfg(feature = "schema")]
+struct ActorTokenSourceSchema;
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for ActorTokenSourceSchema {
+	fn inline_schema() -> bool {
+		true
+	}
+
+	fn schema_name() -> std::borrow::Cow<'static, str> {
+		"ActorTokenSource".into()
+	}
+
+	fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+		if generator.contract().is_serialize() {
+			generator.subschema_for::<SerializedActorTokenSource>()
+		} else {
+			generator.subschema_for::<RawActorTokenSource>()
+		}
+	}
+}
+
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[schemars(untagged)]
+#[allow(dead_code)]
+enum RawActorTokenSource {
+	File(RawActorTokenFile),
+	Request(AuthorizationLocation),
+}
+
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[schemars(untagged)]
+#[allow(dead_code)]
+enum SerializedActorTokenSource {
+	File(RawActorTokenFile),
+	Inline(RedactedActorToken),
+	Request(AuthorizationLocation),
+}
+
+/// Token supplied by the control plane over xDS; its value is always redacted.
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[allow(dead_code)]
+struct RedactedActorToken {
+	token: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+struct RawActorTokenFile {
+	file: PathBuf,
 }
 
 impl ActorTokenSpec {
@@ -647,18 +873,38 @@ fn actor_token_from_proto(
 ) -> Result<ActorTokenSpec, ProtoError> {
 	// Unlike the subject token, the actor token has no default source: it must be
 	// explicit so actor and subject can't accidentally be the same credential.
-	if spec.source.is_none() {
-		return Err(ProtoError::Generic(
-			"oauth token exchange actor_token.source must be set".into(),
-		));
-	}
-	Ok(ActorTokenSpec {
-		source: authorization_location(
+	let source = match (spec.source.as_ref(), spec.token.as_deref()) {
+		(Some(_), Some(_)) => {
+			return Err(ProtoError::Generic(
+				"oauth token exchange actor_token.source and actor_token.token are mutually exclusive"
+					.into(),
+			));
+		},
+		(None, None) => {
+			return Err(ProtoError::Generic(
+				"oauth token exchange actor_token.source or actor_token.token must be set".into(),
+			));
+		},
+		(None, Some(token)) => {
+			let token = token.trim();
+			if token.is_empty() {
+				return Err(ProtoError::Generic(
+					"oauth token exchange actor_token.token must not be empty".into(),
+				));
+			}
+			ActorTokenSource::Inline {
+				token: SecretString::from(token.to_owned()),
+			}
+		},
+		(Some(location), None) => ActorTokenSource::Request(authorization_location(
 			diagnostics,
 			"backendAuth.oauth.actorToken.source",
-			spec.source.as_ref(),
+			Some(location),
 			AuthorizationLocation::default(),
-		)?,
+		)?),
+	};
+	Ok(ActorTokenSpec {
+		source,
 		token_type: if spec.token_type.is_empty() {
 			OAuthTokenType::default()
 		} else {
@@ -853,7 +1099,8 @@ pub(super) async fn apply_token_exchange(
 ) -> Result<bool, ProxyError> {
 	let client = PolicyClient::new(inputs.clone()).with_parent(req);
 
-	let access_token = fetch_token(&client, auth, auth.build_exchange_request(req)?)
+	let exchange = auth.exchange_request(req).await?;
+	let access_token = fetch_token(&client, auth, exchange)
 		.await
 		.map_err(FetchError::into_proxy_error)?;
 
@@ -871,7 +1118,8 @@ pub(super) async fn apply_identity_assertion(
 	let client = PolicyClient::new(inputs.clone()).with_parent(req);
 
 	trace!(audience = %auth.audience(), "performing ID-JAG identity assertion exchange");
-	let access_token = fetch_token(&client, oauth, oauth.build_exchange_request(req)?)
+	let exchange = oauth.exchange_request(req).await?;
+	let access_token = fetch_token(&client, oauth, exchange)
 		.await
 		.map_err(FetchError::into_proxy_error)?;
 
@@ -894,36 +1142,123 @@ fn actor_token_from_request(
 	spec: &ActorTokenSpec,
 	req: &Request,
 	subject_token: &str,
-) -> Result<(SecretString, OAuthTokenType), ProxyError> {
-	let token = spec
-		.source
+) -> Result<Option<(SecretString, OAuthTokenType)>, ProxyError> {
+	let ActorTokenSource::Request(location) = &spec.source else {
+		return Ok(None);
+	};
+	let token = location
 		.extract(req)
-		.map(|token| token.into_owned())
+		.map(|token| SecretString::from(token.into_owned()))
 		.ok_or_else(|| {
 			debug!("oauth token exchange actor token missing");
 			ProxyError::InvalidRequest
 		})?;
-	if spec.enforce_may_act && !may_act_authorizes(req, subject_token, &token) {
-		debug!("oauth token exchange actor is not authorized by the subject's may_act claim");
+	authorize_actor_token(spec, req, subject_token, token).map(Some)
+}
+
+fn authorize_actor_token(
+	spec: &ActorTokenSpec,
+	req: &Request,
+	subject_token: &str,
+	token: SecretString,
+) -> Result<(SecretString, OAuthTokenType), ProxyError> {
+	let may_act = if !spec.enforce_may_act {
+		MayActOutcome::NotEnforced
+	} else if may_act_authorizes(req, subject_token, token.expose_secret()) {
+		MayActOutcome::Allowed
+	} else {
+		MayActOutcome::Denied
+	};
+	log_actor_token_exchange(spec, Some(token.expose_secret()), may_act);
+	if may_act == MayActOutcome::Denied {
 		return Err(ProxyError::AuthorizationFailed);
 	}
-	Ok((SecretString::from(token), spec.token_type.clone()))
+	Ok((token, spec.token_type.clone()))
+}
+
+/// Result of the subject's `may_act` check for an actor token. It is recorded
+/// separately from the actor's identity: an actor named in an exchange is not,
+/// by that fact, an actor the subject permitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MayActOutcome {
+	Allowed,
+	Denied,
+	NotEnforced,
+}
+
+impl MayActOutcome {
+	fn as_str(self) -> &'static str {
+		match self {
+			MayActOutcome::Allowed => "allowed",
+			MayActOutcome::Denied => "denied",
+			MayActOutcome::NotEnforced => "not_enforced",
+		}
+	}
+}
+
+impl ActorTokenSource {
+	fn kind(&self) -> &'static str {
+		match self {
+			ActorTokenSource::File(_) => "file",
+			ActorTokenSource::Inline { .. } => "inline",
+			ActorTokenSource::Request(_) => "request",
+		}
+	}
+}
+
+/// Longest `iss` or `sub` value written to the actor event; request-sourced
+/// actor tokens are client controlled.
+const ACTOR_LOG_CLAIM_MAX_CHARS: usize = 256;
+
+/// Emits one event per actor token exchange attempt that reaches the `may_act`
+/// decision. The actor identity is the `iss` and `sub` of the actor token,
+/// decoded without signature validation (the authorization server validates the
+/// token) and truncated; no other claim and no token material is recorded.
+/// `may_act` is the outcome of the local check only.
+fn log_actor_token_exchange(
+	spec: &ActorTokenSpec,
+	actor_token: Option<&str>,
+	may_act: MayActOutcome,
+) {
+	let claims = actor_token.and_then(decode_unverified_jwt_claims::<Map<String, Value>>);
+	let claim = |name: &str| {
+		claims.as_ref()?.get(name)?.as_str().map(|v| {
+			v.chars()
+				.take(ACTOR_LOG_CLAIM_MAX_CHARS)
+				.collect::<String>()
+		})
+	};
+	debug!(
+		actor_iss = claim("iss"),
+		actor_sub = claim("sub"),
+		actor_token_source = spec.source.kind(),
+		may_act = may_act.as_str(),
+		"oauth token exchange actor"
+	);
 }
 
 fn may_act_authorizes(req: &Request, subject_token: &str, actor_token: &str) -> bool {
-	let Some(may_act) = subject_may_act_claim(req, subject_token) else {
+	let Some(may_act) = subject_may_act(req, subject_token) else {
 		return false;
 	};
-	if may_act.is_empty() {
-		// vacuously true otherwise: `all()` over an empty map would authorize any actor.
-		return false;
-	}
 	let Some(actor_claims) = decode_unverified_jwt_claims::<Map<String, Value>>(actor_token) else {
 		return false;
 	};
 	may_act
 		.iter()
 		.all(|(k, expected)| claim_satisfies(actor_claims.get(k), expected))
+}
+
+fn subject_may_act<'a>(
+	req: &'a Request,
+	subject_token: &str,
+) -> Option<Cow<'a, Map<String, Value>>> {
+	let may_act = subject_may_act_claim(req, subject_token)?;
+	if may_act.is_empty() {
+		// vacuously true otherwise: `all()` over an empty map would authorize any actor.
+		return None;
+	}
+	Some(may_act)
 }
 
 fn subject_may_act_claim<'a>(

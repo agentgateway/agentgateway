@@ -3352,8 +3352,15 @@ async fn make_backend_call(
 			.callout_transport(transport, &backend_call.target);
 	}
 	dtrace::snapshot!(Request, "final request", &req);
+	// Credential calls (such as OAuth token requests) are marked untraced; neither
+	// their request nor their response may enter the debug trace.
+	let untraced = dtrace::is_untraced(&req);
 	let request_body_limit = crate::http::buffer_limit(&req);
-	let req = req.map(|b| dtrace::TracingBody::maybe_wrap("final request", b, request_body_limit));
+	let req = if untraced {
+		req
+	} else {
+		req.map(|b| dtrace::TracingBody::maybe_wrap("final request", b, request_body_limit))
+	};
 	let mut call = client::Call {
 		req,
 		target: backend_call.target,
@@ -3467,7 +3474,9 @@ async fn make_backend_call(
 				log.upstream_duration,
 				log.response_processing_duration,
 			));
-		dtrace::snapshot!(Response, "raw response", log, &resp);
+		if !untraced {
+			dtrace::snapshot!(Response, "raw response", log, &resp);
+		}
 	}
 	if let Some(a2a_response) = a2a::apply_to_response(
 		backend_call.backend_policies.a2a.as_ref(),
@@ -3511,6 +3520,9 @@ async fn make_backend_call(
 				.assert_size::<{ INFERENCE_RESPONSE_FUTURE_SIZE }>(),
 		)
 		.await?;
+	}
+	if untraced {
+		return Ok(resp);
 	}
 	if let Some(log) = log.as_ref() {
 		dtrace::snapshot!(Response, "backend response ready", log, &resp);

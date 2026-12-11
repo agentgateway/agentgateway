@@ -8403,10 +8403,51 @@ spec:
                                                 enum:
                                                 - Required
                                                 type: string
+                                              secretRef:
+                                                description: |-
+                                                  Secret holding the actor token, for an actor token that belongs to the
+                                                  gateway rather than the caller, such as a workload identity JWT. The key
+                                                  defaults to `actorToken`. The value is sent to the gateway with the rest
+                                                  of the policy, so an update to the Secret is picked up on the next
+                                                  configuration push.
+                                                properties:
+                                                  group:
+                                                    description: API group of the
+                                                      credential; empty is the core
+                                                      group
+                                                    type: string
+                                                  key:
+                                                    description: Key within the credential;
+                                                      the default depends on the field
+                                                    maxLength: 253
+                                                    minLength: 1
+                                                    type: string
+                                                  kind:
+                                                    description: Kind of the credential;
+                                                      defaults to `Secret`
+                                                    type: string
+                                                  name:
+                                                    description: Name of the referenced
+                                                      credential
+                                                    maxLength: 253
+                                                    minLength: 1
+                                                    type: string
+                                                required:
+                                                - name
+                                                type: object
+                                                x-kubernetes-map-type: atomic
+                                                x-kubernetes-validations:
+                                                - message: custom credential refs
+                                                    must set both group and kind
+                                                  rule: '(!has(self.group) || size(self.group)
+                                                    == 0) ? (!has(self.kind) || size(self.kind)
+                                                    == 0 || self.kind == ''Secret'')
+                                                    : (has(self.kind) && size(self.kind)
+                                                    > 0)'
                                               source:
-                                                description: Where to read the actor
-                                                  token. Actor tokens have no default
-                                                  source.
+                                                description: |-
+                                                  Where to read the actor token in the incoming request. Actor tokens have
+                                                  no default source: exactly one of source or secretRef must be set.
                                                 properties:
                                                   cookie:
                                                     properties:
@@ -8462,8 +8503,6 @@ spec:
                                                   OAuth token type. Empty defaults to AccessToken. Custom absolute URI values
                                                   are supported for actor tokens.
                                                 type: string
-                                            required:
-                                            - source
                                             type: object
                                             x-kubernetes-validations:
                                             - message: mayAct Required requires tokenType
@@ -8471,6 +8510,10 @@ spec:
                                               rule: '!has(self.mayAct) || self.mayAct
                                                 != ''Required'' || (has(self.tokenType)
                                                 && self.tokenType == ''Jwt'')'
+                                            - message: exactly one of the fields in
+                                                [source secretRef] must be set
+                                              rule: (has(self.source)?1:0)+(has(self.secretRef)?1:0)
+                                                == 1
                                           additionalParams:
                                             additionalProperties:
                                               description: A Common Expression Language
@@ -11888,10 +11931,50 @@ spec:
                                               enum:
                                               - Required
                                               type: string
+                                            secretRef:
+                                              description: |-
+                                                Secret holding the actor token, for an actor token that belongs to the
+                                                gateway rather than the caller, such as a workload identity JWT. The key
+                                                defaults to `actorToken`. The value is sent to the gateway with the rest
+                                                of the policy, so an update to the Secret is picked up on the next
+                                                configuration push.
+                                              properties:
+                                                group:
+                                                  description: API group of the credential;
+                                                    empty is the core group
+                                                  type: string
+                                                key:
+                                                  description: Key within the credential;
+                                                    the default depends on the field
+                                                  maxLength: 253
+                                                  minLength: 1
+                                                  type: string
+                                                kind:
+                                                  description: Kind of the credential;
+                                                    defaults to `Secret`
+                                                  type: string
+                                                name:
+                                                  description: Name of the referenced
+                                                    credential
+                                                  maxLength: 253
+                                                  minLength: 1
+                                                  type: string
+                                              required:
+                                              - name
+                                              type: object
+                                              x-kubernetes-map-type: atomic
+                                              x-kubernetes-validations:
+                                              - message: custom credential refs must
+                                                  set both group and kind
+                                                rule: '(!has(self.group) || size(self.group)
+                                                  == 0) ? (!has(self.kind) || size(self.kind)
+                                                  == 0 || self.kind == ''Secret'')
+                                                  : (has(self.kind) && size(self.kind)
+                                                  > 0)'
                                             source:
-                                              description: Where to read the actor
-                                                token. Actor tokens have no default
-                                                source.
+                                              description: |-
+                                                Where to read the actor token in the incoming request. Actor tokens have
+                                                no default source: exactly one of source or secretRef must be set.
                                               properties:
                                                 cookie:
                                                   properties:
@@ -11947,8 +12030,6 @@ spec:
                                                 OAuth token type. Empty defaults to AccessToken. Custom absolute URI values
                                                 are supported for actor tokens.
                                               type: string
-                                          required:
-                                          - source
                                           type: object
                                           x-kubernetes-validations:
                                           - message: mayAct Required requires tokenType
@@ -11956,6 +12037,10 @@ spec:
                                             rule: '!has(self.mayAct) || self.mayAct
                                               != ''Required'' || (has(self.tokenType)
                                               && self.tokenType == ''Jwt'')'
+                                          - message: exactly one of the fields in
+                                              [source secretRef] must be set
+                                            rule: (has(self.source)?1:0)+(has(self.secretRef)?1:0)
+                                              == 1
                                         additionalParams:
                                           additionalProperties:
                                             description: A Common Expression Language
@@ -19649,9 +19734,48 @@ spec:
                                 enum:
                                 - Required
                                 type: string
+                              secretRef:
+                                description: |-
+                                  Secret holding the actor token, for an actor token that belongs to the
+                                  gateway rather than the caller, such as a workload identity JWT. The key
+                                  defaults to `actorToken`. The value is sent to the gateway with the rest
+                                  of the policy, so an update to the Secret is picked up on the next
+                                  configuration push.
+                                properties:
+                                  group:
+                                    description: API group of the credential; empty
+                                      is the core group
+                                    type: string
+                                  key:
+                                    description: Key within the credential; the default
+                                      depends on the field
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                  kind:
+                                    description: Kind of the credential; defaults
+                                      to `Secret`
+                                    type: string
+                                  name:
+                                    description: Name of the referenced credential
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                                x-kubernetes-map-type: atomic
+                                x-kubernetes-validations:
+                                - message: custom credential refs must set both group
+                                    and kind
+                                  rule: '(!has(self.group) || size(self.group) ==
+                                    0) ? (!has(self.kind) || size(self.kind) == 0
+                                    || self.kind == ''Secret'') : (has(self.kind)
+                                    && size(self.kind) > 0)'
                               source:
-                                description: Where to read the actor token. Actor
-                                  tokens have no default source.
+                                description: |-
+                                  Where to read the actor token in the incoming request. Actor tokens have
+                                  no default source: exactly one of source or secretRef must be set.
                                 properties:
                                   cookie:
                                     properties:
@@ -19704,13 +19828,15 @@ spec:
                                   OAuth token type. Empty defaults to AccessToken. Custom absolute URI values
                                   are supported for actor tokens.
                                 type: string
-                            required:
-                            - source
                             type: object
                             x-kubernetes-validations:
                             - message: mayAct Required requires tokenType Jwt
                               rule: '!has(self.mayAct) || self.mayAct != ''Required''
                                 || (has(self.tokenType) && self.tokenType == ''Jwt'')'
+                            - message: exactly one of the fields in [source secretRef]
+                                must be set
+                              rule: (has(self.source)?1:0)+(has(self.secretRef)?1:0)
+                                == 1
                           additionalParams:
                             additionalProperties:
                               description: A Common Expression Language (CEL) expression.
