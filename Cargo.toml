@@ -170,6 +170,7 @@ prometheus-client =  { version = "0.26", features = [
 ] }
 prost = "0.14"
 prost-build = "0.14"
+prost-reflect = "0.16"
 prost-types = "0.14"
 prost-wkt-types = { version = "0.7", features = ["vendored-protox"] }
 pwhash = "1"

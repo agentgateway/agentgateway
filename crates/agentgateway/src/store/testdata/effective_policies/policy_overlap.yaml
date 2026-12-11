@@ -1,0 +1,84 @@
+# Overlapping policies across phases and attachment levels on one listener.
+- bind: {key: 3100/default/gw, port: 3100, mode: INTERNAL}
+- listener:
+    key: default/gw.web
+    bindKey: 3100/default/gw
+    name: {gatewayName: gw, gatewayNamespace: default, listenerName: web}
+    protocol: HTTP
+    # Listener inline CORS: beats every attached gateway-phase CORS, so platform-cors never applies.
+    trafficPolicies:
+    - cors: {allowOrigins: ["https://listener.example"]}
+- route:
+    key: default/api.0.http
+    listenerKey: default/gw.web
+    name: {kind: HTTPRoute, name: api, namespace: default}
+    # Route inline timeout: beats both the route-attached and the Gateway-wide timeout.
+    trafficPolicies:
+    - timeout: {request: 5s}
+- route:
+    key: default/static.0.http
+    listenerKey: default/gw.web
+    name: {kind: HTTPRoute, name: static, namespace: default}
+
+# Gateway phase (before route selection).
+- policy:
+    key: traffic/default/platform-cors
+    name: {kind: AgentgatewayPolicy, name: platform-cors, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {phase: GATEWAY, cors: {allowOrigins: ["https://platform.example"]}}
+# Authorization policies all apply, from every level.
+- policy:
+    key: traffic/default/authz-deny-admin
+    name: {kind: AgentgatewayPolicy, name: authz-deny-admin, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {phase: GATEWAY, authorization: {deny: ["request.path.startsWith('/admin')"]}}
+- policy:
+    key: traffic/default/authz-deny-debug
+    name: {kind: AgentgatewayPolicy, name: authz-deny-debug, namespace: default}
+    target: {gateway: {name: gw, namespace: default, listener: web}}
+    creationTimestamp: "200"
+    traffic: {phase: GATEWAY, authorization: {deny: ["request.path.startsWith('/debug')"]}}
+
+# Route phase (after route selection), attached to the Gateway.
+- policy:
+    key: traffic/default/gw-default-timeout
+    name: {kind: AgentgatewayPolicy, name: gw-default-timeout, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {timeout: {request: 30s}}
+# Two teams set the same header at the same level: the older one wins, the newer never applies.
+- policy:
+    key: traffic/default/hdr-team-old
+    name: {kind: AgentgatewayPolicy, name: hdr-team-old, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {requestHeaderModifier: {add: [{name: x-team, value: old}]}}
+- policy:
+    key: traffic/default/hdr-team-new
+    name: {kind: AgentgatewayPolicy, name: hdr-team-new, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "200"
+    traffic: {requestHeaderModifier: {add: [{name: x-team, value: new}]}}
+
+# Route phase, attached to routes.
+- policy:
+    key: traffic/default/api-timeout
+    name: {kind: AgentgatewayPolicy, name: api-timeout, namespace: default}
+    target: {route: {kind: HTTPRoute, name: api, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {timeout: {request: 10s}}
+- policy:
+    key: traffic/default/api-cors
+    name: {kind: AgentgatewayPolicy, name: api-cors, namespace: default}
+    target: {route: {kind: HTTPRoute, name: api, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {cors: {allowOrigins: ["https://api.example"]}}
+# Targets a route that no longer exists: never applies.
+- policy:
+    key: traffic/default/deleted-route-timeout
+    name: {kind: AgentgatewayPolicy, name: deleted-route-timeout, namespace: default}
+    target: {route: {kind: HTTPRoute, name: old-route, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {timeout: {request: 1s}}

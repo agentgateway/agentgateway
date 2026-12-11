@@ -4431,7 +4431,7 @@ fn conditional_policy_from_proto(
 			cp::Kind::Traffic(spec) => {
 				let traffic_policy =
 					phased_traffic_policy_from_proto(spec, oidc_cookie_encoder, diagnostics)?;
-				let policy_kind = traffic_policy_kind_name(&traffic_policy.policy);
+				let policy_kind = traffic_policy.policy.kind_name();
 				let policy_phase = traffic_policy.phase;
 				if let Some((expected_kind, expected_phase)) = expected_shape {
 					if expected_kind != policy_kind {
@@ -4518,42 +4518,8 @@ fn conditional_traffic_policy_to_policy(
 		TrafficPolicy::Compression(_) => build!(Compression),
 		other => Err(ProtoError::Generic(format!(
 			"conditional traffic policy kind {} is not supported",
-			traffic_policy_kind_name(other)
+			other.kind_name()
 		))),
-	}
-}
-
-fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
-	match policy {
-		TrafficPolicy::Timeout(_) => "timeout",
-		TrafficPolicy::Retry(_) => "retry",
-		TrafficPolicy::Delay(_) => "delay",
-		TrafficPolicy::AI(_) => "ai",
-		TrafficPolicy::Authorization(_) => "authorization",
-		TrafficPolicy::LocalRateLimit(_) => "localRateLimit",
-		TrafficPolicy::ConcurrencyLimit(_) => "concurrencyLimit",
-		TrafficPolicy::RemoteRateLimit(_) => "remoteRateLimit",
-		TrafficPolicy::ExtAuthz(_) => "extAuthz",
-		TrafficPolicy::SubstrateEgress(_) => "substrateEgress",
-		TrafficPolicy::SubstrateIngress(_) => "substrateIngress",
-		TrafficPolicy::ExtProc(_) => "extProc",
-		TrafficPolicy::JwtAuth(_) => "jwt",
-		TrafficPolicy::Oidc(_) => "oidc",
-		TrafficPolicy::BasicAuth(_) => "basicAuth",
-		TrafficPolicy::APIKey(_) => "apiKey",
-		TrafficPolicy::Budget(_) => "budget",
-		TrafficPolicy::Transformation(_) => "transformation",
-		TrafficPolicy::Csrf(_) => "csrf",
-		TrafficPolicy::RequestHeaderModifier(_) => "requestHeaderModifier",
-		TrafficPolicy::ResponseHeaderModifier(_) => "responseHeaderModifier",
-		TrafficPolicy::RequestRedirect(_) => "requestRedirect",
-		TrafficPolicy::UrlRewrite(_) => "urlRewrite",
-		TrafficPolicy::HostRewrite(_) => "hostRewrite",
-		TrafficPolicy::RequestMirror(_) => "requestMirror",
-		TrafficPolicy::DirectResponse(_) => "directResponse",
-		TrafficPolicy::Buffer(_) => "buffer",
-		TrafficPolicy::Compression(_) => "compression",
-		TrafficPolicy::CORS(_) => "cors",
 	}
 }
 
