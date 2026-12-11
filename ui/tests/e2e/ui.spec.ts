@@ -2421,7 +2421,7 @@ test('analytics splits tokens into input, prompt cache and output', async ({ pag
 		'2,000',
 		'1,000',
 		'70%',
-		'$0.0500'
+		'$0.050'
 	]);
 	await expect(rows.nth(1).getByRole('cell').nth(6)).toHaveText('0%');
 });
