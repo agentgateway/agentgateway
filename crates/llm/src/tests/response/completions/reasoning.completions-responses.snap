@@ -38,6 +38,7 @@ info:
             "text": "The user is asking for a sum."
           }
         ],
+        "encrypted_content": "[{\"type\":\"thinking\",\"thinking\":\"The user is asking for a sum.\",\"signature\":\"SIG-response==\"}]",
         "status": "completed"
       },
       {

@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 
 import { formatNumber } from '@/components/Primitives';
+import { formatUsd, formatUsdTick, usdAxisTicks } from '@/pages/analytics/formatUsd';
 import {
 	type AnalyticsMeasure,
 	addMeasureTotals,
@@ -46,6 +47,7 @@ export function AnalyticsTimelineChart(props: {
 	measure: AnalyticsMeasure;
 }) {
 	const xTicks = analyticsAxisTicks(props.data);
+	const costAxis = props.measure === 'cost' ? timelineCostAxis(props.data, props.series) : null;
 	return (
 		<div className="analytics-chart-frame">
 			{props.data.length ? null : (
@@ -66,13 +68,18 @@ export function AnalyticsTimelineChart(props: {
 						tickLine={false}
 					/>
 					<YAxis
-						allowDecimals={props.measure !== 'cost' && !isAverageMeasure(props.measure)}
+						allowDecimals={!isAverageMeasure(props.measure)}
 						axisLine={false}
-						domain={props.measure === 'cost' ? [0, costAxisMax] : undefined}
+						domain={costAxis ? [0, costAxis.ticks[costAxis.ticks.length - 1]] : undefined}
 						tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 500 }}
-						tickFormatter={value => formatAxisNumber(value, props.measure)}
+						tickFormatter={value =>
+							costAxis
+								? formatUsdTick(Number(value), costAxis.fractionDigits)
+								: formatAxisNumber(value, props.measure)
+						}
 						tickLine={false}
-						width={54}
+						ticks={costAxis?.ticks}
+						width={costAxis?.width ?? 54}
 					/>
 					<RechartsTooltip
 						content={<AnalyticsTimelineTooltip measure={props.measure} series={props.series} />}
@@ -666,10 +673,9 @@ function truncateBreakdownLabel(value: unknown) {
 	return text.length > 30 ? `${text.slice(0, 29)}…` : text;
 }
 
-function formatAxisNumber(value: unknown, measure: AnalyticsMeasure = 'tokens') {
+function formatAxisNumber(value: unknown, measure?: AnalyticsMeasure) {
 	const number = Number(value);
 	if (!Number.isFinite(number)) return '';
-	if (measure === 'cost') return formatAxisCost(number);
 	if (measure === 'ttft') return formatDurationMs(number);
 	if (measure === 'decodeRate') return formatNumber(Math.round(number));
 	if (Math.abs(number) >= 1_000_000)
@@ -678,20 +684,21 @@ function formatAxisNumber(value: unknown, measure: AnalyticsMeasure = 'tokens') 
 	return formatNumber(number);
 }
 
-function costAxisMax(dataMax: unknown) {
-	const max = Number(dataMax);
-	if (!Number.isFinite(max) || max <= 0) return 1;
-	if (max >= 1) return Math.ceil(max);
-	return Math.ceil(max * 100) / 100;
-}
-
-function formatAxisCost(value: number) {
-	if (Math.abs(value) >= 1 && Number.isInteger(value)) return `$${value.toFixed(0)}`;
-	return `$${value.toFixed(2)}`;
+function timelineCostAxis(data: AnalyticsTimelineRow[], series: Array<{ key: string }>) {
+	const max = Math.max(
+		0,
+		...data.map(row => series.reduce((sum, item) => sum + (Number(row[item.key]) || 0), 0))
+	);
+	const axis = usdAxisTicks(max);
+	const longest = Math.max(
+		...axis.ticks.map(tick => formatUsdTick(tick, axis.fractionDigits).length)
+	);
+	// About 7px per 12px tabular character, plus the tick margin.
+	return { ...axis, width: Math.max(54, longest * 7 + 14) };
 }
 
 function formatMeasureValue(value: number, measure: AnalyticsMeasure) {
-	if (measure === 'cost') return `$${value.toFixed(2)}`;
+	if (measure === 'cost') return formatUsd(value);
 	if (measure === 'ttft') return formatDurationMs(value);
 	if (measure === 'decodeRate') return formatDecodeRate(value);
 	return formatNumber(value);

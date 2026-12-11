@@ -38,6 +38,7 @@ func main() {
 	start("llm", startLLMServer)
 	start("app", startEchoAppServer)
 	start("raw-headers", startRawHeadersServer)
+	start("udp-echo", startUDPEchoServer)
 
 	<-ctx.Done()
 	log.Printf("received shutdown signal")

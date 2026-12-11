@@ -7,7 +7,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use quick_cache::sync::Cache;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use secrecy::{ExposeSecret, SecretString};
 use tonic::Code;
+use url::Url;
 use x509_parser::extensions::{GeneralName, ParsedExtension};
 use x509_parser::prelude::FromDer;
 
@@ -15,6 +17,8 @@ use super::{
 	ActorIdentity, EgressActorResolution, FETCH_SECRET_RPC, GET_ACTOR_EGRESS_POLICY_RPC,
 	MINT_ACTOR_CERTIFICATE_RPC, MINT_ACTOR_JWT_RPC, TRACE_POLICY_KIND,
 };
+use crate::http::auth::BackendAuthError;
+use crate::http::auth::oauth::{FetchError, TokenExchangeClient, TokenExchangeRequest};
 use crate::http::backendtls::ClientCertificate;
 use crate::http::{PolicyResponse, Request};
 use crate::proxy::ProxyError;
@@ -31,6 +35,8 @@ const DEFAULT_CREDENTIAL_CACHE_TTL: Duration = Duration::from_secs(300);
 const INVALID_CERTIFICATE_CACHE_TTL: Duration = Duration::from_secs(5);
 const CREDENTIAL_FETCH_TIMEOUT: Duration = Duration::from_secs(4);
 const PREVIEW_HEADER: &str = "ate-preview-allowed";
+const TOKEN_EXCHANGE_RESPONSE_LIMIT: usize = 1024 * 1024;
+const TOKEN_EXCHANGE_UNKNOWN_EXPIRY_REUSE: Duration = Duration::from_secs(60);
 
 /// The inner HTTP transport, independent of the actor's CONNECT transport or URI scheme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +61,9 @@ pub struct SubstrateEgress {
 	#[serde(skip, default = "default_credential_cache")]
 	#[cfg_attr(feature = "schema", schemars(skip))]
 	certificate_cache: CredentialCache<Result<ClientCertificate, String>>,
+	#[serde(skip, default = "default_token_exchange")]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	token_exchange: TokenExchangeClient,
 }
 
 /// An inline credential-provider backend selected by credential URI authority.
@@ -131,6 +140,14 @@ impl<T: Clone> CredentialCache<T> {
 
 fn default_credential_cache<T: Clone>() -> CredentialCache<T> {
 	CredentialCache::new(DEFAULT_CREDENTIAL_CACHE_CAPACITY)
+}
+
+fn default_token_exchange() -> TokenExchangeClient {
+	TokenExchangeClient::new(
+		TOKEN_EXCHANGE_UNKNOWN_EXPIRY_REUSE,
+		CREDENTIAL_FETCH_TIMEOUT,
+		TOKEN_EXCHANGE_RESPONSE_LIMIT,
+	)
 }
 
 impl RequestPolicyTrait for SubstrateEgress {
@@ -250,12 +267,17 @@ impl SubstrateEgress {
 			if !req.headers().contains_key(&injection.header) {
 				continue;
 			}
-			let secret = match (injection.credential_uri.as_str(), &injection.actor_jwt) {
-				(uri, None) if !uri.is_empty() => {
+			let secret = match (
+				injection.credential_uri.as_str(),
+				&injection.actor_jwt,
+				&injection.token_exchange,
+			) {
+				(uri, None, None) if !uri.is_empty() => {
 					let provider = self.provider_for_uri(uri)?;
 					self.credential(client, identity, provider, uri).await?
 				},
-				("", Some(source)) => self.actor_jwt(client, identity, source, binding).await?,
+				("", Some(source), None) => self.actor_jwt(client, identity, source, binding).await?,
+				("", None, Some(source)) => self.token_exchange(client, identity, source).await?,
 				_ => {
 					return Err(ProxyError::SubstrateEgressDenied(
 						"credential effect must specify exactly one credential source".to_owned(),
@@ -346,6 +368,51 @@ impl SubstrateEgress {
 				.insert(key, jwt.clone(), requested_at, ttl);
 		}
 		Ok(jwt)
+	}
+
+	async fn token_exchange(
+		&self,
+		client: &PolicyClient,
+		identity: &ActorIdentity,
+		source: &protos::ateapi::TokenExchangeSource,
+	) -> Result<Vec<u8>, ProxyError> {
+		let endpoint = token_exchange_url(source)?;
+		let subject_source = source.subject_actor_jwt.as_ref().ok_or_else(|| {
+			ProxyError::SubstrateEgressMisconfigured(
+				"token exchange requires a subject actor JWT".to_owned(),
+			)
+		})?;
+		let subject = self
+			.actor_jwt(client, identity, subject_source, None)
+			.await?;
+		let subject = String::from_utf8(subject).map_err(|error| {
+			ProxyError::SubstrateEgressUnavailable(format!("actor JWT is invalid: {error}"))
+		})?;
+		let additional_parameters = source
+			.additional_parameters
+			.iter()
+			.map(|entry| (entry.key.clone(), entry.value.clone()))
+			.collect::<Vec<_>>();
+		let policy_client =
+			client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Substrate);
+		let token = self
+			.token_exchange
+			.exchange(
+				&policy_client,
+				TokenExchangeRequest {
+					endpoint: endpoint.as_str(),
+					subject_token: SecretString::from(subject),
+					audiences: &source.audiences,
+					scopes: &source.scopes,
+					resources: &source.resources,
+					requested_token_type: (!source.requested_token_type.is_empty())
+						.then_some(source.requested_token_type.as_str()),
+					additional_parameters: &additional_parameters,
+				},
+			)
+			.await
+			.map_err(token_exchange_error)?;
+		Ok(token.expose_secret().as_bytes().to_vec())
 	}
 
 	async fn credential(
@@ -486,7 +553,7 @@ impl SubstrateEgress {
 	) -> Result<ClientCertificate, ProxyError> {
 		use protos::ateapi::ActorCertificateKeyType;
 		let algorithm = match key_type {
-			ActorCertificateKeyType::EcdsaP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+			ActorCertificateKeyType::EcdsaP384 => &rcgen::PKCS_ECDSA_P384_SHA384,
 			ActorCertificateKeyType::Unspecified => {
 				return Err(ProxyError::SubstrateEgressDenied(
 					"unsupported actor client certificate key type".to_owned(),
@@ -527,9 +594,7 @@ impl SubstrateEgress {
 				atespace: identity.atespace.clone(),
 				name: identity.actor_name.clone(),
 			}),
-			options: Some(protos::ateapi::mint_actor_certificate_request::Options {
-				uid: actor_uid.clone(),
-			}),
+			actor_uid: actor_uid.clone(),
 			certificate_signing_request: csr.der().to_vec(),
 		});
 		// TODO: Remove the opt-in when Substrate graduates EgressClientCertificates.
@@ -602,6 +667,94 @@ impl SubstrateEgress {
 fn provider_name(uri: &str) -> Option<&str> {
 	let authority = uri.strip_prefix("ate-secret://")?.split('/').next()?;
 	(!authority.is_empty() && !authority.contains(['?', '#', '@', ':'])).then_some(authority)
+}
+
+fn token_exchange_url(source: &protos::ateapi::TokenExchangeSource) -> Result<Url, ProxyError> {
+	const RESERVED: [&str; 9] = [
+		"grant_type",
+		"subject_token",
+		"subject_token_type",
+		"actor_token",
+		"actor_token_type",
+		"resource",
+		"audience",
+		"scope",
+		"requested_token_type",
+	];
+	if source
+		.additional_parameters
+		.iter()
+		.any(|entry| RESERVED.contains(&entry.key.as_str()))
+		|| source.resources.iter().any(|resource| {
+			Url::parse(resource)
+				.ok()
+				.is_none_or(|resource| resource.fragment().is_some())
+		}) {
+		return Err(ProxyError::SubstrateEgressMisconfigured(
+			"invalid token exchange configuration".to_owned(),
+		));
+	}
+	let url = Url::parse(&source.token_url).map_err(|_| {
+		ProxyError::SubstrateEgressMisconfigured("invalid token exchange endpoint".to_owned())
+	})?;
+	let hostname = url.host_str().unwrap_or_default();
+	if url.scheme() != "https"
+		|| !url.username().is_empty()
+		|| url.password().is_some()
+		|| url.query().is_some()
+		|| url.fragment().is_some()
+		|| !valid_hostname(hostname)
+		|| hostname.parse::<std::net::IpAddr>().is_ok()
+	{
+		return Err(ProxyError::SubstrateEgressMisconfigured(
+			"invalid token exchange endpoint".to_owned(),
+		));
+	}
+	Ok(url)
+}
+
+fn token_exchange_error(error: FetchError) -> ProxyError {
+	let detail = error.to_string();
+	match error {
+		FetchError::Response {
+			status,
+			oauth_error,
+			..
+		} => {
+			let oauth_denied = matches!(
+				status,
+				::http::StatusCode::BAD_REQUEST | ::http::StatusCode::UNAUTHORIZED
+			) && matches!(
+				oauth_error.as_deref(),
+				Some(
+					"invalid_grant"
+						| "invalid_target"
+						| "unauthorized_client"
+						| "invalid_scope"
+						| "access_denied"
+				)
+			);
+			if status == ::http::StatusCode::FORBIDDEN || oauth_denied {
+				return ProxyError::SubstrateEgressDenied(
+					"token exchange endpoint denied the actor".to_owned(),
+				);
+			}
+			if status == ::http::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+				return ProxyError::SubstrateEgressUnavailable(format!(
+					"token exchange endpoint returned {status}"
+				));
+			}
+			ProxyError::SubstrateEgressMisconfigured(format!("token exchange endpoint returned {status}"))
+		},
+		FetchError::Backend(BackendAuthError::Local(_)) => {
+			ProxyError::SubstrateEgressMisconfigured(format!("invalid token exchange request: {detail}"))
+		},
+		FetchError::Backend(BackendAuthError::CredentialProvider(_)) => {
+			ProxyError::SubstrateEgressUnavailable(format!(
+				"token exchange endpoint unavailable: {detail}"
+			))
+		},
+	}
 }
 
 fn actor_spiffe_uri(atespace: &str, actor_name: &str) -> String {
@@ -966,6 +1119,10 @@ mod tests {
 
 	#[tokio::test]
 	async fn actor_credential_minting_times_out_when_response_body_stalls() {
+		use std::convert::Infallible;
+
+		use bytes::Bytes;
+		use http_body::Frame;
 		use hyper_util::rt::{TokioExecutor, TokioIo};
 
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -973,27 +1130,36 @@ mod tests {
 			"host": listener.local_addr().unwrap().to_string()
 		}))
 		.unwrap();
+		let bodies_started = Arc::new(tokio::sync::Semaphore::new(0));
 		let mut server = tokio::task::JoinSet::new();
-		server.spawn(async move {
-			let mut connections = tokio::task::JoinSet::new();
-			loop {
-				let (stream, _) = listener.accept().await.unwrap();
-				connections.spawn(async move {
-					let service = hyper::service::service_fn(|_| async {
-						let body = http_body_util::StreamBody::new(futures::stream::pending::<
-							Result<http_body::Frame<bytes::Bytes>, std::convert::Infallible>,
-						>());
-						Ok::<_, std::convert::Infallible>(
-							::http::Response::builder()
-								.header(::http::header::CONTENT_TYPE, "application/grpc")
-								.body(body)
-								.unwrap(),
-						)
+		server.spawn({
+			let bodies_started = bodies_started.clone();
+			async move {
+				let mut connections = tokio::task::JoinSet::new();
+				loop {
+					let (stream, _) = listener.accept().await.unwrap();
+					let bodies_started = bodies_started.clone();
+					connections.spawn(async move {
+						let service = hyper::service::service_fn(|_| {
+							let bodies_started = bodies_started.clone();
+							let body = http_body_util::StreamBody::new(futures::stream::once(async move {
+								bodies_started.add_permits(1);
+								std::future::pending::<Result<Frame<Bytes>, Infallible>>().await
+							}));
+							async move {
+								Ok::<_, Infallible>(
+									::http::Response::builder()
+										.header(::http::header::CONTENT_TYPE, "application/grpc")
+										.body(body)
+										.unwrap(),
+								)
+							}
+						});
+						hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+							.serve_connection(TokioIo::new(stream), service)
+							.await
 					});
-					hyper::server::conn::http2::Builder::new(TokioExecutor::new())
-						.serve_connection(TokioIo::new(stream), service)
-						.await
-				});
+				}
 			}
 		});
 		let client = policy_client();
@@ -1006,14 +1172,20 @@ mod tests {
 			audiences: vec!["https://example.com".into()],
 			expiration_seconds: 600,
 		};
-		let (jwt, cert) = tokio::time::timeout(Duration::from_secs(10), async {
+		let (jwt, cert, ()) = tokio::time::timeout(Duration::from_secs(10), async {
 			tokio::join!(
 				policy.actor_jwt(&client, &identity, &source, None),
 				policy.actor_client_certificate(
 					&client,
 					&identity,
-					protos::ateapi::ActorCertificateKeyType::EcdsaP256
+					protos::ateapi::ActorCertificateKeyType::EcdsaP384
 				),
+				async {
+					// Start both HTTP/2 responses before advancing the credential deadlines.
+					let _both_bodies = bodies_started.acquire_many(2).await.unwrap();
+					tokio::time::pause();
+					tokio::time::advance(CREDENTIAL_FETCH_TIMEOUT).await;
+				},
 			)
 		})
 		.await
@@ -1229,7 +1401,7 @@ mod tests {
 		actor_name: &str,
 		client_auth: bool,
 	) -> (Vec<CertificateDer<'static>>, rcgen::KeyPair) {
-		let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+		let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
 		let certificate = actor_certificate_params(actor_name, client_auth)
 			.self_signed(&key)
 			.unwrap();
@@ -1290,7 +1462,7 @@ mod tests {
 			policy.actor_client_certificate(
 				&client,
 				identity,
-				protos::ateapi::ActorCertificateKeyType::EcdsaP256,
+				protos::ateapi::ActorCertificateKeyType::EcdsaP384,
 			)
 		};
 		let first = fetch(&identity).await.unwrap().leaf_sha256();
@@ -1709,6 +1881,55 @@ mod tests {
 	}
 
 	#[test]
+	fn token_exchange_accepts_only_safe_unambiguous_requests() {
+		let source = protos::ateapi::TokenExchangeSource {
+			token_url: "https://sts.example.com/token".to_owned(),
+			subject_actor_jwt: Some(protos::ateapi::ActorJwtSource {
+				audiences: vec!["subject.example".to_owned()],
+				expiration_seconds: 300,
+			}),
+			resources: vec!["urn:resource:one".to_owned()],
+			audiences: vec!["target.example".to_owned()],
+			scopes: vec!["read".to_owned()],
+			requested_token_type: "urn:ietf:params:oauth:token-type:access_token".to_owned(),
+			additional_parameters: vec![protos::ateapi::FormEntry {
+				key: "options".to_owned(),
+				value: "one".to_owned(),
+			}],
+		};
+		assert_eq!(
+			token_exchange_url(&source).unwrap().as_str(),
+			"https://sts.example.com/token"
+		);
+		for token_url in [
+			"http://sts.example.com/token",
+			"https://127.0.0.1/token",
+			"https://sts.example.com/token?query",
+		] {
+			let mut invalid = source.clone();
+			invalid.token_url = token_url.to_owned();
+			assert!(token_exchange_url(&invalid).is_err());
+		}
+		let mut invalid = source.clone();
+		invalid.additional_parameters[0].key = "subject_token".to_owned();
+		assert!(token_exchange_url(&invalid).is_err());
+		let mut invalid = source;
+		invalid.resources[0] = "https://resource.example/path#fragment".to_owned();
+		assert!(token_exchange_url(&invalid).is_err());
+	}
+
+	#[test]
+	fn token_exchange_endpoint_forbidden_denies_actor() {
+		let response = token_exchange_error(FetchError::Response {
+			status: ::http::StatusCode::FORBIDDEN,
+			oauth_error: None,
+			source: anyhow::anyhow!("forbidden"),
+		})
+		.into_response_with_grpc(false);
+		assert_eq!(response.status(), ::http::StatusCode::FORBIDDEN);
+	}
+
+	#[test]
 	fn credential_header_overwrites_with_a_sensitive_prefixed_secret() {
 		let (name, value) = credential_header(
 			&protos::ateapi::CredentialHeader {
@@ -1716,6 +1937,7 @@ mod tests {
 				prefix: "Bearer ".to_owned(),
 				credential_uri: "ate-secret://kubernetes.io/default/token".to_owned(),
 				actor_jwt: None,
+				token_exchange: None,
 			},
 			b"token\n".to_vec(),
 		)
@@ -1744,6 +1966,7 @@ mod tests {
 				prefix: String::new(),
 				credential_uri: "ate-secret://kubernetes.io/default/token".to_owned(),
 				actor_jwt: None,
+				token_exchange: None,
 			};
 			assert!(credential_header(&injection, b"token".to_vec()).is_err());
 		}
@@ -1775,6 +1998,7 @@ mod tests {
 			prefix: "Bearer ".to_owned(),
 			credential_uri: "ate-secret://kubernetes.io/default/token".to_owned(),
 			actor_jwt: None,
+			token_exchange: None,
 		};
 		assert!(credential_header(&injection, Vec::new()).is_err());
 		assert!(credential_header(&injection, b"bad\nsecret".to_vec()).is_err());

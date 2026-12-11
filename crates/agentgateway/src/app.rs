@@ -161,8 +161,10 @@ pub async fn run_with_ui_assets(
 	)
 	.await
 	.context("admin server starts")?;
-	if !ui_assets.entries().is_empty() {
-		info!("serving UI at {}", ui_url(config.as_ref()).await);
+	if !ui_assets.entries().is_empty()
+		&& let Some(url) = ui_url(config.as_ref()).await
+	{
+		info!("serving UI at {url}");
 	}
 
 	let metrics_server = crate::management::metrics_server::Server::new(
@@ -223,8 +225,12 @@ pub async fn run_with_ui_assets(
 	})
 }
 
-async fn ui_url(config: &Config) -> String {
-	let admin_url = || format!("http://{}/ui", config.admin_addr);
+async fn ui_url(config: &Config) -> Option<String> {
+	let admin_url = || {
+		config
+			.admin_ui_enabled
+			.then(|| format!("http://{}/ui", config.admin_addr))
+	};
 	let Some(local_config) = &config.xds.local_config else {
 		return admin_url();
 	};
@@ -293,7 +299,7 @@ async fn ui_url(config: &Config) -> String {
 	} else {
 		"http"
 	};
-	format!("{scheme}://{hostname}:{port}/ui")
+	Some(format!("{scheme}://{hostname}:{port}/ui"))
 }
 
 pub struct Bound {
@@ -334,7 +340,11 @@ impl Bound {
 		for p in sdp {
 			flushes.spawn_blocking(p);
 		}
-		while flushes.join_next().await.is_some() {}
+		// Exporters of replaced configurations may still be sending their queues.
+		tokio::join!(
+			async { while flushes.join_next().await.is_some() {} },
+			crate::telemetry::otlp::wait_exporters(std::time::Duration::from_secs(5)),
+		);
 
 		drop(self.telemetry_flushed);
 

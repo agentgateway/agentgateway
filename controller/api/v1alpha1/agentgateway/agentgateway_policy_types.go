@@ -994,7 +994,7 @@ const (
 	PolicyPhasePostRouting PolicyPhase = "PostRouting"
 )
 
-// +kubebuilder:validation:IfThenOnlyFields:if="has(self.phase) && self.phase == 'PreRouting'",fields=phase;authorization;transformation;extProc;extAuth;jwtAuthentication;basicAuthentication;apiKeyAuthentication;cors,message="phase PreRouting only supports extAuth, authorization, transformation, extProc, jwtAuthentication, basicAuthentication, apiKeyAuthentication and cors"
+// +kubebuilder:validation:IfThenOnlyFields:if="has(self.phase) && self.phase == 'PreRouting'",fields=phase;authorization;transformation;extProc;extAuth;jwtAuthentication;oidc;basicAuthentication;apiKeyAuthentication;cors,message="phase PreRouting only supports extAuth, authorization, transformation, extProc, jwtAuthentication, oidc, basicAuthentication, apiKeyAuthentication and cors"
 type Traffic struct {
 	// When to apply traffic policies. `PostRouting` is the default. `PreRouting` runs before route
 	// selection and requires a Gateway or ListenerSet target. Use `sectionName` for one listener.
@@ -1069,6 +1069,10 @@ type Traffic struct {
 	// Authenticates users based on JWT tokens.
 	// +optional
 	JWTAuthentication *JWTAuthentication `json:"jwtAuthentication,omitempty"`
+
+	// Authenticates browser users with the OpenID Connect authorization code flow.
+	// +optional
+	OIDC *OIDC `json:"oidc,omitempty"`
 
 	// Authenticates users based on the `Basic`
 	// authentication scheme (RFC 7617), where a username and password are
@@ -1367,6 +1371,179 @@ type RemoteJWKS struct {
 	CacheDuration *Duration `json:"cacheDuration,omitempty"`
 	// Remote JWKS server to reach.
 	PolicyBackendEndpoint `json:",inline"`
+}
+
+// OIDC authenticates browser requests with the OpenID Connect authorization code flow.
+//
+// Unauthenticated document navigations are redirected to the provider's login page. Browser
+// requests identified as non-navigation requests receive a 401 so the caller can start a
+// navigation. Sessions are stored in encrypted cookies, so they are shared by all replicas of a
+// Gateway.
+//
+// Session refresh requires the provider to return a new `id_token` in each refresh response.
+// Concurrent refreshes are coalesced per replica; with multiple replicas, configure the provider's
+// refresh token reuse grace period to tolerate concurrent refreshes.
+// +kubebuilder:validation:XValidation:rule="!has(self.login) || !has(self.logout) || self.login.path != self.logout.path",message="login.path and logout.path must differ"
+// +kubebuilder:validation:XValidation:rule="!has(self.login) || url(self.redirectURI).getEscapedPath() != self.login.path",message="login.path must differ from the redirectURI path"
+// +kubebuilder:validation:XValidation:rule="!has(self.logout) || url(self.redirectURI).getEscapedPath() != self.logout.path",message="logout.path must differ from the redirectURI path"
+type OIDC struct {
+	// Identity provider that issues ID tokens.
+	// +required
+	Provider OIDCProvider `json:"provider"`
+
+	// OAuth2 client registered with the provider.
+	// +required
+	Client OIDCClient `json:"client"`
+
+	// Absolute callback URI handled by the gateway, for example
+	// `https://app.example.com/oauth/callback`. It must be registered with the provider, and
+	// requests for it must be routed to a target this policy applies to. The path must not be `/`.
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+/[^?#]+$`
+	// +required
+	RedirectURI LongString `json:"redirectURI"`
+
+	// Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when
+	// the provider requires it to issue a refresh token; returned refresh tokens are used
+	// automatically.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +optional
+	Scopes []ShortString `json:"scopes,omitempty"`
+
+	// Additional query parameters for the authorization request, for example
+	// `{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the
+	// gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.
+	// +kubebuilder:validation:MaxProperties=16
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k.lowerAscii() in ['response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'nonce', 'code_challenge', 'code_challenge_method']))",message="authorizationParams may not set a parameter the gateway sets itself"
+	// +optional
+	AuthorizationParams map[string]string `json:"authorizationParams,omitempty"`
+
+	// Lifetime of the browser session cookie. Defaults to 7 days.
+	// The effective expiry is capped at the ID token's `exp`.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="sessionTTL must be at least 1 minute"
+	// +optional
+	SessionTTL *Duration `json:"sessionTTL,omitempty"`
+
+	// Explicit login endpoint and pre-login redirect. If omitted, unauthenticated navigations
+	// start the login flow directly.
+	// +optional
+	Login *OIDCLogin `json:"login,omitempty"`
+
+	// Local logout endpoint. If omitted, no logout endpoint is served.
+	// +optional
+	Logout *OIDCLogout `json:"logout,omitempty"`
+
+	// Credentials accepted for authentication. Defaults to `Session`.
+	// +optional
+	Credentials *OIDCCredentials `json:"credentials,omitempty"`
+}
+
+// OIDCProvider identifies the OpenID provider. Set `authorizationEndpoint`, `tokenEndpoint`, and
+// `jwks` together, or omit all three to discover them from the provider's discovery document at
+// `<issuer>/.well-known/openid-configuration`, which is fetched and refreshed by the controller.
+// +kubebuilder:validation:XValidation:rule="has(self.authorizationEndpoint) == has(self.tokenEndpoint) && has(self.tokenEndpoint) == has(self.jwks)",message="authorizationEndpoint, tokenEndpoint, and jwks must either all be set or all be omitted"
+type OIDCProvider struct {
+	// Issuer identifier. ID tokens must carry it in the `iss` claim, and a discovery document must
+	// name exactly this issuer.
+	// +kubebuilder:validation:Pattern=`^https?://[^?#]+$`
+	// +required
+	Issuer ShortString `json:"issuer"`
+
+	// Authorization endpoint used to start the browser login flow.
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+(/[^#]*)?$`
+	// +optional
+	AuthorizationEndpoint *LongString `json:"authorizationEndpoint,omitempty"`
+
+	// Token endpoint used to exchange the authorization code and refresh sessions.
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+(/[^#]*)?$`
+	// +optional
+	TokenEndpoint *LongString `json:"tokenEndpoint,omitempty"`
+
+	// JSON Web Key Set used to validate ID tokens.
+	// +optional
+	JWKS *JWKS `json:"jwks,omitempty"`
+}
+
+// OIDCClient is the OAuth2 client the gateway authenticates as.
+type OIDCClient struct {
+	// Client identifier.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	ID string `json:"id"`
+
+	// Credential (a `Secret` by default) holding the client secret under the `clientSecret` key,
+	// or `secretRef.key`.
+	// +required
+	SecretRef LocalSecretKeyRef `json:"secretRef"`
+
+	// Token endpoint client authentication method. Defaults to `ClientSecretBasic`.
+	// +optional
+	Method *OIDCClientAuthMethod `json:"method,omitempty"`
+}
+
+// +k8s:enum
+type OIDCClientAuthMethod string
+
+const (
+	OIDCClientAuthMethodClientSecretBasic OIDCClientAuthMethod = "ClientSecretBasic"
+	OIDCClientAuthMethodClientSecretPost  OIDCClientAuthMethod = "ClientSecretPost"
+)
+
+// +k8s:enum
+type OIDCCredentials string
+
+const (
+	// Only browser sessions established through the login flow.
+	// This is the default option.
+	OIDCCredentialsSession OIDCCredentials = "Session"
+	// Browser sessions, or a JWT sent as `Authorization: Bearer <token>`, letting non-browser
+	// clients authenticate with a token obtained from the provider directly. Any token signed by
+	// the issuer whose `aud` includes `clientId` is accepted, including access tokens. To accept
+	// fewer tokens, check claims in `authorization` rules, for example
+	// `!has(jwt.azp) || jwt.azp == "<client-id>"`.
+	OIDCCredentialsSessionOrBearer OIDCCredentials = "SessionOrBearer"
+	// Like `SessionOrBearer`, but unauthenticated non-navigation requests continue to later
+	// policies with their credentials intact. Browser navigations keep the normal login behavior.
+	// Warning: pair this mode with `authorization` or another enforcement point.
+	OIDCCredentialsPermissive OIDCCredentials = "Permissive"
+)
+
+// OIDCLogin configures a browser login entry point and unauthenticated redirect destination.
+type OIDCLogin struct {
+	// Local endpoint that starts the login flow, for example `/auth/login`. Point your sign-in link
+	// here, optionally with `?returnTo=/app` to choose the destination after login. `returnTo` must
+	// be a local path and defaults to `/`. This endpoint is handled by the policy and is not
+	// forwarded to the backend.
+	// +kubebuilder:validation:Pattern=`^/[^?#]*$`
+	// +required
+	Path LongString `json:"path"`
+
+	// Local page to redirect unauthenticated browser navigations to, for example `/login`. The
+	// gateway appends `returnTo` so the page can preserve it in its sign-in link to `path`.
+	// Serve this page and its assets on routes this policy does not apply to.
+	// Fetch requests receive a 401 with this destination in the `Location` header.
+	// If omitted, unauthenticated navigations start the login flow directly.
+	// +kubebuilder:validation:Pattern=`^/[^#]*$`
+	// +optional
+	Redirect *LongString `json:"redirect,omitempty"`
+}
+
+// OIDCLogout configures a local session logout endpoint.
+type OIDCLogout struct {
+	// Local endpoint that clears this policy's session cookies, for example `/auth/logout`.
+	// Submit a POST from the redirect URI's origin; requests without a matching `Origin` header
+	// are rejected. This does not log out of the provider or revoke tokens.
+	// +kubebuilder:validation:Pattern=`^/[^?#]*$`
+	// +required
+	Path LongString `json:"path"`
+
+	// Local destination for the 303 redirect after logout, for example `/signed-out`.
+	// Defaults to `login.redirect` if set, otherwise `/`. Serve the destination on a route this
+	// policy does not apply to; a protected destination can immediately start another login using
+	// the provider's existing session.
+	// +kubebuilder:validation:Pattern=`^/[^#]*$`
+	// +optional
+	Redirect *LongString `json:"redirect,omitempty"`
 }
 
 // +k8s:enum
@@ -2098,6 +2275,8 @@ const (
 // JwtSignAuth signs a short-lived JWT with a private key on each request and
 // sends it to the backend, for upstreams that require per-request keypair
 // JWTs (e.g. the Snowflake SQL API) rather than a static credential.
+// The claims map is invisible to CEL; the controller enforces cross-map
+// overlap and requiredClaims membership at translation time.
 type JwtSignAuth struct {
 	// Secret providing the `signingKey` key with a PEM-encoded RSA or EC private key.
 	// +required
@@ -2117,6 +2296,23 @@ type JwtSignAuth struct {
 	// controller rejects them at translation time.
 	// +optional
 	Claims map[string]apiextensionsv1.JSON `json:"claims,omitempty"`
+
+	// Per-request claims from CEL over the request, keyed by claim name.
+	// Names must not appear in claims; iat, exp, and nbf are reserved.
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['iat', 'exp', 'nbf']))",message="claimExpressions may not set reserved claims iat, exp, or nbf"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k != '')",message="claimExpressions names must not be empty"
+	// +optional
+	ClaimExpressions map[string]CELExpression `json:"claimExpressions,omitempty"`
+
+	// Claims that must be present in the token; a required claim whose
+	// expression fails or yields null rejects the request. Each entry must
+	// name a claim configured in claims or claimExpressions.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['iat', 'exp', 'nbf']))",message="requiredClaims may not list reserved claims iat, exp, or nbf"
+	// +optional
+	RequiredClaims []string `json:"requiredClaims,omitempty"`
 
 	// Token lifetime used for exp. Defaults to 300s.
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="ttl must be at least 1 second"
@@ -3557,6 +3753,7 @@ type AccessLog struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || (has(self.protocol) && self.protocol == 'HTTP')",message="path is only valid with protocol HTTP"
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || self.path.startsWith('/')",message="path must start with /"
 // +kubebuilder:validation:XValidation:rule="!has(self.url) || !self.url.matches('^https?://[^/?#]+/') || (has(self.protocol) && self.protocol == 'HTTP')",message="url path is only valid with protocol HTTP"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || (!has(self.retry.precondition) && !has(self.retry.condition))",message="retry.precondition and retry.condition are not supported for OTLP export"
 type OtlpAccessLog struct {
 	// OTLP server to send access logs to.
 	// Supported types: `Service` and `AgentgatewayBackend`.
@@ -3582,6 +3779,16 @@ type OtlpAccessLog struct {
 	// when `protocol` is `HTTP`. If unset, this defaults to `/v1/logs`.
 	// +optional
 	Path *LongString `json:"path,omitempty"`
+
+	// Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+	// retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+	// 504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+	// +optional
+	Retry *Retry `json:"retry,omitempty"`
+
+	// Batching and queueing of exports.
+	// +optional
+	Export *OtlpExport `json:"export,omitempty"`
 }
 
 // +kubebuilder:validation:AtLeastOneFieldSet
@@ -3647,6 +3854,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || (has(self.protocol) && self.protocol == 'HTTP')",message="path is only valid with protocol HTTP"
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || self.path.startsWith('/')",message="path must start with /"
 // +kubebuilder:validation:XValidation:rule="!has(self.url) || !self.url.matches('^https?://[^/?#]+/') || (has(self.protocol) && self.protocol == 'HTTP')",message="url path is only valid with protocol HTTP"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || (!has(self.retry.precondition) && !has(self.retry.condition))",message="retry.precondition and retry.condition are not supported for OTLP export"
 type Tracing struct {
 	// OTLP server to reach.
 	// Supported types: `Service` and `AgentgatewayBackend`.
@@ -3705,6 +3913,66 @@ type Tracing struct {
 	// evaluates to `true`. If unspecified, all sampled spans are exported.
 	// +optional
 	Filter *CELExpression `json:"filter,omitempty"`
+
+	// Retries failed exports. Connection errors, timeouts and retryable OTLP responses are
+	// retried. `codes` replaces the default retryable HTTP status codes (408, 429, 502, 503,
+	// 504). Each attempt gets the full request timeout. When unset, exports are retried 3 times.
+	// +optional
+	Retry *Retry `json:"retry,omitempty"`
+
+	// Batching and queueing of exports.
+	// +optional
+	Export *OtlpExport `json:"export,omitempty"`
+}
+
+// Batching and queueing of OTLP exports.
+// +kubebuilder:validation:AtLeastOneFieldSet
+type OtlpExport struct {
+	// Limits that close a batch. A batch is sent when any limit is reached.
+	// +optional
+	Batch *OtlpExportBatch `json:"batch,omitempty"`
+
+	// Limits on records buffered while waiting to be exported. Records over
+	// these limits are dropped and counted in metrics.
+	// +optional
+	Queue *OtlpExportQueue `json:"queue,omitempty"`
+
+	// Maximum number of export requests in flight. Defaults to 1.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	// +optional
+	Concurrency *int32 `json:"concurrency,omitempty"`
+}
+
+// +kubebuilder:validation:AtLeastOneFieldSet
+type OtlpExportBatch struct {
+	// Maximum records in a batch. Defaults to 512.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxRecords *int32 `json:"maxRecords,omitempty"`
+
+	// Maximum encoded size of a batch. Defaults to 4Mi. A single record larger
+	// than this is sent alone.
+	// +optional
+	MaxBytes *ByteSize `json:"maxBytes,omitempty"`
+
+	// Maximum time a record waits before its batch is sent. Defaults to 1s for
+	// access logs and 5s for traces.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1ms')",message="interval must be at least 1ms"
+	// +optional
+	Interval *Duration `json:"interval,omitempty"`
+}
+
+// +kubebuilder:validation:AtLeastOneFieldSet
+type OtlpExportQueue struct {
+	// Maximum records in the queue. Defaults to 65536.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxRecords *int32 `json:"maxRecords,omitempty"`
+
+	// Maximum encoded size of the queue. Defaults to 64Mi.
+	// +optional
+	MaxBytes *ByteSize `json:"maxBytes,omitempty"`
 }
 
 type ResourceAdd struct {

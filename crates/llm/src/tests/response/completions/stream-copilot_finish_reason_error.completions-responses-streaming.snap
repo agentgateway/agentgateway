@@ -1,0 +1,25 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-copilot_finish_reason_error.json
+---
+event: event
+data: {"type":"response.created","sequence_number":1,"response":{"created_at":123,"id":"","model":"gemini-4-neon","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.in_progress","sequence_number":2,"response":{"created_at":123,"id":"","model":"gemini-4-neon","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.failed","sequence_number":3,"response":{"created_at":123,"error":{"code":"server_error","message":"Upstream chat completion ended with finish_reason: error"},"id":"","model":"gemini-4-neon","object":"response","output":[],"status":"failed"}}
+
+
+
+{
+  "provider_model": "gemini-4-neon",
+  "response_id": "copilot-error",
+  "finish_reasons": [
+    "error"
+  ],
+  "completion": [
+    ""
+  ]
+}

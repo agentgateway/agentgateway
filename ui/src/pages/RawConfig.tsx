@@ -1,11 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
 import { Button, Table, Tabs } from 'antd';
 import { Download, FileText, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffDrawer, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
+import { lazyEditor } from '@/components/lazyEditor';
 import {
 	ConfirmDialog,
 	JsonBlock,
@@ -29,10 +30,8 @@ import { detectLineEnding } from '@/lineEnding';
 import { parseYamlText } from '@/policies/policyUtils';
 import type { GatewayConfig } from '@/types';
 
-const LazyRawConfigEditor = lazy(() =>
-	import('@/components/RawConfigEditor').then(module => ({
-		default: module.RawConfigEditor
-	}))
+const LazyRawConfigEditor = lazyEditor(() =>
+	import('@/components/RawConfigEditor').then(module => module.RawConfigEditor)
 );
 
 export function RawConfigPage() {
@@ -96,6 +95,7 @@ function RawConfigEditorPage() {
 			await validateGatewayConfig(parsed as GatewayConfig);
 			await update.mutateAsync(text);
 			setSavedText(text);
+			setDiffOpen(false);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Invalid configuration YAML.');
 		}
@@ -172,19 +172,18 @@ function RawConfigEditorPage() {
 
 			{view === 'file' ? (
 				<Panel>
-					<Suspense
-						fallback={
-							<div className="editor-wrap raw-config-editor loading-panel">Loading editor...</div>
+					<div
+						className={
+							error ? 'editor-wrap raw-config-editor invalid' : 'editor-wrap raw-config-editor'
 						}
 					>
 						<LazyRawConfigEditor
-							invalid={Boolean(error)}
 							lineEnding={detectLineEnding(initialText)}
 							value={text}
 							onChange={updateText}
 							onSave={() => void save()}
 						/>
-					</Suspense>
+					</div>
 				</Panel>
 			) : (
 				<DatabaseResourcesPanel
@@ -199,6 +198,7 @@ function RawConfigEditorPage() {
 					original={initialText}
 					modified={text}
 					saving={update.isPending}
+					error={error}
 					onClose={() => setDiffOpen(false)}
 					onSave={() => void save()}
 				/>
@@ -267,14 +267,14 @@ function DatabaseResourcesPanel(props: {
 								title: 'Revision',
 								dataIndex: 'revision',
 								width: '10%',
-								render: (revision?: number) => revision ?? '—'
+								render: (revision?: number) => revision ?? ''
 							},
 							{
 								title: 'Updated',
 								dataIndex: 'updatedAt',
 								width: '28%',
 								render: (updatedAt?: string) =>
-									updatedAt ? new Date(updatedAt).toLocaleString() : '—'
+									updatedAt ? new Date(updatedAt).toLocaleString() : ''
 							},
 							{
 								title: 'Value',
@@ -321,7 +321,7 @@ function DatabaseResourcesPanel(props: {
 						if (!dangerousActionsVisible) return;
 						const key = resourceKey(deleting);
 						deleteResource.mutate(
-							{ kind: deleting.kind, id: deleting.id },
+							{ kind: deleting.kind, id: deleting.id, row: deleting },
 							{
 								onSuccess: () => {
 									if (expanded === key) setExpanded(null);

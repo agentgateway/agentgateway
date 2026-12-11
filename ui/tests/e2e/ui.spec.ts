@@ -47,7 +47,19 @@ test('core pages render with mocked gateway data', async ({ page }) => {
 	}
 });
 
+test('log table fits narrow windows without scrolling sideways', async ({ page }) => {
+	await page.setViewportSize({ width: 1100, height: 800 });
+	await mockGateway(page);
+	await page.goto('/llm/logs');
+
+	await expect(page.locator('.log-call-preview')).toHaveText('Summarize the result.');
+	const content = page.locator('.log-table .ant-table-content');
+	expect(await content.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+});
+
 test('log detail renders the normalized conversation', async ({ page }) => {
+	// The Turn column only shows on wide windows.
+	await page.setViewportSize({ width: 1700, height: 900 });
 	await mockGateway(page);
 	await page.goto('/llm/logs?log=log-1#conversation-step-3');
 
@@ -370,6 +382,23 @@ test('home labels surfaces on the implicit default gateway', async ({ page }) =>
 	await expect(surfaces.getByText(/Port (3000|4000)/)).toHaveCount(0);
 });
 
+test('home offers setup only for surfaces that need it', async ({ page }) => {
+	await mockGateway(page, {
+		config: {},
+		gateways: { default: { port: 8080 } },
+		llm: { models: [{ name: 'gpt-4', provider: 'openAI' }] },
+		mcp: { gateways: 'default' }
+	});
+	await page.goto('/');
+
+	const surfaces = page.getByRole('region', { name: 'Gateway surfaces' });
+	await expect(surfaces.getByRole('link', { name: 'Set up servers' })).toBeVisible();
+	await expect(surfaces.getByRole('link', { name: 'Manage models' })).toBeVisible();
+	await expect(surfaces.getByRole('link', { name: 'Set up models' })).toHaveCount(0);
+	await expect(surfaces.getByRole('link', { name: 'Manage gateways' })).toBeVisible();
+	await expect(surfaces.getByRole('link', { name: 'Set up gateways' })).toHaveCount(0);
+});
+
 test('attaches traffic routes to gateways', async ({ page }) => {
 	const gateway = await mockGateway(page, {
 		gateways: {
@@ -556,7 +585,7 @@ test('creates a weighted virtual model with a concrete wildcard target', async (
 	await page.getByLabel('Virtual model name').fill('balanced');
 	await expect(page.getByRole('button', { name: 'Save virtual model' })).toBeDisabled();
 
-	await page.getByRole('combobox', { name: 'Specific model' }).fill('gpt-5.4-nano');
+	await page.getByRole('combobox', { name: 'Model' }).fill('openai/gpt-5.4-nano');
 	await page.getByRole('button', { name: 'Save virtual model' }).click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
@@ -625,7 +654,7 @@ test('dropdown menu stays on screen at the right edge', async ({ page }) => {
 test('dropdown menu in a drawer', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
 	await page.goto('/llm/models');
-	await page.getByRole('button', { name: 'Add model' }).first().click();
+	await page.getByRole('button', { name: 'Edit model' }).first().click();
 	const provider = page.getByRole('combobox', { name: 'Provider', exact: true });
 	const menu = page.locator('.custom-select-menu:visible');
 	const trigger = page.locator('.custom-select').filter({ has: provider });
@@ -664,8 +693,12 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 	await page.goto('/llm/models');
 
 	await page.getByRole('button', { name: 'Add model' }).first().click();
-	await page.getByRole('combobox', { name: 'Provider' }).click();
-	await page.getByRole('option', { name: 'openai-shared configured' }).click();
+	await page.locator('.provider-tile', { hasText: 'openai-shared' }).click();
+	await page.getByRole('button', { name: 'Continue' }).click();
+	await page
+		.locator('label')
+		.filter({ has: page.getByRole('radio', { name: 'Custom', exact: true }) })
+		.click();
 	await page.getByLabel('Incoming model match').fill('  my-model ');
 	await page
 		.locator('label')
@@ -1148,7 +1181,9 @@ test('database-backed MCP servers are available across hybrid UI pages', async (
 	});
 
 	await page.goto('/mcp/playground');
-	await expect(page.getByText('No MCP servers', { exact: true })).toHaveCount(0);
+	// The form renders once targets have loaded, so the empty-state check is meaningful.
+	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
+	await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 
 	await page.goto('/');
 	await expect(page.getByText('2 configured servers')).toBeVisible();
@@ -1468,6 +1503,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	delete (config.llm as Record<string, unknown>).policies;
 	const mcp = config.mcp as Record<string, unknown>;
 	mcp.port = 3000;
+	mcp.targets = [{ name: 'time', mcp: { host: 'http://localhost:3001/mcp' } }];
 	const mcpPolicies = mcp.policies as Record<string, unknown>;
 	mcpPolicies.cors = { allowOrigins: [] };
 	config.gateways = { default: { port: 8080 } };
@@ -1583,6 +1619,10 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 	await page.goto('/llm/playground');
 	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
 	await expect(page.getByText('No configured models')).toHaveCount(0);
+
+	await page.goto('/mcp/playground');
+	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
+	await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 });
 
 test('reveals a virtual API key explicitly', async ({ page }) => {
@@ -1868,6 +1908,20 @@ test('MCP playground uses relative requests when UI shares the gateway', async (
 	expect(requestUrl.pathname).toBe('/mcp');
 });
 
+test('MCP playground without servers keeps the endpoint URL field', async ({ page }) => {
+	await mockGateway(page, {
+		gateways: { public: { port: 8080 } },
+		llm: { models: [], providers: [], virtualModels: [] },
+		mcp: { targets: [] },
+		ui: {}
+	});
+	await page.goto('/mcp/playground');
+
+	await expect(page.getByText('No MCP servers yet')).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'MCP endpoint URL' })).toBeEditable();
+	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
+});
+
 test('edits top-level MCP policies', async ({ page }) => {
 	const gateway = await mockGateway(page, emptyConfig());
 	await page.goto('/mcp/policies');
@@ -1987,7 +2041,11 @@ test('edits listener and route policies from traffic drawers', async ({ page }) 
 	await page.getByRole('button', { name: /CORS/ }).click();
 	await page.getByRole('button', { name: 'Add current origin' }).click();
 	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Save' }).click();
-	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Close' }).click();
+	await page
+		.locator('.drawer.nested')
+		.last()
+		.getByRole('button', { name: 'Back', exact: true })
+		.click();
 	await page.getByRole('button', { name: 'Save listener' }).click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
@@ -2006,7 +2064,11 @@ test('edits listener and route policies from traffic drawers', async ({ page }) 
 	await page.getByRole('button', { name: /CORS/ }).click();
 	await page.getByRole('button', { name: 'Add current origin' }).click();
 	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Save' }).click();
-	await page.locator('.drawer.nested').last().getByRole('button', { name: 'Close' }).click();
+	await page
+		.locator('.drawer.nested')
+		.last()
+		.getByRole('button', { name: 'Back', exact: true })
+		.click();
 	await page.getByRole('button', { name: 'Save route' }).click();
 
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
@@ -2020,6 +2082,89 @@ test('edits listener and route policies from traffic drawers', async ({ page }) 
 	expect(routePolicy.binds?.[0].listeners[0].routes?.[0].policies?.cors?.allowOrigins).toContain(
 		'http://127.0.0.1:19100'
 	);
+});
+
+test('nested policy drawers go back to the drawer underneath', async ({ page }) => {
+	await mockGateway(page);
+	await page.goto('/traffic/routes');
+	await page.getByRole('row', { name: /api/ }).getByRole('button', { name: 'Edit route' }).click();
+	const routeDrawer = page.locator('.drawer:not(.nested)');
+	const nested = page.locator('.drawer.nested');
+
+	await page.getByText('Route policies').click();
+	await page.getByRole('button', { name: /CORS/ }).click();
+	await expect(nested).toHaveCount(1);
+	await expect(nested.getByRole('heading', { name: 'CORS' })).toBeVisible();
+
+	// Unsaved edits ask before going back; keeping them stays on the editor.
+	await nested.getByRole('textbox').first().fill('http://example.test');
+	await nested.getByRole('button', { name: 'Back to policies' }).click();
+	await expect(page.getByText('Discard unsaved changes?')).toBeVisible();
+	await page.locator('.ant-modal').getByRole('button', { name: 'Cancel' }).click();
+	await expect(nested.getByRole('heading', { name: 'CORS' })).toBeVisible();
+
+	await nested.getByRole('button', { name: 'Back to policies' }).click();
+	await page.getByRole('button', { name: 'Discard changes' }).click();
+	await expect(nested.getByRole('heading', { name: 'Route policies' })).toBeVisible();
+
+	await nested.getByRole('button', { name: 'Back', exact: true }).click();
+	await expect(nested).toHaveCount(0);
+	await expect(routeDrawer.getByRole('button', { name: 'Save route' })).toBeVisible();
+
+	// The back arrow replaces the close button, and Escape goes back one drawer at a time.
+	await page.getByText('Route policies').click();
+	await page.getByRole('button', { name: /CORS/ }).click();
+	await expect(nested.getByRole('button', { name: 'Close' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(nested.getByRole('heading', { name: 'Route policies' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(nested).toHaveCount(0);
+	await expect(routeDrawer.getByRole('button', { name: 'Save route' })).toBeVisible();
+});
+
+test('multiple listeners is available again after switching a gateway back to HTTP', async ({
+	page
+}) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/traffic/gateways');
+	await page.getByRole('button', { name: 'Add gateway' }).first().click();
+	const multiple = page.getByRole('checkbox', { name: /Multiple listeners/ });
+	const protocol = page.getByRole('combobox', { name: 'Protocol' });
+
+	await protocol.click();
+	await page.getByRole('option', { name: 'HTTPS', exact: true }).click();
+	await expect(multiple).toBeDisabled();
+
+	await protocol.click();
+	await page.getByRole('option', { name: 'HTTP', exact: true }).click();
+	await expect(multiple).toBeEnabled();
+
+	// Turning it off again leaves it available, with the protocol field back.
+	await multiple.check();
+	await multiple.uncheck();
+	await expect(multiple).toBeEnabled();
+	await expect(protocol).toBeVisible();
+
+	await multiple.check();
+	await page.getByRole('button', { name: 'Save gateway' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	const saved = gateway.postedConfigs[0] as {
+		gateways?: Record<string, { listeners?: unknown[]; protocol?: string | null }>;
+	};
+	const created = Object.values(saved.gateways ?? {}).find(item => item.listeners?.length);
+	expect(created).toBeDefined();
+	expect(created?.protocol ?? null).toBeNull();
+});
+
+test('multiple listeners is available on a loaded gateway that sets protocol HTTP', async ({
+	page
+}) => {
+	await mockGateway(page, {
+		gateways: { legacy: { port: 8080, bindAddress: '127.0.0.1', protocol: 'HTTP' } }
+	});
+	await page.goto('/traffic/gateways');
+	await page.getByRole('button', { name: 'Edit gateway' }).first().click();
+	await expect(page.getByRole('checkbox', { name: /Multiple listeners/ })).toBeEnabled();
 });
 
 test('adds a route backend in the form editor', async ({ page }) => {

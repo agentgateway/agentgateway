@@ -143,11 +143,18 @@ impl Service {
 		let service = AdminService {
 			router: admin_router(state.clone(), ui_assets),
 		};
+		let listener_service = if state.config.admin_ui_enabled {
+			service.clone()
+		} else {
+			AdminService {
+				router: admin_router(state.clone(), &crate::ui::EMPTY_ASSETS_DIR),
+			}
+		};
 		Server::<AdminService>::bind(
 			"admin",
 			state.config.admin_addr.clone(),
 			drain_rx,
-			service.clone(),
+			listener_service,
 		)
 		.await
 		.map(|s| Service { s, service })
@@ -228,6 +235,8 @@ fn add_cors_layer() -> CorsLayer {
 			CONTENT_TYPE,
 			AUTHORIZATION,
 			HeaderName::from_static("x-requested-with"),
+			http::header::IF_MATCH,
+			http::header::IF_NONE_MATCH,
 		])
 		.allow_methods([
 			Method::GET,

@@ -30,12 +30,14 @@ import {
 	Sun,
 	UserRound
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/api/base';
 import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
+import { buildVersionLabel } from '@/buildVersion';
+import { preloadEditors } from '@/components/lazyEditor';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
 import { useTheme } from '@/theme';
@@ -47,6 +49,8 @@ type NavItemConfig = {
 	placeholder?: boolean;
 	groupStart?: boolean;
 	exact?: boolean;
+	// Breadcrumb omits the nav group.
+	standalone?: boolean;
 };
 
 const projectLinks = [
@@ -75,6 +79,7 @@ export function Shell() {
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
 	const { theme, toggleTheme } = useTheme();
+	useEffect(preloadEditors, []);
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
 		hasMcp: !dumpMode && (sections?.mcp ?? true),
@@ -116,7 +121,9 @@ export function Shell() {
 					<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
 					<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
 					{runtime.data?.build.version && (
-						<small title={runtime.data.build.gitRevision}>{runtime.data.build.version}</small>
+						<small title={runtime.data.build.gitRevision}>
+							{buildVersionLabel(runtime.data.build.version)}
+						</small>
 					)}
 				</Link>
 				<nav className="nav-list" aria-label="Primary">
@@ -167,7 +174,10 @@ export function Shell() {
 								className="breadcrumb"
 								aria-label="Breadcrumb"
 								separator={<ChevronRight size={14} />}
-								items={[{ title: currentGroup.title }, { title: matchedNav.label }]}
+								items={[
+									...(matchedNav.standalone ? [] : [{ title: currentGroup.title }]),
+									{ title: matchedNav.label }
+								]}
 							/>
 						)}
 					</div>
@@ -268,7 +278,7 @@ function navigationGroups(options: {
 	const groups: Array<{ title: string; items: readonly NavItemConfig[] }> = [
 		{
 			title: 'Gateway',
-			items: [{ to: '/', label: 'Home', icon: Home }]
+			items: [{ to: '/', label: 'Overview', icon: Home, standalone: true }]
 		}
 	];
 	if (!options.dumpMode) {
@@ -303,7 +313,7 @@ function navigationGroups(options: {
 							icon: Cable,
 							groupStart: true
 						},
-						{ to: '/llm/playground', label: 'Chat Playground', icon: Play }
+						{ to: '/llm/playground', label: 'LLM Playground', icon: Play }
 					]
 				: [
 						{
@@ -320,7 +330,7 @@ function navigationGroups(options: {
 				? [
 						{ to: '/mcp/servers', label: 'Servers', icon: Server },
 						{ to: '/mcp/policies', label: 'Policies', icon: ShieldCheck },
-						{ to: '/mcp/playground', label: 'Tool Playground', icon: Play }
+						{ to: '/mcp/playground', label: 'MCP Playground', icon: Play }
 					]
 				: [
 						{
@@ -386,7 +396,8 @@ function navigationGroups(options: {
 					{
 						to: '/settings',
 						label: 'Settings',
-						icon: SlidersHorizontal
+						icon: SlidersHorizontal,
+						standalone: true
 					}
 				]
 	});

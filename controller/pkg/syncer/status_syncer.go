@@ -61,6 +61,7 @@ type AgentGwStatusSyncer struct {
 	grpcRoutes         StatusSyncer[*gwv1.GRPCRoute, *gwv1.GRPCRouteStatus]
 	tcpRoutes          StatusSyncer[*gwv1.TCPRoute, *gwv1.TCPRouteStatus]
 	tlsRoutes          StatusSyncer[*gwv1.TLSRoute, *gwv1.TLSRouteStatus]
+	udpRoutes          StatusSyncer[*gwv1.UDPRoute, *gwv1.UDPRouteStatus]
 	backendTLSPolicies StatusSyncer[*gwv1.BackendTLSPolicy, gwv1.PolicyStatus]
 	xBackends          StatusSyncer[*gwxv1a1.XBackend, *gwxv1a1.BackendStatus]
 	inferencePools     StatusSyncer[*inf.InferencePool, inf.InferencePoolStatus]
@@ -150,6 +151,17 @@ func NewAgwStatusSyncer(
 			Client:         kclient.NewFilteredDelayed[*gwv1.TLSRoute](client, wellknown.TLSRouteGVR, f),
 			Build: func(om metav1.ObjectMeta, s *gwv1.TLSRouteStatus) *gwv1.TLSRoute {
 				return &gwv1.TLSRoute{
+					ObjectMeta: om,
+					Status:     *s,
+				}
+			},
+		},
+		udpRoutes: StatusSyncer[*gwv1.UDPRoute, *gwv1.UDPRouteStatus]{
+			Name:           "udpRoute",
+			ControllerName: controllerName,
+			Client:         kclient.NewFilteredDelayed[*gwv1.UDPRoute](client, wellknown.UDPRouteGVR, f),
+			Build: func(om metav1.ObjectMeta, s *gwv1.UDPRouteStatus) *gwv1.UDPRoute {
+				return &gwv1.UDPRoute{
 					ObjectMeta: om,
 					Status:     *s,
 				}
@@ -246,6 +258,7 @@ func (s *AgentGwStatusSyncer) Start(ctx context.Context) error {
 		s.grpcRoutes.Client.HasSynced,
 		s.tcpRoutes.Client.HasSynced,
 		s.tlsRoutes.Client.HasSynced,
+		s.udpRoutes.Client.HasSynced,
 		s.backendTLSPolicies.Client.HasSynced,
 		s.agentgatewayBackends.Client.HasSynced,
 		s.agentgatewayPolicies.Client.HasSynced,
@@ -289,6 +302,8 @@ func (s *AgentGwStatusSyncer) SyncStatus(ctx context.Context, resource status.Re
 		s.tlsRoutes.ApplyStatus(ctx, resource, statusObj)
 	case wellknown.TCPRouteGVK:
 		s.tcpRoutes.ApplyStatus(ctx, resource, statusObj)
+	case wellknown.UDPRouteGVK:
+		s.udpRoutes.ApplyStatus(ctx, resource, statusObj)
 	case wellknown.HTTPRouteGVK:
 		s.httpRoutes.ApplyStatus(ctx, resource, statusObj)
 	case wellknown.AgentgatewayPolicyGVK:
@@ -405,6 +420,13 @@ func (s StatusSyncer[O, S]) ApplyStatus(ctx context.Context, obj status.Resource
 			}
 		case *gwv1.TLSRouteStatus:
 			cur, ok := any(current).(*gwv1.TLSRoute)
+			if ok {
+				merged := *desired
+				merged.Parents = mergeRouteParentStatuses(s.ControllerName, cur.Status.Parents, desired.Parents)
+				mergedAny = &merged
+			}
+		case *gwv1.UDPRouteStatus:
+			cur, ok := any(current).(*gwv1.UDPRoute)
 			if ok {
 				merged := *desired
 				merged.Parents = mergeRouteParentStatuses(s.ControllerName, cur.Status.Parents, desired.Parents)

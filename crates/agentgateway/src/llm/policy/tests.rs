@@ -376,6 +376,61 @@ fn azure_empty_category_thresholds_is_valid() {
 	prompt_guard_with_azure_request(at).validate().unwrap();
 }
 
+#[cfg(test)]
+fn azure_analyze_defaults() -> AnalyzeTextConfig {
+	AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: None,
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	}
+}
+
+// An endpoint-only guard would load and silently inspect nothing.
+#[test]
+fn azure_guard_without_a_check_is_rejected() {
+	let mut pg = prompt_guard_with_azure_request(azure_analyze_defaults());
+	let RequestGuardKind::AzureContentSafety(acs) = &mut pg.request[0].kind else {
+		unreachable!()
+	};
+	acs.analyze_text = None;
+	let err = pg.validate().unwrap_err();
+	assert!(err.contains("at least one of"), "{err}");
+
+	// detectJailbreak alone is a working request guard.
+	let RequestGuardKind::AzureContentSafety(acs) = &mut pg.request[0].kind else {
+		unreachable!()
+	};
+	acs.detect_jailbreak = Some(DetectJailbreakConfig { api_version: None });
+	pg.validate().unwrap();
+}
+
+// detectJailbreak never runs on responses, so it can't be the only (or any) response check.
+#[test]
+fn azure_response_guard_requires_analyze_text_only() {
+	let response_guard = |acs| PromptGuard {
+		streaming: Default::default(),
+		request: vec![],
+		response: vec![ResponseGuard {
+			rejection: Default::default(),
+			scope: vec![],
+			kind: ResponseGuardKind::AzureContentSafety(acs),
+		}],
+	};
+	let mut acs = azure_guard_with_analyze(azure_analyze_defaults());
+	response_guard(acs.clone()).validate().unwrap();
+
+	acs.detect_jailbreak = Some(DetectJailbreakConfig { api_version: None });
+	let err = response_guard(acs.clone()).validate().unwrap_err();
+	assert!(err.contains("only supported on request guards"), "{err}");
+
+	acs.detect_jailbreak = None;
+	acs.analyze_text = None;
+	let err = response_guard(acs).validate().unwrap_err();
+	assert!(err.contains("analyzeText must be set"), "{err}");
+}
+
 #[test]
 fn azure_category_thresholds_serde_camel_case_and_unknown_rejected() {
 	let at: AnalyzeTextConfig =
@@ -4133,6 +4188,100 @@ fn test_apply_regex_response_tool_input_scope(
 	let (action, actual) = run_apply_regex_response(fmt, Action::Mask, ssn_only(), scope, input);
 	assert_eq!(action, GuardrailAction::Mask);
 	assert_eq!(actual.pointer(pointer), Some(&masked));
+}
+
+#[rstest::rstest]
+#[case::unguarded_tool_input(
+	default_response_scope(),
+	"select 1",
+	serde_json::json!({"location": "Berlin"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "Berlin"}},
+		{"type": "tool_call", "id": "call_sql", "name": "run_sql", "arguments": ["select 1"]},
+	])
+)]
+#[case::guarded_tool_input(
+	vec![ContentScope::Messages, ContentScope::ToolInput],
+	"select 1",
+	serde_json::json!({"location": "Berlin"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "Berlin"}},
+	])
+)]
+#[case::masked_tool_input(
+	vec![ContentScope::Messages, ContentScope::ToolInput],
+	"Berlin",
+	serde_json::json!({"location": "<masked>"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "<masked>"}},
+	])
+)]
+#[tokio::test]
+async fn test_translated_tool_calls_logged_after_response_guard(
+	#[case] scope: Vec<ContentScope>,
+	#[case] pattern: &str,
+	#[case] expected_input: serde_json::Value,
+	#[case] expected_logged: serde_json::Value,
+) {
+	let provider = serde_json::json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 1,
+		"model": "gpt-5",
+		"choices": [{
+			"index": 0,
+			"message": {
+				"role": "assistant",
+				"content": null,
+				"tool_calls": [
+					{"id": "call_fn", "type": "function", "function": {"name": "get_weather", "arguments": "{\"location\":\"Berlin\"}"}},
+					{"id": "call_sql", "type": "function", "function": {"name": "run_sql", "arguments": "[\"select 1\"]"}},
+				],
+			},
+			"finish_reason": "tool_calls",
+		}],
+	});
+	let bytes = bytes::Bytes::from(serde_json::to_vec(&provider).unwrap());
+	let mut resp =
+		agent_llm::conversion::completions::from_messages::translate_response(&bytes, "gpt-5").unwrap();
+	let guard = ResponseGuard {
+		rejection: Default::default(),
+		scope,
+		kind: ResponseGuardKind::Regex(RegexRules {
+			action: Action::Mask,
+			rules: vec![RegexRule::Regex {
+				pattern: regex::Regex::new(pattern).unwrap(),
+			}],
+		}),
+	};
+
+	let rejection = Policy::apply_response_prompt_guard(
+		&crate::test_helpers::policy_client(),
+		resp.as_mut(),
+		&::http::HeaderMap::new(),
+		&vec![guard],
+		None,
+		&crate::cel::LLMContext::from_llm_info(
+			agent_llm::LLMInfo::new(Default::default(), Default::default()),
+			None,
+		),
+		None,
+	)
+	.await
+	.unwrap();
+
+	assert!(rejection.is_none());
+	let body: serde_json::Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+	assert_eq!(body["content"][0]["input"], expected_input);
+	assert_eq!(body["content"].as_array().unwrap().len(), 1);
+	let logged = resp.to_llm_response(agent_llm::LogContentFields {
+		completion: false,
+		tool_calls: true,
+	});
+	assert_eq!(
+		serde_json::to_value(logged.output_messages).unwrap()[0]["content"],
+		expected_logged
+	);
 }
 
 #[cfg(test)]

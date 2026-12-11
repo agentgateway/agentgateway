@@ -12,6 +12,7 @@ import {
 import { dump } from 'js-yaml';
 import {
 	AlertTriangle,
+	ArrowLeft,
 	CheckCircle2,
 	ChevronDown,
 	Code,
@@ -90,24 +91,85 @@ export const PinRawContext = createContext<((reason: string) => void) | null>(nu
 // (with the errors shown on the form) when it is invalid.
 export const DrawerCheckContext = createContext<(() => boolean) | null>(null);
 
+// Marks the enclosing drawer as changed, for edits its own change tracking does
+// not see, such as a save in a nested drawer.
+export const DrawerChangedContext = createContext<(() => void) | null>(null);
+
+// A button that stays focusable while disabled, so keyboard users reach its reason.
+export function ReasonButton({
+	disabled,
+	reason,
+	tooltip,
+	tooltipSide,
+	className,
+	onClick,
+	...props
+}: ComponentProps<typeof Button> & {
+	// Shown and announced while disabled.
+	reason?: string;
+	// Shown while enabled.
+	tooltip?: ReactNode;
+	tooltipSide?: 'top' | 'right' | 'bottom' | 'left';
+}) {
+	const reasonId = useId();
+	const described = Boolean(disabled && reason);
+	// Without a reason there is nothing to announce, so use native disabled.
+	if (disabled && !reason) {
+		const native = <Button {...props} className={className} disabled />;
+		return tooltip ? (
+			<Tooltip content={tooltip} side={tooltipSide}>
+				{native}
+			</Tooltip>
+		) : (
+			native
+		);
+	}
+	const button = (
+		<Button
+			{...props}
+			aria-disabled={disabled || undefined}
+			aria-describedby={described ? reasonId : undefined}
+			className={[className, disabled && 'ant-btn-disabled'].filter(Boolean).join(' ') || undefined}
+			onClick={event => {
+				if (!disabled) onClick?.(event);
+			}}
+		/>
+	);
+	if (!reason && !tooltip) return button;
+	return (
+		<Tooltip content={disabled && reason ? reason : tooltip} side={tooltipSide}>
+			{button}
+			{described ? (
+				<span id={reasonId} className="visually-hidden">
+					{reason}
+				</span>
+			) : null}
+		</Tooltip>
+	);
+}
+
 // A drawer footer's primary button, which checks the form first (see
 // DrawerCheckContext).
 export function DrawerSaveButton(props: {
 	disabled?: boolean;
+	reason?: string;
 	onClick: () => void;
 	children: ReactNode;
 }) {
 	const check = useContext(DrawerCheckContext);
 	return (
-		<Button
+		<ReasonButton
 			type="primary"
 			disabled={props.disabled}
+			reason={props.reason}
+			// Footers sit at the window's right edge.
+			tooltipSide="left"
 			onClick={() => {
 				if (!check || check()) props.onClick();
 			}}
 		>
 			{props.children}
-		</Button>
+		</ReasonButton>
 	);
 }
 
@@ -338,19 +400,47 @@ export function Tooltip(props: {
 	children: ReactNode;
 	side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
-	// A zero focus/blur delay makes the trigger call flushSync from inside focus events that
-	// React fires mid-commit (a drawer focusing itself or restoring focus); a tiny delay defers it.
-	const focusDelays = { focusDelay: 0.01, blurDelay: 0.01 };
+	const [hovered, setHovered] = useState(false);
+	const [focused, setFocused] = useState(false);
+	const wrapRef = useRef<HTMLSpanElement>(null);
+	// Only keyboard focus opens it; a dialog handing focus back after a click should not.
+	useEffect(() => {
+		const wrap = wrapRef.current;
+		if (!wrap) return;
+		const onFocus = (event: FocusEvent) =>
+			setFocused((event.target as HTMLElement).matches(':focus-visible'));
+		const onBlur = () => setFocused(false);
+		// A button focused by mouse becomes focus-visible on its first key press.
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape' && (event.target as HTMLElement).matches(':focus-visible')) {
+				setFocused(true);
+			}
+		};
+		wrap.addEventListener('focusin', onFocus);
+		wrap.addEventListener('focusout', onBlur);
+		wrap.addEventListener('keydown', onKey);
+		return () => {
+			wrap.removeEventListener('focusin', onFocus);
+			wrap.removeEventListener('focusout', onBlur);
+			wrap.removeEventListener('keydown', onKey);
+		};
+	}, []);
 	return (
 		<AntTooltip
 			motion={{ motionName: '' }}
 			title={formatTooltipContent(props.content)}
 			placement={props.side ?? 'top'}
 			arrow={false}
-			trigger={['hover', 'focus']}
-			{...focusDelays}
+			trigger={['hover']}
+			open={hovered || focused}
+			onOpenChange={open => {
+				setHovered(open);
+				if (!open) setFocused(false);
+			}}
 		>
-			<span className="tooltip-wrap">{props.children}</span>
+			<span ref={wrapRef} className="tooltip-wrap">
+				{props.children}
+			</span>
 		</AntTooltip>
 	);
 }
@@ -386,6 +476,9 @@ export function Drawer(props: {
 	footer?: ReactNode | ((requestClose: () => void, dirty: boolean) => ReactNode);
 	headerActions?: ReactNode;
 	onClose: () => void;
+	// Nested drawers with onBack show a back button that returns to the drawer below.
+	onBack?: () => void;
+	backLabel?: string;
 	variant?: 'default' | 'nested';
 	dirty?: boolean;
 	saving?: boolean;
@@ -494,12 +587,20 @@ export function Drawer(props: {
 		props.raw.onChange(checked.value);
 	}
 	const [formChanged, setFormChanged] = useState(false);
+	const markChanged = useCallback(() => setFormChanged(true), []);
 	const [confirmClose, setConfirmClose] = useState(false);
 	const dirty = (props.dirty ?? formChanged) || rawEdited;
 
+	// Closing and going back both ask before discarding edits.
+	const pendingExit = useRef<(() => void) | null>(null);
+	function requestExit(exit: () => void) {
+		if (dirty && !props.saving) {
+			pendingExit.current = exit;
+			setConfirmClose(true);
+		} else exit();
+	}
 	function requestClose() {
-		if (dirty && !props.saving) setConfirmClose(true);
-		else props.onClose();
+		requestExit(props.onClose);
 	}
 
 	useEffect(() => {
@@ -543,6 +644,8 @@ export function Drawer(props: {
 
 	// A nested drawer gets its own transparent mask, so outside clicks close only it.
 	const nested = props.variant === 'nested';
+	const onBack = nested ? props.onBack : undefined;
+	// A back arrow replaces the close button; Escape and outside clicks go back one drawer.
 	return (
 		<>
 			<AntDrawer
@@ -554,8 +657,21 @@ export function Drawer(props: {
 				styles={nested ? { mask: { background: 'transparent' } } : undefined}
 				keyboard={!confirmClose}
 				closable={false}
-				title={<h3>{props.title}</h3>}
-				onClose={requestClose}
+				title={
+					<div className="drawer-title">
+						{onBack ? (
+							<Tooltip content={props.backLabel ?? 'Back'}>
+								<Button
+									aria-label={props.backLabel ?? 'Back'}
+									icon={<ArrowLeft size={17} />}
+									onClick={() => requestExit(onBack)}
+								/>
+							</Tooltip>
+						) : null}
+						<h3>{props.title}</h3>
+					</div>
+				}
+				onClose={onBack ? () => requestExit(onBack) : requestClose}
 				classNames={{
 					section: nested ? 'drawer nested' : 'drawer',
 					header: 'drawer-header',
@@ -578,9 +694,11 @@ export function Drawer(props: {
 								/>
 							</Tooltip>
 						) : null}
-						<Tooltip content="Close">
-							<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
-						</Tooltip>
+						{onBack ? null : (
+							<Tooltip content="Close">
+								<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
+							</Tooltip>
+						)}
 					</div>
 				}
 				footer={
@@ -624,9 +742,11 @@ export function Drawer(props: {
 						</div>
 					) : (
 						<PinRawContext.Provider value={props.raw ? pinRaw : null}>
-							<FieldErrorsContext.Provider value={fieldErrors}>
-								{props.children}
-							</FieldErrorsContext.Provider>
+							<DrawerChangedContext.Provider value={markChanged}>
+								<FieldErrorsContext.Provider value={fieldErrors}>
+									{props.children}
+								</FieldErrorsContext.Provider>
+							</DrawerChangedContext.Provider>
 						</PinRawContext.Provider>
 					)}
 					{rawBlocked && rawText === null ? (
@@ -662,7 +782,7 @@ export function Drawer(props: {
 					onCancel={() => setConfirmClose(false)}
 					onConfirm={() => {
 						setConfirmClose(false);
-						props.onClose();
+						(pendingExit.current ?? props.onClose)();
 					}}
 				>
 					<p>Your changes have not been saved and will be lost.</p>

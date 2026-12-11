@@ -2210,6 +2210,7 @@ async fn test_openapi_from_url() {
 			condition: None,
 			spec: local_target_spec,
 			policies: None,
+			list_cache: None,
 		})],
 		stateful_mode: McpStatefulMode::Stateful,
 		prefix_mode: None,

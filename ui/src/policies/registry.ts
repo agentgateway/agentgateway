@@ -1,16 +1,30 @@
 import {
 	Activity,
 	Braces,
+	Cable,
 	CircuitBoard,
+	Clock3,
+	Cookie,
 	FileKey2,
 	Fingerprint,
+	FoldVertical,
+	Globe,
+	Hourglass,
 	KeyRound,
+	Layers,
 	LockKeyhole,
+	Magnet,
+	Plug,
+	Repeat,
 	ScrollText,
-	Shield,
+	Send,
+	Server,
+	ShieldAlert,
 	ShieldCheck,
 	SlidersHorizontal,
 	Timer,
+	UserLock,
+	Wand,
 	Workflow
 } from 'lucide-react';
 import type { ComponentType } from 'react';
@@ -24,12 +38,24 @@ export const policyUi: Partial<
 			title: string;
 			icon: ComponentType<{ size?: number }>;
 			customEditor?:
+				| 'sessionAffinity'
+				| 'backendTunnel'
+				| 'backendTLS'
+				| 'http'
+				| 'tcp'
+				| 'delay'
+				| 'concurrencyLimit'
+				| 'basicAuth'
 				| 'accessLog'
 				| 'authorization'
 				| 'backendAuth'
+				| 'buffer'
+				| 'compression'
 				| 'cors'
+				| 'directResponse'
 				| 'extAuthz'
 				| 'extProc'
+				| 'health'
 				| 'jwtAuth'
 				| 'localRateLimit'
 				| 'mcpAuthentication'
@@ -37,6 +63,8 @@ export const policyUi: Partial<
 				| 'mcpGuardrails'
 				| 'oidc'
 				| 'remoteRateLimit'
+				| 'retry'
+				| 'timeout'
 				| 'tracing'
 				| 'transformations';
 		}
@@ -54,8 +82,16 @@ export const policyUi: Partial<
 		icon: LockKeyhole,
 		customEditor: 'backendAuth'
 	},
-	basicAuth: { title: 'Basic auth', icon: LockKeyhole },
+	backendTLS: { title: 'Backend TLS', icon: FileKey2, customEditor: 'backendTLS' },
+	backendTunnel: { title: 'Backend tunnel', icon: Cable, customEditor: 'backendTunnel' },
+	basicAuth: { title: 'Basic auth', icon: UserLock, customEditor: 'basicAuth' },
+	buffer: { title: 'Buffer', icon: Server, customEditor: 'buffer' },
+	compression: { title: 'Compression', icon: FoldVertical, customEditor: 'compression' },
+	concurrencyLimit: { title: 'Concurrency limit', icon: Layers, customEditor: 'concurrencyLimit' },
 	cors: { title: 'CORS', icon: Workflow, customEditor: 'cors' },
+	csrf: { title: 'CSRF', icon: Cookie },
+	delay: { title: 'Delay', icon: Hourglass, customEditor: 'delay' },
+	directResponse: { title: 'Direct response', icon: Send, customEditor: 'directResponse' },
 	extAuthz: {
 		title: 'External authz',
 		icon: CircuitBoard,
@@ -66,6 +102,9 @@ export const policyUi: Partial<
 		icon: SlidersHorizontal,
 		customEditor: 'extProc'
 	},
+	guardrails: { title: 'Guardrails', icon: ShieldAlert },
+	health: { title: 'Health', icon: Activity, customEditor: 'health' },
+	http: { title: 'HTTP', icon: Globe, customEditor: 'http' },
 	jwtAuth: { title: 'JWT auth', icon: FileKey2, customEditor: 'jwtAuth' },
 	localRateLimit: {
 		title: 'Local rate limit',
@@ -84,7 +123,7 @@ export const policyUi: Partial<
 	},
 	mcpGuardrails: {
 		title: 'MCP guardrails',
-		icon: Shield,
+		icon: ShieldAlert,
 		customEditor: 'mcpGuardrails'
 	},
 	oidc: { title: 'OIDC', icon: Fingerprint, customEditor: 'oidc' },
@@ -93,10 +132,14 @@ export const policyUi: Partial<
 		icon: Braces,
 		customEditor: 'remoteRateLimit'
 	},
+	retry: { title: 'Retry', icon: Repeat, customEditor: 'retry' },
+	sessionAffinity: { title: 'Session affinity', icon: Magnet, customEditor: 'sessionAffinity' },
+	tcp: { title: 'TCP', icon: Plug, customEditor: 'tcp' },
+	timeout: { title: 'Timeout', icon: Clock3, customEditor: 'timeout' },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
 	transformations: {
 		title: 'Transformations',
-		icon: Shield,
+		icon: Wand,
 		customEditor: 'transformations'
 	}
 };

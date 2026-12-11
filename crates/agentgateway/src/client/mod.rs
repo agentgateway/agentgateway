@@ -43,6 +43,9 @@ impl Debug for Client {
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectTimeout(pub Duration);
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DynamicBackendAddressValidation;
+
 pub struct Call {
 	pub req: http::Request,
 	pub target: Target,
@@ -91,6 +94,8 @@ pub struct TunnelConfig {
 	pub token: Option<HeaderValue>,
 	pub connect_headers: Vec<(HeaderName, HeaderValue)>,
 	pub connect: bool,
+	/// The proxy target came from a dynamic backend, so loopback destinations are rejected unless allowed.
+	pub dynamic_backend: bool,
 }
 
 /// The role this agentgateway is acting as when originating an HBONE CONNECT.
@@ -341,7 +346,7 @@ async fn dial(
 	backend: &crate::BackendConfig,
 ) -> Result<Socket, http::Error> {
 	match target {
-		Target::UnixSocket(uds) => Socket::dial_unix(uds, backend)
+		Target::UnixSocket(uds) => Socket::dial_unix(uds)
 			.await
 			.map_err(crate::http::Error::new),
 		_ => Socket::dial(ep, backend)
@@ -374,24 +379,17 @@ impl Connector {
 		let stream = match transport {
 			Transport::Plain(_) => {
 				let mut backend_config = (*self.backend_config).clone();
-				if let Some(tcp) = tcp.as_ref() {
-					if let Some(connect_timeout) = tcp.connect_timeout {
-						backend_config.connect_timeout = connect_timeout;
-					}
-					if let Some(keepalives) = tcp.keepalives.as_ref() {
-						backend_config.keepalives = keepalives.clone();
-					}
+				if let Some(keepalives) = tcp.as_ref().and_then(|tcp| tcp.keepalives.as_ref()) {
+					backend_config.keepalives = keepalives.clone();
 				}
 				dial(&target, ep, &backend_config).await?
 			},
 			Transport::Tunnel(_, tcfg) if tcfg.connect || tls.is_some() || !http => {
 				// Use CONNECT when required by the transport or explicitly configured.
 				let proxy_dst = self
-					// Never skip resolution for the actually proxy itself
-					.resolve_target(false, &tcfg.target)
+					.resolve_tunnel_proxy(&tcfg)
 					.await
-					.map_err(crate::http::Error::new)?
-					.socket_addr();
+					.map_err(crate::http::Error::new)?;
 				let dest = target.to_string();
 				// This is recursive but bounded: we cannot even tunnel to a tunnel
 				let con = Box::pin(self.connect(tcfg.target, proxy_dst, *tcfg.connection, false)).await?;
@@ -411,11 +409,9 @@ impl Connector {
 			Transport::Tunnel(_, tcfg) => {
 				// Tunnel case two: use absolute form for plaintext HTTP
 				let proxy_dst = self
-					// Never skip resolution for the actually proxy itself
-					.resolve_target(false, &tcfg.target)
+					.resolve_tunnel_proxy(&tcfg)
 					.await
-					.map_err(crate::http::Error::new)?
-					.socket_addr();
+					.map_err(crate::http::Error::new)?;
 				debug!("connected to tunnel proxy (HTTP)");
 				// This is recursive but bounded: we cannot even tunnel to a tunnel
 				let mut socket =
@@ -520,6 +516,18 @@ impl Connector {
 		Ok(socket)
 	}
 
+	async fn resolve_tunnel_proxy(&self, tcfg: &TunnelConfig) -> Result<SocketAddr, ProxyError> {
+		// Never skip resolution for the actual proxy itself
+		let resolution = self.resolve_target(false, &tcfg.target).await?;
+		if tcfg.dynamic_backend && !self.backend_config.allow_dynamic_loopback {
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
+		}
+		Ok(resolution.socket_addr())
+	}
+
 	async fn resolve_target(
 		&self,
 		skip_resolution: bool,
@@ -596,6 +604,7 @@ fn check_dynamic_backend_resolution(
 ) -> Result<(), ProxyError> {
 	match resolution {
 		TargetResolution::Resolved(address) => check_dynamic_backend_address(address, blocked_cidrs),
+		// The next hop owns resolution and authorization for deferred targets; local DNS cannot constrain its destination.
 		TargetResolution::Deferred => Ok(()),
 	}
 }
@@ -659,6 +668,10 @@ impl Client {
 	}
 
 	pub async fn simple_call(&self, req: http::Request) -> Result<http::Response, ProxyError> {
+		let dynamic_backend = req
+			.extensions()
+			.get::<DynamicBackendAddressValidation>()
+			.is_some();
 		let host = req
 			.uri()
 			.host()
@@ -696,7 +709,7 @@ impl Client {
 					max_connection_duration: None,
 					backend: None,
 				},
-				dynamic_backend: false,
+				dynamic_backend,
 			})
 			.await
 	}
@@ -736,12 +749,7 @@ impl Client {
 
 			"started"
 		);
-		let upstream = self
-			.connector
-			.clone()
-			.connect(target, dest, connection, false)
-			.await
-			.map_err(ProxyError::UpstreamTCPCallFailed)?;
+		let upstream = self.connect_unpooled(target, dest, connection).await?;
 
 		agent_core::copy::copy_bidirectional(source, upstream, &agent_core::copy::ConnectionResult {})
 			.await
@@ -764,6 +772,26 @@ impl Client {
 		Ok(())
 	}
 
+	pub async fn resolve(
+		&self,
+		target: &Target,
+		dynamic_backend: bool,
+	) -> Result<SocketAddr, ProxyError> {
+		let resolution = self.connector.resolve_target(false, target).await?;
+		if dynamic_backend && !self.allow_dynamic_loopback {
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.connector.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
+		}
+		match resolution {
+			TargetResolution::Resolved(addr) => Ok(addr),
+			TargetResolution::Deferred => Err(ProxyError::ProcessingString(format!(
+				"target {target} cannot be resolved to a socket address"
+			))),
+		}
+	}
+
 	pub async fn connect_raw(
 		&self,
 		target: Target,
@@ -781,12 +809,33 @@ impl Client {
 			)?;
 		}
 		let dest = resolution.socket_addr();
-		self
-			.connector
-			.clone()
-			.connect(target, dest, connection, false)
-			.await
-			.map_err(ProxyError::UpstreamTCPCallFailed)
+		self.connect_unpooled(target, dest, connection).await
+	}
+
+	/// Establishes a connection outside the pool, bounded by the connect timeout that the pool
+	/// applies to its own connections.
+	async fn connect_unpooled(
+		&self,
+		target: Target,
+		dest: SocketAddr,
+		connection: ConnectionConfig,
+	) -> Result<Socket, ProxyError> {
+		let timeout = connection
+			.tcp
+			.as_ref()
+			.and_then(|tcp| tcp.connect_timeout)
+			.unwrap_or(self.connector.backend_config.connect_timeout);
+		let mut connector = self.connector.clone();
+		let connect = connector.connect(target, dest, connection, false);
+		match tokio::time::timeout(timeout, connect).await {
+			Ok(res) => res.map_err(ProxyError::UpstreamTCPCallFailed),
+			Err(_) => Err(ProxyError::UpstreamTCPCallFailed(http::Error::new(
+				std::io::Error::new(
+					std::io::ErrorKind::TimedOut,
+					format!("connection establishment timed out after {timeout:?}"),
+				),
+			))),
+		}
 	}
 
 	pub fn call(
@@ -894,9 +943,7 @@ impl Client {
 			let call = client.request(req.map(http::Body::into_boxed));
 
 			let map_error = |err: agent_pool::Error| {
-				if err.is_connect_timeout() {
-					ProxyError::UpstreamCallTimeout
-				} else if connect_tunnel::is_stale_assignment(&err) {
+				if connect_tunnel::is_stale_assignment(&err) {
 					ProxyError::StaleAssignment
 				} else {
 					ProxyError::UpstreamCallFailed(err)

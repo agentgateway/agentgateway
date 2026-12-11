@@ -33,7 +33,7 @@ import { providerLabel } from '@/config';
 import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy, waitForLlmCors } from '@/cors';
 import { hasKeyValue, keyLabel } from '@/credentialDisplay';
-import { llmPlaygroundEndpoint, mcpPlaygroundEndpoint } from '@/gatewayUrls';
+import { isSameOriginUrl, llmGatewayOrigin, mcpPlaygroundEndpoint } from '@/gatewayUrls';
 import {
 	useConfigResourcesByKind,
 	useLlmClientData,
@@ -51,6 +51,7 @@ import {
 	resolveModelName,
 	wildcardMatchesModel
 } from '@/modelResolution';
+import { formatUsd } from '@/pages/analytics/formatUsd';
 import type { CorsPolicy, LlmModel, LlmProvider, ProviderName } from '@/types';
 
 type ChatMessage = {
@@ -109,6 +110,8 @@ const storageKeys = {
 	selectedKey: 'playgroundSelectedKeyRef'
 };
 
+const maxToolRounds = 50;
+
 const legacySecretStorageKeys = [
 	'playgroundSelectedKey',
 	'playgroundSystemMessage',
@@ -158,8 +161,11 @@ export function PlaygroundPage() {
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
 	const [model, setModel] = useState(() => queryModel() ?? storedModel);
 	const endpoints = runtime.data?.config?.endpoints;
-	const llmEndpoint = llmPlaygroundEndpoint(endpoints?.llm);
-	const llmBaseUrl = llmEndpoint.baseUrl;
+	const derivedLlmBaseUrl = llmGatewayOrigin(endpoints?.llm);
+	const [baseUrlOverride, setBaseUrlOverride] = useState('');
+	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
+	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
+	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
 	const [apiKeyMode, setApiKeyMode] = useState<'saved' | 'raw'>(() => storedApiKeyMode());
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
@@ -228,7 +234,7 @@ export function PlaygroundPage() {
 	const needsCors =
 		applyCors.isPending ||
 		applyCors.isError ||
-		(llmPolicyQuery.data && !llmEndpoint.sameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
+		(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
 	const needsMcpCors =
 		mcpEnabled && mcpCors && !mcpEndpoint.sameOrigin
 			? corsNeedsUpdate(mcpCors.policy, 'mcp')
@@ -242,6 +248,7 @@ export function PlaygroundPage() {
 		apiKeyMode,
 		virtualKeysCount: rawVirtualKeys.length
 	});
+	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
 	if (applyCors.isPending || applyCors.isError)
 		sendBlockers.push('Waiting for the LLM CORS policy.');
 	const corsSaving = upsertPolicy.isPending || applyCors.isPending;
@@ -359,56 +366,71 @@ export function PlaygroundPage() {
 				mcpEnabled && availableMcpTools.length > 0
 					? availableMcpTools.map(toolToOpenAiFunction)
 					: undefined;
-			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'active' },
-				{ label: 'Waiting for model response', state: 'pending' }
-			]);
-			const started = performance.now();
-			const response = await sendChatCompletion({
-				baseUrl: llmBaseUrl,
-				model: requestModel,
-				apiKey: selectedKeyValue,
-				messages: toOpenAiMessages(outboundMessages),
-				tools,
-				headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
-			});
-			const firstLatencyMs = Math.round(performance.now() - started);
-			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'done' },
-				{ label: 'Waiting for model response', state: 'done' }
-			]);
-			const toolCalls = extractToolCalls(response);
-			if (mcpEnabled && toolCalls.length > 0) {
-				const assistantMessage: ChatMessage = {
-					role: 'assistant',
-					content: assistantContent(response),
-					tool_calls: toolCalls,
-					meta: responseMeta(
-						response,
-						requestModel,
-						selectedCatalogProvider ?? undefined,
-						firstLatencyMs
-					),
-					raw: response
-				};
-				setMessages(current => [...current, userChatMessage, assistantMessage]);
+			let conversationMessages = outboundMessages;
+			let userMessageAppended = false;
+			const appendMessages = (...added: ChatMessage[]) => {
+				if (userMessageAppended) {
+					setMessages(current => [...current, ...added]);
+					return;
+				}
+				setMessages(current => [...current, userChatMessage, ...added]);
 				setPrompt('');
+				userMessageAppended = true;
+			};
+			const baseSteps: RunStep[] = [
+				{ label: 'Preparing request', state: 'done' },
+				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : [])
+			];
+			for (let round = 1; ; round++) {
+				const requestLabel =
+					round === 1 ? 'Sending chat completion' : `Sending tool results (round ${round})`;
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
+					...baseSteps,
+					{ label: requestLabel, state: 'active' },
+					{ label: 'Waiting for model response', state: 'pending' }
+				]);
+				const started = performance.now();
+				const response = await sendChatCompletion({
+					baseUrl: llmBaseUrl,
+					model: requestModel,
+					apiKey: selectedKeyValue,
+					messages: toOpenAiMessages(conversationMessages),
+					tools,
+					headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
+				});
+				const meta = responseMeta(
+					response,
+					requestModel,
+					selectedCatalogProvider ?? undefined,
+					Math.round(performance.now() - started)
+				);
+				const responseSteps: RunStep[] = [
+					...baseSteps,
+					{ label: requestLabel, state: 'done' },
+					{ label: 'Waiting for model response', state: 'done' }
+				];
+				const toolCalls = extractToolCalls(response);
+				if (!mcpEnabled || toolCalls.length === 0 || round > maxToolRounds) {
+					setRunSteps(responseSteps);
+					appendMessages({
+						role: 'assistant',
+						content: assistantText(response),
+						meta,
+						raw: response
+					});
+					if (toolCalls.length > 0 && round > maxToolRounds) {
+						setError(`Stopped after ${maxToolRounds} consecutive MCP tool rounds.`);
+					}
+					break;
+				}
+				setRunSteps([
+					...responseSteps,
 					{
 						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
 						state: 'active'
-					},
-					{ label: 'Sending tool results', state: 'pending' },
-					{ label: 'Waiting for final response', state: 'pending' }
+					}
 				]);
-				const executions = await executeToolCalls(
+				const executionResult = await executeToolCalls(
 					toolCalls,
 					availableMcpTools,
 					derivedMcpBaseUrl,
@@ -416,7 +438,15 @@ export function PlaygroundPage() {
 					selectedKeyValue,
 					setMcpSessionId
 				);
-				const toolMessages: ChatMessage[] = executions.map(execution => ({
+				activeMcpSessionId = executionResult.sessionId;
+				const assistantMessage: ChatMessage = {
+					role: 'assistant',
+					content: assistantContent(response),
+					tool_calls: toolCalls,
+					meta,
+					raw: response
+				};
+				const toolMessages: ChatMessage[] = executionResult.executions.map(execution => ({
 					role: 'tool',
 					tool_call_id: execution.call.id,
 					name: execution.tool?.functionName ?? execution.call.function?.name,
@@ -424,71 +454,8 @@ export function PlaygroundPage() {
 					arguments: execution.arguments,
 					raw: execution.result
 				}));
-				setMessages(current => [...current, ...toolMessages]);
-				const followUpMessages = [...outboundMessages, assistantMessage, ...toolMessages];
-				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
-					{
-						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
-						state: 'done'
-					},
-					{ label: 'Sending tool results', state: 'active' },
-					{ label: 'Waiting for final response', state: 'pending' }
-				]);
-				const finalStarted = performance.now();
-				const finalResponse = await sendChatCompletion({
-					baseUrl: llmBaseUrl,
-					model: requestModel,
-					apiKey: selectedKeyValue,
-					messages: toOpenAiMessages(followUpMessages),
-					tools,
-					headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
-				});
-				const finalLatencyMs = Math.round(performance.now() - finalStarted);
-				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
-					{
-						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
-						state: 'done'
-					},
-					{ label: 'Sending tool results', state: 'done' },
-					{ label: 'Waiting for final response', state: 'done' }
-				]);
-				setMessages(current => [
-					...current,
-					{
-						role: 'assistant',
-						content: assistantText(finalResponse),
-						meta: responseMeta(
-							finalResponse,
-							requestModel,
-							selectedCatalogProvider ?? undefined,
-							finalLatencyMs
-						),
-						raw: finalResponse
-					}
-				]);
-			} else {
-				setMessages(current => [
-					...current,
-					userChatMessage,
-					{
-						role: 'assistant',
-						content: assistantText(response),
-						meta: responseMeta(
-							response,
-							requestModel,
-							selectedCatalogProvider ?? undefined,
-							firstLatencyMs
-						),
-						raw: response
-					}
-				]);
-				setPrompt('');
+				appendMessages(assistantMessage, ...toolMessages);
+				conversationMessages = [...conversationMessages, assistantMessage, ...toolMessages];
 			}
 		} catch (err) {
 			setRunSteps(current =>
@@ -583,6 +550,21 @@ export function PlaygroundPage() {
 						<h3>Configuration</h3>
 					</div>
 					<div className="playground-setup-bar">
+						<div className="playground-control-row">
+							<Field
+								label="Gateway base URL"
+								hint="Requests are sent to /v1/chat/completions under this URL."
+							>
+								<Input
+									value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
+									onChange={event => {
+										setBaseUrlTouched(true);
+										setBaseUrlOverride(event.target.value);
+									}}
+									placeholder={derivedLlmBaseUrl}
+								/>
+							</Field>
+						</div>
 						<div className="playground-control-row">
 							<FieldGroup label="Model">
 								<Dropdown
@@ -880,7 +862,7 @@ function MessageMetaChips(props: { meta: MessageMeta }) {
 		props.meta.cost !== undefined
 			? {
 					key: 'cost',
-					label: formatCost(props.meta.cost),
+					label: formatUsd(props.meta.cost),
 					icon: <Braces size={13} />
 				}
 			: null
@@ -1125,7 +1107,7 @@ async function executeToolCalls(
 		}
 		executions.push({ call, tool, arguments: args, result: response.body });
 	}
-	return executions;
+	return { executions, sessionId: activeSessionId };
 }
 
 function parseToolArguments(value: string | undefined) {
@@ -1195,15 +1177,6 @@ function formatTokenMeta(meta: MessageMeta) {
 		return `${formatNumber(meta.inputTokens ?? 0)} in · ${formatNumber(meta.outputTokens ?? 0)} out`;
 	}
 	return `${formatNumber(meta.totalTokens ?? 0)} tokens`;
-}
-
-function formatCost(value: number) {
-	return new Intl.NumberFormat(undefined, {
-		style: 'currency',
-		currency: 'USD',
-		minimumFractionDigits: 2,
-		maximumFractionDigits: 2
-	}).format(value);
 }
 
 function truncateOneLine(value: string, max: number) {

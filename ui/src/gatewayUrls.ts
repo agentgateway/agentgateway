@@ -35,6 +35,21 @@ export function llmGatewayOrigin(endpoint: RuntimeEndpoint | undefined) {
 	return sameOrigin ? `${window.location.origin}${baseUrl}` : baseUrl;
 }
 
+export function mcpGatewayUrl(endpoint: RuntimeEndpoint | undefined, path = '/mcp') {
+	const { baseUrl, sameOrigin } = mcpPlaygroundEndpoint(endpoint, path);
+	return sameOrigin ? `${window.location.origin}${baseUrl}` : baseUrl;
+}
+
+export function isSameOriginUrl(url: string) {
+	const trimmed = url.trim();
+	if (!trimmed) return true;
+	try {
+		return new URL(trimmed, window.location.origin).origin === window.location.origin;
+	} catch {
+		return false;
+	}
+}
+
 // The runtime resolves endpoints from the effective config. The defaults stand in until it has
 // loaded, and for a surface the config does not set.
 function playgroundEndpoint(

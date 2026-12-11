@@ -63,7 +63,8 @@ pub mod from_messages {
 	use types::completions::typed as completions;
 	use types::messages::typed as messages;
 
-	use crate::conversion::ir;
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::parse::sse::SseJsonEvent;
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, logged_response_parsing, types};
@@ -77,8 +78,8 @@ pub mod from_messages {
 		req: &types::messages::Request,
 	) -> Result<types::completions::typed::Request, AIError> {
 		let mut dropped = ir::Drops::logged("messages request fields not sent to completions");
-		let request = ir::messages::request::parse(req, &mut dropped)?;
-		ir::completions::request::render(request, &mut dropped)
+		let request = req.into_ir(&mut dropped)?;
+		completions::Request::from_ir(request, (Default::default(), &mut dropped))
 	}
 
 	pub fn translate_response(bytes: &Bytes, model: &str) -> Result<Box<dyn ResponseType>, AIError> {
@@ -94,16 +95,27 @@ pub mod from_messages {
 				.completion_tokens_details
 				.as_ref()
 				.and_then(|d| d.reasoning_tokens),
+			// Messages has fewer tiers, so price at the one OpenAI reported.
+			service_tier: resp.service_tier.as_ref().map(|tier| tier.as_str().into()),
 			..Default::default()
 		});
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons = resp.finish_reasons();
+		let tool_calls = types::completions::typed_tool_calls(&resp);
 		let anthropic = translate_response_internal(resp)?;
+		let finish_reason = anthropic
+			.stop_reason
+			.as_ref()
+			.and_then(crate::types::serialize_str);
 		Ok(Box::new(super::super::ProviderResponse {
 			response: anthropic,
 			usage: provider_usage,
 			id,
 			finish_reasons,
+			tool_calls: ToolCallSource::Provider {
+				tool_calls,
+				finish_reason,
+			},
 		}))
 	}
 
@@ -130,8 +142,10 @@ pub mod from_messages {
 		resp: completions::Response,
 	) -> Result<messages::MessagesResponse, AIError> {
 		let mut dropped = ir::Drops::logged("completions reply fields not sent to messages");
-		let reply = ir::completions::reply::parse(resp, &mut dropped)?;
-		Ok(ir::messages::reply::render(reply))
+		let reply = resp.into_ir(&mut dropped)?;
+		let Ok(response) =
+			messages::MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+		Ok(response)
 	}
 
 	pub fn translate_stream(
@@ -459,11 +473,15 @@ pub mod from_messages {
 				SseJsonEvent::Data(Ok(f)) => {
 					if !state.sent_message_start {
 						state.sent_message_start = true;
+						let mut message = messages::MessagesResponse::start(f.id.clone(), f.model.clone());
+						message.usage.speed = f
+							.service_tier
+							.as_ref()
+							.and_then(ir::completions::read_speed)
+							.map(messages::Speed::from);
 						push_event(
 							&mut events,
-							messages::MessagesStreamEvent::MessageStart {
-								message: messages::MessagesResponse::start(f.id.clone(), f.model.clone()),
-							},
+							messages::MessagesStreamEvent::MessageStart { message },
 						);
 
 						log.update(|r| {
@@ -798,9 +816,9 @@ pub fn passthrough_stream(
 								r.response.response_id = Some(strng::new(&f.id));
 							}
 							if r.response.service_tier.is_none()
-								&& let Some(tier) = f.service_tier.as_deref()
+								&& let Some(tier) = &f.service_tier
 							{
-								r.response.service_tier = Some(tier.into());
+								r.response.service_tier = Some(tier.as_str().into());
 							}
 						});
 						if let Some(u) = f.usage {

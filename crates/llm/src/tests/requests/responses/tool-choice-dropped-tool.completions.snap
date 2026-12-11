@@ -15,22 +15,7 @@ info:
   input: Apply the fix.
 ---
 {
-  "request": {
-    "messages": [
-      {
-        "role": "user",
-        "content": [
-          {
-            "type": "text",
-            "text": "Apply the fix."
-          }
-        ]
-      }
-    ],
-    "model": "gpt-4o",
-    "max_completion_tokens": 128,
-    "stream": false
-  },
+  "error": "unsupported conversion: tool_choice requires a tool that completions cannot send",
   "parsed": {
     "input_format": "Responses",
     "cache_convention": "InputIncludesCache",

@@ -109,7 +109,7 @@
       ]
     },
     "ui": {
-      "description": "ui defines settings for how the UI and UI backend is exposed. By default, the UI is exposed only\non the admin interface (typically localhost:15000). This setting allows attaching to `gateways`\nto serve externally, as well as attaching policies to UI traffic.\nIt is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.",
+      "description": "ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`\nand optionally applying policies to UI traffic.\nIt is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.",
       "anyOf": [
         {
           "$ref": "#/$defs/LocalUIConfig"
@@ -268,7 +268,7 @@
           ]
         },
         "eccCurve": {
-          "description": "Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf\ncertificates. Defaults to P256.",
+          "description": "Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf\ncertificates. Defaults to P384.",
           "anyOf": [
             {
               "$ref": "#/$defs/EccCurve"
@@ -1693,7 +1693,8 @@
           "enum": [
             "HTTP",
             "TLS",
-            "TCP"
+            "TCP",
+            "UDP"
           ]
         },
         {
@@ -1730,7 +1731,7 @@
           ]
         },
         "protocol": {
-          "description": "Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.",
+          "description": "Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.",
           "$ref": "#/$defs/LocalListenerProtocol"
         },
         "tls": {
@@ -1764,6 +1765,16 @@
             "$ref": "#/$defs/LocalTCPRoute"
           }
         },
+        "udpRoutes": {
+          "description": "UDP routes attached directly to this listener.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LocalUDPRoute"
+          }
+        },
         "policies": {
           "description": "Gateway-level policies applied to all traffic on this listener.",
           "anyOf": [
@@ -1785,6 +1796,7 @@
         "HTTPS",
         "TLS",
         "TCP",
+        "UDP",
         "HBONE"
       ]
     },
@@ -3496,14 +3508,14 @@
           ]
         },
         "root": {
-          "description": "Root certificate bundle used to verify the backend certificate.",
+          "description": "Root certificate bundle used to verify the backend certificate. If unset, the system trust\nstore is used.",
           "type": [
             "string",
             "null"
           ]
         },
         "hostname": {
-          "description": "Server name to use for TLS verification and SNI.",
+          "description": "Server name to use for TLS verification and SNI. If unset, the backend hostname is used.",
           "type": [
             "string",
             "null"
@@ -3871,7 +3883,7 @@
                   "type": "string"
                 },
                 "prefix": {
-                  "description": "Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.",
+                  "description": "Text before the credential in the header value, such as `Bearer ` or `Basic `.",
                   "type": [
                     "string",
                     "null"
@@ -3953,7 +3965,7 @@
     "GcpAuth": {
       "anyOf": [
         {
-          "description": "Fetch an id token",
+          "description": "Fetch an ID token, for services that verify the caller's identity, such as Cloud Run and IAP.",
           "type": "object",
           "properties": {
             "type": {
@@ -3967,7 +3979,7 @@
               ]
             },
             "credential": {
-              "description": "ADC-compatible Google credential JSON. If not set, ambient credentials are used.",
+              "description": "ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FileOrInline"
@@ -3984,7 +3996,7 @@
           ]
         },
         {
-          "description": "Fetch an access token",
+          "description": "Fetch an OAuth access token, for Google Cloud APIs.",
           "type": "object",
           "properties": {
             "type": {
@@ -3999,7 +4011,7 @@
               "default": null
             },
             "credential": {
-              "description": "ADC-compatible Google credential JSON. If not set, ambient credentials are used.",
+              "description": "ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FileOrInline"
@@ -4210,6 +4222,7 @@
               "unevaluatedProperties": false,
               "oneOf": [
                 {
+                  "description": "A service principal authenticated with a client secret.",
                   "type": "object",
                   "properties": {
                     "clientSecret": {
@@ -4238,12 +4251,14 @@
                   ]
                 },
                 {
+                  "description": "The system-assigned managed identity, or a user-assigned one.",
                   "type": "object",
                   "properties": {
                     "managedIdentity": {
                       "type": "object",
                       "properties": {
                         "userAssignedIdentity": {
+                          "description": "The user-assigned identity to use. When unset, the system-assigned identity is used.",
                           "anyOf": [
                             {
                               "$ref": "#/$defs/AzureUserAssignedIdentity"
@@ -4262,6 +4277,7 @@
                   ]
                 },
                 {
+                  "description": "Federated credentials from Kubernetes workload identity.",
                   "type": "object",
                   "properties": {
                     "workloadIdentity": {
@@ -4281,7 +4297,7 @@
           ]
         },
         {
-          "description": "Use implicit Azure auth. Note that this is for developer use-cases only!",
+          "description": "Use local developer tools, such as the Azure CLI. For development only.",
           "type": "object",
           "properties": {
             "developerImplicit": {
@@ -4374,6 +4390,23 @@
           "additionalProperties": true,
           "default": {}
         },
+        "claimExpressions": {
+          "description": "Per-request claims from CEL over the request, keyed by claim name\n(e.g. `jwt.sub` from frontend JWT validation). Results may be any JSON\nvalue; names must not appear in `claims`, and `iat`/`exp`/`nbf` are reserved.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          },
+          "default": {}
+        },
+        "requiredClaims": {
+          "description": "Claims that must be present; a required expression claim that fails or\nyields null rejects the request. Static claims are always present, even if null.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "ttl": {
           "description": "Token lifetime used for `exp`. Defaults to 300s.",
           "type": [
@@ -4410,7 +4443,7 @@
       ]
     },
     "OAuthTokenExchangeAuth": {
-      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
+      "description": "Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token\nendpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.",
       "type": "object",
       "properties": {
         "policies": {
@@ -4824,6 +4857,7 @@
       "additionalProperties": false
     },
     "CrossAppAccessAuth": {
+      "description": "Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity\nprovider exchanges their ID token for an identity assertion, which the resource authorization\nserver then exchanges for the backend access token.",
       "type": "object",
       "properties": {
         "identityProvider": {
@@ -7503,6 +7537,14 @@
           },
           "default": []
         },
+        "authorizationParams": {
+          "description": "Additional query parameters for the authorization request, for example\n`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the\ngateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
         "sessionTtl": {
           "description": "Lifetime of the browser session cookie. Defaults to 7 days.\nThe effective expiry is capped at the ID token's `exp`.",
           "type": [
@@ -9614,6 +9656,17 @@
               "type": "null"
             }
           ]
+        },
+        "listCache": {
+          "description": "Caching for list responses that the server does not mark as cacheable for everyone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpListCache"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -9870,6 +9923,25 @@
             "openapi"
           ]
         }
+      ]
+    },
+    "McpListCache": {
+      "description": "Caching for list pages (`tools/list`, `prompts/list`, ...) that the server does not mark as\ncacheable for everyone: responses with `private` cache scope, `ttlMs: 0`, or no `ttlMs`.\n`ttlMs: 0` is what most SDKs send by default, so it is treated like a missing hint.\nPages the server marks `public` with a positive `ttlMs` are always cached for that TTL.",
+      "type": "object",
+      "properties": {
+        "ttl": {
+          "description": "How long to cache a response. Capped by the server's `ttlMs` when it is positive.",
+          "type": "string"
+        },
+        "key": {
+          "description": "CEL expression identifying who may share a cached response. Requests that evaluate to the\nsame string share entries; responses are not cached for requests where it does not\nevaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value\nsuch as a request header lets any client read another user's cached list. To share entries\nacross all requests, use a constant string such as `\"'all'\"`.",
+          "$ref": "#/$defs/Expression"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ttl",
+        "key"
       ]
     },
     "McpStatefulMode": {
@@ -11066,6 +11138,138 @@
       },
       "additionalProperties": false
     },
+    "LocalUDPRoute": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifying this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "namespace": {
+          "description": "Namespace scoping this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ruleName": {
+          "description": "Specific rule within this route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "backends": {
+          "description": "Weighted backends this UDP route forwards traffic to.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalUDPRouteBackend"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LocalUDPRouteBackend": {
+      "type": "object",
+      "properties": {
+        "weight": {
+          "description": "Relative weight for load balancing across UDP backends. Defaults to 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 1
+        }
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "description": "Resolve the dial target from downstream TLS SNI and the original destination port.",
+          "type": "object",
+          "properties": {
+            "dynamic": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "description": "CEL expression evaluated against TCP connection context to compute a\n`host:port` dial target. Available fields include `source.*` and\n`destination.*`; for TLS, `destination.hostname` is the sniffed SNI.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Expression"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "dynamic"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ]
+    },
     "LocalGatewayPolicy": {
       "type": "object",
       "properties": {
@@ -11856,13 +12060,14 @@
       ]
     },
     "OtlpLoggingConfig": {
+      "description": "A backend reference for an HTTP callout that supports `retry`.",
       "type": "object",
       "properties": {
         "policies": {
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -11899,6 +12104,17 @@
         "path": {
           "description": "OTLP HTTP path used to export logs.",
           "type": "string"
+        },
+        "export": {
+          "description": "Batching and queueing of exported logs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "unevaluatedProperties": false,
@@ -11995,6 +12211,99 @@
         }
       ]
     },
+    "OtlpExport": {
+      "description": "Batching and queueing of OTLP exports.",
+      "type": "object",
+      "properties": {
+        "batch": {
+          "description": "Limits on a single export request.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExportBatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queue": {
+          "description": "Limits on records waiting or being exported. Records over these limits are dropped.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExportQueue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concurrency": {
+          "description": "Maximum number of export requests in flight. Defaults to 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "OtlpExportBatch": {
+      "type": "object",
+      "properties": {
+        "maxRecords": {
+          "description": "Maximum number of records in one export request. Defaults to 512.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "maxBytes": {
+          "description": "Maximum encoded size of one export request, in bytes. A single larger record is sent alone.\nDefaults to 4MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1
+        },
+        "interval": {
+          "description": "Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s\nfor traces.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "OtlpExportQueue": {
+      "type": "object",
+      "properties": {
+        "maxRecords": {
+          "description": "Maximum number of records waiting or being exported. Defaults to 65536.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "maxBytes": {
+          "description": "Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "DatabaseLoggingConfig": {
       "type": "object",
       "properties": {
@@ -12041,7 +12350,7 @@
           "description": "Backend policies used when connecting to the service.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+              "$ref": "#/$defs/CalloutLocalBackendPolicies"
             },
             {
               "type": "null"
@@ -12122,6 +12431,17 @@
           "description": "OTLP protocol used to export traces. Defaults to HTTP.",
           "$ref": "#/$defs/TracingProtocol",
           "default": "grpc"
+        },
+        "export": {
+          "description": "Batching and queueing of exported spans.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpExport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "unevaluatedProperties": false,

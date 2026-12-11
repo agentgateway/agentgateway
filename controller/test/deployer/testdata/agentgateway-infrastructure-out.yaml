@@ -99,6 +99,7 @@ spec:
     metadata:
       annotations:
         checksum/config: eecf8edcf37f75935e67bb280c4158573434f258386cad8ed2dc680782155efb
+        checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         extra-annotation: v1
         infra-and-params: params-but-only-because-overlays-happen-last
@@ -145,6 +146,11 @@ spec:
             secretKeyRef:
               key: key
               name: gw-session-key
+        - name: OIDC_COOKIE_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: key
+              name: gw-oidc-cookie-key
         - name: XDS_ADDRESS
           value: http://xds.cluster.local:9978
         - name: NAMESPACE

@@ -35,6 +35,7 @@ import {
 	useConfigDumpMode,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpdateConfig,
@@ -424,7 +425,9 @@ function GatewayRoutesEditorPage() {
 	const tcpRouteQuery = useConfigResourcesByKind('traffic.tcpRoute');
 	const queries = [gatewayQuery, routeQuery, tcpRouteQuery];
 	const isLoading = queries.some(query => query.isLoading);
-	const forbidden = queries.some(query => query.forbidden);
+	// Hidden gateways only limit adding routes; a hidden route kind leaves the other one listed.
+	const gatewaysHidden = gatewayQuery.forbidden;
+	const routesHidden = routeQuery.forbidden && tcpRouteQuery.forbidden;
 	const upsertResource = useUpsertConfigResource();
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
@@ -463,6 +466,12 @@ function GatewayRoutesEditorPage() {
 	const hasGatewayOptions = Boolean(httpGatewayOptions.length || tcpGatewayOptions.length);
 	const saveError = upsertResource.error?.message ?? deleteResource.error?.message ?? null;
 	const saved = upsertResource.isSuccess || deleteResource.isSuccess;
+
+	const editingRow = useLoadedRow(
+		editing?.kind === 'tcp' ? tcpRouteQuery.data?.resources : routeQuery.data?.resources,
+		editing?.kind === 'tcp' ? 'traffic.tcpRoute' : 'traffic.route',
+		editing?.resourceId
+	);
 
 	function openAddRoute(kind: RouteKind) {
 		const gatewayOptions = kind === 'http' ? httpGatewayOptions : tcpGatewayOptions;
@@ -519,11 +528,11 @@ function GatewayRoutesEditorPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : forbidden ? (
+				) : routesHidden ? (
 					<StatusBanner state="warn" title="Routes are hidden">
-						Your access does not include viewing traffic gateways and routes.
+						Your access does not include viewing traffic routes.
 					</StatusBanner>
-				) : !hasGatewayOptions ? (
+				) : !gatewaysHidden && !hasGatewayOptions ? (
 					<EmptyState
 						title="No traffic gateways configured"
 						description="Add a gateway before attaching routes."
@@ -546,6 +555,7 @@ function GatewayRoutesEditorPage() {
 							<Button
 								type="primary"
 								icon={<RouteIcon size={16} />}
+								disabled={!hasGatewayOptions}
 								onClick={() => openAddRoute(httpGatewayOptions.length ? 'http' : 'tcp')}
 							>
 								Add route
@@ -575,7 +585,8 @@ function GatewayRoutesEditorPage() {
 								title: 'Gateway',
 								key: 'gateway',
 								render: (_, row) =>
-									effectiveGatewayRouteRef(row.route, gateways, row.kind) || 'Unassigned'
+									effectiveGatewayRouteRef(row.route, gateways, row.kind) ||
+									(gatewaysHidden ? '—' : 'Unassigned')
 							},
 							{
 								title: 'Match',
@@ -668,7 +679,8 @@ function GatewayRoutesEditorPage() {
 										...route,
 										name
 									},
-									previousId: nextEditing.resourceId
+									previousId: nextEditing.resourceId,
+									row: editingRow
 								},
 								{ onSuccess: closeEditor }
 							);
@@ -681,7 +693,8 @@ function GatewayRoutesEditorPage() {
 										...route,
 										name
 									},
-									previousId: nextEditing.resourceId
+									previousId: nextEditing.resourceId,
+									row: editingRow
 								},
 								{ onSuccess: closeEditor }
 							);

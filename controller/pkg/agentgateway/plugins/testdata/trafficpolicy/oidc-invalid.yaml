@@ -1,0 +1,78 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-invalid
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          remote:
+            url: https://idp.example.com/jwks
+      client:
+        id: my-app
+        secretRef:
+          name: missing
+      redirectURI: https://app.example.com/oauth/callback
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      key: traffic/default/oidc-invalid:oidc:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: oidc-invalid
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+      traffic:
+        oidc:
+          authorizationEndpoint: https://idp.example.com/authorize
+          clientId: my-app
+          issuer: https://idp.example.com
+          policyId: default/oidc-invalid
+          redirectUri: https://app.example.com/oauth/callback
+          tokenEndpoint: https://idp.example.com/token
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: oidc-invalid
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: |-
+          jwks keyset for "https://idp.example.com/jwks" isn't available (not yet fetched or fetch failed)
+          secret default/missing not found
+        reason: PartiallyValid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

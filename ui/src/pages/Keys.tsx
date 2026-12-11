@@ -31,6 +31,7 @@ import {
 	formatRelativeTime,
 	PageHeader,
 	Panel,
+	ReasonButton,
 	SegmentedControl,
 	StatusBanner,
 	Tooltip
@@ -43,6 +44,7 @@ import {
 	useBudgetStatus,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpsertConfigResource,
@@ -84,7 +86,7 @@ export function KeysPage() {
 	const policyResource = policyQuery.data?.resources.find(resource => resource.id === 'apiKey');
 	const isLoading = runtime.isLoading || keyQuery.isLoading || policyQuery.isLoading;
 	const error = runtime.error ?? keyQuery.error ?? policyQuery.error;
-	const forbidden = keyQuery.forbidden || policyQuery.forbidden;
+	const policyHidden = policyQuery.forbidden;
 	const upsertResource = useUpsertConfigResource();
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
@@ -92,7 +94,8 @@ export function KeysPage() {
 		enabled: keys.some(key => key.budgets?.length)
 	});
 	const help = useSchemaHelp();
-	const policy = (policyResource?.value ?? null) as LlmApiKeyPolicy | null;
+	const policy = policyHidden ? null : ((policyResource?.value ?? null) as LlmApiKeyPolicy | null);
+	const showKeys = policyHidden || Boolean(policy);
 	const filePolicyOwned = policyResource?.source === 'file';
 	const policyReadOnly = hybrid && filePolicyOwned;
 	const [editing, setEditing] = useState<{
@@ -106,19 +109,19 @@ export function KeysPage() {
 	const linkedKey = linkedVirtualKey(keyDrawer, keys);
 	const activeEditing =
 		editing ??
-		(keyDrawer === 'new' && policy
+		(keyDrawer === 'new' && showKeys
 			? { key: newVirtualKey() }
 			: linkedKey
 				? { previousKey: keyValue(linkedKey), key: structuredClone(linkedKey) }
 				: null);
-	const advancedOpen = keyDrawer === 'settings';
+	const advancedOpen = !policyHidden && keyDrawer === 'settings';
 	const saving = upsertResource.isPending || upsertPolicy.isPending || deleteResource.isPending;
 	const saveError =
 		upsertResource.error?.message ??
 		upsertPolicy.error?.message ??
 		deleteResource.error?.message ??
 		null;
-	const unavailable = isLoading || Boolean(error) || forbidden;
+	const unavailable = isLoading || Boolean(error) || keyQuery.forbidden;
 	const keyEditorOpen = Boolean(activeEditing) || advancedOpen;
 	const fileOwnedEditing = activeEditing
 		? !hybrid || (Boolean(activeEditing.previousKey) && !databaseKeyId(activeEditing.key))
@@ -134,6 +137,22 @@ export function KeysPage() {
 		return hybrid && resource?.source === 'database' ? resource.id : undefined;
 	}
 
+	const editingRow = useLoadedRow(
+		keyResources,
+		'llm.apiKey',
+		keyResources.find(resource => keyValue(resource.value) === activeEditing?.previousKey)?.id
+	);
+	const deletingRow = useLoadedRow(
+		keyResources,
+		'llm.apiKey',
+		deleteKey ? keyResource(deleteKey)?.id : undefined
+	);
+	const policyRow = useLoadedRow(
+		policyQuery.data?.resources,
+		'llm.policy',
+		advancedOpen || (!policyHidden && disablePolicyOpen) ? 'apiKey' : undefined
+	);
+
 	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
 		const previous = previousKey ? keys.find(item => keyValue(item) === previousKey) : undefined;
 		const previousId = previous ? keyResource(previous)?.id : undefined;
@@ -142,7 +161,7 @@ export function KeysPage() {
 			value.metadata = withoutServerMetadata(metadataObject(value.metadata));
 		}
 		upsertResource.mutate(
-			{ kind: 'llm.apiKey', value, previousId },
+			{ kind: 'llm.apiKey', value, previousId, row: editingRow },
 			{
 				onSuccess: response => {
 					closeKeyDrawer();
@@ -161,7 +180,7 @@ export function KeysPage() {
 		const id = keyResource(key)?.id;
 		if (!id) return;
 		deleteResource.mutate(
-			{ kind: 'llm.apiKey', id },
+			{ kind: 'llm.apiKey', id, row: deletingRow },
 			{
 				onSuccess: () => setDeleteKey(null)
 			}
@@ -189,7 +208,7 @@ export function KeysPage() {
 			setDisablePolicyOpen(false);
 			closeKeyDrawer();
 		};
-		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey' }, { onSuccess });
+		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey', row: policyRow }, { onSuccess });
 	}
 
 	return (
@@ -199,15 +218,17 @@ export function KeysPage() {
 				description="Issue API keys that callers use to authenticate to the gateway."
 				actions={
 					<div className="button-row">
-						{policy ? (
+						{showKeys ? (
 							<>
-								<Button
-									icon={<SlidersHorizontal size={16} />}
-									disabled={unavailable || saving}
-									onClick={() => setKeyDrawer('settings')}
-								>
-									Settings
-								</Button>
+								{!policyHidden ? (
+									<Button
+										icon={<SlidersHorizontal size={16} />}
+										disabled={unavailable || saving}
+										onClick={() => setKeyDrawer('settings')}
+									>
+										Settings
+									</Button>
+								) : null}
 								<Button
 									type="primary"
 									icon={<Plus size={16} />}
@@ -249,11 +270,11 @@ export function KeysPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : forbidden ? (
+				) : keyQuery.forbidden ? (
 					<StatusBanner state="warn" title="Keys are hidden">
-						Your access does not include viewing virtual API keys and their policy.
+						Your access does not include viewing virtual API keys.
 					</StatusBanner>
-				) : !policy ? (
+				) : !showKeys ? (
 					<EmptyState
 						title="API key authentication is disabled"
 						description="Enable API key authentication before provisioning virtual keys."
@@ -274,18 +295,20 @@ export function KeysPage() {
 						description="Create a key so callers can authenticate without exposing provider credentials."
 						action={
 							<div className="button-row">
-								<Tooltip
-									content={policyReadOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}
-								>
-									<Button
-										danger
-										icon={<X size={16} />}
-										disabled={saving || policyReadOnly}
-										onClick={() => setDisablePolicyOpen(true)}
+								{!policyHidden ? (
+									<Tooltip
+										content={policyReadOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}
 									>
-										Disable API Key Policy
-									</Button>
-								</Tooltip>
+										<Button
+											danger
+											icon={<X size={16} />}
+											disabled={saving || policyReadOnly}
+											onClick={() => setDisablePolicyOpen(true)}
+										>
+											Disable API Key Policy
+										</Button>
+									</Tooltip>
+								) : null}
 								<Button
 									type="primary"
 									icon={<Plus size={16} />}
@@ -435,7 +458,7 @@ export function KeysPage() {
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
 				</ConfirmDialog>
 			) : null}
-			{disablePolicyOpen ? (
+			{!policyHidden && disablePolicyOpen ? (
 				<ConfirmDialog
 					title="Disable API key policy?"
 					destructive
@@ -468,7 +491,8 @@ export function KeysPage() {
 							{
 								kind: 'llm.policy',
 								id: 'apiKey',
-								value: nextPolicy
+								value: nextPolicy,
+								row: policyRow
 							},
 							{ onSuccess: closeKeyDrawer }
 						);
@@ -492,44 +516,69 @@ function AdvancedSettingsDrawer(props: {
 	onDisable: () => void;
 	onSave: (policy: Partial<LlmApiKeyPolicy>) => void;
 }) {
-	return (
-		<Drawer
-			title={props.policy ? 'Settings' : 'Enable API key auth'}
-			onClose={props.onClose}
-			error={props.saveError}
-		>
-			<PolicyControls
-				policy={props.policy}
-				databaseBacked={props.databaseBacked}
-				readOnly={props.readOnly}
-				config={props.config}
-				keyCount={props.keyCount}
-				help={props.help}
-				saving={props.saving}
-				onDisable={props.onDisable}
-				onSave={props.onSave}
-			/>
-		</Drawer>
-	);
-}
-
-function PolicyControls(props: {
-	config?: GatewayConfig | null;
-	policy?: LlmApiKeyPolicy | null;
-	databaseBacked?: boolean;
-	readOnly?: boolean;
-	keyCount: number;
-	help: SchemaHelp;
-	saving: boolean;
-	onDisable: () => void;
-	onSave: (policy: Partial<LlmApiKeyPolicy>) => void;
-}) {
 	const [mode, setMode] = useState(props.policy?.mode ?? 'optional');
 	const [location, setLocation] = useState(() => authorizationLocationFrom(props.policy?.location));
 	const patch: Partial<LlmApiKeyPolicy> = {
 		mode,
 		location: authorizationLocationToValue(location)
 	};
+	return (
+		<Drawer
+			title={props.policy ? 'Settings' : 'Enable API key auth'}
+			onClose={props.onClose}
+			error={props.saveError}
+			footer={requestClose => (
+				<ConfigDiffSaveActions
+					config={props.config}
+					resourceDiff={
+						props.databaseBacked
+							? () => ({
+									original: props.policy ? apiKeyPolicyResourceValue(props.policy) : {},
+									modified: patch
+								})
+							: undefined
+					}
+					diffTitle={props.policy ? 'API key policy config diff' : 'Enable API key authentication'}
+					saveLabel={props.policy ? 'Save policy' : 'Enable API key auth'}
+					saving={props.saving}
+					saveDisabled={props.readOnly}
+					hybridFileWriteMessage={fileOwnedPolicyMessage}
+					onCancel={requestClose}
+					onSave={() => props.onSave(patch)}
+					applyDiff={next => {
+						Object.assign(getApiKeyPolicy(next), patch);
+					}}
+				/>
+			)}
+		>
+			<PolicyControls
+				policy={props.policy}
+				readOnly={props.readOnly}
+				keyCount={props.keyCount}
+				help={props.help}
+				saving={props.saving}
+				mode={mode}
+				location={location}
+				onModeChange={setMode}
+				onLocationChange={setLocation}
+				onDisable={props.onDisable}
+			/>
+		</Drawer>
+	);
+}
+
+function PolicyControls(props: {
+	policy?: LlmApiKeyPolicy | null;
+	readOnly?: boolean;
+	keyCount: number;
+	help: SchemaHelp;
+	saving: boolean;
+	mode: NonNullable<LlmApiKeyPolicy['mode']>;
+	location: ReturnType<typeof authorizationLocationFrom>;
+	onModeChange: (mode: NonNullable<LlmApiKeyPolicy['mode']>) => void;
+	onLocationChange: (location: ReturnType<typeof authorizationLocationFrom>) => void;
+	onDisable: () => void;
+}) {
 	return (
 		<div className="policy-controls api-key-policy-controls">
 			<FieldGroup
@@ -542,15 +591,15 @@ function PolicyControls(props: {
 			>
 				<EnumSelector
 					ariaLabel="Validation mode"
-					value={mode}
+					value={props.mode}
 					schema={props.help.fieldNode<LlmApiKeyPolicy>('LocalAPIKeys', 'mode')}
 					labels={{ strict: 'Strict', optional: 'Optional', permissive: 'Permissive' }}
-					onChange={value => setMode(value as 'strict' | 'optional' | 'permissive')}
+					onChange={value => props.onModeChange(value as 'strict' | 'optional' | 'permissive')}
 				/>
 			</FieldGroup>
 			<CredentialLocationSetting
 				help={props.help}
-				value={location}
+				value={props.location}
 				defaultDescription={
 					props.help.field<LlmApiKeyPolicy>(
 						'LocalAPIKeys',
@@ -564,7 +613,7 @@ function PolicyControls(props: {
 						'Customize where virtual API keys are read from the request.'
 					) ?? 'Customize where virtual API keys are read from the request.'
 				}
-				onChange={setLocation}
+				onChange={props.onLocationChange}
 			/>
 			{props.policy && props.keyCount === 0 ? (
 				<AdvancedSettingRow
@@ -573,34 +622,18 @@ function PolicyControls(props: {
 					title="Disable API key policy"
 					description="Remove the API key policy entirely. Requests will not be validated against virtual API keys."
 					action={
-						<Tooltip content={props.readOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}>
-							<Button danger disabled={props.saving || props.readOnly} onClick={props.onDisable}>
-								Disable
-							</Button>
-						</Tooltip>
+						<ReasonButton
+							danger
+							disabled={props.saving || props.readOnly}
+							reason={props.readOnly ? fileOwnedPolicyMessage : undefined}
+							tooltip="Disable API key policy"
+							onClick={props.onDisable}
+						>
+							Disable
+						</ReasonButton>
 					}
 				/>
 			) : null}
-			<ConfigDiffSaveActions
-				config={props.config}
-				resourceDiff={
-					props.databaseBacked
-						? () => ({
-								original: props.policy ? apiKeyPolicyResourceValue(props.policy) : {},
-								modified: patch
-							})
-						: undefined
-				}
-				diffTitle={props.policy ? 'API key policy config diff' : 'Enable API key authentication'}
-				saveLabel={props.policy ? 'Save policy' : 'Enable API key auth'}
-				saving={props.saving}
-				saveDisabled={props.readOnly}
-				hybridFileWriteMessage={fileOwnedPolicyMessage}
-				onSave={() => props.onSave(patch)}
-				applyDiff={next => {
-					Object.assign(getApiKeyPolicy(next), patch);
-				}}
-			/>
 		</div>
 	);
 }
@@ -1395,7 +1428,7 @@ function BudgetSummary(props: {
 	status?: BudgetStatusResponse;
 }) {
 	const budgets = props.value ?? [];
-	if (!budgets.length) return <span className="muted">—</span>;
+	if (!budgets.length) return <span className="muted">unrestricted</span>;
 	const keys = contentKeys(budgets.map(budget => budget.name));
 	return (
 		<div className="key-budget-summary">
@@ -1429,7 +1462,7 @@ function BudgetSummary(props: {
 function MetadataSummary(props: { value: unknown }) {
 	const metadata = withoutManagedMetadata(metadataObject(props.value));
 	const entries = Object.entries(metadata);
-	if (!entries.length) return <span className="muted">—</span>;
+	if (!entries.length) return null;
 	return (
 		<div className="metadata-summary">
 			{entries.slice(0, 3).map(([key, value]) => (

@@ -122,3 +122,15 @@ function providerInitials(provider: ProviderName | string) {
 		.join('')
 		.toUpperCase();
 }
+
+// A provider logo sized as the icon of a select option.
+export function ProviderOptionIcon(props: { src: string; mono?: boolean }) {
+	return (
+		<img
+			className={props.mono ? 'provider-option-icon provider-icon-mono' : 'provider-option-icon'}
+			src={props.src}
+			alt=""
+			aria-hidden="true"
+		/>
+	);
+}

@@ -25,8 +25,7 @@ info:
     ],
     "system": "You are a helpful assistant.",
     "model": "replaceme",
-    "max_tokens": 4096,
-    "tools": []
+    "max_tokens": 4096
   },
   "parsed": {
     "input_format": "Completions",

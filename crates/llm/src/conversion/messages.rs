@@ -11,7 +11,10 @@ use crate::{AIError, StreamingUsageGuard, parse, types};
 
 const ANTHROPIC_MIN_THINKING_BUDGET_TOKENS: u64 = 1024;
 
-fn cap_thinking_budget_to_max_tokens(budget_tokens: u64, max_tokens: usize) -> Option<u64> {
+pub(crate) fn cap_thinking_budget_to_max_tokens(
+	budget_tokens: u64,
+	max_tokens: usize,
+) -> Option<u64> {
 	let max_tokens = u64::try_from(max_tokens).unwrap_or(u64::MAX);
 	if budget_tokens < ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
 		|| max_tokens <= ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
@@ -188,8 +191,8 @@ mod tests {
 			"tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}]
 		}))
 		.unwrap();
-		let completions: serde_json::Value = serde_json::from_slice(
-			&from_completions::translate(&completions, Some(&caching), None).unwrap(),
+		let completions = serde_json::to_value(
+			from_completions::translate(&completions, Some(&caching), None).unwrap(),
 		)
 		.unwrap();
 		let mark = serde_json::json!({"type": "ephemeral"});
@@ -286,6 +289,28 @@ mod tests {
 				.is_none()
 		);
 	}
+
+	#[test]
+	fn completions_reply_is_priced_at_the_tier_messages_served() {
+		let reply = serde_json::json!({
+			"id": "msg_fast",
+			"type": "message",
+			"role": "assistant",
+			"model": "claude-opus-4-6",
+			"content": [{"type": "text", "text": "Hi"}],
+			"stop_reason": "end_turn",
+			"stop_sequence": null,
+			"usage": {
+				"input_tokens": 10,
+				"output_tokens": 2,
+				"service_tier": "standard",
+				"speed": "fast"
+			}
+		});
+		let resp = from_completions::translate_response(&Bytes::from(reply.to_string())).unwrap();
+		let llm = resp.to_llm_response(crate::LogContentFields::default());
+		assert_eq!(llm.service_tier.as_deref(), Some("fast"));
+	}
 }
 
 fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
@@ -340,208 +365,27 @@ pub mod from_completions {
 	use agent_http::Body;
 	use bytes::Bytes;
 
-	use crate::conversion::completions::parse_data_url;
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
 	use crate::types::completions::typed::UsagePromptDetails;
 	use crate::types::messages::typed as messages;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
 
-	fn cache_control(
-		breakpoint: &Option<completions::PromptCacheBreakpointParam>,
-	) -> Option<messages::CacheControlEphemeral> {
-		breakpoint
-			.as_ref()
-			.map(|_| messages::CacheControlEphemeral::Ephemeral { ttl: None })
-	}
-
-	fn user_content_to_messages(
-		content: &completions::RequestUserMessageContent,
-	) -> Result<Vec<messages::ContentBlock>, AIError> {
-		let mut out = Vec::new();
-		match content {
-			completions::RequestUserMessageContent::Text(text) => {
-				if !text.trim().is_empty() {
-					out.push(messages::ContentBlock::text(text.clone()));
-				}
-			},
-			completions::RequestUserMessageContent::Array(parts) => {
-				for part in parts {
-					match part {
-						completions::RequestUserMessageContentPart::Text(text) => {
-							if !text.text.trim().is_empty() {
-								out.push(messages::ContentBlock::Text(messages::ContentTextBlock {
-									text: text.text.clone(),
-									citations: None,
-									cache_control: cache_control(&text.prompt_cache_breakpoint),
-								}));
-							}
-						},
-						completions::RequestUserMessageContentPart::ImageUrl(image) => {
-							let source = if let Some((media_type, data)) = parse_data_url(&image.image_url.url) {
-								serde_json::json!({
-									"type": "base64",
-									"media_type": media_type,
-									"data": data
-								})
-							} else {
-								serde_json::json!({
-									"type": "url",
-									"url": image.image_url.url
-								})
-							};
-							out.push(messages::ContentBlock::Image(messages::ContentImageBlock {
-								source,
-								cache_control: cache_control(&image.prompt_cache_breakpoint),
-							}));
-						},
-						completions::RequestUserMessageContentPart::File(file) => {
-							let file_data = file.file.file_data.as_deref().unwrap_or_default();
-							let Some((media_type, data)) = parse_data_url(file_data) else {
-								if let Some(file_id) = file.file.file_id.as_deref() {
-									return Err(AIError::UnsupportedConversion(strng::new(format!(
-										"anthropic path cannot resolve OpenAI file_id ({file_id}); send file.file_data as an inline data: URI"
-									))));
-								}
-								return Err(AIError::UnsupportedConversion(strng::literal!(
-									"file content part requires file.file_data as an inline base64 data: URI"
-								)));
-							};
-							out.push(messages::ContentBlock::Document(
-								messages::ContentDocumentBlock {
-									source: serde_json::json!({
-										"type": "base64",
-										"media_type": media_type,
-										"data": data
-									}),
-									cache_control: cache_control(&file.prompt_cache_breakpoint),
-									citations: None,
-									context: None,
-									title: file.file.filename.clone(),
-								},
-							));
-						},
-						completions::RequestUserMessageContentPart::InputAudio(_) => {},
-					}
-				}
-			},
-		}
-		Ok(out)
-	}
-
-	fn assistant_content_to_messages(
-		msg: &completions::RequestAssistantMessage,
-	) -> Vec<messages::ContentBlock> {
-		let mut out = Vec::new();
-		// An earlier thinking block is replayed ahead of the turn's text and tool calls, as the
-		// provider requires, and only with the signature it was issued with: an unsigned block is
-		// rejected.
-		if let Some(signature) = msg.reasoning_signature.as_deref().filter(|s| !s.is_empty()) {
-			out.push(messages::ContentBlock::Thinking {
-				thinking: msg.reasoning_content.clone().unwrap_or_default(),
-				signature: signature.to_string(),
-			});
-		}
-		if let Some(content) = &msg.content {
-			match content {
-				completions::RequestAssistantMessageContent::Text(text) => {
-					if !text.trim().is_empty() {
-						out.push(messages::ContentBlock::text(text.clone()));
-					}
-				},
-				completions::RequestAssistantMessageContent::Array(parts) => {
-					for part in parts {
-						match part {
-							completions::RequestAssistantMessageContentPart::Text(text) => {
-								if !text.text.trim().is_empty() {
-									out.push(messages::ContentBlock::Text(messages::ContentTextBlock {
-										text: text.text.clone(),
-										citations: None,
-										cache_control: cache_control(&text.prompt_cache_breakpoint),
-									}));
-								}
-							},
-							completions::RequestAssistantMessageContentPart::Refusal(refusal) => {
-								if !refusal.refusal.trim().is_empty() {
-									out.push(messages::ContentBlock::text(refusal.refusal.clone()));
-								}
-							},
-						}
-					}
-				},
-			}
-		}
-		if let Some(refusal) = &msg.refusal
-			&& !refusal.trim().is_empty()
-		{
-			out.push(messages::ContentBlock::text(refusal.clone()));
-		}
-		if let Some(tool_calls) = &msg.tool_calls {
-			for tool_call in tool_calls {
-				match tool_call {
-					completions::MessageToolCalls::Function(call) => {
-						let input = crate::conversion::tool_arguments_to_input(&call.function.arguments);
-						out.push(messages::ContentBlock::ToolUse {
-							id: call.id.clone(),
-							name: call.function.name.clone(),
-							input,
-							cache_control: None,
-						});
-					},
-					completions::MessageToolCalls::Custom(call) => {
-						let input = crate::conversion::tool_arguments_to_input(&call.custom.input);
-						out.push(messages::ContentBlock::ToolUse {
-							id: call.id.clone(),
-							name: call.custom.name.clone(),
-							input,
-							cache_control: None,
-						});
-					},
-				}
-			}
-		}
-		out
-	}
-
-	fn tool_content_to_messages(
-		content: &completions::RequestToolMessageContent,
-	) -> messages::ToolResultContent {
-		match content {
-			completions::RequestToolMessageContent::Text(text) => {
-				messages::ToolResultContent::Text(text.clone())
-			},
-			completions::RequestToolMessageContent::Array(parts) => {
-				let parts = parts
-					.iter()
-					.map(|part| match part {
-						completions::RequestToolMessageContentPart::Text(text) => {
-							messages::ToolResultContentPart::Text {
-								text: text.text.clone(),
-								citations: None,
-								cache_control: cache_control(&text.prompt_cache_breakpoint),
-							}
-						},
-					})
-					.collect();
-				messages::ToolResultContent::Array(parts)
-			},
-		}
-	}
-
-	/// translate an OpenAI completions request to an anthropic messages request
+	/// Translates a Chat Completions request to a Messages request.
 	pub fn translate(
 		req: &types::completions::Request,
 		prompt_caching: Option<&crate::PromptCachingConfig>,
 		catalog: crate::model_catalog::Catalog<'_>,
-	) -> Result<Vec<u8>, AIError> {
-		let typed = json::convert::<_, completions::Request>(req)
-			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Completions, err))?;
-		let model_id = typed.model.clone().unwrap_or_default();
-		let mut xlated = translate_internal(typed, model_id, catalog)?;
+	) -> Result<messages::Request, AIError> {
+		let mut dropped = ir::Drops::logged("completions request fields not sent to messages");
+		let request = req.into_ir(&mut dropped)?;
+		let mut xlated = messages::Request::from_ir(request, (catalog, &mut dropped))?;
 		if let Some(caching) = prompt_caching {
 			apply_prompt_caching(&mut xlated, caching);
 		}
-		serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)
+		Ok(xlated)
 	}
 
 	fn apply_prompt_caching(req: &mut messages::Request, caching: &crate::PromptCachingConfig) {
@@ -633,262 +477,6 @@ pub mod from_completions {
 		}
 	}
 
-	fn translate_internal(
-		req: completions::Request,
-		model_id: String,
-		catalog: crate::model_catalog::Catalog<'_>,
-	) -> Result<messages::Request, AIError> {
-		let max_tokens = req.max_tokens();
-		let stop_sequences = req.stop_sequence();
-		let mut system_blocks = Vec::new();
-		for message in &req.messages {
-			match message {
-				completions::RequestMessage::System(message) => match &message.content {
-					completions::RequestSystemMessageContent::Text(text) => {
-						if !text.trim().is_empty() {
-							system_blocks.push(messages::SystemContentBlock::Text {
-								text: text.clone(),
-								cache_control: None,
-							});
-						}
-					},
-					completions::RequestSystemMessageContent::Array(parts) => {
-						for part in parts {
-							let completions::RequestSystemMessageContentPart::Text(text) = part;
-							if !text.text.trim().is_empty() {
-								system_blocks.push(messages::SystemContentBlock::Text {
-									text: text.text.clone(),
-									cache_control: cache_control(&text.prompt_cache_breakpoint),
-								});
-							}
-						}
-					},
-				},
-				completions::RequestMessage::Developer(message) => match &message.content {
-					completions::RequestDeveloperMessageContent::Text(text) => {
-						if !text.trim().is_empty() {
-							system_blocks.push(messages::SystemContentBlock::Text {
-								text: text.clone(),
-								cache_control: None,
-							});
-						}
-					},
-					completions::RequestDeveloperMessageContent::Array(parts) => {
-						for part in parts {
-							let completions::RequestDeveloperMessageContentPart::Text(text) = part;
-							if !text.text.trim().is_empty() {
-								system_blocks.push(messages::SystemContentBlock::Text {
-									text: text.text.clone(),
-									cache_control: cache_control(&text.prompt_cache_breakpoint),
-								});
-							}
-						}
-					},
-				},
-				_ => {},
-			}
-		}
-		let system = if system_blocks.is_empty() {
-			None
-		} else if system_blocks.iter().any(|block| match block {
-			messages::SystemContentBlock::Text { cache_control, .. } => cache_control.is_some(),
-		}) {
-			Some(messages::SystemPrompt::Blocks(system_blocks))
-		} else {
-			Some(messages::SystemPrompt::Text(
-				system_blocks
-					.into_iter()
-					.map(|block| match block {
-						messages::SystemContentBlock::Text { text, .. } => text,
-					})
-					.collect::<Vec<_>>()
-					.join("\n"),
-			))
-		};
-
-		// Convert messages to Anthropic format
-		let messages = req
-			.messages
-			.iter()
-			.filter_map(|msg| {
-				let (role, content) = match msg {
-					completions::RequestMessage::System(_) | completions::RequestMessage::Developer(_) => {
-						return None;
-					},
-					completions::RequestMessage::User(user) => {
-						match user_content_to_messages(&user.content) {
-							Ok(content) => (messages::Role::User, content),
-							Err(err) => return Some(Err(err)),
-						}
-					},
-					completions::RequestMessage::Assistant(assistant) => (
-						messages::Role::Assistant,
-						assistant_content_to_messages(assistant),
-					),
-					completions::RequestMessage::Tool(tool) => (
-						messages::Role::User,
-						vec![messages::ContentBlock::ToolResult {
-							tool_use_id: tool.tool_call_id.clone(),
-							content: tool_content_to_messages(&tool.content),
-							cache_control: None,
-							is_error: None,
-						}],
-					),
-					completions::RequestMessage::Function(function) => {
-						let mut blocks = Vec::new();
-						if let Some(text) = &function.content
-							&& !text.trim().is_empty()
-						{
-							blocks.push(messages::ContentBlock::text(text.clone()));
-						}
-						(messages::Role::User, blocks)
-					},
-				};
-				if content.is_empty() {
-					None
-				} else {
-					Some(Ok(messages::Message { role, content }))
-				}
-			})
-			.collect::<Result<Vec<_>, _>>()?;
-
-		let tools = if let Some(tools) = req.tools {
-			let mapped_tools: Vec<_> = tools
-				.iter()
-				.filter_map(|tool| match tool {
-					completions::Tool::Function(function_tool) => {
-						Some(messages::Tool::Custom(messages::CustomTool {
-							name: function_tool.function.name.clone(),
-							strict: None,
-							description: function_tool.function.description.clone(),
-							input_schema: function_tool
-								.function
-								.parameters
-								.clone()
-								.unwrap_or_default(),
-							cache_control: None,
-						}))
-					},
-					_ => None,
-				})
-				.collect();
-			Some(mapped_tools)
-		} else {
-			None
-		};
-		let metadata = req.user.map(|user| messages::Metadata {
-			fields: HashMap::from([("user_id".to_string(), user)]),
-		});
-
-		let disable_parallel_tool_use = req.parallel_tool_calls.map(|p| !p);
-		let has_tools = tools.as_ref().is_some_and(|tools| !tools.is_empty());
-		let tool_choice = match req.tool_choice {
-			Some(completions::ToolChoiceOption::Function(completions::NamedToolChoice { function })) => {
-				Some(messages::ToolChoice::Tool {
-					name: function.name,
-					disable_parallel_tool_use,
-				})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Auto)) => {
-				Some(messages::ToolChoice::Auto {
-					disable_parallel_tool_use,
-				})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Required)) => {
-				Some(messages::ToolChoice::Any {
-					disable_parallel_tool_use,
-				})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::None)) => {
-				Some(messages::ToolChoice::None {})
-			},
-			None if disable_parallel_tool_use.is_some() && has_tools => {
-				Some(messages::ToolChoice::Auto {
-					disable_parallel_tool_use,
-				})
-			},
-			_ => None,
-		};
-		let capabilities = crate::model_catalog::anthropic_thinking_capabilities(&model_id, catalog);
-		let explicit_budget = req.vendor_extensions.thinking_budget_tokens;
-		let effort = req
-			.reasoning_effort
-			.as_ref()
-			.and_then(crate::types::anthropic_effort_for_reasoning_effort);
-		let (thinking, effort) = if let Some(budget_tokens) = explicit_budget
-			&& capabilities.legacy
-		{
-			(
-				super::cap_thinking_budget_to_max_tokens(budget_tokens, max_tokens).map(|budget_tokens| {
-					messages::ThinkingInput::Enabled {
-						budget_tokens,
-						display: None,
-					}
-				}),
-				None,
-			)
-		} else if (explicit_budget.is_some() || effort.is_some()) && capabilities.adaptive {
-			(
-				Some(messages::ThinkingInput::Adaptive { display: None }),
-				Some(effort.unwrap_or(messages::ThinkingEffort::High)),
-			)
-		} else {
-			let budget_tokens =
-				explicit_budget.or_else(|| effort.map(crate::types::thinking_budget_for_anthropic_effort));
-			(
-				budget_tokens
-					.and_then(|budget_tokens| {
-						super::cap_thinking_budget_to_max_tokens(budget_tokens, max_tokens)
-					})
-					.map(|budget_tokens| messages::ThinkingInput::Enabled {
-						budget_tokens,
-						display: None,
-					}),
-				None,
-			)
-		};
-
-		let response_format = match req.response_format {
-			Some(completions::ResponseFormat::JsonSchema { json_schema }) => {
-				Some(messages::OutputFormat::JsonSchema {
-					schema: json_schema.schema,
-				})
-			},
-			Some(completions::ResponseFormat::JsonObject) => Some(messages::OutputFormat::JsonSchema {
-				schema: serde_json::json!({
-					"type": "object",
-					"additionalProperties": true
-				}),
-			}),
-			Some(completions::ResponseFormat::Text) | None => None,
-		};
-		let output_config = if response_format.is_some() || effort.is_some() {
-			Some(messages::OutputConfig {
-				effort,
-				format: response_format,
-			})
-		} else {
-			None
-		};
-		Ok(messages::Request {
-			messages,
-			system,
-			model: model_id,
-			max_tokens,
-			stop_sequences,
-			stream: req.stream.unwrap_or(false),
-			temperature: req.temperature,
-			top_p: req.top_p,
-			top_k: None, // OpenAI doesn't have top_k
-			tools,
-			tool_choice,
-			metadata,
-			thinking,
-			output_config,
-			cache_control: None,
-		})
-	}
-
 	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
 		let resp = serde_json::from_slice::<messages::MessagesResponse>(bytes)
 			.map_err(logged_response_parsing(bytes))?;
@@ -897,13 +485,19 @@ pub mod from_completions {
 			input_tokens: usage.input_tokens,
 			total_tokens: usage.input_tokens.saturating_add(usage.output_tokens),
 			cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
+			service_tier: crate::types::messages::served_tier(
+				resp.usage.service_tier.as_deref(),
+				resp.usage.speed.as_ref(),
+			),
 			usage_lines: crate::types::messages::usage_lines(&resp.usage.iterations),
 			..Default::default()
 		});
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons =
 			types::finish_reasons([resp.stop_reason.as_ref().and_then(types::serialize_str)]);
-		let openai = translate_response_internal(resp);
+		let mut dropped = ir::Drops::logged("messages reply fields not sent to completions");
+		let Ok(reply) = resp.into_ir(&mut dropped);
+		let Ok(openai) = completions::Response::from_ir(reply, &mut dropped);
 		let passthrough = json::convert::<_, types::completions::Response>(&openai)
 			.map_err(AIError::ResponseParsing)?;
 		Ok(Box::new(super::super::ProviderResponse {
@@ -911,123 +505,8 @@ pub mod from_completions {
 			usage: provider_usage,
 			id,
 			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
 		}))
-	}
-
-	fn translate_response_internal(resp: messages::MessagesResponse) -> completions::Response {
-		let accounting = resp.usage.accounting();
-		// Convert Anthropic content blocks to OpenAI message content
-		let mut tool_calls: Vec<completions::MessageToolCalls> = Vec::new();
-		let mut content = None;
-		let mut reasoning_content: Option<String> = None;
-		let mut reasoning_signatures = Vec::new();
-		for block in resp.content {
-			match block {
-				messages::ContentBlock::Text(messages::ContentTextBlock { text, .. }) => {
-					// A message may contain multiple text blocks (e.g. text split around
-					// citations); concatenate them into the single OpenAI `content` field.
-					content.get_or_insert_with(String::new).push_str(&text)
-				},
-				messages::ContentBlock::ToolUse {
-					id, name, input, ..
-				}
-				| messages::ContentBlock::ServerToolUse {
-					id, name, input, ..
-				} => {
-					let Some(args) = serde_json::to_string(&input).ok() else {
-						continue;
-					};
-					tool_calls.push(completions::MessageToolCalls::Function(
-						completions::MessageToolCall {
-							id: id.clone(),
-							function: completions::FunctionCall {
-								name: name.clone(),
-								arguments: args,
-							},
-							..Default::default()
-						},
-					));
-				},
-				messages::ContentBlock::ToolResult { .. } => {
-					// Should be on the request path, not the response path
-					continue;
-				},
-				// Chat Completions carries one reasoning text, so several blocks are joined. The signature
-				// attests to one block and only survives a response with exactly one.
-				messages::ContentBlock::Thinking {
-					thinking,
-					signature,
-				} => {
-					match reasoning_content.as_mut() {
-						Some(text) => {
-							text.push_str("\n\n");
-							text.push_str(&thinking);
-						},
-						None => reasoning_content = Some(thinking),
-					}
-					reasoning_signatures.push(signature);
-				},
-				messages::ContentBlock::RedactedThinking { .. } => {},
-
-				// not currently supported
-				messages::ContentBlock::Image { .. } => continue,
-				messages::ContentBlock::Document(_) => continue,
-				messages::ContentBlock::SearchResult(_) => continue,
-				messages::ContentBlock::WebSearchToolResult { .. } => continue,
-				messages::ContentBlock::Unknown => continue,
-			}
-		}
-		let tool_calls = (!tool_calls.is_empty()).then_some(tool_calls);
-		let message = completions::ResponseMessage {
-			content,
-			tool_calls,
-			reasoning_content,
-			reasoning_signature: match reasoning_signatures.as_slice() {
-				[signature] if !signature.is_empty() => Some(signature.clone()),
-				_ => None,
-			},
-			..completions::ResponseMessage::assistant()
-		};
-		let finish_reason = resp.stop_reason.as_ref().map(super::translate_stop_reason);
-		// Only one choice for anthropic
-		let choice = completions::ChatChoice {
-			rest: Default::default(),
-			index: 0,
-			message,
-			finish_reason,
-			logprobs: None,
-		};
-
-		let choices = vec![choice];
-		// Convert usage from Anthropic format to OpenAI format
-		let input_tokens = accounting
-			.input_tokens
-			.saturating_add(accounting.cache_read_input_tokens.unwrap_or_default())
-			.saturating_add(accounting.cache_creation_input_tokens.unwrap_or_default());
-		let usage = completions::Usage {
-			prompt_tokens: input_tokens as u32,
-			completion_tokens: accounting.output_tokens as u32,
-			total_tokens: input_tokens.saturating_add(accounting.output_tokens) as u32,
-			cache_read_input_tokens: accounting.cache_read_input_tokens,
-			prompt_tokens_details: UsagePromptDetails::from_cache_tokens(
-				accounting.cache_read_input_tokens,
-				accounting.cache_creation_input_tokens,
-			),
-			cache_creation_input_tokens: accounting.cache_creation_input_tokens,
-			..Default::default()
-		};
-
-		completions::Response {
-			id: resp.id,
-			object: "chat.completion".to_string(),
-			// No date in anthropic response so just call it "now"
-			created: chrono::Utc::now().timestamp() as u32,
-			model: resp.model,
-			choices,
-			usage: Some(usage),
-			service_tier: resp.usage.service_tier,
-			system_fingerprint: None,
-		}
 	}
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
@@ -1137,12 +616,15 @@ pub mod from_completions {
 						messages::Role::System => completions::Role::System,
 					});
 					model = message.model.clone();
-					service_tier = message.usage.service_tier.clone();
+					service_tier = ir::completions::reply::write_service_tier(
+						ir::messages::read_served_speed(message.usage.speed.as_ref()),
+						message.usage.service_tier.clone(),
+					);
 					log.update(|r| {
 						usage_acc.apply(&mut r.response);
 						r.response.service_tier = crate::types::messages::served_tier(
 							message.usage.service_tier.as_deref(),
-							message.usage.speed.as_deref(),
+							message.usage.speed.as_ref(),
 						);
 						r.response.provider_model = Some(strng::new(&message.model));
 						r.response.response_id = message_id.as_deref().map(strng::new);
@@ -1481,7 +963,7 @@ pub fn passthrough_stream(
 					usage_acc.apply(&mut r.response);
 					r.response.service_tier = crate::types::messages::served_tier(
 						message.usage.service_tier.as_deref(),
-						message.usage.speed.as_deref(),
+						message.usage.speed.as_ref(),
 					);
 					r.response.provider_model = Some(strng::new(&message.model));
 					r.response.response_id = Some(strng::new(&message.id));

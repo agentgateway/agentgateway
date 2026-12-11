@@ -85,7 +85,7 @@
 |`config.trustDomain`|string|SPIFFE trust domain for this gateway.|
 |`config.additionalTrustDomains`|string|Comma-separated list of additional SPIFFE trust domains accepted on inbound HBONE<br>connections. The local trust_domain is always implicitly included.|
 |`config.skipValidateTrustDomain`|boolean|When true, skip SPIFFE trust-domain verification on inbound HBONE connections.|
-|`config.eccCurve`|enum|Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf<br>certificates. Defaults to P256.<br>Possible values: `P256`, `P384`.|
+|`config.eccCurve`|enum|Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf<br>certificates. Defaults to P384.<br>Possible values: `P256`, `P384`.|
 |`config.serviceAccount`|string|Kubernetes service account for this gateway, used in its SPIFFE identity.|
 |`config.clusterId`|string|Identifier for the cluster this gateway runs in. Defaults to "Kubernetes".|
 |`config.network`|string|Network name for this gateway, used for locality-aware routing.|
@@ -155,12 +155,12 @@
 |`config.hbone.poolUnusedReleaseTimeout`|string|Duration after which unused pooled connections are released.|
 |`binds`|[]object|binds defines the low-level API for configuring the proxy.<br>Each bind represents a single port the proxy listens on, as well as the full set of configuration<br>(listeners, routes, backends) for that port.<br>Deprecated; usage of `gateways` and `routes` is recommended instead.|
 |`binds[].port`|integer|Port to bind on. Omit it for an internal wildcard bind (which serves any destination port<br>via in-process routing). A numeric port is required unless `mode` is `internal`.|
-|`binds[].protocol`|enum|Protocol handling for the entire bind. When omitted, it is inferred from the listeners.<br>Possible values: `HTTP`, `TLS`, `TCP`, `AUTO`.|
+|`binds[].protocol`|enum|Protocol handling for the entire bind. When omitted, it is inferred from the listeners.<br>Possible values: `HTTP`, `TLS`, `TCP`, `UDP`, `AUTO`.|
 |`binds[].listeners`|[]object|Named listeners bound on this port, which may use different protocols and TLS.|
 |`binds[].listeners[].name`|string|Name identifying this listener, referenced by `gateways: gateway-name/listener-name`.|
 |`binds[].listeners[].namespace`|string|Namespace scoping this listener.|
 |`binds[].listeners[].hostname`|string|Can be a wildcard|
-|`binds[].listeners[].protocol`|enum|Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.<br>Possible values: `HTTP`, `HTTPS`, `TLS`, `TCP`, `HBONE`.|
+|`binds[].listeners[].protocol`|enum|Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.<br>Possible values: `HTTP`, `HTTPS`, `TLS`, `TCP`, `UDP`, `HBONE`.|
 |`binds[].listeners[].tls`|object|TLS configuration, used with the HTTPS and TLS protocols.|
 |`binds[].listeners[].tls.mode`|enum|Certificate source mode. Static mode uses cert/key as the leaf certificate; dynamic CA<br>mode uses cert/key as a CA for on-demand SNI leaf certificate issuance.<br>Unused when `spiffe` is set.<br>Possible values: `static`, `dynamicCa`.|
 |`binds[].listeners[].tls.cert`|string|Path to the TLS certificate file (leaf certificate, or CA certificate in dynamic CA mode).<br>Required unless `spiffe` is set.|
@@ -296,7 +296,7 @@
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -333,8 +333,8 @@
 |`binds[].listeners[].routes[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`binds[].listeners[].routes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -409,7 +409,7 @@
 |`binds[].listeners[].routes[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -446,6 +446,7 @@
 |`binds[].listeners[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`binds[].listeners[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`binds[].listeners[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`binds[].listeners[].routes[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`binds[].listeners[].routes[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`binds[].listeners[].routes[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -462,7 +463,7 @@
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -486,7 +487,7 @@
 |`binds[].listeners[].routes[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].routes[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].routes[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].routes[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].routes[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].routes[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].routes[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -723,6 +724,9 @@
 |`binds[].listeners[].routes[].backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`binds[].listeners[].routes[].backends[].mcp.targets[].condition`|string||
 |`binds[].listeners[].routes[].backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`binds[].listeners[].routes[].backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`binds[].listeners[].routes[].backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`binds[].listeners[].routes[].backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value<br>such as a request header lets any client read another user's cached list. To share entries<br>across all requests, use a constant string such as `"'all'"`.|
 |`binds[].listeners[].routes[].backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`binds[].listeners[].routes[].backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`binds[].listeners[].routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -800,8 +804,8 @@
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1010,8 +1014,8 @@
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1182,8 +1186,8 @@
 |`binds[].listeners[].routes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1333,8 +1337,8 @@
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS`|object|TLS configuration for connections to the TCP route's backend.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].tcpRoutes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1354,8 +1358,8 @@
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1371,6 +1375,19 @@
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.proxy.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`binds[].listeners[].tcpRoutes[].backends[].policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
+|`binds[].listeners[].udpRoutes`|[]object|UDP routes attached directly to this listener.|
+|`binds[].listeners[].udpRoutes[].name`|string|Name identifying this route.|
+|`binds[].listeners[].udpRoutes[].namespace`|string|Namespace scoping this route.|
+|`binds[].listeners[].udpRoutes[].ruleName`|string|Specific rule within this route.|
+|`binds[].listeners[].udpRoutes[].backends`|[]object|Weighted backends this UDP route forwards traffic to.|
+|`binds[].listeners[].udpRoutes[].backends[].service`|object|Service reference. Service must be defined in the top level services list.|
+|`binds[].listeners[].udpRoutes[].backends[].service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`binds[].listeners[].udpRoutes[].backends[].service.port`|integer|Port on the target Service to route to.|
+|`binds[].listeners[].udpRoutes[].backends[].host`|string|Hostname or IP address|
+|`binds[].listeners[].udpRoutes[].backends[].dynamic`|object|Resolve the dial target from downstream TLS SNI and the original destination port.|
+|`binds[].listeners[].udpRoutes[].backends[].dynamic.target`|string|CEL expression evaluated against TCP connection context to compute a<br>`host:port` dial target. Available fields include `source.*` and<br>`destination.*`; for TLS, `destination.hostname` is the sniffed SNI.|
+|`binds[].listeners[].udpRoutes[].backends[].backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`binds[].listeners[].udpRoutes[].backends[].weight`|integer|Relative weight for load balancing across UDP backends. Defaults to 1.|
 |`binds[].listeners[].policies`|object|Gateway-level policies applied to all traffic on this listener.|
 |`binds[].listeners[].policies.oidc`|object|Authenticate browser requests with OIDC authorization code flow.|
 |`binds[].listeners[].policies.oidc.issuer`|string|Issuer used for discovery and ID token validation.|
@@ -1387,6 +1404,7 @@
 |`binds[].listeners[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`binds[].listeners[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`binds[].listeners[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`binds[].listeners[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`binds[].listeners[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`binds[].listeners[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -1400,7 +1418,7 @@
 |`binds[].listeners[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -1571,7 +1589,7 @@
 |`binds[].listeners[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -1595,7 +1613,7 @@
 |`binds[].listeners[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`binds[].listeners[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`binds[].listeners[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`binds[].listeners[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`binds[].listeners[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`binds[].listeners[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`binds[].listeners[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`binds[].listeners[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -1692,13 +1710,22 @@
 |`frontendPolicies.accessLog.otlp.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.accessLog.otlp.host`|string|Hostname or IP address|
 |`frontendPolicies.accessLog.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.accessLog.otlp.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.accessLog.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.accessLog.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
 |`frontendPolicies.accessLog.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
 |`frontendPolicies.accessLog.otlp.fields.remove`|[]string|Access log field names to remove.|
 |`frontendPolicies.accessLog.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
 |`frontendPolicies.accessLog.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
 |`frontendPolicies.accessLog.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`frontendPolicies.accessLog.otlp.export`|object|Batching and queueing of exported logs.|
+|`frontendPolicies.accessLog.otlp.export.batch`|object|Limits on a single export request.|
+|`frontendPolicies.accessLog.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`frontendPolicies.accessLog.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`frontendPolicies.accessLog.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`frontendPolicies.accessLog.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`frontendPolicies.accessLog.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`frontendPolicies.accessLog.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`frontendPolicies.accessLog.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`frontendPolicies.accessLog.database`|object|Database-specific access log settings.|
 |`frontendPolicies.accessLog.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
 |`frontendPolicies.accessLog.database.add`|object|Database-only fields to add, computed from CEL expressions.|
@@ -1713,13 +1740,22 @@
 |`frontendPolicies.logging.otlp.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.logging.otlp.host`|string|Hostname or IP address|
 |`frontendPolicies.logging.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.logging.otlp.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.logging.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.logging.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
 |`frontendPolicies.logging.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
 |`frontendPolicies.logging.otlp.fields.remove`|[]string|Access log field names to remove.|
 |`frontendPolicies.logging.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
 |`frontendPolicies.logging.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
 |`frontendPolicies.logging.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`frontendPolicies.logging.otlp.export`|object|Batching and queueing of exported logs.|
+|`frontendPolicies.logging.otlp.export.batch`|object|Limits on a single export request.|
+|`frontendPolicies.logging.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`frontendPolicies.logging.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`frontendPolicies.logging.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`frontendPolicies.logging.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`frontendPolicies.logging.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`frontendPolicies.logging.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`frontendPolicies.logging.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`frontendPolicies.logging.database`|object|Database-specific access log settings.|
 |`frontendPolicies.logging.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
 |`frontendPolicies.logging.database.add`|object|Database-only fields to add, computed from CEL expressions.|
@@ -1729,7 +1765,7 @@
 |`frontendPolicies.tracing.service.port`|integer|Port on the target Service to route to.|
 |`frontendPolicies.tracing.host`|string|Hostname or IP address|
 |`frontendPolicies.tracing.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
-|`frontendPolicies.tracing.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`frontendPolicies.tracing.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
 |`frontendPolicies.tracing.attributes`|object|Span attributes to add, keyed by attribute name.|
 |`frontendPolicies.tracing.resources`|object|Resource attributes to add to the tracer provider (OTel `Resource`).<br>This can be used to set things like `service.name` dynamically.|
 |`frontendPolicies.tracing.remove`|[]string|Attribute keys to remove from the emitted span attributes.<br><br>This is applied before `attributes` are evaluated/added, so it can be used to drop<br>default attributes or avoid duplication.|
@@ -1739,6 +1775,15 @@
 |`frontendPolicies.tracing.filter`|string|Optional CEL filter with KEEP semantics. When set, only requests for which the expression<br>evaluates to `true` have their trace span(s) exported; all other spans are dropped. When<br>unset, no filtering is applied (all sampled spans are exported). Composes after sampling<br>(only sampled spans are evaluated). This matches `accessLog.filter` (keep-semantics):<br>`true` keeps. Missing/errored fields evaluate to `false`, so on eval error the span is<br>dropped (fail closed).|
 |`frontendPolicies.tracing.path`|string|OTLP HTTP path used to export traces.|
 |`frontendPolicies.tracing.protocol`|enum|OTLP protocol used to export traces. Defaults to HTTP.<br>Possible values: `grpc`, `http`.|
+|`frontendPolicies.tracing.export`|object|Batching and queueing of exported spans.|
+|`frontendPolicies.tracing.export.batch`|object|Limits on a single export request.|
+|`frontendPolicies.tracing.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`frontendPolicies.tracing.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`frontendPolicies.tracing.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`frontendPolicies.tracing.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`frontendPolicies.tracing.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`frontendPolicies.tracing.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`frontendPolicies.tracing.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`policies`|[]object|policies defines additional policies that can be attached to various other configurations.<br>This is an advanced feature; users should typically use the inline `policies` field under route/gateway.|
 |`policies[].name`|object|Policy name used when attaching this policy to a target.|
 |`policies[].name.name`|string|Name identifying this resource.|
@@ -1870,7 +1915,7 @@
 |`policies[].policy.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`policies[].policy.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -1907,8 +1952,8 @@
 |`policies[].policy.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`policies[].policy.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`policies[].policy.backendTLS.key`|string|Private key file for the client certificate.|
-|`policies[].policy.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`policies[].policy.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`policies[].policy.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`policies[].policy.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`policies[].policy.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`policies[].policy.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`policies[].policy.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -1983,7 +2028,7 @@
 |`policies[].policy.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`policies[].policy.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -2020,6 +2065,7 @@
 |`policies[].policy.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`policies[].policy.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`policies[].policy.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`policies[].policy.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`policies[].policy.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`policies[].policy.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`policies[].policy.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -2036,7 +2082,7 @@
 |`policies[].policy.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`policies[].policy.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -2060,7 +2106,7 @@
 |`policies[].policy.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`policies[].policy.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`policies[].policy.apiKey.location.header.name`|string|Header name containing the credential.|
-|`policies[].policy.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`policies[].policy.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`policies[].policy.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`policies[].policy.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`policies[].policy.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -2297,6 +2343,9 @@
 |`backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`backends[].mcp.targets[].condition`|string||
 |`backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value<br>such as a request header lets any client read another user's cached list. To share entries<br>across all requests, use a constant string such as `"'all'"`.|
 |`backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -2374,8 +2423,8 @@
 |`backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -2584,8 +2633,8 @@
 |`backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -2754,8 +2803,8 @@
 |`backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3020,7 +3069,7 @@
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -3057,8 +3106,8 @@
 |`routeGroups[].routes[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`routeGroups[].routes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3133,7 +3182,7 @@
 |`routeGroups[].routes[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -3170,6 +3219,7 @@
 |`routeGroups[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`routeGroups[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routeGroups[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`routeGroups[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`routeGroups[].routes[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`routeGroups[].routes[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`routeGroups[].routes[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -3186,7 +3236,7 @@
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -3210,7 +3260,7 @@
 |`routeGroups[].routes[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routeGroups[].routes[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`routeGroups[].routes[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`routeGroups[].routes[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routeGroups[].routes[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routeGroups[].routes[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routeGroups[].routes[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routeGroups[].routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -3447,6 +3497,9 @@
 |`routeGroups[].routes[].backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`routeGroups[].routes[].backends[].mcp.targets[].condition`|string||
 |`routeGroups[].routes[].backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`routeGroups[].routes[].backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`routeGroups[].routes[].backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`routeGroups[].routes[].backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value<br>such as a request header lets any client read another user's cached list. To share entries<br>across all requests, use a constant string such as `"'all'"`.|
 |`routeGroups[].routes[].backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`routeGroups[].routes[].backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`routeGroups[].routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -3524,8 +3577,8 @@
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3734,8 +3787,8 @@
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -3906,8 +3959,8 @@
 |`routeGroups[].routes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routeGroups[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routeGroups[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routeGroups[].routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routeGroups[].routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routeGroups[].routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -4084,6 +4137,7 @@
 |`gateways.*.listeners[].oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`gateways.*.listeners[].oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.listeners[].oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`gateways.*.listeners[].oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`gateways.*.listeners[].oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`gateways.*.listeners[].oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`gateways.*.listeners[].oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -4097,7 +4151,7 @@
 |`gateways.*.listeners[].jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.listeners[].jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.listeners[].jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.listeners[].jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.listeners[].jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.listeners[].jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.listeners[].jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.listeners[].jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -4268,7 +4322,7 @@
 |`gateways.*.listeners[].basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`gateways.*.listeners[].basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.listeners[].basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4292,7 +4346,7 @@
 |`gateways.*.listeners[].apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.listeners[].apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.listeners[].apiKey.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.listeners[].apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.listeners[].apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.listeners[].apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.listeners[].apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.listeners[].apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -4326,6 +4380,7 @@
 |`gateways.*.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`gateways.*.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`gateways.*.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`gateways.*.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`gateways.*.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`gateways.*.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -4339,7 +4394,7 @@
 |`gateways.*.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -4510,7 +4565,7 @@
 |`gateways.*.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`gateways.*.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4534,7 +4589,7 @@
 |`gateways.*.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`gateways.*.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`gateways.*.apiKey.location.header.name`|string|Header name containing the credential.|
-|`gateways.*.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`gateways.*.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`gateways.*.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`gateways.*.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`gateways.*.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -4663,7 +4718,7 @@
 |`routes[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4700,8 +4755,8 @@
 |`routes[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`routes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -4776,7 +4831,7 @@
 |`routes[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`routes[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -4813,6 +4868,7 @@
 |`routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`routes[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`routes[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`routes[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -4829,7 +4885,7 @@
 |`routes[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -4853,7 +4909,7 @@
 |`routes[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`routes[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`routes[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`routes[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`routes[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`routes[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`routes[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -5090,6 +5146,9 @@
 |`routes[].backends[].mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`routes[].backends[].mcp.targets[].condition`|string||
 |`routes[].backends[].mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`routes[].backends[].mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`routes[].backends[].mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`routes[].backends[].mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value<br>such as a request header lets any client read another user's cached list. To share entries<br>across all requests, use a constant string such as `"'all'"`.|
 |`routes[].backends[].mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`routes[].backends[].mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`routes[].backends[].mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -5167,8 +5226,8 @@
 |`routes[].backends[].ai.policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routes[].backends[].ai.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].backends[].ai.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].backends[].ai.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].backends[].ai.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].backends[].ai.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].backends[].ai.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].ai.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5377,8 +5436,8 @@
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].backends[].ai.groups[].providers[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].ai.groups[].providers[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5549,8 +5608,8 @@
 |`routes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`routes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`routes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`routes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`routes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`routes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`routes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`routes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5701,8 +5760,8 @@
 |`tcpRoutes[].policies.backendTLS`|object|TLS configuration for connections to the TCP route's backend.|
 |`tcpRoutes[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`tcpRoutes[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`tcpRoutes[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`tcpRoutes[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`tcpRoutes[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`tcpRoutes[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`tcpRoutes[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5722,8 +5781,8 @@
 |`tcpRoutes[].backends[].policies.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`tcpRoutes[].backends[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`tcpRoutes[].backends[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`tcpRoutes[].backends[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`tcpRoutes[].backends[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`tcpRoutes[].backends[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`tcpRoutes[].backends[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`tcpRoutes[].backends[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5808,8 +5867,8 @@
 |`llm.providers[].defaults.backendTLS`|object|TLS configuration for connecting to the LLM provider.|
 |`llm.providers[].defaults.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`llm.providers[].defaults.backendTLS.key`|string|Private key file for the client certificate.|
-|`llm.providers[].defaults.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.providers[].defaults.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.providers[].defaults.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.providers[].defaults.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.providers[].defaults.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.providers[].defaults.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.providers[].defaults.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5819,8 +5878,8 @@
 |`llm.providers[].defaults.tls`|object|TLS configuration for connecting to the LLM provider.|
 |`llm.providers[].defaults.tls.cert`|string|Client certificate file to present to the backend.|
 |`llm.providers[].defaults.tls.key`|string|Private key file for the client certificate.|
-|`llm.providers[].defaults.tls.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.providers[].defaults.tls.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.providers[].defaults.tls.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.providers[].defaults.tls.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.providers[].defaults.tls.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.providers[].defaults.tls.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.providers[].defaults.tls.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5910,8 +5969,8 @@
 |`llm.models[].backendTLS`|object|tls configures TLS when connecting to the LLM provider.|
 |`llm.models[].backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`llm.models[].backendTLS.key`|string|Private key file for the client certificate.|
-|`llm.models[].backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.models[].backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.models[].backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.models[].backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.models[].backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.models[].backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.models[].backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -5921,8 +5980,8 @@
 |`llm.models[].tls`|object|tls configures TLS when connecting to the LLM provider.|
 |`llm.models[].tls.cert`|string|Client certificate file to present to the backend.|
 |`llm.models[].tls.key`|string|Private key file for the client certificate.|
-|`llm.models[].tls.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`llm.models[].tls.hostname`|string|Server name to use for TLS verification and SNI.|
+|`llm.models[].tls.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`llm.models[].tls.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`llm.models[].tls.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`llm.models[].tls.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`llm.models[].tls.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -6006,6 +6065,7 @@
 |`llm.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`llm.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`llm.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`llm.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`llm.policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`llm.policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`llm.policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -6019,7 +6079,7 @@
 |`llm.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`llm.policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`llm.policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`llm.policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`llm.policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`llm.policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`llm.policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`llm.policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -6190,7 +6250,7 @@
 |`llm.policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`llm.policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`llm.policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`llm.policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`llm.policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`llm.policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`llm.policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`llm.policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -6214,7 +6274,7 @@
 |`llm.policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`llm.policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`llm.policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`llm.policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`llm.policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`llm.policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`llm.policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`llm.policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -6292,6 +6352,9 @@
 |`mcp.targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`mcp.targets[].condition`|string||
 |`mcp.targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`mcp.targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`mcp.targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`mcp.targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value<br>such as a request header lets any client read another user's cached list. To share entries<br>across all requests, use a constant string such as `"'all'"`.|
 |`mcp.statefulMode`|enum|Whether to keep a persistent session across requests (Stateful) or create one per request (Stateless).<br>Possible values: `stateless`, `stateful`.|
 |`mcp.prefixMode`|enum|How to namespace tool names when multiplexing: `always` prefix with the target name, or only prefix when needed (`conditional`).<br>Possible values: `conditional`, `always`, `never`.|
 |`mcp.failureMode`|enum|Behavior when one or more MCP targets fail to initialize or fail during fanout.<br>Defaults to `failClosed`.<br>Possible values: `failClosed`, `failOpen`.|
@@ -6403,7 +6466,7 @@
 |`mcp.policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -6440,8 +6503,8 @@
 |`mcp.policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`mcp.policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`mcp.policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`mcp.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`mcp.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`mcp.policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`mcp.policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`mcp.policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`mcp.policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`mcp.policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -6516,7 +6579,7 @@
 |`mcp.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`mcp.policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -6553,6 +6616,7 @@
 |`mcp.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`mcp.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`mcp.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`mcp.policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`mcp.policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`mcp.policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -6569,7 +6633,7 @@
 |`mcp.policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -6593,7 +6657,7 @@
 |`mcp.policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`mcp.policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -6822,6 +6886,9 @@
 |`mcp.endpoints[].targets[].name`|string|Name identifying this MCP target, used to prefix tool and resource names when multiplexing.|
 |`mcp.endpoints[].targets[].condition`|string||
 |`mcp.endpoints[].targets[].policies`|[`<BackendPolicies>`](#backendpolicies)|Transport policies for connecting to this target's backend. Not supported<br>on stdio targets. MCP policies (mcpAuthorization, mcpGuardrails) apply to<br>the full target set and belong on the route or `mcp.policies`.|
+|`mcp.endpoints[].targets[].listCache`|object|Caching for list responses that the server does not mark as cacheable for everyone.|
+|`mcp.endpoints[].targets[].listCache.ttl`|string|How long to cache a response. Capped by the server's `ttlMs` when it is positive.|
+|`mcp.endpoints[].targets[].listCache.key`|string|CEL expression identifying who may share a cached response. Requests that evaluate to the<br>same string share entries; responses are not cached for requests where it does not<br>evaluate to a string. Use verified identity such as `jwt.sub`: a client-controlled value<br>such as a request header lets any client read another user's cached list. To share entries<br>across all requests, use a constant string such as `"'all'"`.|
 |`mcp.endpoints[].statefulMode`|enum|Possible values: `stateless`, `stateful`.|
 |`mcp.endpoints[].prefixMode`|enum|Possible values: `conditional`, `always`, `never`.|
 |`mcp.endpoints[].failureMode`|enum|Possible values: `failClosed`, `failOpen`.|
@@ -6933,7 +7000,7 @@
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation`|object|Where to read the JWT from in incoming MCP requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.mcpAuthentication.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -6970,8 +7037,8 @@
 |`mcp.endpoints[].policies.backendTLS`|object|TLS settings used when connecting to the backend.|
 |`mcp.endpoints[].policies.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`mcp.endpoints[].policies.backendTLS.key`|string|Private key file for the client certificate.|
-|`mcp.endpoints[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`mcp.endpoints[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`mcp.endpoints[].policies.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`mcp.endpoints[].policies.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`mcp.endpoints[].policies.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`mcp.endpoints[].policies.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`mcp.endpoints[].policies.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -7046,7 +7113,7 @@
 |`mcp.endpoints[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -7083,6 +7150,7 @@
 |`mcp.endpoints[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`mcp.endpoints[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.endpoints[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`mcp.endpoints[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`mcp.endpoints[].policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`mcp.endpoints[].policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`mcp.endpoints[].policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -7099,7 +7167,7 @@
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -7123,7 +7191,7 @@
 |`mcp.endpoints[].policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`mcp.endpoints[].policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`mcp.endpoints[].policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`mcp.endpoints[].policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`mcp.endpoints[].policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`mcp.endpoints[].policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`mcp.endpoints[].policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`mcp.endpoints[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -7317,7 +7385,7 @@
 |`mcp.endpoints[].policies.retry.condition`|string|CEL expression evaluated against each response to decide whether to retry. A response<br>is retried when its status code is in `codes` *or* this expression evaluates to `true`.|
 |`mcp.endpoints[].policies.delay`|object|Inject artificial latency before forwarding requests.|
 |`mcp.endpoints[].policies.delay.duration`|string|Artificial latency injected before the request is forwarded to the backend. Either a duration<br>string such as `2s`, or a CEL expression evaluated against the request that returns a duration<br>(e.g. `duration("500ms")`) or a number interpreted as milliseconds (e.g.<br>`random() < 0.1 ? 500 : 0` for probabilistic delay, or `int(random() * 500)` for jitter). A<br>non-positive result injects no delay.|
-|`ui`|object|ui defines settings for how the UI and UI backend is exposed. By default, the UI is exposed only<br>on the admin interface (typically localhost:15000). This setting allows attaching to `gateways`<br>to serve externally, as well as attaching policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
+|`ui`|object|ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`<br>and optionally applying policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
 |`ui.gateways`|string|gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.<br>When omitted and a gateway named `default` exists, the UI routes attach to it.|
 |`ui.policies`|object|policies defines route-level policies for the UI and required UI API routes.|
 |`ui.policies.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
@@ -7342,6 +7410,7 @@
 |`ui.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
 |`ui.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`ui.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
+|`ui.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
 |`ui.policies.oidc.sessionTtl`|string|Lifetime of the browser session cookie. Defaults to 7 days.<br>The effective expiry is capped at the ID token's `exp`.|
 |`ui.policies.oidc.login`|object|Optional explicit login endpoint and pre-login redirect. Omit for automatic OAuth login.|
 |`ui.policies.oidc.login.path`|string|Local endpoint that starts OAuth, for example `/auth/login`. Point your sign-in<br>link here, optionally with `?returnTo=/app` to choose the destination after login.<br>`returnTo` must be a safe local path and defaults to `/`.<br>This endpoint is handled by the policy, not forwarded to your application.|
@@ -7355,7 +7424,7 @@
 |`ui.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`ui.policies.jwtAuth.location.header`|object|Read the credential from an HTTP header.|
 |`ui.policies.jwtAuth.location.header.name`|string|Header name containing the credential.|
-|`ui.policies.jwtAuth.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`ui.policies.jwtAuth.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`ui.policies.jwtAuth.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`ui.policies.jwtAuth.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`ui.policies.jwtAuth.location.cookie`|object|Read the credential from a request cookie.|
@@ -7449,7 +7518,7 @@
 |`ui.policies.basicAuth.authorizationLocation`|object|Where to read the Basic Auth credentials from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`ui.policies.basicAuth.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`ui.policies.basicAuth.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`ui.policies.basicAuth.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`ui.policies.basicAuth.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`ui.policies.basicAuth.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`ui.policies.basicAuth.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`ui.policies.basicAuth.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -7473,7 +7542,7 @@
 |`ui.policies.apiKey.location`|object|Where to read the API key from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`ui.policies.apiKey.location.header`|object|Read the credential from an HTTP header.|
 |`ui.policies.apiKey.location.header.name`|string|Header name containing the credential.|
-|`ui.policies.apiKey.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`ui.policies.apiKey.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`ui.policies.apiKey.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`ui.policies.apiKey.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`ui.policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
@@ -7513,8 +7582,8 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendPolicies>.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`<BackendPolicies>.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`<BackendPolicies>.backendTLS.key`|string|Private key file for the client certificate.|
-|`<BackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`<BackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`<BackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`<BackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`<BackendPolicies>.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`<BackendPolicies>.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`<BackendPolicies>.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|
@@ -7553,7 +7622,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.credentials[].location`|object|Where the credential is inserted on the backend request.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.credentials[].location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.credentials[].location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.credentials[].location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.credentials[].location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.credentials[].location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.credentials[].location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.credentials[].location.cookie`|object|Read the credential from a request cookie.|
@@ -7565,14 +7634,14 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.credentials[].gcp`|object|Fetch a Google Cloud access or ID token.|
 |`<BackendAuth>.credentials[].gcp.type`|enum|Possible values: `idToken`.|
 |`<BackendAuth>.credentials[].gcp.audience`|string|Audience for the token. If not set, the destination host will be used.|
-|`<BackendAuth>.credentials[].gcp.credential`|object|ADC-compatible Google credential JSON. If not set, ambient credentials are used.|
+|`<BackendAuth>.credentials[].gcp.credential`|object|ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.|
 |`<BackendAuth>.credentials[].gcp.credential.file`|string|Path to a file on disk to load the value from.|
 |`<BackendAuth>.credentials[].gcp.type`|enum|Possible values: `accessToken`.|
 |`<BackendAuth>.passthrough`|object|Forward the validated incoming JWT to the backend.|
 |`<BackendAuth>.passthrough.location`|object|Where to place the forwarded credential in the backend request.|
 |`<BackendAuth>.passthrough.location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.passthrough.location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.passthrough.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.passthrough.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.passthrough.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.passthrough.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.passthrough.location.cookie`|object|Read the credential from a request cookie.|
@@ -7585,7 +7654,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.key.location`|object|Where to place the secret in the backend request.|
 |`<BackendAuth>.key.location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.key.location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.key.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.key.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.key.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.key.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.key.location.cookie`|object|Read the credential from a request cookie.|
@@ -7594,7 +7663,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.gcp`|object|Authenticate to Google Cloud services.|
 |`<BackendAuth>.gcp.type`|enum|Possible values: `idToken`.|
 |`<BackendAuth>.gcp.audience`|string|Audience for the token. If not set, the destination host will be used.|
-|`<BackendAuth>.gcp.credential`|object|ADC-compatible Google credential JSON. If not set, ambient credentials are used.|
+|`<BackendAuth>.gcp.credential`|object|ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.|
 |`<BackendAuth>.gcp.credential.file`|string|Path to a file on disk to load the value from.|
 |`<BackendAuth>.gcp.type`|enum|Possible values: `accessToken`.|
 |`<BackendAuth>.aws`|object|Sign backend requests with AWS credentials.|
@@ -7615,17 +7684,17 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.aws.assumeRole.externalId`|string|Set when the role's trust policy requires `sts:ExternalId`. 2-1224 chars,<br>matching `[\w+=,.@:/-]`.|
 |`<BackendAuth>.azure`|object|Authenticate to Azure services.<br>Exactly one of explicitConfig, developerImplicit, or implicit may be set.|
 |`<BackendAuth>.azure.explicitConfig`|object|Use explicit Azure credentials<br>Exactly one of clientSecret, managedIdentity, or workloadIdentity may be set.|
-|`<BackendAuth>.azure.explicitConfig.clientSecret`|object||
+|`<BackendAuth>.azure.explicitConfig.clientSecret`|object|A service principal authenticated with a client secret.|
 |`<BackendAuth>.azure.explicitConfig.clientSecret.tenant_id`|string||
 |`<BackendAuth>.azure.explicitConfig.clientSecret.client_id`|string||
 |`<BackendAuth>.azure.explicitConfig.clientSecret.client_secret`|string||
-|`<BackendAuth>.azure.explicitConfig.managedIdentity`|object||
-|`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity`|object||
+|`<BackendAuth>.azure.explicitConfig.managedIdentity`|object|The system-assigned managed identity, or a user-assigned one.|
+|`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity`|object|The user-assigned identity to use. When unset, the system-assigned identity is used.|
 |`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity.clientId`|string||
 |`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity.objectId`|string||
 |`<BackendAuth>.azure.explicitConfig.managedIdentity.userAssignedIdentity.resourceId`|string||
-|`<BackendAuth>.azure.explicitConfig.workloadIdentity`|object||
-|`<BackendAuth>.azure.developerImplicit`|object|Use implicit Azure auth. Note that this is for developer use-cases only!|
+|`<BackendAuth>.azure.explicitConfig.workloadIdentity`|object|Federated credentials from Kubernetes workload identity.|
+|`<BackendAuth>.azure.developerImplicit`|object|Use local developer tools, such as the Azure CLI. For development only.|
 |`<BackendAuth>.azure.implicit`|object|Automatically detect authentication method based on environment.<br>Uses Workload Identity on K8s, Managed Identity on Azure VMs, or Developer Tools locally.|
 |`<BackendAuth>.azure.scopes`|[]string|Scopes requested for the Azure access token. When unset, the scope is<br>inferred from the backend hostname.|
 |`<BackendAuth>.jwtSign`|object|Sign a short-lived JWT with a private key on each request.<br>Signs a short-lived JWT with a private key on each request and sends it to<br>the backend. For upstreams that require per-request keypair JWTs (e.g. the<br>Snowflake SQL API) rather than a static credential.|
@@ -7635,17 +7704,19 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.jwtSign.kid`|string|Optional JWS key ID header.|
 |`<BackendAuth>.jwtSign.claims`|object|Static claims added to every token (e.g. iss, sub, aud). Values may be<br>any JSON value (e.g. a string, number, bool, or array). `iat`, `exp`,<br>and `nbf` are reserved for the signer and cannot be configured here.|
 |`<BackendAuth>.jwtSign.claims.*`|any||
+|`<BackendAuth>.jwtSign.claimExpressions`|object|Per-request claims from CEL over the request, keyed by claim name<br>(e.g. `jwt.sub` from frontend JWT validation). Results may be any JSON<br>value; names must not appear in `claims`, and `iat`/`exp`/`nbf` are reserved.|
+|`<BackendAuth>.jwtSign.requiredClaims`|[]string|Claims that must be present; a required expression claim that fails or<br>yields null rejects the request. Static claims are always present, even if null.|
 |`<BackendAuth>.jwtSign.ttl`|string|Token lifetime used for `exp`. Defaults to 300s.|
 |`<BackendAuth>.jwtSign.location`|object|Where the signed token is written. Defaults to the Authorization<br>header with a `Bearer ` prefix.|
 |`<BackendAuth>.jwtSign.location.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.jwtSign.location.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.jwtSign.location.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.jwtSign.location.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.jwtSign.location.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.jwtSign.location.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.jwtSign.location.cookie`|object|Read the credential from a request cookie.|
 |`<BackendAuth>.jwtSign.location.cookie.name`|string|Cookie name containing the credential.|
 |`<BackendAuth>.jwtSign.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
-|`<BackendAuth>.oauthTokenExchange`|object|Use OAuth token exchange flows to obtain a backend access token.<br>A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.oauthTokenExchange`|object|Use OAuth token exchange flows to obtain a backend access token.<br>Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token<br>endpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.<br>Exactly one of service, host, or backend may be set.|
 |`<BackendAuth>.oauthTokenExchange.service`|object|Service reference. Service must be defined in the top level services list.|
 |`<BackendAuth>.oauthTokenExchange.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`<BackendAuth>.oauthTokenExchange.service.port`|integer|Port on the target Service to route to.|
@@ -7658,7 +7729,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source`|object|Where the token is read from in the incoming request. The CEL `expression`<br>source is permitted (extraction only).<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.oauthTokenExchange.subjectToken.source.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.oauthTokenExchange.subjectToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.oauthTokenExchange.subjectToken.source.cookie`|object|Read the credential from a request cookie.|
@@ -7669,7 +7740,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.actorToken.source`|object|Where the actor token is read from in the incoming request. The CEL<br>`expression` source is permitted (extraction only). Unlike subject tokens,<br>actor tokens have no default source.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.oauthTokenExchange.actorToken.source.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.oauthTokenExchange.actorToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.oauthTokenExchange.actorToken.source.cookie`|object|Read the credential from a request cookie.|
@@ -7701,7 +7772,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation`|object|Where to place the exchanged token in the backend request. Defaults to the<br>Authorization header with a "Bearer " prefix. The CEL `expression` source is<br>not valid here (it cannot insert).<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.oauthTokenExchange.authorizationLocation.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.oauthTokenExchange.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.oauthTokenExchange.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
@@ -7710,7 +7781,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
 |`<BackendAuth>.oauthTokenExchange.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
 |`<BackendAuth>.oauthTokenExchange.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
-|`<BackendAuth>.crossAppAccess`|object|Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.|
+|`<BackendAuth>.crossAppAccess`|object|Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.<br>Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity<br>provider exchanges their ID token for an identity assertion, which the resource authorization<br>server then exchanges for the backend access token.|
 |`<BackendAuth>.crossAppAccess.identityProvider`|object|The user's IdP authorization server, used for the RFC 8693 token exchange.<br>Exactly one of service, host, or backend may be set.|
 |`<BackendAuth>.crossAppAccess.identityProvider.service`|object|Service reference. Service must be defined in the top level services list.|
 |`<BackendAuth>.crossAppAccess.identityProvider.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -7767,7 +7838,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.subjectToken.source`|object|Where to read the subject token. Defaults to the Authorization Bearer header.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.header`|object|Read the credential from an HTTP header.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.header.name`|string|Header name containing the credential.|
-|`<BackendAuth>.crossAppAccess.subjectToken.source.header.prefix`|string|Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.crossAppAccess.subjectToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
 |`<BackendAuth>.crossAppAccess.subjectToken.source.cookie`|object|Read the credential from a request cookie.|
@@ -7937,8 +8008,8 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<CalloutBackendPolicies>.backendTLS`|object|TLS settings used when connecting to this backend.|
 |`<CalloutBackendPolicies>.backendTLS.cert`|string|Client certificate file to present to the backend.|
 |`<CalloutBackendPolicies>.backendTLS.key`|string|Private key file for the client certificate.|
-|`<CalloutBackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate.|
-|`<CalloutBackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI.|
+|`<CalloutBackendPolicies>.backendTLS.root`|string|Root certificate bundle used to verify the backend certificate. If unset, the system trust<br>store is used.|
+|`<CalloutBackendPolicies>.backendTLS.hostname`|string|Server name to use for TLS verification and SNI. If unset, the backend hostname is used.|
 |`<CalloutBackendPolicies>.backendTLS.insecure`|boolean|Skip certificate trust verification for the backend connection.|
 |`<CalloutBackendPolicies>.backendTLS.insecureHost`|boolean|Skip hostname verification for the backend certificate.|
 |`<CalloutBackendPolicies>.backendTLS.alpn`|[]string|ALPN protocols to offer to the backend.|

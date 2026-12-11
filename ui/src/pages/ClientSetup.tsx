@@ -434,7 +434,6 @@ function ClientRecipeCard(props: {
 						searchable
 					/>
 				</FieldGroup>
-				<CopyButton value={props.recipe.code} />
 			</div>
 			<div className="client-recipe-header">
 				<ClientSetupIcon recipe={props.recipe} />
@@ -450,7 +449,12 @@ function ClientRecipeCard(props: {
 					))}
 				</ol>
 			) : null}
-			<HighlightedCode code={props.recipe.code} language={props.recipe.language} />
+			<div className="client-code-wrap">
+				<HighlightedCode code={props.recipe.code} language={props.recipe.language} />
+				<div className="client-code-copy">
+					<CopyButton value={props.recipe.code} />
+				</div>
+			</div>
 		</Panel>
 	);
 }

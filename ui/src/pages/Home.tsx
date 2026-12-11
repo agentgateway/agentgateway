@@ -105,6 +105,11 @@ export function HomePage() {
 			!uiPolicies.some(policy => policy.value && uiAuthPolicyKeys.includes(policy.id))
 	);
 	const callableModels = models.length + virtualModels.length;
+	// A hidden list is unknown, not empty: it must not prompt the user to set the surface up.
+	// Either model list hidden means models may exist.
+	const modelsUnknown = modelQuery.forbidden || virtualModelQuery.forbidden;
+	const mcpServersHidden = mcpTargetQuery.forbidden;
+	const gatewaysHidden = gatewayQuery.forbidden;
 	const endpoints = runtimeConfig?.endpoints;
 	const defaultGatewayPort = gateways.default?.port;
 	const traffic = trafficStats({
@@ -290,15 +295,26 @@ export function HomePage() {
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
 						onEnable={() => void enableSurface('llm')}
-						setupNeeded={callableModels === 0}
+						setupNeeded={!modelsUnknown && callableModels === 0}
 						setupText="Add a model before LLM traffic can be served."
 						setupTo="/llm/models"
 						setupHash="add=model"
 						setupLabel="Set up models"
+						manageLabel="Manage models"
 						overview={[
-							`${models.length} ${models.length === 1 ? 'model' : 'models'}`,
-							`${virtualModels.length} virtual ${virtualModels.length === 1 ? 'model' : 'models'}`,
-							`${providers.length} shared ${providers.length === 1 ? 'provider' : 'providers'}`,
+							countLabel(models.length, 'model', 'models', modelQuery.forbidden),
+							countLabel(
+								virtualModels.length,
+								'virtual model',
+								'virtual models',
+								virtualModelQuery.forbidden
+							),
+							countLabel(
+								providers.length,
+								'shared provider',
+								'shared providers',
+								providerQuery.forbidden
+							),
 							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm, defaultGatewayPort)
 						]}
 						actions={
@@ -317,12 +333,18 @@ export function HomePage() {
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
 						onEnable={() => void enableSurface('mcp')}
-						setupNeeded={mcpServers.length === 0}
+						setupNeeded={!mcpServersHidden && mcpServers.length === 0}
 						setupText="Add an MCP target before tools are available."
 						setupTo="/mcp/servers"
 						setupLabel="Set up servers"
+						manageLabel="Manage servers"
 						overview={[
-							`${mcpServers.length} configured ${mcpServers.length === 1 ? 'server' : 'servers'}`,
+							countLabel(
+								mcpServers.length,
+								'configured server',
+								'configured servers',
+								mcpServersHidden
+							),
 							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
 						]}
 						actions={
@@ -341,7 +363,9 @@ export function HomePage() {
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
 						onEnable={() => void enableSurface('apis')}
-						setupNeeded={hasBinds ? traffic.listeners === 0 : traffic.gateways === 0}
+						setupNeeded={
+							hasBinds ? traffic.listeners === 0 : !gatewaysHidden && traffic.gateways === 0
+						}
 						setupText={
 							hasBinds
 								? 'Add a listener before HTTP or TCP traffic can be served.'
@@ -349,16 +373,22 @@ export function HomePage() {
 						}
 						setupTo={hasBinds ? '/traffic/listeners' : '/traffic/gateways'}
 						setupLabel={hasBinds ? 'Set up listeners' : 'Set up gateways'}
+						manageLabel={hasBinds ? 'Manage listeners' : 'Manage gateways'}
 						overview={
 							hasBinds
 								? [
 										`${traffic.binds} ${traffic.binds === 1 ? 'bind' : 'binds'}`,
 										`${traffic.listeners} ${traffic.listeners === 1 ? 'listener' : 'listeners'}`,
-										`${traffic.httpRoutes + traffic.tcpRoutes} ${traffic.httpRoutes + traffic.tcpRoutes === 1 ? 'route' : 'routes'}`
+										countLabel(
+											traffic.httpRoutes + traffic.tcpRoutes,
+											'route',
+											'routes',
+											routeQuery.forbidden && tcpRouteQuery.forbidden
+										)
 									]
 								: [
-										`${traffic.gateways} ${traffic.gateways === 1 ? 'gateway' : 'gateways'}`,
-										`${traffic.httpRoutes} ${traffic.httpRoutes === 1 ? 'route' : 'routes'}`
+										countLabel(traffic.gateways, 'gateway', 'gateways', gatewaysHidden),
+										countLabel(traffic.httpRoutes, 'route', 'routes', routeQuery.forbidden)
 									]
 						}
 					/>
@@ -471,11 +501,16 @@ function StartupChip(props: {
 	);
 }
 
+function countLabel(count: number, singular: string, plural: string, hidden: boolean) {
+	return hidden ? `${plural} hidden` : `${count} ${count === 1 ? singular : plural}`;
+}
+
 function SurfaceRow(props: {
 	disabled: boolean;
 	enabled: boolean;
 	icon: ReactNode;
 	actions?: ReactNode;
+	manageLabel: string;
 	onEnable: () => void;
 	overview: Array<string | undefined>;
 	setupLabel: string;
@@ -517,10 +552,16 @@ function SurfaceRow(props: {
 				)}
 			</div>
 			<div className="surface-row-actions">
-				{props.setupNeeded ? null : props.actions}
-				<ButtonLink color="primary" variant="solid" to={props.setupTo} hash={props.setupHash}>
-					{props.setupLabel}
-				</ButtonLink>
+				{props.setupNeeded ? (
+					<ButtonLink color="primary" variant="solid" to={props.setupTo} hash={props.setupHash}>
+						{props.setupLabel}
+					</ButtonLink>
+				) : (
+					<>
+						{props.actions}
+						<ButtonLink to={props.setupTo}>{props.manageLabel}</ButtonLink>
+					</>
+				)}
 			</div>
 		</div>
 	);

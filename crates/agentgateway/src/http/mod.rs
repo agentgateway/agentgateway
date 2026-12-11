@@ -78,6 +78,14 @@ pub(crate) fn read_request_cookie<'a>(req: &'a Request, name: &str) -> Option<Co
 }
 
 pub(crate) fn strip_request_cookies_by_prefix(req: &mut Request, prefix: &str) {
+	if !req
+		.headers()
+		.get_all(header::COOKIE)
+		.iter()
+		.any(|v| v.to_str().map_or(true, |v| v.contains(prefix)))
+	{
+		return;
+	}
 	let preserved: Vec<String> = iter_request_cookies(req)
 		.filter(|cookie| !cookie.name().starts_with(prefix))
 		.map(|cookie| cookie.to_string())

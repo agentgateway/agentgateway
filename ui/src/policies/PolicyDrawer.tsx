@@ -1,19 +1,47 @@
-import { Button } from 'antd';
 import { Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { ConfigDiffSaveActions, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { EditorSchemaContext, EditorValueContext } from '@/components/EditorContracts';
-import { ConfirmDialog, Drawer, type DrawerRaw, Tooltip } from '@/components/Primitives';
-import type { BackendAuth, LoggingPolicy, TracingConfig } from '@/gateway-config';
+import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/components/Primitives';
+import type {
+	BackendAuth,
+	Buffer,
+	Compression,
+	DelayPolicy,
+	DirectResponse,
+	HTTP,
+	LocalBackendTLS,
+	LocalBasicAuth,
+	LocalHealthPolicy,
+	LocalPolicyList_ConcurrencyLimit,
+	LoggingPolicy,
+	RetryPolicy,
+	SessionAffinityPolicy,
+	TCP,
+	TimeoutPolicy,
+	TracingConfig,
+	Tunnel
+} from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import { BackendHttpPolicyEditor } from '@/policies/BackendHttpPolicyEditor';
+import { BackendTcpPolicyEditor } from '@/policies/BackendTcpPolicyEditor';
+import { BackendTlsPolicyEditor } from '@/policies/BackendTlsPolicyEditor';
+import { BackendTunnelPolicyEditor } from '@/policies/BackendTunnelPolicyEditor';
+import { BasicAuthPolicyEditor } from '@/policies/BasicAuthPolicyEditor';
+import { BufferPolicyEditor } from '@/policies/BufferPolicyEditor';
 import { BackendAuthPolicyEditor } from '@/policies/backendAuth';
+import { CompressionPolicyEditor } from '@/policies/CompressionPolicyEditor';
+import { ConcurrencyLimitPolicyEditor } from '@/policies/ConcurrencyLimitPolicyEditor';
 import { CorsPolicyEditor } from '@/policies/CorsPolicyEditor';
+import { DelayPolicyEditor } from '@/policies/DelayPolicyEditor';
+import { DirectResponsePolicyEditor } from '@/policies/DirectResponsePolicyEditor';
 import { ExtAuthzPolicyEditor } from '@/policies/ExtAuthzPolicyEditor';
 import { ExtProcPolicyEditor } from '@/policies/ExtProcPolicyEditor';
 import { GenericPolicyEditor } from '@/policies/GenericPolicyEditor';
+import { HealthPolicyEditor } from '@/policies/HealthPolicyEditor';
 import { JwtPolicyEditor } from '@/policies/JwtPolicyEditor';
 import { LocalRateLimitPolicyEditor } from '@/policies/LocalRateLimitPolicyEditor';
 import { McpAuthenticationPolicyEditor } from '@/policies/McpAuthenticationPolicyEditor';
@@ -21,6 +49,9 @@ import { McpGuardrailsPolicyEditor } from '@/policies/McpGuardrailsPolicyEditor'
 import { OidcPolicyEditor } from '@/policies/OidcPolicyEditor';
 import { policyEnabled } from '@/policies/policyUtils';
 import { RemoteRateLimitPolicyEditor } from '@/policies/RemoteRateLimitPolicyEditor';
+import { RetryPolicyEditor } from '@/policies/RetryPolicyEditor';
+import { SessionAffinityPolicyEditor } from '@/policies/SessionAffinityPolicyEditor';
+import { TimeoutPolicyEditor } from '@/policies/TimeoutPolicyEditor';
 import { TracingPolicyEditor } from '@/policies/TracingPolicyEditor';
 import { TransformationsPolicyEditor } from '@/policies/TransformationsPolicyEditor';
 import type {
@@ -39,12 +70,24 @@ import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy, GatewayConfig } from '@/types';
 
 export type PolicyEditorKind =
+	| 'sessionAffinity'
+	| 'backendTunnel'
+	| 'backendTLS'
+	| 'http'
+	| 'tcp'
+	| 'delay'
+	| 'concurrencyLimit'
+	| 'basicAuth'
 	| 'accessLog'
 	| 'authorization'
 	| 'backendAuth'
+	| 'buffer'
+	| 'compression'
 	| 'cors'
+	| 'directResponse'
 	| 'extAuthz'
 	| 'extProc'
+	| 'health'
 	| 'jwtAuth'
 	| 'localRateLimit'
 	| 'mcpAuthentication'
@@ -52,6 +95,8 @@ export type PolicyEditorKind =
 	| 'mcpGuardrails'
 	| 'oidc'
 	| 'remoteRateLimit'
+	| 'retry'
+	| 'timeout'
 	| 'tracing'
 	| 'transformations';
 
@@ -108,17 +153,20 @@ export function PolicyDrawer(props: {
 				headerActions={
 					enabled ? (
 						<ConfigSaveButton
+							danger={{ icon: <Trash2 size={17} />, label: 'Delete policy' }}
 							disabled={props.saving}
 							allowHybridWrite={props.databaseBacked}
+							hybridFileWriteMessage="File configuration is read-only in hybrid mode. Update the configuration file directly."
 							onClick={() => setConfirmDelete(true)}
-						>
-							<Trash2 size={16} />
-							Delete policy
-						</ConfigSaveButton>
+						/>
 					) : (
-						<Tooltip content="Policy is not enabled">
-							<Button danger aria-label="Delete policy" icon={<Trash2 size={17} />} disabled />
-						</Tooltip>
+						<ReasonButton
+							danger
+							aria-label="Delete policy"
+							disabled
+							reason="Policy is not enabled"
+							icon={<Trash2 size={17} />}
+						/>
 					)
 				}
 				footer={(_requestClose, dirty) => (
@@ -242,10 +290,34 @@ function CustomPolicyEditor(
 						saving={props.saving}
 						onSave={props.onSave}
 					/>
+				) : props.customEditor === 'buffer' ? (
+					<BufferPolicyEditor
+						formId={props.formId}
+						buffer={props.policyValue as Buffer | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'compression' ? (
+					<CompressionPolicyEditor
+						formId={props.formId}
+						compression={props.policyValue as Compression | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
 				) : props.customEditor === 'cors' ? (
 					<CorsPolicyEditor
 						formId={props.formId}
 						cors={props.policyValue as CorsPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'directResponse' ? (
+					<DirectResponsePolicyEditor
+						formId={props.formId}
+						directResponse={props.policyValue as DirectResponse | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
@@ -262,6 +334,14 @@ function CustomPolicyEditor(
 					<ExtProcPolicyEditor
 						formId={props.formId}
 						extProc={props.policyValue as ExtProcDraft | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'health' ? (
+					<HealthPolicyEditor
+						formId={props.formId}
+						health={props.policyValue as LocalHealthPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}
@@ -318,6 +398,88 @@ function CustomPolicyEditor(
 					<RemoteRateLimitPolicyEditor
 						formId={props.formId}
 						remoteRateLimit={props.policyValue as RemoteRateLimitDraft | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'basicAuth' ? (
+					<BasicAuthPolicyEditor
+						formId={props.formId}
+						basicAuth={props.policyValue as LocalBasicAuth | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'concurrencyLimit' ? (
+					<ConcurrencyLimitPolicyEditor
+						formId={props.formId}
+						concurrencyLimit={
+							props.policyValue as LocalPolicyList_ConcurrencyLimit | null | undefined
+						}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'delay' ? (
+					<DelayPolicyEditor
+						formId={props.formId}
+						delay={props.policyValue as DelayPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'tcp' ? (
+					<BackendTcpPolicyEditor
+						formId={props.formId}
+						tcp={props.policyValue as TCP | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'http' ? (
+					<BackendHttpPolicyEditor
+						formId={props.formId}
+						http={props.policyValue as HTTP | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'backendTLS' ? (
+					<BackendTlsPolicyEditor
+						formId={props.formId}
+						backendTLS={props.policyValue as LocalBackendTLS | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'backendTunnel' ? (
+					<BackendTunnelPolicyEditor
+						formId={props.formId}
+						backendTunnel={props.policyValue as Tunnel | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'sessionAffinity' ? (
+					<SessionAffinityPolicyEditor
+						formId={props.formId}
+						sessionAffinity={props.policyValue as SessionAffinityPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'timeout' ? (
+					<TimeoutPolicyEditor
+						formId={props.formId}
+						timeout={props.policyValue as TimeoutPolicy | null | undefined}
+						help={props.help}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'retry' ? (
+					<RetryPolicyEditor
+						formId={props.formId}
+						retry={props.policyValue as RetryPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
 						onSave={props.onSave}

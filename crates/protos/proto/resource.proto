@@ -21,6 +21,7 @@ message Resource {
     istio.workload.Service service = 8;
     RouteGroup route_group = 9;
     ModelRoute model_route = 10;
+    UDPRoute udp_route = 11;
   }
 }
 
@@ -32,6 +33,7 @@ message Bind {
     HTTP = 0;
     TCP = 1;
     TLS = 2;
+    UDP = 3;
   }
   // TunnelProtocol defines the tunnel protocol to use. This will wrap outside of the Protocol.
   enum TunnelProtocol {
@@ -145,6 +147,16 @@ message TCPRoute {
 
   repeated string hostnames = 5;
   repeated RouteBackend backends = 6;
+}
+
+message UDPRoute {
+  // Unique key for this route
+  string key = 1;
+  // Key for the listener this is a part of.
+  string listener_key = 2;
+  // User facing name for this resource
+  RouteName name = 3;
+  repeated RouteBackend backends = 4;
 }
 
 message ConditionalPolicies {
@@ -337,6 +349,7 @@ enum Protocol {
   TLS = 3;
   TCP = 4;
   HBONE = 5;
+  UDP = 6;
 }
 
 message Timeout {
@@ -445,8 +458,9 @@ message JwtSign {
   JwtSigningAlg alg = 2;
   // Optional JWS key ID header.
   optional string kid = 3;
-  // Static claims added to every token (e.g. iss, sub, aud). iat, exp, and
-  // nbf are reserved for the signer and cannot be overridden here.
+  // Static claims added to every token (e.g. iss, sub, aud); see
+  // claim_expressions for per-request claims. iat, exp, and nbf are reserved
+  // for the signer and cannot be overridden here.
   map<string, google.protobuf.Value> claims = 4;
   // Token lifetime used for exp. Defaults to 300s.
   optional google.protobuf.Duration ttl = 5;
@@ -457,6 +471,12 @@ message JwtSign {
   // Control-plane-only: never set from user-facing config. When present, the
   // data plane accepts the policy but rejects every request that uses it.
   optional string translation_error = 7;
+  // Claims computed per request from CEL expressions over the request,
+  // keyed by claim name. Names must not appear in claims.
+  map<string, string> claim_expressions = 8;
+  // Claims that must be present in the token. A required claim whose
+  // expression fails or yields null rejects the request.
+  repeated string required_claims = 9;
 }
 
 // GCP-specific backend authentication.
@@ -866,6 +886,8 @@ message FrontendPolicySpec {
       optional string filter = 5;
       // Fields applied to OTLP logs. If unset, inherits Logging.fields.
       Fields fields = 6;
+      // Batching and queueing of exported logs.
+      OtlpExport export = 7;
 
       enum Protocol {
         HTTP = 0;
@@ -878,6 +900,28 @@ message FrontendPolicySpec {
 
     // Default stdout access log fields. Unspecified keeps the human-oriented legacy fields.
     Preset preset = 4;
+  }
+
+  // Batching and queueing of OTLP exports. Unset fields use the defaults.
+  message OtlpExport {
+    message Batch {
+      // Maximum number of records in one export request.
+      optional uint32 max_records = 1;
+      // Maximum encoded size of one export request. A single larger record is sent alone.
+      optional uint64 max_bytes = 2;
+      // Maximum time a record waits before a partial batch is sent.
+      google.protobuf.Duration interval = 3;
+    }
+    message Queue {
+      // Maximum number of records waiting or being exported.
+      optional uint32 max_records = 1;
+      // Maximum encoded size of records waiting or being exported.
+      optional uint64 max_bytes = 2;
+    }
+    Batch batch = 1;
+    Queue queue = 2;
+    // Maximum number of export requests in flight.
+    optional uint32 concurrency = 3;
   }
 
   message Tracing {
@@ -924,6 +968,9 @@ message FrontendPolicySpec {
 
     // CEL expression to filter exported spans with keep semantics. If unset, all sampled spans are exported.
     optional string filter = 9;
+
+    // Batching and queueing of exported spans.
+    OtlpExport export = 12;
 
     enum Protocol {
       HTTP = 0;
@@ -1153,6 +1200,42 @@ message TrafficPolicySpec {
     bool preserve_token = 5;
   }
 
+  // Browser OIDC authentication. Provider metadata is fully resolved.
+  message Oidc {
+    enum TokenEndpointAuth {
+      CLIENT_SECRET_BASIC = 0;
+      CLIENT_SECRET_POST = 1;
+    }
+    enum Credentials {
+      SESSION = 0;
+      SESSION_OR_BEARER = 1;
+      PERMISSIVE = 2;
+    }
+    message Endpoint {
+      string path = 1;
+      optional string redirect = 2;
+    }
+
+    // Identifies the policy across targets and replicas. Session cookie names are derived from it.
+    string policy_id = 1;
+    string issuer = 2;
+    string authorization_endpoint = 3;
+    string token_endpoint = 4;
+    TokenEndpointAuth token_endpoint_auth = 5;
+    // JWKS JSON used to validate ID tokens.
+    string jwks_inline = 6;
+    string client_id = 7;
+    string client_secret = 8;
+    string redirect_uri = 9;
+    repeated string scopes = 10;
+    google.protobuf.Duration session_ttl = 11;
+    Endpoint login = 12;
+    Endpoint logout = 13;
+    Credentials credentials = 14;
+    // Extra query parameters for the authorization request.
+    map<string, string> authorization_params = 15;
+  }
+
   // Basic authentication configuration using htpasswd file
   message BasicAuthentication {
     // Validation mode for basic authentication
@@ -1356,6 +1439,7 @@ message TrafficPolicySpec {
     Delay delay = 23;
     Compression compression = 24;
     ConcurrencyLimit concurrency_limit = 26;
+    Oidc oidc = 27;
   }
 }
 
@@ -2201,6 +2285,15 @@ message MCPTarget {
   Protocol protocol = 4;
   // CEL expression; when it evaluates to false, the target is excluded from the request.
   optional string condition = 5;
+  optional MCPListCache list_cache = 6;
+}
+
+// Caching for list pages that the server does not mark as cacheable for everyone.
+message MCPListCache {
+  google.protobuf.Duration ttl = 1;
+  // CEL expression identifying who may share a cached page. Use a constant string such as
+  // "'all'" to share across all requests.
+  string key = 2;
 }
 
 message BackendReference {

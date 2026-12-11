@@ -44,15 +44,21 @@ fn substrate_control_api_wire_tags() {
 			atespace: "a".into(),
 			name: "b".into(),
 		}),
-		options: Some(protos::ateapi::mint_actor_certificate_request::Options {
-			uid: "uid-1".into(),
-		}),
+		actor_uid: "uid-1".into(),
 		certificate_signing_request: vec![1, 2, 3],
 	};
 	assert_eq!(
 		prost::Message::encode_to_vec(&request),
-		b"\x0a\x06\x0a\x01a\x12\x01b\x12\x03\x01\x02\x03\x1a\x07\x0a\x05uid-1",
+		b"\x0a\x06\x0a\x01a\x12\x01b\x12\x05uid-1\x1a\x03\x01\x02\x03",
 	);
+	let header = protos::ateapi::CredentialHeader {
+		token_exchange: Some(protos::ateapi::TokenExchangeSource {
+			token_url: "x".to_owned(),
+			..Default::default()
+		}),
+		..Default::default()
+	};
+	assert_eq!(prost::Message::encode_to_vec(&header), b"\x2a\x03\x0a\x01x");
 }
 
 async fn send_request(io: MemoryClient, method: Method, url: &str) -> Response {
@@ -1225,6 +1231,15 @@ async fn actor_ingress_reports_a_followers_own_wait_rather_than_the_leaders() {
 		let url = actor_url("my-actor", FOLLOWER_PATH);
 		async move { send_request(io, Method::GET, &url).await }
 	});
+	// Both requests hold parking permits once the follower reaches actor resolution.
+	let parked = &gateway.pi.metrics.substrate_request_parking_active;
+	tokio::time::timeout(Duration::from_secs(2), async {
+		while parked.get() != 2 {
+			tokio::time::sleep(Duration::from_millis(1)).await;
+		}
+	})
+	.await
+	.expect("follower should park while the leader is held in ResumeActor");
 	tokio::time::sleep(FOLLOWER_WAIT).await;
 	release.notify_one();
 
@@ -1969,6 +1984,7 @@ async fn substrate_egress_replaces_only_requested_credentials(
 				audiences: vec!["https://api.example.com".to_owned()],
 				expiration_seconds: jwt_expiration_seconds,
 			}),
+			token_exchange: None,
 		}],
 	});
 	let ports = Some(protos::ateapi::Ports {
@@ -2529,7 +2545,7 @@ async fn substrate_egress_presents_selected_client_certificate(
 	let source = actor_minted.map(|actor_minted| {
 		if actor_minted {
 			Source::ActorCertificate(api::ActorClientCertificateSource {
-				key_type: api::ActorCertificateKeyType::EcdsaP256.into(),
+				key_type: api::ActorCertificateKeyType::EcdsaP384.into(),
 			})
 		} else {
 			Source::CredentialProviderBundle(protos::ateapi::ClientCertificateProviderBundle {
@@ -3499,6 +3515,7 @@ async fn substrate_egress_propagates_trace_context_to_policy_and_credential_call
 						prefix: "Bearer ".to_owned(),
 						credential_uri: "ate-secret://kubernetes.io/default/upstream-token".to_owned(),
 						actor_jwt: None,
+						token_exchange: None,
 					}],
 				}),
 			}),

@@ -26,21 +26,6 @@ pub enum ChatRequest {
 	Gemini(gemini::GenerateContentRequest),
 }
 
-pub(crate) fn thinking_budget_for_reasoning_effort(
-	effort: &completions::typed::ReasoningEffort,
-) -> Option<u64> {
-	use completions::typed::ReasoningEffort;
-
-	match effort {
-		ReasoningEffort::None => None,
-		ReasoningEffort::Minimal | ReasoningEffort::Low => Some(1024),
-		ReasoningEffort::Medium => Some(2048),
-		ReasoningEffort::High => Some(4096),
-		ReasoningEffort::Xhigh => Some(8192),
-		ReasoningEffort::Max => Some(16384),
-	}
-}
-
 pub(crate) fn anthropic_effort_for_reasoning_effort(
 	effort: &completions::typed::ReasoningEffort,
 ) -> Option<messages::typed::ThinkingEffort> {
@@ -96,6 +81,7 @@ pub trait ResponseType: Send + Sync {
 	) -> anyhow::Result<()>;
 	fn serialize(&self) -> serde_json::Result<Vec<u8>>;
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ResponseText, &mut String));
+	fn log_client_tool_calls(&mut self) {}
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -582,6 +568,14 @@ impl OutputMessage {
 				},
 			})
 			.collect()
+	}
+}
+
+fn logged_tool_arguments(raw: &str) -> serde_json::Value {
+	match serde_json::from_str(raw) {
+		Ok(arguments) => arguments,
+		Err(_) if raw.trim().is_empty() => serde_json::Value::Object(serde_json::Map::new()),
+		Err(_) => serde_json::Value::String(raw.to_owned()),
 	}
 }
 

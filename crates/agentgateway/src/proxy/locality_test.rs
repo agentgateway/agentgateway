@@ -278,50 +278,49 @@ async fn standard_mode_ignores_locality() {
 	.await;
 }
 
-// test capacity weighted p2c but with a large tolerance to avoid flakes, and account
-// for ewma also amplifying the split. Keep the sample size low because every hit
-// runs through the full proxy and wiremock path.
-#[tokio::test]
-async fn capacity_weighted_p2c_splits_traffic_by_weight() {
-	run(Case {
-		self_loc: Some(("r1", "z1", "node-a")),
-		steps: vec![
-			Step::Sync {
-				services: vec![Svc {
-					name: "app",
-					mode: Standard,
-					scopes: vec![],
-				}],
-				endpoints: vec![
-					Ep {
-						label: "heavy",
-						svc: "app",
-						loc: ("r1", "z1", "node-a"),
-						cap: 3,
-						..Default::default()
-					},
-					Ep {
-						label: "light",
-						svc: "app",
-						loc: ("r1", "z1", "node-a"),
-						cap: 1,
-						..Default::default()
-					},
-				],
-			},
-			Step::Hit {
-				hits: 800,
-				want_status: StatusCode::OK,
-				// Window [0.55, 0.95] for heavy: rejects uniform (broken, 0.50) but tolerates
-				// the score-dynamic amplification above the pure-sampler 0.75.
-				want: Expect::Ratio {
-					shares: vec![("heavy", 0.75), ("light", 0.25)],
-					tolerance: 0.20,
-				},
-			},
-		],
-	})
-	.await;
+#[test]
+fn capacity_weighted_p2c_splits_traffic_by_weight() {
+	let gateway = setup_proxy_test("{}").unwrap();
+	let discovery = &gateway.pi.stores.discovery;
+	let service = build_service(&Svc {
+		name: "app",
+		mode: Standard,
+		scopes: vec![],
+	});
+	let service_key = service.namespaced_hostname();
+	let workloads = [
+		("heavy", "127.0.0.1:8001", 3),
+		("light", "127.0.0.1:8002", 1),
+	]
+	.map(|(label, addr, capacity)| {
+		build_workload(
+			label,
+			addr.parse().unwrap(),
+			locality("r1", "z1"),
+			"node-a",
+			"app",
+			HealthStatus::Healthy,
+			capacity,
+		)
+	});
+	discovery
+		.sync_local(vec![service], workloads.into(), Default::default())
+		.unwrap();
+	let store = discovery.read();
+	let service = store.services.get_by_namespaced_host(&service_key).unwrap();
+
+	// Equal endpoint scores isolate the effect of capacity on the two samples.
+	const SAMPLES: usize = 4096;
+	let mut heavy = 0;
+	for _ in 0..SAMPLES {
+		let (_, _, workload) = service
+			.endpoints
+			.select_endpoint(&store.workloads, &service, SVC_PORT, None)
+			.unwrap();
+		heavy += usize::from(workload.uid.as_str() == "wl-heavy");
+	}
+	let share = heavy as f64 / SAMPLES as f64;
+	assert!((0.70..=0.80).contains(&share), "heavy share={share}");
 }
 
 /// No self-identity configured: ranker collapses every endpoint into bucket 0, so all endpoints
@@ -847,13 +846,6 @@ enum Expect {
 	Exact(Vec<(&'static str, usize)>),
 	/// Every listed label must receive ≥1 request this step; counts must sum to `hits`.
 	Spread(Vec<&'static str>),
-	/// Per-label expected share of `hits` (fractions, sum should be 1.0). Asserts each label's
-	/// observed share is within `tolerance` of its expected share. Use for stochastic
-	/// distributions (e.g. capacity-weighted P2C).
-	Ratio {
-		shares: Vec<(&'static str, f64)>,
-		tolerance: f64,
-	},
 }
 
 enum Step {
@@ -1046,15 +1038,6 @@ async fn apply_hit(h: &mut Harness, hits: usize, want_status: StatusCode, want: 
 				total += got;
 			}
 			assert_eq!(total, hits, "total hits");
-		},
-		Expect::Ratio { shares, tolerance } => {
-			for (label, want_share) in &shares {
-				let got_share = delta(label) as f64 / hits as f64;
-				assert!(
-					(got_share - want_share).abs() <= tolerance,
-					"label={label} share={got_share} want={want_share} ±{tolerance}",
-				);
-			}
 		},
 	}
 	h.baseline = snapshot;

@@ -28,6 +28,7 @@ import {
 	resetFinishedSaves,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLoadedRow,
 	useRuntimeInfo,
 	useUpsertConfigResource
 } from '@/hooks';
@@ -76,6 +77,9 @@ export function ProvidersPage() {
 				isDatabaseConfigResource(resources, 'llm.provider', activeEditing.previousName))
 	);
 
+	const editingRow = useLoadedRow(resources, 'llm.provider', activeEditing?.previousName);
+	const deletingRow = useLoadedRow(resources, 'llm.provider', deletingProvider ?? undefined);
+
 	function openNewProvider() {
 		resetSaves();
 		setEditing(null);
@@ -108,14 +112,14 @@ export function ProvidersPage() {
 
 	function saveProvider(provider: LlmProvider, previousName?: string) {
 		upsertResource.mutate(
-			{ kind: 'llm.provider', value: provider, previousId: previousName },
+			{ kind: 'llm.provider', value: provider, previousId: previousName, row: editingRow },
 			{ onSuccess: closeProviderEditor }
 		);
 	}
 
 	function deleteProvider(name: string) {
 		deleteResource.mutate(
-			{ kind: 'llm.provider', id: name },
+			{ kind: 'llm.provider', id: name, row: deletingRow },
 			{
 				onSuccess: () => setDeletingProvider(null)
 			}
@@ -193,7 +197,8 @@ export function ProvidersPage() {
 								{
 									title: 'Upstream model',
 									key: 'model',
-									render: (_, provider) => provider.params?.model || 'Incoming model'
+									render: (_, provider) =>
+										provider.params?.model || <span className="muted">Same as requested</span>
 								},
 								{
 									title: 'Used by',
@@ -317,17 +322,17 @@ function ProviderEditor(props: {
 	const preview = merged.value;
 	const invalidApiKey = invalidProviderApiKey(provider.params?.apiKey);
 	const providerApiKeyError =
-		saveAttempted && invalidApiKey ? 'Enter a value, or choose Unset.' : null;
+		saveAttempted && invalidApiKey ? 'Enter an API key, or choose No API key.' : null;
 
 	function save() {
 		setSaveAttempted(true);
-		if (invalidApiKey) return;
+		if (!provider.provider || invalidApiKey) return;
 		props.onSave(preview ?? provider, props.previousName);
 	}
 
 	function validateBeforeDiff() {
 		setSaveAttempted(true);
-		if (!provider.name.trim()) return false;
+		if (!provider.name.trim() || !provider.provider) return false;
 		if (invalidApiKey) return false;
 		return true;
 	}
@@ -358,6 +363,7 @@ function ProviderEditor(props: {
 					diffTitle="Provider resource diff"
 					saveLabel="Save provider"
 					saving={props.saving}
+					saveDisabled={!provider.provider}
 					onCancel={requestClose}
 					onSave={save}
 					beforeDiff={validateBeforeDiff}
@@ -388,6 +394,7 @@ function ProviderEditor(props: {
 				params={provider.params}
 				auth={provider.defaults?.auth}
 				help={props.help}
+				tiles={!props.previousName}
 				apiKeyError={providerApiKeyError}
 				onProviderChange={(nextProvider, params) =>
 					setProvider(current => ({

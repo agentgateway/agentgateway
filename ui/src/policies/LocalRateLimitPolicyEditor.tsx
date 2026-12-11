@@ -5,6 +5,7 @@ import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/componen
 import { EnumSelector } from '@/components/EnumSelector';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { RateLimitSpec } from '@/gateway-config';
+import { rateLimitFieldLabels } from '@/policies/rateLimitLabels';
 import type { LocalRateLimitConfig, LocalRateLimitDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -29,6 +30,7 @@ export function LocalRateLimitPolicyEditor(props: {
 		}
 	] as LocalRateLimitDraft;
 	const merged = useMergedEdits(props.localRateLimit, preview);
+	const labels = rateLimitFieldLabels(type);
 
 	if (
 		props.localRateLimit &&
@@ -82,19 +84,13 @@ export function LocalRateLimitPolicyEditor(props: {
 						placeholder="60s"
 					/>
 				</Field>
-				<Field
-					label="Max tokens"
-					tooltip={props.help.field<RateLimitSpec>('RateLimitSpec', 'maxTokens')}
-				>
+				<Field label={labels.max} tooltip={labels.maxHelp}>
 					<InputNumber
 						value={maxTokens === '' ? null : Number(maxTokens)}
 						onChange={value => setMaxTokens(value == null ? '' : String(value))}
 					/>
 				</Field>
-				<Field
-					label="Tokens per fill"
-					tooltip={props.help.field<RateLimitSpec>('RateLimitSpec', 'tokensPerFill')}
-				>
+				<Field label={labels.perFill} tooltip={labels.perFillHelp}>
 					<InputNumber
 						value={tokensPerFill === '' ? null : Number(tokensPerFill)}
 						onChange={value => setTokensPerFill(value == null ? '' : String(value))}
