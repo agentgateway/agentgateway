@@ -801,6 +801,8 @@ test('walks the Connect a model goal from Home to Logs', async ({ page }) => {
 	await panel.getByRole('switch', { name: /Show suggestions/ }).click();
 	await page.keyboard.press('Escape');
 	await expect(upNext.getByRole('button', { name: 'View goals' })).toBeVisible();
+	// Suggestions load first, so the done goal's absence is real.
+	await expect(upNext.getByRole('button', { name: 'Set default policies' })).toBeVisible();
 	await expect(upNext.getByRole('button', { name: 'Connect a model' })).toHaveCount(0);
 });
 

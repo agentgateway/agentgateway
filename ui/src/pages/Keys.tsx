@@ -508,7 +508,10 @@ export function KeysPage() {
 					keyCount={keys.length}
 					help={help}
 					// From `key=new`, stay busy until the saved policy loads and the key form opens.
-					saving={saving || (upsertPolicy.isSuccess && keyDrawer === 'new' && !policy)}
+					saving={
+						saving ||
+						(upsertPolicy.isSuccess && keyDrawer === 'new' && !policy && !policyQuery.isError)
+					}
 					saveError={saveError}
 					onClose={closeKeyDrawer}
 					onDisable={disablePolicy}

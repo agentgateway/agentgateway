@@ -134,3 +134,12 @@ test('budget goals need a database', () => {
 	assert.ok(ids(undefined).includes('monitor'));
 	assert.ok(!suggestedFlows({ ...empty, database: false }, []).some(item => item.id === 'teams'));
 });
+
+test('goals whose shared-page checks are unreadable are hidden', () => {
+	const ids = shownFlows({ ...empty, taggedKeys: undefined, budgetKeys: undefined }).map(
+		item => item.id
+	);
+	assert.ok(!ids.includes('teams'));
+	assert.ok(ids.includes('users'));
+	assert.ok(shownFlows(undefined, false).every(item => !item.needsDatabase));
+});

@@ -132,7 +132,7 @@ export function HomePage() {
 		Object.keys(gateways).join() === 'default';
 	const firstRun = !readOnly && !hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold);
 	// With suggestions off, the surface rows keep their own buttons.
-	const goalsShown = showSuggestions && !readOnly && !pageDataError;
+	const goalsShown = flow.available && showSuggestions && !readOnly && !pageDataError;
 
 	if (mode.isLoading || (!dumpMode && pageDataLoading)) {
 		return (

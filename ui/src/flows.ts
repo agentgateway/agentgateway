@@ -146,7 +146,9 @@ export const flows: Flow[] = [
 		description: 'Send HTTP traffic to your backends.',
 		stage: 'setup',
 		surface: 'traffic',
-		steps: [{ to: '/traffic/routes', label: 'Routes', done: c => some(c.routes) }]
+		steps: [
+			{ to: '/traffic/routes', label: 'Routes', hint: 'Add a route.', done: c => some(c.routes) }
+		]
 	},
 	{
 		id: 'users',
@@ -222,7 +224,7 @@ export const flows: Flow[] = [
 		id: 'monitor',
 		needsDatabase: true,
 		title: 'Monitor models and budgets',
-		description: 'Check requests, cost and budget use per model.',
+		description: 'Check requests and cost per model, and budget use per key.',
 		stage: 'day2',
 		surface: 'llm',
 		steps: [
@@ -309,7 +311,20 @@ export function suggestedFlows(
 	);
 }
 
-/** The goals this gateway can do. */
-export function shownFlows(config: FlowConfig | undefined) {
-	return flows.filter(flow => !flow.needsDatabase || config?.database !== false);
+/**
+ * The goals this gateway can do, and this user can track: a goal with a check on a shared
+ * page that can't be read could never finish.
+ */
+export function shownFlows(config: FlowConfig | undefined, database = config?.database) {
+	return flows.filter(
+		flow =>
+			(!flow.needsDatabase || database !== false) &&
+			!flow.steps.some(
+				step =>
+					step.done &&
+					config &&
+					stepCheck(step, config) === undefined &&
+					!stepVisitable(flow, step, config)
+			)
+	);
 }

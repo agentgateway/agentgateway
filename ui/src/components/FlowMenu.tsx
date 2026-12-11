@@ -87,6 +87,8 @@ const listeners = new Set<() => void>();
 // A finished goal stays on screen until its last page is left.
 let finished: { id: string; path: string } | null = null;
 let panelOpen = false;
+// The button that opened the panel gets focus back when it closes.
+let panelOpener: HTMLElement | null = null;
 
 type StoredFlow = { id: string; visited: string[] };
 
@@ -151,7 +153,8 @@ export function useSuggestions() {
 }
 
 /** Opens the goals panel in the header. */
-export function openGoals() {
+export function openGoals(opener?: HTMLElement) {
+	panelOpener = opener ?? null;
 	panelOpen = true;
 	notify();
 }
@@ -307,7 +310,7 @@ function useOpenPage() {
 	/** Opens the page; false when a blocker kept the user where they were. */
 	async function go(target: PageTarget) {
 		if (router.state.location.pathname === target.to) {
-			// Some pages change the hash behind the router, so a same-page open writes the URL itself.
+			// Some pages change the hash behind the router, so a same-page open rewrites the URL in place.
 			// The popstate makes the router and the page's form re-read it.
 			const url = new URL(window.location.href);
 			// Other params stay; an open drawer the target doesn't ask for closes.
@@ -317,7 +320,7 @@ function useOpenPage() {
 			}
 			url.hash = target.hash ?? '';
 			if (url.href !== window.location.href) {
-				History.prototype.pushState.call(window.history, window.history.state, '', url);
+				History.prototype.replaceState.call(window.history, window.history.state, '', url);
 			}
 			window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
 			return true;
@@ -361,13 +364,16 @@ export function useFlow(loadConfig = false) {
 		Boolean(runtime.data?.config?.database)
 	);
 	const { enable, ensureSurface, go, open } = useOpenPage();
+	// A goal finished on this page shows here, while any other active goal stays saved.
 	const flow = available
-		? flows.find(item => item.id === (stored?.id ?? finishedHere?.id))
+		? flows.find(item => item.id === (finishedHere?.id ?? stored?.id))
 		: undefined;
 	// Unset until the config loads, so a reload doesn't flash an earlier step.
-	const progress = stored
-		? flow && config && flowProgress(flow, config, stored.visited)
-		: flow && { done: flow.steps.map(() => true), next: -1 };
+	const progress = !flow
+		? undefined
+		: finishedHere
+			? { done: flow.steps.map(() => true), next: -1 }
+			: config && stored && flowProgress(flow, config, stored.visited);
 
 	// Opening the next step's page marks it done when the config can't tell; the last step ends the goal.
 	useEffect(() => {
@@ -398,15 +404,30 @@ export function useFlow(loadConfig = false) {
 		// A goal that is already done shows as done on its first page, with no form open.
 		const target = first === -1 ? { to: next.steps[0].to } : stepTarget(next.steps[first]);
 		if (!(await ensureSurface(next.surface)) || !(await go(target))) return;
-		finished = first === -1 ? { id: next.id, path: target.to } : null;
-		if (first === -1) markFinished(next.id);
-		saveFlow(first === -1 ? null : { id: next.id, visited });
+		if (first === -1) {
+			finished = { id: next.id, path: target.to };
+			markFinished(next.id);
+			// A done goal leaves another active goal as it was.
+			if (stored?.id === next.id) saveFlow(null);
+			else notify();
+			return;
+		}
+		finished = null;
+		saveFlow({ id: next.id, visited });
 	}
 
+	/** Dismisses the banner's goal: a finished one on this page, else the active one. */
 	function end() {
-		finished = null;
+		if (finishedHere) {
+			finished = null;
+			notify();
+			return;
+		}
 		saveFlow(null);
 	}
+
+	// Goals this gateway can do; before the config loads, the runtime says if there's a database.
+	const shown = shownFlows(config, config?.database ?? Boolean(runtime.data?.config?.database));
 
 	/** Whether the goal is complete in the live config. */
 	function complete(item: Flow) {
@@ -419,6 +440,8 @@ export function useFlow(loadConfig = false) {
 		config,
 		active: stored?.id,
 		available,
+		shown,
+		finishedIds,
 		complete,
 		suggested: (exclude?: string) =>
 			suggestedFlows(config, finishedIds, exclude).filter(item => item.id !== stored?.id),
@@ -432,12 +455,13 @@ export function useFlow(loadConfig = false) {
 
 /** The goals on Home: cards by stage on first run, or a row of suggestions. */
 export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useFlow> }) {
-	const { config, enable, start, complete, suggested } = props.flow;
+	const { config, enable, start, complete, suggested, shown, finishedIds } = props.flow;
 	if (props.compact) {
 		// Goals wait for the config, so done ones never flash in; the row keeps its height.
 		const next = config ? suggested().slice(0, 3) : [];
-		// With every goal done, the header still lists them.
-		if (config && !next.length) return null;
+		// With every goal done, the header still lists them. While loading, past walks tell.
+		const allDone = config ? !next.length : shown.every(item => finishedIds.includes(item.id));
+		if (allDone) return null;
 		return (
 			<section className="flow-menu compact" aria-label="Up next">
 				<strong>
@@ -468,7 +492,7 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 				<div key={stage.id} className="flow-stage">
 					<h3>{stage.title}</h3>
 					<div className="flow-card-grid">
-						{shownFlows(config)
+						{shown
 							.filter(flow => flow.stage === stage.id)
 							.map(flow => {
 								const Icon = flowIcons[flow.id];
@@ -481,7 +505,7 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 										key={flow.id}
 										className={isComplete ? 'flow-card complete' : 'flow-card'}
 										aria-label={flow.title}
-										aria-describedby={`flow-${flow.id}-state flow-${flow.id}-description flow-${flow.id}-steps`}
+										aria-describedby={`${isComplete ? `flow-${flow.id}-state ` : ''}flow-${flow.id}-description flow-${flow.id}-steps`}
 										disabled={enable.isPending || !config}
 										onClick={() => void start(flow)}
 									>
@@ -523,13 +547,16 @@ function FlowSteps(props: { id?: string; flow: Flow; done: boolean[] }) {
 
 /** Opens the goals panel; it carries the goals icon so suggestions point back to it. */
 export function ViewGoalsButton() {
+	const open = useSyncExternalStore(subscribe, () => panelOpen);
 	return (
 		<Button
 			className="view-goals-button"
 			size="small"
 			type="text"
+			aria-expanded={open}
+			aria-controls={open ? 'goals-panel' : undefined}
 			icon={<GoalsIcon size={14} />}
-			onClick={openGoals}
+			onClick={event => openGoals(event.currentTarget)}
 		>
 			View goals
 		</Button>
@@ -553,11 +580,11 @@ export function GoalsButton() {
 	const trigger = useRef<HTMLButtonElement>(null);
 	const ref = useDismissiblePopover<HTMLDivElement>(open, () => {
 		setGoalsOpen(false);
-		trigger.current?.focus();
+		(panelOpener?.isConnected ? panelOpener : trigger.current)?.focus();
 	});
 	// The config loads up front, so the goals are ready when the panel opens.
 	const flow = useFlow(true);
-	const { config, enable, start, active, complete } = flow;
+	const { config, enable, start, active, complete, shown } = flow;
 	const [showSuggestions, setShowSuggestions] = useSuggestions();
 	const switchId = useId();
 
@@ -580,7 +607,8 @@ export function GoalsButton() {
 					icon={<GoalsIcon size={18} />}
 					onClick={() => {
 						enable.reset();
-						setGoalsOpen(!open);
+						if (open) setGoalsOpen(false);
+						else openGoals();
 					}}
 				/>
 			</Tooltip>
@@ -594,7 +622,7 @@ export function GoalsButton() {
 						{flowStages.map(stage => (
 							<div key={stage.id} className="goals-stage">
 								<h3>{stage.title}</h3>
-								{shownFlows(config)
+								{shown
 									.filter(item => item.stage === stage.id)
 									.map(item => {
 										const Icon = flowIcons[item.id];
@@ -605,7 +633,7 @@ export function GoalsButton() {
 												type="text"
 												className="goal-row"
 												aria-label={item.title}
-												aria-describedby={`goal-${item.id}-state goal-${item.id}-description`}
+												aria-describedby={`${active === item.id || isComplete ? `goal-${item.id}-state ` : ''}goal-${item.id}-description`}
 												disabled={enable.isPending || !config}
 												onClick={() => {
 													trigger.current?.focus();

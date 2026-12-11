@@ -27,6 +27,7 @@ import {
 	ViewGoalsButton
 } from '@/components/FlowMenu';
 import { ButtonLink, StatusBanner } from '@/components/Primitives';
+import type { FlowStep } from '@/flows';
 
 // Labels and icons match the sidebar entries they open.
 const destinations = {
@@ -111,7 +112,8 @@ export function NextSteps(props: {
 			<FlowStartError error={enable.error} />
 			<div className="next-steps">
 				<span className="next-steps-label">Next</span>
-				{nextStep?.to === pathname && nextStep.hint ? (
+				{nextStep?.to === pathname && !(nextStep.hash || nextStep.search) ? (
+					// Nothing to open on this page, so the hint says what to do.
 					<span className="next-steps-hint">
 						<strong>{nextStep.label}</strong> {nextStep.hint}
 					</span>
@@ -135,6 +137,9 @@ export function NextSteps(props: {
 					>
 						{nextStep.label}
 					</ButtonLink>
+				) : null}
+				{nextStep?.to === pathname && nextStep.hint && (nextStep.hash || nextStep.search) ? (
+					<span className="next-steps-hint">{nextStep.hint}</span>
 				) : null}
 				{nextGoals.map(item => {
 					const Icon = flowIcons[item.id];
@@ -187,8 +192,8 @@ export function FlowBanner(props: { saved?: string }) {
 	const [showSuggestions] = useSuggestions();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const here = progress ? flow?.steps[progress.next] : undefined;
-	// Hidden while the next step opens a form on this page; the form is the guide.
-	if (!showSuggestions || !flow || !progress || (here?.to === pathname && !here.hint)) {
+	// Hidden while the next step's form is open on this page; the form is the guide.
+	if (!showSuggestions || !flow || !progress || (here?.to === pathname && formOpen(here))) {
 		return props.saved ? <StatusBanner state="ok" title={props.saved} /> : null;
 	}
 	return (
@@ -197,6 +202,16 @@ export function FlowBanner(props: { saved?: string }) {
 			title={props.saved ?? (progress.next < 0 ? `${flow.title} done` : 'Next step')}
 			steps={[]}
 		/>
+	);
+}
+
+// Whether the URL opens the step's form; pages read it from the hash or the search.
+function formOpen(step: FlowStep) {
+	if (step.hint || !(step.hash || step.search)) return false;
+	const url = new URL(window.location.href);
+	return (
+		(!step.hash || url.hash === `#${step.hash}`) &&
+		Object.entries(step.search ?? {}).every(([name, value]) => url.searchParams.get(name) === value)
 	);
 }
 
