@@ -27,6 +27,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
@@ -257,7 +258,7 @@ func TranslateAgwBackend(
 	}
 	if err != nil {
 		logger.Error("failed to translate backend", "backend", backend.Name, "namespace", backend.Namespace, "err", err)
-		condition.Message = fmt.Sprintf("failed to translate backend: %v", err)
+		condition.Message = reports.BoundConditionMessage(fmt.Sprintf("failed to translate backend: %v", err))
 		condition.Reason = "PartiallyValid"
 		// Policy translation can return usable output alongside diagnostics. Preserve
 		// that output, including policies that enforce failure in the data plane.

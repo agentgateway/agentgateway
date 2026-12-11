@@ -7,6 +7,8 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 	lru "github.com/hashicorp/golang-lru/v2"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/cacert"
 )
 
 // tlsValidationCacheCapacity bounds cache memory while allowing up to 1024
@@ -99,7 +101,7 @@ func validateTLSUncached(certInfo *TLSInfo) *ConfigError {
 	if _, err := tls.X509KeyPair(certInfo.Cert, certInfo.Key); err != nil {
 		return &ConfigError{
 			Reason:  InvalidTLS,
-			Message: fmt.Sprintf("invalid certificate reference, the certificate is malformed: %v", err),
+			Message: fmt.Sprintf("invalid certificate reference, the certificate is malformed: %v", cacert.BoundedParseError(err)),
 		}
 	}
 	if certInfo.CaCert != nil {

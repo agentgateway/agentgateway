@@ -181,7 +181,7 @@ func (g *GatewayReport) SetCondition(gc reporter.GatewayCondition) {
 		Type:    string(gc.Type),
 		Status:  gc.Status,
 		Reason:  string(gc.Reason),
-		Message: gc.Message,
+		Message: BoundConditionMessage(gc.Message),
 	}
 	meta.SetStatusCondition(&g.conditions, condition)
 }
@@ -201,7 +201,7 @@ func (l *ListenerReport) SetCondition(lc reporter.ListenerCondition) {
 		Type:    string(lc.Type),
 		Status:  lc.Status,
 		Reason:  string(lc.Reason),
-		Message: lc.Message,
+		Message: BoundConditionMessage(lc.Message),
 	}
 	meta.SetStatusCondition(&l.Status.Conditions, condition)
 }
@@ -332,7 +332,7 @@ func (prr *ParentRefReport) SetCondition(rc reporter.RouteCondition) {
 		Type:    string(rc.Type),
 		Status:  rc.Status,
 		Reason:  string(rc.Reason),
-		Message: rc.Message,
+		Message: BoundConditionMessage(rc.Message),
 	}
 	meta.SetStatusCondition(&prr.Conditions, condition)
 }

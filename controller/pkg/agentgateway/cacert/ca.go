@@ -1,7 +1,9 @@
 package cacert
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
@@ -14,6 +16,26 @@ import (
 
 // DefaultKey is the data key a CA bundle is read from when a reference does not name one.
 const DefaultKey = corev1.ServiceAccountRootCAKey
+
+// maxParseErrorLength bounds the text kept from a certificate or key parser error.
+const maxParseErrorLength = 512
+
+// BoundedParseError limits the text of an error returned by a certificate or key parser.
+// crypto/tls and crypto/x509 quote their input in errors (an unparsable URI SAN, the types of
+// skipped PEM blocks), so the text can be several times the size of the Secret or ConfigMap it
+// came from. These errors are reported in status conditions, which are repeated per listener or
+// ancestor, so they must not grow with the referenced object.
+func BoundedParseError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if len(msg) <= maxParseErrorLength {
+		return err
+	}
+	// The cut may split a rune; drop the remainder rather than report invalid UTF-8.
+	return errors.New(strings.ToValidUTF8(msg[:maxParseErrorLength], "") + "... (truncated)")
+}
 
 // Kind returns the selected Kubernetes source kind for a CA reference.
 func Kind(kind string) string {
@@ -72,7 +94,7 @@ func Resolve(
 
 	certificates, err := cert.ParseCertsPEM(caCRT)
 	if err != nil {
-		return "", fmt.Errorf("invalid CA certificate in %s %s key %q: %w", kind, nn, key, err)
+		return "", fmt.Errorf("invalid CA certificate in %s %s key %q: %w", kind, nn, key, BoundedParseError(err))
 	}
 	normalized, err := cert.EncodeCertificates(certificates...)
 	if err != nil {
