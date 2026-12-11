@@ -138,7 +138,9 @@ step_deploy_metallb() {
   # Give this cluster some auto-assigned IPs, plus one static-only IP that
   # conformance can request without racing parallel LoadBalancer allocations.
   RANGE="["
+  POOL_IPS4=("${STATIC_CONFORMANCE_IP}")
   for i in {0..19}; do
+    POOL_IPS4+=("${METALLB_IPS4[1]}")
     RANGE+="${METALLB_IPS4[1]},"
     METALLB_IPS4=("${METALLB_IPS4[@]:1}")
     if [[ "${#METALLB_IPS6[@]}" != 0 ]]; then
@@ -177,6 +179,24 @@ spec:
   - default-pool
   - static-conformance-pool
 ' | kubectl apply -f -
+
+  # Route the MetalLB IPv4 pool directly via the single kind node so recycled
+  # LoadBalancer IPs do not stall waiting on L2 ARP re-resolution.
+  if [[ "${CI:-}" == "true" ]] && [[ "$(uname -s)" == "Linux" ]] && command -v ip >/dev/null 2>&1; then
+    local kind_node_ip
+    kind_node_ip="$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' "${CLUSTER_NAME}-control-plane" 2>/dev/null || true)"
+    if [[ -n "${kind_node_ip}" ]]; then
+      local ip_cmd=(ip)
+      if [[ "${EUID}" -ne 0 ]] && sudo -n true 2>/dev/null; then
+        ip_cmd=(sudo -n ip)
+      fi
+      if [[ "${EUID}" -eq 0 ]] || [[ "${ip_cmd[0]}" == "sudo" ]]; then
+        for cidr in "${POOL_IPS4[@]}"; do
+          "${ip_cmd[@]}" route replace "${cidr}" via "${kind_node_ip}"
+        done
+      fi
+    fi
+  fi
 }
 
 function cidr_to_ips() {
