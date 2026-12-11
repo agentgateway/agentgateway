@@ -1075,6 +1075,12 @@ func translateBackendAuth(ctx PolicyCtx, policy *agentgateway.AgentgatewayPolicy
 		if err != nil {
 			errs = append(errs, err)
 		}
+	} else if auth.OAuthClientCredentials != nil {
+		oauthAuth, err := buildOAuthClientCredentialsPolicy(ctx, auth.OAuthClientCredentials, policy.Namespace)
+		translatedAuth = oauthAuth
+		if err != nil {
+			errs = append(errs, err)
+		}
 	} else if auth.CrossAppAccess != nil {
 		crossAppAccessAuth, err := buildCrossAppAccessPolicy(ctx, auth.CrossAppAccess, policy.Namespace)
 		translatedAuth = crossAppAccessAuth
@@ -1162,6 +1168,69 @@ func buildOAuthTokenExchangePolicy(ctx PolicyCtx, auth *agentgateway.OAuthTokenE
 			OauthTokenExchange: oauth,
 		},
 	}, err
+}
+
+func buildOAuthClientCredentialsPolicy(ctx PolicyCtx, auth *agentgateway.OAuthClientCredentials, namespace string) (*api.BackendAuthPolicy, error) {
+	oauth, err := BuildOAuthClientCredentials(ctx, auth, namespace)
+	if err != nil {
+		oauth = &api.OAuthClientCredentials{TranslationError: new(err.Error())}
+	}
+	return &api.BackendAuthPolicy{
+		Kind: &api.BackendAuthPolicy_OauthClientCredentials{
+			OauthClientCredentials: oauth,
+		},
+	}, err
+}
+
+// BuildOAuthClientCredentials lowers an OAuth client credentials policy into its xDS representation.
+func BuildOAuthClientCredentials(ctx PolicyCtx, auth *agentgateway.OAuthClientCredentials, namespace string) (*api.OAuthClientCredentials, error) {
+	if auth == nil {
+		return nil, errors.New("oauthClientCredentials must not be nil")
+	}
+
+	var errs []error
+	tokenEndpointPath := auth.Path
+
+	tokenEndpoint, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, auth.PolicyBackendEndpoint, namespace)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if tokenEndpointPath == nil && parsedURL != nil && parsedURL.EscapedPath() != "" {
+		path := parsedURL.EscapedPath()
+		tokenEndpointPath = &path
+	}
+
+	additionalParams := castCELMap(auth.AdditionalParams, func(key string, expr agentgateway.CELExpression) {
+		errs = append(errs, fmt.Errorf("oauth additionalParams %q is not a valid CEL expression: %s", key, expr))
+	})
+	for key := range maps.SeqStable(auth.AdditionalParams) {
+		if isOAuthReservedAdditionalParam(key) {
+			errs = append(errs, fmt.Errorf("oauth additionalParams %q overrides a reserved OAuth parameter", key))
+		}
+	}
+
+	clientAuth, err := buildOAuthClientAuth(ctx, &auth.ClientAuth, namespace)
+	if err != nil {
+		errs = append(errs, err)
+	} else if auth.ClientAuth.SecretRef == nil && auth.ClientAuth.PrivateKeyJWT == nil {
+		errs = append(errs, errors.New("oauthClientCredentials clientAuth requires secretRef or privateKeyJwt"))
+	}
+	if tokenEndpointPath != nil && !strings.HasPrefix(*tokenEndpointPath, "/") {
+		errs = append(errs, fmt.Errorf("oauthClientCredentials.path %q must start with /", *tokenEndpointPath))
+	}
+
+	return &api.OAuthClientCredentials{
+		TokenEndpoint:         tokenEndpoint,
+		TokenEndpointPath:     tokenEndpointPath,
+		InlinePolicies:        inlinePolicies,
+		ClientAuth:            clientAuth,
+		Audiences:             auth.Audiences,
+		Scopes:                auth.Scopes,
+		Resources:             auth.Resources,
+		AdditionalParams:      additionalParams,
+		AuthorizationLocation: translateAuthorizationLocation(auth.Location),
+		Cache:                 translateOAuthTokenCache(auth.Cache),
+	}, errors.Join(errs...)
 }
 
 func BuildCrossAppAccess(ctx PolicyCtx, auth *agentgateway.CrossAppAccessAuth, namespace string) (*api.CrossAppAccessAuth, error) {

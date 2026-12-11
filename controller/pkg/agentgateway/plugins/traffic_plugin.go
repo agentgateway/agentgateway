@@ -2782,6 +2782,9 @@ func BackendReferencesFromBackendPolicy(s *agentgateway.BackendFull, app func(re
 		if oauth := auth.OAuthTokenExchange; oauth != nil {
 			appP(oauth.BackendRef)
 		}
+		if oauth := auth.OAuthClientCredentials; oauth != nil {
+			appP(oauth.BackendRef)
+		}
 		if cross := auth.CrossAppAccess; cross != nil {
 			appP(cross.IdentityProvider.BackendRef)
 			appP(cross.ResourceAuthorizationServer.BackendRef)

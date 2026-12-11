@@ -1876,7 +1876,7 @@ async fn maps_token_endpoint_status_to_proxy_status(
 	.unwrap_err();
 	if status != 400 {
 		let msg = err.to_string();
-		assert!(msg.contains(&format!("token exchange returned status {status}")));
+		assert!(msg.contains(&format!("token endpoint returned status {status}")));
 		assert!(!msg.contains("invalid_grant"), "got: {msg}");
 		assert!(!msg.contains("provider diagnostic"), "got: {msg}");
 	}
@@ -2888,4 +2888,129 @@ fn rejects_only_expired_jwt_subject_tokens(
 fn allows_opaque_subject_token() {
 	let auth = auth(Arc::new(SimpleBackendReference::Invalid));
 	assert!(auth.build_exchange_request(&incoming_request()).is_ok());
+}
+
+#[tokio::test]
+async fn client_credentials_fetches_caches_and_attaches_token() {
+	let mock = MockServer::start().await;
+	Mock::given(method("POST"))
+		.and(path("/oauth/token"))
+		.and(wiremock::matchers::header(
+			"authorization",
+			"Basic bXktY2xpZW50Om15LXNlY3JldA==",
+		))
+		.and(wiremock::matchers::body_string_contains(
+			"grant_type=client_credentials",
+		))
+		.and(wiremock::matchers::body_string_contains("scope=read+write"))
+		.and(wiremock::matchers::body_string_contains(
+			"audience=https%3A%2F%2Fapi.example",
+		))
+		.and(wiremock::matchers::body_string_contains(
+			"resource=https%3A%2F%2Fres.example",
+		))
+		.and(wiremock::matchers::body_string_contains("tenant=acme"))
+		.respond_with(ResponseTemplate::new(200).set_body_json(json!({
+			"access_token": "m2m-token",
+			"token_type": "Bearer",
+			"expires_in": 600
+		})))
+		.expect(1)
+		.mount(&mock)
+		.await;
+
+	let cc: OAuthClientCredentialsAuth = serde_json::from_value(json!({
+		"host": format!("http://{}/oauth/token", mock.address()),
+		"clientAuth": {
+			"clientId": "my-client",
+			"clientSecret": "my-secret"
+		},
+		"scopes": ["read", "write"],
+		"audiences": ["https://api.example"],
+		"resources": ["https://res.example"],
+		"additionalParams": {
+			"tenant": "request.headers['x-tenant']"
+		}
+	}))
+	.unwrap();
+	cc.validate_load().unwrap();
+
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthClientCredentials(Box::new(cc)),
+	);
+	assert_eq!(backend_auth.cel_expressions().count(), 1);
+
+	for _ in 0..2 {
+		let mut req = ::http::Request::builder()
+			.method(::http::Method::GET)
+			.uri("http://upstream/")
+			.header("x-tenant", "acme")
+			.body(Body::empty())
+			.unwrap();
+		crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+			.await
+			.unwrap();
+		assert_eq!(
+			req
+				.headers()
+				.get(::http::header::AUTHORIZATION)
+				.unwrap()
+				.to_str()
+				.unwrap(),
+			"Bearer m2m-token"
+		);
+	}
+}
+
+#[tokio::test]
+async fn client_credentials_400_maps_to_backend_auth_failed() {
+	let mock = MockServer::start().await;
+	Mock::given(method("POST"))
+		.and(path("/oauth/token"))
+		.respond_with(ResponseTemplate::new(400).set_body_json(json!({
+			"error": "invalid_scope"
+		})))
+		.mount(&mock)
+		.await;
+
+	let cc: OAuthClientCredentialsAuth = serde_json::from_value(json!({
+		"host": format!("http://{}/oauth/token", mock.address()),
+		"clientAuth": {
+			"clientId": "my-client",
+			"clientSecret": "my-secret"
+		}
+	}))
+	.unwrap();
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthClientCredentials(Box::new(cc)),
+	);
+	let mut req = ::http::Request::builder()
+		.method(::http::Method::GET)
+		.uri("http://upstream/")
+		.body(Body::empty())
+		.unwrap();
+	let err = crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(err, ProxyError::BackendAuthenticationFailed(_)),
+		"expected BackendAuthenticationFailed, got {err:?}"
+	);
+}
+
+#[test]
+fn client_credentials_rejects_public_client() {
+	let cc: OAuthClientCredentialsAuth = serde_json::from_value(json!({
+		"host": "https://auth.example.com/oauth/token",
+		"clientAuth": {
+			"clientId": "public-client",
+			"method": "clientSecretPost"
+		}
+	}))
+	.unwrap();
+	let err = cc.validate_load().unwrap_err();
+	assert!(
+		err.contains("client_secret") || err.contains("private_key_jwt"),
+		"unexpected error: {err}"
+	);
 }

@@ -6,10 +6,14 @@ server before forwarding the request. This example runs the default grant —
 **RFC 8693 token exchange** — against Keycloak: the inbound token is sent as
 `subject_token`, and the response token is forwarded upstream.
 
-The sibling [`extauthz`](../extauthz/README.md) example reaches the same goal a
-different way — building the token request by hand with `extAuthz` + CEL. Use
-`backendAuth.oauthTokenExchange` when you want the built-in policy rather than
-a hand-written request. For the **RFC 7523 JWT bearer** grant (`grantType:
+It also includes a `/client-credentials` route using
+`backendAuth.oauthClientCredentials` for the **RFC 6749 §4.4 client
+credentials** grant (no inbound user token).
+
+The sibling [`extauthz`](../extauthz/README.md) example reaches the same goals a
+different way — building the token requests by hand with `extAuthz` + CEL. Use
+`backendAuth.oauthTokenExchange` / `backendAuth.oauthClientCredentials` when you
+want the built-in policies rather than a hand-written request. For the **RFC 7523 JWT bearer** grant (`grantType:
 jwtBearer`, including Microsoft Entra on-behalf-of), see
 [`jwt-authz-grant`](../jwt-authz-grant/README.md).
 
@@ -54,6 +58,7 @@ Start the gateway and send a request:
 cargo run -- -f examples/traffic-token-exchange/oauth-rfc8693/config.yaml &
 
 curl -s http://localhost:3000/exchange -H "authorization: Bearer $SUBJECT_TOKEN"
+curl -s http://localhost:3000/client-credentials
 ```
 
 The gateway POSTs to Keycloak's token endpoint as the confidential client

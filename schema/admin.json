@@ -1902,6 +1902,18 @@
               ]
             },
             {
+              "description": "Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.",
+              "type": "object",
+              "properties": {
+                "oauthClientCredentials": {
+                  "$ref": "#/$defs/OAuthClientCredentialsAuth"
+                }
+              },
+              "required": [
+                "oauthClientCredentials"
+              ]
+            },
+            {
               "description": "Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.",
               "type": "object",
               "properties": {
@@ -2989,6 +3001,131 @@
         "clientSecret"
       ]
     },
+    "OAuthClientCredentialsAuth": {
+      "description": "Obtains a backend access token from an OAuth 2.0 token endpoint using the\nRFC 6749 §4.4 `client_credentials` grant. Responses are cached.",
+      "type": "object",
+      "properties": {
+        "policies": {
+          "description": "Backend policies used when connecting to the service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "Token endpoint path on the backend; defaults to \"/\".",
+          "type": "string"
+        },
+        "clientAuth": {
+          "description": "Client authentication used when calling the token endpoint.",
+          "$ref": "#/$defs/OAuthClientAuth"
+        },
+        "audiences": {
+          "description": "`audience` parameters naming the target services at the authorization server.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scopes": {
+          "description": "`scope` values for the requested token, sent space-delimited.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resources": {
+          "description": "`resource` parameters with the target service URIs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "additionalParams": {
+          "description": "Extra form parameters appended to the token request.\nValues are CEL expressions evaluated against the incoming request.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          }
+        },
+        "authorizationLocation": {
+          "description": "Where to place the issued token in the backend request. Defaults to the\nAuthorization header with a \"Bearer \" prefix. The CEL `expression` source is\nnot valid here (it cannot insert).",
+          "$ref": "#/$defs/AuthorizationLocation",
+          "default": {
+            "header": {
+              "name": "authorization",
+              "prefix": "Bearer "
+            }
+          }
+        }
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "description": "Hostname or IP address",
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ],
+      "required": [
+        "clientAuth",
+        "authorizationLocation"
+      ]
+    },
     "CrossAppAccessAuth": {
       "description": "Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity\nprovider exchanges their ID token for an identity assertion, which the resource authorization\nserver then exchanges for the backend access token.",
       "type": "object",
@@ -3307,6 +3444,19 @@
           },
           "required": [
             "oauthTokenExchange"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.",
+          "type": "object",
+          "properties": {
+            "oauthClientCredentials": {
+              "$ref": "#/$defs/OAuthClientCredentialsAuth"
+            }
+          },
+          "required": [
+            "oauthClientCredentials"
           ],
           "additionalProperties": false
         },
