@@ -31,7 +31,7 @@ output:
   resource:
     listener:
       bindKey: 443/default/test-gateway
-      key: default/test-gateway.spiffe
+      key: default/test-gateway/spiffe
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

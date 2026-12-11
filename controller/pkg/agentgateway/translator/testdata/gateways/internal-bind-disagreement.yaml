@@ -53,7 +53,7 @@ output:
     listener:
       bindKey: 8080/default/example
       hostname: a.example.com
-      key: default/example.gw-8080
+      key: default/example/gw-8080
       name:
         gatewayName: example
         gatewayNamespace: default

@@ -42,7 +42,7 @@ output:
   resource:
     listener:
       bindKey: 53/default/dns-gw
-      key: default/dns-gw.dns-tcp
+      key: default/dns-gw/dns-tcp
       name:
         gatewayName: dns-gw
         gatewayNamespace: default
@@ -54,7 +54,7 @@ output:
   resource:
     listener:
       bindKey: 53/udp/default/dns-gw
-      key: default/dns-gw.dns-udp
+      key: default/dns-gw/dns-udp
       name:
         gatewayName: dns-gw
         gatewayNamespace: default

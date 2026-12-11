@@ -94,8 +94,8 @@ output:
             hostname: infra-backend-v2.default.svc.cluster.local
             namespace: default
         weight: 1
-      key: default/invalid-backend-filter.00.http
-      listenerKey: default/test-gateway.http
+      key: default/invalid-backend-filter,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: invalid-backend-filter
@@ -107,8 +107,8 @@ output:
     route:
       hostnames:
       - example.com
-      key: default/missing-ext-auth.00.http
-      listenerKey: default/test-gateway.http
+      key: default/missing-ext-auth,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /admin
@@ -130,8 +130,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/missing-ext-auth.01.http
-      listenerKey: default/test-gateway.http
+      key: default/missing-ext-auth,01,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /other
@@ -151,8 +151,8 @@ output:
             hostname: infra-backend-v1.default.svc.cluster.local
             namespace: default
         weight: 1
-      key: default/missing-mirror.00.http
-      listenerKey: default/test-gateway.http
+      key: default/missing-mirror,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: missing-mirror

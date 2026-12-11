@@ -44,7 +44,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/http-only
-      key: default/http-only.http
+      key: default/http-only/http
       name:
         gatewayName: http-only
         gatewayNamespace: default

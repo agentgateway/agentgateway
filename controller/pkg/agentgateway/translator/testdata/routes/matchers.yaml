@@ -44,8 +44,8 @@ output:
         weight: 1
       hostnames:
       - api.example.com
-      key: default/exact-match-route.00.http
-      listenerKey: default/test-gateway.http
+      key: default/exact-match-route,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - headers:
         - exact: v1
@@ -70,8 +70,8 @@ output:
         weight: 1
       hostnames:
       - api.example.com
-      key: default/exact-match-route.01.http
-      listenerKey: default/test-gateway.http
+      key: default/exact-match-route,01,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           exact: /exact

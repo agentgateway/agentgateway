@@ -151,8 +151,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.00.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /multi-mirrors
@@ -203,8 +203,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.01.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,01,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /request-headers
@@ -238,8 +238,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.02.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,02,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /response-headers
@@ -266,8 +266,8 @@ output:
     route:
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.03.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,03,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /redirect
@@ -293,8 +293,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.04.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,04,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /rewrite
@@ -319,8 +319,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.05.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,05,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /cors
@@ -347,8 +347,8 @@ output:
     route:
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.06.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,06,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /direct

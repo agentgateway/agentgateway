@@ -101,7 +101,7 @@ output:
                   value: enabled
             name: backend
             openai: {}
-      key: default/gpt-5-mini/backend.llm
+      key: default/gpt-5-mini/backend,llm
       name:
         name: gpt-5-mini
         namespace: default
@@ -118,7 +118,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/llm-only
-      key: default/llm-only.llm
+      key: default/llm-only/llm
       name:
         gatewayName: llm-only
         gatewayNamespace: default
@@ -131,13 +131,13 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/gpt-5-mini/backend.llm
+          backend: default/gpt-5-mini/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
       created: "1704164645"
-      key: default/gpt-5-mini.llm
-      listenerKey: default/llm-only.llm
+      key: default/gpt-5-mini,llm
+      listenerKey: default/llm-only/llm
       match:
         model: gpt-5-mini
 status:

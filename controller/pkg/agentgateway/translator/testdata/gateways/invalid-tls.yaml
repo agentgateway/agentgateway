@@ -60,7 +60,7 @@ output:
   resource:
     listener:
       bindKey: 443/default/test-gateway
-      key: default/fallback.catch-all
+      key: default/test-gateway/default/fallback/catch-all
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -79,7 +79,7 @@ output:
     listener:
       bindKey: 443/default/test-gateway
       hostname: api.example.com
-      key: default/test-gateway.https
+      key: default/test-gateway/https
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

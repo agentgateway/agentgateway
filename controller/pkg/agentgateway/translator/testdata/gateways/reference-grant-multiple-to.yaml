@@ -74,7 +74,7 @@ output:
     listener:
       bindKey: 443/bookinfo-ingress/gateway
       hostname: '*.example.com'
-      key: bookinfo-ingress/gateway.default
+      key: bookinfo-ingress/gateway/default
       name:
         gatewayName: gateway
         gatewayNamespace: bookinfo-ingress

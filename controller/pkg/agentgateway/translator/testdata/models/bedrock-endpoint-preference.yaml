@@ -46,7 +46,7 @@ output:
               endpointPreference: BEDROCK_ENDPOINT_PREFERENCE_MANTLE_ONLY
               region: us-west-2
             name: backend
-      key: default/bedrock-mantle/backend.llm
+      key: default/bedrock-mantle/backend,llm
       name:
         name: bedrock-mantle
         namespace: default
@@ -63,7 +63,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/llm-only
-      key: default/llm-only.llm
+      key: default/llm-only/llm
       name:
         gatewayName: llm-only
         gatewayNamespace: default
@@ -76,14 +76,14 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/bedrock-mantle/backend.llm
+          backend: default/bedrock-mantle/backend,llm
         discoveryProvider: aws.bedrock
         discoveryProviderConfig:
           bedrock:
             endpointPreference: BEDROCK_ENDPOINT_PREFERENCE_MANTLE_ONLY
             region: us-west-2
-      key: default/bedrock-mantle.llm
-      listenerKey: default/llm-only.llm
+      key: default/bedrock-mantle,llm
+      listenerKey: default/llm-only/llm
       match:
         model: bedrock-mantle
 status:

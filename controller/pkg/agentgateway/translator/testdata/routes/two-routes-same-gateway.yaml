@@ -52,8 +52,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/test-route-1.00.http
-      listenerKey: default/test-gateway.http
+      key: default/test-route-1,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /api
@@ -75,8 +75,8 @@ output:
         weight: 1
       hostnames:
       - example2.com
-      key: default/test-route-2.00.http
-      listenerKey: default/test-gateway.http
+      key: default/test-route-2,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /api2

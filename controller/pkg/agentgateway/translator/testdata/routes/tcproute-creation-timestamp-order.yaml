@@ -54,8 +54,8 @@ output:
             hostname: infra-backend-v1.default.svc.cluster.local
             namespace: default
         weight: 1
-      key: 1781085600/default/alpha-route.00.tcp
-      listenerKey: default/tcp-gw.tcp
+      key: 1781085600/default/alpha-route,00,tcp
+      listenerKey: default/tcp-gw/tcp
       name:
         kind: TCPRoute
         name: alpha-route
@@ -72,8 +72,8 @@ output:
             hostname: infra-backend-v2.default.svc.cluster.local
             namespace: default
         weight: 1
-      key: 1781085600/default/beta-route.00.tcp
-      listenerKey: default/tcp-gw.tcp
+      key: 1781085600/default/beta-route,00,tcp
+      listenerKey: default/tcp-gw/tcp
       name:
         kind: TCPRoute
         name: beta-route

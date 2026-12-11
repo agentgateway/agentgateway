@@ -39,7 +39,7 @@ output:
   resource:
     listener:
       bindKey: 8080/default/test-gateway
-      key: default/test-gateway.internal
+      key: default/test-gateway/internal
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -51,7 +51,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/test-gateway
-      key: default/test-gateway.public
+      key: default/test-gateway/public
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

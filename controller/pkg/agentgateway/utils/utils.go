@@ -17,21 +17,32 @@ const SingularLLMProviderSubBackendName = "backend"
 
 // InternalGatewayName returns the name of the internal Gateway corresponding to the
 // specified gwv1-api gwv1 and listener. If the listener is not specified, returns internal name without listener.
-// Format: gwNs/gwName.listener
+// Format: gwNs/gwName/listener
 func InternalGatewayName(gwNamespace, gwName, lName string) string {
 	if lName == "" {
 		return fmt.Sprintf("%s/%s", gwNamespace, gwName)
 	}
-	return fmt.Sprintf("%s/%s.%s", gwNamespace, gwName, lName)
+	return fmt.Sprintf("%s/%s/%s", gwNamespace, gwName, lName)
+}
+
+// InternalListenerSetName returns the name of the internal Gateway corresponding to the
+// specified listener of a ListenerSet attached to parentGateway.
+// Format: gwNs/gwName/lsNs/lsName/listener
+// This is a separate key space from InternalGatewayName, as a Gateway and a ListenerSet may share a namespace and name.
+// The parent Gateway is part of the name because the listener is emitted under it.
+func InternalListenerSetName(parentGateway types.NamespacedName, lsNamespace, lsName, lName string) string {
+	return fmt.Sprintf("%s/%s/%s/%s", parentGateway.String(), lsNamespace, lsName, lName)
 }
 
 // InternalRouteRuleKey returns the name of the internal Route Rule corresponding to the
 // specified route. If ruleName is not specified, returns the internal name without the route rule.
-// Format: routeNs/routeName.ruleName
+// Format: routeNs/routeName,ruleName
+// The proxy orders routes with equal match specificity by key. "," sorts below every character allowed in
+// Kubernetes names, so key order follows namespace/name order.
 func InternalRouteRuleKey(routeNamespace, routeName string, ruleName int) string {
 	// Pad the number format, as this is used for sorting order on conflicts within the same rule
 	// Routes can only have 16 rules, so we only need 2 digits.
-	return fmt.Sprintf("%s/%s.%02d", routeNamespace, routeName, ruleName)
+	return fmt.Sprintf("%s/%s,%02d", routeNamespace, routeName, ruleName)
 }
 
 // InternalRouteGroupKey returns the internal key for a delegated HTTP route group selector.

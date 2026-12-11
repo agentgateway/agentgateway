@@ -99,8 +99,8 @@ output:
             hostname: gateway-pool.default.inference.cluster.local
             namespace: default
         weight: 1
-      key: default/gateway-route.00.http
-      listenerKey: default/test-gateway.http
+      key: default/gateway-route,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: gateway-route
