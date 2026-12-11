@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
-	#[error("gRPC error  {}", DisplayStatus(.0))]
+	#[error("gRPC error {}", DisplayStatus(.0))]
 	GrpcStatus(#[from] tonic::Status),
 	#[error("gRPC connection error: {}", DisplayStatus(.0))]
 	Connection(#[source] tonic::Status),

@@ -74,19 +74,15 @@ runs:
       path: ${{ steps.rust-cache-generation.outputs.cargo_home }}/git
       commit: ${{ inputs.save == 'true' && 'on-change' || 'false' }}
 
-  - name: Enable Rust cache access tracking
+  - name: Prune stale Rust build artifacts
     if: ${{ runner.os == 'Linux' && inputs.save == 'true' }}
     shell: bash
     run: |
       if mountpoint -q target; then
-        sudo mount -o remount,strictatime target
+        rm -rf target/cargo-timings
+        find target -mindepth 1 -type f -atime +7 ! -path 'target/.rust-cache-state/*' -delete
+        find target -mindepth 1 -type d -empty -delete
       fi
-
-  # Composite post steps run in reverse order, so this sweeps target before
-  # Sticky Disk trims and snapshots it.
-  - name: Track used Rust build artifacts
-    if: ${{ runner.os == 'Linux' && inputs.save == 'true' }}
-    uses: BD103/cargo-sweep@28e53e462f3658c03a16ebd79651d2c168a27d4d # v2
 
   - name: Restore Rust cache
     if: ${{ runner.os != 'Linux' }}
