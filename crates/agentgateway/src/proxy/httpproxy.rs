@@ -2797,7 +2797,7 @@ async fn make_backend_call(
 		}
 	});
 
-	let (mut backend_call, mut maybe_inference) = match backend {
+	let (backend_call, maybe_inference) = match backend {
 		Backend::AI(n, ai) => {
 			let affinity_key = policies
 				.session_affinity
@@ -3059,6 +3059,40 @@ async fn make_backend_call(
 	)
 	.await?;
 
+	Box::pin(send_backend_call(
+		inputs,
+		route_policies,
+		backend,
+		backend_call,
+		maybe_inference,
+		req,
+		log,
+		response_policies,
+		policy_client,
+		hbone_source,
+		callout,
+		model_route_type,
+		backend_info,
+	))
+	.await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_backend_call(
+	inputs: Arc<ProxyInputs>,
+	route_policies: Arc<store::LLMRequestPolicies>,
+	backend: &Backend,
+	mut backend_call: BackendCall,
+	mut maybe_inference: Option<Box<http::ext_proc::InferencePoolRouter>>,
+	mut req: MustSnapshot<'_>,
+	mut log: Option<&mut RequestLog>,
+	response_policies: &mut ResponsePolicies,
+	policy_client: PolicyClient,
+	hbone_source: Option<HboneSourceRole>,
+	callout: bool,
+	model_route_type: Option<RouteType>,
+	backend_info: auth::BackendInfo,
+) -> Result<Response, ProxyError> {
 	// For Dynamic backends, re-resolve the target from the (now potentially transformed)
 	// request URI (or re-evaluate the target expression, if any dynamic metadata it reads
 	// could have been affected). This allows policies like `:authority` overrides (e.g., VPC
