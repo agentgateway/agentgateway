@@ -73,7 +73,10 @@ spec:
                 - port
                 type: object
               ai:
-                description: LLM backend.
+                description: |-
+                  LLM backend.
+                  This field is discouraged. Use AgentgatewayModel for new configurations.
+                  Clients can then select a model by name on shared LLM endpoints.
                 properties:
                   groups:
                     description: |-

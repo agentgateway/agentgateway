@@ -10022,6 +10022,7 @@
       "additionalProperties": false
     },
     "LocalAIBackend": {
+      "description": "LLM backend. This backend is discouraged. Use `llm.models` for new configurations. Clients can then select a model by name on shared LLM endpoints.",
       "anyOf": [
         {
           "$ref": "#/$defs/LocalNamedAIProvider"
