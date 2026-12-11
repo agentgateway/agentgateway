@@ -191,9 +191,12 @@ spec:
         ip_cmd=(sudo -n ip)
       fi
       if [[ "${EUID}" -eq 0 ]] || [[ "${ip_cmd[0]}" == "sudo" ]]; then
+        echo "Configuring ${#POOL_IPS4[@]} static MetalLB routes via ${kind_node_ip}"
         for cidr in "${POOL_IPS4[@]}"; do
           "${ip_cmd[@]}" route replace "${cidr}" via "${kind_node_ip}"
         done
+      else
+        echo "Skipping static MetalLB routes (EUID=${EUID}, no passwordless sudo)" >&2
       fi
     fi
   fi

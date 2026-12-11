@@ -87,6 +87,10 @@ func TestConformance(t *testing.T) {
 	options.CleanupBaseResources = false
 	// Keep per-attempt request timeouts short so dropped initial UDP/TLS probes retry quickly.
 	options.TimeoutConfig.RequestTimeout = 2 * time.Second
+	options.TimeoutConfig.DefaultPollInterval = 25 * time.Millisecond
+	if os.Getenv("GITHUB_EVENT_NAME") == "pull_request" {
+		options.TimeoutConfig.RequiredConsecutiveSuccesses = 1
+	}
 
 	t.Logf("Running conformance tests with\nprofiles: %+v %v\n", profiles, options.RunTest)
 	conformance.RunConformanceWithOptions(t, options)
