@@ -81,7 +81,7 @@ const finishedKey = 'agentgateway.goals.finished';
 const suggestionsKey = 'agentgateway.suggestions';
 const listeners = new Set<() => void>();
 // A finished goal stays on screen until its last page is left.
-let finished: { id: string; path: string; seen: boolean } | null = null;
+let finished: { id: string; path: string } | null = null;
 let panelOpen = false;
 
 type StoredFlow = { id: string; visited: string[] };
@@ -213,7 +213,10 @@ function useFlowConfig(enabled: boolean, binds: boolean): FlowConfig | undefined
 					() => keys.filter(key => hasOwnMetadata(key.metadata)).length
 				),
 				budgetKeys: readable(apiKeys, () => keys.filter(key => key.budgets?.length).length),
-				modelLimitedKeys: readable(apiKeys, () => keys.filter(key => key.allowedModels).length),
+				modelLimitedKeys: readable(
+					apiKeys,
+					() => keys.filter(key => key.allowedModels && !key.allowedModels.includes('*')).length
+				),
 				llmPolicies: readable(llmPolicies, () =>
 					(llmPolicies.data?.resources ?? []).filter(r => r.value).map(r => r.id)
 				),
@@ -355,8 +358,7 @@ export function useFlow(loadConfig = false) {
 
 	// Opening the next step's page marks it done when the config can't tell; the last step ends the goal.
 	useEffect(() => {
-		if (finished?.path === pathname) finished.seen = true;
-		else if (finished?.seen) finished = null;
+		if (finished && finished.path !== pathname) finished = null;
 		const active = flows.find(item => item.id === stored?.id);
 		if (!stored || !active || !config) return;
 		const step = active.steps[flowProgress(active, config, stored.visited).next];
@@ -365,7 +367,7 @@ export function useFlow(loadConfig = false) {
 				? [...stored.visited, pathname]
 				: stored.visited;
 		if (flowProgress(active, config, visited).next === -1) {
-			finished = { id: active.id, path: pathname, seen: true };
+			finished = { id: active.id, path: pathname };
 			markFinished(active.id);
 			saveFlow(null);
 		} else if (visited !== stored.visited) {
@@ -374,13 +376,15 @@ export function useFlow(loadConfig = false) {
 	}, [stored, config, pathname]);
 
 	async function start(next: Flow) {
-		const first = flowProgress(next, config, []).next;
+		// Starting the active goal again resumes it.
+		const visited = stored?.id === next.id ? stored.visited : [];
+		const first = flowProgress(next, config, visited).next;
 		// A goal that is already done shows as done on its first page, with no form open.
 		const target = first === -1 ? { to: next.steps[0].to } : stepTarget(next.steps[first]);
 		if (!(await ensureSurface(next.surface)) || !(await go(target))) return;
-		finished = first === -1 ? { id: next.id, path: target.to, seen: true } : null;
+		finished = first === -1 ? { id: next.id, path: target.to } : null;
 		if (first === -1) markFinished(next.id);
-		saveFlow(first === -1 ? null : { id: next.id, visited: [] });
+		saveFlow(first === -1 ? null : { id: next.id, visited });
 	}
 
 	function end() {
@@ -398,6 +402,7 @@ export function useFlow(loadConfig = false) {
 		progress,
 		config,
 		active: stored?.id,
+		available,
 		complete,
 		suggested: (exclude?: string) =>
 			suggestedFlows(config, finishedIds, exclude).filter(item => item.id !== stored?.id),
@@ -413,7 +418,8 @@ export function useFlow(loadConfig = false) {
 export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useFlow> }) {
 	const { config, enable, start, complete, suggested } = props.flow;
 	if (props.compact) {
-		const next = suggested().slice(0, 3);
+		// Goals wait for the config, so done ones never flash in; the row keeps its height.
+		const next = config ? suggested().slice(0, 3) : [];
 		return (
 			<section className="flow-menu compact" aria-label="Up next">
 				<strong>
@@ -448,21 +454,27 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 							.filter(flow => flow.stage === stage.id)
 							.map(flow => {
 								const Icon = flowIcons[flow.id];
-								const { done } = flowProgress(flow, config, []);
 								const isComplete = complete(flow);
+								const { done } = isComplete
+									? { done: flow.steps.map(() => true) }
+									: flowProgress(flow, config, []);
 								return (
 									<Button
 										key={flow.id}
 										className={isComplete ? 'flow-card complete' : 'flow-card'}
 										aria-label={flow.title}
-										aria-describedby={`flow-${flow.id}-description flow-${flow.id}-steps`}
+										aria-describedby={`flow-${flow.id}-state flow-${flow.id}-description flow-${flow.id}-steps`}
 										disabled={enable.isPending || !config}
 										onClick={() => void start(flow)}
 									>
 										<span className="flow-card-title">
 											<Icon size={18} />
 											<strong>{flow.title}</strong>
-											{isComplete ? <span className="flow-done-tag">Done</span> : null}
+											{isComplete ? (
+												<span id={`flow-${flow.id}-state`} className="flow-done-tag">
+													Done
+												</span>
+											) : null}
 										</span>
 										<span id={`flow-${flow.id}-description`} className="flow-card-description">
 											{flow.description}
@@ -545,7 +557,7 @@ export function GoalsButton() {
 					className="goals-trigger"
 					aria-label="Goals"
 					aria-expanded={open}
-					aria-controls="goals-panel"
+					aria-controls={open ? 'goals-panel' : undefined}
 					icon={<GoalsIcon size={18} />}
 					onClick={() => {
 						enable.reset();
@@ -574,9 +586,10 @@ export function GoalsButton() {
 												type="text"
 												className="goal-row"
 												aria-label={item.title}
-												aria-describedby={`goal-${item.id}-description`}
+												aria-describedby={`goal-${item.id}-state goal-${item.id}-description`}
 												disabled={enable.isPending || !config}
 												onClick={() => {
+													trigger.current?.focus();
 													setGoalsOpen(false);
 													void start(item);
 												}}
@@ -587,9 +600,11 @@ export function GoalsButton() {
 													<span id={`goal-${item.id}-description`}>{item.description}</span>
 												</span>
 												{active === item.id ? (
-													<span className="goal-row-state">In progress</span>
+													<span id={`goal-${item.id}-state`} className="goal-row-state">
+														In progress
+													</span>
 												) : isComplete ? (
-													<span className="goal-row-state done">
+													<span id={`goal-${item.id}-state`} className="goal-row-state done">
 														<Check size={12} aria-hidden="true" />
 														Done
 													</span>

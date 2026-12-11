@@ -105,3 +105,22 @@ test('suggestions skip complete goals and keep stage order', () => {
 		[...stageIndexes].sort((a, b) => a - b)
 	);
 });
+
+test('an unreadable check on a shared page needs the config, not a visit', () => {
+	const hidden = {
+		...empty,
+		taggedKeys: undefined,
+		budgetKeys: undefined,
+		modelLimitedKeys: undefined
+	};
+	assert.equal(flowProgress(flow('teams'), hidden, ['/llm/keys']).next, 0);
+	// Default policies ignore API keys and CORS, which other steps add.
+	assert.equal(
+		flowProgress(flow('overrides'), { ...empty, llmPolicies: ['apiKey', 'cors'] }, []).next,
+		0
+	);
+	assert.equal(
+		flowProgress(flow('overrides'), { ...empty, llmPolicies: ['localRateLimit'] }, []).next,
+		1
+	);
+});

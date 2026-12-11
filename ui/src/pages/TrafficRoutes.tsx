@@ -238,8 +238,7 @@ function TrafficRoutesEditorPage() {
 					{update.error.message}
 				</StatusBanner>
 			) : null}
-			{update.isSuccess ? <StatusBanner state="ok" title="Configuration saved" /> : null}
-			<FlowBanner />
+			<FlowBanner saved={update.isSuccess ? 'Configuration saved' : undefined} />
 			{stats.invalidListeners ? (
 				<StatusBanner state="warn" title="Some listeners mix HTTP and TCP routes">
 					Split mixed listeners before using the route form.
@@ -521,8 +520,7 @@ function GatewayRoutesEditorPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
-			<FlowBanner />
+			<FlowBanner saved={saved ? 'Configuration saved' : undefined} />
 
 			<Panel>
 				{isLoading ? (

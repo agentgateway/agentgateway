@@ -618,6 +618,15 @@ td.row-actions > * + * {
 	font-weight: 500;
 }
 
+.next-steps-hint {
+	color: var(--text);
+}
+
+.next-steps-hint strong {
+	margin-right: 4px;
+	font-weight: 600;
+}
+
 /* Docs and View goals sit at the row's end, apart from the pages to open. */
 .next-steps-end {
 	display: inline-flex;
@@ -751,6 +760,8 @@ td.row-actions > * + * {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
+	/* The goal buttons load with the config; the row keeps their height meanwhile. */
+	min-height: 32px;
 }
 
 .flow-menu.compact > strong {
@@ -904,8 +915,14 @@ td.row-actions > * + * {
 }
 
 @media (max-width: 600px) {
+	/* Visually hidden, but still read out with the alert. */
 	.flow-menu-error span {
-		display: none;
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 }
 

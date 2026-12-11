@@ -66,7 +66,7 @@ export function NextSteps(props: {
 	steps: NextStep[];
 	docs?: string;
 }) {
-	const { flow, progress, config, enable, go, start, end, suggested } = useFlow();
+	const { flow, progress, config, available, enable, go, start, end, suggested } = useFlow();
 	const [showSuggestions] = useSuggestions();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	if (!showSuggestions) return <StatusBanner state={props.state ?? 'ok'} title={props.title} />;
@@ -109,7 +109,11 @@ export function NextSteps(props: {
 			<FlowStartError error={enable.error} />
 			<div className="next-steps">
 				<span className="next-steps-label">Next</span>
-				{nextStep?.to === pathname ? (
+				{nextStep?.to === pathname && nextStep.hint ? (
+					<span className="next-steps-hint">
+						<strong>{nextStep.label}</strong> {nextStep.hint}
+					</span>
+				) : nextStep?.to === pathname ? (
 					<Button
 						size="small"
 						color="primary"
@@ -165,7 +169,7 @@ export function NextSteps(props: {
 							Docs
 						</Button>
 					) : null}
-					<ViewGoalsButton />
+					{available ? <ViewGoalsButton /> : null}
 				</span>
 			</div>
 		</StatusBanner>
@@ -180,8 +184,9 @@ export function FlowBanner(props: { saved?: string }) {
 	const { flow, progress } = useFlow();
 	const [showSuggestions] = useSuggestions();
 	const pathname = useRouterState({ select: state => state.location.pathname });
-	// Hidden while the next step is this page; its form is the guide.
-	if (!showSuggestions || !flow || !progress || flow.steps[progress.next]?.to === pathname) {
+	const here = progress ? flow?.steps[progress.next] : undefined;
+	// Hidden while the next step opens a form on this page; the form is the guide.
+	if (!showSuggestions || !flow || !progress || (here?.to === pathname && !here.hint)) {
 		return props.saved ? <StatusBanner state="ok" title={props.saved} /> : null;
 	}
 	return (

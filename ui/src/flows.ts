@@ -23,6 +23,8 @@ export type FlowStep = {
 	label: string;
 	hash?: string;
 	search?: Record<string, string>;
+	// What to do on the page when the step opens no form of its own.
+	hint?: string;
 	// Without a check, or when it returns undefined, the step is done once visited during the goal.
 	done?: (config: FlowConfig) => boolean | undefined;
 };
@@ -54,7 +56,7 @@ export const flows: Flow[] = [
 	{
 		id: 'model',
 		title: 'Connect a model',
-		description: 'Add a model, then send it a test prompt.',
+		description: 'Add a model, then try it in the Playground.',
 		stage: 'setup',
 		surface: 'llm',
 		steps: [
@@ -171,8 +173,18 @@ export const flows: Flow[] = [
 				label: 'Team tag',
 				done: c => some(c.taggedKeys)
 			},
-			{ to: '/llm/keys', label: 'Budgets', done: c => some(c.budgetKeys) },
-			{ to: '/llm/keys', label: 'Model access', done: c => some(c.modelLimitedKeys) }
+			{
+				to: '/llm/keys',
+				label: 'Budgets',
+				hint: 'Edit a key and add a budget.',
+				done: c => some(c.budgetKeys)
+			},
+			{
+				to: '/llm/keys',
+				label: 'Model access',
+				hint: 'Edit a key and pick its models.',
+				done: c => some(c.modelLimitedKeys)
+			}
 		]
 	},
 	{
@@ -185,9 +197,19 @@ export const flows: Flow[] = [
 			{
 				to: '/llm/policies',
 				label: 'Default policies',
-				done: c => (c.llmPolicies === undefined ? undefined : c.llmPolicies.length > 0)
+				hint: 'Turn on a policy for all models.',
+				// API keys and CORS come from other steps and the Playground, not a choice of defaults.
+				done: c =>
+					c.llmPolicies === undefined
+						? undefined
+						: c.llmPolicies.some(id => id !== 'apiKey' && id !== 'cors')
 			},
-			{ to: '/llm/models', label: 'Model policies', done: c => some(c.modelPolicies) }
+			{
+				to: '/llm/models',
+				label: 'Model policies',
+				hint: 'Edit a model and change its policies.',
+				done: c => some(c.modelPolicies)
+			}
 		]
 	},
 	{
@@ -236,8 +258,12 @@ export const flows: Flow[] = [
 
 /** Which steps are done, and the index of the first one left (-1 once all are done). */
 export function flowProgress(flow: Flow, config: FlowConfig | undefined, visited: string[]) {
+	// An unreadable check falls back to the visit, unless another step shares the page:
+	// one visit would then finish them all.
+	const visitable = (step: FlowStep) =>
+		!step.done || (config && flow.steps.filter(other => other.to === step.to).length === 1);
 	const done = flow.steps.map(
-		step => stepCheck(step, config) ?? (!step.done || config ? visited.includes(step.to) : false)
+		step => stepCheck(step, config) ?? (visitable(step) ? visited.includes(step.to) : false)
 	);
 	return { done, next: done.indexOf(false) };
 }

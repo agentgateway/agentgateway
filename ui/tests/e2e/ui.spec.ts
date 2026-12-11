@@ -817,6 +817,7 @@ test('starts a teams goal from the header and finishes it from the live config',
 	await expect(page).toHaveURL(/\/llm\/keys/);
 
 	// The fixture key already has an owner tag, so the goal starts at its budget step.
+	await expect(page.locator('.next-steps-hint')).toHaveText('Budgets Edit a key and add a budget.');
 	await page.getByRole('button', { name: 'Goals', exact: true }).click();
 	await expect(
 		panel.getByRole('button', { name: 'Manage team budgets and models' }).locator('.goal-row-state')
@@ -2422,6 +2423,9 @@ async function expectQuietSurfaces(page: Page) {
 	await expect(
 		surfaces.getByRole('button', { name: /Add a model|Add an MCP server|Set up traffic/ })
 	).toHaveCount(0);
+	await expect(surfaces.getByRole('link', { name: /Add a model|Add an MCP server/ })).toHaveCount(
+		0
+	);
 }
 
 function goal(page: Page, title: string) {
