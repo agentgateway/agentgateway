@@ -3346,6 +3346,13 @@ async fn make_backend_call(
 		});
 		return Ok(resp);
 	}
+	if let Some(transform) = response_policies.openapi_transformation.as_mut() {
+		// Response CEL sees the request after backend policies, authority setup, and signing.
+		transform.request = transform
+			.context
+			.maybe_snapshot_request(&mut req, false)
+			.map(Box::new);
+	}
 	let client_certificate = req
 		.extensions()
 		.get::<http::backendtls::ClientCertificate>();
@@ -4218,6 +4225,119 @@ mod tests {
 		assert!(request.headers()["authorization"].is_sensitive());
 		assert!(request.headers()["my-mcp-token"].is_sensitive());
 		assert!(!request.headers()["x-visible"].is_sensitive());
+	}
+
+	#[tokio::test]
+	async fn openapi_response_header_modifier_runs_once_before_cel() {
+		let policy = crate::store::BackendPolicy::from_arc(Arc::new(serde_json::from_value(json!({
+			"response": {"body": r#"{"stage": response.headers["x-stage"], "value": json(response.body).value}"#}
+		})).unwrap()));
+		let modifier = serde_json::from_value(json!({"add": {"x-stage": "backend"}})).unwrap();
+		let mut context = crate::cel::ContextBuilder::default();
+		policy.register_expressions(&mut context);
+		let transform = super::OpenApiTransformationContext {
+			context,
+			request: None,
+		};
+		let encoded = http::compression::encode_body(br#"{"value":7}"#, "gzip")
+			.await
+			.unwrap();
+		let response = ::http::Response::builder()
+			.header("x-stage", "upstream")
+			.header("content-encoding", "gzip")
+			.body(encoded.into())
+			.unwrap();
+		let response = transform
+			.apply(policy.as_ref().unwrap(), Some(&modifier), response)
+			.await
+			.unwrap();
+		assert_eq!(response.headers().get_all("x-stage").iter().count(), 2);
+		let body = http::read_resp_body(response).await.unwrap();
+		assert_eq!(
+			serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+			json!({"stage": ["upstream", "backend"], "value": 7})
+		);
+	}
+
+	#[rstest::rstest]
+	#[case::gzip_read_and_keep(
+		"gzip",
+		r#"int(json(response.body).n) == 7 ? null : {}"#,
+		false,
+		Some(r#"{"n":7}"#)
+	)]
+	#[case::brotli_read_and_keep(
+		"br",
+		r#"int(json(response.body).n) == 7 ? null : {}"#,
+		true,
+		Some(r#"{"n":7}"#)
+	)]
+	#[case::gzip_keep_without_reading("gzip", "null", false, None)]
+	#[case::gzip_replace_without_reading("gzip", "'replacement'", true, Some("replacement"))]
+	#[case::identity_read_and_keep(
+		"identity",
+		r#"int(json(response.body).n) == 7 ? null : {}"#,
+		false,
+		None
+	)]
+	#[tokio::test]
+	async fn openapi_response_transformation_keeps_body_headers_coherent(
+		#[case] encoding: &str,
+		#[case] expression: &str,
+		#[case] set_encoding_in_cel: bool,
+		#[case] expected_identity_body: Option<&str>,
+	) {
+		let original = br#"{"n":7}"#;
+		let encoded = if encoding == "identity" {
+			original.to_vec().into()
+		} else {
+			http::compression::encode_body(original, encoding)
+				.await
+				.unwrap()
+		};
+		let length = encoded.len().to_string();
+		let mut response_config = json!({"body": expression});
+		let mut modifier_config = json!({"set": {"content-length": length}});
+		if set_encoding_in_cel {
+			response_config["set"] = json!({
+				"content-encoding": format!("'{encoding}'"),
+				"content-length": format!("'{length}'"),
+				"transfer-encoding": "'chunked'",
+			});
+		} else {
+			modifier_config["set"]["content-encoding"] = json!(encoding);
+		}
+		let policy = crate::store::BackendPolicy::from_arc(Arc::new(
+			serde_json::from_value(json!({"response": response_config})).unwrap(),
+		));
+		let modifier = serde_json::from_value(modifier_config).unwrap();
+		let mut context = crate::cel::ContextBuilder::default();
+		policy.register_expressions(&mut context);
+		let transform = super::OpenApiTransformationContext {
+			context,
+			request: None,
+		};
+		let response = ::http::Response::builder()
+			.header("content-encoding", encoding)
+			.header("content-length", length.as_str())
+			.body(encoded.clone().into())
+			.unwrap();
+		let response = transform
+			.apply(policy.as_ref().unwrap(), Some(&modifier), response)
+			.await
+			.unwrap();
+		let headers = response.headers();
+		if let Some(expected) = expected_identity_body {
+			assert!(!headers.contains_key("content-encoding"), "{headers:?}");
+			assert!(!headers.contains_key("content-length"), "{headers:?}");
+			assert!(!headers.contains_key("transfer-encoding"), "{headers:?}");
+			assert_eq!(http::read_resp_body(response).await.unwrap(), expected);
+		} else {
+			assert_eq!(headers["content-encoding"], encoding);
+			assert_eq!(headers["content-length"], length.as_str());
+			assert!(!headers.contains_key("transfer-encoding"), "{headers:?}");
+			assert_eq!(http::read_resp_body(response).await.unwrap(), encoded);
+		}
 	}
 
 	fn retry_policy(codes: &[u16], condition: Option<&str>) -> crate::http::retry::Policy {
@@ -5252,8 +5372,60 @@ pub struct ServiceCallOverride {
 	pub affinity_key: Option<u64>,
 }
 
+#[derive(Debug)]
+struct OpenApiTransformationContext {
+	context: cel::ContextBuilder,
+	request: Option<Box<cel::RequestSnapshot>>,
+}
+
+impl OpenApiTransformationContext {
+	async fn apply(
+		&self,
+		policy: &Transformation,
+		header_modifier: Option<&filters::HeaderModifier>,
+		mut resp: Response,
+	) -> Result<Response, ProxyError> {
+		let body_decoded = if self.context.needs_response_body()
+			&& let Some(encoding) = resp.headers().typed_get::<headers::ContentEncoding>()
+		{
+			let (mut parts, body) = resp.into_parts();
+			let (body, decoded) = http::compression::decompress_body(body, Some(&encoding))
+				.map_err(|err| ProxyError::Processing(err.into()))?;
+			let body_decoded = decoded.is_some();
+			if body_decoded {
+				parts.headers.remove(header::CONTENT_ENCODING);
+				parts.headers.remove(header::CONTENT_LENGTH);
+				parts.headers.remove(header::TRANSFER_ENCODING);
+			}
+			resp = Response::from_parts(parts, body);
+			body_decoded
+		} else {
+			false
+		};
+		self.context.maybe_buffer_response_body(&mut resp).await;
+		// Match the normal HTTP response policy order before evaluating CEL.
+		if let Some(header_modifier) = header_modifier {
+			header_modifier
+				.apply(resp.headers_mut())
+				.map_err(ProxyError::from)?;
+		}
+		let body_replaced = policy
+			.apply_response(&mut resp, self.request.as_deref())
+			.map_err(ProxyError::Processing)?;
+		if body_decoded || body_replaced {
+			// The policies can set framing headers for the original body. Clear them for identity bytes.
+			let headers = resp.headers_mut();
+			headers.remove(header::CONTENT_ENCODING);
+			headers.remove(header::CONTENT_LENGTH);
+			headers.remove(header::TRANSFER_ENCODING);
+		}
+		Ok(resp)
+	}
+}
+
 #[derive(Debug, Default)]
 struct ResponsePolicies {
+	openapi_transformation: Option<Box<OpenApiTransformationContext>>,
 	timeout: Option<http::timeout::Policy>,
 	route_response_header: ResponsePolicy<filters::HeaderModifier>,
 	backend_response_header: ResponsePolicy<filters::HeaderModifier>,
@@ -5359,6 +5531,10 @@ impl ResponsePolicies {
 /// Marks a request sent by the gateway on its own behalf, which uses the callout proxy.
 #[derive(Clone, Copy)]
 struct Callout;
+
+/// Opts an OpenAPI tool call into backend response transformation without a request log.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenApiResponseTransformation;
 
 #[derive(Debug, Clone)]
 pub struct PolicyClient {
@@ -5725,27 +5901,58 @@ impl PolicyClient {
 		) {
 			req.extensions_mut().insert(Callout);
 		}
-		let mut req = Some(req);
 		Box::pin(async move {
-			let mut response_policies = Default::default();
-			let mut substrate_state = None;
-			let call = Box::pin(
-				make_backend_call(
-					self.inputs.clone(),
-					Arc::new(LLMRequestPolicies::default()),
-					&backend,
-					pols.into(),
-					None,
-					MustSnapshot::new(&mut req),
-					// Here we don't have a log to pass. MCP and LLM flows expect there to always be a log.
-					// As such, we ensure we ONLY call this with Simple backend type which cannot be MCP/LLM
-					None,
-					&mut response_policies,
-					&mut substrate_state,
-				)
-				.assert_size::<{ MAKE_BACKEND_CALL_FUTURE_SIZE }>(),
-			);
-			dtrace::scope_future(self.dtrace_scope(), call).await
+			dtrace::scope_future(self.dtrace_scope(), async move {
+				let mut response_policies = ResponsePolicies::default();
+				if req
+					.extensions_mut()
+					.remove::<OpenApiResponseTransformation>()
+					.is_some()
+					&& pols
+						.transformation
+						.as_ref()
+						.is_some_and(|transformation| transformation.response.is_some())
+				{
+					let mut context = cel::ContextBuilder::default();
+					pols.transformation.register_expressions(&mut context);
+					context.maybe_buffer_request_body(&mut req).await?;
+					response_policies.openapi_transformation = Some(Box::new(OpenApiTransformationContext {
+						context,
+						request: None,
+					}));
+				}
+				let mut req = Some(req);
+				let mut substrate_state = None;
+				let call = Box::pin(
+					make_backend_call(
+						self.inputs.clone(),
+						Arc::new(LLMRequestPolicies::default()),
+						&backend,
+						pols.into(),
+						None,
+						MustSnapshot::new(&mut req),
+						// Internal calls have no request log. The MCP and LLM backend paths require one.
+						None,
+						&mut response_policies,
+						&mut substrate_state,
+					)
+					.assert_size::<{ MAKE_BACKEND_CALL_FUTURE_SIZE }>(),
+				);
+				let resp = call.await?;
+				if let Some(transform) = response_policies.openapi_transformation
+					&& let Some(policy) = response_policies.backend_transformation.as_ref()
+				{
+					return transform
+						.apply(
+							policy,
+							response_policies.backend_response_header.as_ref(),
+							resp,
+						)
+						.await;
+				}
+				Ok(resp)
+			})
+			.await
 		})
 	}
 

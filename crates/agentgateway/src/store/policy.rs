@@ -424,6 +424,10 @@ impl<T> ResponsePolicy<T> {
 	pub fn new(inner: Option<Arc<T>>) -> Self {
 		Self { inner }
 	}
+
+	pub(crate) fn as_ref(&self) -> Option<&T> {
+		self.inner.as_deref()
+	}
 }
 
 impl<T: ResponsePolicyTrait + BackendPolicyTrait> BackendPolicy<T> {

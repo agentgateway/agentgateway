@@ -26,6 +26,10 @@ use crate::{BackendConfig, ProxyInputs, client, mcp};
 // Helper to create a handler and mock server for tests.
 // Use prefix "" for no path prefix, or e.g. "/v2" for a path prefix.
 async fn setup_with_prefix(prefix: &str) -> (MockServer, Handler) {
+	setup_with_policies(prefix, BackendPolicies::default()).await
+}
+
+async fn setup_with_policies(prefix: &str, policies: BackendPolicies) -> (MockServer, Handler) {
 	let server = MockServer::start().await;
 	let host = server.uri();
 	let parsed = reqwest::Url::parse(&host).unwrap();
@@ -182,13 +186,8 @@ async fn setup_with_prefix(prefix: &str) -> (MockServer, Handler) {
 			parsed.port().unwrap_or(8080),
 		),
 	);
-	let upstream_client = super::super::McpHttpClient::new(
-		client,
-		backend,
-		BackendPolicies::default(),
-		false,
-		"test-target".to_string(),
-	);
+	let upstream_client =
+		super::super::McpHttpClient::new(client, backend, policies, false, "test-target".to_string());
 	let handler = Handler::new(
 		upstream_client,
 		vec![
@@ -554,6 +553,752 @@ async fn test_call_tool_empty_and_binary_error_status(
 	assert_eq!(result.is_error.unwrap_or(false), failed);
 	assert_eq!(result.content.len(), usize::from(!mime.is_empty()));
 	assert!(result.structured_content.is_none());
+}
+
+fn transformation_policies(config: Value) -> BackendPolicies {
+	BackendPolicies {
+		transformation: crate::store::BackendPolicy::from_arc(Arc::new(
+			serde_json::from_value(config).unwrap(),
+		)),
+		..Default::default()
+	}
+}
+
+async fn try_call_get_user(
+	handler: &Handler,
+	user_id: &str,
+) -> Result<CallToolResult, UpstreamError> {
+	let args = json!({"path": {"user_id": user_id}});
+	handler
+		.call_tool(
+			"get_user",
+			Some(args.as_object().unwrap().clone()),
+			&IncomingRequestContext::empty(),
+		)
+		.await
+}
+
+#[rstest]
+#[case(200, false)]
+#[case(403, true)]
+#[tokio::test]
+async fn test_call_tool_backend_response_transformation(#[case] status: u16, #[case] failed: bool) {
+	let policies = transformation_policies(json!({
+		"request": {"set": {"x-probe": "'applied'"}},
+		"response": {"body": r#"{"marker": request.headers["x-probe"], "value": json(response.body).value}"#}
+	}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.and(header("x-probe", "applied"))
+		.respond_with(ResponseTemplate::new(status).set_body_json(json!({"value": 7})))
+		.expect(1)
+		.mount(&server)
+		.await;
+	let result = call_get_user(&handler, "123").await;
+	assert_eq!(result.is_error.unwrap_or(false), failed);
+	assert_eq!(
+		result.structured_content,
+		Some(json!({"marker": "applied", "value": 7}))
+	);
+}
+
+#[rstest]
+#[case(200, 409, true)]
+#[case(403, 201, false)]
+#[case(503, 202, false)]
+#[tokio::test]
+async fn test_call_tool_backend_response_status_transformation(
+	#[case] upstream_status: u16,
+	#[case] transformed_status: u16,
+	#[case] failed: bool,
+) {
+	let policies = transformation_policies(json!({
+		"response": {
+			"set": {":status": transformed_status.to_string()},
+			"body": r#"{"status": response.code}"#
+		}
+	}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(ResponseTemplate::new(upstream_status).set_body_string("raw"))
+		.mount(&server)
+		.await;
+	let result = call_get_user(&handler, "123").await;
+	assert_eq!(result.is_error, Some(failed));
+	assert_eq!(
+		result.structured_content,
+		Some(json!({"status": transformed_status}))
+	);
+}
+
+fn response_policy_test_schema() -> String {
+	json!({
+		"openapi": "3.0.3",
+		"info": {"title": "Response policy", "version": "1"},
+		"paths": {"/item": {"get": {
+			"operationId": "read_item",
+			"responses": {"200": {"description": "OK"}}
+		}}}
+	})
+	.to_string()
+}
+
+#[tokio::test]
+async fn test_gateway_openapi_response_policy_scope_and_header_order() {
+	use crate::proxy::request_builder::RequestBuilder;
+	use crate::test_helpers::proxymock::{BIND_KEY, setup_proxy_test, simple_bind};
+
+	let server = MockServer::start().await;
+	Mock::given(method("GET"))
+		.and(path("/item"))
+		.respond_with(ResponseTemplate::new(200).insert_header("x-stage", "upstream"))
+		.expect(3)
+		.mount(&server)
+		.await;
+	let schema = response_policy_test_schema();
+	let host = server.address().to_string();
+	let mut gateway = setup_proxy_test("{}").unwrap().with_bind(simple_bind());
+	gateway.attach_backend(json!({
+		"name": "named-api", "host": host,
+		"policies": {
+			"responseHeaderModifier": {"add": {"x-stage": "backend"}},
+			"transformations": {"response": {"body": r#"{"stage": response.headers["x-stage"], "scope": "named"}"#}}
+		}
+	})).await;
+	gateway.attach_route(json!({
+		"backends": [{
+			"mcp": {"statefulMode": "stateless", "targets": [
+				{"name": "inherited", "openapi": {"host": host, "schema": schema}},
+				{"name": "target", "openapi": {"host": host, "schema": schema}, "policies": {
+					"transformations": {"response": {"body": r#"{"stage": response.headers["x-stage"], "scope": "target"}"#}}
+				}},
+				{"name": "named", "openapi": {"backend": "named-api", "schema": schema}}
+			]},
+			"policies": {
+				"responseHeaderModifier": {"set": {"x-stage": "group"}},
+				"transformations": {"response": {"body": r#"{"stage": response.headers["x-stage"], "scope": "inherited"}"#}}
+			}
+		}]
+	})).await;
+	let client = gateway.serve_http(BIND_KEY);
+	for (scope, stage) in [
+		("inherited", json!("group")),
+		("target", json!("group")),
+		("named", json!(["upstream", "backend"])),
+	] {
+		let response = RequestBuilder::new(::http::Method::POST, "http://example.com/mcp")
+			.header("accept", "application/json, text/event-stream")
+			.header("mcp-protocol-version", "2025-11-25")
+			.json(&json!({
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": {"name": format!("{scope}_read_item"), "arguments": {}}
+			}))
+			.send(client.clone())
+			.await
+			.unwrap();
+		assert_eq!(response.status(), ::http::StatusCode::OK);
+		let body = crate::http::read_resp_body(response).await.unwrap();
+		let text = std::str::from_utf8(&body).unwrap();
+		let message = text
+			.lines()
+			.find_map(|line| line.strip_prefix("data:"))
+			.unwrap_or(text);
+		let message: Value = serde_json::from_str(message).unwrap();
+		assert_eq!(
+			message["result"]["structuredContent"],
+			json!({"scope": scope, "stage": stage}),
+			"{message}"
+		);
+	}
+}
+
+#[rstest]
+#[case::read_and_keep(
+	r#"int(json(response.body).n) == 7 && response.headers["content-encoding"] == "gzip" ? null : {}"#,
+	json!({"n": 7})
+)]
+#[case::keep_without_reading("null", json!({"n": 7}))]
+#[case::replace(r#"{"answer": int(json(response.body).n) + 1}"#, json!({"answer": 8}))]
+#[tokio::test]
+async fn test_gateway_openapi_named_backend_gzip_response(
+	#[case] expression: &str,
+	#[case] expected: Value,
+) {
+	use crate::proxy::request_builder::RequestBuilder;
+	use crate::test_helpers::proxymock::{BIND_KEY, setup_proxy_test, simple_bind};
+
+	let server = MockServer::start().await;
+	let compressed = crate::http::compression::encode_body(br#"{"n":7}"#, "gzip")
+		.await
+		.unwrap();
+	Mock::given(method("GET"))
+		.and(path("/item"))
+		.respond_with(
+			ResponseTemplate::new(200)
+				.insert_header("content-type", "application/json")
+				.insert_header("content-encoding", "gzip")
+				.set_body_bytes(compressed),
+		)
+		.expect(1)
+		.mount(&server)
+		.await;
+
+	let mut gateway = setup_proxy_test("{}").unwrap().with_bind(simple_bind());
+	gateway
+		.attach_backend(json!({
+			"name": "named-api", "host": server.address().to_string(),
+			"policies": {
+				"responseHeaderModifier": {"set": {"content-encoding": "gzip"}},
+				"transformations": {"response": {"body": expression}}
+			}
+		}))
+		.await;
+	gateway
+		.attach_route(json!({
+			"backends": [{"mcp": {"statefulMode": "stateless", "targets": [{
+				"name": "named",
+				"openapi": {"backend": "named-api", "schema": response_policy_test_schema()}
+			}]}}]
+		}))
+		.await;
+	let response = RequestBuilder::new(::http::Method::POST, "http://example.com/mcp")
+		.header("accept", "application/json, text/event-stream")
+		.header("mcp-protocol-version", "2025-11-25")
+		.json(&json!({
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": {"name": "read_item", "arguments": {}}
+		}))
+		.send(gateway.serve_http(BIND_KEY))
+		.await
+		.unwrap();
+	let status = response.status();
+	let body = crate::http::read_resp_body(response).await.unwrap();
+	let text = std::str::from_utf8(&body).unwrap();
+	assert_eq!(status, ::http::StatusCode::OK, "{text}");
+	let message = text
+		.lines()
+		.find_map(|line| line.strip_prefix("data:"))
+		.unwrap_or(text);
+	let message: Value = serde_json::from_str(message).unwrap();
+	assert_eq!(message["result"]["isError"], false, "{message}");
+	assert_eq!(
+		message["result"]["structuredContent"], expected,
+		"{message}"
+	);
+	server.verify().await;
+}
+
+#[tokio::test]
+async fn test_gateway_openapi_target_body_policy_keeps_legacy_sse_open() {
+	use std::time::Duration;
+
+	use http_body_util::BodyExt;
+
+	use crate::test_helpers::proxymock::{
+		BIND_KEY, send_request_headers, setup_proxy_test, simple_bind,
+	};
+
+	let mut gateway = setup_proxy_test("{}").unwrap().with_bind(simple_bind());
+	gateway
+		.attach_route(json!({"backends": [{"mcp": {"targets": [{
+			"name": "target",
+			"openapi": {"host": "127.0.0.1:1", "schema": response_policy_test_schema()},
+			"policies": {"transformations": {"response": {"body": "response.body"}}}
+		}]}}]}))
+		.await;
+	let first = tokio::time::timeout(Duration::from_secs(3), async {
+		let mut response = send_request_headers(
+			gateway.serve_http(BIND_KEY),
+			::http::Method::GET,
+			"http://example.com/sse",
+			&[("accept", "text/event-stream")],
+		)
+		.await;
+		assert_eq!(response.status(), ::http::StatusCode::OK);
+		assert_eq!(response.headers()["content-type"], "text/event-stream");
+		response
+			.body_mut()
+			.frame()
+			.await
+			.unwrap()
+			.unwrap()
+			.into_data()
+			.unwrap()
+	})
+	.await
+	.expect("receive the endpoint event while the SSE stream remains open");
+	assert!(
+		std::str::from_utf8(&first)
+			.unwrap()
+			.starts_with("event: endpoint\ndata: ")
+	);
+}
+
+#[tokio::test]
+async fn test_call_tool_backend_response_transformation_request_body() {
+	let mut policies = transformation_policies(json!({
+		"request": {"body": r#"{"name": "rewritten " + json(request.body).name}"#},
+		"response": {"body": r#"{"name": json(request.body).name, "header": request.headers["x-final"]}"#}
+	}));
+	policies.request_header_modifier = Some(crate::http::filters::HeaderModifier {
+		set: vec![(
+			"x-final".parse().unwrap(),
+			"after-transform".parse().unwrap(),
+		)],
+		..Default::default()
+	});
+	let (server, handler) = setup_with_policies("", policies).await;
+	let request_body = json!({"name": "probe", "email": "probe@example.com"});
+	Mock::given(method("POST"))
+		.and(path("/users"))
+		.and(body_json(json!({"name": "rewritten probe"})))
+		.and(header("x-final", "after-transform"))
+		.respond_with(ResponseTemplate::new(201).set_body_json(json!({"marker": "raw"})))
+		.expect(1)
+		.mount(&server)
+		.await;
+	let args = json!({"body": request_body});
+	let result = handler
+		.call_tool(
+			"create_user",
+			Some(args.as_object().unwrap().clone()),
+			&IncomingRequestContext::empty(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(result.is_error, Some(false));
+	assert_eq!(
+		result.structured_content,
+		Some(json!({"name": "rewritten probe", "header": "after-transform"}))
+	);
+}
+
+#[rstest]
+#[case(200, 403, true)]
+#[case(403, 200, false)]
+#[tokio::test]
+async fn test_call_tool_backend_response_transformation_null(
+	#[case] upstream_status: u16,
+	#[case] transformed_status: u16,
+	#[case] failed: bool,
+) {
+	let policies = transformation_policies(json!({
+		"response": {"set": {":status": transformed_status.to_string()}, "body": "null"}
+	}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(ResponseTemplate::new(upstream_status).set_body_json(json!({"marker": "raw"})))
+		.mount(&server)
+		.await;
+	let result = call_get_user(&handler, "123").await;
+	assert_eq!(result.is_error, Some(failed));
+	assert_eq!(result.structured_content, Some(json!({"marker": "raw"})));
+}
+
+#[rstest]
+#[case("json(response.body).value == 7 ? null : {}", json!({"value": 7}))]
+#[case(r#"{"parsed": json(response.body).value}"#, json!({"parsed": 7}))]
+#[case("null", json!({"value": 7}))]
+#[tokio::test]
+async fn test_call_tool_backend_response_transformation_gzip(
+	#[case] expression: &str,
+	#[case] expected: Value,
+) {
+	let policies = transformation_policies(json!({
+		"response": {"set": {":status": "409"}, "body": expression}
+	}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	let compressed = crate::http::compression::encode_body(br#"{"value":7}"#, "gzip")
+		.await
+		.unwrap();
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(
+			ResponseTemplate::new(200)
+				.insert_header("content-type", "application/json")
+				.insert_header("content-encoding", "gzip")
+				.set_body_bytes(compressed),
+		)
+		.mount(&server)
+		.await;
+
+	let result = call_get_user(&handler, "123").await;
+	assert_eq!(result.is_error, Some(true));
+	assert_eq!(result.structured_content, Some(expected));
+}
+
+#[tokio::test]
+async fn test_openapi_response_transformation_clears_compressed_body_framing() {
+	let policies = transformation_policies(json!({
+		"response": {"body": "'replacement'"}
+	}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	let compressed = crate::http::compression::encode_body(b"upstream", "gzip")
+		.await
+		.unwrap();
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(
+			ResponseTemplate::new(200)
+				.insert_header("content-encoding", "gzip")
+				.insert_header("content-length", compressed.len().to_string())
+				.set_body_bytes(compressed),
+		)
+		.mount(&server)
+		.await;
+
+	let req = ::http::Request::builder()
+		.uri(format!("{}/users/123", server.uri()))
+		.extension(crate::proxy::httpproxy::OpenApiResponseTransformation)
+		.body(crate::http::Body::empty())
+		.unwrap();
+	let resp = handler.http_client.call(req).await.unwrap();
+	assert!(
+		!resp
+			.headers()
+			.contains_key(::http::header::CONTENT_ENCODING)
+	);
+	assert!(!resp.headers().contains_key(::http::header::CONTENT_LENGTH));
+	assert_eq!(
+		crate::http::read_resp_body(resp).await.unwrap().as_ref(),
+		b"replacement"
+	);
+}
+
+#[rstest]
+#[case("")]
+#[case("backend unavailable")]
+#[tokio::test]
+async fn test_call_tool_backend_response_transformation_preserves_server_error(#[case] body: &str) {
+	let policies = transformation_policies(json!({"response": {"body": "null"}}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(ResponseTemplate::new(503).set_body_string(body))
+		.mount(&server)
+		.await;
+
+	let err = try_call_get_user(&handler, "123").await.unwrap_err();
+	let UpstreamError::OpenAPIError(err) = err else {
+		panic!("expected an OpenAPI error, got {err:?}");
+	};
+	assert_eq!(
+		err.to_string(),
+		format!(
+			"Upstream API call for tool 'get_user' failed with status 503 Service Unavailable: {body}"
+		)
+	);
+}
+
+#[rstest]
+#[case::status_only(json!({"set": {":status": "503"}}), "backend unavailable")]
+#[case::read_and_keep(json!({"set": {":status": "503"}, "body": "size(response.body) > 0 ? null : 'missing'"}), "backend unavailable")]
+#[case::replace(json!({"set": {":status": "503"}, "body": "'replacement'"}), "replacement")]
+#[tokio::test]
+async fn test_call_tool_backend_response_gzip_to_server_error(
+	#[case] transformation: Value,
+	#[case] expected: &str,
+) {
+	let policies = transformation_policies(json!({"response": transformation}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	let body = crate::http::compression::encode_body(b"backend unavailable", "gzip")
+		.await
+		.unwrap();
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(
+			ResponseTemplate::new(200)
+				.insert_header("content-encoding", "gzip")
+				.set_body_bytes(body),
+		)
+		.expect(1)
+		.mount(&server)
+		.await;
+
+	let err = try_call_get_user(&handler, "123").await.unwrap_err();
+	assert_eq!(
+		err.to_string(),
+		format!(
+			"openapi upstream error: Upstream API call for tool 'get_user' failed with status 503 Service Unavailable: {expected}"
+		)
+	);
+}
+
+#[rstest]
+#[case::identity(None, false)]
+#[case::gzip(Some("gzip"), false)]
+#[case::br(Some("br"), false)]
+#[case::gzip_status_transform(Some("gzip"), true)]
+#[tokio::test]
+async fn test_tool_result_preserves_server_error_diagnostic(
+	#[case] encoding: Option<&str>,
+	#[case] remap_status: bool,
+) {
+	let diagnostic = "temporarily unavailable";
+	let mut response = ::http::Response::builder().status(if remap_status { 200 } else { 503 });
+	let body = if let Some(encoding) = encoding {
+		response = response.header("content-encoding", encoding);
+		crate::http::compression::encode_body(diagnostic.as_bytes(), encoding)
+			.await
+			.unwrap()
+			.into()
+	} else {
+		crate::http::Body::from(diagnostic)
+	};
+	let mut response = response.body(body).unwrap();
+	if remap_status {
+		let policy = transformation_policies(json!({"response": {"set": {":status": "503"}}}));
+		let replaced = policy
+			.transformation
+			.as_ref()
+			.unwrap()
+			.apply_response(&mut response, None)
+			.unwrap();
+		assert!(!replaced);
+	}
+	let err = Handler::tool_result("get_user", response)
+		.await
+		.unwrap_err();
+	let UpstreamError::OpenAPIError(err) = err else {
+		panic!("expected an OpenAPI error, got {err:?}");
+	};
+	assert_eq!(
+		err.to_string(),
+		format!(
+			"Upstream API call for tool 'get_user' failed with status 503 Service Unavailable: {diagnostic}"
+		)
+	);
+}
+
+#[rstest]
+#[case::success(200, false)]
+#[case::client_error(409, true)]
+#[tokio::test]
+async fn test_tool_result_keeps_gzip_json_status_mapping(
+	#[case] status: u16,
+	#[case] is_error: bool,
+) {
+	let encoded = crate::http::compression::encode_body(br#"{"value":7}"#, "gzip")
+		.await
+		.unwrap();
+	let response = ::http::Response::builder()
+		.status(status)
+		.header("content-encoding", "gzip")
+		.header("content-type", "application/json")
+		.body(encoded.into())
+		.unwrap();
+	let result = Handler::tool_result("get_user", response).await.unwrap();
+	assert_eq!(result.is_error, Some(is_error));
+	assert_eq!(result.structured_content, Some(json!({"value": 7})));
+}
+
+#[tokio::test]
+async fn test_tool_result_limits_decoded_server_error() {
+	use crate::http::compression::{Error, encode_body};
+
+	let diagnostic = "temporarily unavailable ".repeat(64);
+	let encoded = encode_body(diagnostic.as_bytes(), "gzip").await.unwrap();
+	let limit = encoded.len();
+	assert!(limit < diagnostic.len());
+	let response = ::http::Response::builder()
+		.status(503)
+		.header("content-encoding", "gzip")
+		.extension(crate::http::BufferLimit::new(limit))
+		.body(encoded.into())
+		.unwrap();
+	let Err(UpstreamError::OpenAPIError(err)) = Handler::tool_result("get_user", response).await
+	else {
+		panic!("expected a decoded body limit error");
+	};
+	assert!(matches!(
+		err.downcast_ref::<Error>(),
+		Some(Error::LimitExceeded)
+	));
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_tool_result_respects_compressed_server_error_body_deadline() {
+	use std::convert::Infallible;
+	use std::time::Duration;
+
+	use bytes::Bytes;
+	use tokio::time::Instant;
+
+	let mut body =
+		crate::http::Body::from_stream(futures::stream::pending::<Result<Bytes, Infallible>>());
+	let deadline = Instant::now() + Duration::from_secs(2);
+	body.set_deadline(deadline);
+	let response = ::http::Response::builder()
+		.status(503)
+		.header("content-encoding", "gzip")
+		.body(body)
+		.unwrap();
+	let err = tokio::time::timeout_at(
+		deadline + Duration::from_secs(1),
+		Handler::tool_result("get_user", response),
+	)
+	.await
+	.expect("honor the attached body deadline")
+	.unwrap_err();
+	assert!(matches!(err, UpstreamError::OpenAPIError(_)));
+	assert_eq!(Instant::now(), deadline);
+}
+
+#[rstest]
+#[case::malformed_gzip("gzip")]
+#[case::unsupported("unknown")]
+#[tokio::test]
+async fn test_tool_result_rejects_invalid_server_error_encoding(#[case] encoding: &str) {
+	let response = ::http::Response::builder()
+		.status(503)
+		.header("content-encoding", encoding)
+		.body(crate::http::Body::from("unencoded diagnostic"))
+		.unwrap();
+	let Err(UpstreamError::OpenAPIError(err)) = Handler::tool_result("get_user", response).await
+	else {
+		panic!("expected a decoding error");
+	};
+	assert!(
+		err
+			.downcast_ref::<crate::http::compression::Error>()
+			.is_some()
+	);
+}
+
+#[tokio::test]
+async fn test_call_tool_backend_response_transformation_expression_error() {
+	let policies = transformation_policies(json!({
+		"response": {"body": "json(response.body)"}
+	}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(ResponseTemplate::new(200).set_body_string("not JSON"))
+		.expect(1)
+		.mount(&server)
+		.await;
+
+	let err = try_call_get_user(&handler, "123").await.unwrap_err();
+	let UpstreamError::Proxy(crate::proxy::ProxyError::Processing(err)) = err else {
+		panic!("expected a transformation processing error, got {err:?}");
+	};
+	assert!(
+		err
+			.to_string()
+			.contains("transformation body expression failed")
+	);
+}
+
+#[tokio::test]
+async fn test_call_tool_backend_request_only_transformation() {
+	let policies = transformation_policies(json!({
+		"request": {"set": {"x-probe": "'applied'"}}
+	}));
+	let (server, handler) = setup_with_policies("", policies).await;
+	let body = json!({"marker": "upstream"});
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.and(header("x-probe", "applied"))
+		.respond_with(ResponseTemplate::new(403).set_body_json(&body))
+		.expect(1)
+		.mount(&server)
+		.await;
+
+	let result = call_get_user(&handler, "123").await;
+	assert_eq!(result.is_error, Some(true));
+	assert_eq!(result.structured_content, Some(body));
+}
+
+#[rstest]
+#[case::sse(true)]
+#[case::streamable_http(false)]
+#[tokio::test]
+async fn test_openapi_response_transformation_leaves_mcp_event_streams_open(
+	#[case] legacy_sse: bool,
+) {
+	use std::convert::Infallible;
+	use std::time::Duration;
+
+	use bytes::Bytes;
+	use futures::StreamExt as _;
+	use tokio::sync::Notify;
+
+	use crate::mcp::upstream::{Upstream, sse, streamablehttp};
+
+	let send_event = Arc::new(Notify::new());
+	let mock = crate::test_helpers::spawn_service(tower::service_fn({
+		let send_event = send_event.clone();
+		move |req: ::http::Request<tonic::body::Body>| {
+			let send_event = send_event.clone();
+			async move {
+				assert_eq!(req.headers()["x-probe"], "applied");
+				let initial = if legacy_sse {
+					"event: endpoint\ndata: /messages\n\n"
+				} else {
+					": keepalive\n\n"
+				};
+				let event = async move {
+					send_event.notified().await;
+					Ok(Bytes::from_static(
+						b"data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n",
+					))
+				};
+				let body =
+					futures::stream::iter([Ok::<_, Infallible>(Bytes::from_static(initial.as_bytes()))])
+						.chain(futures::stream::once(event))
+						.chain(futures::stream::pending());
+				Ok::<_, Infallible>(
+					::http::Response::builder()
+						.header("content-type", "text/event-stream")
+						.body(tonic::body::Body::new(axum::body::Body::from_stream(body)))
+						.unwrap(),
+				)
+			}
+		}
+	}))
+	.await;
+
+	let mut policies = transformation_policies(json!({
+		"request": {"set": {"x-probe": "'applied'"}},
+		"response": {"body": "response.body"}
+	}));
+	policies.http = Some(crate::types::backend::HTTP {
+		version: Some(::http::Version::HTTP_2),
+		..Default::default()
+	});
+	let backend = SimpleBackend::Opaque(
+		ResourceName::new(strng::literal!("test-target"), "".into()),
+		Target::Address(mock.address),
+	);
+	let client = super::super::McpHttpClient::new(
+		crate::test_helpers::policy_client(),
+		backend,
+		policies,
+		false,
+		"test-target".to_string(),
+	);
+	let upstream = if legacy_sse {
+		Upstream::McpSSE(sse::Client::new(client, "/events".into()).unwrap())
+	} else {
+		Upstream::McpStreamable(streamablehttp::Client::new(client, "/events".into()).unwrap())
+	};
+	let notification = tokio::time::timeout(Duration::from_secs(5), async {
+		let mut messages = upstream
+			.get_event_stream("test-target", &IncomingRequestContext::empty())
+			.await
+			.unwrap();
+		send_event.notify_one();
+		messages.next().await.unwrap().unwrap()
+	})
+	.await
+	.expect("receive an event while the upstream body is still open");
+	assert_eq!(
+		serde_json::to_value(notification).unwrap()["method"],
+		"notifications/tools/list_changed"
+	);
 }
 
 #[tokio::test]
@@ -938,15 +1683,7 @@ async fn mount_body(server: &MockServer, user_id: &str, content_type: Option<&st
 }
 
 async fn call_get_user(handler: &Handler, user_id: &str) -> CallToolResult {
-	let args = json!({ "path": { "user_id": user_id } });
-	handler
-		.call_tool(
-			"get_user",
-			Some(args.as_object().unwrap().clone()),
-			&IncomingRequestContext::empty(),
-		)
-		.await
-		.unwrap()
+	try_call_get_user(handler, user_id).await.unwrap()
 }
 
 #[tokio::test]
