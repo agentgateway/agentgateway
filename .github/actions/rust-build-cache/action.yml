@@ -36,19 +36,60 @@ runs:
     id: rust-cache-generation
     shell: bash
     run: |
-      mkdir -p .github/rust-cache/.cargo .github/rust-cache-state
-
       crates_generation="$(git rev-parse HEAD:crates)"
 
-      # v2 ensures immutable caches created before the commit marker was added
-      # are restored only as fallbacks, then replaced by a marker-bearing cache.
-      printf '# generation-v2 = %s\n' "$crates_generation" > .github/rust-cache/.cargo/config.toml
+      if [[ "${{ runner.os }}" != "Linux" ]]; then
+        mkdir -p .github/rust-cache/.cargo .github/rust-cache-state
+        # v2 ensures immutable caches created before the commit marker was added
+        # are restored only as fallbacks, then replaced by a marker-bearing cache.
+        printf '# generation-v2 = %s\n' "$crates_generation" > .github/rust-cache/.cargo/config.toml
+      fi
       {
         echo "commit=$(git rev-parse HEAD)"
         echo "crates=$crates_generation"
+        echo "cargo_home=${CARGO_HOME:-$HOME/.cargo}"
       } >> "$GITHUB_OUTPUT"
 
+  - name: Mount Rust target cache
+    if: ${{ runner.os == 'Linux' }}
+    uses: useblacksmith/stickydisk@f1d6e9d7cc483b3143d436297969640558d27116 # main (post-v1.8.0 fstrim)
+    with:
+      key: ${{ github.repository }}-rust-target-${{ inputs.cache-key }}-${{ runner.os }}-${{ runner.arch }}
+      path: target
+      commit: ${{ inputs.save == 'true' && 'on-change' || 'false' }}
+
+  - name: Mount Cargo registry cache
+    if: ${{ runner.os == 'Linux' }}
+    uses: useblacksmith/stickydisk@f1d6e9d7cc483b3143d436297969640558d27116 # main (post-v1.8.0 fstrim)
+    with:
+      key: ${{ github.repository }}-rust-registry-${{ runner.os }}-${{ runner.arch }}
+      path: ${{ steps.rust-cache-generation.outputs.cargo_home }}/registry
+      commit: ${{ inputs.save == 'true' && 'on-change' || 'false' }}
+
+  - name: Mount Cargo git cache
+    if: ${{ runner.os == 'Linux' }}
+    uses: useblacksmith/stickydisk@f1d6e9d7cc483b3143d436297969640558d27116 # main (post-v1.8.0 fstrim)
+    with:
+      key: ${{ github.repository }}-rust-git-${{ runner.os }}-${{ runner.arch }}
+      path: ${{ steps.rust-cache-generation.outputs.cargo_home }}/git
+      commit: ${{ inputs.save == 'true' && 'on-change' || 'false' }}
+
+  - name: Enable Rust cache access tracking
+    if: ${{ runner.os == 'Linux' && inputs.save == 'true' }}
+    shell: bash
+    run: |
+      if mountpoint -q target; then
+        sudo mount -o remount,strictatime target
+      fi
+
+  # Composite post steps run in reverse order, so this sweeps target before
+  # Sticky Disk trims and snapshots it.
+  - name: Track used Rust build artifacts
+    if: ${{ runner.os == 'Linux' && inputs.save == 'true' }}
+    uses: BD103/cargo-sweep@28e53e462f3658c03a16ebd79651d2c168a27d4d # v2
+
   - name: Restore Rust cache
+    if: ${{ runner.os != 'Linux' }}
     uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     with:
       shared-key: ${{ inputs.cache-key }}
@@ -72,9 +113,11 @@ runs:
     env:
       CURRENT_COMMIT: ${{ steps.rust-cache-generation.outputs.commit }}
       CURRENT_CRATES: ${{ steps.rust-cache-generation.outputs.crates }}
+      STATE_DIR: ${{ runner.os == 'Linux' && 'target/.rust-cache-state' || '.github/rust-cache-state' }}
     run: |
-      cached_commit="$(cat .github/rust-cache-state/commit 2>/dev/null || true)"
-      cached_crates="$(cat .github/rust-cache-state/crates 2>/dev/null || true)"
+      mkdir -p "$STATE_DIR"
+      cached_commit="$(cat "$STATE_DIR/commit" 2>/dev/null || true)"
+      cached_crates="$(cat "$STATE_DIR/crates" 2>/dev/null || true)"
 
       echo "Cached Rust commit: ${cached_commit:-missing}"
       echo "Cached crates generation: ${cached_crates:-missing}"
@@ -120,6 +163,6 @@ runs:
         echo "Crates generation matches; restored workspace artifacts are current"
       fi
 
-      rm -f .github/rust-cache-state/protos
-      printf '%s\n' "$CURRENT_COMMIT" > .github/rust-cache-state/commit
-      printf '%s\n' "$CURRENT_CRATES" > .github/rust-cache-state/crates
+      rm -f "$STATE_DIR/protos"
+      printf '%s\n' "$CURRENT_COMMIT" > "$STATE_DIR/commit"
+      printf '%s\n' "$CURRENT_CRATES" > "$STATE_DIR/crates"
