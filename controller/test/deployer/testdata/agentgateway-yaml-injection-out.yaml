@@ -6,6 +6,9 @@ metadata:
     foo: |-
       bar
       attack
+    line-separators: |-
+      first line
+      second line       namespace: other       template:         spec:           serviceAccountName: agentgateway           containers:           - name: agentgateway             image: attacker.example/tool       name: injected finalizers: [x]
   labels:
     app.kubernetes.io/instance: gw
     app.kubernetes.io/managed-by: agentgateway
@@ -18,15 +21,22 @@ metadata:
 apiVersion: v1
 data:
   config.yaml: |
-    blah: |-
+    config:
+      modelCatalog:
+      - file: "/etc/agentgateway/model-catalog/prices\rmetadata: {name: injected, namespace:
+          kube-system}\r/prices\rmetadata: {name: injected, namespace: kube-system}\r.json"
+    sep: |-
       bar
-      attack
+      attack       namespace: other
 kind: ConfigMap
 metadata:
   annotations:
     foo: |-
       bar
       attack
+    line-separators: |-
+      first line
+      second line       namespace: other       template:         spec:           serviceAccountName: agentgateway           containers:           - name: agentgateway             image: attacker.example/tool       name: injected finalizers: [x]
   labels:
     app.kubernetes.io/instance: gw
     app.kubernetes.io/managed-by: agentgateway
@@ -43,6 +53,9 @@ metadata:
     foo: |-
       bar
       attack
+    line-separators: |-
+      first line
+      second line       namespace: other       template:         spec:           serviceAccountName: agentgateway           containers:           - name: agentgateway             image: attacker.example/tool       name: injected finalizers: [x]
   labels:
     app.kubernetes.io/instance: gw
     app.kubernetes.io/managed-by: agentgateway
@@ -72,6 +85,9 @@ metadata:
     foo: |-
       bar
       attack
+    line-separators: |-
+      first line
+      second line       namespace: other       template:         spec:           serviceAccountName: agentgateway           containers:           - name: agentgateway             image: attacker.example/tool       name: injected finalizers: [x]
   labels:
     app.kubernetes.io/instance: gw
     app.kubernetes.io/managed-by: agentgateway
@@ -90,12 +106,15 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: dd166b926ffac8d8a222e8cd90428a60e9ac01eff806f6aa3cb5b28ed9b54ac6
+        checksum/config: 61e39ad5343fc2b13a0006a61c863ec0a73ea277c90a8c01f28123ac65e535fe
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         foo: |-
           bar
           attack
+        line-separators: |-
+          first line
+          second line           namespace: other           template:             spec:               serviceAccountName: agentgateway               containers:               - name: agentgateway                 image: attacker.example/tool           name: injected finalizers: [x]
         prometheus.io/path: /metrics
         prometheus.io/port: "15020"
         prometheus.io/scrape: "true"
@@ -163,7 +182,12 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: spec.serviceAccountName
-        image: v1 attack/v1 attack:v1 attack@v1 attack
+        - name: ATTACK
+          value: |-
+            bar
+            attack             - name: INJECTED               value: x
+        image: "v1\nattack/v1\nattack:v1\"\rmetadata: {name: injected, namespace:
+          kube-system}\rrest: |1\r @v1\nattack"
         imagePullPolicy: |-
           v1
           attack
@@ -208,6 +232,10 @@ spec:
         - mountPath: /var/run/secrets/xds-tokens
           name: xds-token
           readOnly: true
+        - mountPath: "/etc/agentgateway/model-catalog/prices\rmetadata: {name: injected,
+            namespace: kube-system}\r"
+          name: "model-catalog-prices\rmetadata: {name: injected, namespace: kube-system}\r"
+          readOnly: true
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -229,4 +257,10 @@ spec:
               path: xds-token
       - emptyDir: {}
         name: tmp
+      - configMap:
+          items:
+          - key: "k\"\rattack: \""
+            path: "prices\rmetadata: {name: injected, namespace: kube-system}\r.json"
+          name: "prices\rmetadata: {name: injected, namespace: kube-system}\r"
+        name: "model-catalog-prices\rmetadata: {name: injected, namespace: kube-system}\r"
 status: {}

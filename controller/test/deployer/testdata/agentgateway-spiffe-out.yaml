@@ -74,7 +74,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 1fecbb9679993727ec1f1c44d1c2aa717c9f50f51bdee703272ab2ec3e51f92d
+        checksum/config: af020d3061eb169e032c5c60ead8d0df03d5aafb10fe665eda8c030eff1a7d5f
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics
