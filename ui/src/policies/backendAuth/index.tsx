@@ -3,6 +3,7 @@ import {
 	Ban,
 	FileCode2,
 	FileSignature,
+	IdCard,
 	KeyRound,
 	Network,
 	ShieldCheck
@@ -34,6 +35,11 @@ import {
 } from '@/policies/backendAuth/jwtSign';
 import { KeyFields, keyDraftFrom, keyDraftToValue } from '@/policies/backendAuth/key';
 import { endpointFits } from '@/policies/backendAuth/oauth';
+import {
+	OAuthClientCredentialsFields,
+	oauthClientCredentialsDraftFrom,
+	oauthClientCredentialsDraftToValue
+} from '@/policies/backendAuth/oauthClientCredentials';
 import {
 	OAuthTokenExchangeFields,
 	oauthTokenExchangeDraftFrom,
@@ -89,6 +95,13 @@ const methods = {
 		}),
 		Fields: OAuthTokenExchangeFields
 	},
+	oauthClientCredentials: {
+		from: oauthClientCredentialsDraftFrom,
+		to: (draft: ReturnType<typeof oauthClientCredentialsDraftFrom>) => ({
+			oauthClientCredentials: oauthClientCredentialsDraftToValue(draft)
+		}),
+		Fields: OAuthClientCredentialsFields
+	},
 	crossAppAccess: {
 		from: crossAppAccessDraftFrom,
 		to: (draft: ReturnType<typeof crossAppAccessDraftFrom>) => ({
@@ -109,12 +122,14 @@ type Method = keyof typeof methods;
 const methodDefinitions = {
 	jwtSign: 'JwtSignAuth',
 	oauthTokenExchange: 'OAuthTokenExchangeAuth',
+	oauthClientCredentials: 'OAuthClientCredentialsAuth',
 	crossAppAccess: 'CrossAppAccessAuth'
 };
 
 // Methods the form shows only some configurations of; the rest open as raw YAML.
 const fits: Partial<Record<Method, (value: unknown) => boolean>> = {
 	oauthTokenExchange: endpointFits,
+	oauthClientCredentials: endpointFits,
 	crossAppAccess: value =>
 		!isRecord(value) ||
 		(endpointFits(value.identityProvider) && endpointFits(value.resourceAuthorizationServer))
@@ -159,6 +174,11 @@ const kindOptions: Array<
 		value: 'oauthTokenExchange',
 		label: 'OAuth token exchange',
 		icon: <ArrowLeftRight size={16} />
+	},
+	{
+		value: 'oauthClientCredentials',
+		label: 'OAuth client credentials',
+		icon: <IdCard size={16} />
 	},
 	{
 		value: 'crossAppAccess',
@@ -389,6 +409,7 @@ function draftsFrom(value: unknown): Drafts {
 		azure: methods.azure.from(own('azure')),
 		jwtSign: methods.jwtSign.from(own('jwtSign')),
 		oauthTokenExchange: methods.oauthTokenExchange.from(own('oauthTokenExchange')),
+		oauthClientCredentials: methods.oauthClientCredentials.from(own('oauthClientCredentials')),
 		crossAppAccess: methods.crossAppAccess.from(own('crossAppAccess')),
 		copilot: methods.copilot.from()
 	};

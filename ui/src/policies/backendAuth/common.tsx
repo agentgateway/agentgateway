@@ -1,6 +1,8 @@
 import { Input } from 'antd';
+import { Cloud, FileText, KeyRound } from 'lucide-react';
 
-import { FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { FieldGroup } from '@/components/Primitives';
+import { SourcedInput, SourceMenu, type SourceOption } from '@/components/SourcedInput';
 import type { FileOrInline } from '@/gateway-config';
 import { isRecord } from '@/policies/policyUtils';
 
@@ -35,6 +37,36 @@ export function SecretField(props: {
 	defaultLabel?: string;
 }) {
 	const set = (value: string) => props.onChange({ ...props.value, value });
+	const setMode = (mode: SecretDraft['mode']) => props.onChange({ ...props.value, mode });
+	const options: SourceOption<SecretDraft['mode']>[] = [
+		...(props.defaultLabel
+			? [
+					{
+						value: 'default' as const,
+						label: 'Default',
+						description: props.defaultLabel,
+						icon: <Cloud size={14} />,
+						placeholder: props.defaultLabel,
+						empty: true
+					}
+				]
+			: []),
+		{
+			value: 'inline',
+			label: 'Value',
+			description: 'Enter the value',
+			icon: <KeyRound size={14} />,
+			placeholder: props.placeholder,
+			secret: !props.multiline
+		},
+		{
+			value: 'file',
+			label: 'File',
+			description: 'Read from a file',
+			icon: <FileText size={14} />,
+			placeholder: props.filePlaceholder ?? '/etc/agentgateway/secret'
+		}
+	];
 	return (
 		<FieldGroup
 			label={props.label}
@@ -43,27 +75,14 @@ export function SecretField(props: {
 			path={props.path}
 			missing={props.missing}
 		>
-			<div className="policy-editor-stack compact">
-				<SegmentedControl<SecretDraft['mode']>
-					ariaLabel={`${props.label} source`}
-					value={props.value.mode}
-					options={[
-						...(props.defaultLabel
-							? [{ value: 'default' as const, label: props.defaultLabel }]
-							: []),
-						{ value: 'inline', label: 'Inline' },
-						{ value: 'file', label: 'File' }
-					]}
-					onChange={mode => props.onChange({ ...props.value, mode })}
-				/>
-				{props.value.mode === 'default' ? null : props.value.mode === 'file' ? (
-					<Input
-						aria-label={`${props.label} file`}
-						value={props.value.value}
-						onChange={event => set(event.target.value)}
-						placeholder={props.filePlaceholder ?? '/etc/agentgateway/secret'}
+			{props.multiline && props.value.mode === 'inline' ? (
+				<div className="policy-editor-stack compact">
+					<SourceMenu
+						ariaLabel={`${props.label} source`}
+						value={props.value.mode}
+						options={options}
+						onChange={setMode}
 					/>
-				) : props.multiline ? (
 					<Input.TextArea
 						aria-label={props.label}
 						className="mono-input"
@@ -72,15 +91,17 @@ export function SecretField(props: {
 						onChange={event => set(event.target.value)}
 						placeholder={props.placeholder}
 					/>
-				) : (
-					<Input.Password
-						aria-label={props.label}
-						value={props.value.value}
-						onChange={event => set(event.target.value)}
-						placeholder={props.placeholder}
-					/>
-				)}
-			</div>
+				</div>
+			) : (
+				<SourcedInput
+					ariaLabel={props.label}
+					source={props.value.mode}
+					options={options}
+					value={props.value.value}
+					onSourceChange={setMode}
+					onChange={set}
+				/>
+			)}
 		</FieldGroup>
 	);
 }

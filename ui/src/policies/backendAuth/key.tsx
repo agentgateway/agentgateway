@@ -1,7 +1,8 @@
-import { Input } from 'antd';
+import { Braces, FileText, KeyRound } from 'lucide-react';
 
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
-import { FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { FieldGroup } from '@/components/Primitives';
+import { SourcedInput, SourceMenu, type SourceOption } from '@/components/SourcedInput';
 import {
 	type AuthorizationLocationDraft,
 	authorizationLocationFrom,
@@ -51,6 +52,30 @@ export function keyDraftToValue(draft: KeyDraft): unknown {
 	);
 }
 
+const keySources: SourceOption<KeyDraft['source']>[] = [
+	{
+		value: 'inline',
+		label: 'Value',
+		description: 'Enter the key',
+		icon: <KeyRound size={14} />,
+		placeholder: 'sk-...',
+		secret: true
+	},
+	{
+		value: 'file',
+		label: 'File',
+		description: 'Read from a file',
+		icon: <FileText size={14} />,
+		placeholder: '/etc/agentgateway/api-key'
+	},
+	{
+		value: 'expression',
+		label: 'CEL',
+		description: 'Compute with a CEL expression',
+		icon: <Braces size={14} />
+	}
+];
+
 export function KeyFields(props: {
 	value: KeyDraft;
 	help: SchemaHelp;
@@ -76,32 +101,14 @@ export function KeyFields(props: {
 				}
 				missing={!props.value[source].trim()}
 			>
-				<div className="policy-editor-stack compact">
-					<SegmentedControl<KeyDraft['source']>
-						ariaLabel="Key source"
-						value={source}
-						options={[
-							{ value: 'inline', label: 'Inline' },
-							{ value: 'file', label: 'File' },
-							{ value: 'expression', label: 'CEL expression' }
-						]}
-						onChange={next => patch({ source: next })}
-					/>
-					{source === 'inline' ? (
-						<Input.Password
-							aria-label="Key value"
-							value={props.value.inline}
-							onChange={event => patch({ inline: event.target.value })}
-							placeholder="sk-..."
+				{source === 'expression' ? (
+					<div className="policy-editor-stack compact">
+						<SourceMenu
+							ariaLabel="Key source"
+							value={source}
+							options={keySources}
+							onChange={next => patch({ source: next })}
 						/>
-					) : source === 'file' ? (
-						<Input
-							aria-label="Key file"
-							value={props.value.file}
-							onChange={event => patch({ file: event.target.value })}
-							placeholder="/etc/agentgateway/api-key"
-						/>
-					) : (
 						<MiniMonacoEditor
 							className="micro"
 							language="cel"
@@ -109,8 +116,17 @@ export function KeyFields(props: {
 							onChange={expression => patch({ expression })}
 							placeholder={'request.headers["x-upstream-key"]'}
 						/>
-					)}
-				</div>
+					</div>
+				) : (
+					<SourcedInput
+						ariaLabel="Key"
+						source={source}
+						options={keySources}
+						value={props.value[source]}
+						onSourceChange={next => patch({ source: next })}
+						onChange={value => patch({ [source]: value })}
+					/>
+				)}
 			</FieldGroup>
 			<CredentialLocationSetting
 				value={props.value.location}

@@ -709,7 +709,7 @@ td.row-actions > * + * {
 	font-weight: 425;
 }
 
-.field > span {
+.field > .field-label {
 	color: var(--muted);
 	font-size: 12px;
 	font-weight: 700;
@@ -4832,12 +4832,6 @@ textarea {
 	gap: 4px;
 }
 
-.api-key-advanced {
-	display: grid;
-	grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
-	gap: 8px;
-}
-
 .api-key-links {
 	display: flex;
 	gap: 16px;
@@ -6851,4 +6845,19 @@ textarea {
 .route-caption .provider-icon {
 	width: 14px;
 	height: 14px;
+}
+
+.docs-link.ant-btn {
+	align-self: flex-start;
+	padding: 0;
+	height: auto;
+}
+
+.source-menu-button.ant-btn {
+	height: auto;
+	padding-block: 0;
+	gap: 4px;
+	margin-left: -4px;
+	padding-inline: 6px;
+	color: var(--muted);
 }

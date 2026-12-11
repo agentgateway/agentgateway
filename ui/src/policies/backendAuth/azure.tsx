@@ -2,6 +2,7 @@ import { Input } from 'antd';
 
 import { EnumSelector } from '@/components/EnumSelector';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { SecretInput } from '@/components/SecretInput';
 import { ListEditor } from '@/policies/ListEditor';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -170,7 +171,7 @@ export function AzureFields(props: {
 						</Field>
 					</div>
 					<Field label="Client secret" path="azure.explicitConfig.clientSecret.client_secret">
-						<Input.Password
+						<SecretInput
 							value={draft.clientSecret}
 							onChange={event => patch({ clientSecret: event.target.value })}
 						/>
