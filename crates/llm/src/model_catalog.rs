@@ -25,6 +25,8 @@ pub mod tags {
 	/// Accepts Google's native Gemini request format.
 	/// The value is older than the name and catalog data matches on it.
 	pub const GEMINI_GENERATE_CONTENT: &str = "vertex_gemini";
+	/// Accepts Google's Gemini Interactions request format.
+	pub const GEMINI_INTERACTIONS: &str = "gemini_interactions";
 
 	// Anthropic thinking capabilities.
 

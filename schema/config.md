@@ -761,6 +761,7 @@
 |`binds[].listeners[].routes[].backends[].ai.provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`binds[].listeners[].routes[].backends[].ai.provider.gemini`|object||
 |`binds[].listeners[].routes[].backends[].ai.provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`binds[].listeners[].routes[].backends[].ai.provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`binds[].listeners[].routes[].backends[].ai.provider.vertex`|object||
 |`binds[].listeners[].routes[].backends[].ai.provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`binds[].listeners[].routes[].backends[].ai.provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|
@@ -974,6 +975,7 @@
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.gemini`|object||
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.vertex`|object||
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|
@@ -2404,6 +2406,7 @@
 |`backends[].ai.provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`backends[].ai.provider.gemini`|object||
 |`backends[].ai.provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`backends[].ai.provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`backends[].ai.provider.vertex`|object||
 |`backends[].ai.provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`backends[].ai.provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|
@@ -2617,6 +2620,7 @@
 |`backends[].ai.groups[].providers[].provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`backends[].ai.groups[].providers[].provider.gemini`|object||
 |`backends[].ai.groups[].providers[].provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`backends[].ai.groups[].providers[].provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`backends[].ai.groups[].providers[].provider.vertex`|object||
 |`backends[].ai.groups[].providers[].provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`backends[].ai.groups[].providers[].provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|
@@ -3573,6 +3577,7 @@
 |`routeGroups[].routes[].backends[].ai.provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`routeGroups[].routes[].backends[].ai.provider.gemini`|object||
 |`routeGroups[].routes[].backends[].ai.provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`routeGroups[].routes[].backends[].ai.provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`routeGroups[].routes[].backends[].ai.provider.vertex`|object||
 |`routeGroups[].routes[].backends[].ai.provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`routeGroups[].routes[].backends[].ai.provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|
@@ -3786,6 +3791,7 @@
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.gemini`|object||
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.vertex`|object||
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|
@@ -5255,6 +5261,7 @@
 |`routes[].backends[].ai.provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`routes[].backends[].ai.provider.gemini`|object||
 |`routes[].backends[].ai.provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`routes[].backends[].ai.provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`routes[].backends[].ai.provider.vertex`|object||
 |`routes[].backends[].ai.provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`routes[].backends[].ai.provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|
@@ -5468,6 +5475,7 @@
 |`routes[].backends[].ai.groups[].providers[].provider.openAI.moderation.policy.output.mode`|enum|Possible values: `score`, `block`.|
 |`routes[].backends[].ai.groups[].providers[].provider.gemini`|object||
 |`routes[].backends[].ai.groups[].providers[].provider.gemini.model`|string|Model ID to send to Gemini, overriding the model in the client request.|
+|`routes[].backends[].ai.groups[].providers[].provider.gemini.api`|enum|Which Gemini API translated chat requests use.<br>Possible values: `generateContent`, `interactions`.|
 |`routes[].backends[].ai.groups[].providers[].provider.vertex`|object||
 |`routes[].backends[].ai.groups[].providers[].provider.vertex.model`|string|Model ID to send to Vertex AI, overriding the model in the client request.|
 |`routes[].backends[].ai.groups[].providers[].provider.vertex.region`|string|Vertex AI region. Special values: `global` uses the global endpoint, while `us` and `eu`<br>use restricted multi-region endpoints. Other values are treated as regional locations.|

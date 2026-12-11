@@ -12,6 +12,7 @@ use serde_json::Value;
 pub mod bedrock;
 pub mod completions;
 pub mod generate_content;
+pub mod interactions;
 pub mod messages;
 pub mod responses;
 

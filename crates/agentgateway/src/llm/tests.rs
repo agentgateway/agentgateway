@@ -334,6 +334,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 
 	let gemini = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	assert_eq!(
 		gemini
@@ -1753,6 +1754,7 @@ async fn gemini_count_tokens_applies_model_alias_and_rewrites_upstream_path() {
 
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let inputs = setup_proxy_test("{}").unwrap().pi;
 	let backend_info = BackendInfo {
@@ -1835,6 +1837,7 @@ async fn gemini_count_tokens_on_non_gemini_upstream_is_unsupported() {
 fn gemini_count_tokens_response_reports_total_tokens() {
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let req = LLMRequest {
 		input_format: InputFormat::GeminiCountTokens,
@@ -3463,6 +3466,7 @@ fn setup_request_drops_inbound_query_only_when_translated() {
 		(
 			AIProvider::Gemini(gemini::Provider {
 				model_override: None,
+				api: Default::default(),
 			}),
 			RouteType::Completions,
 			None,
@@ -3511,6 +3515,7 @@ fn setup_request_drops_inbound_query_only_when_translated() {
 fn setup_request_preserves_gemini_query_auth_with_host_override() {
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let decision_request = serde_json::from_value(json!({
 		"model": "gemini-decision-1",
@@ -3554,6 +3559,7 @@ fn setup_request_preserves_gemini_query_auth_with_host_override() {
 fn setup_request_drops_gemini_query_auth_when_api_key_header_is_present() {
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let decision_request = serde_json::from_value(json!({
 		"model": "gemini-decision-1",
@@ -3598,6 +3604,7 @@ fn setup_request_drops_gemini_query_auth_when_api_key_header_is_present() {
 fn setup_request_drops_translated_query_with_host_override() {
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let llm_request = LLMRequest {
 		input_format: InputFormat::Messages,
@@ -3775,6 +3782,7 @@ fn native_gemini_llm_request(request_model: &str, streaming: bool) -> LLMRequest
 fn setup_request_gemini_native_builds_generate_content_path() {
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let llm_request = native_gemini_llm_request("gemini-2.5-flash", false);
 	let mut req = crate::http::tests_common::request(
@@ -3811,6 +3819,7 @@ fn setup_request_gemini_native_builds_generate_content_path() {
 fn setup_request_gemini_native_streaming_adds_alt_sse_and_strips_client_api_keys() {
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	// The client's own alt=sse is dropped in favour of the path-provided one. Credential query
 	// parameters are stripped while unrelated parameters survive.
@@ -3847,6 +3856,7 @@ fn setup_request_strips_query_api_keys_only_for_native_gemini() {
 		(
 			AIProvider::Gemini(gemini::Provider {
 				model_override: None,
+				api: Default::default(),
 			}),
 			"alt=sse&keep=yes",
 		),
@@ -3891,6 +3901,7 @@ fn setup_request_strips_query_api_keys_only_for_native_gemini() {
 fn setup_request_gemini_without_native_state_keeps_compat_path() {
 	let provider = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let llm_request = LLMRequest {
 		input_format: InputFormat::Completions,
@@ -3925,6 +3936,7 @@ fn setup_request_gemini_applies_path_prefix_with_host_override() {
 	assert_prefixed_host_override_path(
 		AIProvider::Gemini(gemini::Provider {
 			model_override: None,
+			api: Default::default(),
 		}),
 		"gemini-2.5-pro",
 		"/proxy/v1beta/openai/chat/completions",
@@ -4820,6 +4832,7 @@ fn responses_to_completions_media_parts_per_provider() {
 			"gemini",
 			AIProvider::Gemini(gemini::Provider {
 				model_override: None,
+				api: Default::default(),
 			}),
 		),
 		("vertex", vertex_provider("google/gemini-2.5-flash")),
@@ -4906,6 +4919,7 @@ fn responses_to_completions_media_parts_per_provider() {
 fn responses_to_completions_rejects_files_google_cannot_read(#[case] file: Value) {
 	let gemini = AIProvider::Gemini(gemini::Provider {
 		model_override: None,
+		api: Default::default(),
 	});
 	let result = render_as_completions_part(&gemini, file);
 	assert!(

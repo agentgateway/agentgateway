@@ -6,6 +6,7 @@ pub mod detect;
 pub mod embeddings;
 pub mod gemini;
 pub mod generate_content;
+pub mod interactions;
 pub mod messages;
 pub mod rerank;
 pub mod responses;

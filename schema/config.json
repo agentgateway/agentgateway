@@ -10572,9 +10572,29 @@
             "string",
             "null"
           ]
+        },
+        "api": {
+          "description": "Which Gemini API translated chat requests use.",
+          "$ref": "#/$defs/GeminiApi"
         }
       },
       "additionalProperties": false
+    },
+    "GeminiApi": {
+      "description": "The Gemini API that chat requests from other formats are translated to.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "generateContent"
+          ]
+        },
+        {
+          "description": "The Interactions API, for buffered requests only. Streamed requests are refused.",
+          "type": "string",
+          "const": "interactions"
+        }
+      ]
     },
     "VertexProvider": {
       "type": "object",

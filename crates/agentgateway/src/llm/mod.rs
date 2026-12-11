@@ -251,7 +251,8 @@ fn cache_convention_for(
 			ChatFormat::AnthropicMessages | ChatFormat::BedrockConverse => InputExcludesCache,
 			ChatFormat::OpenAICompletions
 			| ChatFormat::OpenAIResponses
-			| ChatFormat::GeminiGenerateContent => InputIncludesCache,
+			| ChatFormat::GeminiGenerateContent
+			| ChatFormat::GeminiInteractions => InputIncludesCache,
 		};
 	}
 	match provider {
@@ -329,6 +330,8 @@ struct ChatResponseContext<'a> {
 	model: &'a str,
 	tool_name_map: Option<&'a conversion::bedrock::BedrockToolNameMap>,
 	namespaces: Option<&'a conversion::namespace_tools::NamespaceToolMap>,
+	/// Calls an Interactions request already answered.
+	answered_calls: Option<&'a std::collections::HashSet<String>>,
 }
 
 /// Log handles and content-capture flags threaded through response processing.
@@ -376,6 +379,10 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 			InputFormat::GenerateContent,
 			ChatFormat::GeminiGenerateContent,
 		),
+		// Only offered when a Gemini provider opts in, ahead of its other chat translations.
+		chat(InputFormat::Completions, ChatFormat::GeminiInteractions),
+		chat(InputFormat::Messages, ChatFormat::GeminiInteractions),
+		chat(InputFormat::Responses, ChatFormat::GeminiInteractions),
 		// Quirk: normally we prefer direct passthrough. However, our conversion does a better job
 		// than Google's OpenAI compatible endpoint, so any provider that speaks native Gemini
 		// (Vertex or the Gemini API with a Gemini model, custom providers advertising
@@ -593,6 +600,27 @@ fn render_gemini_generate_content(req: types::ChatRequest) -> Result<RenderedCha
 	})
 }
 
+fn render_gemini_interactions(req: types::ChatRequest) -> Result<RenderedChatRequest, AIError> {
+	let rendered = match req {
+		types::ChatRequest::Completions(req) => conversion::interactions::from_completions(&req)?,
+		types::ChatRequest::Messages(req) => conversion::interactions::from_messages(&req)?,
+		types::ChatRequest::Responses(req) => conversion::interactions::from_responses(&req)?,
+		types::ChatRequest::GenerateContent(_) => {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"gemini to gemini interactions"
+			)));
+		},
+	};
+	Ok(RenderedChatRequest {
+		body: rendered.body,
+		provider_state: Some(ProviderState::GeminiInteractions {
+			namespaces: Arc::new(rendered.namespaces),
+			answered_calls: Arc::new(rendered.answered_calls),
+		}),
+		needs_fast_mode_beta: false,
+	})
+}
+
 fn render_bedrock_converse(
 	req: types::ChatRequest,
 	ctx: &ChatRequestContext<'_>,
@@ -654,6 +682,8 @@ impl ChatTranslation {
 				_ => unreachable!("chat translation selected for non-chat input"),
 			},
 			ChatFormat::GeminiGenerateContent => custom::ProviderFormat::GenerateContent,
+			// No route type names the Interactions API; this one selects native Gemini auth.
+			ChatFormat::GeminiInteractions => custom::ProviderFormat::GenerateContent,
 		}
 	}
 
@@ -690,6 +720,7 @@ impl ChatTranslation {
 			},
 			ChatFormat::AnthropicMessages => render_anthropic_messages(req, ctx),
 			ChatFormat::BedrockConverse => return render_bedrock_converse(req, ctx),
+			ChatFormat::GeminiInteractions => return render_gemini_interactions(req),
 			ChatFormat::GeminiGenerateContent => return render_gemini_generate_content(req),
 		}?;
 		Ok(body)
@@ -788,6 +819,25 @@ impl ChatTranslation {
 					self.output,
 					self.input
 				))),
+			},
+			ChatFormat::GeminiInteractions => {
+				let answered_calls = ctx
+					.answered_calls
+					.expect("an Interactions request records the calls it answered");
+				match self.input {
+					InputFormat::Completions => {
+						conversion::interactions::to_completions(bytes, answered_calls)
+					},
+					InputFormat::Messages => conversion::interactions::to_messages(bytes, answered_calls),
+					InputFormat::Responses => {
+						conversion::interactions::to_responses(bytes, answered_calls, ctx.namespaces)
+					},
+					_ => Err(AIError::UnsupportedConversion(strng::format!(
+						"from {:?} to {:?}",
+						self.output,
+						self.input
+					))),
+				}
 			},
 		}
 	}
@@ -923,6 +973,9 @@ impl ChatTranslation {
 				}),
 				_ => resp,
 			},
+
+			// Streamed requests are refused before they are sent.
+			ChatFormat::GeminiInteractions => resp,
 		}
 	}
 
@@ -1008,6 +1061,16 @@ impl ChatTranslation {
 				ChatErrorFormat::Google => match self.input {
 					// Native Gemini clients expect the Google error shape; pass it through unchanged.
 					InputFormat::GenerateContent => Ok(bytes.clone()),
+					InputFormat::Completions => conversion::completions::translate_google_error(bytes),
+					InputFormat::Messages => conversion::messages::translate_google_error(bytes),
+					InputFormat::Responses => conversion::gemini::from_responses::translate_error(bytes),
+					_ => unsupported(),
+				},
+				_ => unsupported(),
+			},
+
+			ChatFormat::GeminiInteractions => match format {
+				ChatErrorFormat::Google => match self.input {
 					InputFormat::Completions => conversion::completions::translate_google_error(bytes),
 					InputFormat::Messages => conversion::messages::translate_google_error(bytes),
 					InputFormat::Responses => conversion::gemini::from_responses::translate_error(bytes),
@@ -1223,6 +1286,13 @@ impl AIProvider {
 				vec![ChatFormat::OpenAIResponses, ChatFormat::OpenAICompletions]
 			},
 
+			// Native generateContent requests still pass through on an Interactions provider.
+			AIProvider::Gemini(p) if p.api == gemini::GeminiApi::Interactions => {
+				vec![
+					ChatFormat::GeminiInteractions,
+					ChatFormat::GeminiGenerateContent,
+				]
+			},
 			AIProvider::Gemini(_) => vec![
 				ChatFormat::GeminiGenerateContent,
 				ChatFormat::OpenAICompletions,
@@ -1270,7 +1340,9 @@ impl AIProvider {
 			(_, ChatFormat::BedrockConverse) => ChatErrorFormat::Bedrock,
 			(_, ChatFormat::AnthropicMessages) => ChatErrorFormat::Anthropic,
 			(_, ChatFormat::OpenAICompletions | ChatFormat::OpenAIResponses) => ChatErrorFormat::OpenAI,
-			(_, ChatFormat::GeminiGenerateContent) => ChatErrorFormat::Google,
+			(_, ChatFormat::GeminiGenerateContent | ChatFormat::GeminiInteractions) => {
+				ChatErrorFormat::Google
+			},
 		}
 	}
 
@@ -1605,17 +1677,24 @@ impl AIProvider {
 				Ok(())
 			}),
 			AIProvider::Gemini(_) => {
-				// Gemini renders use native generateContent, countTokens, and Decisions endpoints.
-				// Other formats use the OpenAI-compatible endpoints.
-				let native = llm_request
-					.filter(|l| {
-						route_type == RouteType::GeminiCountTokens
-							|| matches!(
-								l.provider_state,
-								Some(ProviderState::GeminiGenerateContent { .. })
-							)
-					})
-					.map(|l| gemini::native_gemini_path(route_type, l.request_model.as_str(), l.streaming));
+				// Gemini renders use native generateContent, Interactions, countTokens, and Decisions
+				// endpoints. Other formats use the OpenAI-compatible endpoints.
+				let native = llm_request.and_then(|l| match l.provider_state {
+					Some(ProviderState::GeminiInteractions { .. }) => {
+						Some(strng::literal!(gemini::INTERACTIONS_PATH))
+					},
+					Some(ProviderState::GeminiGenerateContent { .. }) => Some(gemini::native_gemini_path(
+						route_type,
+						l.request_model.as_str(),
+						l.streaming,
+					)),
+					_ if route_type == RouteType::GeminiCountTokens => Some(gemini::native_gemini_path(
+						route_type,
+						l.request_model.as_str(),
+						l.streaming,
+					)),
+					_ => None,
+				});
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
 						let path = native.as_deref().unwrap_or(gemini::path(route_type));
@@ -1849,7 +1928,10 @@ impl AIProvider {
 					|| llm_request.is_some_and(|l| {
 						matches!(
 							l.provider_state,
-							Some(ProviderState::GeminiGenerateContent { .. })
+							Some(
+								ProviderState::GeminiGenerateContent { .. }
+									| ProviderState::GeminiInteractions { .. }
+							)
 						)
 					}) =>
 			{
@@ -3448,6 +3530,7 @@ impl AIProvider {
 				model: &req.request_model,
 				tool_name_map: bedrock_tool_name_map(req),
 				namespaces: namespace_tool_map(req).map(Arc::as_ref),
+				answered_calls: answered_calls(req),
 			},
 		)
 	}
@@ -3867,6 +3950,7 @@ fn request_was_translated(
 		Some(ProviderState::GeminiGenerateContent { .. }) => {
 			return request.input_format != InputFormat::GenerateContent;
 		},
+		Some(ProviderState::GeminiInteractions { .. }) => return true,
 		_ => {},
 	}
 	if let (AIProvider::Bedrock(provider), Some(endpoint)) = (provider, bedrock_endpoint)
@@ -3922,8 +4006,16 @@ fn namespace_tool_map(
 			ProviderState::Bedrock { namespaces, .. }
 			| ProviderState::OpenAICompletions { namespaces }
 			| ProviderState::AnthropicMessages { namespaces }
-			| ProviderState::GeminiGenerateContent { namespaces },
+			| ProviderState::GeminiGenerateContent { namespaces }
+			| ProviderState::GeminiInteractions { namespaces, .. },
 		) => Some(namespaces),
+		_ => None,
+	}
+}
+
+fn answered_calls(req: &LLMRequest) -> Option<&std::collections::HashSet<String>> {
+	match &req.provider_state {
+		Some(ProviderState::GeminiInteractions { answered_calls, .. }) => Some(answered_calls),
 		_ => None,
 	}
 }

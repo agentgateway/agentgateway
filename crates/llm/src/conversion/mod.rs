@@ -5,6 +5,7 @@ pub mod completions;
 pub mod copilot;
 pub mod gemini;
 pub mod generate_content;
+pub mod interactions;
 pub(crate) mod ir;
 pub mod messages;
 pub mod namespace_tools;

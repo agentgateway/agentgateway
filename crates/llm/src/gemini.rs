@@ -10,6 +10,19 @@ pub struct Provider {
 	/// Model ID to send to Gemini, overriding the model in the client request.
 	#[serde(default, rename = "model", skip_serializing_if = "Option::is_none")]
 	pub model_override: Option<Strng>,
+	/// Which Gemini API translated chat requests use.
+	#[serde(default, skip_serializing_if = "crate::serdes::is_default")]
+	pub api: GeminiApi,
+}
+
+/// The Gemini API that chat requests from other formats are translated to.
+#[apply(schema_enum!)]
+#[derive(Default)]
+pub enum GeminiApi {
+	#[default]
+	GenerateContent,
+	/// The Interactions API, for buffered requests only. Streamed requests are refused.
+	Interactions,
 }
 
 impl super::Provider for Provider {
@@ -42,6 +55,8 @@ pub fn native_gemini_path(route: RouteType, request_model: &str, streaming: bool
 		_ => strng::format!("/v1beta/{model}:generateContent"),
 	}
 }
+
+pub const INTERACTIONS_PATH: &str = "/v1beta/interactions";
 
 /// `{collection}/{id}` for the `/v1beta/{model}:{method}` URL bindings, which accept `models/*`
 /// and `tunedModels/*`. Configs and clients write either the bare id or the full resource name,

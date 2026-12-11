@@ -257,6 +257,8 @@ pub enum ChatFormat {
 	AnthropicMessages,
 	BedrockConverse,
 	GeminiGenerateContent,
+	/// The Gemini Interactions API, buffered only.
+	GeminiInteractions,
 }
 
 impl ChatFormat {
@@ -268,6 +270,7 @@ impl ChatFormat {
 			ChatFormat::AnthropicMessages => tags::ANTHROPIC_MESSAGES,
 			ChatFormat::BedrockConverse => tags::BEDROCK_CONVERSE,
 			ChatFormat::GeminiGenerateContent => tags::GEMINI_GENERATE_CONTENT,
+			ChatFormat::GeminiInteractions => tags::GEMINI_INTERACTIONS,
 		}
 	}
 }
@@ -310,6 +313,10 @@ pub enum ProviderState {
 	},
 	GeminiGenerateContent {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
+	},
+	GeminiInteractions {
+		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
+		answered_calls: Arc<std::collections::HashSet<String>>,
 	},
 	VertexBatchEmbedContents,
 	SystemOneDecisions(Arc<conversion::systemone::from_decisions::State>),

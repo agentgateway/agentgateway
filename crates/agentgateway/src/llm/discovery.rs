@@ -93,6 +93,7 @@ impl ModelDiscovery {
 				ChatFormat::OpenAIResponses => &["/responses"],
 				ChatFormat::AnthropicMessages => &["/messages"],
 				ChatFormat::GeminiGenerateContent => &["/models/{model}:generateContent"],
+				ChatFormat::GeminiInteractions => &["/chat/completions", "/messages", "/responses"],
 				// Converse is only reachable by raw passthrough, so advertise the best converted formats.
 				// Bedrock catalog entries lack endpoints, so only entries with modalities are chat models.
 				ChatFormat::BedrockConverse => match provider {

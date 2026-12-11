@@ -220,6 +220,7 @@ async fn llm_gemini_thought_signature_follows_provider(
 	let provider = if is_gemini {
 		AIProvider::Gemini(gemini::Provider {
 			model_override: None,
+			api: Default::default(),
 		})
 	} else {
 		AIProvider::OpenAI(openai::Provider {
@@ -2586,6 +2587,7 @@ async fn llm_non_openai_passthrough_prepends_path_prefix(
 		&mock,
 		AIProvider::Gemini(gemini::Provider {
 			model_override: None,
+			api: Default::default(),
 		}),
 		false,
 	);
