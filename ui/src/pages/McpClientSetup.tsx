@@ -150,20 +150,24 @@ function mcpClientRecipes(args: {
 	const authHeader = args.bearerToken ? `Bearer ${args.bearerToken}` : '';
 	const headersObj = authHeader ? { Authorization: authHeader } : undefined;
 	const continuation = '\\';
-	const claudeCodeHeader = authHeader
-		? ` ${continuation}\n  --header ${JSON.stringify(`Authorization: ${authHeader}`)}`
+	const shellName = shellQuote(args.serverName);
+	const shellUrl = shellQuote(args.url);
+	const yamlName = JSON.stringify(args.serverName);
+	const shellHeader = authHeader
+		? ` ${continuation}\n  --header ${shellQuote(`Authorization: ${authHeader}`)}`
 		: '';
+	const codexCommand = `codex mcp add ${shellName} --url ${shellUrl}`;
+	const codexCli = args.bearerToken
+		? `export AGENTGATEWAY_MCP_TOKEN=${shellQuote(args.bearerToken)}\n${codexCommand} --bearer-token-env-var AGENTGATEWAY_MCP_TOKEN`
+		: codexCommand;
 	const codexTomlAuth = args.bearerToken
-		? `\n# export AGENTGATEWAY_MCP_TOKEN=${JSON.stringify(args.bearerToken)}\nbearer_token_env_var = "AGENTGATEWAY_MCP_TOKEN"`
+		? '\n# bearer_token_env_var = "AGENTGATEWAY_MCP_TOKEN"'
 		: '';
 	const gooseYamlHeaders = authHeader
 		? `\n    headers:\n      Authorization: ${JSON.stringify(authHeader)}`
 		: '';
 	const continueYamlHeaders = authHeader
 		? `\n    requestOptions:\n      headers:\n        Authorization: ${JSON.stringify(authHeader)}`
-		: '';
-	const inspectorHeader = authHeader
-		? ` ${continuation}\n  --header ${JSON.stringify(`Authorization: ${authHeader}`)}`
 		: '';
 
 	return [
@@ -173,7 +177,7 @@ function mcpClientRecipes(args: {
 			description: 'Register agentgateway as a remote HTTP MCP server in Claude Code.',
 			icon: 'claude',
 			language: 'bash',
-			code: `claude mcp add --transport http ${JSON.stringify(args.serverName)} ${JSON.stringify(args.url)}${claudeCodeHeader}`
+			code: `claude mcp add --transport http ${shellName} ${shellUrl}${shellHeader}`
 		},
 		{
 			id: 'claude-desktop',
@@ -206,18 +210,11 @@ function mcpClientRecipes(args: {
 				</Fragment>
 			],
 			language: 'bash',
-			code: args.bearerToken
-				? `export AGENTGATEWAY_MCP_TOKEN=${JSON.stringify(args.bearerToken)}
-codex mcp add ${JSON.stringify(args.serverName)} --url ${JSON.stringify(args.url)} --bearer-token-env-var AGENTGATEWAY_MCP_TOKEN
+			code: `${codexCli}
 
 # Or add to ~/.codex/config.toml:
 # [mcp_servers.${tomlKey(args.serverName)}]
-# url = ${JSON.stringify(args.url)}${codexTomlAuth.replaceAll('\n', '\n# ')}`
-				: `codex mcp add ${JSON.stringify(args.serverName)} --url ${JSON.stringify(args.url)}
-
-# Or add to ~/.codex/config.toml:
-# [mcp_servers.${tomlKey(args.serverName)}]
-# url = ${JSON.stringify(args.url)}`
+# url = ${JSON.stringify(args.url)}${codexTomlAuth}`
 		},
 		{
 			id: 'cursor',
@@ -350,8 +347,8 @@ codex mcp add ${JSON.stringify(args.serverName)} --url ${JSON.stringify(args.url
 			],
 			language: 'text',
 			code: `extensions:
-  ${args.serverName}:
-    name: ${args.serverName}
+  ${yamlName}:
+    name: ${yamlName}
     type: streamable_http
     uri: ${JSON.stringify(args.url)}
     enabled: true${gooseYamlHeaders}`
@@ -369,11 +366,11 @@ codex mcp add ${JSON.stringify(args.serverName)} --url ${JSON.stringify(args.url
 				<Fragment key="reload">Reload Continue to use the MCP tools in Agent mode.</Fragment>
 			],
 			language: 'text',
-			code: `name: ${args.serverName}
+			code: `name: ${yamlName}
 version: 0.0.1
 schema: v1
 mcpServers:
-  - name: ${args.serverName}
+  - name: ${yamlName}
     type: streamable-http
     url: ${JSON.stringify(args.url)}${continueYamlHeaders}`
 		},
@@ -385,9 +382,13 @@ mcpServers:
 			language: 'bash',
 			code: `npx @modelcontextprotocol/inspector ${continuation}
   --transport http ${continuation}
-  --server-url ${JSON.stringify(args.url)}${inspectorHeader}`
+  --server-url ${shellUrl}${shellHeader}`
 		}
 	];
+}
+
+function shellQuote(value: string) {
+	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function tomlKey(name: string) {
