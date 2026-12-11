@@ -318,7 +318,7 @@
           ]
         },
         "otelAttributeNames": {
-          "description": "Attribute names for request spans, OTLP access logs and the `otel` stdout access log\npreset. Defaults to `legacy`.",
+          "description": "Attribute names for request spans, OTLP access logs and the `otel` stdout access log\npreset. Defaults to `legacy`.\n\n`latest` tracks OpenTelemetry semantic conventions v1.45.0 and GenAI semantic conventions\nv0.1.0. While those conventions are in Development status, `latest` follows them as they\nchange, so a later release can rename attributes in `latest`.",
           "anyOf": [
             {
               "$ref": "#/$defs/OtelAttributeNames"

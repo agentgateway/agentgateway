@@ -43,6 +43,7 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 | `agw.ai.original_model` | — | — |
 | `agw.ai.time_per_output_token` | — | — |
 | `agw.ai.time_to_first_token` | — | — |
+| `agw.ai.usage.audio_seconds` | `gen_ai.usage.audio_seconds` | — |
 | `agw.ai.usage.cost.audio_duration` | — | — |
 | `agw.ai.usage.cost.cache_read` | — | — |
 | `agw.ai.usage.cost.cache_write` | — | — |
@@ -69,15 +70,14 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 | `gen_ai.response.finish_reasons` | — | — |
 | `gen_ai.response.id` | — | — |
 | `gen_ai.response.model` | — | — |
-| `gen_ai.usage.audio_seconds` | — | — |
+| `gen_ai.usage.audio.input_tokens` | `gen_ai.usage.input_audio_tokens` | — |
+| `gen_ai.usage.audio.output_tokens` | `gen_ai.usage.output_audio_tokens` | — |
 | `gen_ai.usage.cache_read.input_tokens` | — | — |
 | `gen_ai.usage.cache_write.input_tokens` | `gen_ai.usage.cache_creation.input_tokens` | — |
-| `gen_ai.usage.input_audio_tokens` | — | — |
+| `gen_ai.usage.image.output_tokens` | `gen_ai.usage.output_image_tokens` | — |
 | `gen_ai.usage.input_tokens` | — | — |
-| `gen_ai.usage.output_audio_tokens` | — | — |
-| `gen_ai.usage.output_image_tokens` | — | — |
 | `gen_ai.usage.output_tokens` | — | — |
-| `gen_ai.usage.reasoning_tokens` | — | — |
+| `gen_ai.usage.reasoning.output_tokens` | `gen_ai.usage.reasoning_tokens` | — |
 
 ## MCP
 
@@ -97,12 +97,12 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 
 | Attribute | Legacy name | Condition |
 | --- | --- | --- |
+| `a2a.method.name` | `a2a.method` | — |
 | `a2a.task.state` | — | — |
-| `agw.a2a.context.id` | `a2a.context.id` | — |
-| `agw.a2a.method` | `a2a.method` | — |
 | `agw.a2a.response.error_code` | `a2a.response.error_code` | — |
 | `agw.a2a.response.outcome` | `a2a.response.outcome` | — |
 | `agw.a2a.result.kind` | `a2a.result.kind` | — |
+| `gen_ai.conversation.id` | `a2a.context.id` | — |
 
 ## Substrate
 

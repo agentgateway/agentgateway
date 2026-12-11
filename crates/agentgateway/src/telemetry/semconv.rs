@@ -78,6 +78,11 @@ renames! {
 	"grpc.status" => "rpc.status_code",
 	"retry.attempt" => "agw.retry.attempt",
 	"gen_ai.usage.cache_creation.input_tokens" => "gen_ai.usage.cache_write.input_tokens",
+	"gen_ai.usage.reasoning_tokens" => "gen_ai.usage.reasoning.output_tokens",
+	"gen_ai.usage.output_image_tokens" => "gen_ai.usage.image.output_tokens",
+	"gen_ai.usage.input_audio_tokens" => "gen_ai.usage.audio.input_tokens",
+	"gen_ai.usage.output_audio_tokens" => "gen_ai.usage.audio.output_tokens",
+	"gen_ai.usage.audio_seconds" => "agw.ai.usage.audio_seconds",
 	"trace.id" => "agw.trace.id",
 	"span.id" => "agw.span.id",
 	"duration" => "agw.duration",
@@ -98,8 +103,8 @@ renames! {
 	"mcp.resource.type" => "agw.mcp.resource.type",
 	"mcp.error.code" => "agw.mcp.error.code",
 	"mcp.error.message" => "agw.mcp.error.message",
-	"a2a.method" => "agw.a2a.method",
-	"a2a.context.id" => "agw.a2a.context.id",
+	"a2a.method" => "a2a.method.name",
+	"a2a.context.id" => "gen_ai.conversation.id",
 	"a2a.response.outcome" => "agw.a2a.response.outcome",
 	"a2a.response.error_code" => "agw.a2a.response.error_code",
 	"a2a.result.kind" => "agw.a2a.result.kind",
@@ -112,6 +117,10 @@ fn latest_value<'a>(legacy: &str, value: Option<ValueBag<'a>>) -> Option<ValueBa
 			.and_then(ValueBag::to_i64)
 			.and_then(|code| i32::try_from(code).ok())
 			.map(|code| grpc_status_code(tonic::Code::from_i32(code)).into()),
+		"a2a.method" => value.map(|method| match a2a_method_name(&method.to_string()) {
+			Some(name) => name.into(),
+			None => method,
+		}),
 		_ => value,
 	}
 }
@@ -190,6 +199,26 @@ pub(crate) fn apply_span_attributes(names: OtelAttributeNames, attributes: &mut 
 		attributes.retain(|kv| span_latest_attribute(kv.key.as_str()).is_none());
 	}
 	attributes.extend(latest);
+}
+
+/// A2A v0.3 JSON-RPC methods, by their v1.0 names. v1.0 JSON-RPC methods already are the names.
+/// https://a2a-protocol.org/v0.3.0/specification/#356-method-mapping-reference-table
+/// https://a2a-protocol.org/latest/specification/#53-method-mapping-reference
+fn a2a_method_name(method: &str) -> Option<&'static str> {
+	match method {
+		"message/send" => Some("SendMessage"),
+		"message/stream" => Some("SendStreamingMessage"),
+		"tasks/get" => Some("GetTask"),
+		"tasks/list" => Some("ListTasks"),
+		"tasks/cancel" => Some("CancelTask"),
+		"tasks/resubscribe" => Some("SubscribeToTask"),
+		"tasks/pushNotificationConfig/set" => Some("CreateTaskPushNotificationConfig"),
+		"tasks/pushNotificationConfig/get" => Some("GetTaskPushNotificationConfig"),
+		"tasks/pushNotificationConfig/list" => Some("ListTaskPushNotificationConfigs"),
+		"tasks/pushNotificationConfig/delete" => Some("DeleteTaskPushNotificationConfig"),
+		"agent/getAuthenticatedExtendedCard" => Some("GetExtendedAgentCard"),
+		_ => None,
+	}
 }
 
 /// https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/rpc/grpc.md
@@ -283,6 +312,30 @@ mod tests {
 
 		assert_eq!(legacy_attribute("agw.jwt.sub"), Some("jwt.sub"));
 		assert_eq!(legacy_attribute("rpc.status_code"), Some("grpc.status"));
+		for (legacy, latest) in [
+			(
+				"gen_ai.usage.reasoning_tokens",
+				"gen_ai.usage.reasoning.output_tokens",
+			),
+			(
+				"gen_ai.usage.output_image_tokens",
+				"gen_ai.usage.image.output_tokens",
+			),
+			(
+				"gen_ai.usage.input_audio_tokens",
+				"gen_ai.usage.audio.input_tokens",
+			),
+			(
+				"gen_ai.usage.output_audio_tokens",
+				"gen_ai.usage.audio.output_tokens",
+			),
+			("gen_ai.usage.audio_seconds", "agw.ai.usage.audio_seconds"),
+			("a2a.method", "a2a.method.name"),
+			("a2a.context.id", "gen_ai.conversation.id"),
+		] {
+			assert_eq!(latest_attribute(legacy), Some(latest));
+			assert_eq!(legacy_attribute(latest), Some(legacy));
+		}
 		assert_eq!(legacy_attribute("server.address"), None);
 		assert_eq!(legacy_attribute("route"), None);
 	}
@@ -324,6 +377,64 @@ mod tests {
 				("agw.route", Some("default/route".into())),
 				("rpc.status_code", Some("DEADLINE_EXCEEDED".into())),
 				("rpc.system.name", Some("grpc".into())),
+			]
+		);
+	}
+
+	#[test]
+	fn converts_a2a_method_names() {
+		for (v0_3, v1_0) in [
+			("message/send", "SendMessage"),
+			("message/stream", "SendStreamingMessage"),
+			("tasks/get", "GetTask"),
+			("tasks/list", "ListTasks"),
+			("tasks/cancel", "CancelTask"),
+			("tasks/resubscribe", "SubscribeToTask"),
+			(
+				"tasks/pushNotificationConfig/set",
+				"CreateTaskPushNotificationConfig",
+			),
+			(
+				"tasks/pushNotificationConfig/get",
+				"GetTaskPushNotificationConfig",
+			),
+			(
+				"tasks/pushNotificationConfig/list",
+				"ListTaskPushNotificationConfigs",
+			),
+			(
+				"tasks/pushNotificationConfig/delete",
+				"DeleteTaskPushNotificationConfig",
+			),
+			("agent/getAuthenticatedExtendedCard", "GetExtendedAgentCard"),
+		] {
+			for method in [v0_3, v1_0] {
+				assert_eq!(
+					apply(
+						OtelAttributeNames::Latest,
+						&[("a2a.method", Some(ValueBag::from(method)))]
+					),
+					[("a2a.method.name", Some(v1_0.to_string()))]
+				);
+			}
+		}
+		for custom in ["tasks/send", "unknown"] {
+			assert_eq!(
+				apply(
+					OtelAttributeNames::Latest,
+					&[("a2a.method", Some(ValueBag::from(custom)))]
+				),
+				[("a2a.method.name", Some(custom.to_string()))]
+			);
+		}
+		assert_eq!(
+			apply(
+				OtelAttributeNames::Duplicate,
+				&[("a2a.method", Some(ValueBag::from("message/send")))]
+			),
+			[
+				("a2a.method", Some("message/send".into())),
+				("a2a.method.name", Some("SendMessage".into())),
 			]
 		);
 	}

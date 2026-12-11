@@ -113,6 +113,10 @@
           "type": "double"
         },
         {
+          "name": "agw.ai.usage.audio_seconds",
+          "type": "double"
+        },
+        {
           "name": "agw.ai.usage.cost.audio_duration",
           "type": "string"
         },
@@ -217,8 +221,12 @@
           "type": "string"
         },
         {
-          "name": "gen_ai.usage.audio_seconds",
-          "type": "double"
+          "name": "gen_ai.usage.audio.input_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.audio.output_tokens",
+          "type": "int"
         },
         {
           "name": "gen_ai.usage.cache_read.input_tokens",
@@ -229,7 +237,7 @@
           "type": "int"
         },
         {
-          "name": "gen_ai.usage.input_audio_tokens",
+          "name": "gen_ai.usage.image.output_tokens",
           "type": "int"
         },
         {
@@ -237,19 +245,11 @@
           "type": "int"
         },
         {
-          "name": "gen_ai.usage.output_audio_tokens",
-          "type": "int"
-        },
-        {
-          "name": "gen_ai.usage.output_image_tokens",
-          "type": "int"
-        },
-        {
           "name": "gen_ai.usage.output_tokens",
           "type": "int"
         },
         {
-          "name": "gen_ai.usage.reasoning_tokens",
+          "name": "gen_ai.usage.reasoning.output_tokens",
           "type": "int"
         },
         {
@@ -289,15 +289,11 @@
           "type": "string"
         },
         {
+          "name": "a2a.method.name",
+          "type": "string"
+        },
+        {
           "name": "a2a.task.state",
-          "type": "string"
-        },
-        {
-          "name": "agw.a2a.context.id",
-          "type": "string"
-        },
-        {
-          "name": "agw.a2a.method",
           "type": "string"
         },
         {
@@ -310,6 +306,10 @@
         },
         {
           "name": "agw.a2a.result.kind",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.conversation.id",
           "type": "string"
         },
         {

@@ -4551,25 +4551,115 @@ mod tests {
 		);
 	}
 
+	fn usage_and_a2a_request(log: &mut RequestLog) {
+		let request = llm::LLMRequest {
+			request_model: strng::literal!("gpt"),
+			provider: strng::literal!("openai"),
+			..Default::default()
+		};
+		let response = llm::LLMResponse {
+			reasoning_tokens: Some(5),
+			output_image_tokens: Some(6),
+			input_audio_tokens: Some(3),
+			output_audio_tokens: Some(4),
+			audio_seconds: Some(1.5),
+			..Default::default()
+		};
+		log.llm_request = Some(request.clone());
+		log
+			.llm_response
+			.store(Some(llm::LLMInfo::new(request, response)));
+		log.a2a_method = Some(strng::literal!("message/send"));
+		log.a2a_response = Some(a2a::ResponseInfo {
+			outcome: a2a::ResponseOutcome::Success,
+			error_code: None,
+			result_kind: None,
+			task_state: None,
+			context_id: Some(strng::literal!("ctx-123")),
+		});
+	}
+
+	const USAGE_AND_A2A_NAMES: [(&str, &str); 7] = [
+		(
+			"gen_ai.usage.reasoning_tokens",
+			"gen_ai.usage.reasoning.output_tokens",
+		),
+		(
+			"gen_ai.usage.output_image_tokens",
+			"gen_ai.usage.image.output_tokens",
+		),
+		(
+			"gen_ai.usage.input_audio_tokens",
+			"gen_ai.usage.audio.input_tokens",
+		),
+		(
+			"gen_ai.usage.output_audio_tokens",
+			"gen_ai.usage.audio.output_tokens",
+		),
+		("gen_ai.usage.audio_seconds", "agw.ai.usage.audio_seconds"),
+		("a2a.method", "a2a.method.name"),
+		("a2a.context.id", "gen_ai.conversation.id"),
+	];
+
+	#[test]
+	fn request_span_usage_and_a2a_attribute_names() {
+		let legacy_values = [
+			opentelemetry::Value::I64(5),
+			opentelemetry::Value::I64(6),
+			opentelemetry::Value::I64(3),
+			opentelemetry::Value::I64(4),
+			opentelemetry::Value::F64(1.5),
+			opentelemetry::Value::String("message/send".into()),
+			opentelemetry::Value::String("ctx-123".into()),
+		];
+		let latest_value = |i: usize| match i {
+			5 => opentelemetry::Value::String("SendMessage".into()),
+			_ => legacy_values[i].clone(),
+		};
+		for (names, legacy, latest) in [
+			(semconv::OtelAttributeNames::Legacy, true, false),
+			(semconv::OtelAttributeNames::Duplicate, true, true),
+			(semconv::OtelAttributeNames::Latest, false, true),
+		] {
+			let attributes = export_request_span(names, LoggingFields::default(), usage_and_a2a_request);
+			for (i, (legacy_name, latest_name)) in USAGE_AND_A2A_NAMES.into_iter().enumerate() {
+				assert_eq!(
+					span_value(&attributes, legacy_name),
+					legacy.then_some(&legacy_values[i]),
+					"{legacy_name} {names:?}"
+				);
+				assert_eq!(
+					span_value(&attributes, latest_name).cloned(),
+					latest.then(|| latest_value(i)),
+					"{latest_name} {names:?}"
+				);
+			}
+		}
+	}
+
 	#[test]
 	fn field_rules_match_legacy_and_latest_names() {
-		for rule in ["jwt.sub", "agw.jwt.sub"] {
-			let fields = LoggingFields {
-				remove: Arc::new(FzHashSet::new(vec![rule.to_string()])),
-				add: Default::default(),
-			};
-			for names in [
-				semconv::OtelAttributeNames::Legacy,
-				semconv::OtelAttributeNames::Duplicate,
-				semconv::OtelAttributeNames::Latest,
-			] {
-				let attributes = export_request_span(names, fields.clone(), renamed_request);
-				assert_eq!(span_value(&attributes, "jwt.sub"), None, "{rule} {names:?}");
-				assert_eq!(
-					span_value(&attributes, "agw.jwt.sub"),
-					None,
-					"{rule} {names:?}"
-				);
+		let pairs = [("jwt.sub", "agw.jwt.sub")]
+			.into_iter()
+			.chain(USAGE_AND_A2A_NAMES);
+		for (legacy, latest) in pairs {
+			for rule in [legacy, latest] {
+				let fields = LoggingFields {
+					remove: Arc::new(FzHashSet::new(vec![rule.to_string()])),
+					add: Default::default(),
+				};
+				for names in [
+					semconv::OtelAttributeNames::Legacy,
+					semconv::OtelAttributeNames::Duplicate,
+					semconv::OtelAttributeNames::Latest,
+				] {
+					let attributes = export_request_span(names, fields.clone(), |log| {
+						renamed_request(log);
+						usage_and_a2a_request(log);
+					});
+					assert_eq!(span_value(&attributes, legacy), None, "{rule} {names:?}");
+					assert_eq!(span_value(&attributes, latest), None, "{rule} {names:?}");
+				}
 			}
 		}
 	}

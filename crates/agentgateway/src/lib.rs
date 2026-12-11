@@ -220,6 +220,10 @@ pub struct RawConfig {
 	standard_attributes: Option<RawStandardAttributes>,
 	/// Attribute names for request spans, OTLP access logs and the `otel` stdout access log
 	/// preset. Defaults to `legacy`.
+	///
+	/// `latest` tracks OpenTelemetry semantic conventions v1.45.0 and GenAI semantic conventions
+	/// v0.1.0. While those conventions are in Development status, `latest` follows them as they
+	/// change, so a later release can rename attributes in `latest`.
 	otel_attribute_names: Option<crate::telemetry::semconv::OtelAttributeNames>,
 	/// Stats/metrics server address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"
 	stats_addr: Option<String>,
