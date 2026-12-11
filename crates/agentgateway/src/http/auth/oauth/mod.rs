@@ -356,6 +356,21 @@ impl OAuthTokenExchangeAuth {
 		self.requested_token_type_param()
 	}
 
+	pub(super) fn cel_expressions(&self) -> impl Iterator<Item = &cel::Expression> {
+		self
+			.subject_token
+			.source
+			.expression()
+			.into_iter()
+			.chain(
+				self
+					.actor_token
+					.as_ref()
+					.and_then(|actor| actor.source.expression()),
+			)
+			.chain(self.additional_params.values().map(Arc::as_ref))
+	}
+
 	/// Evaluate the configured `additional_params` CEL expressions against the
 	/// incoming request. Fails closed if any expression errors or is not a string.
 	fn evaluate_additional_params(&self, req: &Request) -> anyhow::Result<Vec<(String, String)>> {
