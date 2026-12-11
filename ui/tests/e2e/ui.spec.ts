@@ -195,7 +195,7 @@ test('onboards all surfaces from a completely empty config', async ({ page }) =>
 	await expect(page.locator('.nav-list').getByRole('link', { name: 'Gateways' })).toBeVisible();
 
 	await page.goto('/');
-	await goal(page, 'Try a model').click();
+	await startGoal(page, 'Connect a model');
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
 	expect(gateway.postedConfigs[1].llm).toEqual({
 		gateways: 'public'
@@ -203,7 +203,7 @@ test('onboards all surfaces from a completely empty config', async ({ page }) =>
 	await expect(page).toHaveURL(/\/llm\/models#add=model/);
 
 	await page.goto('/');
-	await goal(page, 'Connect MCP tools').click();
+	await startGoal(page, 'Connect MCP tools');
 	await expect.poll(() => gateway.postedConfigs.length).toBe(3);
 	expect(gateway.postedConfigs[2].mcp).toEqual({
 		gateways: 'public'
@@ -220,8 +220,11 @@ test('shows an error when a header goal cannot turn on its area', async ({ page 
 	);
 	await page.goto('/');
 
-	await page.getByRole('button', { name: 'What do you want to do?' }).click();
-	await page.getByRole('menuitem', { name: 'Route traffic' }).click();
+	await page.getByRole('button', { name: 'Goals', exact: true }).click();
+	await page
+		.getByRole('region', { name: 'Goals' })
+		.getByRole('button', { name: 'Route traffic' })
+		.click();
 	await expect(page.locator('.topbar-controls').getByRole('alert')).toContainText(
 		'Could not start the goal'
 	);
@@ -363,7 +366,7 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	await expect(page.getByRole('heading', { name: 'Welcome to Agentgateway' })).toBeVisible();
 	await expectQuietSurfaces(page);
 
-	await goal(page, 'Try a model').click();
+	await goal(page, 'Connect a model').click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
 	expect(gateway.postedConfigs[0].llm).toMatchObject({
 		gateways: 'default'
@@ -371,7 +374,7 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	expect(gateway.postedConfigs[0].llm).not.toHaveProperty('port');
 
 	await page.goto('/');
-	await goal(page, 'Connect MCP tools').click();
+	await startGoal(page, 'Connect MCP tools');
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
 	expect(gateway.postedConfigs[1].mcp).toMatchObject({
 		gateways: 'default'
@@ -407,9 +410,9 @@ test('home offers setup only for surfaces that need it', async ({ page }) => {
 	await page.goto('/');
 
 	const surfaces = page.getByRole('region', { name: 'Gateway surfaces' });
-	await expect(surfaces.getByRole('link', { name: 'Set up servers' })).toBeVisible();
+	await expect(surfaces.getByRole('link', { name: 'Add an MCP server' })).toBeVisible();
 	await expect(surfaces.getByRole('link', { name: 'Manage models' })).toBeVisible();
-	await expect(surfaces.getByRole('link', { name: 'Set up models' })).toHaveCount(0);
+	await expect(surfaces.getByRole('link', { name: 'Add a model' })).toHaveCount(0);
 	await expect(surfaces.getByRole('link', { name: 'Manage gateways' })).toBeVisible();
 	await expect(surfaces.getByRole('link', { name: 'Set up gateways' })).toHaveCount(0);
 });
@@ -733,20 +736,18 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 	const nextSteps = page.locator('.next-steps');
 	await expect(nextSteps.getByRole('link', { name: 'Virtual API Keys' })).toBeVisible();
 	await expect(nextSteps.getByRole('link', { name: 'Client Setup' })).toBeVisible();
-	await nextSteps.getByRole('link', { name: 'Chat Playground' }).click();
+	await nextSteps.getByRole('link', { name: 'LLM Playground' }).click();
 	await expect(page.getByRole('heading', { name: 'LLM Playground' })).toBeVisible();
 });
 
-test('walks the Try a model goal from Home to Logs', async ({ page }) => {
+test('walks the Connect a model goal from Home to Logs', async ({ page }) => {
 	const config = populatedConfig() as { llm: Record<string, unknown> };
 	config.llm = { ...config.llm, models: [], virtualModels: [] };
 	const gateway = await mockGateway(page, config);
 	await page.goto('/');
 
-	await page
-		.getByRole('region', { name: 'What do you want to do?' })
-		.getByRole('button', { name: 'Try a model' })
-		.click();
+	const upNext = page.getByRole('region', { name: 'Up next' });
+	await upNext.getByRole('button', { name: 'Connect a model' }).click();
 	await expect(page).toHaveURL(/\/llm\/models#add=model/);
 	await page.locator('.provider-tile', { hasText: 'openai-shared' }).click();
 	await page.getByRole('button', { name: 'Continue' }).click();
@@ -758,24 +759,84 @@ test('walks the Try a model goal from Home to Logs', async ({ page }) => {
 	await page.getByRole('button', { name: 'Save model' }).click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
 
-	await expect(page.locator('.next-steps-goal')).toHaveText('Step 2 of 3 · Try a model');
+	await expect(page.locator('.next-steps-goal')).toHaveText('Step 2 of 3 · Connect a model');
 	const primary = page.locator('.next-steps .ant-btn-variant-solid');
-	await expect(primary).toHaveText('Chat Playground');
+	await expect(primary).toHaveText('LLM Playground');
 	await primary.click();
 
 	await expect(page.getByRole('heading', { name: 'LLM Playground' })).toBeVisible();
-	await expect(page.locator('.next-steps-goal')).toHaveText('Step 3 of 3 · Try a model');
+	await expect(page.locator('.next-steps-goal')).toHaveText('Step 3 of 3 · Connect a model');
 	await page.locator('.next-steps .ant-btn-variant-solid', { hasText: 'Logs' }).click();
 
 	await expect(page).toHaveURL(/\/llm\/logs/);
-	await expect(page.getByText('Try a model done')).toBeVisible();
+	await expect(page.getByText('Connect a model done')).toBeVisible();
 	await expect(page.locator('.next-steps-goal')).toHaveText('Pick another goal');
 	await expect(
-		page.locator('.next-steps').getByRole('button', { name: 'Secure model access' })
+		page.locator('.next-steps').getByRole('button', { name: 'Set default policies' })
 	).toBeVisible();
 	expect(await page.evaluate(() => localStorage.getItem('agentgateway.flow'))).toBeNull();
-	await page.getByRole('button', { name: 'Dismiss goal' }).click();
-	await expect(page.locator('.next-steps-goal')).toHaveCount(0);
+
+	// View goals opens the panel, where the walked goal shows as done.
+	await page.locator('.next-steps').getByRole('button', { name: 'View goals' }).click();
+	const panel = page.getByRole('region', { name: 'Goals' });
+	await expect(panel.getByRole('heading', { name: 'Teams and users' })).toBeVisible();
+	await expect(
+		panel.getByRole('button', { name: 'Connect a model' }).locator('.goal-row-state')
+	).toHaveText('Done');
+
+	// Hiding suggestions removes the banner; the goals stay in the header.
+	await panel.getByRole('switch', { name: /Show suggestions/ }).click();
+	await expect(page.locator('.next-steps')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await page.goto('/');
+	await expect(page.getByRole('heading', { name: 'Gateway Overview' })).toBeVisible();
+	await expect(upNext).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Manage models' })).toBeVisible();
+
+	const goalsButton = page.getByRole('button', { name: 'Goals', exact: true });
+	await goalsButton.hover();
+	await expect(page.getByRole('tooltip')).toHaveText('Goals');
+	await goalsButton.click();
+	await panel.getByRole('switch', { name: /Show suggestions/ }).click();
+	await page.keyboard.press('Escape');
+	await expect(upNext.getByRole('button', { name: 'View goals' })).toBeVisible();
+	await expect(upNext.getByRole('button', { name: 'Connect a model' })).toHaveCount(0);
+});
+
+test('starts a teams goal from the header and finishes it from the live config', async ({
+	page
+}) => {
+	const gateway = await mockGateway(page, populatedConfig());
+	await page.goto('/llm/analytics');
+
+	await page.getByRole('button', { name: 'Goals', exact: true }).click();
+	const panel = page.getByRole('region', { name: 'Goals' });
+	await panel.getByRole('button', { name: 'Manage team budgets and models' }).click();
+	await expect(panel).toHaveCount(0);
+	await expect(page).toHaveURL(/\/llm\/keys/);
+
+	// The fixture key already has an owner tag, so the goal starts at its budget step.
+	await page.getByRole('button', { name: 'Goals', exact: true }).click();
+	await expect(
+		panel.getByRole('button', { name: 'Manage team budgets and models' }).locator('.goal-row-state')
+	).toHaveText('In progress');
+	await page.keyboard.press('Escape');
+
+	await page.getByRole('button', { name: 'Edit key' }).click();
+	await page.getByRole('button', { name: /^Budgets/ }).click();
+	await page.getByRole('button', { name: 'Add budget' }).click();
+	await page.locator('.api-key-budget-card').getByRole('textbox', { name: 'Name' }).fill('team-a');
+	await page.getByRole('button', { name: /^Model access/ }).click();
+	await page.getByText('Deny all', { exact: true }).click();
+	await page.getByRole('button', { name: 'Save key' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+
+	await expect(page.getByText('Manage team budgets and models done')).toBeVisible();
+	await page.getByRole('button', { name: 'Goals', exact: true }).click();
+	await expect(
+		panel.getByRole('button', { name: 'Manage team budgets and models' }).locator('.goal-row-state')
+	).toHaveText('Done');
 });
 
 test('XDS mode lists models from the config dump as read-only', async ({ page }) => {
@@ -1312,7 +1373,7 @@ test('creates an OpenAPI MCP target', async ({ page }) => {
 		}
 	});
 	await expect(
-		page.locator('.next-steps').getByRole('link', { name: 'Tool Playground' })
+		page.locator('.next-steps').getByRole('link', { name: 'MCP Playground' })
 	).toHaveAttribute('href', '/mcp/playground');
 });
 
@@ -2004,7 +2065,7 @@ test('edits top-level MCP policies', async ({ page }) => {
 	};
 	expect(saved.mcp?.policies?.cors?.allowOrigins).toContain('http://127.0.0.1:19100');
 	await expect(
-		page.locator('.next-steps').getByRole('link', { name: 'Tool Playground' })
+		page.locator('.next-steps').getByRole('link', { name: 'MCP Playground' })
 	).toBeVisible();
 });
 
@@ -2367,6 +2428,12 @@ function goal(page: Page, title: string) {
 	return page
 		.getByRole('region', { name: 'What do you want to do?' })
 		.getByRole('button', { name: title });
+}
+
+// Starts a goal from the header panel, which lists every goal.
+async function startGoal(page: Page, title: string) {
+	await page.getByRole('button', { name: 'Goals', exact: true }).click();
+	await page.getByRole('region', { name: 'Goals' }).getByRole('button', { name: title }).click();
 }
 
 function emptyConfigWithModels() {
