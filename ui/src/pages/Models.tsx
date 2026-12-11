@@ -853,10 +853,11 @@ function ModelEditor(props: {
 	const catalogProvider = model.provider
 		? catalogProviderName(model.provider, props.providers)
 		: null;
+	const routed = preview?.name ? preview : model;
 	const routingPreview = (
 		<ModelRoutingPreview
-			match={model.name}
-			upstream={routingUpstream(model.name, upstreamMode, explicitModel)}
+			match={routed.name}
+			upstream={routingUpstream(routed, props.providers)}
 			provider={catalogProvider}
 			configuredModels={props.otherModels
 				.filter(
@@ -2146,15 +2147,15 @@ function initialExposeMode(model: LlmModel, upstreamMode: UpstreamModelMode): Ex
 	return 'custom';
 }
 
-function routingUpstream(
-	name: string,
-	mode: UpstreamModelMode,
-	explicitModel: string
-): RoutingUpstream {
-	const prefix = stripPrefixCandidate(name);
-	if (mode === 'strip' && prefix) return { kind: 'strip', prefix };
-	if (mode === 'explicit') return { kind: 'fixed', model: explicitModel };
-	if (mode === 'custom') return { kind: 'expression' };
+function routingUpstream(model: LlmModel, providers: LlmProvider[]): RoutingUpstream {
+	const source = model.provider ? outgoingModel(model, providers) : null;
+	if (source?.kind === 'fixed') return { kind: 'fixed', model: source.value };
+	if (source?.kind === 'expression') {
+		const prefix = stripPrefixCandidate(model.name);
+		return prefix && source.value === stripPrefixExpression(prefix)
+			? { kind: 'strip', prefix }
+			: { kind: 'expression' };
+	}
 	return { kind: 'same' };
 }
 

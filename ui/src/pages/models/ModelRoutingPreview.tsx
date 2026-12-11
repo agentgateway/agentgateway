@@ -7,7 +7,7 @@ import { type CatalogModel, getModelCatalog } from '@/api/costsApi';
 import { catalogProviderKeys } from '@/components/CatalogModelSelector';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { providerDisplayName } from '@/config';
-import { isWildcardModelName, wildcardMatchesModel, wildcardModelPrefix } from '@/modelResolution';
+import { isWildcardModelName, wildcardMatchesModel } from '@/modelResolution';
 
 export type RoutingUpstream =
 	| { kind: 'same' }
@@ -66,13 +66,13 @@ export function ModelRoutingPreview(props: {
 		const candidates =
 			props.upstream.kind === 'strip'
 				? [`${props.upstream.prefix}${id}`]
-				: [id, `${wildcardModelPrefix(match)}${id}`];
+				: [id, match.replace('*', id)];
 		return candidates.find(name => wildcardMatchesModel(match, name));
 	};
 	const example = wildcard
 		? (typed ??
 			exampleModel(props.configuredModels, chatModels, props.provider, clientName) ??
-			`${wildcardModelPrefix(match)}model`)
+			match.replace('*', 'model'))
 		: match;
 	const matched = !wildcard || wildcardMatchesModel(match, example);
 	const upstreamModel = matched ? forwardedModel(props.upstream, example) : null;
