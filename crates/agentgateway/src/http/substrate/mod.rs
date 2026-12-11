@@ -9,7 +9,8 @@ pub(crate) use egress_actor_resolution::ActorIdentity;
 pub use egress_actor_resolution::EgressActorResolution;
 pub use ingress::SubstrateIngress;
 pub(crate) use ingress::{
-	STALE_ASSIGNMENT_HEADER, SubstrateRequestState, is_stale_assignment, stale_assignment_unavailable,
+	STALE_ASSIGNMENT_HEADER, SubstrateRequestState, apply_connect_target_actor, is_stale_assignment,
+	stale_assignment_unavailable,
 };
 
 const CACHE_CAPACITY: usize = 10_000;

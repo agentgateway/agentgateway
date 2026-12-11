@@ -727,16 +727,7 @@ impl RequestPolicyTrait for SubstrateIngress {
 			})?;
 		let actor_port = actor_port(&authority, from_connect_tunnel);
 		let connect_authority = format!("{}:{actor_port}", authority.host());
-		let target_actor_headers = if let Some(source) = req
-			.extensions()
-			.get::<crate::cel::SourceContext>()
-			.filter(|source| source.connect_headers.contains_key(TARGET_ACTOR_HEADER))
-		{
-			&source.connect_headers
-		} else {
-			req.headers()
-		};
-		let target_actor = single_header(target_actor_headers, TARGET_ACTOR_HEADER);
+		let target_actor = single_header(req.headers(), TARGET_ACTOR_HEADER);
 		let Some((atespace, name)) = target_actor
 			.and_then(|target| target.split_once('/'))
 			.filter(|(_, name)| !name.contains('/'))
@@ -775,6 +766,30 @@ impl RequestPolicyTrait for SubstrateIngress {
 			route_outcome: None,
 		});
 		Ok(PolicyResponse::default())
+	}
+}
+
+/// Sets the `ate-target-actor` header of a tunneled request to the value of
+/// its CONNECT request, when the CONNECT request carried one. The CONNECT
+/// request selects the actor, so route matching, request policies and
+/// substrate ingress all evaluate the same actor.
+pub(crate) fn apply_connect_target_actor(req: &mut Request) {
+	let Some(source) = req.extensions().get::<crate::cel::SourceContext>() else {
+		return;
+	};
+	let actors: Vec<_> = source
+		.connect_headers
+		.get_all(TARGET_ACTOR_HEADER)
+		.iter()
+		.cloned()
+		.collect();
+	if actors.is_empty() {
+		return;
+	}
+	let headers = req.headers_mut();
+	headers.remove(TARGET_ACTOR_HEADER);
+	for actor in actors {
+		headers.append(TARGET_ACTOR_HEADER, actor);
 	}
 }
 

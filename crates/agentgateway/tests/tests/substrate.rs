@@ -1463,7 +1463,8 @@ async fn actor_ingress_uses_the_original_connect_target_actor(#[case] http2: boo
 			"substrateIngress": {
 				"host": api.address.to_string(),
 				"connectTargetPort": actor.address().port(),
-			}
+			},
+			"authorization": {"rules": [{"allow": r#"request.headers["ate-target-actor"] == "demo/my-actor""#}]},
 		}))
 		.await;
 
@@ -1518,11 +1519,14 @@ async fn actor_ingress_uses_the_original_connect_target_actor(#[case] http2: boo
 		);
 	}
 
-	// The re-entered request's Host is unrelated to the actor. Native ingress
-	// must use the original CONNECT routing header retained in SourceContext.
-	io.write_all(b"GET / HTTP/1.1\r\nHost: irrelevant.example\r\nConnection: close\r\n\r\n")
-		.await
-		.unwrap();
+	// The re-entered request's Host and routing header are unrelated to the
+	// actor. Authorization and native ingress both see the original CONNECT
+	// routing header retained in SourceContext.
+	io.write_all(
+		b"GET / HTTP/1.1\r\nHost: irrelevant.example\r\nate-target-actor: other/actor\r\nConnection: close\r\n\r\n",
+	)
+	.await
+	.unwrap();
 	let mut tunneled = Vec::new();
 	tokio::time::timeout(Duration::from_secs(5), io.read_to_end(&mut tunneled))
 		.await
