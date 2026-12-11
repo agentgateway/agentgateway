@@ -326,6 +326,7 @@ spec:
                                           - ImageGeneration
                                           - ImageVariation
                                           - Messages
+                                          - NvidiaRanking
                                           - OCR
                                           - Realtime
                                           - Rerank
@@ -10056,6 +10057,7 @@ spec:
                                   - ImageGeneration
                                   - ImageVariation
                                   - Messages
+                                  - NvidiaRanking
                                   - OCR
                                   - Realtime
                                   - Rerank

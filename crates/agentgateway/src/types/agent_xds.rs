@@ -899,6 +899,7 @@ fn convert_provider_format(
 		Ok(ProtoFormat::ImageEdit) => Ok(llm::custom::ProviderFormat::ImageEdit),
 		Ok(ProtoFormat::ImageVariation) => Ok(llm::custom::ProviderFormat::ImageVariation),
 		Ok(ProtoFormat::Ocr) => Ok(llm::custom::ProviderFormat::Ocr),
+		Ok(ProtoFormat::NvidiaRanking) => Ok(llm::custom::ProviderFormat::NvidiaRanking),
 		Err(_) => Err(ProtoError::Generic(format!(
 			"AI backend custom provider at index {provider_idx} has unknown supported format value {proto_format}"
 		))),

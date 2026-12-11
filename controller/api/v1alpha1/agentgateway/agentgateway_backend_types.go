@@ -396,6 +396,9 @@ const (
 
 	// ProviderFormatOCR is the OCR API.
 	ProviderFormatOCR ProviderFormat = "OCR"
+
+	// ProviderFormatNvidiaRanking is the NVIDIA NIM ranking API.
+	ProviderFormatNvidiaRanking ProviderFormat = "NvidiaRanking"
 )
 
 // Settings for the [OpenAI](https://developers.openai.com/api/docs/guides/streaming-responses) LLM provider.

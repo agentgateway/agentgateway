@@ -121,6 +121,7 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 		("/v1/embeddings", Some(Embeddings), Some(Op::Embeddings)),
 		("/v1/rerank", Some(Rerank), Some(Op::Rerank)),
 		("/v2/rerank", Some(Rerank), Some(Op::Rerank)),
+		("/v1/ranking", Some(Detect), Some(Op::Rerank)),
 	]
 	.into_iter()
 	.map(|(path, route_type, operation)| ServingEndpoint {
@@ -2647,6 +2648,11 @@ mod tests {
 		assert_eq!(
 			classify_route("/v1/completions"),
 			Some(llm::RouteType::Detect)
+		);
+		assert_eq!(classify_route("/v1/ranking"), Some(llm::RouteType::Detect));
+		assert_eq!(
+			classify_operation("/v1/ranking"),
+			Some(llm::DetectedOperation::Rerank)
 		);
 	}
 

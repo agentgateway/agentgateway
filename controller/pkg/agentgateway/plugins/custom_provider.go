@@ -63,6 +63,8 @@ func translateCustomProviderFormat(format agentgateway.ProviderFormat) (api.AIBa
 		return api.AIBackend_IMAGE_VARIATION, nil
 	case agentgateway.ProviderFormatOCR:
 		return api.AIBackend_OCR, nil
+	case agentgateway.ProviderFormatNvidiaRanking:
+		return api.AIBackend_NVIDIA_RANKING, nil
 	default:
 		return api.AIBackend_PROVIDER_FORMAT_UNSPECIFIED, fmt.Errorf("unsupported custom provider format %q", format)
 	}

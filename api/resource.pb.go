@@ -2801,6 +2801,7 @@ const (
 	AIBackend_IMAGE_EDIT                  AIBackend_ProviderFormat = 14
 	AIBackend_IMAGE_VARIATION             AIBackend_ProviderFormat = 15
 	AIBackend_OCR                         AIBackend_ProviderFormat = 16
+	AIBackend_NVIDIA_RANKING              AIBackend_ProviderFormat = 17
 )
 
 // Enum value maps for AIBackend_ProviderFormat.
@@ -2823,6 +2824,7 @@ var (
 		14: "IMAGE_EDIT",
 		15: "IMAGE_VARIATION",
 		16: "OCR",
+		17: "NVIDIA_RANKING",
 	}
 	AIBackend_ProviderFormat_value = map[string]int32{
 		"PROVIDER_FORMAT_UNSPECIFIED": 0,
@@ -2842,6 +2844,7 @@ var (
 		"IMAGE_EDIT":                  14,
 		"IMAGE_VARIATION":             15,
 		"OCR":                         16,
+		"NVIDIA_RANKING":              17,
 	}
 )
 
@@ -21471,7 +21474,7 @@ const file_resource_proto_rawDesc = "" +
 	"\x11agent_runtime_arn\x18\x01 \x01(\tR\x0fagentRuntimeArn\x12!\n" +
 	"\tqualifier\x18\x02 \x01(\tH\x00R\tqualifier\x88\x01\x01B\f\n" +
 	"\n" +
-	"_qualifier\"\xa3%\n" +
+	"_qualifier\"\xb7%\n" +
 	"\tAIBackend\x12[\n" +
 	"\x0fprovider_groups\x18\x01 \x03(\v22.agentgateway.dev.resource.AIBackend.ProviderGroupR\x0eproviderGroups\x1a6\n" +
 	"\fHostOverride\x12\x12\n" +
@@ -21586,7 +21589,7 @@ const file_resource_proto_rawDesc = "" +
 	",BEDROCK_ENDPOINT_PREFERENCE_MANTLE_PREFERRED\x10\x03\"-\n" +
 	"\x11AzureResourceType\x12\v\n" +
 	"\aOPEN_AI\x10\x00\x12\v\n" +
-	"\aFOUNDRY\x10\x01\"\xbd\x02\n" +
+	"\aFOUNDRY\x10\x01\"\xd1\x02\n" +
 	"\x0eProviderFormat\x12\x1f\n" +
 	"\x1bPROVIDER_FORMAT_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vCOMPLETIONS\x10\x01\x12\f\n" +
@@ -21610,7 +21613,8 @@ const file_resource_proto_rawDesc = "" +
 	"\n" +
 	"IMAGE_EDIT\x10\x0e\x12\x13\n" +
 	"\x0fIMAGE_VARIATION\x10\x0f\x12\a\n" +
-	"\x03OCR\x10\x10\"\xc4\x04\n" +
+	"\x03OCR\x10\x10\x12\x12\n" +
+	"\x0eNVIDIA_RANKING\x10\x11\"\xc4\x04\n" +
 	"\x0eProviderPreset\x12\x1f\n" +
 	"\x1bPROVIDER_PRESET_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16PROVIDER_PRESET_COHERE\x10\x01\x12\x1a\n" +

@@ -153,6 +153,24 @@ spec:
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayModel
 metadata:
+  name: nvidia-reranker
+spec:
+  parentRefs:
+  - name: ai-gateway
+    sectionName: llm
+  match:
+    model: nvidia/llama-nemotron-rerank-1b-v2
+  provider: Custom
+  custom:
+    backendRef:
+      name: reranker
+      port: 8000
+    formats:
+    - type: NvidiaRanking
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
   name: fast
 spec:
   parentRefs:

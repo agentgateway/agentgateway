@@ -927,6 +927,7 @@ llm:
         - type: decisions
         - type: systemOne
         - type: realtime
+        - type: nvidiaRanking
     params:
       baseUrl: http://localhost:9999/v1
   virtualModels:
@@ -1495,6 +1496,75 @@ llm:
 		"gen_ai.provider.name": "openai",
 		"gen_ai.response.model": "mistral-ocr-latest",
 		"agw.ai.usage.cost.total": "0.020"
+	});
+	assert!(is_json_subset(&want, &log), "want={want:#?} got={log:#?}");
+}
+
+#[tokio::test]
+async fn llm_model_router_forwards_nvidia_ranking() {
+	// NVIDIA NIM rerankers serve /v1/ranking with their own request and response shape, which is
+	// forwarded as-is. The response carries only prompt tokens.
+	let ranking_response = br#"{
+		"rankings": [{"index": 0, "logit": -3.416015625}, {"index": 1, "logit": -4.26953125}],
+		"usage": {"prompt_tokens": 36, "total_tokens": 36}
+	}"#;
+	let mock = body_mock(ranking_response).await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: nvidia/llama-nemotron-rerank-1b-v2
+    provider:
+      custom:
+        formats:
+        - type: nvidiaRanking
+    params:
+      baseUrl: http://{}/v1
+"#,
+		mock.address()
+	);
+	let t = setup_local_llm_config(&config).await;
+	let io = t.serve_http(strng::literal!("bind/0"));
+	let ranking_request = json!({
+		"model": "nvidia/llama-nemotron-rerank-1b-v2",
+		"query": {"text": "This is a test. Say hi!"},
+		"passages": [{"text": "Hi!"}, {"text": "Hello! How are you?"}],
+		"truncate": "END"
+	});
+
+	let res = RequestBuilder::new(Method::POST, "http://lo/v1/ranking")
+		.header(header::CONTENT_TYPE, "application/json")
+		.body(Body::from(serde_json::to_vec(&ranking_request).unwrap()))
+		.send(io.clone())
+		.await
+		.unwrap();
+	assert_eq!(res.status(), StatusCode::OK);
+	let response: Value = serde_json::from_slice(&read_body_raw(res.into_body()).await).unwrap();
+	assert_eq!(
+		response,
+		serde_json::from_slice::<Value>(ranking_response).unwrap()
+	);
+
+	let request = single_upstream_request(&mock).await;
+	assert_eq!(
+		&request.url[Position::BeforePath..Position::AfterPath],
+		"/v1/ranking"
+	);
+	let upstream_body: Value =
+		serde_json::from_slice(&request.body).expect("upstream request should be JSON");
+	assert_eq!(upstream_body, ranking_request);
+
+	let log = agent_core::telemetry::testing::eventually_find(&[
+		("scope", "request"),
+		("http.path", "/v1/ranking"),
+	])
+	.await
+	.unwrap();
+	let want = json!({
+		"gen_ai.operation.name": "rerank",
+		"gen_ai.request.model": "nvidia/llama-nemotron-rerank-1b-v2",
+		"gen_ai.usage.input_tokens": 36
 	});
 	assert!(is_json_subset(&want, &log), "want={want:#?} got={log:#?}");
 }
