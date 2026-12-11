@@ -192,7 +192,12 @@ mod tests {
 		}))
 		.unwrap();
 		let completions = serde_json::to_value(
-			from_completions::translate(&completions, Some(&caching), None).unwrap(),
+			from_completions::translate(
+				&completions,
+				Some(&caching),
+				crate::model_catalog::ProviderCatalog::empty("anthropic"),
+			)
+			.unwrap(),
 		)
 		.unwrap();
 		let mark = serde_json::json!({"type": "ephemeral"});
@@ -377,7 +382,7 @@ pub mod from_completions {
 	pub fn translate(
 		req: &types::completions::Request,
 		prompt_caching: Option<&crate::PromptCachingConfig>,
-		catalog: crate::model_catalog::Catalog<'_>,
+		catalog: crate::model_catalog::ProviderCatalog<'_>,
 	) -> Result<messages::Request, AIError> {
 		let mut dropped = ir::Drops::logged("completions request fields not sent to messages");
 		let request = req.into_ir(&mut dropped)?;

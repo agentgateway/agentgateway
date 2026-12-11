@@ -327,6 +327,14 @@ impl ModelCatalog {
 }
 
 impl agent_llm::model_catalog::ModelCatalogHandle for ModelCatalog {
+	fn max_output_tokens(&self, provider: &str, model_id: &str) -> Option<u64> {
+		self
+			.state
+			.load()
+			.snapshot
+			.max_output_tokens(provider, model_id)
+	}
+
 	fn model_has_tag(&self, model_id: &str, tag: &str) -> bool {
 		self.state.load().snapshot.model_has_tag(model_id, tag)
 	}
@@ -336,6 +344,10 @@ impl agent_llm::model_catalog::ModelCatalogHandle for ModelCatalog {
 }
 
 impl agent_llm::model_catalog::ModelCatalogHandle for CatalogSnapshot {
+	fn max_output_tokens(&self, provider: &str, model_id: &str) -> Option<u64> {
+		self.model(provider, model_id)?.limits.output
+	}
+
 	fn model_has_tag(&self, model_id: &str, tag: &str) -> bool {
 		self.model_has_tag(model_id, tag)
 	}
@@ -1317,11 +1329,7 @@ mod tests {
 			}))
 			.unwrap();
 			let out = agent_llm::conversion::bedrock::from_messages::translate(
-				&req,
-				&provider,
-				None,
-				None,
-				Some(&catalog),
+				&req, &provider, None, None, &catalog,
 			)
 			.unwrap();
 			let body: serde_json::Value = serde_json::from_slice(&out.body).unwrap();

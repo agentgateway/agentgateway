@@ -50,11 +50,9 @@ pub(crate) fn anthropic_thinking_capabilities(
 	catalog: Catalog<'_>,
 ) -> AnthropicThinkingCapabilities {
 	// Databricks names Claude models `system.ai.claude-...`; the catalog lists them by vendor ID.
-	let tags = catalog.and_then(|catalog| {
-		catalog
-			.get_model_tags(model)
-			.or_else(|| catalog.get_model_tags(crate::databricks::vendor_model_id(model)))
-	});
+	let tags = catalog
+		.get_model_tags(model)
+		.or_else(|| catalog.get_model_tags(crate::databricks::vendor_model_id(model)));
 	AnthropicThinkingCapabilities {
 		adaptive: tags
 			.as_ref()
@@ -73,23 +71,65 @@ pub(crate) fn anthropic_thinking_capabilities(
 
 /// Read handle to the model catalog; implemented in agentgateway on the cost `ModelCatalog`.
 pub trait ModelCatalogHandle: Send + Sync {
+	fn max_output_tokens(&self, provider: &str, model_id: &str) -> Option<u64>;
 	fn model_has_tag(&self, model_id: &str, tag: &str) -> bool;
 	fn get_model_tags(&self, model_id: &str) -> Option<Arc<BTreeSet<String>>>;
 }
 
-/// Borrowed catalog handle threaded through the request path; `None` when no catalog is loaded.
-pub type Catalog<'a> = Option<&'a dyn ModelCatalogHandle>;
+/// Borrowed catalog handle threaded through the request path.
+pub type Catalog<'a> = &'a dyn ModelCatalogHandle;
+
+pub const EMPTY_CATALOG: Catalog<'static> = &EmptyCatalog;
+
+struct EmptyCatalog;
+
+impl ModelCatalogHandle for EmptyCatalog {
+	fn max_output_tokens(&self, _: &str, _: &str) -> Option<u64> {
+		None
+	}
+
+	fn model_has_tag(&self, _: &str, _: &str) -> bool {
+		false
+	}
+
+	fn get_model_tags(&self, _: &str) -> Option<Arc<BTreeSet<String>>> {
+		None
+	}
+}
+
+/// Catalog lookups scoped to the provider serving a request.
+#[derive(Clone, Copy)]
+pub struct ProviderCatalog<'a> {
+	pub catalog: Catalog<'a>,
+	pub provider: &'a str,
+}
+
+impl<'a> ProviderCatalog<'a> {
+	pub fn empty(provider: &'a str) -> Self {
+		Self {
+			catalog: EMPTY_CATALOG,
+			provider,
+		}
+	}
+
+	pub(crate) fn max_output_tokens(self, model: &str) -> Option<usize> {
+		let limit = self.catalog.max_output_tokens(self.provider, model)?;
+		usize::try_from(limit).ok().filter(|&limit| limit > 0)
+	}
+}
 
 /// Test double answering from a fixed `model -> tags` map.
 #[cfg(test)]
 pub(crate) struct TestCatalog {
 	models: std::collections::HashMap<String, BTreeSet<String>>,
+	pub output_limits: std::collections::HashMap<(String, String), u64>,
 }
 
 #[cfg(test)]
 impl TestCatalog {
 	pub(crate) fn new<'a, M: IntoIterator<Item = (&'a str, &'a [&'a str])>>(models: M) -> Self {
 		Self {
+			output_limits: Default::default(),
 			models: models
 				.into_iter()
 				.map(|(m, tags)| (m.to_string(), tags.iter().map(|s| s.to_string()).collect()))
@@ -100,6 +140,13 @@ impl TestCatalog {
 
 #[cfg(test)]
 impl ModelCatalogHandle for TestCatalog {
+	fn max_output_tokens(&self, provider: &str, model_id: &str) -> Option<u64> {
+		self
+			.output_limits
+			.get(&(provider.into(), model_id.into()))
+			.copied()
+	}
+
 	fn model_has_tag(&self, model_id: &str, tag: &str) -> bool {
 		self.models.get(model_id).is_some_and(|t| t.contains(tag))
 	}

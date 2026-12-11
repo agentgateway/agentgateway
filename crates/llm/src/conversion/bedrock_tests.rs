@@ -1,3 +1,4 @@
+use crate::model_catalog::EMPTY_CATALOG;
 use std::io;
 
 use agent_core::strng;
@@ -235,7 +236,8 @@ fn test_metadata_from_header() {
 	};
 
 	let (out, _) =
-		super::from_messages::translate_internal(req, &provider, Some(&headers), None).unwrap();
+		super::from_messages::translate_internal(req, &provider, Some(&headers), EMPTY_CATALOG)
+			.unwrap();
 	let metadata = out.request_metadata.unwrap();
 
 	assert_eq!(metadata.get("user_id"), Some(&"user123".to_string()));
@@ -288,7 +290,8 @@ fn test_output_config_effort_without_thinking_is_passed_through() {
 		speed: None,
 	};
 
-	let (out, _) = super::from_messages::translate_internal(req, &provider, None, None).unwrap();
+	let (out, _) =
+		super::from_messages::translate_internal(req, &provider, None, EMPTY_CATALOG).unwrap();
 	assert_eq!(
 		out.additional_model_request_fields,
 		Some(json!({
@@ -344,7 +347,8 @@ fn test_explicit_empty_output_config_is_preserved() {
 		speed: None,
 	};
 
-	let (out, _) = super::from_messages::translate_internal(req, &provider, None, None).unwrap();
+	let (out, _) =
+		super::from_messages::translate_internal(req, &provider, None, EMPTY_CATALOG).unwrap();
 	assert_eq!(
 		out.additional_model_request_fields,
 		Some(json!({
@@ -414,7 +418,7 @@ fn test_thinking_and_output_config_are_both_passed_through() {
 			req,
 			&provider,
 			None,
-			if adaptive { Some(&catalog) } else { None },
+			if adaptive { &catalog } else { EMPTY_CATALOG },
 		)
 		.unwrap();
 		let thinking = if adaptive {
@@ -474,8 +478,7 @@ fn thinking_fields(
 		speed: None,
 	};
 	let catalog = crate::model_catalog::TestCatalog::new(tags.iter().copied());
-	let (out, _) =
-		super::from_messages::translate_internal(req, &provider, None, Some(&catalog)).unwrap();
+	let (out, _) = super::from_messages::translate_internal(req, &provider, None, &catalog).unwrap();
 	out.additional_model_request_fields
 }
 
@@ -601,7 +604,8 @@ fn test_adaptive_thinking_preserves_sampling_and_tool_choice() {
 		speed: None,
 	};
 
-	let (out, _) = super::from_messages::translate_internal(req, &provider, None, None).unwrap();
+	let (out, _) =
+		super::from_messages::translate_internal(req, &provider, None, EMPTY_CATALOG).unwrap();
 	let inference = out.inference_config.unwrap();
 	assert_eq!(inference.temperature, Some(0.7));
 	assert_eq!(inference.top_p, Some(0.8));
@@ -663,7 +667,8 @@ fn test_enabled_thinking_applies_sampling_constraints_and_preserves_tool_choice(
 	];
 	for (tool_choice, expected) in cases {
 		let req = enabled_thinking_request_with_tool_choice(tool_choice);
-		let (out, _) = super::from_messages::translate_internal(req, &provider, None, None).unwrap();
+		let (out, _) =
+			super::from_messages::translate_internal(req, &provider, None, EMPTY_CATALOG).unwrap();
 		let inference = out.inference_config.unwrap();
 		assert_eq!(inference.temperature, None);
 		assert_eq!(inference.top_p, None);
@@ -766,7 +771,8 @@ fn test_messages_image_url_to_bedrock_returns_error() {
 		speed: None,
 	};
 
-	let err = super::from_messages::translate_internal(req, &provider, None, None).unwrap_err();
+	let err =
+		super::from_messages::translate_internal(req, &provider, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -803,7 +809,7 @@ fn test_completions_image_data_url_maps_to_converse_image_block() {
 	}))
 	.expect("valid completions request");
 
-	let translated = super::from_completions::translate(&req, &provider, None, None, None)
+	let translated = super::from_completions::translate(&req, &provider, None, None, EMPTY_CATALOG)
 		.unwrap()
 		.body;
 	let translated: serde_json::Value = serde_json::from_slice(&translated).unwrap();
@@ -840,7 +846,8 @@ fn test_completions_image_url_to_bedrock_returns_error() {
 	}))
 	.expect("valid completions request");
 
-	let err = super::from_completions::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_completions::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 }
 
@@ -916,7 +923,7 @@ fn test_completions_request_metadata_only_uses_bedrock_header() {
 		&provider,
 		Some(&headers),
 		None,
-		None,
+		EMPTY_CATALOG,
 	)
 	.unwrap();
 	let md = out.request_metadata.unwrap();
@@ -1009,7 +1016,7 @@ fn test_completions_json_schema_response_format_maps_to_converse_output_config()
 		&provider,
 		None,
 		None,
-		None,
+		EMPTY_CATALOG,
 	)
 	.unwrap();
 	assert_eq!(
@@ -1091,7 +1098,7 @@ fn test_completions_reasoning_effort_maps_to_enabled_thinking_budget() {
 		&provider,
 		None,
 		None,
-		None,
+		EMPTY_CATALOG,
 	)
 	.unwrap();
 
@@ -1171,7 +1178,7 @@ fn test_completions_explicit_thinking_budget_forces_enabled_thinking() {
 		&provider,
 		None,
 		None,
-		None,
+		EMPTY_CATALOG,
 	)
 	.unwrap();
 
@@ -1215,9 +1222,10 @@ fn test_responses_request_metadata_only_uses_bedrock_header() {
 			.unwrap(),
 	);
 
-	let translated = super::from_responses::translate(&req, &provider, Some(&headers), None, None)
-		.unwrap()
-		.body;
+	let translated =
+		super::from_responses::translate(&req, &provider, Some(&headers), None, EMPTY_CATALOG)
+			.unwrap()
+			.body;
 	let translated: serde_json::Value = serde_json::from_slice(&translated).unwrap();
 	let metadata = translated["requestMetadata"]
 		.as_object()
@@ -1251,7 +1259,7 @@ fn test_responses_reasoning_effort_maps_to_enabled_thinking_budget() {
 	}))
 	.expect("valid responses request");
 
-	let translated = super::from_responses::translate(&req, &provider, None, None, None)
+	let translated = super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG)
 		.unwrap()
 		.body;
 	let translated: serde_json::Value = serde_json::from_slice(&translated).unwrap();
@@ -1290,7 +1298,7 @@ fn test_responses_explicit_thinking_budget_forces_enabled_thinking() {
 	}))
 	.expect("valid responses request");
 
-	let translated = super::from_responses::translate(&req, &provider, None, None, None)
+	let translated = super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG)
 		.unwrap()
 		.body;
 	let translated: serde_json::Value = serde_json::from_slice(&translated).unwrap();
@@ -1326,7 +1334,7 @@ fn test_responses_vendor_extension_thinking_budget_forces_enabled_thinking() {
 	}))
 	.expect("valid responses request");
 
-	let translated = super::from_responses::translate(&req, &provider, None, None, None)
+	let translated = super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG)
 		.unwrap()
 		.body;
 	let translated: serde_json::Value = serde_json::from_slice(&translated).unwrap();
@@ -1783,7 +1791,8 @@ fn test_prompt_caching_message_offset() {
 			cache_message_offset: offset,
 			..Default::default()
 		};
-		let out = from_messages::translate(&req, &provider, None, Some(&caching), None).unwrap();
+		let out =
+			from_messages::translate(&req, &provider, None, Some(&caching), EMPTY_CATALOG).unwrap();
 		let out: serde_json::Value = serde_json::from_slice(&out.body).unwrap();
 		let cached = out["messages"].as_array().unwrap().iter().position(|m| {
 			m["content"]
@@ -1875,7 +1884,7 @@ fn test_messages_long_tool_names_fit_bedrock_tool_config() {
 	};
 
 	let (out, tool_map) =
-		super::from_messages::translate_internal(req, &provider, None, None).unwrap();
+		super::from_messages::translate_internal(req, &provider, None, EMPTY_CATALOG).unwrap();
 	let bedrock_name = out
 		.tool_config
 		.as_ref()
@@ -1936,7 +1945,7 @@ fn test_messages_long_tool_name_round_trip_response() {
 	};
 
 	let (bedrock_req, tool_map) =
-		super::from_messages::translate_internal(req, &provider, None, None).unwrap();
+		super::from_messages::translate_internal(req, &provider, None, EMPTY_CATALOG).unwrap();
 	let bedrock_name = bedrock_req
 		.tool_config
 		.as_ref()
@@ -2012,7 +2021,8 @@ fn test_responses_assistant_input_image_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -2045,7 +2055,8 @@ fn test_responses_input_image_remote_url_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -2078,7 +2089,8 @@ fn test_responses_input_image_non_base64_data_url_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -2111,7 +2123,8 @@ fn test_responses_input_image_non_image_data_url_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -2144,7 +2157,8 @@ fn test_responses_input_image_empty_media_type_data_url_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -2177,7 +2191,8 @@ fn test_responses_input_image_file_id_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 }
 
@@ -2205,7 +2220,8 @@ fn test_responses_system_input_file_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -2238,7 +2254,8 @@ fn test_responses_input_file_id_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err.to_string().contains("file_id is unsupported"),
@@ -2270,7 +2287,8 @@ fn test_responses_input_file_remote_url_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err.to_string().contains("remote URLs are unsupported"),
@@ -2302,7 +2320,8 @@ fn test_responses_input_file_unknown_format_is_rejected() {
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(matches!(err, crate::AIError::UnsupportedConversion(_)));
 	assert!(
 		err
@@ -2339,7 +2358,7 @@ fn test_completions_tool_choice_maps_to_converse(
 	}))
 	.expect("valid completions request");
 
-	let body = super::from_completions::translate(&req, &provider, None, None, None)
+	let body = super::from_completions::translate(&req, &provider, None, None, EMPTY_CATALOG)
 		.unwrap()
 		.body;
 	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -2371,7 +2390,7 @@ fn test_responses_tool_choice_maps_to_converse(
 	}))
 	.expect("valid responses request");
 
-	let body = super::from_responses::translate(&req, &provider, None, None, None)
+	let body = super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG)
 		.unwrap()
 		.body;
 	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -2396,7 +2415,8 @@ fn test_completions_file_id_to_bedrock_returns_error() {
 	}))
 	.expect("valid completions request");
 
-	let err = super::from_completions::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_completions::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(
 		err
 			.to_string()
@@ -2437,6 +2457,7 @@ fn test_responses_file_input_to_bedrock_returns_error(
 	}))
 	.expect("valid responses request");
 
-	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
+	let err =
+		super::from_responses::translate(&req, &provider, None, None, EMPTY_CATALOG).unwrap_err();
 	assert!(err.to_string().contains(expected), "{err}");
 }

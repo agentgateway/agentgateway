@@ -22,7 +22,7 @@ info:
       }
     ],
     "model": "custom-adaptive-model",
-    "max_tokens": 4096,
+    "max_tokens": 64000,
     "thinking": {
       "type": "adaptive"
     },

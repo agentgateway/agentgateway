@@ -86,7 +86,7 @@ impl ModelDiscovery {
 		let custom = matches!(provider, AIProvider::Custom(_));
 		let entry = catalog.model(&self.provider, model);
 		let mut endpoints = provider
-			.supported_chat_formats(model, Some(catalog))
+			.supported_chat_formats(model, catalog)
 			.into_iter()
 			.flat_map(|format| match format {
 				ChatFormat::OpenAICompletions => &["/chat/completions"][..],

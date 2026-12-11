@@ -1,3 +1,4 @@
+use crate::model_catalog::EMPTY_CATALOG;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -344,7 +345,7 @@ mod requests {
 
 	#[test]
 	fn from_completions() {
-		let catalog = model_catalog::TestCatalog::new([
+		let mut catalog = model_catalog::TestCatalog::new([
 			(
 				"custom-adaptive-model",
 				&[model_catalog::tags::ADAPTIVE_THINKING][..],
@@ -357,6 +358,9 @@ mod requests {
 				][..],
 			),
 		]);
+		catalog
+			.output_limits
+			.insert((ANTHROPIC.into(), "custom-adaptive-model".into()), 64_000);
 		let bedrock = bedrock::Provider {
 			model_override: Some(strng::new("anthropic.claude-3-5-sonnet-20241022-v2:0")),
 			region: strng::new("us-west-2"),
@@ -369,18 +373,19 @@ mod requests {
 			for provider in *providers {
 				match *provider {
 					ANTHROPIC => test_request(ANTHROPIC, &path, |i| {
-						conversion::messages::from_completions::translate(i, None, Some(&catalog))
-							.and_then(|r| serde_json::to_vec(&r).map_err(AIError::RequestMarshal))
+						conversion::messages::from_completions::translate(
+							i,
+							None,
+							model_catalog::ProviderCatalog {
+								catalog: &catalog,
+								provider: ANTHROPIC,
+							},
+						)
+						.and_then(|r| serde_json::to_vec(&r).map_err(AIError::RequestMarshal))
 					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
-						conversion::bedrock::from_completions::translate(
-							i,
-							&bedrock,
-							None,
-							None,
-							Some(&catalog),
-						)
-						.map(|r| r.body)
+						conversion::bedrock::from_completions::translate(i, &bedrock, None, None, &catalog)
+							.map(|r| r.body)
 					}),
 					VERTEX_GEMINI => test_request(
 						VERTEX_GEMINI,
@@ -420,8 +425,14 @@ mod requests {
 				|i: &mut types::completions::Request| {
 					let mut resolved = i.clone();
 					resolved.model = Some(model.into());
-					conversion::bedrock::from_completions::translate(&resolved, &bedrock, None, None, None)
-						.map(|r| r.body)
+					conversion::bedrock::from_completions::translate(
+						&resolved,
+						&bedrock,
+						None,
+						None,
+						EMPTY_CATALOG,
+					)
+					.map(|r| r.body)
 				},
 			);
 		}
@@ -452,7 +463,7 @@ mod requests {
 						conversion::completions::from_messages::translate(i)
 					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
-						conversion::bedrock::from_messages::translate(i, &bedrock, None, None, None)
+						conversion::bedrock::from_messages::translate(i, &bedrock, None, None, EMPTY_CATALOG)
 							.map(|r| r.body)
 					}),
 					BEDROCK_PROMPT_CACHING => test_request(
@@ -472,7 +483,7 @@ mod requests {
 									&bedrock,
 									None,
 									Some(&caching),
-									None,
+									EMPTY_CATALOG,
 								)?
 								.body,
 							)
@@ -486,8 +497,14 @@ mod requests {
 							);
 							// The policy only marks models known to support caching.
 							i.model = Some("anthropic.claude-3-5-sonnet-20241022-v2:0".to_string());
-							conversion::bedrock::from_messages::translate(i, &bedrock, None, Some(&caching), None)
-								.map(|r| r.body)
+							conversion::bedrock::from_messages::translate(
+								i,
+								&bedrock,
+								None,
+								Some(&caching),
+								EMPTY_CATALOG,
+							)
+							.map(|r| r.body)
 						},
 					),
 					VERTEX => test_request(VERTEX, &path, |i: &mut types::messages::Request| {
@@ -517,7 +534,7 @@ mod requests {
 			for provider in *providers {
 				match *provider {
 					BEDROCK => test_request(BEDROCK, &path, |i| {
-						conversion::bedrock::from_responses::translate(i, &bedrock, None, None, None)
+						conversion::bedrock::from_responses::translate(i, &bedrock, None, None, EMPTY_CATALOG)
 							.map(|r| r.body)
 					}),
 					provider @ (COMPLETIONS | GEMINI) => test_request(provider, &path, |i| {
@@ -1388,9 +1405,14 @@ mod responses {
 			guardrail_version: None,
 			endpoint_preference: Default::default(),
 		};
-		let bedrock =
-			conversion::bedrock::from_responses::translate(&request, &provider, None, None, None)
-				.unwrap();
+		let bedrock = conversion::bedrock::from_responses::translate(
+			&request,
+			&provider,
+			None,
+			None,
+			EMPTY_CATALOG,
+		)
+		.unwrap();
 		let translated =
 			conversion::openai_compat::from_responses::translate_request(&request).unwrap();
 		test_response(
@@ -1462,9 +1484,14 @@ mod responses {
 			"tests/requests/responses/namespace-tools-long.json"
 		))
 		.unwrap();
-		let translated =
-			conversion::bedrock::from_responses::translate(&request, &provider, None, None, None)
-				.unwrap();
+		let translated = conversion::bedrock::from_responses::translate(
+			&request,
+			&provider,
+			None,
+			None,
+			EMPTY_CATALOG,
+		)
+		.unwrap();
 		test_response(
 			BEDROCK_TO_RESPONSES,
 			"response/bedrock/namespace-tools-long.json",
@@ -2685,7 +2712,12 @@ fn completions_to_messages_rejects_non_inline_file() {
 			}]
 		}))
 		.expect("failed to parse request");
-		let err = conversion::messages::from_completions::translate(&input, None, None).unwrap_err();
+		let err = conversion::messages::from_completions::translate(
+			&input,
+			None,
+			crate::model_catalog::ProviderCatalog::empty("anthropic"),
+		)
+		.unwrap_err();
 		assert!(
 			matches!(err, AIError::UnsupportedConversion(_)),
 			"expected UnsupportedConversion for error file #{i} ({file}), got {err:?}"
