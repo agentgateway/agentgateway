@@ -79,6 +79,22 @@ pub struct CalloutSelection {
 }
 
 impl VirtualModelCallout {
+	pub(super) fn expressions(&self) -> impl Iterator<Item = &Expression> {
+		self
+			.headers
+			.iter()
+			.map(|(_, expression)| expression.as_ref())
+			.chain(self.body.as_deref())
+			.chain(self.transformation.values().map(AsRef::as_ref))
+			.chain(self.cache.iter().flat_map(|cache| {
+				cache
+					.key
+					.iter()
+					.map(AsRef::as_ref)
+					.chain([cache.ttl.as_ref()])
+			}))
+	}
+
 	pub fn with_configured_cache_store(mut self) -> Self {
 		self.cache_store = self
 			.cache

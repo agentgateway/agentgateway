@@ -1151,6 +1151,11 @@ impl HTTPProxy {
 			Some(route_path.clone()),
 		));
 		backend_policies.register_cel_expressions(log.cel.ctx());
+		match &selected_backend.backend.backend {
+			Backend::Dynamic(_, Some(expr)) => log.cel.ctx().register_expression(expr),
+			Backend::LLMRouter(_, router) => router.register_expressions(log.cel.ctx()),
+			_ => {},
+		}
 		// Backend-policy expressions are registered only after route policies run, which may also
 		// have changed the request, so refresh the protocol context.
 		set_protocol_cel_context(

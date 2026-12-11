@@ -418,6 +418,33 @@ impl ModelRouter {
 		}
 	}
 
+	pub fn register_expressions(&self, ctx: &mut cel::ContextBuilder) {
+		for authorization in self
+			.models
+			.iter()
+			.filter_map(|model| model.policies.authorization.as_ref())
+		{
+			for expression in authorization.0.expressions() {
+				ctx.register_expression(expression);
+			}
+		}
+		for model in &self.virtual_models {
+			match &model.routing {
+				VirtualModelRouting::Conditional(targets) => {
+					for expression in targets.iter().filter_map(|target| target.when.as_deref()) {
+						ctx.register_expression(expression);
+					}
+				},
+				VirtualModelRouting::Callout(callout) => {
+					for expression in callout.expressions() {
+						ctx.register_expression(expression);
+					}
+				},
+				VirtualModelRouting::Weighted(_) | VirtualModelRouting::Failover { .. } => {},
+			}
+		}
+	}
+
 	pub fn with_discovery(mut self, discovery: llm::discovery::Discovery) -> Self {
 		self.discovery = discovery;
 		self

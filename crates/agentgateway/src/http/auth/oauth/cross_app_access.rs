@@ -206,7 +206,7 @@ impl CrossAppAccessAuth {
 			.unwrap_or_default()
 	}
 
-	pub(super) fn oauth_token_exchange(&self) -> &OAuthTokenExchangeAuth {
+	pub(in crate::http::auth) fn oauth_token_exchange(&self) -> &OAuthTokenExchangeAuth {
 		&self.oauth
 	}
 

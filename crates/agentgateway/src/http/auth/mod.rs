@@ -164,10 +164,18 @@ impl BackendAuth {
 			Some(BackendAuthKind::JwtSign(cfg)) => Some(cfg.cel_expressions()),
 			_ => None,
 		};
+		let oauth_token_exchange = match self.kind.as_ref() {
+			Some(BackendAuthKind::OAuthTokenExchange(cfg)) => Some(cfg.cel_expressions()),
+			Some(BackendAuthKind::CrossAppAccess(cfg)) => {
+				Some(cfg.oauth_token_exchange().cel_expressions())
+			},
+			_ => None,
+		};
 		kind
 			.into_iter()
 			.chain(aws.into_iter().flatten())
 			.chain(jwt_sign.into_iter().flatten())
+			.chain(oauth_token_exchange.into_iter().flatten())
 			.chain(self.credentials.iter().filter_map(|c| match &c.source {
 				BackendAuthCredentialSource::Key(value) => value.expression(),
 				BackendAuthCredentialSource::Gcp(_) => None,
