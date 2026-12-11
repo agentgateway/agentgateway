@@ -134,10 +134,11 @@ export function HomePage() {
 		Object.keys(gateways).join() === 'default';
 
 	useEffect(() => {
-		if (!runtimeConfig || pageDataLoading || pageDataError || startupEvaluated) return;
+		if (!enabled || !runtimeConfig || pageDataLoading || pageDataError || startupEvaluated) return;
 		setStartupFlow(!hasLlm && !hasMcp && (!hasTraffic || defaultUiGatewayScaffold));
 		setStartupEvaluated(true);
 	}, [
+		enabled,
 		runtimeConfig,
 		pageDataError,
 		pageDataLoading,
