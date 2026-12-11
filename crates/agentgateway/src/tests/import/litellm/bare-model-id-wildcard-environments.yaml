@@ -1,0 +1,27 @@
+environment_variables:
+  LITELLM_ENVIRONMENT: production
+model_list:
+- model_name: gpt-4o
+  litellm_params:
+    model: gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: gpt-4o
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments: [staging]
+- model_name: "gpt-*"
+  litellm_params:
+    model: "openai/gpt-*"
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: claude-sonnet
+  litellm_params:
+    model: claude-sonnet-4-5
+    api_key: os.environ/ANTHROPIC_API_KEY
+  model_info:
+    supported_environments: [staging]
+- model_name: "claude-*"
+  litellm_params:
+    model: "anthropic/claude-*"
+    api_key: os.environ/ANTHROPIC_API_KEY

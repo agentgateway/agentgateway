@@ -1,0 +1,6 @@
+model_list:
+- model_name: "*"
+  litellm_params:
+    model: "openai/*"
+    api_base: os.environ/UPSTREAM_PRIMARY
+    api_key: upstream-key

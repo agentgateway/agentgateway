@@ -1,0 +1,24 @@
+model_list:
+- model_name: claude-3-haiku
+  litellm_params:
+    model: claude-3-haiku-20240307
+    api_key: os.environ/ANTHROPIC_API_KEY
+  model_info:
+    mode: chat
+- model_name: claude-sonnet
+  litellm_params:
+    model: claude-sonnet-4-5
+    api_key: os.environ/ANTHROPIC_API_KEY
+- model_name: gpt-4o
+  litellm_params:
+    model: gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: "*"
+  litellm_params:
+    model: "*"
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: custom-provider
+  litellm_params:
+    model: gpt-4o-mini
+    custom_llm_provider: openai
+    api_key: os.environ/OPENAI_API_KEY

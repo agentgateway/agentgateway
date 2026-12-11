@@ -1,0 +1,16 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: replaced
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+    temperature: 0.2
+    top_p: 0.9
+    additional_drop_params: [top_p]
+router_settings:
+  default_litellm_params:
+    temperature: 0.4
+    additional_drop_params: [temperature]

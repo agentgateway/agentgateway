@@ -20,10 +20,12 @@ config:
         provider: openAI
         params:
           model: gpt-4o
+          apiKey: $OPENAI_API_KEY
       - name: backup
         provider: anthropic
         params:
           model: claude-haiku-4
+          apiKey: $ANTHROPIC_API_KEY
     virtualModels:
       - name: primary
         routing:
@@ -34,12 +36,30 @@ config:
               - model: backup
                 priority: 1
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for primary
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for backup
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN; apiKey was set to $ANTHROPIC_API_KEY, which must be set when agentgateway starts"
   - sourcePath: router_settings.default_fallbacks
     status: approximate
     message: "Flattened LiteLLM fallback recursion (per-hop explicit fallbacks, default_fallbacks at hops without one, attempted models skipped) into static priority-ordered failover targets"

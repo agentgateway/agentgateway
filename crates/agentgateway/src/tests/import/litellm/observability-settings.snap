@@ -1,0 +1,155 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/observability-settings.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: general_settings.alerting
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: "general_settings.alerting[0]"
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: general_settings.alerting_threshold
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: general_settings.alert_types
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: "general_settings.alert_types[0]"
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: "general_settings.alert_types[1]"
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: general_settings.alert_to_webhook_url
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: general_settings.alert_to_webhook_url.llm_exceptions
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: environment_variables.OTEL_EXPORTER
+    status: manual
+    message: "LiteLLM OpenTelemetry export was not emitted; configure frontendPolicies.tracing with the collector host, protocol, and path, put exporter credentials in its policies, and set randomSampling because unsampled requests are not traced. Span names and attributes differ from LiteLLM's"
+  - sourcePath: environment_variables.OTEL_ENDPOINT
+    status: manual
+    message: "LiteLLM OpenTelemetry export was not emitted; configure frontendPolicies.tracing with the collector host, protocol, and path, put exporter credentials in its policies, and set randomSampling because unsampled requests are not traced. Span names and attributes differ from LiteLLM's"
+  - sourcePath: environment_variables.OTEL_HEADERS
+    status: manual
+    message: "LiteLLM OpenTelemetry export was not emitted; configure frontendPolicies.tracing with the collector host, protocol, and path, put exporter credentials in its policies, and set randomSampling because unsampled requests are not traced. Span names and attributes differ from LiteLLM's"
+  - sourcePath: environment_variables.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+    status: manual
+    message: "LiteLLM OpenTelemetry log export was not emitted; agentgateway writes access logs to stdout, and frontendPolicies.accessLog.otlp exports them to a collector with its host, protocol, and path. Log records differ from LiteLLM's"
+  - sourcePath: environment_variables.LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS
+    status: manual
+    message: "LiteLLM OpenTelemetry log export was not emitted; agentgateway writes access logs to stdout, and frontendPolicies.accessLog.otlp exports them to a collector with its host, protocol, and path. Log records differ from LiteLLM's"
+  - sourcePath: environment_variables.OTEL_LOGS_EXPORTER
+    status: manual
+    message: "LiteLLM OpenTelemetry log export was not emitted; agentgateway writes access logs to stdout, and frontendPolicies.accessLog.otlp exports them to a collector with its host, protocol, and path. Log records differ from LiteLLM's"
+  - sourcePath: environment_variables.LITELLM_OTEL_INTEGRATION_ENABLE_METRICS
+    status: manual
+    message: "LiteLLM OpenTelemetry metrics export was not emitted; agentgateway does not push OTLP metrics, so scrape /metrics on config.statsAddr instead. Metric names and labels differ from LiteLLM's"
+  - sourcePath: environment_variables.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+    status: manual
+    message: "LiteLLM message content logging was not emitted; agentgateway captures prompt and completion content when a logging or tracing CEL expression (including a filter) reads it, and stores captured content in the database payload table unless frontendPolicies.accessLog.database.llm is metadata. To keep content out, set it to metadata and keep content fields such as llm.prompt, llm.completion, llm.toolCalls, request.body, and response.body out of every logging, tracing, and database expression"
+  - sourcePath: environment_variables.SLACK_WEBHOOK_URL
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: environment_variables.ALERTING_WEBHOOK_URL
+    status: unsupported
+    message: agentgateway has no built-in alerting and LiteLLM alerting was not emitted; alert on agentgateway metrics or exported logs with an external alerting system
+  - sourcePath: environment_variables.LANGFUSE_HOST
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: environment_variables.LANGFUSE_PUBLIC_KEY
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: environment_variables.LANGFUSE_SECRET_KEY
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: environment_variables.DD_SITE
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: environment_variables.LITELLM_DD_AGENT_HOST
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: environment_variables.LITELLM_DD_AGENT_PORT
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: environment_variables.JSON_LOGS
+    status: manual
+    message: LiteLLM json_logs was not emitted; set config.logging.format to json or text manually
+  - sourcePath: "litellm_settings.callbacks[0]"
+    status: manual
+    message: "LiteLLM OpenTelemetry export was not emitted; configure frontendPolicies.tracing with the collector host, protocol, and path, put exporter credentials in its policies, and set randomSampling because unsampled requests are not traced. Span names and attributes differ from LiteLLM's"
+  - sourcePath: "litellm_settings.callbacks[1]"
+    status: manual
+    message: "LiteLLM Prometheus settings were not emitted; agentgateway serves its own metrics without authentication at /metrics on config.statsAddr (port 15020 on all interfaces by default), so restrict who can reach that listener. Metric names and labels differ, so update scrape targets, dashboards, and alert rules manually"
+  - sourcePath: "litellm_settings.success_callback[0]"
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: "litellm_settings.failure_callback[0]"
+    status: unsupported
+    message: "agentgateway does not run LiteLLM callbacks and this one was not emitted. For a logging destination, export OTLP traces with frontendPolicies.tracing or access logs with frontendPolicies.accessLog.otlp to a collector that forwards to it"
+  - sourcePath: "litellm_settings.service_callback[0]"
+    status: manual
+    message: "LiteLLM Prometheus settings were not emitted; agentgateway serves its own metrics without authentication at /metrics on config.statsAddr (port 15020 on all interfaces by default), so restrict who can reach that listener. Metric names and labels differ, so update scrape targets, dashboards, and alert rules manually"
+  - sourcePath: litellm_settings.turn_off_message_logging
+    status: manual
+    message: "LiteLLM message content logging was not emitted; agentgateway captures prompt and completion content when a logging or tracing CEL expression (including a filter) reads it, and stores captured content in the database payload table unless frontendPolicies.accessLog.database.llm is metadata. To keep content out, set it to metadata and keep content fields such as llm.prompt, llm.completion, llm.toolCalls, request.body, and response.body out of every logging, tracing, and database expression"
+  - sourcePath: litellm_settings.json_logs
+    status: manual
+    message: LiteLLM json_logs was not emitted; set config.logging.format to json or text manually
+  - sourcePath: litellm_settings.prometheus_initialize_budget_metrics
+    status: manual
+    message: "LiteLLM Prometheus settings were not emitted; agentgateway serves its own metrics without authentication at /metrics on config.statsAddr (port 15020 on all interfaces by default), so restrict who can reach that listener. Metric names and labels differ, so update scrape targets, dashboards, and alert rules manually"
+  - sourcePath: litellm_settings.custom_prometheus_metadata_labels
+    status: manual
+    message: "LiteLLM Prometheus settings were not emitted; agentgateway serves its own metrics without authentication at /metrics on config.statsAddr (port 15020 on all interfaces by default), so restrict who can reach that listener. Metric names and labels differ, so update scrape targets, dashboards, and alert rules manually"
+  - sourcePath: "litellm_settings.custom_prometheus_metadata_labels[0]"
+    status: manual
+    message: "LiteLLM Prometheus settings were not emitted; agentgateway serves its own metrics without authentication at /metrics on config.statsAddr (port 15020 on all interfaces by default), so restrict who can reach that listener. Metric names and labels differ, so update scrape targets, dashboards, and alert rules manually"
+  - sourcePath: litellm_settings.enable_end_user_cost_tracking_prometheus_only
+    status: manual
+    message: "LiteLLM Prometheus settings were not emitted; agentgateway serves its own metrics without authentication at /metrics on config.statsAddr (port 15020 on all interfaces by default), so restrict who can reach that listener. Metric names and labels differ, so update scrape targets, dashboards, and alert rules manually"
+  - sourcePath: litellm_settings.require_auth_for_metrics_endpoint
+    status: manual
+    message: "LiteLLM require_auth_for_metrics_endpoint was not emitted; agentgateway serves /metrics on config.statsAddr (all interfaces by default) without authentication, so bind statsAddr to a private address; an authenticated proxy in front of it does not block direct connections to the listener"
+  - sourcePath: callback_settings
+    status: manual
+    message: LiteLLM per-callback settings were not emitted; apply the equivalent option where the replacement export is configured
+  - sourcePath: callback_settings.otel
+    status: manual
+    message: LiteLLM per-callback settings were not emitted; apply the equivalent option where the replacement export is configured
+  - sourcePath: callback_settings.otel.message_logging
+    status: manual
+    message: "LiteLLM message content logging was not emitted; agentgateway captures prompt and completion content when a logging or tracing CEL expression (including a filter) reads it, and stores captured content in the database payload table unless frontendPolicies.accessLog.database.llm is metadata. To keep content out, set it to metadata and keep content fields such as llm.prompt, llm.completion, llm.toolCalls, request.body, and response.body out of every logging, tracing, and database expression"

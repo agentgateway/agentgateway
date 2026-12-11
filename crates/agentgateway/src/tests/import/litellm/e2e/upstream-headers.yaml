@@ -1,0 +1,9 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_base: os.environ/UPSTREAM_PRIMARY
+    api_key: upstream-key
+    organization: org-e2e
+    extra_headers:
+      X-Team: e2e

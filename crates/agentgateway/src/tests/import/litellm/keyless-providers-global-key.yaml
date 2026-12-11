@@ -1,0 +1,14 @@
+model_list:
+- model_name: mistral
+  litellm_params:
+    model: mistral/mistral-small-latest
+- model_name: gemini
+  litellm_params:
+    model: gemini/gemini-2.0-flash
+    api_key: os.environ/TEAM_GEMINI_KEY
+- model_name: groq
+  litellm_params:
+    model: groq/llama-3.1-8b-instant
+    api_key: ""
+litellm_settings:
+  api_key: os.environ/LITELLM_GLOBAL_KEY

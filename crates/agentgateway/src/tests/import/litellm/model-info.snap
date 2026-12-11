@@ -1,0 +1,456 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/model-info.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - id: chat-primary
+        name: imported/litellm/chat/1
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - id: "42"
+        name: imported/litellm/chat/2
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
+      - name: plain
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: imported/litellm/shared/1
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4.1
+          apiKey: $OPENAI_API_KEY
+      - name: imported/litellm/shared/2
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4.1-mini
+          apiKey: $OPENAI_API_KEY
+      - name: flag
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: flag-quoted
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - id: "False"
+        name: "off"
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: from-environment
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: dollar
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: named-like-plain
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - id: kept-id
+        name: kept
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: indexed-like-plain
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: leading-zero
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: yaml-boolean
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - id: "1e3"
+        name: quoted-exponent
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: null-id
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+    virtualModels:
+      - name: chat
+        routing:
+          weighted:
+            targets:
+              - model: imported/litellm/chat/1
+                weight: 1
+              - model: imported/litellm/chat/2
+                weight: 1
+      - name: shared
+        routing:
+          weighted:
+            targets:
+              - model: imported/litellm/shared/1
+                weight: 1
+              - model: imported/litellm/shared/2
+                weight: 1
+findings:
+  - sourcePath: "model_list[0].model_info.id"
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
+  - sourcePath: "model_list[0].model_info.access_groups"
+    status: manual
+    message: "LiteLLM model access groups were not converted; no authorization was emitted, so access to this model is not limited to those groups"
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_info.id"
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
+  - sourcePath: "model_list[1].model_info.base_model"
+    status: manual
+    message: LiteLLM model metadata requires manual review and was not emitted
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[2].model_info.id"
+    status: unsupported
+    message: LiteLLM deployment id must be a string or an integer; LiteLLM does not load this deployment and it was not emitted
+  - sourcePath: "model_list[2].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].model_info.id"
+    status: manual
+    message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for plain
+  - sourcePath: "model_list[4].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"same-id\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for shared
+  - sourcePath: "model_list[5].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"same-id\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[5].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[5]"
+    status: exact
+    message: Imported model deployment for shared
+  - sourcePath: "model_list[6].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"True\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[6].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[6]"
+    status: exact
+    message: Imported model deployment for flag
+  - sourcePath: "model_list[7].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"True\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[7].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[7].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[7]"
+    status: exact
+    message: Imported model deployment for flag-quoted
+  - sourcePath: "model_list[8].model_info.id"
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
+  - sourcePath: "model_list[8].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[8].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[8]"
+    status: exact
+    message: Imported model deployment for off
+  - sourcePath: "model_list[9].model_info.id"
+    status: manual
+    message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
+  - sourcePath: "model_list[9].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[9].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[9]"
+    status: exact
+    message: Imported model deployment for from-environment
+  - sourcePath: "model_list[10].model_info.id"
+    status: manual
+    message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
+  - sourcePath: "model_list[10].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[10].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[10]"
+    status: exact
+    message: Imported model deployment for dollar
+  - sourcePath: "model_list[11].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"plain\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[11].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[11].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[11].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[11]"
+    status: exact
+    message: Imported model deployment for named-like-plain
+  - sourcePath: "model_list[12].model_info.id"
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
+  - sourcePath: "model_list[12].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[12].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[12].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[12]"
+    status: exact
+    message: Imported model deployment for kept
+  - sourcePath: "model_list[13].model_info.id"
+    status: manual
+    message: LiteLLM deployment id was not emitted because its deployment was not emitted
+  - sourcePath: "model_list[13].litellm_params.model"
+    status: unsupported
+    message: "LiteLLM provider \"unknown\" is not supported by this importer"
+  - sourcePath: "model_list[13].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[14].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"plain:0\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[14].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[14].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[14].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[14]"
+    status: exact
+    message: Imported model deployment for indexed-like-plain
+  - sourcePath: "model_list[15].model_info.id"
+    status: manual
+    message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
+  - sourcePath: "model_list[15].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[15].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[15].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[15]"
+    status: exact
+    message: Imported model deployment for leading-zero
+  - sourcePath: "model_list[16].model_info.id"
+    status: manual
+    message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
+  - sourcePath: "model_list[16].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[16].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[16].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[16]"
+    status: exact
+    message: Imported model deployment for yaml-boolean
+  - sourcePath: "model_list[17].model_info.id"
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
+  - sourcePath: "model_list[17].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[17].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[17].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[17]"
+    status: exact
+    message: Imported model deployment for quoted-exponent
+  - sourcePath: "model_list[18].model_info.id"
+    status: unsupported
+    message: LiteLLM deployment id reads as a float and this deployment was not emitted; LiteLLM rejects float ids but loads forms such as 1e3 as strings
+  - sourcePath: "model_list[18].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[18].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[18].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[19].model_info.id"
+    status: unsupported
+    message: LiteLLM deployment id reads as a float and this deployment was not emitted; LiteLLM rejects float ids but loads forms such as 1e3 as strings
+  - sourcePath: "model_list[19].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[19].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[19].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[19].model_info.mode"
+    status: manual
+    message: "LiteLLM mode \"chat\" was not evaluated because the deployment was not emitted"
+  - sourcePath: "model_list[20].model_info.id"
+    status: manual
+    message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
+  - sourcePath: "model_list[20].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[20].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[20].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[20]"
+    status: exact
+    message: Imported model deployment for null-id
+  - sourcePath: "model_list[21].model_info.id"
+    status: manual
+    message: LiteLLM deployment id was not emitted because its deployment was not emitted
+  - sourcePath: "model_list[21].model_info.mode"
+    status: manual
+    message: "LiteLLM sends chat requests for provider azure to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API, but the model was not emitted"
+  - sourcePath: "model_list[21].model_name"
+    status: manual
+    message: "Mapped to the public agentgateway model name, but the model was not emitted"
+  - sourcePath: "model_list[21].litellm_params.model"
+    status: manual
+    message: "Mapped to agentgateway provider \"azure\", but the model was not emitted"
+  - sourcePath: "model_list[21].litellm_params.api_version"
+    status: manual
+    message: "Mapped to agentgateway model params, but the model was not emitted"
+  - sourcePath: "model_list[21].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM endpoint for \"azure/gpt-4o\" cannot be derived from api_base as an agentgateway Azure resource; the model was not emitted"

@@ -1,0 +1,16 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: os.environ/CHAT_MODEL
+    api_base: os.environ/CHAT_API_BASE
+    api_key: os.environ/CHAT_API_KEY
+    max_tokens: 1000
+  model_info:
+    mode: chat
+- model_name: plain
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: empty
+  litellm_params:
+    model: os.environ/

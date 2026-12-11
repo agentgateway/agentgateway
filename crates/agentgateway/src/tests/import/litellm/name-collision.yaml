@@ -1,0 +1,10 @@
+model_list:
+- model_name: team/chat
+  litellm_params:
+    model: openai/gpt-4o
+- model_name: team-chat
+  litellm_params:
+    model: openai/gpt-4o-mini
+- model_name: team-chat
+  litellm_params:
+    model: anthropic/claude-haiku-4

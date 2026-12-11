@@ -1,0 +1,11 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+- model_name: chat-with-key
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/TEAM_OPENAI_API_KEY
+litellm_settings:
+  api_key: ""
+  openai_key: os.environ/SHARED_OPENAI_KEY

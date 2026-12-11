@@ -1,0 +1,35 @@
+model_list:
+- model_name: bedrock-ambient
+  litellm_params:
+    model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
+    aws_region_name: us-east-1
+- model_name: bedrock-static-keys
+  litellm_params:
+    model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
+    aws_region_name: us-east-1
+    aws_access_key_id: os.environ/BEDROCK_ACCESS_KEY_ID
+    aws_secret_access_key: os.environ/BEDROCK_SECRET_ACCESS_KEY
+- model_name: bedrock-session-credentials
+  litellm_params:
+    model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
+    aws_region_name: us-east-1
+    aws_access_key_id: os.environ/BEDROCK_ACCESS_KEY_ID
+    aws_secret_access_key: os.environ/BEDROCK_SECRET_ACCESS_KEY
+    aws_session_token: os.environ/BEDROCK_SESSION_TOKEN
+- model_name: bedrock-role
+  litellm_params:
+    model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
+    aws_region_name: us-east-1
+    aws_role_name: arn:aws:iam::123456789012:role/bedrock-caller
+- model_name: bedrock-role-options
+  litellm_params:
+    model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
+    aws_region_name: us-east-1
+    aws_role_name: arn:aws:iam::123456789012:role/bedrock-caller
+    aws_session_name: litellm-import
+    aws_external_id: import-external-id
+environment_variables:
+  AWS_SESSION_TOKEN: os.environ/LITELLM_SESSION_TOKEN
+  AWS_SESSION_NAME: null
+  AWS_EXTERNAL_ID: env-external-id
+  AWS_SESSION_TAGS: '[{"Key": "team", "Value": "platform"}]'

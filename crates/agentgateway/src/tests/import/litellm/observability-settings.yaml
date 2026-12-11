@@ -1,0 +1,51 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+litellm_settings:
+  callbacks:
+  - otel
+  - prometheus
+  success_callback:
+  - langfuse
+  failure_callback:
+  - langfuse
+  service_callback:
+  - prometheus_system
+  turn_off_message_logging: true
+  json_logs: true
+  prometheus_initialize_budget_metrics: true
+  custom_prometheus_metadata_labels:
+  - metadata.team
+  enable_end_user_cost_tracking_prometheus_only: true
+  require_auth_for_metrics_endpoint: true
+callback_settings:
+  otel:
+    message_logging: false
+general_settings:
+  alerting:
+  - slack
+  alerting_threshold: 300
+  alert_types:
+  - llm_exceptions
+  - llm_too_slow
+  alert_to_webhook_url:
+    llm_exceptions: http://localhost:8080/slack
+environment_variables:
+  OTEL_EXPORTER: otlp_http
+  OTEL_ENDPOINT: http://localhost:4318
+  OTEL_HEADERS: authorization=Bearer example
+  OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://localhost:4318/v1/logs
+  LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS: "true"
+  OTEL_LOGS_EXPORTER: console
+  LITELLM_OTEL_INTEGRATION_ENABLE_METRICS: "true"
+  OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "true"
+  SLACK_WEBHOOK_URL: http://localhost:8080/slack
+  ALERTING_WEBHOOK_URL: http://localhost:8080/slack
+  LANGFUSE_HOST: http://localhost:3000
+  LANGFUSE_PUBLIC_KEY: pk-example
+  LANGFUSE_SECRET_KEY: sk-example
+  DD_SITE: datadoghq.com
+  LITELLM_DD_AGENT_HOST: localhost
+  LITELLM_DD_AGENT_PORT: "10518"
+  JSON_LOGS: "true"

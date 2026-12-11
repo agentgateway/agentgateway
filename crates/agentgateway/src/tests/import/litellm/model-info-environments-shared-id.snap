@@ -1,0 +1,150 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/model-info-environments-shared-id.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - id: chat-primary
+        name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - id: open-primary
+        name: open
+        provider: openAI
+        params:
+          model: gpt-4.1-mini
+          apiKey: $OPENAI_API_KEY
+      - name: imported/litellm/both/1
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4.1-nano
+          apiKey: $OPENAI_API_KEY
+      - name: imported/litellm/both/2
+        visibility: internal
+        provider: openAI
+        params:
+          model: gpt-4.1-nano
+          apiKey: $OPENAI_API_KEY
+    virtualModels:
+      - name: both
+        routing:
+          weighted:
+            targets:
+              - model: imported/litellm/both/1
+                weight: 1
+              - model: imported/litellm/both/2
+                weight: 1
+findings:
+  - sourcePath: "model_list[0].model_info.id"
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
+  - sourcePath: "model_list[0].model_info.supported_environments"
+    status: exact
+    message: "LITELLM_ENVIRONMENT is \"production\" in this file and the deployment supports it"
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_info.id"
+    status: manual
+    message: LiteLLM deployment id was not emitted because its deployment was not emitted
+  - sourcePath: "model_list[1].model_info.supported_environments"
+    status: exact
+    message: "LITELLM_ENVIRONMENT is \"production\" in this file, which is not one of the deployment's supported environments; LiteLLM does not load this deployment and it was not emitted"
+  - sourcePath: "model_list[1].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].model_info.id"
+    status: manual
+    message: LiteLLM deployment id was not emitted because its deployment was not emitted
+  - sourcePath: "model_list[2].model_info.supported_environments"
+    status: unsupported
+    message: "LiteLLM supported_environments is not a list of development, staging or production; LiteLLM does not load this deployment and it was not emitted"
+  - sourcePath: "model_list[2].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].model_info.id"
+    status: approximate
+    message: LiteLLM deployment id maps to the agentgateway model id; requests addressed to the deployment id and the x-litellm-model-id response header are not preserved
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for open
+  - sourcePath: "model_list[4].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"both-active\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[4].model_info.supported_environments"
+    status: exact
+    message: "LITELLM_ENVIRONMENT is \"production\" in this file and the deployment supports it"
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for both
+  - sourcePath: "model_list[5].model_info.id"
+    status: manual
+    message: "LiteLLM deployment id \"both-active\" conflicts with the id or name of another imported model and was not emitted"
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[5].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[5]"
+    status: exact
+    message: Imported model deployment for both
+  - sourcePath: environment_variables.LITELLM_ENVIRONMENT
+    status: manual
+    message: Requires manual review and was not emitted

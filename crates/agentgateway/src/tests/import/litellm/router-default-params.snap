@@ -1,0 +1,128 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/router-default-params.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+        defaults:
+          temperature: 0.4
+          top_p: 0.9
+          seed: $DEFAULT_SEED
+      - name: plain
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
+        defaults:
+          temperature: 0.4
+          seed: $DEFAULT_SEED
+      - name: dropped
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
+        defaults:
+          seed: $DEFAULT_SEED
+      - name: gemini
+        provider: gemini
+        params:
+          model: gemini-2.0-flash
+          apiKey: $GEMINI_API_KEY
+        defaults:
+          temperature: 0.4
+          seed: $DEFAULT_SEED
+findings:
+  - sourcePath: router_settings.default_litellm_params.temperature
+    status: approximate
+    message: "Mapped to a request default; agentgateway also adds it as a top-level field to native Gemini generateContent requests, where LiteLLM leaves it out"
+  - sourcePath: router_settings.default_litellm_params.top_p
+    status: exact
+    message: A null LiteLLM request default sets nothing and was not emitted
+  - sourcePath: router_settings.default_litellm_params.max_tokens
+    status: manual
+    message: "agentgateway would reject or alter this request default, so it was not emitted"
+  - sourcePath: router_settings.default_litellm_params.seed
+    status: approximate
+    message: "Mapped to a request default; LiteLLM sends the environment value as a string, while agentgateway substitutes it into the configuration where it takes its YAML type"
+  - sourcePath: router_settings.default_litellm_params.user
+    status: manual
+    message: LiteLLM parameter requires manual review and was not emitted
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[0].litellm_params.temperature"
+    status: manual
+    message: "Shadowed by router_settings.default_litellm_params.temperature, which LiteLLM applies ahead of deployment values; the deployment value was not emitted"
+  - sourcePath: "model_list[0].litellm_params.max_tokens"
+    status: manual
+    message: "Shadowed by router_settings.default_litellm_params.max_tokens, which LiteLLM applies ahead of deployment values; the deployment value was not emitted"
+  - sourcePath: "model_list[0].litellm_params.top_p"
+    status: exact
+    message: Mapped to a request default
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for plain
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[2].litellm_params.additional_drop_params[0]"
+    status: manual
+    message: "LiteLLM removes router_settings.default_litellm_params.temperature from this deployment's requests, so it was not emitted for this model"
+  - sourcePath: "model_list[2].litellm_params.additional_drop_params"
+    status: manual
+    message: "LiteLLM parameter dropping has no agentgateway equivalent and was not emitted; agentgateway does not check request parameters, including emitted defaults, against what the upstream model supports"
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for dropped
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"gemini\""
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for gemini
