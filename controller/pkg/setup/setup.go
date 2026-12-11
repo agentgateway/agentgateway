@@ -191,6 +191,7 @@ func (s *setup) Start(ctx context.Context) error {
 	mgrOpts := s.CtrlMgrOptions(ctx)
 
 	metrics.SetRegistry(s.GlobalSettings.EnableBuiltinDefaultMetrics, nil)
+	metrics.RegisterRESTClientMetrics()
 	metrics.SetActive(!(mgrOpts.Metrics.BindAddress == "" || mgrOpts.Metrics.BindAddress == "0"))
 
 	mgr, err := ctrl.NewManager(s.RestConfig, *mgrOpts)
