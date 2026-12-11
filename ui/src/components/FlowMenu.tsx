@@ -400,7 +400,9 @@ export function useFlow(loadConfig = false) {
 	async function start(next: Flow) {
 		// Starting the active goal again resumes it.
 		const visited = stored?.id === next.id ? stored.visited : [];
-		const first = flowProgress(next, config, visited).next;
+		// A goal done before, but not the active one, opens as done.
+		const first =
+			stored?.id !== next.id && complete(next) ? -1 : flowProgress(next, config, visited).next;
 		// A goal that is already done shows as done on its first page, with no form open.
 		const target = first === -1 ? { to: next.steps[0].to } : stepTarget(next.steps[first]);
 		if (!(await ensureSurface(next.surface)) || !(await go(target))) return;
@@ -441,7 +443,6 @@ export function useFlow(loadConfig = false) {
 		active: stored?.id,
 		available,
 		shown,
-		finishedIds,
 		complete,
 		suggested: (exclude?: string) =>
 			suggestedFlows(config, finishedIds, exclude).filter(item => item.id !== stored?.id),
@@ -455,13 +456,12 @@ export function useFlow(loadConfig = false) {
 
 /** The goals on Home: cards by stage on first run, or a row of suggestions. */
 export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useFlow> }) {
-	const { config, enable, start, complete, suggested, shown, finishedIds } = props.flow;
+	const { config, enable, start, complete, suggested, shown } = props.flow;
 	if (props.compact) {
 		// Goals wait for the config, so done ones never flash in; the row keeps its height.
 		const next = config ? suggested().slice(0, 3) : [];
-		// With every goal done, the header still lists them. While loading, past walks tell.
-		const allDone = config ? !next.length : shown.every(item => finishedIds.includes(item.id));
-		if (allDone) return null;
+		// With every goal done, the header still lists them.
+		if (config && !next.length) return null;
 		return (
 			<section className="flow-menu compact" aria-label="Up next">
 				<strong>
@@ -547,9 +547,12 @@ function FlowSteps(props: { id?: string; flow: Flow; done: boolean[] }) {
 
 /** Opens the goals panel; it carries the goals icon so suggestions point back to it. */
 export function ViewGoalsButton() {
-	const open = useSyncExternalStore(subscribe, () => panelOpen);
+	const ref = useRef<HTMLButtonElement>(null);
+	// Expanded only when this button opened the panel.
+	const open = useSyncExternalStore(subscribe, () => panelOpen && panelOpener === ref.current);
 	return (
 		<Button
+			ref={ref}
 			className="view-goals-button"
 			size="small"
 			type="text"
@@ -580,7 +583,7 @@ export function GoalsButton() {
 	const trigger = useRef<HTMLButtonElement>(null);
 	const ref = useDismissiblePopover<HTMLDivElement>(open, () => {
 		setGoalsOpen(false);
-		(panelOpener?.isConnected ? panelOpener : trigger.current)?.focus();
+		(panelOpener?.isConnected ? panelOpener : trigger.current)?.focus({ preventScroll: true });
 	});
 	// The config loads up front, so the goals are ready when the panel opens.
 	const flow = useFlow(true);

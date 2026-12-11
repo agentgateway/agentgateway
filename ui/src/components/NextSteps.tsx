@@ -114,9 +114,11 @@ export function NextSteps(props: {
 				<span className="next-steps-label">Next</span>
 				{nextStep?.to === pathname && !(nextStep.hash || nextStep.search) ? (
 					// Nothing to open on this page, so the hint says what to do.
-					<span className="next-steps-hint">
-						<strong>{nextStep.label}</strong> {nextStep.hint}
-					</span>
+					nextStep.hint ? (
+						<span className="next-steps-hint">
+							<strong>{nextStep.label}</strong> {nextStep.hint}
+						</span>
+					) : null
 				) : nextStep?.to === pathname ? (
 					<Button
 						size="small"
@@ -191,9 +193,13 @@ export function FlowBanner(props: { saved?: string }) {
 	const { flow, progress } = useFlow();
 	const [showSuggestions] = useSuggestions();
 	const pathname = useRouterState({ select: state => state.location.pathname });
+	// Pages open and close their forms through the URL, which the router tracks.
+	const search = useRouterState({ select: state => state.location.searchStr });
+	const hash = useRouterState({ select: state => state.location.hash });
 	const here = progress ? flow?.steps[progress.next] : undefined;
 	// Hidden while the next step's form is open on this page; the form is the guide.
-	if (!showSuggestions || !flow || !progress || (here?.to === pathname && formOpen(here))) {
+	const hidden = here?.to === pathname && formOpen(here, search, hash);
+	if (!showSuggestions || !flow || !progress || hidden) {
 		return props.saved ? <StatusBanner state="ok" title={props.saved} /> : null;
 	}
 	return (
@@ -206,12 +212,12 @@ export function FlowBanner(props: { saved?: string }) {
 }
 
 // Whether the URL opens the step's form; pages read it from the hash or the search.
-function formOpen(step: FlowStep) {
+function formOpen(step: FlowStep, search: string, hash: string) {
 	if (step.hint || !(step.hash || step.search)) return false;
-	const url = new URL(window.location.href);
+	const params = new URLSearchParams(search);
 	return (
-		(!step.hash || url.hash === `#${step.hash}`) &&
-		Object.entries(step.search ?? {}).every(([name, value]) => url.searchParams.get(name) === value)
+		(!step.hash || hash === step.hash) &&
+		Object.entries(step.search ?? {}).every(([name, value]) => params.get(name) === value)
 	);
 }
 
