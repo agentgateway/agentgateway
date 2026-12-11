@@ -177,6 +177,11 @@ jobs:
         persist-credentials: false
     - name: Set up controller toolchain
       uses: ./.github/actions/controller-build-cache
+    - name: Cache golangci-lint-custom
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: controller/_output/golangci-lint-custom
+        key: golangci-lint-custom-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'controller/.custom-gcl.yml') }}
     - name: Lint
       run: make -C controller analyze
     - name: go mod tidy
