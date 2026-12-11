@@ -3237,6 +3237,43 @@ pub enum TrafficPolicy {
 	CORS(RequestPolicy<http::cors::Cors>),
 }
 
+impl TrafficPolicy {
+	// TODO can we derive this somehow?
+	pub fn kind_name(&self) -> &'static str {
+		match self {
+			TrafficPolicy::Timeout(_) => "timeout",
+			TrafficPolicy::Retry(_) => "retry",
+			TrafficPolicy::Delay(_) => "delay",
+			TrafficPolicy::AI(_) => "ai",
+			TrafficPolicy::Authorization(_) => "authorization",
+			TrafficPolicy::LocalRateLimit(_) => "localRateLimit",
+			TrafficPolicy::ConcurrencyLimit(_) => "concurrencyLimit",
+			TrafficPolicy::RemoteRateLimit(_) => "remoteRateLimit",
+			TrafficPolicy::ExtAuthz(_) => "extAuthz",
+			TrafficPolicy::SubstrateEgress(_) => "substrateEgress",
+			TrafficPolicy::SubstrateIngress(_) => "substrateIngress",
+			TrafficPolicy::ExtProc(_) => "extProc",
+			TrafficPolicy::JwtAuth(_) => "jwt",
+			TrafficPolicy::Oidc(_) => "oidc",
+			TrafficPolicy::BasicAuth(_) => "basicAuth",
+			TrafficPolicy::APIKey(_) => "apiKey",
+			TrafficPolicy::Budget(_) => "budget",
+			TrafficPolicy::Transformation(_) => "transformation",
+			TrafficPolicy::Csrf(_) => "csrf",
+			TrafficPolicy::RequestHeaderModifier(_) => "requestHeaderModifier",
+			TrafficPolicy::ResponseHeaderModifier(_) => "responseHeaderModifier",
+			TrafficPolicy::RequestRedirect(_) => "requestRedirect",
+			TrafficPolicy::UrlRewrite(_) => "urlRewrite",
+			TrafficPolicy::HostRewrite(_) => "hostRewrite",
+			TrafficPolicy::RequestMirror(_) => "requestMirror",
+			TrafficPolicy::DirectResponse(_) => "directResponse",
+			TrafficPolicy::Buffer(_) => "buffer",
+			TrafficPolicy::Compression(_) => "compression",
+			TrafficPolicy::CORS(_) => "cors",
+		}
+	}
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BackendTrafficPolicy {

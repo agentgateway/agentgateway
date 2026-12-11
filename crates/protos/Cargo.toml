@@ -11,16 +11,21 @@ path = "src/lib.rs"
 [features]
 # Fake spiffe socket server for testing. Enabled via agentgateway's dev-dependencies; not for production.
 spiffe-test-server = []
+# Parse xDS resources from protojson (controller golden format). Tests only; not for production.
+xds-json = ["dep:prost-reflect", "dep:serde_json"]
 
 [dependencies]
 prost.workspace = true
+prost-reflect = { workspace = true, optional = true, features = ["serde"] }
 prost-types.workspace = true
 prost-wkt-types.workspace = true
+serde_json = { workspace = true, optional = true }
 tonic.workspace = true
 tonic-prost.workspace = true
 
 [build-dependencies]
 anyhow.workspace = true
+prost.workspace = true
 prost-build.workspace = true
 protox.workspace = true
 tonic-prost-build.workspace = true

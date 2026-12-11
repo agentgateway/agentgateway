@@ -24,7 +24,7 @@ use crate::llm::policy::ResponseGuard;
 use crate::mcp::McpAuthorizationSet;
 use crate::proxy::dtrace;
 use crate::proxy::httpproxy::PolicyClient;
-use crate::store::{BackendPolicy, HasExpressions, PolicyExpressions, RequestPolicy};
+use crate::store::{BackendPolicy, HasExpressions, MergeOutcome, PolicyExpressions, RequestPolicy};
 use crate::types::agent::{
 	A2aPolicy, Backend, BackendKey, BackendTargetRef, BackendTrafficPolicy, BackendWithPolicies,
 	Bind, BindKey, BindProtocol, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener,
@@ -624,6 +624,45 @@ pub struct RoutePath<'a> {
 	pub route_inlines: Vec<&'a [TrafficPolicy]>,
 }
 
+/// Policy kind -> keys of the policies that supplied it ("inline" for inline policies).
+pub type PolicySources = BTreeMap<&'static str, Vec<PolicyKey>>;
+
+#[derive(Debug, Clone, Copy)]
+struct PolicyCandidate<'a> {
+	key: Option<&'a PolicyKey>,
+	inheritance: PolicyInheritance,
+	policy: &'a TrafficPolicy,
+}
+
+/// Records which policy supplied each field while policies are merged.
+trait PolicySourceRecorder {
+	fn record(&mut self, candidate: PolicyCandidate<'_>, outcome: MergeOutcome);
+}
+
+/// No-op for traffic path.
+impl PolicySourceRecorder for () {
+	fn record(&mut self, _: PolicyCandidate<'_>, _: MergeOutcome) {}
+}
+
+impl PolicySourceRecorder for PolicySources {
+	fn record(&mut self, candidate: PolicyCandidate<'_>, outcome: MergeOutcome) {
+		let source = || {
+			candidate
+				.key
+				.cloned()
+				.unwrap_or_else(|| strng::literal!("inline"))
+		};
+		let kind = candidate.policy.kind_name();
+		match outcome {
+			MergeOutcome::Replaced => {
+				self.insert(kind, vec![source()]);
+			},
+			MergeOutcome::Appended => self.entry(kind).or_default().push(source()),
+			MergeOutcome::Skipped => {},
+		}
+	}
+}
+
 impl Store {
 	fn bind_listener_single(address: std::net::SocketAddr) -> anyhow::Result<StdTcpListener> {
 		let listener =
@@ -1063,7 +1102,30 @@ impl Store {
 	}
 
 	pub fn route_policies(&self, path: &RoutePath<'_>) -> RoutePolicies {
-		let listener_name = &path.listener;
+		self.route_policies_recorded(path, &mut ())
+	}
+
+	fn route_policy_sources(&self, path: &RoutePath<'_>) -> PolicySources {
+		let mut sources = PolicySources::new();
+		self.route_policies_recorded(path, &mut sources);
+		sources
+	}
+
+	fn route_policy_candidates<'a>(
+		&'a self,
+		path: &RoutePath<'a>,
+	) -> impl Iterator<Item = PolicyCandidate<'a>> + use<'a> {
+		let listener_name = path.listener;
+		let service = path.service;
+		let attached = |p: &'a Arc<TargetedPolicy>| {
+			p.policy
+				.as_traffic_route_phase()
+				.map(|policy| PolicyCandidate {
+					key: Some(&p.key),
+					inheritance: p.inheritance,
+					policy,
+				})
+		};
 
 		// Route policy fields are merged with last-writer-wins semantics. Visit policies at
 		// each attachment level newest first so the oldest policy is applied last and wins.
@@ -1072,183 +1134,130 @@ impl Store {
 			route_rules.extend(
 				self
 					.policies_for_target_newest_first(&route.as_route_target_ref())
-					.filter_map(|p| {
-						p.policy
-							.as_traffic_route_phase()
-							.map(|inner| (p.inheritance, inner))
-					}),
+					.filter_map(attached),
 			);
 			route_rules.extend(
 				self
 					.policies_for_target_newest_first(&route.as_route_rule_target_ref())
-					.filter_map(|p| {
-						p.policy
-							.as_traffic_route_phase()
-							.map(|inner| (p.inheritance, inner))
-					}),
+					.filter_map(attached),
 			);
 			if let Some(inline) = path.route_inlines.get(idx) {
-				route_rules.extend(inline.iter().map(|p| (PolicyInheritance::Default, p)));
+				route_rules.extend(inline.iter().map(|policy| PolicyCandidate {
+					key: None,
+					inheritance: PolicyInheritance::Default,
+					policy,
+				}));
 			}
 		}
 
-		let shared_rules =
-			self
-				.policies_for_target_newest_first(&listener_name.as_gateway_target_ref())
-				.chain(
-					listener_name
-						.as_listenerset_target_ref()
-						.into_iter()
-						.flat_map(|target| self.policies_for_target_newest_first(&target)),
-				)
-				.chain(
-					listener_name
-						.as_listenerset_listener_target_ref()
-						.into_iter()
-						.flat_map(|target| self.policies_for_target_newest_first(&target)),
-				)
-				.chain(self.policies_for_target_newest_first(&listener_name.as_listener_target_ref()))
-				.chain(path.service.into_iter().flat_map(|service| {
-					self.policies_for_target_newest_first(&service.as_policy_target_ref())
-				}))
-				.filter_map(|p| {
-					p.policy
-						.as_traffic_route_phase()
-						.map(|inner| (p.inheritance, inner))
-				});
+		let shared_rules = self
+			.policies_for_target_newest_first(&listener_name.as_gateway_target_ref())
+			.chain(
+				listener_name
+					.as_listenerset_target_ref()
+					.into_iter()
+					.flat_map(move |target| self.policies_for_target_newest_first(&target)),
+			)
+			.chain(
+				listener_name
+					.as_listenerset_listener_target_ref()
+					.into_iter()
+					.flat_map(move |target| self.policies_for_target_newest_first(&target)),
+			)
+			.chain(self.policies_for_target_newest_first(&listener_name.as_listener_target_ref()))
+			.chain(service.into_iter().flat_map(move |service| {
+				self.policies_for_target_newest_first(&service.as_policy_target_ref())
+			}))
+			.filter_map(attached);
 
-		let rules = shared_rules.chain(route_rules);
+		shared_rules.chain(route_rules)
+	}
 
+	fn route_policies_recorded(
+		&self,
+		path: &RoutePath<'_>,
+		rec: &mut impl PolicySourceRecorder,
+	) -> RoutePolicies {
 		let mut authz = Vec::new();
 		let mut authz_locked = false;
 		let mut pol = RoutePolicies::default();
-		for (inheritance, rule) in rules {
-			let lock_inheritance = inheritance == PolicyInheritance::Override;
-			match rule {
-				TrafficPolicy::LocalRateLimit(p) => {
-					pol
-						.local_rate_limit
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ConcurrencyLimit(p) => {
-					pol
-						.concurrency_limit
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ExtProc(p) => {
-					pol.ext_proc.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::RemoteRateLimit(p) => {
-					pol
-						.remote_rate_limit
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::JwtAuth(p) => {
-					pol.jwt.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::Oidc(p) => {
-					pol.oidc.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::BasicAuth(p) => {
-					pol.basic_auth.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::APIKey(p) => {
-					pol.api_key.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::Budget(p) => {
-					pol.budget.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::Transformation(p) => {
-					pol
-						.transformation
-						.merge_with_inheritance(p, lock_inheritance);
-				},
+		for candidate in self.route_policy_candidates(path) {
+			let lock_inheritance = candidate.inheritance == PolicyInheritance::Override;
+			let outcome = match candidate.policy {
+				TrafficPolicy::LocalRateLimit(p) => pol
+					.local_rate_limit
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ConcurrencyLimit(p) => pol
+					.concurrency_limit
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ExtAuthz(p) => pol.ext_authz.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ExtProc(p) => pol.ext_proc.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::RemoteRateLimit(p) => pol
+					.remote_rate_limit
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::JwtAuth(p) => pol.jwt.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::Oidc(p) => pol.oidc.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::BasicAuth(p) => pol.basic_auth.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::APIKey(p) => pol.api_key.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::Budget(p) => pol.budget.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::Transformation(p) => pol
+					.transformation
+					.merge_with_inheritance(p, lock_inheritance),
 				TrafficPolicy::Authorization(p) => {
-					if !authz_locked {
+					if authz_locked {
+						MergeOutcome::Skipped
+					} else {
 						authz.push(p.clone().0);
 						authz_locked = lock_inheritance;
+						MergeOutcome::Appended
 					}
 				},
-				TrafficPolicy::AI(p) => {
-					pol
-						.llm
-						.merge_with_inheritance(&RequestPolicy::single_arc(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::Csrf(p) => {
-					pol.csrf.merge_with_inheritance(p, lock_inheritance);
-				},
+				TrafficPolicy::AI(p) => pol
+					.llm
+					.merge_with_inheritance(&RequestPolicy::single_arc(p.clone()), lock_inheritance),
+				TrafficPolicy::Csrf(p) => pol.csrf.merge_with_inheritance(p, lock_inheritance),
 
-				TrafficPolicy::Timeout(p) => {
-					pol
-						.timeout
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::Retry(p) => {
-					pol
-						.retry
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::Delay(p) => {
-					pol
-						.delay
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::RequestHeaderModifier(p) => {
-					pol
-						.request_header_modifier
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ResponseHeaderModifier(p) => {
-					pol
-						.response_header_modifier
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::RequestRedirect(p) => {
-					pol
-						.request_redirect
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::UrlRewrite(p) => {
-					pol.url_rewrite.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::HostRewrite(p) => {
-					pol
-						.hostname_rewrite
-						.merge_with_inheritance(&RequestPolicy::single(*p), lock_inheritance);
-				},
-				TrafficPolicy::RequestMirror(p) => {
-					pol
-						.request_mirror
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::DirectResponse(p) => {
-					pol
-						.direct_response
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::CORS(p) => {
-					pol.cors.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::Buffer(p) => {
-					pol.buffer.merge_with_inheritance(p, lock_inheritance);
-				},
+				TrafficPolicy::Timeout(p) => pol
+					.timeout
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::Retry(p) => pol
+					.retry
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::Delay(p) => pol
+					.delay
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::RequestHeaderModifier(p) => pol
+					.request_header_modifier
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ResponseHeaderModifier(p) => pol
+					.response_header_modifier
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::RequestRedirect(p) => pol
+					.request_redirect
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::UrlRewrite(p) => pol.url_rewrite.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::HostRewrite(p) => pol
+					.hostname_rewrite
+					.merge_with_inheritance(&RequestPolicy::single(*p), lock_inheritance),
+				TrafficPolicy::RequestMirror(p) => pol
+					.request_mirror
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::DirectResponse(p) => pol
+					.direct_response
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::CORS(p) => pol.cors.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::Buffer(p) => pol.buffer.merge_with_inheritance(p, lock_inheritance),
 				TrafficPolicy::Compression(p) => {
-					pol.compression.merge_with_inheritance(p, lock_inheritance);
+					pol.compression.merge_with_inheritance(p, lock_inheritance)
 				},
-				TrafficPolicy::SubstrateIngress(p) => {
-					pol
-						.substrate_ingress
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::SubstrateEgress(p) => {
-					pol
-						.substrate_egress
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-			}
+				TrafficPolicy::SubstrateIngress(p) => pol
+					.substrate_ingress
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::SubstrateEgress(p) => pol
+					.substrate_egress
+					.merge_with_inheritance(p, lock_inheritance),
+			};
+			rec.record(candidate, outcome);
 		}
 		if !authz.is_empty() {
 			pol.authorization = RequestPolicy::single(HTTPAuthorizationSet::new(
@@ -1264,12 +1273,20 @@ impl Store {
 	}
 
 	pub fn gateway_policies(&self, bind: &BindKey, listener: &Listener) -> GatewayPolicies {
-		let name = &listener.name;
-		// The serving listener may be a snapshot from connection setup; use the current inline policies.
-		let current = self.get_bind_listener(bind, &listener.key);
-		let inline = current
-			.as_deref()
-			.map_or(&listener.inline_policies, |l| &l.inline_policies);
+		self.gateway_policies_recorded(bind, listener, &mut ())
+	}
+
+	fn gateway_policy_sources(&self, bind: &BindKey, listener: &Listener) -> PolicySources {
+		let mut sources = PolicySources::new();
+		self.gateway_policies_recorded(bind, listener, &mut sources);
+		sources
+	}
+
+	fn gateway_policy_candidates<'a>(
+		&'a self,
+		name: &'a ListenerName,
+		inline: &'a [TrafficPolicy],
+	) -> impl Iterator<Item = PolicyCandidate<'a>> + use<'a> {
 		// Gateway policy fields use first-writer-wins semantics. Visit policies at each
 		// attachment level oldest first so the oldest policy wins. Listener inline policies
 		// take precedence over policies attached to the listener.
@@ -1279,56 +1296,69 @@ impl Store {
 				name
 					.as_listenerset_listener_target_ref()
 					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
+					.flat_map(move |target| self.policies_for_target_oldest_first(&target)),
 			)
 			.chain(
 				name
 					.as_listenerset_target_ref()
 					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
+					.flat_map(move |target| self.policies_for_target_oldest_first(&target)),
 			)
 			.chain(self.policies_for_target_oldest_first(&name.as_gateway_target_ref()))
-			.filter_map(|p| p.policy.as_traffic_gateway_phase());
-		let rules = inline.iter().chain(attached);
+			.filter_map(|p| {
+				p.policy
+					.as_traffic_gateway_phase()
+					.map(|policy| PolicyCandidate {
+						key: Some(&p.key),
+						inheritance: p.inheritance,
+						policy,
+					})
+			});
+		inline
+			.iter()
+			.map(|policy| PolicyCandidate {
+				key: None,
+				inheritance: PolicyInheritance::Default,
+				policy,
+			})
+			.chain(attached)
+	}
+
+	fn gateway_policies_recorded(
+		&self,
+		bind: &BindKey,
+		listener: &Listener,
+		rec: &mut impl PolicySourceRecorder,
+	) -> GatewayPolicies {
+		// The serving listener may be a snapshot from connection setup; use the current inline policies.
+		let current = self.get_bind_listener(bind, &listener.key);
+		let inline = current
+			.as_deref()
+			.map_or(&listener.inline_policies, |l| &l.inline_policies);
 
 		let mut authz = Vec::new();
 		let mut pol = GatewayPolicies::default();
-		for rule in rules {
-			match rule {
-				TrafficPolicy::CORS(p) => {
-					pol.cors.set_if_unset(p);
-				},
-				TrafficPolicy::Oidc(p) => {
-					pol.oidc.set_if_unset(p);
-				},
-				TrafficPolicy::JwtAuth(p) => {
-					pol.jwt.set_if_unset(p);
-				},
-				TrafficPolicy::BasicAuth(p) => {
-					pol.basic_auth.set_if_unset(p);
-				},
-				TrafficPolicy::APIKey(p) => {
-					pol.api_key.set_if_unset(p);
-				},
-				TrafficPolicy::Budget(p) => {
-					pol.budget.set_if_unset(p);
-				},
+		for candidate in self.gateway_policy_candidates(&listener.name, inline) {
+			let outcome = match candidate.policy {
+				TrafficPolicy::CORS(p) => pol.cors.set_if_unset(p),
+				TrafficPolicy::Oidc(p) => pol.oidc.set_if_unset(p),
+				TrafficPolicy::JwtAuth(p) => pol.jwt.set_if_unset(p),
+				TrafficPolicy::BasicAuth(p) => pol.basic_auth.set_if_unset(p),
+				TrafficPolicy::APIKey(p) => pol.api_key.set_if_unset(p),
+				TrafficPolicy::Budget(p) => pol.budget.set_if_unset(p),
 				TrafficPolicy::Authorization(p) => {
 					authz.push(p.clone().0);
+					MergeOutcome::Appended
 				},
-				TrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.set_if_unset(p);
-				},
-				TrafficPolicy::ExtProc(p) => {
-					pol.ext_proc.set_if_unset(p);
-				},
-				TrafficPolicy::Transformation(p) => {
-					pol.transformation.set_if_unset(p);
-				},
+				TrafficPolicy::ExtAuthz(p) => pol.ext_authz.set_if_unset(p),
+				TrafficPolicy::ExtProc(p) => pol.ext_proc.set_if_unset(p),
+				TrafficPolicy::Transformation(p) => pol.transformation.set_if_unset(p),
 				other => {
 					warn!("unexpected gateway policy: {:?}", other);
+					MergeOutcome::Skipped
 				},
-			}
+			};
+			rec.record(candidate, outcome);
 		}
 		if !authz.is_empty() {
 			pol.authorization = RequestPolicy::single(HTTPAuthorizationSet::new(
@@ -1341,6 +1371,31 @@ impl Store {
 		});
 
 		pol
+	}
+
+	fn effective_policies(
+		&self,
+		bind: &BindKey,
+		listener: &Listener,
+		routes: Option<&RouteSet>,
+	) -> EffectivePolicies {
+		let mut out = EffectivePolicies {
+			gateway: self.gateway_policy_sources(bind, listener),
+			routes: BTreeMap::new(),
+		};
+		for route in routes.into_iter().flat_map(|r| r.iter()) {
+			// Same path the proxy builds for a route attached directly to the listener.
+			let sources = self.route_policy_sources(&RoutePath {
+				listener: &listener.name,
+				service: route.service_key.as_ref(),
+				routes: vec![&route.name],
+				route_inlines: vec![route.inline_policies.as_slice()],
+			});
+			if !sources.is_empty() {
+				out.routes.insert(route.key.clone(), sources);
+			}
+		}
+		out
 	}
 
 	// sub_backend_policies looks up the sub-backends policies. Generally, these will be queried separately
@@ -2225,6 +2280,26 @@ pub struct DumpListener {
 	pub tcp_routes: Option<Arc<TCPRouteSet>>,
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub udp_routes: Vec<Arc<UDPRoute>>,
+	#[serde(skip_serializing_if = "EffectivePolicies::is_empty")]
+	pub effective_policies: EffectivePolicies,
+}
+
+/// Which policies take effect on a listener, computed by the same merge the proxy runs per
+/// request. Route entries cover routes attached directly to the listener; delegated child routes
+/// and backend policies are not included.
+#[apply(schema_ser_schema!)]
+#[derive(Default)]
+pub struct EffectivePolicies {
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub gateway: PolicySources,
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub routes: BTreeMap<RouteKey, PolicySources>,
+}
+
+impl EffectivePolicies {
+	fn is_empty(&self) -> bool {
+		self.gateway.is_empty() && self.routes.is_empty()
+	}
 }
 
 #[apply(schema_ser_schema!)]
@@ -2282,17 +2357,21 @@ impl StoreUpdater {
 					.into_iter()
 					.flat_map(|listeners| listeners.iter())
 					.map(|listener| {
+						let routes = store.get_listener_routes(&listener.key);
+						let effective_policies =
+							store.effective_policies(bind_key, listener, routes.as_deref());
 						(
 							listener.key.clone(),
 							DumpListener {
 								listener: listener.clone(),
-								routes: store.get_listener_routes(&listener.key),
+								routes,
 								tcp_routes: store.get_listener_tcp_routes(&listener.key),
 								udp_routes: store
 									.udp_routes
 									.get(&listener.key)
 									.map(|routes| routes.values().cloned().collect())
 									.unwrap_or_default(),
+								effective_policies,
 							},
 						)
 					})
@@ -2814,21 +2893,22 @@ mod tests {
 		);
 	}
 
+	fn cors(origin: &str) -> TrafficPolicy {
+		TrafficPolicy::CORS(RequestPolicy::single(
+			http::cors::Cors::try_from(http::cors::CorsSerde {
+				allow_credentials: false,
+				allow_headers: vec![],
+				allow_methods: vec![],
+				allow_origins: vec![origin.to_string()],
+				expose_headers: vec![],
+				max_age: None,
+			})
+			.unwrap(),
+		))
+	}
+
 	#[test]
 	fn listener_inline_policies_take_precedence_and_track_store() {
-		fn cors(origin: &str) -> TrafficPolicy {
-			TrafficPolicy::CORS(RequestPolicy::single(
-				http::cors::Cors::try_from(http::cors::CorsSerde {
-					allow_credentials: false,
-					allow_headers: vec![],
-					allow_methods: vec![],
-					allow_origins: vec![origin.to_string()],
-					expose_headers: vec![],
-					max_age: None,
-				})
-				.unwrap(),
-			))
-		}
 		let selected_origin =
 			|pol: &GatewayPolicies| serde_json::to_value(&pol.cors).unwrap()["allowOrigins"][0].clone();
 
@@ -3591,6 +3671,104 @@ mod tests {
 				.routes
 				.as_ref()
 				.is_some_and(|routes| routes.contains(&strng::literal!("route")))
+		);
+	}
+
+	/// A store with one internal-bind listener ("listener") serving one route.
+	fn store_with_route(route_name: &RouteName) -> Store {
+		let mut store = Store::with_ipv6_enabled(true);
+		let bind = standard_bind("127.0.0.1:0".parse().unwrap());
+		let mut b = Arc::unwrap_or_clone(bind.bind);
+		b.mode = agent::BindMode::Internal;
+		store.insert_bind(b);
+		for listener in bind.listeners.iter() {
+			store.insert_listener(listener.clone(), strng::literal!("bind"));
+		}
+		store.insert_route(
+			Route {
+				key: strng::literal!("route"),
+				service_key: None,
+				service_port: 0,
+				name: route_name.clone(),
+				hostnames: vec![],
+				matches: vec![],
+				llm_router: None,
+				inline_policies: vec![],
+				backends: vec![],
+			},
+			strng::literal!("listener"),
+		);
+		store
+	}
+
+	fn listener_effective_policies(store: Store) -> serde_json::Value {
+		let dump =
+			serde_json::to_value(StoreUpdater::new(Arc::new(RwLock::new(store))).dump()).unwrap();
+		dump["binds"][0]["listeners"]["listener"]["effectivePolicies"].clone()
+	}
+
+	fn gateway_target() -> PolicyTarget {
+		PolicyTarget::Gateway(ListenerTarget {
+			gateway_name: strng::literal!("gw"),
+			gateway_namespace: strng::literal!("ns"),
+			listener_name: None,
+			port: None,
+		})
+	}
+
+	#[test]
+	fn effective_policy_is_oldest_at_same_level() {
+		let route_name = route("route", "ns", None);
+		let mut store = store_with_route(&route_name);
+		// Keys sort opposite to age, so only creation time can pick the winner.
+		for (key, ts) in [("a-newer-cors", 20), ("z-older-cors", 10)] {
+			store.insert_policy(TargetedPolicy {
+				key: strng::new(key),
+				name: None,
+				target: gateway_target(),
+				creation_timestamp: ts,
+				inheritance: Default::default(),
+				policy: (cors("https://example.com"), agent::PolicyPhase::Gateway).into(),
+			});
+		}
+		for (key, ts) in [("a-newer-timeout", 20), ("z-older-timeout", 10)] {
+			insert_traffic_policy(
+				&mut store,
+				key,
+				ts,
+				PolicyTarget::Route(route_name.clone()),
+				Default::default(),
+				TrafficPolicy::Timeout(Default::default()),
+			);
+		}
+
+		assert_eq!(
+			listener_effective_policies(store),
+			serde_json::json!({
+				"gateway": {"cors": ["z-older-cors"]},
+				"routes": {"route": {"timeout": ["z-older-timeout"]}},
+			})
+		);
+	}
+
+	#[test]
+	fn override_locks_effective_policy() {
+		let route_name = route("route", "ns", None);
+		let mut store = store_with_route(&route_name);
+		// The platform's Gateway timeout uses Override, so the route's own timeout never applies.
+		insert_traffic_policy(
+			&mut store,
+			"platform-timeout",
+			0,
+			gateway_target(),
+			PolicyInheritance::Override,
+			TrafficPolicy::Timeout(Default::default()),
+		);
+		insert_route_timeout_policy(&mut store, "route-timeout", route_name, 1);
+
+		assert_eq!(
+			listener_effective_policies(store),
+			serde_json::json!({"routes": {"route": {"timeout": ["platform-timeout"]}}})
 		);
 	}
 

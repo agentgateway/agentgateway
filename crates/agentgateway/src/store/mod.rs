@@ -9,6 +9,8 @@ pub use binds::{
 };
 use serde::{Serialize, Serializer};
 mod discovery;
+#[cfg(test)]
+mod effective_policy_tests;
 mod policy;
 
 use std::cell::Cell;
@@ -22,8 +24,8 @@ pub use discovery::{
 	Store as DiscoveryStore, StoreUpdater as DiscoveryStoreUpdater, WorkloadStore,
 };
 pub use policy::{
-	BackendPolicy, BackendPolicyTrait, HasExpressions, PolicyExpressions, RequestPolicy,
-	RequestPolicyTrait, ResponsePolicy, ResponsePolicyTrait,
+	BackendPolicy, BackendPolicyTrait, HasExpressions, MergeOutcome, PolicyExpressions,
+	RequestPolicy, RequestPolicyTrait, ResponsePolicy, ResponsePolicyTrait,
 };
 
 use crate::types::discovery::Workload;

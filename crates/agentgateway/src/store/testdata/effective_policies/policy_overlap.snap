@@ -1,0 +1,25 @@
+---
+source: crates/agentgateway/src/store/effective_policy_tests.rs
+description: xDS -> effective policies per listener for policy_overlap
+---
+listeners:
+  default/gw.web:
+    gateway:
+      authorization:
+        - traffic/default/authz-deny-debug
+        - traffic/default/authz-deny-admin
+      cors:
+        - inline
+    routes:
+      default/api.0.http:
+        cors:
+          - traffic/default/api-cors
+        requestHeaderModifier:
+          - traffic/default/hdr-team-old
+        timeout:
+          - inline
+      default/static.0.http:
+        requestHeaderModifier:
+          - traffic/default/hdr-team-old
+        timeout:
+          - traffic/default/gw-default-timeout
