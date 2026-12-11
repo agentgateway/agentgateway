@@ -2098,6 +2098,11 @@ message AIBackend {
   message Copilot {
     optional string model = 1;
   }
+  message Databricks {
+    optional string model = 1;
+    // The Databricks workspace host, such as my-workspace.cloud.databricks.com.
+    string workspace = 2;
+  }
   message Gemini {
     optional string model = 1;
   }
@@ -2228,6 +2233,7 @@ message AIBackend {
       Custom custom = 15;
       ProviderPreset provider_preset = 16;
       Copilot copilot = 19;
+      Databricks databricks = 20;
     }
     repeated BackendPolicySpec inline_policies = 10;
   }

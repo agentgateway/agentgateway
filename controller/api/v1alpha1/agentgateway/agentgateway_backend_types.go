@@ -192,7 +192,7 @@ type NamedLLMProvider struct {
 }
 
 // Large language model provider that the backend routes requests to.
-// +kubebuilder:validation:ExactlyOneOf=openai;azureopenai;azure;anthropic;gemini;vertexai;bedrock;custom;copilot
+// +kubebuilder:validation:ExactlyOneOf=openai;azureopenai;azure;anthropic;gemini;vertexai;bedrock;custom;copilot;databricks
 // +kubebuilder:validation:XValidation:rule="has(self.host) || has(self.port) ? has(self.host) && has(self.port) : true",message="both host and port must be set together"
 // +kubebuilder:validation:XValidation:rule="has(self.custom) ? has(self.custom.backendRef) != has(self.host) : true",message="custom providers must specify exactly one of backendRef or host and port"
 // +kubebuilder:validation:XValidation:rule="!(has(self.path) && has(self.pathPrefix))",message="path and pathPrefix are mutually exclusive"
@@ -215,6 +215,10 @@ type LLMProvider struct {
 	// Supports both Azure OpenAI and Azure AI Foundry resource types.
 	// +optional
 	Azure *AzureConfig `json:"azure,omitempty"`
+
+	// Databricks provider settings.
+	// +optional
+	Databricks *DatabricksConfig `json:"databricks,omitempty"`
 
 	// Anthropic provider settings.
 	// +optional
@@ -512,6 +516,24 @@ type AzureConfig struct {
 	AzureSettings `json:",inline"`
 
 	// Model name override, such as `gpt-4o-mini`.
+	// If unset, the model name is taken from the request.
+	// +optional
+	Model *ShortString `json:"model,omitempty"`
+}
+
+// Settings for the [Databricks](https://docs.databricks.com/aws/en/ai-gateway/) LLM provider.
+// Requests use the workspace's Unity AI Gateway, where models are addressed by their Unity
+// Catalog name, such as `system.ai.claude-sonnet-4-5`.
+type DatabricksSettings struct {
+	// The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.
+	// +required
+	Workspace ShortString `json:"workspace"`
+}
+
+type DatabricksConfig struct {
+	DatabricksSettings `json:",inline"`
+
+	// Model name override, such as `system.ai.claude-sonnet-4-5`.
 	// If unset, the model name is taken from the request.
 	// +optional
 	Model *ShortString `json:"model,omitempty"`

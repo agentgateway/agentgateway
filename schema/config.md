@@ -748,7 +748,7 @@
 |`binds[].listeners[].routes[].backends[].mcp.server.instructions`|string|Overrides the gateway preamble prepended to merged upstream instructions.<br>Defaults to a generic gateway description when unset.|
 |`binds[].listeners[].routes[].backends[].ai`|object|LLM backend. This backend is discouraged. Use `llm.models` for new configurations. Clients can then select a model by name on shared LLM endpoints.|
 |`binds[].listeners[].routes[].backends[].ai.name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`binds[].listeners[].routes[].backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`binds[].listeners[].routes[].backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`binds[].listeners[].routes[].backends[].ai.provider.openAI`|object||
 |`binds[].listeners[].routes[].backends[].ai.provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`binds[].listeners[].routes[].backends[].ai.provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -780,6 +780,9 @@
 |`binds[].listeners[].routes[].backends[].ai.provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`binds[].listeners[].routes[].backends[].ai.provider.copilot`|object||
 |`binds[].listeners[].routes[].backends[].ai.provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`binds[].listeners[].routes[].backends[].ai.provider.databricks`|object||
+|`binds[].listeners[].routes[].backends[].ai.provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`binds[].listeners[].routes[].backends[].ai.provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`binds[].listeners[].routes[].backends[].ai.provider.custom`|object||
 |`binds[].listeners[].routes[].backends[].ai.provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`binds[].listeners[].routes[].backends[].ai.provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -958,7 +961,7 @@
 |`binds[].listeners[].routes[].backends[].ai.groups`|[]object||
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers`|[]object|LLM providers in this group, load balanced together.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.openAI`|object||
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -990,6 +993,9 @@
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.copilot`|object||
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.databricks`|object||
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.custom`|object||
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -2385,7 +2391,7 @@
 |`backends[].mcp.server.instructions`|string|Overrides the gateway preamble prepended to merged upstream instructions.<br>Defaults to a generic gateway description when unset.|
 |`backends[].ai`|object|LLM backend. This backend is discouraged. Use `llm.models` for new configurations. Clients can then select a model by name on shared LLM endpoints.|
 |`backends[].ai.name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`backends[].ai.provider.openAI`|object||
 |`backends[].ai.provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`backends[].ai.provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -2417,6 +2423,9 @@
 |`backends[].ai.provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`backends[].ai.provider.copilot`|object||
 |`backends[].ai.provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`backends[].ai.provider.databricks`|object||
+|`backends[].ai.provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`backends[].ai.provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`backends[].ai.provider.custom`|object||
 |`backends[].ai.provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`backends[].ai.provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -2595,7 +2604,7 @@
 |`backends[].ai.groups`|[]object||
 |`backends[].ai.groups[].providers`|[]object|LLM providers in this group, load balanced together.|
 |`backends[].ai.groups[].providers[].name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`backends[].ai.groups[].providers[].provider.openAI`|object||
 |`backends[].ai.groups[].providers[].provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`backends[].ai.groups[].providers[].provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -2627,6 +2636,9 @@
 |`backends[].ai.groups[].providers[].provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`backends[].ai.groups[].providers[].provider.copilot`|object||
 |`backends[].ai.groups[].providers[].provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`backends[].ai.groups[].providers[].provider.databricks`|object||
+|`backends[].ai.groups[].providers[].provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`backends[].ai.groups[].providers[].provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`backends[].ai.groups[].providers[].provider.custom`|object||
 |`backends[].ai.groups[].providers[].provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`backends[].ai.groups[].providers[].provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -3548,7 +3560,7 @@
 |`routeGroups[].routes[].backends[].mcp.server.instructions`|string|Overrides the gateway preamble prepended to merged upstream instructions.<br>Defaults to a generic gateway description when unset.|
 |`routeGroups[].routes[].backends[].ai`|object|LLM backend. This backend is discouraged. Use `llm.models` for new configurations. Clients can then select a model by name on shared LLM endpoints.|
 |`routeGroups[].routes[].backends[].ai.name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`routeGroups[].routes[].backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`routeGroups[].routes[].backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`routeGroups[].routes[].backends[].ai.provider.openAI`|object||
 |`routeGroups[].routes[].backends[].ai.provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`routeGroups[].routes[].backends[].ai.provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -3580,6 +3592,9 @@
 |`routeGroups[].routes[].backends[].ai.provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`routeGroups[].routes[].backends[].ai.provider.copilot`|object||
 |`routeGroups[].routes[].backends[].ai.provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`routeGroups[].routes[].backends[].ai.provider.databricks`|object||
+|`routeGroups[].routes[].backends[].ai.provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`routeGroups[].routes[].backends[].ai.provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`routeGroups[].routes[].backends[].ai.provider.custom`|object||
 |`routeGroups[].routes[].backends[].ai.provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`routeGroups[].routes[].backends[].ai.provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -3758,7 +3773,7 @@
 |`routeGroups[].routes[].backends[].ai.groups`|[]object||
 |`routeGroups[].routes[].backends[].ai.groups[].providers`|[]object|LLM providers in this group, load balanced together.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`routeGroups[].routes[].backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.openAI`|object||
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -3790,6 +3805,9 @@
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.copilot`|object||
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.databricks`|object||
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.custom`|object||
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -5224,7 +5242,7 @@
 |`routes[].backends[].mcp.server.instructions`|string|Overrides the gateway preamble prepended to merged upstream instructions.<br>Defaults to a generic gateway description when unset.|
 |`routes[].backends[].ai`|object|LLM backend. This backend is discouraged. Use `llm.models` for new configurations. Clients can then select a model by name on shared LLM endpoints.|
 |`routes[].backends[].ai.name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`routes[].backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`routes[].backends[].ai.provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`routes[].backends[].ai.provider.openAI`|object||
 |`routes[].backends[].ai.provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`routes[].backends[].ai.provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -5256,6 +5274,9 @@
 |`routes[].backends[].ai.provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`routes[].backends[].ai.provider.copilot`|object||
 |`routes[].backends[].ai.provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`routes[].backends[].ai.provider.databricks`|object||
+|`routes[].backends[].ai.provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`routes[].backends[].ai.provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`routes[].backends[].ai.provider.custom`|object||
 |`routes[].backends[].ai.provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`routes[].backends[].ai.provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -5434,7 +5455,7 @@
 |`routes[].backends[].ai.groups`|[]object||
 |`routes[].backends[].ai.groups[].providers`|[]object|LLM providers in this group, load balanced together.|
 |`routes[].backends[].ai.groups[].providers[].name`|string|Name identifying this provider, referenced by `llm.models[].provider`.|
-|`routes[].backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, or custom may be set.|
+|`routes[].backends[].ai.groups[].providers[].provider`|object|The upstream LLM provider type and its configuration.<br>Exactly one of openAI, gemini, vertex, anthropic, bedrock, azure, copilot, databricks, or custom may be set.|
 |`routes[].backends[].ai.groups[].providers[].provider.openAI`|object||
 |`routes[].backends[].ai.groups[].providers[].provider.openAI.model`|string|Model ID to send to OpenAI, overriding the model in the client request.|
 |`routes[].backends[].ai.groups[].providers[].provider.openAI.moderation`|object|Configuration for running OpenAI inline moderation on request input and generated output.|
@@ -5466,6 +5487,9 @@
 |`routes[].backends[].ai.groups[].providers[].provider.azure.projectName`|string|The Foundry project name for project-scoped OpenAI-compatible APIs.<br>Used to construct paths: `/api/projects/{projectName}/openai/v1/...`.<br>This is distinct from `resourceName` which is used for the host.|
 |`routes[].backends[].ai.groups[].providers[].provider.copilot`|object||
 |`routes[].backends[].ai.groups[].providers[].provider.copilot.model`|string|Model ID to send to GitHub Copilot, overriding the model in the client request.|
+|`routes[].backends[].ai.groups[].providers[].provider.databricks`|object||
+|`routes[].backends[].ai.groups[].providers[].provider.databricks.model`|string|Model ID to send to Databricks, overriding the model in the client request.<br>Models are addressed by their Unity Catalog name, such as `system.ai.claude-sonnet-4-5`.|
+|`routes[].backends[].ai.groups[].providers[].provider.databricks.workspace`|string|The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`routes[].backends[].ai.groups[].providers[].provider.custom`|object||
 |`routes[].backends[].ai.groups[].providers[].provider.custom.model`|string|Model ID to send to the provider, overriding the model in the client request.|
 |`routes[].backends[].ai.groups[].providers[].provider.custom.providerOverride`|string|Provider identity for cost-catalog lookup and telemetry. Built-in named providers<br>(cohere, mistral, ...) set this so their cost resolves under the right catalog key;<br>a bare custom provider may set it to match a catalog entry. Falls back to "custom".|
@@ -5893,6 +5917,7 @@
 |`llm.providers[].params.azureResourceType`|enum|For Azure: the type of Azure endpoint (openAI or foundry)<br>Possible values: `openAI`, `foundry`, `aiServices`.|
 |`llm.providers[].params.azureApiVersion`|string|For Azure: the API version to use|
 |`llm.providers[].params.azureProjectName`|string|For Azure: the Foundry project name (required for foundry resource type)|
+|`llm.providers[].params.databricksWorkspace`|string|For Databricks: the workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`llm.providers[].params.baseUrl`|string|Base URL for the upstream provider. Expands to hostOverride, pathPrefix, and tls for https URLs.<br>The URL path is the upstream base path and defaults to / when omitted.<br>Provider-specific endpoint paths are appended to this base path.<br>For example, `https://api.openai.com/v1` sends completions to `/v1/chat/completions`,<br>while `https://api.openai.com` sends them to `/chat/completions`.|
 |`llm.providers[].params.hostOverride`|string|Override the upstream host for this provider.|
 |`llm.providers[].params.pathOverride`|string|Override the upstream path for this provider.|
@@ -5989,6 +6014,7 @@
 |`llm.models[].params.azureResourceType`|enum|For Azure: the type of Azure endpoint (openAI or foundry)<br>Possible values: `openAI`, `foundry`, `aiServices`.|
 |`llm.models[].params.azureApiVersion`|string|For Azure: the API version to use|
 |`llm.models[].params.azureProjectName`|string|For Azure: the Foundry project name (required for foundry resource type)|
+|`llm.models[].params.databricksWorkspace`|string|For Databricks: the workspace host, such as `my-workspace.cloud.databricks.com`.|
 |`llm.models[].params.baseUrl`|string|Base URL for the upstream provider. Expands to hostOverride, pathPrefix, and tls for https URLs.<br>The URL path is the upstream base path and defaults to / when omitted.<br>Provider-specific endpoint paths are appended to this base path.<br>For example, `https://api.openai.com/v1` sends completions to `/v1/chat/completions`,<br>while `https://api.openai.com` sends them to `/chat/completions`.|
 |`llm.models[].params.hostOverride`|string|Override the upstream host for this provider.|
 |`llm.models[].params.pathOverride`|string|Override the upstream path for this provider.|

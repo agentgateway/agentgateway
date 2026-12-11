@@ -773,6 +773,11 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 			ApiVersion:   stringPtr(llm.Azure.ApiVersion),
 			ProjectName:  stringPtr(llm.Azure.ProjectName),
 		}}
+	case llm.Databricks != nil:
+		provider.Provider = &api.AIBackend_Provider_Databricks{Databricks: &api.AIBackend_Databricks{
+			Workspace: llm.Databricks.Workspace,
+			Model:     providerModel(selectedModel, llm.Databricks.Model),
+		}}
 	case llm.Anthropic != nil:
 		provider.Provider = &api.AIBackend_Provider_Anthropic{Anthropic: &api.AIBackend_Anthropic{Model: providerModel(selectedModel, llm.Anthropic.Model)}}
 	case llm.Gemini != nil:
@@ -905,6 +910,11 @@ func modelLLMProvider(model *agentgateway.AgentgatewayModelSpec) (*agentgateway.
 			return nil, fmt.Errorf("azure provider requires azure configuration")
 		}
 		provider.Azure = &agentgateway.AzureConfig{AzureSettings: *model.Azure}
+	case agentgateway.ModelProviderDatabricks:
+		if model.Databricks == nil {
+			return nil, fmt.Errorf("databricks provider requires databricks configuration")
+		}
+		provider.Databricks = &agentgateway.DatabricksConfig{DatabricksSettings: *model.Databricks}
 	case agentgateway.ModelProviderAnthropic:
 		provider.Anthropic = &agentgateway.AnthropicConfig{}
 	case agentgateway.ModelProviderGemini:

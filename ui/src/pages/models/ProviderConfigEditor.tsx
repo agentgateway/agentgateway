@@ -294,6 +294,19 @@ export function ProviderConfigEditor(props: {
 							/>
 						</Field>
 					) : null}
+					{provider === 'databricks' ? (
+						<Field
+							label="Workspace"
+							tooltip={props.help.field<LlmParams>('LocalLLMParams', 'databricksWorkspace')}
+							hint="Models use Unity Catalog names, such as system.ai.claude-sonnet-4-5."
+						>
+							<Input
+								value={props.params?.databricksWorkspace ?? ''}
+								onChange={event => patchParams({ databricksWorkspace: event.target.value || null })}
+								placeholder="my-workspace.cloud.databricks.com"
+							/>
+						</Field>
+					) : null}
 					{provider === 'azure' ? (
 						<div className="form-grid">
 							<Field

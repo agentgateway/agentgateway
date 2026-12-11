@@ -14,6 +14,7 @@ pub mod bedrock;
 pub mod conversion;
 pub mod copilot;
 pub mod custom;
+pub mod databricks;
 pub mod gemini;
 pub mod model_catalog;
 pub mod openai;

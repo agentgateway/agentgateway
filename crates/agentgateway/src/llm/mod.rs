@@ -11,8 +11,8 @@ pub use agent_llm::{
 	AIError, CacheTokenConvention, ChatFormat, ContentScope, DetectedOperation, InputFormat, LLMInfo,
 	LLMRequest, LLMRequestParams, LLMResponse, LogContentFields, PromptCachingConfig, Provider,
 	ProviderState, RequestText, RequestType, ResponseText, ResponseType, RouteType,
-	SimpleChatCompletionMessage, TokenGapSummary, anthropic, conversion, copilot, custom, gemini,
-	logged_response_parsing, openai, types,
+	SimpleChatCompletionMessage, TokenGapSummary, anthropic, conversion, copilot, custom, databricks,
+	gemini, logged_response_parsing, openai, types,
 };
 use axum_extra::headers::authorization::Bearer;
 use headers::{ContentEncoding, HeaderMapExt};
@@ -128,6 +128,7 @@ pub enum AIProvider {
 	Bedrock(BedrockProvider),
 	Azure(AzureProvider),
 	Copilot(copilot::Provider),
+	Databricks(databricks::Provider),
 	Custom(custom::Provider),
 }
 
@@ -265,6 +266,13 @@ fn cache_convention_for(
 			InputExcludesCache
 		},
 		AIProvider::Vertex(p) if p.is_anthropic_model(request_model) => InputExcludesCache,
+		AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
+			match provider_format {
+				Some(Messages | AnthropicTokenCount) => InputExcludesCache,
+				None if path.contains("/anthropic/") => InputExcludesCache,
+				_ => InputIncludesCache,
+			}
+		},
 		AIProvider::Azure(p)
 			if matches!(p.resource_type, azure::AzureResourceType::Foundry)
 				&& p.is_anthropic_model(request_model) =>
@@ -1024,6 +1032,7 @@ impl AIProvider {
 			AIProvider::Bedrock(_p) => bedrock::Provider::NAME,
 			AIProvider::Azure(_p) => azure::Provider::NAME,
 			AIProvider::Copilot(_p) => copilot::Provider::NAME,
+			AIProvider::Databricks(_p) => databricks::Provider::NAME,
 			AIProvider::Custom(p) => p
 				.provider_override
 				.clone()
@@ -1048,6 +1057,7 @@ impl AIProvider {
 			AIProvider::Bedrock(p) => p.model_override.clone(),
 			AIProvider::Azure(p) => p.model_override.clone(),
 			AIProvider::Copilot(p) => p.model_override.clone(),
+			AIProvider::Databricks(p) => p.model_override.clone(),
 			AIProvider::Custom(p) => p.model_override.clone(),
 		}
 	}
@@ -1079,6 +1089,17 @@ impl AIProvider {
 					}
 				} else {
 					formats.push(Decisions);
+				}
+				formats
+			},
+			// Claude omits Completions so it is translated to native Messages; see supported_chat_formats.
+			AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
+				vec![Messages, Responses, Embeddings]
+			},
+			AIProvider::Databricks(_) => {
+				let mut formats = vec![Completions, Responses, Embeddings];
+				if databricks::Provider::is_gemini_model(request_model) {
+					formats.push(GenerateContent);
 				}
 				formats
 			},
@@ -1130,6 +1151,23 @@ impl AIProvider {
 				vec![ChatFormat::AnthropicMessages]
 			},
 			AIProvider::Azure(_) => vec![ChatFormat::OpenAIResponses, ChatFormat::OpenAICompletions],
+
+			// Claude: Completions is translated to native Messages rather than sent to Databricks'
+			// OpenAI-compatible API, which keeps prompt caching, thinking and cache-token usage intact.
+			// Responses still passes through to that API only because there is no Responses -> Messages
+			// translation; once one exists, drop OpenAIResponses here and Responses from
+			// supported_formats so Claude always uses Messages.
+			AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
+				vec![ChatFormat::AnthropicMessages, ChatFormat::OpenAIResponses]
+			},
+			AIProvider::Databricks(_) if databricks::Provider::is_gemini_model(request_model) => vec![
+				ChatFormat::VertexGemini,
+				ChatFormat::OpenAIResponses,
+				ChatFormat::OpenAICompletions,
+			],
+			AIProvider::Databricks(_) => {
+				vec![ChatFormat::OpenAIResponses, ChatFormat::OpenAICompletions]
+			},
 
 			AIProvider::Gemini(_) => vec![ChatFormat::VertexGemini, ChatFormat::OpenAICompletions],
 			AIProvider::Anthropic(_) => vec![ChatFormat::AnthropicMessages],
@@ -1244,7 +1282,10 @@ impl AIProvider {
 			..Default::default()
 		};
 		Some(match self {
-			AIProvider::OpenAI(_) | AIProvider::Gemini(_) | AIProvider::Anthropic(_) => btls,
+			AIProvider::OpenAI(_)
+			| AIProvider::Gemini(_)
+			| AIProvider::Anthropic(_)
+			| AIProvider::Databricks(_) => btls,
 			AIProvider::Copilot(_) => BackendPolicies {
 				backend_auth: Some(BackendAuth::new(BackendAuthKind::Copilot)),
 				..btls
@@ -1293,6 +1334,7 @@ impl AIProvider {
 				Target::Hostname(p.get_host(route_type, endpoint), 443)
 			},
 			AIProvider::Azure(p) => Target::Hostname(p.get_host(route_type), 443),
+			AIProvider::Databricks(p) => Target::Hostname(strng::new(p.host()), 443),
 			AIProvider::Custom(_) => return None,
 		})
 	}
@@ -1566,6 +1608,17 @@ impl AIProvider {
 				})?;
 				Ok(())
 			}),
+			AIProvider::Databricks(provider) => http::modify_req(req, |req| {
+				http::modify_uri(req, |uri| {
+					if let Some(l) = llm_request {
+						let path = provider.path_for_route(route_type, l.request_model.as_str(), l.streaming);
+						let path = Self::with_path_prefix(&path, path_prefix);
+						Self::set_path_and_query(uri, &path)?;
+					}
+					Ok(())
+				})?;
+				Ok(())
+			}),
 			AIProvider::Custom(provider) => {
 				// The native Gemini formats embed the model in the path and pick the method by
 				// streaming, which a static configured path cannot express, so their default is
@@ -1629,6 +1682,7 @@ impl AIProvider {
 			AIProvider::Gemini(_) => Authority::from_static(gemini::DEFAULT_HOST_STR),
 			AIProvider::Vertex(provider) => Authority::from_str(&provider.get_host(route_type))?,
 			AIProvider::Azure(provider) => Authority::from_str(&provider.get_host(route_type))?,
+			AIProvider::Databricks(provider) => Authority::from_str(provider.host())?,
 			AIProvider::Custom(_) => return Ok(()),
 			AIProvider::Bedrock(provider) => {
 				let endpoint = bedrock_endpoint.expect("setup_request resolves the Bedrock endpoint");
@@ -2436,6 +2490,7 @@ impl AIProvider {
 			AIProvider::Custom(_)
 			| AIProvider::OpenAI(_)
 			| AIProvider::Azure(_)
+			| AIProvider::Databricks(_)
 			| AIProvider::Gemini(_)
 			| AIProvider::Anthropic(_) => serde_json::to_vec(req).map_err(AIError::RequestMarshal),
 			AIProvider::Copilot(_) => conversion::copilot::from_embeddings::translate(req),
@@ -2454,6 +2509,7 @@ impl AIProvider {
 			| AIProvider::OpenAI(_)
 			| AIProvider::Copilot(_)
 			| AIProvider::Azure(_)
+			| AIProvider::Databricks(_)
 			| AIProvider::Gemini(_)
 			| AIProvider::Anthropic(_) => serde_json::to_vec(req).map_err(AIError::RequestMarshal),
 			AIProvider::Vertex(p) => conversion::vertex::from_rerank::translate(req, p),
@@ -3642,7 +3698,10 @@ impl AIProvider {
 		match (self, req.input_format) {
 			(AIProvider::Custom(_), InputFormat::Embeddings) => Ok(bytes.clone()),
 			(
-				AIProvider::OpenAI(_) | AIProvider::Copilot(_) | AIProvider::Azure(_),
+				AIProvider::OpenAI(_)
+				| AIProvider::Copilot(_)
+				| AIProvider::Azure(_)
+				| AIProvider::Databricks(_),
 				InputFormat::Embeddings,
 			) => {
 				// Passthrough; nothing needed

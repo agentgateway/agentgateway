@@ -49,7 +49,12 @@ pub(crate) fn anthropic_thinking_capabilities(
 	model: &str,
 	catalog: Catalog<'_>,
 ) -> AnthropicThinkingCapabilities {
-	let tags = catalog.and_then(|catalog| catalog.get_model_tags(model));
+	// Databricks names Claude models `system.ai.claude-...`; the catalog lists them by vendor ID.
+	let tags = catalog.and_then(|catalog| {
+		catalog
+			.get_model_tags(model)
+			.or_else(|| catalog.get_model_tags(crate::databricks::vendor_model_id(model)))
+	});
 	AnthropicThinkingCapabilities {
 		adaptive: tags
 			.as_ref()

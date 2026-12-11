@@ -8,6 +8,7 @@ export const providerNames: ProviderName[] = [
 	'bedrock',
 	'azure',
 	'copilot',
+	'databricks',
 	'typesafe',
 	'cohere',
 	'ollama',

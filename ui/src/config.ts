@@ -59,6 +59,7 @@ export const coreProviderNames = new Set<ProviderName>([
 	'bedrock',
 	'azure',
 	'copilot',
+	'databricks',
 	'typesafe',
 	'custom'
 ]);
@@ -86,6 +87,7 @@ export function providerDisplayName(provider: ProviderName | string): string {
 		bedrock: 'Amazon Bedrock',
 		azure: 'Azure',
 		copilot: 'GitHub Copilot',
+		databricks: 'Databricks',
 		typesafe: 'TypeSafe',
 		cohere: 'Cohere',
 		ollama: 'Ollama',
@@ -326,6 +328,9 @@ export function modelWarnings(model: LlmModel): string[] {
 	}
 	if (provider === 'azure' && !model.params?.azureResourceName) {
 		warnings.push('Azure models should set a resource name.');
+	}
+	if (provider === 'databricks' && !model.params?.databricksWorkspace) {
+		warnings.push('Databricks models should set a workspace.');
 	}
 	return warnings;
 }
