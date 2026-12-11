@@ -240,15 +240,24 @@ fn empty_string_user_content_is_preserved() {
 	assert_eq!(g["contents"][0]["parts"][0]["text"], "");
 }
 
-#[test]
-fn http_image_url_is_rejected() {
-	let err = from_completions::translate(&req(json!({
+/// Gemini fetches a web image itself and reads its format, so a URL without one gets any image type.
+#[rstest::rstest]
+#[case::extension(json!({ "url": "https://example.com/cat.png" }), "image/png")]
+#[case::signed(json!({ "url": "https://example.com/cat.webp?sig=a.b" }), "image/webp")]
+#[case::hint(json!({ "url": "https://example.com/cat", "format": "image/gif" }), "image/gif")]
+#[case::no_extension(json!({ "url": "http://example.com/cat" }), "image/jpeg")]
+fn web_image_url_becomes_file_data(#[case] image_url: Value, #[case] media_type: &str) {
+	let url = image_url["url"].clone();
+	let g = to_gemini(json!({
 		"model": "gemini-2.5-flash",
 		"messages": [{ "role": "user", "content": [
-			{ "type": "image_url", "image_url": { "url": "https://example.com/cat.png" } }
+			{ "type": "image_url", "image_url": image_url }
 		]}]
-	})));
-	assert!(err.is_err(), "http(s) image_url must be rejected");
+	}));
+	assert_eq!(
+		g["contents"][0]["parts"][0]["fileData"],
+		json!({ "mimeType": media_type, "fileUri": url })
+	);
 }
 
 // ---------- Request: tools ----------
@@ -1662,4 +1671,152 @@ fn reply_without_candidates_or_block_stops() {
 	let r = resp(json!({ "candidates": [], "modelVersion": "gemini-2.5-pro" }));
 	assert_eq!(r["choices"][0]["finish_reason"], "stop");
 	assert_eq!(r["choices"][0]["message"]["content"], "");
+}
+
+/// A signed call on an on-demand turn whose total counts tool-use prompt tokens.
+fn signed_call_reply(name: &str) -> bytes::Bytes {
+	gemini_response_bytes(json!({
+		"responseId": "resp-1",
+		"modelVersion": "gemini-3-pro",
+		"candidates": [{
+			"content": { "role": "model", "parts": [{
+				"functionCall": { "name": name, "args": { "code": "1 + 1" } },
+				"thoughtSignature": "c2lnbmVk"
+			}] },
+			"finishReason": "STOP"
+		}],
+		"usageMetadata": {
+			"promptTokenCount": 10,
+			"candidatesTokenCount": 5,
+			"toolUsePromptTokenCount": 7,
+			"totalTokenCount": 22,
+			"trafficType": "ON_DEMAND"
+		}
+	}))
+}
+
+fn client_json(response: &dyn ResponseType) -> Value {
+	serde_json::from_slice(&response.serialize().expect("serialize")).expect("valid json")
+}
+
+/// The call a request sends back to Gemini, with the signature it carried.
+fn sent_call(request: &[u8]) -> Value {
+	let request: Value = serde_json::from_slice(request).expect("valid json");
+	let parts = request["contents"][1]["parts"]
+		.as_array()
+		.expect("assistant parts");
+	parts
+		.iter()
+		.find(|part| part.get("functionCall").is_some())
+		.cloned()
+		.expect("function call part")
+}
+
+#[test]
+fn messages_reply_keeps_provider_usage_and_tier() {
+	let response = to_messages::translate_response(&signed_call_reply("lookup")).expect("translates");
+	let llm = response.to_llm_response(crate::LogContentFields::default());
+	assert_eq!(llm.total_tokens, Some(22));
+	assert_eq!(llm.service_tier.as_deref(), Some("ON_DEMAND"));
+	let body = client_json(response.as_ref());
+	assert_eq!(body["usage"]["service_tier"], "standard");
+	assert_eq!(body["id"], "resp-1");
+}
+
+#[test]
+fn responses_reply_keeps_provider_usage_and_tier() {
+	let response =
+		to_responses::translate_response(&signed_call_reply("lookup"), None).expect("translates");
+	let llm = response.to_llm_response(crate::LogContentFields::default());
+	assert_eq!(llm.total_tokens, Some(22));
+	assert_eq!(llm.service_tier.as_deref(), Some("ON_DEMAND"));
+	let body = client_json(response.as_ref());
+	assert_eq!(body["usage"]["total_tokens"], 22);
+}
+
+#[test]
+fn responses_reply_restores_namespaced_tool() {
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"input": "Run it.",
+		"tools": [{
+			"type": "namespace",
+			"name": "mcp__node_repl",
+			"description": "Node kernel.",
+			"tools": [{ "type": "function", "name": "js", "parameters": { "type": "object" } }]
+		}]
+	}))
+	.expect("valid responses request");
+	let (body, namespaces) = from_responses::translate(&request).expect("translates");
+	let body: Value = serde_json::from_slice(&body).expect("valid json");
+	assert_eq!(
+		body["tools"][0]["functionDeclarations"][0]["name"],
+		"mcp__node_repl__js"
+	);
+
+	let response =
+		to_responses::translate_response(&signed_call_reply("mcp__node_repl__js"), Some(&namespaces))
+			.expect("translates");
+	let reply = client_json(response.as_ref());
+	let call = reply["output"]
+		.as_array()
+		.expect("output")
+		.iter()
+		.find(|item| item["type"] == "function_call")
+		.expect("function_call item");
+	assert_eq!(call["namespace"], "mcp__node_repl");
+	assert_eq!(call["name"], "js");
+}
+
+#[test]
+fn messages_signed_call_round_trips() {
+	let response = to_messages::translate_response(&signed_call_reply("lookup")).expect("translates");
+	let reply = client_json(response.as_ref());
+	let call_id = reply["content"]
+		.as_array()
+		.expect("content")
+		.iter()
+		.find(|block| block["type"] == "tool_use")
+		.expect("tool_use block")["id"]
+		.clone();
+	let request: types::messages::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"max_tokens": 64,
+		"messages": [
+			{ "role": "user", "content": "Run it." },
+			{ "role": "assistant", "content": reply["content"] },
+			{ "role": "user", "content": [
+				{ "type": "tool_result", "tool_use_id": call_id, "content": "2" }
+			] }
+		]
+	}))
+	.expect("valid messages request");
+	let call = sent_call(&from_messages::translate(&request).expect("translates"));
+	assert_eq!(call["functionCall"]["name"], "lookup");
+	assert_eq!(call["thoughtSignature"], "c2lnbmVk");
+}
+
+#[test]
+fn responses_signed_call_round_trips() {
+	let response =
+		to_responses::translate_response(&signed_call_reply("lookup"), None).expect("translates");
+	let reply = client_json(response.as_ref());
+	let output = reply["output"].as_array().expect("output");
+	let call_id = output
+		.iter()
+		.find(|item| item["type"] == "function_call")
+		.expect("function_call item")["call_id"]
+		.clone();
+	let mut input = vec![json!({ "role": "user", "content": "Run it." })];
+	input.extend(output.iter().cloned());
+	input.push(json!({ "type": "function_call_output", "call_id": call_id, "output": "2" }));
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"input": input
+	}))
+	.expect("valid responses request");
+	let (body, _) = from_responses::translate(&request).expect("translates");
+	let call = sent_call(&body);
+	assert_eq!(call["functionCall"]["name"], "lookup");
+	assert_eq!(call["thoughtSignature"], "c2lnbmVk");
 }
