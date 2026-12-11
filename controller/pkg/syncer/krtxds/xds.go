@@ -352,9 +352,8 @@ type Proxy struct {
 type Connection struct {
 	xds.Connection
 
-	// Original node metadata, to avoid unmarshal/marshal.
-	// This is included in internal events.
-	node *envoycorev3.Node
+	// gateway is the Gateway the client requested in its node metadata (see AgentgatewayID).
+	gateway types.NamespacedName
 
 	// proxy is the client to which this connection is established.
 	proxy *Proxy
@@ -619,7 +618,7 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 			log.Warn("ADS: CONFIG WARNING", "type", stype, "connection", con.ID(), "message", diagnostics)
 			xdsWarningsTotal.Inc()
 			if nackPublisher != nil {
-				nackPublisher.PublishWarning(AgentgatewayID(con.node), message)
+				nackPublisher.PublishWarning(con.gateway, message)
 			}
 		}
 		if hasErrors {
@@ -635,9 +634,8 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 			})
 
 			if nackPublisher != nil {
-				gateway := AgentgatewayID(con.node)
 				nackEvent := nack.NackEvent{
-					Gateway:   gateway,
+					Gateway:   con.gateway,
 					TypeUrl:   request.TypeUrl,
 					ErrorMsg:  message,
 					Timestamp: time.Now(),
@@ -751,8 +749,7 @@ func (s *DiscoveryServer) pushDeltaXds(con *Connection, w *model.WatchedResource
 		return nil
 	}
 	pushVersion := req.PushVersion
-	gw := AgentgatewayID(con.node)
-	res, deletedRes, err := gen.GenerateDeltas(req, w, gw)
+	res, deletedRes, err := gen.GenerateDeltas(req, w, con.gateway)
 	if err != nil || (res == nil && deletedRes == nil) {
 		return err
 	}
@@ -934,14 +931,13 @@ func (s *DiscoveryServer) initConnection(node *envoycorev3.Node, con *Connection
 	proxy := s.initProxyMetadata(node)
 	// First request so initialize connection id and start tracking it.
 	con.SetID(connectionID(proxy.ID))
-	con.node = node
+	con.gateway = AgentgatewayID(node)
 	con.proxy = proxy
 
 	// Authorize xds clients
 	if id != nil {
-		reqId := AgentgatewayID(con.node)
-		if reqId != *id {
-			return fmt.Errorf("requested gateway %v but authenticated as %v", reqId, *id)
+		if con.gateway != *id {
+			return fmt.Errorf("requested gateway %v but authenticated as %v", con.gateway, *id)
 		}
 	}
 
