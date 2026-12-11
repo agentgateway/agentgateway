@@ -369,7 +369,6 @@ dependencies = [
  "socket2",
  "spiffe",
  "sqlx",
- "sqlx-core",
  "sqlx-macros",
  "sse-stream 0.3.0",
  "stacker",
@@ -7161,7 +7160,6 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "webpki-roots",
 ]
 
 [[package]]

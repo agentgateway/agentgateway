@@ -209,19 +209,18 @@ socket2 = "0.6"
 spiffe = { version = "0.19", default-features = false, features = ["workload-api", "x509-source", "x509", "transport-grpc", "tracing"] }
 split-iter = "0.1"
 sse-stream = "0.3"
-sqlx = { version = "0.9", default-features = false, features = [
+sqlx = { version = "0.9.1", default-features = false, features = [
     "chrono",
     "json",
     "migrate",
     "postgres",
     "runtime-tokio",
     "sqlite",
-    "tls-rustls-aws-lc-rs",
+    "tls-rustls-aws-lc-rs-native-roots",
     "uuid",
 ] }
 # Enable only the macros we use, avoiding extra database-driver builds for the macros.
 sqlx-macros = { version = "0.9", default-features = false, features = ["derive", "migrate"] }
-sqlx-core = { version = "0.9", default-features = false, features = ["rustls-native-certs"] }
 stacker = "0.1"
 subtle = "2"
 sync_wrapper = "1"
