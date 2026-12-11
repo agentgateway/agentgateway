@@ -4812,6 +4812,36 @@ async fn read_body_decodes_gzip_request_before_json_parse() {
 }
 
 #[tokio::test]
+async fn read_body_path_model_outranks_body_model() {
+	// The model router authorizes the URI model, so that is the one the provider must receive.
+	let provider = custom_provider(custom::ProviderFormat::Messages);
+	for body in [
+		json!({"model": "claude-opus-4-6", "max_tokens": 8, "messages": []}),
+		json!({"max_tokens": 8, "messages": []}),
+	] {
+		let req = ::http::Request::builder()
+			.uri(
+				"/v1/projects/p/locations/us-east5/publishers/anthropic/models/claude-haiku-4-5:rawPredict",
+			)
+			.header(::http::header::CONTENT_TYPE, "application/json")
+			.body(Body::from(serde_json::to_vec(&body).unwrap()))
+			.unwrap();
+		let (parts, _, parsed) = provider
+			.read_body_and_default_model::<types::messages::Request>(None, req, &mut None)
+			.await
+			.expect("rawPredict request should parse");
+		assert_eq!(parsed.model.as_deref(), Some("claude-haiku-4-5"), "{body}");
+		assert_eq!(
+			parts
+				.extensions
+				.get::<model_router::OriginalModel>()
+				.map(|m| m.0.as_str()),
+			Some("claude-haiku-4-5")
+		);
+	}
+}
+
+#[tokio::test]
 async fn read_body_cached_json_respects_mutations_and_limits() {
 	let provider = custom_provider(custom::ProviderFormat::Messages);
 	let original = json!({

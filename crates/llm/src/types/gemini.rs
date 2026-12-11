@@ -101,7 +101,7 @@ pub struct Request {
 
 impl<'de> Deserialize<'de> for Request {
 	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-		// `read_gemini_body_and_default_model` injects the resolved model into the body JSON — the
+		// `read_body_and_default_model` injects the resolved model into the body JSON — the
 		// URI's, the backend pin, or whatever the operator's body mutations made of it — so keep
 		// it, but take it out of the body: the passthrough `rest` flatten would otherwise forward
 		// it upstream, where the path already carries the model and Vertex rejects the unknown
@@ -425,7 +425,7 @@ fn normalized_gemini_message(content: &vg::Content, role: Option<Strng>) -> Norm
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CountTokensRequest {
-	/// Comes from the URI, like the generateContent routes. `read_gemini_body_and_default_model`
+	/// Comes from the URI, like the generateContent routes. `read_body_and_default_model`
 	/// injects it into the body JSON, so it is captured by a typed field rather than landing in
 	/// `rest`; it is never serialized back onto the wire, where the upstream path carries it.
 	#[serde(default, skip_serializing)]
