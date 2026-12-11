@@ -57,3 +57,11 @@ fn test_properties() {
 	test(r#"extauthz.user_id"#, &["extauthz.user_id"]);
 	test(r#"extauthz.role == "admin""#, &["extauthz.role"]);
 }
+
+#[test]
+fn aauth_variable_sets_aauth_attribute() {
+	let expr = Expression::new_strict("aauth.agent == 'x'").unwrap();
+	assert!(expr.attributes().contains(Attributes::AAuth));
+	let expr = Expression::new_strict("jwt.sub == 'x'").unwrap();
+	assert!(!expr.attributes().contains(Attributes::AAuth));
+}

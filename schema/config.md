@@ -493,6 +493,11 @@
 |`binds[].listeners[].routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
 |`binds[].listeners[].routes[].policies.apiKey.location.cookie.name`|string|Cookie name containing the credential.|
 |`binds[].listeners[].routes[].policies.apiKey.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`binds[].listeners[].routes[].policies.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`binds[].listeners[].routes[].policies.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`binds[].listeners[].routes[].policies.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`binds[].listeners[].routes[].policies.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`binds[].listeners[].routes[].policies.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`binds[].listeners[].routes[].policies.extAuthz`|object|Authorize incoming requests by calling an external authorization service.|
 |`binds[].listeners[].routes[].policies.extAuthz.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`binds[].listeners[].routes[].policies.extAuthz.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -1440,6 +1445,11 @@
 |`binds[].listeners[].policies.jwtAuth.jwks.url`|string||
 |`binds[].listeners[].policies.jwtAuth.jwtValidationOptions`|object|Claim requirements to enforce after the token signature is verified.|
 |`binds[].listeners[].policies.jwtAuth.jwtValidationOptions.requiredClaims`|[]string|Claims that must be present in the token before validation.<br>Only "exp", "nbf", "aud", "iss", "sub" are enforced; others<br>(including "iat" and "jti") are ignored.<br>Defaults to ["exp"]. Use an empty list to add no claim requirements beyond<br>those implied by the configured issuer and audiences.|
+|`binds[].listeners[].policies.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`binds[].listeners[].policies.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`binds[].listeners[].policies.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`binds[].listeners[].policies.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`binds[].listeners[].policies.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`binds[].listeners[].policies.authorization`|object|Authorization rules for incoming HTTP requests.|
 |`binds[].listeners[].policies.authorization.rules`|[]object|CEL authorization rules to evaluate for a request.|
 |`binds[].listeners[].policies.authorization.rules[].allow`|string|Allow the request when this CEL expression is true.|
@@ -2112,6 +2122,11 @@
 |`policies[].policy.apiKey.location.cookie`|object|Read the credential from a request cookie.|
 |`policies[].policy.apiKey.location.cookie.name`|string|Cookie name containing the credential.|
 |`policies[].policy.apiKey.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`policies[].policy.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`policies[].policy.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`policies[].policy.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`policies[].policy.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`policies[].policy.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`policies[].policy.extAuthz`|object|Authorize incoming requests by calling an external authorization service.|
 |`policies[].policy.extAuthz.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`policies[].policy.extAuthz.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -3266,6 +3281,11 @@
 |`routeGroups[].routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
 |`routeGroups[].routes[].policies.apiKey.location.cookie.name`|string|Cookie name containing the credential.|
 |`routeGroups[].routes[].policies.apiKey.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`routeGroups[].routes[].policies.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`routeGroups[].routes[].policies.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`routeGroups[].routes[].policies.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`routeGroups[].routes[].policies.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`routeGroups[].routes[].policies.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`routeGroups[].routes[].policies.extAuthz`|object|Authorize incoming requests by calling an external authorization service.|
 |`routeGroups[].routes[].policies.extAuthz.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routeGroups[].routes[].policies.extAuthz.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -4173,6 +4193,11 @@
 |`gateways.*.listeners[].jwtAuth.jwks.url`|string||
 |`gateways.*.listeners[].jwtAuth.jwtValidationOptions`|object|Claim requirements to enforce after the token signature is verified.|
 |`gateways.*.listeners[].jwtAuth.jwtValidationOptions.requiredClaims`|[]string|Claims that must be present in the token before validation.<br>Only "exp", "nbf", "aud", "iss", "sub" are enforced; others<br>(including "iat" and "jti") are ignored.<br>Defaults to ["exp"]. Use an empty list to add no claim requirements beyond<br>those implied by the configured issuer and audiences.|
+|`gateways.*.listeners[].aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`gateways.*.listeners[].aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`gateways.*.listeners[].aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`gateways.*.listeners[].aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`gateways.*.listeners[].aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`gateways.*.listeners[].authorization`|object|Authorization rules for incoming HTTP requests.|
 |`gateways.*.listeners[].authorization.rules`|[]object|CEL authorization rules to evaluate for a request.|
 |`gateways.*.listeners[].authorization.rules[].allow`|string|Allow the request when this CEL expression is true.|
@@ -4416,6 +4441,11 @@
 |`gateways.*.jwtAuth.jwks.url`|string||
 |`gateways.*.jwtAuth.jwtValidationOptions`|object|Claim requirements to enforce after the token signature is verified.|
 |`gateways.*.jwtAuth.jwtValidationOptions.requiredClaims`|[]string|Claims that must be present in the token before validation.<br>Only "exp", "nbf", "aud", "iss", "sub" are enforced; others<br>(including "iat" and "jti") are ignored.<br>Defaults to ["exp"]. Use an empty list to add no claim requirements beyond<br>those implied by the configured issuer and audiences.|
+|`gateways.*.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`gateways.*.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`gateways.*.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`gateways.*.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`gateways.*.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`gateways.*.authorization`|object|Authorization rules for incoming HTTP requests.|
 |`gateways.*.authorization.rules`|[]object|CEL authorization rules to evaluate for a request.|
 |`gateways.*.authorization.rules[].allow`|string|Allow the request when this CEL expression is true.|
@@ -4915,6 +4945,11 @@
 |`routes[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
 |`routes[].policies.apiKey.location.cookie.name`|string|Cookie name containing the credential.|
 |`routes[].policies.apiKey.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`routes[].policies.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`routes[].policies.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`routes[].policies.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`routes[].policies.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`routes[].policies.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`routes[].policies.extAuthz`|object|Authorize incoming requests by calling an external authorization service.|
 |`routes[].policies.extAuthz.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routes[].policies.extAuthz.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -6101,6 +6136,11 @@
 |`llm.policies.jwtAuth.jwks.url`|string||
 |`llm.policies.jwtAuth.jwtValidationOptions`|object|Claim requirements to enforce after the token signature is verified.|
 |`llm.policies.jwtAuth.jwtValidationOptions.requiredClaims`|[]string|Claims that must be present in the token before validation.<br>Only "exp", "nbf", "aud", "iss", "sub" are enforced; others<br>(including "iat" and "jti") are ignored.<br>Defaults to ["exp"]. Use an empty list to add no claim requirements beyond<br>those implied by the configured issuer and audiences.|
+|`llm.policies.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`llm.policies.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`llm.policies.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`llm.policies.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`llm.policies.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`llm.policies.authorization`|object|Authorization rules for incoming HTTP requests.|
 |`llm.policies.authorization.rules`|[]object|CEL authorization rules to evaluate for a request.|
 |`llm.policies.authorization.rules[].allow`|string|Allow the request when this CEL expression is true.|
@@ -6663,6 +6703,11 @@
 |`mcp.policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
 |`mcp.policies.apiKey.location.cookie.name`|string|Cookie name containing the credential.|
 |`mcp.policies.apiKey.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`mcp.policies.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`mcp.policies.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`mcp.policies.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`mcp.policies.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`mcp.policies.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`mcp.policies.extAuthz`|object|Authorize incoming requests by calling an external authorization service.|
 |`mcp.policies.extAuthz.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`mcp.policies.extAuthz.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
@@ -7197,6 +7242,11 @@
 |`mcp.endpoints[].policies.apiKey.location.cookie`|object|Read the credential from a request cookie.|
 |`mcp.endpoints[].policies.apiKey.location.cookie.name`|string|Cookie name containing the credential.|
 |`mcp.endpoints[].policies.apiKey.location.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`mcp.endpoints[].policies.aauth`|object|Authenticate incoming requests using AAuth (HTTP Message Signing).|
+|`mcp.endpoints[].policies.aauth.mode`|enum|Controls whether requests must carry a valid AAuth signature.<br>Possible values: `strict`, `optional`, `permissive`.|
+|`mcp.endpoints[].policies.aauth.requiredScheme`|enum|Minimum acceptable signature-key scheme.<br><br>Ordered by strength: `hwk` < `jwks` < `agentJwt`. A request signed with a stronger<br>scheme always satisfies a weaker requirement. These are policy levels, not wire tokens:<br>`jwks` is satisfied by a `Signature-Key` scheme of `jwks_uri` (or `jwt`), and `agentJwt`<br>by the `jwt` scheme.<br>Possible values: `hwk`, `jwks`, `agentJwt`.|
+|`mcp.endpoints[].policies.aauth.timestampTolerance`|integer|Maximum permitted clock skew in seconds between the signer's `created` timestamp and<br>local time. Defaults to 60.|
+|`mcp.endpoints[].policies.aauth.allowInsecureHttpIssuer`|boolean|Accept `http://` loopback URLs as `jwks_uri` discovery identifiers and token issuers.<br><br>Intended for local development against `http://localhost` only. Production deployments<br>MUST leave this `false` — enabling it lets unauthenticated HTTP origins pose as AAuth<br>servers.|
 |`mcp.endpoints[].policies.extAuthz`|object|Authorize incoming requests by calling an external authorization service.|
 |`mcp.endpoints[].policies.extAuthz.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`mcp.endpoints[].policies.extAuthz.conditional[].service`|object|Service reference. Service must be defined in the top level services list.|
