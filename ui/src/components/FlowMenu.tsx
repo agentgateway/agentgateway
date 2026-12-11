@@ -7,6 +7,7 @@ import {
 	Bot,
 	Check,
 	CircleAlert,
+	createLucideIcon,
 	Fingerprint,
 	KeyRound,
 	type LucideIcon,
@@ -15,7 +16,6 @@ import {
 	Server,
 	Shield,
 	SlidersHorizontal,
-	Target,
 	Users
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
@@ -48,7 +48,14 @@ import { trafficStats } from '@/traffic';
 import type { GatewayConfig, LlmModel } from '@/types';
 
 /** The icon for goals, wherever they show. */
-export const GoalsIcon = Target;
+// A bullseye with an arrow in it, so goals read as targets even at 14px.
+export const GoalsIcon = createLucideIcon('target-arrow', [
+	['circle', { cx: '12', cy: '12', r: '1', key: 'dot' }],
+	['path', { d: 'M12 7a5 5 0 1 0 5 5', key: 'inner' }],
+	['path', { d: 'M13 3.055a9 9 0 1 0 7.941 7.945', key: 'outer' }],
+	['path', { d: 'M15 6v3h3l3-3h-3V3z', key: 'fletch' }],
+	['path', { d: 'm15 9-3 3', key: 'shaft' }]
+]);
 
 // Icons match the sidebar entry each goal starts on.
 export const flowIcons: Record<string, LucideIcon> = {
