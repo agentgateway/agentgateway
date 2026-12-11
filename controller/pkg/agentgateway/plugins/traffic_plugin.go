@@ -338,8 +338,12 @@ func TranslateAgentgatewayPolicy(
 func PolicyConditionMap(err error, hasTranslatedPolicies bool) map[string]*Condition {
 	conds := map[string]*Condition{}
 	if err != nil {
+		// An unsupported backendRef kind can never resolve, so reject the policy rather than
+		// reporting it as accepted. Other errors may still leave a usable policy (partial validity).
+		var backendErr *BackendReferenceError
+		invalidKind := errors.As(err, &backendErr) && backendErr.Reason == BackendReferenceErrorReasonInvalidKind
 		// If we produced some policies alongside errors, treat as partial validity
-		if hasTranslatedPolicies {
+		if hasTranslatedPolicies && !invalidKind {
 			conds[agentgateway.PolicyConditionAccepted] = &Condition{
 				Status:  metav1.ConditionTrue,
 				Reason:  agentgateway.PolicyReasonPartiallyValid,
@@ -1565,7 +1569,7 @@ func buildExtAuthSpec(
 	var errs []error
 	be, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, extAuth.PolicyBackendEndpoint, policy.Namespace)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("failed to build extAuth: %v", err))
+		errs = append(errs, fmt.Errorf("failed to build extAuth: %w", err))
 	}
 	urlPath := ""
 	if parsedURL != nil {
@@ -1664,7 +1668,7 @@ func TranslateModelCallout(ctx PolicyCtx, namespace string, callout *agentgatewa
 	var errs []error
 	be, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, callout.PolicyBackendEndpoint, namespace)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("failed to build callout: %v", err))
+		errs = append(errs, fmt.Errorf("failed to build callout: %w", err))
 	}
 	spec := &api.ModelRoute_VirtualModel_Callout{
 		Target:         be,
@@ -1705,7 +1709,7 @@ func processExtProcTraffic(
 	var errs []error
 	be, inlinePolicies, _, err := buildPolicyBackendEndpoint(ctx, extProc.PolicyBackendEndpoint, policy.Namespace)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("failed to build extProc: %v", err))
+		errs = append(errs, fmt.Errorf("failed to build extProc: %w", err))
 	}
 
 	spec := &api.TrafficPolicySpec_ExtProc{
@@ -2131,7 +2135,7 @@ func processGlobalRateLimitTraffic(ctx PolicyCtx, grl *agentgateway.GlobalRateLi
 	var errs []error
 	be, inlinePolicies, _, err := buildPolicyBackendEndpoint(ctx, grl.PolicyBackendEndpoint, policy.Namespace)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("failed to build global rate limit: %v", err))
+		errs = append(errs, fmt.Errorf("failed to build global rate limit: %w", err))
 	}
 	descriptors := make([]*api.TrafficPolicySpec_RemoteRateLimit_Descriptor, 0, len(grl.Descriptors))
 	for _, d := range grl.Descriptors {

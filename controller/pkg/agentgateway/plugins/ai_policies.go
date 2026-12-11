@@ -166,7 +166,7 @@ func processWebhook(ctx PolicyCtx, namespace string, webhook *agentgateway.Webho
 	var errs []error
 	be, err := BuildBackendRef(ctx, webhook.BackendRef, namespace)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("failed to build webhook: %v", err))
+		errs = append(errs, fmt.Errorf("failed to build webhook: %w", err))
 		// A nil backend translates to an invalid target, preserving failureMode.
 		be = nil
 	}
