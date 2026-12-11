@@ -18,7 +18,7 @@ func TestSectionMatcher(t *testing.T) {
 	require.Equal(t, sectionNoMatch, matcher.Match(new(gwv1.SectionName("http"))))
 }
 
-func TestBestMatchingAgentgatewayPolicy(t *testing.T) {
+func TestBestMatchingBackendTLSAgentgatewayPolicy(t *testing.T) {
 	older := &agentgateway.AgentgatewayPolicy{
 		Name:              "older-whole",
 		Namespace:         "default",
@@ -29,6 +29,7 @@ func TestBestMatchingAgentgatewayPolicy(t *testing.T) {
 				Kind:  gwv1.Kind("Service"),
 				Name:  gwv1.ObjectName("oauth2"),
 			}},
+			Backend: &agentgateway.BackendFull{TLS: &agentgateway.BackendTLS{}},
 		},
 	}
 	newerExact := &agentgateway.AgentgatewayPolicy{
@@ -42,11 +43,12 @@ func TestBestMatchingAgentgatewayPolicy(t *testing.T) {
 				Name:        gwv1.ObjectName("oauth2"),
 				SectionName: new(gwv1.SectionName("https")),
 			}},
+			Backend: &agentgateway.BackendFull{TLS: &agentgateway.BackendTLS{}},
 		},
 	}
 	matcher := newSectionMatcher([]string{"https"})
 
-	selected := bestMatchingAgentgatewayPolicy(
+	selected := bestMatchingBackendTLSAgentgatewayPolicy(
 		[]*agentgateway.AgentgatewayPolicy{older, newerExact},
 		"",
 		"Service",
@@ -58,7 +60,7 @@ func TestBestMatchingAgentgatewayPolicy(t *testing.T) {
 	olderExact := older.DeepCopy()
 	olderExact.Name = "older-exact"
 	olderExact.Spec.TargetRefs[0].SectionName = new(gwv1.SectionName("https"))
-	selected = bestMatchingAgentgatewayPolicy(
+	selected = bestMatchingBackendTLSAgentgatewayPolicy(
 		[]*agentgateway.AgentgatewayPolicy{olderExact, newerExact},
 		"",
 		"Service",

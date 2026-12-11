@@ -35,7 +35,7 @@ func (r *defaultResolver) resolveTLS(
 	if r.policySelector == nil {
 		return nil, nil
 	}
-	if agwPolicy := r.policySelector.BestMatchingAgentgatewayPolicy(krtctx, namespace, group, kind, name, agwSections); agwPolicy != nil && agwPolicy.Spec.Backend != nil && agwPolicy.Spec.Backend.TLS != nil {
+	if agwPolicy := r.policySelector.BestMatchingBackendTLSAgentgatewayPolicy(krtctx, namespace, group, kind, name, agwSections); agwPolicy != nil {
 		return resolvedTLSFromBackendTLS(krtctx, r.cfgmaps, r.secrets, namespace, agwPolicy.Spec.Backend.TLS)
 	}
 	if backendTLSPolicy := r.policySelector.BestMatchingBackendTLSPolicy(krtctx, namespace, group, kind, name, backendTLSSections); backendTLSPolicy != nil {
