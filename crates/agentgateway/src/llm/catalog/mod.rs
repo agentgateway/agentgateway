@@ -430,6 +430,11 @@ impl CatalogSnapshot {
 		}
 	}
 
+	/// The merged catalog, or `None` when none is loaded.
+	pub fn catalog(&self) -> Option<&Catalog> {
+		self.catalog.as_ref()
+	}
+
 	/// Looks up one model in this immutable snapshot.
 	pub(crate) fn model(&self, provider: &str, model: &str) -> Option<&Model> {
 		self.catalog.as_ref()?.resolve(provider, model)
