@@ -196,15 +196,13 @@ func modelsDevTransform(api map[string]modelsDevProvider, providers []string, le
 			}
 			if srcID == "databricks" {
 				// The gateway calls the Unity AI Gateway, which names models system.ai.<name>; models.dev
-				// lists older models by their serving endpoint name, usually databricks-<name>.
+				// lists older models by their serving endpoint name, usually databricks-<name>. A model
+				// listed under both names keeps its system.ai record, which sorts later and overwrites this one.
 				if name, ok := strings.CutPrefix(modelID, "databricks-"); ok {
 					if !slices.Contains(databricksUnityKeepsPrefix, modelID) {
 						modelID = name
 					}
 					modelID = "system.ai." + modelID
-					if _, listed := src.Models[modelID]; listed {
-						continue
-					}
 				}
 			}
 			entry, err := modelsDevBuildModel(gwID, modelID, m, asOf, warn)
