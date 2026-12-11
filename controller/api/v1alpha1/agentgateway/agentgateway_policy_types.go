@@ -462,6 +462,11 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 // +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 type SNI = string
 
+// QuantityPattern matches the quantities the API accepts: those resource.ParseQuantity
+// decodes in bounded time, with a decimal exponent of at most 18. crdgen applies it to
+// resource.Quantity fields, and the deployer to quantities in free-form overlays.
+const QuantityPattern = `^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$`
+
 // Byte quantity that must fit in the data plane size limit.
 // +kubebuilder:validation:XIntOrString
 // +kubebuilder:validation:MaxLength=32
