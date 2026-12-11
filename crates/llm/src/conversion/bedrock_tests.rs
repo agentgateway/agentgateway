@@ -1709,50 +1709,6 @@ fn test_messages_cache_creation_has_both_ttl_counts() {
 }
 
 #[test]
-fn test_messages_error_translation_has_error_discriminator() {
-	let translated =
-		from_messages::translate_error(&Bytes::from_static(br#"{"message":"Model not found"}"#))
-			.unwrap();
-	assert_eq!(
-		serde_json::from_slice::<serde_json::Value>(&translated).unwrap(),
-		json!({
-			"type": "error",
-			"error": {"type": "invalid_request_error", "message": "Model not found"},
-		})
-	);
-}
-
-#[test]
-fn test_embeddings_error_translation() {
-	let error_body =
-		bytes::Bytes::from(serde_json::to_vec(&json!({"message": "Model not found"})).unwrap());
-
-	let translated = from_embeddings::translate_error(&error_body).unwrap();
-	let error_resp: serde_json::Value = serde_json::from_slice(&translated).unwrap();
-
-	assert_eq!(error_resp["error"]["type"], "invalid_request_error");
-	assert_eq!(error_resp["error"]["message"], "Model not found");
-}
-
-#[test]
-fn test_completions_error_translation_wraps_non_json_body() {
-	let error_body = Bytes::from_static(
-		b"<html><body><center>The plain HTTP request was sent to HTTPS port</center></body></html>",
-	);
-
-	let translated = from_completions::translate_error(&error_body).unwrap();
-	let error_resp: serde_json::Value = serde_json::from_slice(&translated).unwrap();
-
-	assert_eq!(error_resp["error"]["type"], "invalid_request_error");
-	assert!(
-		error_resp["error"]["message"]
-			.as_str()
-			.unwrap()
-			.contains("plain HTTP request")
-	);
-}
-
-#[test]
 fn test_prompt_caching_message_offset() {
 	let provider = Provider {
 		model_override: None,

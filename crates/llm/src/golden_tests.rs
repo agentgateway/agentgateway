@@ -898,6 +898,30 @@ mod responses {
 		relative_path: &str,
 		xlate: impl Fn(Bytes) -> Result<Box<dyn ResponseType>, AIError>,
 	) {
+		snapshot_response(provider, relative_path, |bytes| {
+			let resp = xlate(bytes)?;
+			let llm_response = resp.to_llm_response(crate::LogContentFields {
+				completion: false,
+				tool_calls: true,
+			});
+			let raw = resp.serialize().expect("failed to serialize response");
+			let mut resp_val = serde_json::from_slice::<Value>(&raw)
+				.unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).to_string()));
+			if let Value::String(raw) = &mut resp_val {
+				*raw = raw.replace("\r\n", "\n");
+			}
+			Ok(json!({
+				"response": resp_val,
+				"parsed": llm_response,
+			}))
+		});
+	}
+
+	fn snapshot_response(
+		provider: &str,
+		relative_path: &str,
+		xlate: impl FnOnce(Bytes) -> Result<Value, AIError>,
+	) {
 		let input_path = fixture_path(relative_path);
 		let provider_bytes = fs::read(&input_path)
 			.unwrap_or_else(|e| panic!("{relative_path}: failed to read response input file: {e}"));
@@ -907,25 +931,8 @@ mod responses {
 			*raw = raw.replace("\r\n", "\n");
 		}
 
-		let report = match xlate(Bytes::copy_from_slice(&provider_bytes)) {
-			Ok(resp) => {
-				let llm_response = resp.to_llm_response(crate::LogContentFields {
-					completion: false,
-					tool_calls: true,
-				});
-				let raw = resp.serialize().expect("failed to serialize response");
-				let mut resp_val = serde_json::from_slice::<Value>(&raw)
-					.unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).to_string()));
-				if let Value::String(raw) = &mut resp_val {
-					*raw = raw.replace("\r\n", "\n");
-				}
-				json!({
-					"response": resp_val,
-					"parsed": llm_response,
-				})
-			},
-			Err(error) => json!({ "error": error.to_string() }),
-		};
+		let report = xlate(Bytes::from(provider_bytes))
+			.unwrap_or_else(|error| json!({ "error": error.to_string() }));
 		let (snapshot_path, snapshot_name) = snapshot_path_and_name(relative_path, provider);
 
 		insta::with_settings!({
@@ -1476,6 +1483,45 @@ mod responses {
 					Some(&translated.namespaces),
 				)
 			},
+		);
+	}
+
+	#[test]
+	fn buffered_errors() {
+		use http::StatusCode;
+
+		fn check(route: &str, path: &str, translate: impl FnOnce(&Bytes) -> Result<Bytes, AIError>) {
+			snapshot_response(route, path, |bytes| {
+				let response: Value = serde_json::from_slice(&translate(&bytes)?).unwrap();
+				Ok(json!({ "response": response }))
+			});
+		}
+
+		let throttled = "response/bedrock/error-429-throttled.json";
+		check(
+			BEDROCK_TO_COMPLETIONS,
+			throttled,
+			conversion::bedrock::from_completions::translate_error,
+		);
+		check(
+			BEDROCK_TO_MESSAGES,
+			throttled,
+			conversion::bedrock::from_messages::translate_error,
+		);
+		check(
+			BEDROCK_TO_COMPLETIONS,
+			"response/bedrock/error-503-plaintext",
+			conversion::bedrock::from_completions::translate_error,
+		);
+		check(
+			MESSAGES_TO_COMPLETIONS,
+			"response/anthropic/error-503-unavailable.json",
+			conversion::messages::from_completions::translate_error,
+		);
+		check(
+			COMPLETIONS_TO_MESSAGES,
+			"response/completions/error-400-context-length.json",
+			|body| conversion::completions::from_messages::translate_error(body, StatusCode::BAD_REQUEST),
 		);
 	}
 

@@ -89,17 +89,6 @@ fn test_bedrock_connection_target_is_route_aware() {
 }
 
 #[test]
-fn test_bedrock_rerank_error_translation() {
-	let error_body = bytes::Bytes::from(
-		serde_json::to_vec(&serde_json::json!({"message": "model not found"})).unwrap(),
-	);
-	let translated = crate::conversion::bedrock::from_rerank::translate_error(&error_body).unwrap();
-	let error_resp: serde_json::Value = serde_json::from_slice(&translated).unwrap();
-	assert_eq!(error_resp["error"]["type"], "invalid_request_error");
-	assert_eq!(error_resp["error"]["message"], "model not found");
-}
-
-#[test]
 fn test_bedrock_rerank_empty_documents_errors() {
 	let req: types::rerank::Request =
 		serde_json::from_str(r#"{"query":"q","documents":[]}"#).unwrap();
@@ -168,27 +157,6 @@ fn test_vertex_rerank_uses_discovery_engine_host_and_ranking_path() {
 		"path was {path}"
 	);
 	assert!(path.as_str().contains("/projects/proj/"), "path was {path}");
-}
-
-#[test]
-fn test_vertex_rerank_error_translation() {
-	let error_body = bytes::Bytes::from(
-		serde_json::to_vec(&serde_json::json!({
-			"error": {
-				"code": 403,
-				"message": "Discovery Engine API has not been used in project before or it is disabled",
-				"status": "PERMISSION_DENIED"
-			}
-		}))
-		.unwrap(),
-	);
-	let translated = crate::conversion::vertex::from_rerank::translate_error(&error_body).unwrap();
-	let error_resp: serde_json::Value = serde_json::from_slice(&translated).unwrap();
-	assert_eq!(error_resp["error"]["type"], "authentication_error");
-	assert_eq!(
-		error_resp["error"]["message"],
-		"Discovery Engine API has not been used in project before or it is disabled"
-	);
 }
 
 #[test]

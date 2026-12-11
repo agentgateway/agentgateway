@@ -1,0 +1,15 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/error-429-throttled.json
+info:
+  message: Slow down
+---
+{
+  "response": {
+    "type": "error",
+    "error": {
+      "type": "invalid_request_error",
+      "message": "Slow down"
+    }
+  }
+}
