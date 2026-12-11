@@ -274,7 +274,7 @@ tikv-jemallocator = { version = "0.7", features = [
     "unprefixed_malloc_on_supported_platforms",
 ] }
 protox = "0.10"
-async-compression = { version = "0.4", features = [
+async-compression = { version = "0.4.54", features = [
     "brotli",
     "zlib",
     "gzip",
