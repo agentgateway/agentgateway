@@ -1588,6 +1588,7 @@ fn test_parse_openapi_schema_bundles_recursive_component_schemas() {
 		Value::Object(tool_schema_for(&tools, "createNode").clone()),
 		json!({
 			"type": "object",
+			"additionalProperties": false,
 			"required": ["body", "query"],
 			"properties": {
 				"body": {"$ref": "#/$defs/Node"},
@@ -2615,4 +2616,442 @@ async fn initialize_falls_back_when_client_requests_modern_only_version() {
 #[case::separators_kept("post", "/pet-store/user_profiles", "postPet-storeUser_profiles")]
 fn test_derive_tool_name(#[case] verb: &str, #[case] route: &str, #[case] expected: &str) {
 	assert_eq!(super::derive_tool_name(verb, route), expected);
+}
+
+async fn setup_from_openapi(spec: Value) -> (MockServer, Handler) {
+	let server = MockServer::start().await;
+	let host = server.uri();
+	let parsed = reqwest::Url::parse(&host).unwrap();
+	let config = crate::config::parse_config("{}".to_string(), None).unwrap();
+	let encoder = config.session_encoder.clone();
+	let stores = Stores::with_ipv6_enabled(config.ipv6_enabled);
+	let client = Client::new(
+		&client::Config {
+			resolver_cfg: ResolverConfig::default(),
+			resolver_opts: ResolverOpts::default(),
+			max_ttl: None,
+		},
+		None,
+		BackendConfig::default(),
+		None,
+	);
+	let pi = Arc::new(ProxyInputs {
+		cfg: Arc::new(config),
+		stores: stores.clone(),
+		metrics: Arc::new(crate::metrics::Metrics::new(
+			metrics::sub_registry(&mut Registry::default()),
+			Default::default(),
+			Default::default(),
+		)),
+		model_catalog: crate::llm::catalog::ModelCatalog::empty(),
+		admin: None,
+		stats: None,
+		upstream: client.clone(),
+		ca: None,
+		spiffe: None,
+		mcp_state: mcp::router::App::new(stores.clone(), encoder),
+		admission: Default::default(),
+	});
+
+	let client = PolicyClient::new(pi);
+	let open_api: OpenAPI = serde_json::from_value(spec).expect("valid OpenAPI spec");
+	let tools = super::parse_openapi_schema(&open_api).expect("schema should parse");
+	let prefix = super::get_server_prefix(&open_api).expect("server prefix should parse");
+
+	let backend = SimpleBackend::Opaque(
+		ResourceName::new(strng::literal!("dummy"), "".into()),
+		Target::Hostname(
+			parsed.host().unwrap().to_string().into(),
+			parsed.port().unwrap_or(8080),
+		),
+	);
+	let upstream_client = super::super::McpHttpClient::new(
+		client,
+		backend,
+		BackendPolicies::default(),
+		false,
+		"test-target".to_string(),
+	);
+	let handler = Handler::new(upstream_client, tools.into(), prefix);
+
+	(server, handler)
+}
+
+fn assert_tool_input_error(result: Result<CallToolResult, UpstreamError>) -> String {
+	let result = result.expect("input validation error should return CallToolResult");
+	assert_eq!(result.is_error, Some(true));
+	assert!(result.structured_content.is_none());
+	assert_eq!(result.content.len(), 1);
+	let ContentBlock::Text(text) = &result.content[0] else {
+		panic!("expected text content block, got {:?}", result.content[0]);
+	};
+	text.text.clone()
+}
+
+#[tokio::test]
+async fn rejects_missing_required_body_before_sending() {
+	let (server, handler) = setup().await;
+
+	let msg = assert_tool_input_error(
+		handler
+			.call_tool("create_user", None, &IncomingRequestContext::empty())
+			.await,
+	);
+	assert!(
+		msg.contains("missing required argument 'body'") && msg.contains("create_user"),
+		"unexpected message: {msg}"
+	);
+	assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[rstest]
+#[case::extra_key_with_body("create_user", json!({ "body": { "name": "Alice" }, "extra": 1 }), "extra", "body, header, query")]
+#[case::flattened_path_param("get_user", json!({ "user_id": "123" }), "user_id", "header, path, query")]
+#[tokio::test]
+async fn rejects_unexpected_top_level_arguments_before_sending(
+	#[case] tool_name: &str,
+	#[case] args: Value,
+	#[case] expected_unexpected: &str,
+	#[case] expected_allowed: &str,
+) {
+	let (server, handler) = setup().await;
+
+	let msg = assert_tool_input_error(
+		handler
+			.call_tool(
+				tool_name,
+				Some(args.as_object().unwrap().clone()),
+				&IncomingRequestContext::empty(),
+			)
+			.await,
+	);
+	assert!(
+		msg.contains("unexpected top-level")
+			&& msg.contains(expected_unexpected)
+			&& msg.contains(expected_allowed),
+		"unexpected message: {msg}"
+	);
+	assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rejects_unexpected_arguments_for_zero_arg_and_optional_body_tools() {
+	let (server, handler) = setup_from_openapi(json!({
+		"openapi": "3.0.0",
+		"info": { "title": "Validation API", "version": "1.0.0" },
+		"paths": {
+			"/health": {
+				"get": {
+					"operationId": "getHealth",
+					"responses": { "200": { "description": "ok" } }
+				}
+			},
+			"/items": {
+				"post": {
+					"operationId": "createItemOptionalBody",
+					"requestBody": {
+						"required": false,
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": { "name": { "type": "string" } }
+								}
+							}
+						}
+					},
+					"responses": { "200": { "description": "ok" } }
+				}
+			}
+		}
+	}))
+	.await;
+
+	for tool in handler.tools() {
+		assert_eq!(
+			tool.input_schema.get("additionalProperties"),
+			Some(&json!(false)),
+			"root schema for {} should disallow unknown top-level keys",
+			tool.name
+		);
+	}
+
+	let msg = assert_tool_input_error(
+		handler
+			.call_tool(
+				"getHealth",
+				Some(json!({ "unexpected": true }).as_object().unwrap().clone()),
+				&IncomingRequestContext::empty(),
+			)
+			.await,
+	);
+	assert!(
+		msg.contains("unexpected") && msg.contains("tool accepts no arguments"),
+		"unexpected message: {msg}"
+	);
+
+	let msg = assert_tool_input_error(
+		handler
+			.call_tool(
+				"createItemOptionalBody",
+				Some(json!({ "name": "flat" }).as_object().unwrap().clone()),
+				&IncomingRequestContext::empty(),
+			)
+			.await,
+	);
+	assert!(
+		msg.contains("name") && msg.contains("expected top-level arguments under: body"),
+		"unexpected message: {msg}"
+	);
+	assert!(server.received_requests().await.unwrap().is_empty());
+
+	Mock::given(method("POST"))
+		.and(path("/items"))
+		.and(HeaderNotPresent::new("content-type"))
+		.respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+		.expect(1)
+		.mount(&server)
+		.await;
+	let result = handler
+		.call_tool(
+			"createItemOptionalBody",
+			None,
+			&IncomingRequestContext::empty(),
+		)
+		.await
+		.expect("optional body should be omittable");
+	assert!(!result.is_error.unwrap_or(false));
+	let received = server.received_requests().await.unwrap();
+	assert_eq!(received.len(), 1);
+	assert!(received[0].body.is_empty());
+}
+
+#[rstest]
+#[case::non_object_path("get_user", json!({ "path": "123" }), "path")]
+#[case::null_path("get_user", json!({ "path": null }), "path")]
+#[case::non_object_query("get_user", json!({ "path": { "user_id": "123" }, "query": "verbose=true" }), "query")]
+#[case::null_query("get_user", json!({ "path": { "user_id": "123" }, "query": null }), "query")]
+#[case::non_object_header("get_user", json!({ "path": { "user_id": "123" }, "header": ["X-Request-ID"] }), "header")]
+#[case::null_header("get_user", json!({ "path": { "user_id": "123" }, "header": null }), "header")]
+#[tokio::test]
+async fn rejects_non_object_parameter_sections_before_sending(
+	#[case] tool_name: &str,
+	#[case] args: Value,
+	#[case] section: &str,
+) {
+	let (server, handler) = setup().await;
+
+	let msg = assert_tool_input_error(
+		handler
+			.call_tool(
+				tool_name,
+				Some(args.as_object().unwrap().clone()),
+				&IncomingRequestContext::empty(),
+			)
+			.await,
+	);
+	assert!(
+		msg.contains(&format!("argument '{section}'")) && msg.contains("must be an object"),
+		"unexpected message: {msg}"
+	);
+	assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rejects_missing_non_string_or_invalid_base64_octet_stream_body() {
+	let (server, handler) = setup_from_openapi(json!({
+		"openapi": "3.0.0",
+		"info": { "title": "Upload API", "version": "1.0.0" },
+		"paths": {
+			"/upload": {
+				"post": {
+					"operationId": "uploadFile",
+					"requestBody": {
+						"required": true,
+						"content": {
+							"Application/Octet-Stream": {
+								"schema": { "type": "string", "format": "binary" }
+							}
+						}
+					},
+					"responses": { "200": { "description": "ok" } }
+				}
+			}
+		}
+	}))
+	.await;
+
+	let missing_msg = assert_tool_input_error(
+		handler
+			.call_tool("uploadFile", None, &IncomingRequestContext::empty())
+			.await,
+	);
+	assert!(
+		missing_msg.contains("missing required argument 'body'"),
+		"unexpected message: {missing_msg}"
+	);
+
+	for bad_body in [json!(null), json!(123), json!({ "data": "abc" })] {
+		let type_msg = assert_tool_input_error(
+			handler
+				.call_tool(
+					"uploadFile",
+					Some(json!({ "body": bad_body }).as_object().unwrap().clone()),
+					&IncomingRequestContext::empty(),
+				)
+				.await,
+		);
+		assert!(
+			type_msg.contains("base64-encoded string"),
+			"unexpected message for {bad_body}: {type_msg}"
+		);
+	}
+
+	let base64_msg = assert_tool_input_error(
+		handler
+			.call_tool(
+				"uploadFile",
+				Some(
+					json!({ "body": "!!not-base64!!" })
+						.as_object()
+						.unwrap()
+						.clone(),
+				),
+				&IncomingRequestContext::empty(),
+			)
+			.await,
+	);
+	assert!(
+		base64_msg.contains("not valid base64"),
+		"unexpected message: {base64_msg}"
+	);
+	assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn case_insensitive_json_media_type_accepts_body_and_enforces_required() {
+	let (server, handler) = setup_from_openapi(json!({
+		"openapi": "3.0.0",
+		"info": { "title": "Case Insensitive API", "version": "1.0.0" },
+		"paths": {
+			"/users": {
+				"post": {
+					"operationId": "createUser",
+					"requestBody": {
+						"required": true,
+						"content": {
+							"Application/JSON; charset=utf-8": {
+								"schema": {
+									"type": "object",
+									"properties": { "name": { "type": "string" } }
+								}
+							}
+						}
+					},
+					"responses": { "200": { "description": "ok" } }
+				}
+			}
+		}
+	}))
+	.await;
+
+	let msg = assert_tool_input_error(
+		handler
+			.call_tool("createUser", None, &IncomingRequestContext::empty())
+			.await,
+	);
+	assert!(msg.contains("missing required argument 'body'"));
+	assert!(server.received_requests().await.unwrap().is_empty());
+
+	let payload = json!({ "name": "Alice" });
+	Mock::given(method("POST"))
+		.and(path("/users"))
+		.and(header("content-type", "application/json"))
+		.and(body_json(&payload))
+		.respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "1" })))
+		.expect(1)
+		.mount(&server)
+		.await;
+
+	let result = handler
+		.call_tool(
+			"createUser",
+			Some(json!({ "body": payload }).as_object().unwrap().clone()),
+			&IncomingRequestContext::empty(),
+		)
+		.await
+		.expect("case-insensitive JSON content type should parse and accept body");
+	assert!(!result.is_error.unwrap_or(false));
+}
+
+#[tokio::test]
+async fn parsed_openapi_flattened_body_returns_tool_error_result_via_send_message() {
+	use futures_util::StreamExt;
+	use rmcp::model::*;
+
+	let (server, handler) = setup_from_openapi(json!({
+		"openapi": "3.0.0",
+		"info": { "title": "Connect API", "version": "1.0.0" },
+		"paths": {
+			"/workitems.v1.WorkItemService/Update": {
+				"post": {
+					"operationId": "updateWorkItem",
+					"requestBody": {
+						"required": true,
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"workItemId": { "type": "string" },
+										"bodyMd": { "type": "string" }
+									}
+								}
+							}
+						}
+					},
+					"responses": { "200": { "description": "ok" } }
+				}
+			}
+		}
+	}))
+	.await;
+
+	let request = JsonRpcRequest {
+		jsonrpc: JsonRpcVersion2_0,
+		id: RequestId::Number(1),
+		request: ClientRequest::CallToolRequest(CallToolRequest::new(
+			CallToolRequestParams::new("updateWorkItem").with_arguments(
+				json!({ "workItemId": "1", "bodyMd": "hello" })
+					.as_object()
+					.unwrap()
+					.clone(),
+			),
+		)),
+	};
+
+	let mut stream = handler
+		.send_message(request, &IncomingRequestContext::empty())
+		.await
+		.expect("validation failure should serialize as a JSON-RPC CallToolResult");
+	let first = stream
+		.next()
+		.await
+		.expect("response stream should emit one message")
+		.expect("response message should succeed");
+	let value = serde_json::to_value(first).unwrap();
+
+	assert!(value.get("error").is_none(), "expected result, got {value}");
+	assert_eq!(value["result"]["isError"], json!(true));
+	let text = value["result"]["content"][0]["text"]
+		.as_str()
+		.expect("error content should be text");
+	assert!(
+		text.contains("missing required argument 'body'")
+			&& text.contains("updateWorkItem")
+			&& text.contains("bodyMd, workItemId")
+			&& text.contains("pass request body fields under 'body'"),
+		"unexpected message: {text}"
+	);
+	assert!(server.received_requests().await.unwrap().is_empty());
 }
