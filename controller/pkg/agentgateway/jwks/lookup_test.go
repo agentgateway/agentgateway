@@ -1,6 +1,8 @@
 package jwks
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -48,6 +50,8 @@ func TestLookupFailsClosedWhenKeysetIsMissing(t *testing.T) {
 	_, err := lookupIndex.InlineForOwner(krt.TestingDummyContext{}, RemoteJwksOwner{})
 
 	assert.EqualError(t, err, `jwks keyset for "https://issuer.example/jwks" isn't available (not yet fetched or fetch failed)`)
+	assert.True(t, IsMissingKeyset(errors.Join(err, fmt.Errorf("provider: %w", err))))
+	assert.False(t, IsMissingKeyset(errors.Join(err, errors.New("invalid provider"))))
 }
 
 func TestLookupReturnsPersistedKeyset(t *testing.T) {

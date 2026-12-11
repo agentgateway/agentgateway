@@ -7,6 +7,34 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 )
 
+type missingKeysetError struct {
+	url string
+}
+
+func (e missingKeysetError) Error() string {
+	return fmt.Sprintf("jwks keyset for %q isn't available (not yet fetched or fetch failed)", e.url)
+}
+
+// IsMissingKeyset reports whether every error is a keyset cache miss.
+func IsMissingKeyset(err error) bool {
+	switch e := err.(type) {
+	case missingKeysetError:
+		return true
+	case interface{ Unwrap() error }:
+		return IsMissingKeyset(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		errs := e.Unwrap()
+		for _, child := range errs {
+			if !IsMissingKeyset(child) {
+				return false
+			}
+		}
+		return len(errs) > 0
+	default:
+		return false
+	}
+}
+
 type Lookup interface {
 	InlineForOwner(krtctx krt.HandlerContext, owner RemoteJwksOwner) (string, error)
 }
@@ -38,7 +66,7 @@ func (l *lookup) InlineForOwner(krtctx krt.HandlerContext, owner RemoteJwksOwner
 
 	keyset, ok := l.cache.Get(krtctx, resolved.Source.RequestKey)
 	if !ok {
-		return "", fmt.Errorf("jwks keyset for %q isn't available (not yet fetched or fetch failed)", resolved.Source.Target.URL)
+		return "", missingKeysetError{url: resolved.Source.Target.URL}
 	}
 	return keyset.JwksJSON, nil
 }
