@@ -130,8 +130,18 @@ jobs:
         corepack enable
         pnpm install --frozen-lockfile
         pnpm lint
+    - name: Get Playwright version
+      id: playwright-version
+      run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
     - name: Install Playwright browser
-      run: pnpm exec playwright install --with-deps chromium
+      if: steps.playwright-cache.outputs.cache-hit != 'true'
+      run: pnpm exec playwright install chromium
     - name: End-to-end tests
       run: pnpm test:e2e
     - name: Upload Playwright traces
