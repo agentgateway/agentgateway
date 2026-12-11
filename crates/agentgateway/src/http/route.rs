@@ -187,6 +187,7 @@ pub fn select_best_route(
 					rule_name: None,
 					kind: None,
 				},
+				description: None,
 				hostnames: vec![],
 				matches: vec![],
 				inline_policies: vec![],

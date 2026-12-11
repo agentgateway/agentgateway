@@ -859,6 +859,9 @@ pub struct Route {
 	#[serde(flatten)]
 	// User facing name of the route
 	pub name: RouteName,
+	/// Optional human-readable description of this route (e.g. for discovery / admin UIs).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub description: Option<Strng>,
 	/// Can be a wildcard
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub hostnames: Vec<Strng>,
@@ -2586,6 +2589,10 @@ impl RouteSet {
 		self.all.values().find(|route| route.name == *name).cloned()
 	}
 
+	pub fn iter(&self) -> impl Iterator<Item = &Arc<Route>> {
+		self.all.values()
+	}
+
 	pub fn insert(&mut self, r: Route) {
 		if self.all.contains_key(&r.key) {
 			self.remove(&r.key);
@@ -3739,6 +3746,7 @@ mod tests {
 			service_key: None,
 			service_port: 0,
 			name: RouteName::default(),
+			description: None,
 			hostnames: hostnames.into_iter().map(strng::new).collect(),
 			matches,
 			backends: vec![],

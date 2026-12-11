@@ -38,6 +38,7 @@ fn setup_listener(routes: &[(&str, Vec<&str>, Vec<RouteMatch>)]) -> (Arc<Listene
 		key: name.into(),
 		service_key: None,
 		service_port: 0,
+		description: None,
 		hostnames: hostnames.into_iter().map(|s| s.into()).collect(),
 		matches,
 		name: Default::default(),
@@ -1297,6 +1298,7 @@ fn service_route(key: &str, service_key: NamespacedHostname, matches: Vec<RouteM
 		service_key: Some(service_key),
 		service_port: 0,
 		name: Default::default(),
+		description: None,
 		hostnames: vec![], // GAMMA: hostname matching skipped for service routes
 		matches,
 		backends: vec![],
@@ -1601,6 +1603,7 @@ fn bench(b: Bencher, (host, route): (u64, u64)) {
 		service_key: None,
 		service_port: 0,
 		name: Default::default(),
+		description: None,
 		hostnames: host.into_iter().map(|s| s.into()).collect(),
 		matches,
 		backends: vec![],

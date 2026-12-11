@@ -787,6 +787,7 @@ fn service_route() -> Route {
 			rule_name: None,
 			kind: None,
 		},
+		description: None,
 		hostnames: Default::default(),
 		matches: vec![RouteMatch {
 			headers: vec![],
