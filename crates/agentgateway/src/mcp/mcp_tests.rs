@@ -1531,9 +1531,7 @@ async fn retry_policy_retries_mcp_transport_failure() {
 
 #[tokio::test]
 async fn mcp_transport_failure_without_retry_is_jsonrpc_error() {
-	let down = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let addr = down.local_addr().unwrap();
-	drop(down);
+	let addr = "127.0.0.1:1".parse().unwrap();
 	let t = setup_proxy_test("{}")
 		.unwrap()
 		.with_mcp_backend(addr, false, false)
@@ -1558,9 +1556,7 @@ async fn mcp_transport_failure_without_retry_is_jsonrpc_error() {
 
 #[tokio::test]
 async fn modern_client_multiplex_mixed_servers_falls_back_to_legacy_initialize() {
-	let down = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let down_addr = down.local_addr().unwrap();
-	drop(down);
+	let down_addr = "127.0.0.1:1".parse().unwrap();
 	let old = mock_streamable_http_server_rejecting_discover().await;
 	let new = mock_modern_streamable_http_server().await;
 	let t = setup_proxy_test("{}")
