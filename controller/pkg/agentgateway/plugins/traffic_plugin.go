@@ -883,8 +883,12 @@ func applyOIDCDiscovery(ctx PolicyCtx, p *api.TrafficPolicySpec_Oidc, oidc *agen
 	}
 
 	auth := p.TokenEndpointAuth
-	if oidc.Client.Method == nil {
-		methods := document.TokenEndpointAuthMethodsSupported
+	methods := document.TokenEndpointAuthMethodsSupported
+	if oidc.Client.PrivateKeyJWT != nil {
+		if len(methods) > 0 && !slices.Contains(methods, "private_key_jwt") {
+			return fmt.Errorf("oidc provider does not support private_key_jwt (supports %v)", methods)
+		}
+	} else if oidc.Client.Method == nil {
 		switch {
 		case len(methods) == 0 || slices.Contains(methods, "client_secret_basic"):
 		case slices.Contains(methods, "client_secret_post"):
@@ -1044,16 +1048,37 @@ func processOIDCPolicy(
 		errs = append(errs, errors.New("oidc provider: authorizationEndpoint, tokenEndpoint, and jwks must either all be set or all be omitted"))
 	}
 
-	if m := oidc.Client.Method; m != nil && *m == agentgateway.OIDCClientAuthMethodClientSecretPost {
-		p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
-	}
-	data, key, err := ctx.ResolveCredentialKeyRef(oidc.Client.SecretRef, policy.Namespace, "clientSecret")
-	if err != nil {
-		errs = append(errs, err)
-	} else if secret, ok := data[key]; !ok {
-		errs = append(errs, fmt.Errorf("oidc client secret %v found, but doesn't contain %q key", oidc.Client.SecretRef.Name, key))
-	} else {
-		p.ClientSecret = string(secret)
+	switch client := oidc.Client; {
+	case client.PrivateKeyJWT != nil:
+		if client.SecretRef != nil || client.Method != nil {
+			errs = append(errs, errors.New("oidc client secretRef and method must be omitted when privateKeyJwt is set"))
+		}
+		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, client.PrivateKeyJWT, policy.Namespace, &p.TokenEndpoint)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		// client_auth replaces client_id, client_secret, and token_endpoint_auth.
+		p.ClientId = ""
+		p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_BASIC
+		p.ClientAuth = &api.OAuthClientAuth{
+			ClientId:      client.ID,
+			Method:        api.OAuthClientAuth_PRIVATE_KEY_JWT,
+			PrivateKeyJwt: privateKeyJWT,
+		}
+	case client.SecretRef != nil:
+		if m := client.Method; m != nil && *m == agentgateway.OIDCClientAuthMethodClientSecretPost {
+			p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
+		}
+		data, key, err := ctx.ResolveCredentialKeyRef(*client.SecretRef, policy.Namespace, "clientSecret")
+		if err != nil {
+			errs = append(errs, err)
+		} else if secret, ok := data[key]; !ok {
+			errs = append(errs, fmt.Errorf("oidc client secret %v found, but doesn't contain %q key", client.SecretRef.Name, key))
+		} else {
+			p.ClientSecret = string(secret)
+		}
+	default:
+		errs = append(errs, errors.New("oidc client requires secretRef or privateKeyJwt"))
 	}
 
 	if l := oidc.Login; l != nil {

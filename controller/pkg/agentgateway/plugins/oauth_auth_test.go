@@ -470,7 +470,7 @@ func TestOAuthTokenExchangeClientAuthPrivateKeyJWT(t *testing.T) {
 				CertificateHeader: new(agentgateway.OAuthPrivateKeyJWTCertificateHeaderX5TS256),
 				Alg:               new(agentgateway.JwtSigningAlgPS256),
 				KeyID:             new("kid-1"),
-				AssertionAudience: "https://issuer.example.com/oauth/token",
+				AssertionAudience: new("https://issuer.example.com/oauth/token"),
 			},
 		},
 	}, "default")
@@ -616,7 +616,7 @@ func TestOAuthTokenExchangeRejectsUnsupportedConfigurations(t *testing.T) {
 						SigningKeyRef: agentgateway.LocalSecretKeyRef{
 							Name: "missing",
 						},
-						AssertionAudience: "https://issuer.example.com/oauth/token",
+						AssertionAudience: new("https://issuer.example.com/oauth/token"),
 					},
 				},
 			},
@@ -643,7 +643,7 @@ func TestOAuthTokenExchangeRejectsUnsupportedConfigurations(t *testing.T) {
 					PrivateKeyJWT: &agentgateway.OAuthPrivateKeyJWT{
 						SigningKeyRef:     agentgateway.LocalSecretKeyRef{Name: "missing"},
 						CertificateRef:    &agentgateway.LocalSecretKeyRef{Name: "missing"},
-						AssertionAudience: "https://issuer.example.com/oauth/token",
+						AssertionAudience: new("https://issuer.example.com/oauth/token"),
 					},
 				},
 			},
@@ -659,7 +659,7 @@ func TestOAuthTokenExchangeRejectsUnsupportedConfigurations(t *testing.T) {
 					PrivateKeyJWT: &agentgateway.OAuthPrivateKeyJWT{
 						SigningKeyRef:     agentgateway.LocalSecretKeyRef{Name: "missing"},
 						CertificateHeader: new(agentgateway.OAuthPrivateKeyJWTCertificateHeaderX5C),
-						AssertionAudience: "https://issuer.example.com/oauth/token",
+						AssertionAudience: new("https://issuer.example.com/oauth/token"),
 					},
 				},
 			},
@@ -684,7 +684,7 @@ func TestTranslateBackendAuthSetsTranslationError(t *testing.T) {
 		Method:   new(agentgateway.OAuthClientAuthMethodPrivateKeyJWT),
 		PrivateKeyJWT: &agentgateway.OAuthPrivateKeyJWT{
 			SigningKeyRef:     agentgateway.LocalSecretKeyRef{Name: "idp-signing-key"},
-			AssertionAudience: "https://idp.example.com/oauth/token",
+			AssertionAudience: new("https://idp.example.com/oauth/token"),
 		},
 	}
 

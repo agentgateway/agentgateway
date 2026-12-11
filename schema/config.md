@@ -443,7 +443,16 @@
 |`binds[].listeners[].routes[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`binds[].listeners[].routes[].policies.oidc.jwks.url`|string||
 |`binds[].listeners[].routes[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`binds[].listeners[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`binds[].listeners[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.kid`|string||
+|`binds[].listeners[].routes[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`binds[].listeners[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`binds[].listeners[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -1401,7 +1410,16 @@
 |`binds[].listeners[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`binds[].listeners[].policies.oidc.jwks.url`|string||
 |`binds[].listeners[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`binds[].listeners[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`binds[].listeners[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`binds[].listeners[].policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`binds[].listeners[].policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`binds[].listeners[].policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`binds[].listeners[].policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`binds[].listeners[].policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`binds[].listeners[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`binds[].listeners[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`binds[].listeners[].policies.oidc.privateKeyJwt.kid`|string||
+|`binds[].listeners[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`binds[].listeners[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`binds[].listeners[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`binds[].listeners[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -2062,7 +2080,16 @@
 |`policies[].policy.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`policies[].policy.oidc.jwks.url`|string||
 |`policies[].policy.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`policies[].policy.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`policies[].policy.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`policies[].policy.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`policies[].policy.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`policies[].policy.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`policies[].policy.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`policies[].policy.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`policies[].policy.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`policies[].policy.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`policies[].policy.oidc.privateKeyJwt.kid`|string||
+|`policies[].policy.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`policies[].policy.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`policies[].policy.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`policies[].policy.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -3216,7 +3243,16 @@
 |`routeGroups[].routes[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`routeGroups[].routes[].policies.oidc.jwks.url`|string||
 |`routeGroups[].routes[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`routeGroups[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`routeGroups[].routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.kid`|string||
+|`routeGroups[].routes[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`routeGroups[].routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routeGroups[].routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`routeGroups[].routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -4134,7 +4170,16 @@
 |`gateways.*.listeners[].oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`gateways.*.listeners[].oidc.jwks.url`|string||
 |`gateways.*.listeners[].oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`gateways.*.listeners[].oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`gateways.*.listeners[].oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`gateways.*.listeners[].oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`gateways.*.listeners[].oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`gateways.*.listeners[].oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`gateways.*.listeners[].oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`gateways.*.listeners[].oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`gateways.*.listeners[].oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`gateways.*.listeners[].oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`gateways.*.listeners[].oidc.privateKeyJwt.kid`|string||
+|`gateways.*.listeners[].oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`gateways.*.listeners[].oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.listeners[].oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`gateways.*.listeners[].oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -4377,7 +4422,16 @@
 |`gateways.*.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`gateways.*.oidc.jwks.url`|string||
 |`gateways.*.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`gateways.*.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`gateways.*.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`gateways.*.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`gateways.*.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`gateways.*.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`gateways.*.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`gateways.*.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`gateways.*.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`gateways.*.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`gateways.*.oidc.privateKeyJwt.kid`|string||
+|`gateways.*.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`gateways.*.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`gateways.*.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`gateways.*.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -4865,7 +4919,16 @@
 |`routes[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`routes[].policies.oidc.jwks.url`|string||
 |`routes[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`routes[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`routes[].policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`routes[].policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`routes[].policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`routes[].policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`routes[].policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`routes[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`routes[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`routes[].policies.oidc.privateKeyJwt.kid`|string||
+|`routes[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`routes[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`routes[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`routes[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -6062,7 +6125,16 @@
 |`llm.policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`llm.policies.oidc.jwks.url`|string||
 |`llm.policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`llm.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`llm.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`llm.policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`llm.policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`llm.policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`llm.policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`llm.policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`llm.policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`llm.policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`llm.policies.oidc.privateKeyJwt.kid`|string||
+|`llm.policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`llm.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`llm.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`llm.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -6613,7 +6685,16 @@
 |`mcp.policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`mcp.policies.oidc.jwks.url`|string||
 |`mcp.policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`mcp.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`mcp.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`mcp.policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`mcp.policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`mcp.policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`mcp.policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`mcp.policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`mcp.policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`mcp.policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`mcp.policies.oidc.privateKeyJwt.kid`|string||
+|`mcp.policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`mcp.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`mcp.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -7147,7 +7228,16 @@
 |`mcp.endpoints[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`mcp.endpoints[].policies.oidc.jwks.url`|string||
 |`mcp.endpoints[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`mcp.endpoints[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`mcp.endpoints[].policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.kid`|string||
+|`mcp.endpoints[].policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`mcp.endpoints[].policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`mcp.endpoints[].policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`mcp.endpoints[].policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|
@@ -7407,7 +7497,16 @@
 |`ui.policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`ui.policies.oidc.jwks.url`|string||
 |`ui.policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
-|`ui.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.|
+|`ui.policies.oidc.clientSecret`|string|OAuth2 client secret used for token exchange.<br>Mutually exclusive with `privateKeyJwt`.|
+|`ui.policies.oidc.privateKeyJwt`|object|RFC 7523 `private_key_jwt` client authentication for token exchange.<br>Mutually exclusive with `clientSecret`.|
+|`ui.policies.oidc.privateKeyJwt.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`ui.policies.oidc.privateKeyJwt.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`ui.policies.oidc.privateKeyJwt.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`ui.policies.oidc.privateKeyJwt.certificate.file`|string|Path to a file on disk to load the value from.|
+|`ui.policies.oidc.privateKeyJwt.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`ui.policies.oidc.privateKeyJwt.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`ui.policies.oidc.privateKeyJwt.kid`|string||
+|`ui.policies.oidc.privateKeyJwt.assertionAudience`|string|Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL<br>when omitted.|
 |`ui.policies.oidc.redirectURI`|string|Absolute callback URI handled by the gateway.<br>Unauthenticated document navigations are redirected back through this login flow.|
 |`ui.policies.oidc.scopes`|[]string|Additional OAuth2 scopes to request. `openid` is always included. Add `offline_access` when<br>the provider requires it to issue a refresh token; returned refresh tokens are used<br>automatically.|
 |`ui.policies.oidc.authorizationParams`|object|Additional query parameters for the authorization request, for example<br>`{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the<br>gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.|

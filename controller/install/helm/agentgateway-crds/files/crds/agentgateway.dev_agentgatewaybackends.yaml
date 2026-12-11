@@ -7531,9 +7531,9 @@ spec:
                                                         - RS512
                                                         type: string
                                                       assertionAudience:
-                                                        description: Audience for
-                                                          the client assertion, typically
-                                                          the token endpoint URL.
+                                                        description: |-
+                                                          Audience for the client assertion, typically the token endpoint URL.
+                                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                         minLength: 1
                                                         type: string
                                                       certificateHeader:
@@ -7639,7 +7639,6 @@ spec:
                                                             : (has(self.kind) && size(self.kind)
                                                             > 0)'
                                                     required:
-                                                    - assertionAudience
                                                     - signingKeyRef
                                                     type: object
                                                     x-kubernetes-validations:
@@ -7708,6 +7707,10 @@ spec:
                                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                     || (has(self.method) && self.method
                                                     == 'ClientSecretPost')
+                                                - message: assertionAudience is required
+                                                    when using privateKeyJwt
+                                                  rule: '!has(self.privateKeyJwt)
+                                                    || has(self.privateKeyJwt.assertionAudience)'
                                               path:
                                                 description: Token endpoint path;
                                                   defaults to "/". Must start with
@@ -7825,9 +7828,9 @@ spec:
                                                         - RS512
                                                         type: string
                                                       assertionAudience:
-                                                        description: Audience for
-                                                          the client assertion, typically
-                                                          the token endpoint URL.
+                                                        description: |-
+                                                          Audience for the client assertion, typically the token endpoint URL.
+                                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                         minLength: 1
                                                         type: string
                                                       certificateHeader:
@@ -7933,7 +7936,6 @@ spec:
                                                             : (has(self.kind) && size(self.kind)
                                                             > 0)'
                                                     required:
-                                                    - assertionAudience
                                                     - signingKeyRef
                                                     type: object
                                                     x-kubernetes-validations:
@@ -8002,6 +8004,10 @@ spec:
                                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                     || (has(self.method) && self.method
                                                     == 'ClientSecretPost')
+                                                - message: assertionAudience is required
+                                                    when using privateKeyJwt
+                                                  rule: '!has(self.privateKeyJwt)
+                                                    || has(self.privateKeyJwt.assertionAudience)'
                                               path:
                                                 description: Token endpoint path;
                                                   defaults to "/". Must start with
@@ -8612,9 +8618,9 @@ spec:
                                                     - RS512
                                                     type: string
                                                   assertionAudience:
-                                                    description: Audience for the
-                                                      client assertion, typically
-                                                      the token endpoint URL.
+                                                    description: |-
+                                                      Audience for the client assertion, typically the token endpoint URL.
+                                                      For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                     minLength: 1
                                                     type: string
                                                   certificateHeader:
@@ -8712,7 +8718,6 @@ spec:
                                                         (has(self.kind) && size(self.kind)
                                                         > 0)'
                                                 required:
-                                                - assertionAudience
                                                 - signingKeyRef
                                                 type: object
                                                 x-kubernetes-validations:
@@ -8777,6 +8782,9 @@ spec:
                                               rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                 || (has(self.method) && self.method
                                                 == 'ClientSecretPost')
+                                            - message: assertionAudience is required
+                                                when using privateKeyJwt
+                                              rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                                           grantType:
                                             description: RFC followed by the request.
                                               Defaults to TokenExchange (RFC 8693).
@@ -11039,9 +11047,9 @@ spec:
                                                       - RS512
                                                       type: string
                                                     assertionAudience:
-                                                      description: Audience for the
-                                                        client assertion, typically
-                                                        the token endpoint URL.
+                                                      description: |-
+                                                        Audience for the client assertion, typically the token endpoint URL.
+                                                        For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                       minLength: 1
                                                       type: string
                                                     certificateHeader:
@@ -11143,7 +11151,6 @@ spec:
                                                           : (has(self.kind) && size(self.kind)
                                                           > 0)'
                                                   required:
-                                                  - assertionAudience
                                                   - signingKeyRef
                                                   type: object
                                                   x-kubernetes-validations:
@@ -11209,6 +11216,10 @@ spec:
                                                 rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                   || (has(self.method) && self.method
                                                   == 'ClientSecretPost')
+                                              - message: assertionAudience is required
+                                                  when using privateKeyJwt
+                                                rule: '!has(self.privateKeyJwt) ||
+                                                  has(self.privateKeyJwt.assertionAudience)'
                                             path:
                                               description: Token endpoint path; defaults
                                                 to "/". Must start with "/".
@@ -11322,9 +11333,9 @@ spec:
                                                       - RS512
                                                       type: string
                                                     assertionAudience:
-                                                      description: Audience for the
-                                                        client assertion, typically
-                                                        the token endpoint URL.
+                                                      description: |-
+                                                        Audience for the client assertion, typically the token endpoint URL.
+                                                        For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                       minLength: 1
                                                       type: string
                                                     certificateHeader:
@@ -11426,7 +11437,6 @@ spec:
                                                           : (has(self.kind) && size(self.kind)
                                                           > 0)'
                                                   required:
-                                                  - assertionAudience
                                                   - signingKeyRef
                                                   type: object
                                                   x-kubernetes-validations:
@@ -11492,6 +11502,10 @@ spec:
                                                 rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                   || (has(self.method) && self.method
                                                   == 'ClientSecretPost')
+                                              - message: assertionAudience is required
+                                                  when using privateKeyJwt
+                                                rule: '!has(self.privateKeyJwt) ||
+                                                  has(self.privateKeyJwt.assertionAudience)'
                                             path:
                                               description: Token endpoint path; defaults
                                                 to "/". Must start with "/".
@@ -12093,9 +12107,9 @@ spec:
                                                   - RS512
                                                   type: string
                                                 assertionAudience:
-                                                  description: Audience for the client
-                                                    assertion, typically the token
-                                                    endpoint URL.
+                                                  description: |-
+                                                    Audience for the client assertion, typically the token endpoint URL.
+                                                    For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                   minLength: 1
                                                   type: string
                                                 certificateHeader:
@@ -12191,7 +12205,6 @@ spec:
                                                       == ''Secret'') : (has(self.kind)
                                                       && size(self.kind) > 0)'
                                               required:
-                                              - assertionAudience
                                               - signingKeyRef
                                               type: object
                                               x-kubernetes-validations:
@@ -12255,6 +12268,9 @@ spec:
                                             rule: has(self.secretRef) || has(self.privateKeyJwt)
                                               || (has(self.method) && self.method
                                               == 'ClientSecretPost')
+                                          - message: assertionAudience is required
+                                              when using privateKeyJwt
+                                            rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                                         grantType:
                                           description: RFC followed by the request.
                                             Defaults to TokenExchange (RFC 8693).
@@ -18884,8 +18900,9 @@ spec:
                                         - RS512
                                         type: string
                                       assertionAudience:
-                                        description: Audience for the client assertion,
-                                          typically the token endpoint URL.
+                                        description: |-
+                                          Audience for the client assertion, typically the token endpoint URL.
+                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                         minLength: 1
                                         type: string
                                       certificateHeader:
@@ -18970,7 +18987,6 @@ spec:
                                             == 0 || self.kind == ''Secret'') : (has(self.kind)
                                             && size(self.kind) > 0)'
                                     required:
-                                    - assertionAudience
                                     - signingKeyRef
                                     type: object
                                     x-kubernetes-validations:
@@ -19027,6 +19043,9 @@ spec:
                                     ClientSecretPost or PrivateKeyJwt
                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                     || (has(self.method) && self.method == 'ClientSecretPost')
+                                - message: assertionAudience is required when using
+                                    privateKeyJwt
+                                  rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                               path:
                                 description: Token endpoint path; defaults to "/".
                                   Must start with "/".
@@ -19132,8 +19151,9 @@ spec:
                                         - RS512
                                         type: string
                                       assertionAudience:
-                                        description: Audience for the client assertion,
-                                          typically the token endpoint URL.
+                                        description: |-
+                                          Audience for the client assertion, typically the token endpoint URL.
+                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                         minLength: 1
                                         type: string
                                       certificateHeader:
@@ -19218,7 +19238,6 @@ spec:
                                             == 0 || self.kind == ''Secret'') : (has(self.kind)
                                             && size(self.kind) > 0)'
                                     required:
-                                    - assertionAudience
                                     - signingKeyRef
                                     type: object
                                     x-kubernetes-validations:
@@ -19275,6 +19294,9 @@ spec:
                                     ClientSecretPost or PrivateKeyJwt
                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                     || (has(self.method) && self.method == 'ClientSecretPost')
+                                - message: assertionAudience is required when using
+                                    privateKeyJwt
+                                  rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                               path:
                                 description: Token endpoint path; defaults to "/".
                                   Must start with "/".
@@ -19839,8 +19861,9 @@ spec:
                                     - RS512
                                     type: string
                                   assertionAudience:
-                                    description: Audience for the client assertion,
-                                      typically the token endpoint URL.
+                                    description: |-
+                                      Audience for the client assertion, typically the token endpoint URL.
+                                      For OIDC, defaults to the provider's token endpoint URL when omitted.
                                     minLength: 1
                                     type: string
                                   certificateHeader:
@@ -19925,7 +19948,6 @@ spec:
                                         == 0 || self.kind == ''Secret'') : (has(self.kind)
                                         && size(self.kind) > 0)'
                                 required:
-                                - assertionAudience
                                 - signingKeyRef
                                 type: object
                                 x-kubernetes-validations:
@@ -19982,6 +20004,8 @@ spec:
                                 ClientSecretPost or PrivateKeyJwt
                               rule: has(self.secretRef) || has(self.privateKeyJwt)
                                 || (has(self.method) && self.method == 'ClientSecretPost')
+                            - message: assertionAudience is required when using privateKeyJwt
+                              rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                           grantType:
                             description: RFC followed by the request. Defaults to
                               TokenExchange (RFC 8693).

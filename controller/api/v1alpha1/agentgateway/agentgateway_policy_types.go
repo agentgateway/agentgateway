@@ -1464,7 +1464,10 @@ type OIDCProvider struct {
 	JWKS *JWKS `json:"jwks,omitempty"`
 }
 
-// OIDCClient is the OAuth2 client the gateway authenticates as.
+// OIDCClient is the OAuth2 client the gateway authenticates as. Set exactly one of `secretRef`
+// or `privateKeyJwt`.
+// +kubebuilder:validation:XValidation:rule="has(self.secretRef) != has(self.privateKeyJwt)",message="exactly one of secretRef or privateKeyJwt must be set"
+// +kubebuilder:validation:XValidation:rule="!has(self.privateKeyJwt) || !has(self.method)",message="method must be omitted when privateKeyJwt is set"
 type OIDCClient struct {
 	// Client identifier.
 	// +kubebuilder:validation:MinLength=1
@@ -1473,10 +1476,17 @@ type OIDCClient struct {
 
 	// Credential (a `Secret` by default) holding the client secret under the `clientSecret` key,
 	// or `secretRef.key`.
-	// +required
-	SecretRef LocalSecretKeyRef `json:"secretRef"`
+	// +optional
+	SecretRef *LocalSecretKeyRef `json:"secretRef,omitempty"`
 
-	// Token endpoint client authentication method. Defaults to `ClientSecretBasic`.
+	// Authenticates to the token endpoint with an RFC 7523 `private_key_jwt` client assertion
+	// instead of a client secret. With discovery, the provider must list `private_key_jwt` in
+	// `token_endpoint_auth_methods_supported` when it advertises supported methods.
+	// +optional
+	PrivateKeyJWT *OAuthPrivateKeyJWT `json:"privateKeyJwt,omitempty"`
+
+	// Token endpoint client authentication method when using `secretRef`. Defaults to
+	// `ClientSecretBasic`.
 	// +optional
 	Method *OIDCClientAuthMethod `json:"method,omitempty"`
 }
@@ -2199,6 +2209,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.privateKeyJwt) == (has(self.method) && self.method == 'PrivateKeyJwt')",message="privateKeyJwt settings require method PrivateKeyJwt"
 // +kubebuilder:validation:XValidation:rule="!has(self.secretRef) || !has(self.method) || self.method != 'PrivateKeyJwt'",message="secretRef is not valid with method PrivateKeyJwt"
 // +kubebuilder:validation:XValidation:rule="has(self.secretRef) || has(self.privateKeyJwt) || (has(self.method) && self.method == 'ClientSecretPost')",message="clientAuth without secretRef requires method ClientSecretPost or PrivateKeyJwt"
+// +kubebuilder:validation:XValidation:rule="!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)",message="assertionAudience is required when using privateKeyJwt"
 type OAuthClientAuth struct {
 	// Client ID sent to the token endpoint.
 	// +kubebuilder:validation:MinLength=1
@@ -2247,9 +2258,10 @@ type OAuthPrivateKeyJWT struct {
 	KeyID *string `json:"kid,omitempty"`
 
 	// Audience for the client assertion, typically the token endpoint URL.
+	// For OIDC, defaults to the provider's token endpoint URL when omitted.
 	// +kubebuilder:validation:MinLength=1
-	// +required
-	AssertionAudience string `json:"assertionAudience"`
+	// +optional
+	AssertionAudience *string `json:"assertionAudience,omitempty"`
 }
 
 // +k8s:enum

@@ -6055,8 +6055,9 @@ spec:
                                         - RS512
                                         type: string
                                       assertionAudience:
-                                        description: Audience for the client assertion,
-                                          typically the token endpoint URL.
+                                        description: |-
+                                          Audience for the client assertion, typically the token endpoint URL.
+                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                         minLength: 1
                                         type: string
                                       certificateHeader:
@@ -6141,7 +6142,6 @@ spec:
                                             == 0 || self.kind == ''Secret'') : (has(self.kind)
                                             && size(self.kind) > 0)'
                                     required:
-                                    - assertionAudience
                                     - signingKeyRef
                                     type: object
                                     x-kubernetes-validations:
@@ -6198,6 +6198,9 @@ spec:
                                     ClientSecretPost or PrivateKeyJwt
                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                     || (has(self.method) && self.method == 'ClientSecretPost')
+                                - message: assertionAudience is required when using
+                                    privateKeyJwt
+                                  rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                               path:
                                 description: Token endpoint path; defaults to "/".
                                   Must start with "/".
@@ -6303,8 +6306,9 @@ spec:
                                         - RS512
                                         type: string
                                       assertionAudience:
-                                        description: Audience for the client assertion,
-                                          typically the token endpoint URL.
+                                        description: |-
+                                          Audience for the client assertion, typically the token endpoint URL.
+                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                         minLength: 1
                                         type: string
                                       certificateHeader:
@@ -6389,7 +6393,6 @@ spec:
                                             == 0 || self.kind == ''Secret'') : (has(self.kind)
                                             && size(self.kind) > 0)'
                                     required:
-                                    - assertionAudience
                                     - signingKeyRef
                                     type: object
                                     x-kubernetes-validations:
@@ -6446,6 +6449,9 @@ spec:
                                     ClientSecretPost or PrivateKeyJwt
                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                     || (has(self.method) && self.method == 'ClientSecretPost')
+                                - message: assertionAudience is required when using
+                                    privateKeyJwt
+                                  rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                               path:
                                 description: Token endpoint path; defaults to "/".
                                   Must start with "/".
@@ -7010,8 +7016,9 @@ spec:
                                     - RS512
                                     type: string
                                   assertionAudience:
-                                    description: Audience for the client assertion,
-                                      typically the token endpoint URL.
+                                    description: |-
+                                      Audience for the client assertion, typically the token endpoint URL.
+                                      For OIDC, defaults to the provider's token endpoint URL when omitted.
                                     minLength: 1
                                     type: string
                                   certificateHeader:
@@ -7096,7 +7103,6 @@ spec:
                                         == 0 || self.kind == ''Secret'') : (has(self.kind)
                                         && size(self.kind) > 0)'
                                 required:
-                                - assertionAudience
                                 - signingKeyRef
                                 type: object
                                 x-kubernetes-validations:
@@ -7153,6 +7159,8 @@ spec:
                                 ClientSecretPost or PrivateKeyJwt
                               rule: has(self.secretRef) || has(self.privateKeyJwt)
                                 || (has(self.method) && self.method == 'ClientSecretPost')
+                            - message: assertionAudience is required when using privateKeyJwt
+                              rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                           grantType:
                             description: RFC followed by the request. Defaults to
                               TokenExchange (RFC 8693).
@@ -12239,12 +12247,123 @@ spec:
                             minLength: 1
                             type: string
                           method:
-                            description: Token endpoint client authentication method.
-                              Defaults to `ClientSecretBasic`.
+                            description: |-
+                              Token endpoint client authentication method when using `secretRef`. Defaults to
+                              `ClientSecretBasic`.
                             enum:
                             - ClientSecretBasic
                             - ClientSecretPost
                             type: string
+                          privateKeyJwt:
+                            description: |-
+                              Authenticates to the token endpoint with an RFC 7523 `private_key_jwt` client assertion
+                              instead of a client secret. With discovery, the provider must list `private_key_jwt` in
+                              `token_endpoint_auth_methods_supported` when it advertises supported methods.
+                            properties:
+                              alg:
+                                description: JWS signing algorithm. Defaults to RS256.
+                                enum:
+                                - ES256
+                                - ES384
+                                - PS256
+                                - RS256
+                                - RS384
+                                - RS512
+                                type: string
+                              assertionAudience:
+                                description: |-
+                                  Audience for the client assertion, typically the token endpoint URL.
+                                  For OIDC, defaults to the provider's token endpoint URL when omitted.
+                                minLength: 1
+                                type: string
+                              certificateHeader:
+                                description: JWS certificate header. Required when
+                                  certificateRef is set.
+                                enum:
+                                - x5c
+                                - x5t#S256
+                                type: string
+                              certificateRef:
+                                description: |-
+                                  PEM-encoded X.509 certificate chain, leaf first, for certificateHeader. The
+                                  leaf public key should match signingKeyRef; a mismatch only logs a warning
+                                  but the token endpoint will reject the assertions. Required when
+                                  certificateHeader is set. The key defaults to `certificate`.
+                                properties:
+                                  group:
+                                    description: API group of the credential; empty
+                                      is the core group
+                                    type: string
+                                  key:
+                                    description: Key within the credential; the default
+                                      depends on the field
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                  kind:
+                                    description: Kind of the credential; defaults
+                                      to `Secret`
+                                    type: string
+                                  name:
+                                    description: Name of the referenced credential
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                                x-kubernetes-map-type: atomic
+                                x-kubernetes-validations:
+                                - message: custom credential refs must set both group
+                                    and kind
+                                  rule: '(!has(self.group) || size(self.group) ==
+                                    0) ? (!has(self.kind) || size(self.kind) == 0
+                                    || self.kind == ''Secret'') : (has(self.kind)
+                                    && size(self.kind) > 0)'
+                              kid:
+                                description: Optional JWS key ID header.
+                                type: string
+                              signingKeyRef:
+                                description: PEM-encoded RSA or EC private key; key
+                                  defaults to `signingKey`.
+                                properties:
+                                  group:
+                                    description: API group of the credential; empty
+                                      is the core group
+                                    type: string
+                                  key:
+                                    description: Key within the credential; the default
+                                      depends on the field
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                  kind:
+                                    description: Kind of the credential; defaults
+                                      to `Secret`
+                                    type: string
+                                  name:
+                                    description: Name of the referenced credential
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                                x-kubernetes-map-type: atomic
+                                x-kubernetes-validations:
+                                - message: custom credential refs must set both group
+                                    and kind
+                                  rule: '(!has(self.group) || size(self.group) ==
+                                    0) ? (!has(self.kind) || size(self.kind) == 0
+                                    || self.kind == ''Secret'') : (has(self.kind)
+                                    && size(self.kind) > 0)'
+                            required:
+                            - signingKeyRef
+                            type: object
+                            x-kubernetes-validations:
+                            - message: certificateRef and certificateHeader must be
+                                set together
+                              rule: has(self.certificateRef) == has(self.certificateHeader)
                           secretRef:
                             description: |-
                               Credential (a `Secret` by default) holding the client secret under the `clientSecret` key,
@@ -12281,8 +12400,13 @@ spec:
                                 > 0)'
                         required:
                         - id
-                        - secretRef
                         type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of secretRef or privateKeyJwt must
+                            be set
+                          rule: has(self.secretRef) != has(self.privateKeyJwt)
+                        - message: method must be omitted when privateKeyJwt is set
+                          rule: '!has(self.privateKeyJwt) || !has(self.method)'
                       credentials:
                         description: Credentials accepted for authentication. Defaults
                           to `Session`.

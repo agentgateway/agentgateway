@@ -51,7 +51,7 @@ listener_routes:
               client:
                 clientId: client-id
                 clientSecret: "<redacted>"
-                tokenEndpointAuth: clientSecretBasic
+                method: clientSecretBasic
               redirectUri: "http://localhost:3000/oauth/callback"
               session:
                 cookieName: agw_oidc_s_37ad2d531026450e

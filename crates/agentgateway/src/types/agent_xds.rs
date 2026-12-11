@@ -2887,13 +2887,72 @@ fn oidc_from_proto(
 		("policy_id", &oidc.policy_id),
 		("issuer", &oidc.issuer),
 		("jwks_inline", &oidc.jwks_inline),
-		("client_id", &oidc.client_id),
-		("client_secret", &oidc.client_secret),
 	] {
 		if value.is_empty() {
 			return Err(ProtoError::Generic(format!("oidc {field} is required")));
 		}
 	}
+	let client = match &oidc.client_auth {
+		Some(client_auth) => {
+			if !oidc.client_id.is_empty()
+				|| !oidc.client_secret.is_empty()
+				|| oidc.token_endpoint_auth != 0
+			{
+				return Err(ProtoError::Generic(
+					"oidc client_id, client_secret, and token_endpoint_auth must be empty when client_auth is set"
+						.to_string(),
+				));
+			}
+			if client_auth.client_id.is_empty() {
+				return Err(ProtoError::Generic(
+					"oidc client_auth.client_id is required".to_string(),
+				));
+			}
+			let client = http::oidc::ClientConfig::try_from(client_auth.clone())?;
+			// The authorization code exchange always needs a credential; unlike token exchange,
+			// a public (secretless) client is not supported here.
+			let has_credential = match &client.method {
+				http::auth::oauth::OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
+					!secrecy::ExposeSecret::expose_secret(client_secret).is_empty()
+				},
+				http::auth::oauth::OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
+					client_secret
+						.as_ref()
+						.is_some_and(|secret| !secrecy::ExposeSecret::expose_secret(secret).is_empty())
+				},
+				http::auth::oauth::OAuthClientAuthMethod::PrivateKeyJwt(_) => true,
+			};
+			if !has_credential {
+				return Err(ProtoError::Generic(
+					"oidc client_auth requires a client_secret or private_key_jwt".to_string(),
+				));
+			}
+			client
+		},
+		None => {
+			for (field, value) in [
+				("client_id", &oidc.client_id),
+				("client_secret", &oidc.client_secret),
+			] {
+				if value.is_empty() {
+					return Err(ProtoError::Generic(format!("oidc {field} is required")));
+				}
+			}
+			let token_endpoint_auth = match po::TokenEndpointAuth::try_from(oidc.token_endpoint_auth)? {
+				po::TokenEndpointAuth::ClientSecretBasic => {
+					http::oidc::TokenEndpointAuth::ClientSecretBasic
+				},
+				po::TokenEndpointAuth::ClientSecretPost => http::oidc::TokenEndpointAuth::ClientSecretPost,
+			};
+			http::oidc::ClientConfig {
+				client_id: oidc.client_id.clone(),
+				method: http::oidc::client_secret_method(
+					oidc.client_secret.clone().into(),
+					token_endpoint_auth,
+				),
+			}
+		},
+	};
 	let config_err = |e: http::oidc::Error| ProtoError::Generic(format!("invalid oidc policy: {e}"));
 	let endpoint = |field: &str, value: &str| {
 		http::oidc::ProviderEndpoint::try_from(value)
@@ -2917,16 +2976,9 @@ fn oidc_from_proto(
 			issuer: oidc.issuer.clone(),
 			authorization_endpoint: endpoint("authorization endpoint", &oidc.authorization_endpoint)?,
 			token_endpoint: endpoint("token endpoint", &oidc.token_endpoint)?,
-			token_endpoint_auth: match po::TokenEndpointAuth::try_from(oidc.token_endpoint_auth)? {
-				po::TokenEndpointAuth::ClientSecretBasic => {
-					http::oidc::TokenEndpointAuth::ClientSecretBasic
-				},
-				po::TokenEndpointAuth::ClientSecretPost => http::oidc::TokenEndpointAuth::ClientSecretPost,
-			},
 			id_token_jwks: serde_json::from_str(&oidc.jwks_inline)?,
 		},
-		client_id: oidc.client_id.clone(),
-		client_secret: oidc.client_secret.clone().into(),
+		client,
 		redirect_uri,
 		scopes: oidc.scopes.clone(),
 		authorization_params: oidc
@@ -5691,9 +5743,74 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 			redirect_uri: "https://app.example.com/oauth/callback".to_string(),
 			..Default::default()
 		};
+		let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+			.unwrap()
+			.serialize_pem();
+		let private_key_jwt = tps::Oidc {
+			client_id: String::new(),
+			client_secret: String::new(),
+			client_auth: Some(proto::agent::OAuthClientAuth {
+				client_id: "client".to_string(),
+				method: proto::agent::o_auth_client_auth::Method::PrivateKeyJwt as i32,
+				private_key_jwt: Some(proto::agent::o_auth_client_auth::PrivateKeyJwt {
+					signing_key,
+					alg: proto::agent::JwtSigningAlg::Es256 as i32,
+					assertion_audience: "https://issuer.example.com/token".to_string(),
+					..Default::default()
+				}),
+				..Default::default()
+			}),
+			..valid.clone()
+		};
 		let cases = [
 			("valid", valid.clone(), Some(&encoder), true),
 			("no cookie encoder", valid.clone(), None, false),
+			(
+				"private key jwt",
+				private_key_jwt.clone(),
+				Some(&encoder),
+				true,
+			),
+			(
+				"client auth with client secret",
+				tps::Oidc {
+					client_secret: "secret".to_string(),
+					..private_key_jwt.clone()
+				},
+				Some(&encoder),
+				false,
+			),
+			(
+				"client auth with token endpoint auth",
+				tps::Oidc {
+					token_endpoint_auth: tps::oidc::TokenEndpointAuth::ClientSecretPost as i32,
+					..private_key_jwt.clone()
+				},
+				Some(&encoder),
+				false,
+			),
+			(
+				"client auth without credential",
+				tps::Oidc {
+					client_auth: Some(proto::agent::OAuthClientAuth {
+						client_id: "client".to_string(),
+						method: proto::agent::o_auth_client_auth::Method::ClientSecretPost as i32,
+						..Default::default()
+					}),
+					..private_key_jwt.clone()
+				},
+				Some(&encoder),
+				false,
+			),
+			(
+				"missing client secret",
+				tps::Oidc {
+					client_secret: String::new(),
+					..valid.clone()
+				},
+				Some(&encoder),
+				false,
+			),
 			(
 				"malformed token endpoint",
 				tps::Oidc {

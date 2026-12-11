@@ -1878,3 +1878,23 @@ spec:
           iss: my-gateway
         requiredClaims:
           - iss
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-private-key-jwt
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: dummy
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+        privateKeyJwt:
+          signingKeyRef:
+            name: oidc-client-key
+      redirectURI: https://app.example.com/oauth/callback

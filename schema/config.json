@@ -7522,8 +7522,23 @@
           "type": "string"
         },
         "clientSecret": {
-          "description": "OAuth2 client secret used for token exchange.",
-          "type": "string"
+          "description": "OAuth2 client secret used for token exchange.\nMutually exclusive with `privateKeyJwt`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "privateKeyJwt": {
+          "description": "RFC 7523 `private_key_jwt` client authentication for token exchange.\nMutually exclusive with `clientSecret`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrivateKeyJwt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "redirectURI": {
           "description": "Absolute callback URI handled by the gateway.\nUnauthenticated document navigations are redirected back through this login flow.",
@@ -7594,7 +7609,6 @@
       "required": [
         "issuer",
         "clientId",
-        "clientSecret",
         "redirectURI"
       ]
     },
@@ -7610,6 +7624,59 @@
           "type": "string",
           "const": "clientSecretPost"
         }
+      ]
+    },
+    "PrivateKeyJwt": {
+      "type": "object",
+      "properties": {
+        "signingKey": {
+          "description": "PEM-encoded private signing key (RSA or EC, matching `alg`).",
+          "$ref": "#/$defs/FileOrInline"
+        },
+        "certificate": {
+          "description": "PEM-encoded X.509 certificate chain, leaf first. The leaf public key must\ncorrespond to `signing_key` for token endpoints to validate assertions.\nA mismatch or comparison failure is logged and does not prevent loading.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "certificateHeader": {
+          "description": "JWS certificate header emitted from `certificate`. Required when `certificate` is set.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CertificateHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "alg": {
+          "$ref": "#/$defs/JwtSigningAlg",
+          "default": "RS256"
+        },
+        "kid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assertionAudience": {
+          "description": "Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL\nwhen omitted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "signingKey"
       ]
     },
     "OidcLogin": {

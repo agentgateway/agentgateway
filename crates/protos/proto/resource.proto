@@ -1234,6 +1234,9 @@ message TrafficPolicySpec {
     Credentials credentials = 14;
     // Extra query parameters for the authorization request.
     map<string, string> authorization_params = 15;
+    // Token endpoint client authentication. When set, it is used instead of client_id,
+    // client_secret, and token_endpoint_auth, which must then be empty.
+    OAuthClientAuth client_auth = 16;
   }
 
   // Basic authentication configuration using htpasswd file

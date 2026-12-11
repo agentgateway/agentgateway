@@ -40,6 +40,38 @@ spec:
           name: oidc-client
       redirectURI: https://app.example.com/oauth/callback
 ---
+# The discovery document advertises only client_secret_post, so privateKeyJwt is rejected.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-private-key-jwt-unsupported
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+      client:
+        id: my-app
+        privateKeyJwt:
+          signingKeyRef:
+            name: oidc-client-key
+          assertionAudience: https://idp.example.com/token
+      redirectURI: https://app.example.com/oauth/callback
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: oidc-client-key
+  namespace: default
+type: Opaque
+data:
+  signingKey: c2lnbmluZy1rZXk=
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -118,6 +150,31 @@ output:
           issuer: https://idp.example.com/
           policyId: default/oidc-issuer-mismatch
           redirectUri: https://app.example.com/oauth/callback
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      key: traffic/default/oidc-private-key-jwt-unsupported:oidc:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: oidc-private-key-jwt-unsupported
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+      traffic:
+        oidc:
+          clientAuth:
+            clientId: my-app
+            method: PRIVATE_KEY_JWT
+            privateKeyJwt:
+              assertionAudience: https://idp.example.com/token
+              signingKey: signing-key
+          issuer: https://idp.example.com
+          policyId: default/oidc-private-key-jwt-unsupported
+          redirectUri: https://app.example.com/oauth/callback
 status:
 - apiVersion: agentgateway.dev/v1alpha1
   kind: AgentgatewayPolicy
@@ -161,6 +218,31 @@ status:
       - lastTransitionTime: fake
         message: 'oidc discovery issuer mismatch: expected "https://idp.example.com/",
           got "https://idp.example.com"'
+        reason: PartiallyValid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: oidc-private-key-jwt-unsupported
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: oidc provider does not support private_key_jwt (supports [client_secret_post])
         reason: PartiallyValid
         status: "True"
         type: Accepted
