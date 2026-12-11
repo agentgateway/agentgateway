@@ -9047,13 +9047,16 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "agent-core",
+ "agent-llm",
  "agent-xds",
  "agentgateway",
  "anyhow",
  "cel",
+ "clap",
  "fs-err",
  "prometheus-client",
  "schemars 1.2.1",
+ "serde",
  "serde_json",
  "tokio",
 ]
