@@ -11,7 +11,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::client_auth::{CertificateHeader, RawPrivateKeyJwt, sign_client_assertion};
 use super::cross_app_access::{
-	CrossAppAccessAuthConfig, CrossAppAccessEndpoint, CrossAppAccessSubjectToken,
+	CrossAppAccessAuthConfig, CrossAppAccessEndpoint, CrossAppAccessProfile,
+	CrossAppAccessSubjectToken,
 };
 use super::*;
 use crate::http::Body;
@@ -86,7 +87,7 @@ fn base_auth(endpoint: Arc<SimpleBackendReference>) -> OAuthTokenExchangeAuth {
 		requested_token_type: None,
 		client_auth: None,
 		additional_params: BTreeMap::new(),
-		chained_exchange: None,
+		grant_redemption: None,
 		authorization_location: AuthorizationLocation::default(),
 		cache: Some(InMemoryTokenCache::default()),
 	}
@@ -126,6 +127,7 @@ fn cross_app_access_config(
 		identity_provider: cross_app_access_endpoint(idp),
 		resource_authorization_server: cross_app_access_endpoint(resource_as),
 		audience: "https://resource-as.example".into(),
+		profile: CrossAppAccessProfile::IdJag,
 		resources: vec![],
 		scopes: vec!["read".into()],
 		access_token_scopes: None,
@@ -392,6 +394,89 @@ async fn token_exchange_client_rejects_mismatched_issued_type_without_token_type
 		.await
 		.unwrap_err();
 	assert!(error.to_string().contains("expected"), "got: {error}");
+}
+
+#[tokio::test]
+async fn token_exchange_client_rejects_id_jag_requested_type() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "id-jag-assertion",
+		"token_type": "N_A",
+		"issued_token_type": TOKEN_TYPE_ID_JAG,
+	})))
+	.await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: Some(TOKEN_TYPE_ID_JAG),
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(error, FetchError::Backend(BackendAuthError::Local(_))),
+		"got: {error:?}"
+	);
+	assert!(endpoint.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn token_exchange_client_rejects_issued_id_jag_without_requested_type() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "id-jag-assertion",
+		"issued_token_type": TOKEN_TYPE_ID_JAG,
+	})))
+	.await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: None,
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(
+		error.to_string().contains("not a backend credential"),
+		"got: {error}"
+	);
+}
+
+#[tokio::test]
+async fn oauth_token_exchange_rejects_issued_id_jag_labeled_bearer() {
+	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "id-jag-assertion",
+		"token_type": "Bearer",
+		"issued_token_type": TOKEN_TYPE_ID_JAG,
+	})))
+	.await;
+	let error = fetch_token(
+		&policy_client(),
+		&auth(endpoint(&mock)),
+		exchange_req("subj-jwt", TOKEN_TYPE_ACCESS),
+	)
+	.await
+	.unwrap_err();
+	assert!(
+		error.to_string().contains("not a backend credential"),
+		"got: {error}"
+	);
 }
 
 fn assert_proto_err_contains(proto: proto::OAuthTokenExchange, expected: &str) {
@@ -868,7 +953,7 @@ async fn id_jag_intermediate_rejects_bearer_token_type() {
 }
 
 #[tokio::test]
-async fn id_jag_chained_exchange_client_error_is_upstream_failure() {
+async fn id_jag_grant_redemption_client_error_is_upstream_failure() {
 	let idp = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
 		"access_token": "id-jag-assertion",
 		"token_type": "N_A",
@@ -894,7 +979,7 @@ async fn id_jag_chained_exchange_client_error_is_upstream_failure() {
 		"got: {err:?}"
 	);
 	let msg = err.to_string();
-	assert!(msg.contains("chained token exchange returned status 400"));
+	assert!(msg.contains("grant redemption returned status 400"));
 	assert!(!msg.contains("invalid_grant"), "got: {msg}");
 	assert!(!msg.contains("issuer not trusted"), "got: {msg}");
 	assert_eq!(
@@ -904,6 +989,216 @@ async fn id_jag_chained_exchange_client_error_is_upstream_failure() {
 			.status(),
 		::http::StatusCode::BAD_GATEWAY
 	);
+}
+
+fn identity_chaining(
+	idp: Arc<SimpleBackendReference>,
+	resource_as: Arc<SimpleBackendReference>,
+) -> CrossAppAccessAuth {
+	let mut config = cross_app_access_config(idp, resource_as);
+	config.profile = CrossAppAccessProfile::IdentityChaining;
+	config.subject_token = Some(CrossAppAccessSubjectToken {
+		source: AuthorizationLocation::default(),
+		token_type: OAuthTokenType::AccessToken,
+	});
+	config.into()
+}
+
+#[tokio::test]
+async fn identity_chaining_names_the_protected_resource_when_redeeming_the_grant() {
+	let idp = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "jwt-authorization-grant",
+		"token_type": "N_A",
+		"issued_token_type": TOKEN_TYPE_JWT,
+	})))
+	.await;
+	let resource_as = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "domain-b-access-token",
+		"token_type": "Bearer",
+		"expires_in": 3600,
+	})))
+	.await;
+	let mut config = cross_app_access_config(endpoint(&idp), endpoint(&resource_as));
+	config.profile = CrossAppAccessProfile::IdentityChaining;
+	config.subject_token = Some(CrossAppAccessSubjectToken {
+		source: AuthorizationLocation::default(),
+		token_type: OAuthTokenType::AccessToken,
+	});
+	config.resources = vec!["https://mcp.domain-b.example/mcp".into()];
+	let chaining: CrossAppAccessAuth = config.into();
+
+	let tok = fetch_token(
+		&policy_client(),
+		chaining.oauth_token_exchange(),
+		exchange_req("domain-a-access-token", TOKEN_TYPE_ACCESS),
+	)
+	.await
+	.expect("identity chaining succeeds");
+	assert_eq!(tok.expose_secret(), "domain-b-access-token");
+
+	let idp_pairs = sent_form_params(&idp).await;
+	assert_eq!(idp_pairs["grant_type"], GRANT_TYPE_TOKEN_EXCHANGE);
+	assert_eq!(idp_pairs["subject_token"], "domain-a-access-token");
+	assert_eq!(idp_pairs["audience"], "https://resource-as.example");
+	assert!(!idp_pairs.contains_key("requested_token_type"));
+	assert!(!idp_pairs.contains_key("resource"));
+
+	let resource_pairs = sent_form_params(&resource_as).await;
+	assert_eq!(resource_pairs["grant_type"], GRANT_TYPE_JWT_BEARER);
+	assert_eq!(resource_pairs["assertion"], "jwt-authorization-grant");
+	assert_eq!(
+		resource_pairs["resource"],
+		"https://mcp.domain-b.example/mcp"
+	);
+	assert_eq!(resource_pairs["scope"], "read");
+
+	assert_eq!(
+		serde_json::to_value(&chaining).unwrap()["resources"],
+		json!(["https://mcp.domain-b.example/mcp"])
+	);
+}
+
+#[rstest]
+#[case::bearer_access_token(
+	json!({"access_token": "domain-a-token", "token_type": "Bearer", "issued_token_type": TOKEN_TYPE_ACCESS}),
+	"issued_token_type urn:ietf:params:oauth:token-type:access_token, expected"
+)]
+#[case::jwt_labeled_bearer(
+	json!({"access_token": "domain-a-token", "token_type": "Bearer", "issued_token_type": TOKEN_TYPE_JWT}),
+	"unsupported token_type for identity chaining jwt grant: Bearer"
+)]
+#[case::missing_issued_token_type(
+	json!({"access_token": "domain-a-token", "token_type": "N_A"}),
+	"missing issued_token_type"
+)]
+#[case::missing_token_type(
+	json!({"access_token": "domain-a-token", "issued_token_type": TOKEN_TYPE_JWT}),
+	"missing token_type for identity chaining jwt grant"
+)]
+#[case::id_jag(
+	json!({"access_token": "id-jag", "token_type": "N_A", "issued_token_type": TOKEN_TYPE_ID_JAG}),
+	"expected urn:ietf:params:oauth:token-type:jwt"
+)]
+#[tokio::test]
+async fn identity_chaining_never_sends_a_non_grant_to_the_resource_authorization_server(
+	#[case] idp_response: serde_json::Value,
+	#[case] expected: &str,
+) {
+	let idp = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(idp_response)).await;
+	let resource_as =
+		mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let chaining = identity_chaining(endpoint(&idp), endpoint(&resource_as));
+
+	let err = fetch_token(
+		&policy_client(),
+		chaining.oauth_token_exchange(),
+		exchange_req("domain-a-access-token", TOKEN_TYPE_ACCESS),
+	)
+	.await
+	.unwrap_err();
+	assert!(err.to_string().contains(expected), "got: {err}");
+	assert!(resource_as.received_requests().await.unwrap().is_empty());
+}
+
+#[rstest]
+#[case::without_token_type(json!({"access_token": "id-jag-assertion", "issued_token_type": TOKEN_TYPE_ID_JAG}), None)]
+#[case::identity_chaining_grant(
+	json!({"access_token": "jwt-grant", "token_type": "N_A", "issued_token_type": TOKEN_TYPE_JWT}),
+	Some("expected urn:ietf:params:oauth:token-type:id-jag")
+)]
+#[tokio::test]
+async fn id_jag_intermediate_response_contract(
+	#[case] idp_response: serde_json::Value,
+	#[case] expected_err: Option<&str>,
+) {
+	let idp = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(idp_response)).await;
+	let resource_as =
+		mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let identity = cross_app_access(endpoint(&idp), endpoint(&resource_as));
+
+	let result = fetch_token(
+		&policy_client(),
+		identity.oauth_token_exchange(),
+		exchange_req("id-token", TOKEN_TYPE_ID),
+	)
+	.await;
+	let resource_calls = resource_as.received_requests().await.unwrap().len();
+	match expected_err {
+		None => {
+			assert_eq!(result.unwrap().expose_secret(), "upstream-token");
+			assert_eq!(resource_calls, 1);
+		},
+		Some(expected) => {
+			let err = result.unwrap_err();
+			assert!(err.to_string().contains(expected), "got: {err}");
+			assert_eq!(resource_calls, 0);
+		},
+	}
+}
+
+#[test]
+fn deserializes_identity_chaining_profile() {
+	let auth: CrossAppAccessAuth = serde_json::from_value(json!({
+		"identityProvider": {
+			"host": "as-a.example.com:443",
+			"path": "/token",
+			"clientAuth": {"clientId": "gateway-at-a", "clientSecret": "a-secret"}
+		},
+		"resourceAuthorizationServer": {
+			"host": "as-b.example.com:443",
+			"path": "/token",
+			"clientAuth": {"clientId": "gateway-at-b", "clientSecret": "b-secret"}
+		},
+		"audience": "https://as-b.example.com",
+		"profile": "identityChaining",
+		"subjectToken": {"tokenType": TOKEN_TYPE_ACCESS}
+	}))
+	.unwrap();
+	auth.validate_load().unwrap();
+	assert_eq!(auth.profile(), CrossAppAccessProfile::IdentityChaining);
+	assert_eq!(auth.oauth_token_exchange().requested_token_type, None);
+
+	let serialized = serde_json::to_value(&auth).unwrap();
+	assert_eq!(serialized["profile"], "identityChaining");
+}
+
+#[test]
+fn id_jag_profile_is_the_default_and_is_not_serialized() {
+	let backend = || Arc::new(SimpleBackendReference::Invalid);
+	let auth = cross_app_access(backend(), backend());
+	assert_eq!(auth.profile(), CrossAppAccessProfile::IdJag);
+	assert_eq!(
+		auth.oauth_token_exchange().requested_token_type,
+		Some(OAuthTokenType::IdJag)
+	);
+	let serialized = serde_json::to_value(&auth).unwrap();
+	assert!(serialized.get("profile").is_none());
+}
+
+#[rstest]
+#[case::id_jag_without_request(
+	CrossAppAccessProfile::IdJag,
+	None,
+	"grant_redemption for id-jag requires requested_token_type urn:ietf:params:oauth:token-type:id-jag"
+)]
+#[case::identity_chaining_with_request(
+	CrossAppAccessProfile::IdentityChaining,
+	Some(OAuthTokenType::AccessToken),
+	"grant_redemption for identity chaining jwt grant requires requested_token_type to be unset"
+)]
+fn grant_redemption_requires_matching_request_form(
+	#[case] profile: CrossAppAccessProfile,
+	#[case] requested_token_type: Option<OAuthTokenType>,
+	#[case] expected: &str,
+) {
+	let backend = || Arc::new(SimpleBackendReference::Invalid);
+	let mut config = cross_app_access_config(backend(), backend());
+	config.profile = profile;
+	let mut oauth = CrossAppAccessAuth::from(config)
+		.oauth_token_exchange()
+		.clone();
+	oauth.requested_token_type = requested_token_type;
+	assert_load_err(oauth, expected);
 }
 
 #[tokio::test]
@@ -1254,9 +1549,9 @@ fn deserializes_cross_app_access_local_config_shape() {
 	// The IdP token-exchange leg carries the configured resource (draft requires it there).
 	assert_eq!(oauth.resources, ["https://api.chat.example.com/"]);
 	// The jwt-bearer leg carries `scope` (selects access-token scopes) but not `resource`.
-	let chained_exchange = oauth.chained_exchange.as_ref().expect("chained exchange");
-	assert!(chained_exchange.resources.is_empty());
-	assert_eq!(chained_exchange.scopes, ["chat.read", "chat.history"]);
+	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
+	assert!(grant_redemption.resources.is_empty());
+	assert_eq!(grant_redemption.scopes, ["chat.read", "chat.history"]);
 }
 
 #[rstest]
@@ -1277,9 +1572,9 @@ fn cross_app_access_resolves_access_token_scopes(
 	assert_eq!(
 		auth
 			.oauth_token_exchange()
-			.chained_exchange
+			.grant_redemption
 			.as_ref()
-			.expect("chained exchange")
+			.expect("grant redemption")
 			.scopes,
 		expected
 	);
@@ -1564,9 +1859,9 @@ fn cross_app_access_from_proto_derives_oauth_chain(
 	));
 	assert_eq!(oauth.audiences, ["https://resource.example.com"]);
 	assert_eq!(oauth.resources, ["https://api.example.com"]);
-	let chained_exchange = oauth.chained_exchange.as_ref().expect("chained exchange");
-	assert_eq!(chained_exchange.scopes, ["read"]);
-	assert!(chained_exchange.resources.is_empty());
+	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
+	assert_eq!(grant_redemption.scopes, ["read"]);
+	assert!(grant_redemption.resources.is_empty());
 }
 
 #[rstest]
@@ -1627,9 +1922,9 @@ fn cross_app_access_from_proto_resolves_access_token_scopes(
 	assert_eq!(
 		auth
 			.oauth_token_exchange()
-			.chained_exchange
+			.grant_redemption
 			.as_ref()
-			.expect("chained exchange")
+			.expect("grant redemption")
 			.scopes,
 		expected
 	);
@@ -1925,7 +2220,7 @@ async fn appends_additional_params() {
 			("vendor_id".into(), "v1".into()),
 			("org".into(), "o2".into()),
 		],
-		chained_extra_params: vec![],
+		grant_redemption_params: vec![],
 		cache_context: vec![],
 	};
 
@@ -2447,7 +2742,7 @@ async fn sends_actor_token() {
 		subject_token_type: OAuthTokenType::AccessToken,
 		actor: Some(("actor-tok".to_string().into(), OAuthTokenType::Jwt)),
 		extra_params: vec![],
-		chained_extra_params: vec![],
+		grant_redemption_params: vec![],
 		cache_context: vec![],
 	};
 

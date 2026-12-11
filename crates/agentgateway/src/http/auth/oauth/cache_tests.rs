@@ -116,28 +116,28 @@ fn is_fresh_requires_safety_margin() {
 	&[("first", "one"), ("second", "two")],
 	&[],
 )]
-fn cache_key_separates_exchange_and_chained_params(
+fn cache_key_separates_exchange_and_redemption_params(
 	#[case] left_extra: &[(&str, &str)],
-	#[case] left_chained: &[(&str, &str)],
+	#[case] left_redemption: &[(&str, &str)],
 	#[case] right_extra: &[(&str, &str)],
-	#[case] right_chained: &[(&str, &str)],
+	#[case] right_redemption: &[(&str, &str)],
 ) {
-	let left = exchange_req_with_params(left_extra, left_chained);
-	let right = exchange_req_with_params(right_extra, right_chained);
+	let left = exchange_req_with_params(left_extra, left_redemption);
+	let right = exchange_req_with_params(right_extra, right_redemption);
 
 	assert_ne!(TokenCacheKey::from(&left), TokenCacheKey::from(&right));
 }
 
 fn exchange_req_with_params(
 	extra_params: &[(&str, &str)],
-	chained_extra_params: &[(&str, &str)],
+	grant_redemption_params: &[(&str, &str)],
 ) -> ExchangeRequest {
 	ExchangeRequest {
 		extra_params: extra_params
 			.iter()
 			.map(|(key, value)| ((*key).to_string(), (*value).to_string()))
 			.collect(),
-		chained_extra_params: chained_extra_params
+		grant_redemption_params: grant_redemption_params
 			.iter()
 			.map(|(key, value)| ((*key).to_string(), (*value).to_string()))
 			.collect(),
@@ -196,7 +196,7 @@ async fn fetch_cached(
 	cache
 		.get_or_insert_with(req, move || {
 			calls.fetch_add(1, Ordering::Relaxed);
-			std::future::ready(Ok::<_, Infallible>(TokenEndpointResponse {
+			std::future::ready(Ok::<_, Infallible>(BackendAccessToken {
 				access_token: access_token.into(),
 				expires_in,
 			}))

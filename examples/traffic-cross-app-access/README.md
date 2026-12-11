@@ -34,7 +34,7 @@ client ──ID token──▶ agentgateway ──(1) token-exchange──▶ Id
                                   ──Authorization: Bearer <access token>──▶ downstream API
 ```
 
-## The three demos
+## ID-JAG demos
 
 Each subdirectory is a self-contained demo of the **same** `backendAuth.crossAppAccess` policy,
 differing only in *who* plays the IdP and the resource authorization server. Each has its own
@@ -49,6 +49,9 @@ differing only in *who* plays the IdP and the resource authorization server. Eac
 All three drive the identical flow — an inbound ID token becomes a backend access token minted
 for the end user — so the agentgateway config is nearly identical across them; only the endpoints,
 client ids/secrets, `audience`, and `resources` change.
+
+Use `profile: identityChaining` to exchange a domain A access token for a domain B MCP token.
+[Identity Chaining example](identity-chaining/)
 
 ## How the policy is configured
 
