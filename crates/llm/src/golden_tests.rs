@@ -530,7 +530,7 @@ mod requests {
 						|i: &mut types::completions::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_completions::translate(&resolved)
+							conversion::generate_content::from_completions::translate(&resolved)
 						},
 					),
 					other => panic!("unsupported provider in COMPLETION_REQUESTS: {other}"),
@@ -643,7 +643,7 @@ mod requests {
 						test_request(VERTEX_GEMINI, &path, |i: &mut types::messages::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_messages::translate(&resolved)
+							conversion::generate_content::from_messages::translate(&resolved)
 						})
 					},
 					other => panic!("unsupported provider in MESSAGES_REQUESTS: {other}"),
@@ -682,7 +682,8 @@ mod requests {
 						test_request(VERTEX_GEMINI, &path, |i: &mut types::responses::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_responses::translate(&resolved).map(|(body, _)| body)
+							conversion::generate_content::from_responses::translate(&resolved)
+								.map(|(body, _)| body)
 						})
 					},
 					other => panic!("unsupported provider in RESPONSES_REQUESTS: {other}"),
@@ -913,15 +914,19 @@ mod requests {
 		// asserts the fidelity property itself.
 		for name in GEMINI_REQUESTS {
 			let path = format!("requests/gemini/{name}.json");
-			test_request(GEMINI_NATIVE, &path, |i: &mut types::gemini::Request| {
-				serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
-			});
+			test_request(
+				GEMINI_NATIVE,
+				&path,
+				|i: &mut types::generate_content::Request| {
+					serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
+				},
+			);
 		}
 
 		test_request(
 			GEMINI_NATIVE,
 			"requests/policies/gemini_with_system.json",
-			|i: &mut types::gemini::Request| {
+			|i: &mut types::generate_content::Request| {
 				apply_test_prompts_to(i);
 				serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
 			},
@@ -938,12 +943,13 @@ mod requests {
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");
 
-			let parsed: types::gemini::Request = serde_json::from_str(&input).expect("failed to parse");
+			let parsed: types::generate_content::Request =
+				serde_json::from_str(&input).expect("failed to parse");
 			let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
 			let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 			assert_eq!(round_tripped, expected, "{name}: passthrough lost content");
 
-			let reparsed: types::gemini::Request =
+			let reparsed: types::generate_content::Request =
 				serde_json::from_slice(&rendered).expect("failed to re-parse");
 			let rerendered = serde_json::to_vec(&reparsed.inner).expect("failed to re-render");
 			assert_eq!(
@@ -958,7 +964,7 @@ mod requests {
 	/// integer-valued JSON number comes back as a float. Both forms are valid proto3 JSON.
 	#[test]
 	fn gemini_request_normalizes_integer_valued_floats() {
-		let parsed: types::gemini::Request =
+		let parsed: types::generate_content::Request =
 			serde_json::from_value(json!({ "generationConfig": { "temperature": 1, "topK": 40 } }))
 				.expect("failed to parse");
 		let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
@@ -1008,8 +1014,14 @@ mod requests {
 			"requests/responses/assistant-history.json",
 			"get-messages-responses",
 		);
-		extract::<types::gemini::Request>("requests/gemini/tools.json", "get-messages-gemini");
-		extract::<types::gemini::Request>("requests/gemini/image-inline.json", "get-messages-gemini");
+		extract::<types::generate_content::Request>(
+			"requests/gemini/tools.json",
+			"get-messages-gemini",
+		);
+		extract::<types::generate_content::Request>(
+			"requests/gemini/image-inline.json",
+			"get-messages-gemini",
+		);
 	}
 
 	#[test]
@@ -1048,7 +1060,10 @@ mod requests {
 			"requests/responses/empty-message.json",
 			"get-messages-v2-responses",
 		);
-		extract::<types::gemini::Request>("requests/gemini/tools.json", "get-messages-v2-gemini");
+		extract::<types::generate_content::Request>(
+			"requests/gemini/tools.json",
+			"get-messages-v2-gemini",
+		);
 	}
 }
 
@@ -1768,17 +1783,17 @@ mod responses {
 		for name in VERTEX_GEMINI_RESPONSES {
 			let path = format!("response/vertex-gemini/{name}.json");
 			test_response(VERTEX_GEMINI_TO_COMPLETIONS, &path, |i| {
-				conversion::vertex_gemini::to_completions::translate_response(&i)
+				conversion::generate_content::to_completions::translate_response(&i)
 			});
 			test_response(VERTEX_GEMINI_TO_MESSAGES, &path, |i| {
-				conversion::vertex_gemini::to_messages::translate_response(&i)
+				conversion::generate_content::to_messages::translate_response(&i)
 			});
 			test_response(VERTEX_GEMINI_TO_RESPONSES, &path, |i| {
-				conversion::vertex_gemini::to_responses::translate_response(&i, None)
+				conversion::generate_content::to_responses::translate_response(&i, None)
 			});
 			// The same responses served to a native Gemini client: body untouched, usage extracted.
 			test_response(GEMINI_NATIVE, &path, |i| {
-				serde_json::from_slice::<types::gemini::Response>(&i)
+				serde_json::from_slice::<types::generate_content::Response>(&i)
 					.map(|e| Box::new(e) as Box<dyn ResponseType>)
 					.map_err(AIError::ResponseParsing)
 			});
@@ -1795,7 +1810,8 @@ mod responses {
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");
 
-			let parsed: types::gemini::Response = serde_json::from_str(&input).expect("failed to parse");
+			let parsed: types::generate_content::Response =
+				serde_json::from_str(&input).expect("failed to parse");
 			let rendered = ResponseType::serialize(&parsed).expect("failed to render");
 			let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 			assert_eq!(round_tripped, expected, "{name}: passthrough lost content");
@@ -1816,7 +1832,8 @@ mod responses {
 			.expect("object")
 			.shift_remove("candidates");
 
-		let parsed: types::gemini::Response = serde_json::from_str(&input).expect("failed to parse");
+		let parsed: types::generate_content::Response =
+			serde_json::from_str(&input).expect("failed to parse");
 		let rendered = ResponseType::serialize(&parsed).expect("failed to render");
 		let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 		assert_eq!(round_tripped, expected);
@@ -2469,7 +2486,7 @@ mod responses {
 				)
 			}),
 			VERTEX_GEMINI_TO_COMPLETIONS => response.map(|body| {
-				conversion::vertex_gemini::to_completions::translate_stream(
+				conversion::generate_content::to_completions::translate_stream(
 					body,
 					BUFFER_LIMIT,
 					strng::literal!("input-model"),
@@ -2984,7 +3001,7 @@ mod response_guardrails {
 	fn response_scopes() {
 		test_scopes::<types::completions::Response>("response/completions/guardrails.json");
 		test_scopes::<types::messages::Response>("response/anthropic/guardrails.json");
-		test_scopes::<types::gemini::Response>("response/vertex-gemini/guardrails.json");
+		test_scopes::<types::generate_content::Response>("response/vertex-gemini/guardrails.json");
 		test_scopes::<types::responses::Response>("response/responses/guardrails.json");
 	}
 }
@@ -3046,6 +3063,6 @@ mod request_text {
 		check::<types::completions::Request>("requests/completions");
 		check::<types::messages::Request>("requests/messages");
 		check::<types::responses::Request>("requests/responses");
-		check::<types::gemini::Request>("requests/gemini");
+		check::<types::generate_content::Request>("requests/gemini");
 	}
 }

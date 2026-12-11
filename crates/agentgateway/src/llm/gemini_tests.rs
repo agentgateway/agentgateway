@@ -30,14 +30,14 @@ fn gemini_provider(model: Option<&str>) -> AIProvider {
 
 /// What `process_gemini_request` hands to `setup_request` for a chat route: the upstream route
 /// type is `GenerateContent` (the provider format the native translation renders into) and the
-/// native render is signalled by `ProviderState::VertexGemini`.
+/// native render is signalled by `ProviderState::GeminiGenerateContent`.
 fn native_chat_request(model: &str, streaming: bool) -> LLMRequest {
 	LLMRequest {
-		input_format: InputFormat::Gemini,
+		input_format: InputFormat::GenerateContent,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: model.into(),
 		streaming,
-		provider_state: Some(ProviderState::VertexGemini {
+		provider_state: Some(ProviderState::GeminiGenerateContent {
 			namespaces: Default::default(),
 		}),
 		..Default::default()
@@ -507,10 +507,10 @@ async fn generate_content_keeps_its_route_type_upstream() {
 			panic!("expected a forwarded request");
 		};
 		assert_eq!(upstream_route_type, RouteType::GenerateContent);
-		assert_eq!(llm_request.input_format, InputFormat::Gemini);
+		assert_eq!(llm_request.input_format, InputFormat::GenerateContent);
 		assert!(matches!(
 			llm_request.provider_state,
-			Some(ProviderState::VertexGemini { .. })
+			Some(ProviderState::GeminiGenerateContent { .. })
 		));
 	}
 }
@@ -548,7 +548,7 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 	assert_eq!(upstream_route_type, RouteType::GenerateContent);
 	assert!(matches!(
 		llm_request.provider_state,
-		Some(ProviderState::VertexGemini { .. })
+		Some(ProviderState::GeminiGenerateContent { .. })
 	));
 
 	provider
@@ -582,8 +582,8 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 
 #[test]
 fn gemini_input_formats_gate_the_policy_stack() {
-	assert!(InputFormat::Gemini.is_chat());
-	assert!(InputFormat::Gemini.supports_prompt_guard());
+	assert!(InputFormat::GenerateContent.is_chat());
+	assert!(InputFormat::GenerateContent.supports_prompt_guard());
 	// countTokens generates no tokens and has no prompt to rewrite, matching the Anthropic
 	// token-count route.
 	assert!(!InputFormat::GeminiCountTokens.is_chat());
@@ -974,7 +974,12 @@ fn a_client_alt_query_is_stripped_from_count_tokens() {
 
 fn native_translation() -> &'static crate::llm::ChatTranslation {
 	vertex_provider(None, None)
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
+		.chat_translation(
+			InputFormat::GenerateContent,
+			"gemini-2.5-flash",
+			false,
+			None,
+		)
 		.expect("gemini inbound on a gemini upstream")
 }
 
@@ -1116,7 +1121,10 @@ async fn gemini_inbound_requires_a_gemini_upstream() {
 			.expect_err("Gemini inbound must not reach a non-Gemini upstream");
 		assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
 		let msg = err.to_string();
-		assert!(msg.contains("Gemini") && msg.contains(expected), "{msg}");
+		assert!(
+			msg.contains("GenerateContent") && msg.contains(expected),
+			"{msg}"
+		);
 	}
 }
 
@@ -1323,7 +1331,7 @@ async fn buffered_chat_requests_use_native_gemini(
 	assert_eq!(
 		matches!(
 			llm_request.provider_state,
-			Some(ProviderState::VertexGemini { .. })
+			Some(ProviderState::GeminiGenerateContent { .. })
 		),
 		!streaming
 	);

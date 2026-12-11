@@ -1142,16 +1142,17 @@ fn drops_gemini_signature_with_its_tool_call() {
 /// A signature Gemini put on a call comes back on that call after a Chat Completions round trip.
 #[test]
 fn returns_gemini_thought_signature_through_completions() {
-	let reply: types::vertex_gemini::GenerateContentResponse = serde_json::from_value(json!({
-		"responseId": "resp_1",
-		"candidates": [{
-			"content": {"role": "model", "parts": [
-				{"functionCall": {"name": "get_weather", "args": {}}, "thoughtSignature": "sig_call"},
-			]},
-			"finishReason": "STOP",
-		}],
-	}))
-	.expect("failed to parse reply");
+	let reply: types::generate_content::typed::GenerateContentResponse =
+		serde_json::from_value(json!({
+			"responseId": "resp_1",
+			"candidates": [{
+				"content": {"role": "model", "parts": [
+					{"functionCall": {"name": "get_weather", "args": {}}, "thoughtSignature": "sig_call"},
+				]},
+				"finishReason": "STOP",
+			}],
+		}))
+		.expect("failed to parse reply");
 	let mut dropped = ir::Drops::new(true);
 	let Ok(reply) = reply.into_ir(&mut dropped);
 	let Ok(reply) = types::completions::typed::Response::from_ir(reply, &mut dropped);
@@ -1166,9 +1167,12 @@ fn returns_gemini_thought_signature_through_completions() {
 	}))
 	.expect("failed to parse request");
 	let request = request.into_ir(&mut dropped).expect("reads");
-	let request = types::vertex_gemini::GenerateContentRequest::from_ir(
+	let request = types::generate_content::typed::GenerateContentRequest::from_ir(
 		request,
-		(ir::gemini::request::Extras::default(), &mut dropped),
+		(
+			ir::generate_content::request::Extras::default(),
+			&mut dropped,
+		),
 	)
 	.expect("writes");
 	let request = serde_json::to_value(request).expect("gemini request serializes");

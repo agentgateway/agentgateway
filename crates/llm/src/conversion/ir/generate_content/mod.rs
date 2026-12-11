@@ -1,7 +1,7 @@
 //! Google Gemini `generateContent`: writes requests and reads buffered replies.
 
 use crate::conversion::ir;
-use crate::types::vertex_gemini as gemini;
+use crate::types::generate_content::typed as generate_content;
 
 pub mod schema;
 
@@ -19,7 +19,7 @@ pub mod request {
 		OutputFormat, Part, Reasoning, ReasoningField, ReasoningMode, Side, Source, TextPart, Tool,
 		ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
 	};
-	use crate::types::vertex_gemini as gemini;
+	use crate::types::generate_content::typed as generate_content;
 
 	/// Gemini settings with no place in the IR, which a route takes from the client's request.
 	#[derive(Debug, Default)]
@@ -29,11 +29,11 @@ pub mod request {
 		pub seed: Option<i64>,
 		pub candidate_count: Option<u32>,
 		/// Sent as is, in place of the config the reasoning controls would give.
-		pub thinking_config: Option<gemini::ThinkingConfig>,
+		pub thinking_config: Option<generate_content::ThinkingConfig>,
 		/// A cached prompt prefix. Gemini refuses a system instruction, tools or a tool config
 		/// beside it, since the cache holds them.
 		pub cached_content: Option<String>,
-		pub safety_settings: Vec<gemini::SafetySetting>,
+		pub safety_settings: Vec<generate_content::SafetySetting>,
 		pub labels: Option<Map<String, Value>>,
 		/// Media types the client named beside an image or file, by message and part index.
 		pub media_types: HashMap<(usize, usize), String>,
@@ -42,7 +42,7 @@ pub mod request {
 		pub result_names: HashMap<usize, String>,
 	}
 
-	impl WriteFromIr<ir::Request> for gemini::GenerateContentRequest {
+	impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 		type Context<'a> = (Extras, &'a mut Drops);
 		type Error = AIError;
 
@@ -127,7 +127,7 @@ pub mod request {
 					(Some("application/json".to_string()), Some(schema))
 				},
 			};
-			let generation_config = gemini::GenerationConfig {
+			let generation_config = generate_content::GenerationConfig {
 				temperature,
 				top_p,
 				top_k: top_k.map(|top_k| u32::try_from(top_k).unwrap_or(u32::MAX)),
@@ -152,7 +152,7 @@ pub mod request {
 				rest: Value::default(),
 			};
 
-			let system_instruction = (!system.is_empty()).then(|| gemini::Content {
+			let system_instruction = (!system.is_empty()).then(|| generate_content::Content {
 				role: None,
 				parts: vec![text_part(system.join("\n"))],
 				rest: Value::default(),
@@ -160,12 +160,12 @@ pub mod request {
 			let tools = if declarations.is_empty() {
 				Vec::new()
 			} else {
-				vec![gemini::Tool {
+				vec![generate_content::Tool {
 					function_declarations: declarations,
 					rest: Value::default(),
 				}]
 			};
-			let tool_config = tool_choice.map(gemini::ToolConfig::from);
+			let tool_config = tool_choice.map(generate_content::ToolConfig::from);
 			let (system_instruction, tools, tool_config) = if cached_content.is_some() {
 				let mut conflicting = Vec::new();
 				for (field, present) in [
@@ -194,7 +194,7 @@ pub mod request {
 				system_instruction,
 				tools,
 				tool_config,
-				generation_config: (generation_config != gemini::GenerationConfig::default())
+				generation_config: (generation_config != generate_content::GenerationConfig::default())
 					.then_some(generation_config),
 				safety_settings,
 				cached_content,
@@ -217,7 +217,7 @@ pub mod request {
 			&mut self,
 			instructions: Option<Instructions>,
 			history: Vec<Item>,
-		) -> Result<(Vec<String>, Vec<gemini::Content>), AIError> {
+		) -> Result<(Vec<String>, Vec<generate_content::Content>), AIError> {
 			let mut system = Vec::new();
 			if let Some(instructions) = instructions {
 				let text = match instructions {
@@ -248,7 +248,7 @@ pub mod request {
 			let mut contents = contents.0;
 			// Vertex refuses a request without contents.
 			if contents.is_empty() {
-				contents.push(gemini::Content {
+				contents.push(generate_content::Content {
 					role: Some("user".to_string()),
 					parts: vec![text_part(" ".to_string())],
 					rest: Value::default(),
@@ -283,7 +283,8 @@ pub mod request {
 			contents: &mut Contents,
 		) -> Result<(), AIError> {
 			let mut responses = Vec::new();
-			let flush = |responses: &mut Vec<(usize, gemini::Part)>, contents: &mut Contents| {
+			let flush = |responses: &mut Vec<(usize, generate_content::Part)>,
+			             contents: &mut Contents| {
 				responses.sort_by_key(|(position, _)| *position);
 				contents.push("user", responses.drain(..).map(|(_, part)| part).collect());
 			};
@@ -324,8 +325,8 @@ pub mod request {
 						};
 						responses.push((
 							position,
-							gemini::Part::FunctionResponse(gemini::FunctionResponsePart {
-								function_response: gemini::FunctionResponse {
+							generate_content::Part::FunctionResponse(generate_content::FunctionResponsePart {
+								function_response: generate_content::FunctionResponse {
 									name,
 									id: None,
 									response,
@@ -368,7 +369,11 @@ pub mod request {
 			text
 		}
 
-		fn user_part(&mut self, location: Location, part: Part) -> Result<gemini::Part, AIError> {
+		fn user_part(
+			&mut self,
+			location: Location,
+			part: Part,
+		) -> Result<generate_content::Part, AIError> {
 			let path = || location.to_string();
 			let mut named_type = || {
 				let part = location.part?;
@@ -478,17 +483,19 @@ pub mod request {
 						calls.insert(id.clone(), (name.clone(), position));
 						position += 1;
 						call_ids.push((parts.len(), id));
-						parts.push(gemini::Part::FunctionCall(gemini::FunctionCallPart {
-							function_call: gemini::FunctionCall {
-								name,
-								id: None,
-								args,
+						parts.push(generate_content::Part::FunctionCall(
+							generate_content::FunctionCallPart {
+								function_call: generate_content::FunctionCall {
+									name,
+									id: None,
+									args,
+									rest: Value::default(),
+								},
+								thought: None,
+								thought_signature: None,
 								rest: Value::default(),
 							},
-							thought: None,
-							thought_signature: None,
-							rest: Value::default(),
-						}));
+						));
 					},
 					ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
 				}
@@ -496,7 +503,7 @@ pub mod request {
 			// A carrier may come after its call, so signatures are attached once the turn is read.
 			for (index, id) in call_ids {
 				if let Some((_, signature)) = signatures.remove(&id) {
-					let gemini::Part::FunctionCall(call) = &mut parts[index] else {
+					let generate_content::Part::FunctionCall(call) = &mut parts[index] else {
 						unreachable!("call IDs index call parts");
 					};
 					call.thought_signature = Some(signature);
@@ -514,7 +521,7 @@ pub mod request {
 			&mut self,
 			tools: Vec<Tool>,
 			choice: Option<&ToolChoice>,
-		) -> Result<Vec<gemini::FunctionDeclaration>, AIError> {
+		) -> Result<Vec<generate_content::FunctionDeclaration>, AIError> {
 			let mut out = Vec::with_capacity(tools.len());
 			let mut dropped_names = Vec::new();
 			for (index, tool) in tools.into_iter().enumerate() {
@@ -532,7 +539,7 @@ pub mod request {
 								.unsupported(|| format!("tools[{index}].strict"));
 						}
 						self.drop_cache(cache.as_ref(), || format!("tools[{index}]"));
-						out.push(gemini::FunctionDeclaration {
+						out.push(generate_content::FunctionDeclaration {
 							name,
 							description,
 							parameters_json_schema: parameters
@@ -570,7 +577,7 @@ pub mod request {
 			&mut self,
 			model: &str,
 			reasoning: Reasoning,
-		) -> Option<gemini::ThinkingConfig> {
+		) -> Option<generate_content::ThinkingConfig> {
 			let Reasoning {
 				mode,
 				effort,
@@ -579,7 +586,7 @@ pub mod request {
 			if let Some(display) = display {
 				self.dropped.unsupported(display.path);
 			}
-			let thinking = |level: Option<&str>, budget: Option<i32>| gemini::ThinkingConfig {
+			let thinking = |level: Option<&str>, budget: Option<i32>| generate_content::ThinkingConfig {
 				thinking_level: level.map(str::to_string),
 				thinking_budget: budget,
 				include_thoughts: Some(true),
@@ -696,23 +703,23 @@ pub mod request {
 	/// The `contents` list, which merges neighbouring entries of one role because Gemini expects
 	/// user and model turns to alternate.
 	#[derive(Default)]
-	struct Contents(Vec<gemini::Content>);
+	struct Contents(Vec<generate_content::Content>);
 
 	impl Contents {
 		/// Gemini 3 refuses a function response beside other parts, so an entry holding function
 		/// responses only merges with another such entry. A user entry with no text gets a blank
 		/// text part, which Gemini needs beside media alone.
-		fn push(&mut self, role: &str, mut parts: Vec<gemini::Part>) {
+		fn push(&mut self, role: &str, mut parts: Vec<generate_content::Part>) {
 			if parts.is_empty() {
 				return;
 			}
 			let responses = parts.iter().any(is_function_response);
-			let needs_text = |parts: &[gemini::Part]| {
+			let needs_text = |parts: &[generate_content::Part]| {
 				role == "user"
 					&& !responses
 					&& !parts
 						.iter()
-						.any(|part| matches!(part, gemini::Part::Text(_)))
+						.any(|part| matches!(part, generate_content::Part::Text(_)))
 			};
 			if let Some(last) = self.0.last_mut()
 				&& last.role.as_deref() == Some(role)
@@ -727,7 +734,7 @@ pub mod request {
 			if needs_text(&parts) {
 				parts.push(text_part(" ".to_string()));
 			}
-			self.0.push(gemini::Content {
+			self.0.push(generate_content::Content {
 				role: Some(role.to_string()),
 				parts,
 				rest: Value::default(),
@@ -735,8 +742,8 @@ pub mod request {
 		}
 	}
 
-	const fn is_function_response(part: &gemini::Part) -> bool {
-		matches!(part, gemini::Part::FunctionResponse(_))
+	const fn is_function_response(part: &generate_content::Part) -> bool {
+		matches!(part, generate_content::Part::FunctionResponse(_))
 	}
 
 	/// How a model family takes its thinking controls, matched as a substring of the model name.
@@ -794,7 +801,7 @@ pub mod request {
 	}
 
 	/// Inline data stays inline; Gemini fetches a `gs://` or http(s) URL itself.
-	fn image(source: Source, named_type: Option<String>) -> Result<gemini::Part, AIError> {
+	fn image(source: Source, named_type: Option<String>) -> Result<generate_content::Part, AIError> {
 		match source {
 			Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data)),
 			Source::Url(url) => {
@@ -830,7 +837,7 @@ pub mod request {
 		}
 	}
 
-	fn document(source: Source) -> Result<gemini::Part, AIError> {
+	fn document(source: Source) -> Result<generate_content::Part, AIError> {
 		match source {
 			Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data)),
 			Source::Text(text) => Ok(text_part(text)),
@@ -854,7 +861,7 @@ pub mod request {
 	/// Inline `data:` payloads and raw base64 become `inlineData`; `gs://` and http(s) URIs become
 	/// `fileData`, which Vertex fetches itself. The media type comes from the data URL or else
 	/// from a named type, the file name or the URI extension, since Vertex refuses an empty one.
-	fn file(file: File, named_type: Option<String>) -> Result<gemini::Part, AIError> {
+	fn file(file: File, named_type: Option<String>) -> Result<generate_content::Part, AIError> {
 		let File {
 			data,
 			id,
@@ -933,8 +940,8 @@ pub mod request {
 		)))
 	}
 
-	fn text_part(text: String) -> gemini::Part {
-		gemini::Part::Text(gemini::TextPart {
+	fn text_part(text: String) -> generate_content::Part {
+		generate_content::Part::Text(generate_content::TextPart {
 			text,
 			thought: None,
 			thought_signature: None,
@@ -942,9 +949,9 @@ pub mod request {
 		})
 	}
 
-	fn inline_data(media_type: &str, data: String) -> gemini::Part {
-		gemini::Part::InlineData(gemini::InlineDataPart {
-			inline_data: gemini::Blob {
+	fn inline_data(media_type: &str, data: String) -> generate_content::Part {
+		generate_content::Part::InlineData(generate_content::InlineDataPart {
+			inline_data: generate_content::Blob {
 				mime_type: canonical_media_type(media_type).to_string(),
 				data,
 				rest: Value::default(),
@@ -953,9 +960,9 @@ pub mod request {
 		})
 	}
 
-	fn file_data(media_type: &str, uri: String) -> gemini::Part {
-		gemini::Part::FileData(gemini::FileDataPart {
-			file_data: gemini::FileData {
+	fn file_data(media_type: &str, uri: String) -> generate_content::Part {
+		generate_content::Part::FileData(generate_content::FileDataPart {
+			file_data: generate_content::FileData {
 				mime_type: Some(canonical_media_type(media_type).to_string()),
 				file_uri: uri,
 				rest: Value::default(),
@@ -1002,9 +1009,9 @@ pub mod reply {
 	use crate::conversion::ir::{
 		Drops, ReadIntoIr, Reply, ReplyPart, StopReason, ToolArguments, Usage,
 	};
-	use crate::types::vertex_gemini as gemini;
+	use crate::types::generate_content::typed as generate_content;
 
-	impl ReadIntoIr<Reply> for gemini::GenerateContentResponse {
+	impl ReadIntoIr<Reply> for generate_content::GenerateContentResponse {
 		type Context<'a> = &'a mut Drops;
 		type Error = std::convert::Infallible;
 
@@ -1059,13 +1066,13 @@ pub mod reply {
 		/// Neighbouring thought or text parts join into one part. A call without a native ID gets one
 		/// from the reply ID and its position, and its thought signature rides in a reasoning part
 		/// placed before it.
-		fn read_parts(&mut self, parts: Vec<gemini::Part>, reply_id: &str) -> Vec<ReplyPart> {
+		fn read_parts(&mut self, parts: Vec<generate_content::Part>, reply_id: &str) -> Vec<ReplyPart> {
 			let mut out = Vec::with_capacity(parts.len());
 			let mut calls = 0;
 			for (index, part) in parts.into_iter().enumerate() {
 				let path = || format!("candidates[0].content.parts[{index}]");
 				match part {
-					gemini::Part::Text(gemini::TextPart {
+					generate_content::Part::Text(generate_content::TextPart {
 						text,
 						thought,
 						thought_signature,
@@ -1101,9 +1108,9 @@ pub mod reply {
 							}
 						}
 					},
-					gemini::Part::FunctionCall(gemini::FunctionCallPart {
+					generate_content::Part::FunctionCall(generate_content::FunctionCallPart {
 						function_call:
-							gemini::FunctionCall {
+							generate_content::FunctionCall {
 								name,
 								id,
 								args,
@@ -1127,14 +1134,14 @@ pub mod reply {
 							arguments: ToolArguments(args.to_string()),
 						});
 					},
-					gemini::Part::FunctionResponse(_)
-					| gemini::Part::InlineData(_)
-					| gemini::Part::FileData(_)
-					| gemini::Part::ExecutableCode(_)
-					| gemini::Part::CodeExecutionResult(_)
-					| gemini::Part::ToolCall(_)
-					| gemini::Part::ToolResponse(_)
-					| gemini::Part::Unknown(_) => self.dropped.unread(path),
+					generate_content::Part::FunctionResponse(_)
+					| generate_content::Part::InlineData(_)
+					| generate_content::Part::FileData(_)
+					| generate_content::Part::ExecutableCode(_)
+					| generate_content::Part::CodeExecutionResult(_)
+					| generate_content::Part::ToolCall(_)
+					| generate_content::Part::ToolResponse(_)
+					| generate_content::Part::Unknown(_) => self.dropped.unread(path),
 				}
 			}
 			out
@@ -1165,7 +1172,7 @@ pub mod reply {
 	}
 
 	/// Gemini service tiers and Vertex traffic types, as OpenAI service tiers.
-	fn service_tier(metadata: &gemini::UsageMetadata) -> Option<String> {
+	fn service_tier(metadata: &generate_content::UsageMetadata) -> Option<String> {
 		let tier = match metadata
 			.service_tier
 			.as_deref()
@@ -1181,7 +1188,7 @@ pub mod reply {
 	}
 }
 
-impl From<ir::ToolChoice> for gemini::ToolConfig {
+impl From<ir::ToolChoice> for generate_content::ToolConfig {
 	fn from(choice: ir::ToolChoice) -> Self {
 		let (mode, allowed_function_names) = match choice {
 			ir::ToolChoice::Auto => ("AUTO", Vec::new()),
@@ -1191,7 +1198,7 @@ impl From<ir::ToolChoice> for gemini::ToolConfig {
 			ir::ToolChoice::Custom(_) => unreachable!("the writer refuses a custom tool choice"),
 		};
 		Self {
-			function_calling_config: Some(gemini::FunctionCallingConfig {
+			function_calling_config: Some(generate_content::FunctionCallingConfig {
 				mode: Some(mode.to_string()),
 				allowed_function_names,
 				rest: serde_json::Value::default(),
@@ -1202,8 +1209,8 @@ impl From<ir::ToolChoice> for gemini::ToolConfig {
 }
 
 /// Gemini counts thoughts apart from the candidates; the IR counts them within the output.
-impl From<&gemini::UsageMetadata> for ir::Usage {
-	fn from(metadata: &gemini::UsageMetadata) -> Self {
+impl From<&generate_content::UsageMetadata> for ir::Usage {
+	fn from(metadata: &generate_content::UsageMetadata) -> Self {
 		let (input_tokens, output_tokens, _) = metadata.counts();
 		Self {
 			input_tokens,

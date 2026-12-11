@@ -1271,7 +1271,7 @@ fn reply_keeps_reported_total_tokens() {
 /// Feed one Gemini stream chunk through the per-stream translator and return the
 /// emitted OpenAI chunk as JSON (`None` when the chunk produces nothing).
 fn stream_chunk(state: &mut to_completions::StreamState, v: Value) -> Option<Value> {
-	let chunk: vg::GenerateContentResponse =
+	let chunk: generate_content::GenerateContentResponse =
 		serde_json::from_value(v).expect("valid gemini stream chunk");
 	state
 		.translate(&chunk)
@@ -1463,7 +1463,7 @@ mod passthrough {
 	fn captured_info() -> Arc<Mutex<LLMInfo>> {
 		Arc::new(Mutex::new(LLMInfo {
 			request: LLMRequest {
-				input_format: InputFormat::Gemini,
+				input_format: InputFormat::GenerateContent,
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: "gemini-2.5-flash".into(),
 				provider: "gcp.vertex_ai".into(),
