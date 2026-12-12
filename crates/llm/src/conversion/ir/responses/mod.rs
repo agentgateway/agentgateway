@@ -1061,7 +1061,7 @@ pub mod request {
 						self.mark(&mut value, file.cache, path);
 						content.push(value);
 					},
-					Part::Unread { .. } => {},
+					Part::Unread { cache } => self.mark_retained_prefix(&mut content, out, cache, path),
 				}
 			}
 			push_input_message("user", content, out);
@@ -1090,7 +1090,7 @@ pub mod request {
 						content.push(value);
 					},
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
-					Part::Unread { .. } => {},
+					Part::Unread { cache } => self.mark_retained_prefix(&mut content, out, cache, path),
 				}
 			}
 			push_output_message(content, out);
@@ -1202,9 +1202,9 @@ pub mod request {
 			let requires_array = mark_last
 				|| content.iter().any(|part| match part {
 					ToolResultPart::Text(TextPart { cache, .. })
-					| ToolResultPart::ToolReference { cache, .. } => self.supports_cache && cache.is_some(),
+					| ToolResultPart::ToolReference { cache, .. }
+					| ToolResultPart::Unread { cache } => self.supports_cache && cache.is_some(),
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => true,
-					ToolResultPart::Unread { .. } => false,
 				});
 			if !requires_array {
 				return Ok(Value::String(self.tool_result_text(content, &path)));
@@ -1225,7 +1225,12 @@ pub mod request {
 						values.push(value);
 					},
 					ToolResultPart::Document(document) => values.push(self.document(document, part_path)?),
-					ToolResultPart::Unread { .. } => {},
+					ToolResultPart::Unread { cache } => {
+						if values.is_empty() && self.supports_cache && cache.is_some() {
+							values.push(text_value(String::new()));
+						}
+						self.mark_retained_prefix(&mut values, &mut [], cache, part_path)
+					},
 				}
 			}
 			if mark_last {
@@ -1260,7 +1265,11 @@ pub mod request {
 						(text, cache)
 					},
 					ToolResultPart::ToolReference { tool_name, cache } => (tool_name, cache),
-					ToolResultPart::Unread { .. } => continue,
+					ToolResultPart::Unread { cache } => {
+						let kept = keep_cache(cache, self.supports_cache, self.dropped, part_path);
+						assert!(!kept, "a kept cache mark needs the array form");
+						continue;
+					},
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => {
 						unreachable!("media needs the array form")
 					},
@@ -1278,6 +1287,28 @@ pub mod request {
 		fn mark(&mut self, part: &mut Value, cache: Option<CacheMark>, path: impl FnOnce() -> String) {
 			if keep_cache(cache, self.supports_cache, self.dropped, path) {
 				insert_breakpoint(part);
+			}
+		}
+
+		fn mark_retained_prefix(
+			&mut self,
+			content: &mut [Value],
+			out: &mut [RawInputItem],
+			cache: Option<CacheMark>,
+			path: impl Fn() -> String,
+		) {
+			if !keep_cache(cache, self.supports_cache, self.dropped, &path) {
+				return;
+			}
+			let prefix = match content.last_mut() {
+				Some(part) => Some(part),
+				None => out.last_mut().and_then(RawInputItem::last_content_part_mut),
+			};
+			match prefix {
+				Some(part) => insert_breakpoint(part),
+				None => self
+					.dropped
+					.unsupported(|| format!("{}.cache_control", path())),
 			}
 		}
 	}
