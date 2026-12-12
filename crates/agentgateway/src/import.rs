@@ -363,6 +363,16 @@ struct LiteLlmCredential {
 	params: Map<String, Value>,
 	upstream_headers: LiteLlmUpstreamHeaders,
 	vertex_credentials: LiteLlmVertexCredentials,
+	vertex_ai_credentials: Option<LiteLlmVertexAlias>,
+}
+
+/// A `vertex_ai_credentials` value set next to `vertex_credentials`. LiteLLM reads it only for a
+/// model whose empty `vertex_credentials` keeps the credential's own out.
+#[derive(Debug)]
+struct LiteLlmVertexAlias {
+	credentials: LiteLlmVertexCredentials,
+	/// Describes the alias once a model reads it; until then it is reported as ignored.
+	finding: ImportFinding,
 }
 
 /// The Google identity a LiteLLM Vertex AI deployment authenticates with.
@@ -477,24 +487,40 @@ impl ConfigImporter for LiteLlmImporter {
 			let vertex_credentials = match &credential_name {
 				Some(credential_name) if is_vertex => {
 					let shared = credentials.vertex_credentials(credential_name);
-					if empty_vertex_credentials
-						&& model_field.is_some()
-						&& shared.field() == Some("vertex_credentials")
-					{
-						plan.findings.push(ImportFinding {
-							source_path: format!("{source_path}.litellm_params.vertex_credentials"),
-							status: ImportStatus::Manual,
-							message: format!(
-								"LiteLLM keeps this empty value instead of vertex_credentials from credential {credential_name:?}; that value was not used for this model"
-							),
-						});
-					}
+					let shared_alias = credentials.vertex_ai_credentials(credential_name);
+					let keeps_out_shared =
+						empty_vertex_credentials && shared.field() == Some("vertex_credentials");
 					let resolved = resolve_litellm_vertex_credentials(
 						vertex_credentials,
 						empty_vertex_credentials,
 						empty_vertex_ai_credentials,
 						shared,
+						shared_alias,
 					);
+					if keeps_out_shared && resolved.field().is_some() {
+						let consequence = match shared_alias {
+							// With no alias of its own the model reads the credential's, which is
+							// then no longer ignored.
+							Some(alias) if model_field.is_none() => {
+								if let Some(finding) = plan
+									.findings
+									.iter_mut()
+									.find(|finding| finding.source_path == alias.finding.source_path)
+								{
+									*finding = alias.finding.clone();
+								}
+								", so this model uses vertex_ai_credentials from that credential"
+							},
+							_ => "; that value was not used for this model",
+						};
+						plan.findings.push(ImportFinding {
+							source_path: format!("{source_path}.litellm_params.vertex_credentials"),
+							status: ImportStatus::Manual,
+							message: format!(
+								"LiteLLM keeps this empty value instead of vertex_credentials from credential {credential_name:?}{consequence}"
+							),
+						});
+					}
 					if let Some(model_field) = model_field
 						&& resolved.field() != Some(model_field)
 					{
@@ -540,6 +566,44 @@ impl ConfigImporter for LiteLlmImporter {
 					message: format!(
 						"LiteLLM credential {credential_name:?} is {reason}, so the Vertex AI credentials for this model are unknown; the model was not emitted"
 					),
+				});
+				continue;
+			}
+			// The native loader requires `vertexProject`. A model gets it from its own parameters or,
+			// for the ones it leaves out, from the credential it references. LiteLLM treats a null
+			// `vertex_project` as left out and an empty string as set, but neither as a project.
+			if is_vertex {
+				imported
+					.params
+					.retain(|param, value| param != "vertexProject" || !value.is_null());
+			}
+			let vertex_project = imported
+				.params
+				.get("vertexProject")
+				.or_else(|| credentials.param(credential_name.as_deref()?, "vertexProject"));
+			if is_vertex
+				&& vertex_project.is_none_or(|project| project.is_null() || project.as_str() == Some(""))
+			{
+				// The model's own credential file is reported as mapped, which no longer holds.
+				if let Some(model_field) = model_field
+					&& vertex_credentials.field() == Some(model_field)
+				{
+					let mapped = format!("{source_path}.litellm_params.{model_field}");
+					if let Some(finding) = plan
+						.findings
+						.iter_mut()
+						.find(|finding| finding.source_path == mapped)
+					{
+						finding.status = ImportStatus::Manual;
+						finding.message =
+							"Vertex AI credential file was not mapped because the model was not emitted"
+								.to_string();
+					}
+				}
+				plan.findings.push(ImportFinding {
+					source_path: format!("{source_path}.litellm_params.vertex_project"),
+					status: ImportStatus::Manual,
+					message: "agentgateway requires vertexProject and, unlike LiteLLM, does not read it from a credential file or the environment. Set it by adding vertex_project to the model or its credential and importing again. The model was not emitted".to_string(),
 				});
 				continue;
 			}
@@ -1181,7 +1245,7 @@ impl LiteLlmCredentials {
 
 			let mut params = Map::new();
 			move_litellm_provider_params(&mut credential_values, &mut params);
-			let vertex_credentials = take_litellm_vertex_credentials(
+			let (vertex_credentials, vertex_ai_credentials) = take_litellm_vertex_credentials(
 				&mut credential_values,
 				&format!("{source_path}.credential_values"),
 				"Vertex AI models that reference this credential were not emitted",
@@ -1215,6 +1279,7 @@ impl LiteLlmCredentials {
 					extra_headers,
 				},
 				vertex_credentials,
+				vertex_ai_credentials,
 			});
 		}
 
@@ -1270,6 +1335,19 @@ impl LiteLlmCredentials {
 			},
 			|credential| credential.vertex_credentials.clone(),
 		)
+	}
+
+	fn vertex_ai_credentials(&self, credential_name: &str) -> Option<&LiteLlmVertexAlias> {
+		self
+			.entries
+			.get(credential_name)?
+			.vertex_ai_credentials
+			.as_ref()
+	}
+
+	/// The value `apply` gives a model that references `credential_name` and does not set `param`.
+	fn param(&self, credential_name: &str, param: &str) -> Option<&Value> {
+		self.entries.get(credential_name)?.params.get(param)
 	}
 
 	fn report_unused(&self, findings: &mut Vec<ImportFinding>) {
@@ -1576,12 +1654,14 @@ fn import_litellm_model(
 	let empty_vertex_ai_credentials =
 		params.get("vertex_ai_credentials").and_then(Value::as_str) == Some("");
 	let vertex_credentials = if provider == "vertex" {
+		// A model's own `vertex_credentials` always wins over its alias.
 		take_litellm_vertex_credentials(
 			&mut params,
 			&format!("{source_path}.litellm_params"),
 			"The model was not emitted",
 			findings,
 		)
+		.0
 	} else {
 		LiteLlmVertexCredentials::Unset
 	};
@@ -1740,14 +1820,16 @@ struct LiteLlmImportedModel {
 }
 
 /// Reads `vertex_credentials`, or its `vertex_ai_credentials` alias, the way LiteLLM selects them.
+/// An alias set next to `vertex_credentials` is reported as ignored and returned as well.
 /// `rejected_consequence` completes findings for credentials that are not emitted.
 fn take_litellm_vertex_credentials(
 	source: &mut Map<String, Value>,
 	prefix: &str,
 	rejected_consequence: &str,
 	findings: &mut Vec<ImportFinding>,
-) -> LiteLlmVertexCredentials {
+) -> (LiteLlmVertexCredentials, Option<LiteLlmVertexAlias>) {
 	let mut selected = None;
+	let mut alias = None;
 	for field in ["vertex_credentials", "vertex_ai_credentials"] {
 		let Some(value) = source.remove(field) else {
 			continue;
@@ -1757,15 +1839,6 @@ fn take_litellm_vertex_credentials(
 			continue;
 		}
 		let source_path = format!("{prefix}.{field}");
-		if selected.is_some() {
-			findings.push(ImportFinding {
-				source_path,
-				status: ImportStatus::Manual,
-				message: "LiteLLM uses vertex_credentials when both are set; this value was ignored"
-					.to_string(),
-			});
-			continue;
-		}
 		let is_inline = match &value {
 			Value::Object(_) => true,
 			Value::String(value) => value
@@ -1806,33 +1879,50 @@ fn take_litellm_vertex_credentials(
 				LiteLlmVertexCredentials::Rejected { field },
 			),
 		};
-		findings.push(ImportFinding {
+		let finding = ImportFinding {
 			source_path,
 			status,
 			message,
-		});
-		selected = Some(credentials);
+		};
+		if selected.is_some() {
+			findings.push(ImportFinding {
+				source_path: finding.source_path.clone(),
+				status: ImportStatus::Manual,
+				message: "LiteLLM uses vertex_credentials when both are set; this value was ignored"
+					.to_string(),
+			});
+			alias = Some(LiteLlmVertexAlias {
+				credentials,
+				finding,
+			});
+		} else {
+			findings.push(finding);
+			selected = Some(credentials);
+		}
 	}
-	selected.unwrap_or(LiteLlmVertexCredentials::Unset)
+	(selected.unwrap_or(LiteLlmVertexCredentials::Unset), alias)
 }
 
 /// LiteLLM fills credential-list values only for keys the deployment does not set, then reads
 /// `vertex_credentials` before `vertex_ai_credentials`. An empty value for either key on the
-/// deployment counts as set, so the credential's value for that key is never read.
+/// deployment counts as set, so the credential's value for that key is never read. `shared_alias`
+/// is the credential's `vertex_ai_credentials` when `shared` is its `vertex_credentials`.
 fn resolve_litellm_vertex_credentials(
 	model: LiteLlmVertexCredentials,
 	model_vertex_credentials_is_empty: bool,
 	model_vertex_ai_credentials_is_empty: bool,
 	shared: LiteLlmVertexCredentials,
+	shared_alias: Option<&LiteLlmVertexAlias>,
 ) -> LiteLlmVertexCredentials {
 	match (model.field(), shared.field()) {
-		// LiteLLM then uses the credential's `vertex_ai_credentials`, which is not kept here, or
-		// its ambient identity.
-		(None, Some("vertex_credentials")) if model_vertex_credentials_is_empty => {
-			LiteLlmVertexCredentials::Unresolved {
+		// LiteLLM then uses the credential's `vertex_ai_credentials`, unless the model keeps that
+		// out as well, or its ambient identity.
+		(None, Some("vertex_credentials")) if model_vertex_credentials_is_empty => match shared_alias {
+			Some(alias) if !model_vertex_ai_credentials_is_empty => alias.credentials.clone(),
+			_ => LiteLlmVertexCredentials::Unresolved {
 				reason: "not read for vertex_credentials because the model sets an empty value",
 				field: None,
-			}
+			},
 		},
 		// LiteLLM then uses its ambient identity.
 		(None, Some("vertex_ai_credentials")) if model_vertex_ai_credentials_is_empty => {
@@ -3184,6 +3274,7 @@ credential_list:
     vertex_project: example-project
     vertex_location: us-central1
     vertex_credentials: /var/run/secrets/vertex/shared.json
+    vertex_ai_credentials: /var/run/secrets/vertex/shared-alias.json
 model_list:
 - model_name: both-keys
   litellm_params:
@@ -3251,6 +3342,16 @@ model_list:
 			),
 			ImportStatus::Exact
 		);
+		// No model keeps the credential's `vertex_credentials` out, so its alias is never read.
+		let finding = find_finding(
+			&result,
+			"credential_list[0].credential_values.vertex_ai_credentials",
+		);
+		assert_eq!(finding.status, ImportStatus::Manual);
+		assert_eq!(
+			finding.message,
+			"LiteLLM uses vertex_credentials when both are set; this value was ignored"
+		);
 
 		let overridden = imported_model(&result, "model-override").expect("model-override emitted");
 		assert_eq!(
@@ -3283,11 +3384,21 @@ credential_list:
   credential_values:
     vertex_project: example-project
     vertex_credentials: '{{"type": "service_account", "private_key": "{CREDENTIAL_SENTINEL}"}}'
+- credential_name: inline-alias
+  credential_values:
+    vertex_project: example-project
+    vertex_credentials: /var/run/secrets/vertex/shared.json
+    vertex_ai_credentials: '{{"type": "service_account", "private_key": "{CREDENTIAL_SENTINEL}"}}'
 model_list:
 - model_name: shared-inline
   litellm_params:
     model: vertex_ai/gemini-2.5-flash
     litellm_credential_name: inline-vertex
+- model_name: shared-inline-alias
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    litellm_credential_name: inline-alias
+    vertex_credentials: ""
 "#
 			),
 		)
@@ -3301,6 +3412,36 @@ model_list:
 				"credential_list[0].credential_values.vertex_credentials"
 			),
 			ImportStatus::Manual
+		);
+
+		// An empty model-level `vertex_credentials` makes LiteLLM read the credential's alias.
+		assert!(imported_model(&result, "shared-inline-alias").is_none());
+		let finding = find_finding(
+			&result,
+			"credential_list[1].credential_values.vertex_ai_credentials",
+		);
+		assert_eq!(finding.status, ImportStatus::Manual);
+		assert!(
+			finding
+				.message
+				.starts_with("Inline Vertex AI credential JSON is not copied"),
+			"{}",
+			finding.message
+		);
+		let finding = find_finding(
+			&result,
+			"model_list[1].litellm_params.litellm_credential_name",
+		);
+		assert_eq!(finding.status, ImportStatus::Manual);
+		assert_eq!(
+			finding.message,
+			"The referenced LiteLLM credential holds Vertex AI credentials that cannot be mapped safely; the model was not emitted"
+		);
+		assert!(
+			!result
+				.findings
+				.iter()
+				.any(|finding| finding.source_path == "model_list[1]")
 		);
 		let serialized = serde_json::to_string(&result).expect("serialize result");
 		assert!(!serialized.contains(CREDENTIAL_SENTINEL));
@@ -3760,12 +3901,57 @@ model_list:
     model: vertex_ai/gemini-2.5-flash
     litellm_credential_name: both-fields
     vertex_credentials: ""
+- model_name: empty-both-credential-both
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    litellm_credential_name: both-fields
+    vertex_credentials: ""
+    vertex_ai_credentials: ""
+- model_name: empty-alias-credential-alias
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    litellm_credential_name: alias-only
+    vertex_ai_credentials: ""
 "#,
 		)
 		.expect("import litellm config");
 
-		// LiteLLM fills the credential's `vertex_credentials` only when the model leaves the key
-		// unset; an empty string counts as set, null does not.
+		// LiteLLM fills each key from the credential only when the model leaves that key unset; an
+		// empty string counts as set, null does not. With `vertex_credentials` kept out it reads the
+		// credential's alias, which the credential keeps even when it also sets `vertex_credentials`.
+		let model = imported_model(&result, "empty-credential-both").expect("model emitted");
+		assert_eq!(
+			model["auth"]["gcp"]["credential"]["file"],
+			"/var/run/secrets/vertex/both-alias.json"
+		);
+		assert_eq!(
+			model["provider"]["reference"],
+			"imported/litellm/both-fields"
+		);
+		let finding = find_finding(
+			&result,
+			"credential_list[2].credential_values.vertex_ai_credentials",
+		);
+		assert_eq!(finding.status, ImportStatus::Exact);
+		assert_eq!(
+			finding.message,
+			"Mapped Vertex AI credential file to auth.gcp.credential"
+		);
+		let finding = find_finding(&result, "model_list[4].litellm_params.vertex_credentials");
+		assert_eq!(finding.status, ImportStatus::Manual);
+		assert_eq!(
+			finding.message,
+			"LiteLLM keeps this empty value instead of vertex_credentials from credential \"both-fields\", so this model uses vertex_ai_credentials from that credential"
+		);
+		assert_eq!(find_status(&result, "model_list[4]"), ImportStatus::Exact);
+		assert_eq!(
+			find_status(
+				&result,
+				"model_list[4].litellm_params.litellm_credential_name"
+			),
+			ImportStatus::Exact
+		);
+
 		assert_eq!(
 			imported_model(&result, "empty-with-alias").expect("model emitted")["auth"],
 			gcp_credential_file("/var/run/secrets/vertex/alias.json")
@@ -3775,7 +3961,8 @@ model_list:
 			[
 				"empty-with-alias",
 				"null-with-alias",
-				"empty-credential-alias"
+				"empty-credential-alias",
+				"empty-credential-both"
 			]
 		);
 		assert!(result.config["llm"].get("virtualModels").is_none());
@@ -3837,10 +4024,13 @@ model_list:
 		);
 		assert_eq!(find_status(&result, "model_list[3]"), ImportStatus::Exact);
 
-		// Stricter than LiteLLM, which uses its ambient identity for `empty-without-alias` and the
-		// credential's alias for `empty-credential-both`. That alias is reported as ignored and
-		// not kept, so both are omitted.
-		for (index, credential_name) in [(2, "shared-vertex"), (4, "both-fields")] {
+		// Stricter than LiteLLM, which uses its ambient identity once the model's empty values have
+		// kept out every file the credential supplies. These are omitted.
+		for (index, credential_name, field) in [
+			(2, "shared-vertex", "vertex_credentials"),
+			(5, "both-fields", "vertex_credentials"),
+			(6, "alias-only", "vertex_ai_credentials"),
+		] {
 			let finding = find_finding(
 				&result,
 				&format!("model_list[{index}].litellm_params.litellm_credential_name"),
@@ -3849,7 +4039,7 @@ model_list:
 			assert_eq!(
 				finding.message,
 				format!(
-					"LiteLLM credential {credential_name:?} is not read for vertex_credentials because the model sets an empty value, so the Vertex AI credentials for this model are unknown; the model was not emitted"
+					"LiteLLM credential {credential_name:?} is not read for {field} because the model sets an empty value, so the Vertex AI credentials for this model are unknown; the model was not emitted"
 				),
 				"{index}"
 			);
@@ -3861,15 +4051,6 @@ model_list:
 				"model_list[{index}] must not be reported as imported"
 			);
 		}
-		let finding = find_finding(
-			&result,
-			"credential_list[2].credential_values.vertex_ai_credentials",
-		);
-		assert_eq!(finding.status, ImportStatus::Manual);
-		assert_eq!(
-			finding.message,
-			"LiteLLM uses vertex_credentials when both are set; this value was ignored"
-		);
 		assert!(
 			!result
 				.findings
@@ -4078,6 +4259,27 @@ model_list:
 		vertex_backends_with_explicit_gcp_credential(config).contains(&true)
 	}
 
+	/// The project of each loaded Vertex AI backend.
+	fn vertex_backend_projects(config: &crate::types::local::NormalizedLocalConfig) -> Vec<String> {
+		use crate::types::agent::Backend;
+		config
+			.backends
+			.iter()
+			.filter_map(|backend| {
+				let Backend::AI(_, ai) = &backend.backend else {
+					return None;
+				};
+				ai.providers
+					.iter()
+					.iter()
+					.find_map(|(provider, _)| match &provider.provider {
+						crate::llm::AIProvider::Vertex(vertex) => Some(vertex.project_id.to_string()),
+						_ => None,
+					})
+			})
+			.collect()
+	}
+
 	fn write_synthetic_external_account(dir: &std::path::Path) -> std::path::PathBuf {
 		let credential_path = dir.join("credentials.json");
 		let subject_token_path = dir.join("token");
@@ -4144,6 +4346,255 @@ model_list:
 			vertex_backends_with_explicit_gcp_credential(&loaded),
 			[true],
 			"only alias-inline-json loads, with the shared credential file"
+		);
+	}
+
+	#[tokio::test]
+	async fn does_not_emit_vertex_models_without_a_resolved_project() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let credential_path = write_synthetic_external_account(dir.path());
+		let input = format!(
+			r#"
+credential_list:
+- credential_name: with-project
+  credential_values:
+    vertex_project: example-project
+    vertex_credentials: {path}
+- credential_name: without-project
+  credential_values:
+    vertex_location: us-central1
+    vertex_credentials: {path}
+model_list:
+- model_name: file-without-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_location: us-central1
+    vertex_credentials: {path}
+- model_name: shared-file-without-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    litellm_credential_name: without-project
+- model_name: ambient-without-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+- model_name: project-from-credential
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    litellm_credential_name: with-project
+- model_name: project-from-model
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_project: example-project
+    litellm_credential_name: without-project
+- model_name: openai
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: synthetic-openai-key
+"#,
+			path = credential_path.display()
+		);
+		let result = import_config("litellm", &input).expect("import litellm config");
+
+		// LiteLLM reads a missing project from the credential file or its environment. agentgateway
+		// requires `vertexProject`, so a model without one would stop the gateway from starting.
+		assert_eq!(
+			model_names(&result),
+			["project-from-credential", "project-from-model", "openai"]
+		);
+		for index in 0..3 {
+			let model_path = format!("model_list[{index}]");
+			let finding = find_finding(
+				&result,
+				&format!("{model_path}.litellm_params.vertex_project"),
+			);
+			assert_eq!(finding.status, ImportStatus::Manual, "{index}");
+			assert!(
+				finding.message.contains("vertexProject")
+					&& finding.message.ends_with("The model was not emitted"),
+				"{}",
+				finding.message
+			);
+			assert!(
+				!result.findings.iter().any(|finding| {
+					finding.status == ImportStatus::Exact
+						&& (finding.source_path == model_path
+							|| finding.source_path.starts_with(&format!("{model_path}.")))
+				}),
+				"{model_path} must not be reported as imported"
+			);
+		}
+
+		// The check follows the credential merge: a project from the referenced credential counts,
+		// as does the model's own next to a credential without one.
+		let path = credential_path.to_str().expect("utf-8 path");
+		let shared = imported_model(&result, "project-from-credential").expect("model emitted");
+		assert_eq!(shared["auth"], gcp_credential_file(path));
+		assert_eq!(
+			shared["provider"]["reference"],
+			"imported/litellm/with-project"
+		);
+		assert_eq!(
+			result.config["llm"]["providers"][0]["params"]["vertexProject"],
+			"example-project"
+		);
+		assert_eq!(find_status(&result, "model_list[3]"), ImportStatus::Exact);
+		let inline = imported_model(&result, "project-from-model").expect("model emitted");
+		assert_eq!(inline["auth"], gcp_credential_file(path));
+		assert_eq!(inline["params"]["vertexProject"], "example-project");
+		assert_eq!(find_status(&result, "model_list[4]"), ImportStatus::Exact);
+
+		let loaded = load_native(&result.config)
+			.await
+			.expect("native loader accepts the imported configuration");
+		assert_eq!(
+			vertex_backends_with_explicit_gcp_credential(&loaded),
+			[true, true]
+		);
+	}
+
+	#[tokio::test]
+	async fn inherits_vertex_project_from_credential_when_model_project_is_null() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let credential_path = write_synthetic_external_account(dir.path());
+		let input = format!(
+			r#"
+credential_list:
+- credential_name: with-project
+  credential_values:
+    vertex_project: shared-project
+    vertex_credentials: {path}
+- credential_name: without-project
+  credential_values:
+    vertex_location: us-central1
+    vertex_credentials: {path}
+- credential_name: null-project
+  credential_values:
+    vertex_project: null
+    vertex_credentials: {path}
+- credential_name: empty-project
+  credential_values:
+    vertex_project: ""
+    vertex_credentials: {path}
+model_list:
+- model_name: null-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_project: null
+    litellm_credential_name: with-project
+- model_name: null-project-own-region
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_project: null
+    vertex_location: europe-west4
+    litellm_credential_name: with-project
+- model_name: model-project-wins
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_project: model-project
+    litellm_credential_name: with-project
+- model_name: null-project-without-shared-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_project: null
+    litellm_credential_name: without-project
+- model_name: shared-null-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    litellm_credential_name: null-project
+- model_name: empty-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_project: ""
+    litellm_credential_name: with-project
+- model_name: shared-empty-project
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    litellm_credential_name: empty-project
+- model_name: openai
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: synthetic-openai-key
+"#,
+			path = credential_path.display()
+		);
+		let result = import_config("litellm", &input).expect("import litellm config");
+
+		// LiteLLM fills a null `vertex_project` from the referenced credential, like an absent one.
+		assert_eq!(
+			model_names(&result),
+			[
+				"null-project",
+				"null-project-own-region",
+				"model-project-wins",
+				"openai"
+			]
+		);
+		let path = credential_path.to_str().expect("utf-8 path");
+		let shared = imported_model(&result, "null-project").expect("model emitted");
+		assert_eq!(
+			shared["provider"]["reference"],
+			"imported/litellm/with-project"
+		);
+		assert_eq!(shared["params"], json!({"model": "gemini-2.5-flash"}));
+		assert_eq!(
+			result.config["llm"]["providers"][0]["params"]["vertexProject"],
+			"shared-project"
+		);
+		let inline = imported_model(&result, "null-project-own-region").expect("model emitted");
+		assert_eq!(inline["params"]["vertexProject"], "shared-project");
+		assert_eq!(inline["params"]["vertexRegion"], "europe-west4");
+		let explicit = imported_model(&result, "model-project-wins").expect("model emitted");
+		assert_eq!(explicit["params"]["vertexProject"], "model-project");
+		for (index, model) in [shared, inline, explicit].into_iter().enumerate() {
+			let model_path = format!("model_list[{index}]");
+			assert_eq!(model["auth"], gcp_credential_file(path), "{index}");
+			assert_eq!(find_status(&result, &model_path), ImportStatus::Exact);
+			assert!(
+				!result.findings.iter().any(|finding| {
+					finding.source_path == format!("{model_path}.litellm_params.vertex_project")
+				}),
+				"{model_path} has a project"
+			);
+		}
+
+		// A null with no project on the other side is still a missing project. So is an empty
+		// string, and LiteLLM does not fill a model's from the credential.
+		for index in 3..7 {
+			let model_path = format!("model_list[{index}]");
+			let finding = find_finding(
+				&result,
+				&format!("{model_path}.litellm_params.vertex_project"),
+			);
+			assert_eq!(finding.status, ImportStatus::Manual, "{index}");
+			assert!(
+				finding.message.contains("vertexProject")
+					&& finding.message.ends_with("The model was not emitted"),
+				"{}",
+				finding.message
+			);
+			assert!(
+				!result.findings.iter().any(|finding| {
+					finding.status == ImportStatus::Exact
+						&& (finding.source_path == model_path
+							|| finding.source_path.starts_with(&format!("{model_path}.")))
+				}),
+				"{model_path} must not be reported as imported"
+			);
+		}
+
+		let loaded = load_native(&result.config)
+			.await
+			.expect("native loader accepts the imported configuration");
+		assert_eq!(
+			vertex_backends_with_explicit_gcp_credential(&loaded),
+			[true, true, true]
+		);
+		// The loader does not keep backends in `model_list` order.
+		let mut projects = vertex_backend_projects(&loaded);
+		projects.sort();
+		assert_eq!(
+			projects,
+			["model-project", "shared-project", "shared-project"]
 		);
 	}
 
