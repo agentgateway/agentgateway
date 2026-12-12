@@ -11,8 +11,13 @@ use crate::http::auth::token_cache::{CachedToken, TokenCache, TokenCacheKey, Tok
 pub(super) const DEFAULT_CACHE_CAPACITY: usize = 8192;
 pub(super) const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
 
-// Avoid caching tokens near expiry
-const CACHE_SAFETY_MARGIN: Duration = Duration::from_secs(15);
+/// Longest time an endpoint-issued token is reused, however long the endpoint says it lasts.
+const MAX_ENDPOINT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// Tokens stop being reused this long before they expire. Short-lived tokens use half their
+/// lifetime instead, so they are still reused.
+const ENDPOINT_SAFETY_MARGIN: Duration = Duration::from_secs(15);
+/// Issued tokens stop being reused this long before the incoming credential expires.
+const SUBJECT_SAFETY_MARGIN: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub(super) struct InMemoryTokenCache {
@@ -83,7 +88,7 @@ impl InMemoryTokenCache {
 				} = fetch().await?;
 				Ok(CachedToken {
 					token: access_token,
-					reuse_until: reuse_until(expires_in, not_after, self.default_ttl),
+					reuse_until: reuse_until(expires_in, not_after, self.default_ttl, SystemTime::now()),
 				})
 			})
 			.await
@@ -151,33 +156,22 @@ fn write_token(digest: &mut TokenCacheKeyDigest, token: &TypedToken) {
 	digest.field(token_type.as_str());
 }
 
-/// The endpoint lifetime, capped by the subject's expiry, less a safety margin. `None` when
-/// that leaves nothing to reuse.
+/// The last time an issued token may be reused: before both the token and the incoming
+/// credential get close to expiry. `None` when that leaves nothing to reuse.
 fn reuse_until(
 	expires_in: Option<u64>,
 	not_after: Option<SystemTime>,
 	default_ttl: Duration,
+	now: SystemTime,
 ) -> Option<SystemTime> {
-	cache_expiry(expires_in, not_after, default_ttl)?.checked_sub(CACHE_SAFETY_MARGIN)
-}
-
-fn cache_expiry(
-	expires_in: Option<u64>,
-	not_after: Option<SystemTime>,
-	default_ttl: Duration,
-) -> Option<SystemTime> {
-	let now = SystemTime::now();
-	let mut expires_at = now.checked_add(expires_in.map_or(default_ttl, Duration::from_secs))?;
+	let lifetime = expires_in
+		.map_or(default_ttl, Duration::from_secs)
+		.min(MAX_ENDPOINT_LIFETIME);
+	let mut reuse_until = now + (lifetime - ENDPOINT_SAFETY_MARGIN.min(lifetime / 2));
 	if let Some(not_after) = not_after {
-		expires_at = expires_at.min(not_after);
+		reuse_until = reuse_until.min(not_after.checked_sub(SUBJECT_SAFETY_MARGIN)?);
 	}
-	is_fresh(expires_at, now).then_some(expires_at)
-}
-
-fn is_fresh(expires_at: SystemTime, now: SystemTime) -> bool {
-	expires_at
-		.duration_since(now)
-		.is_ok_and(|remaining| remaining > CACHE_SAFETY_MARGIN)
+	(reuse_until > now).then_some(reuse_until)
 }
 
 #[cfg(test)]

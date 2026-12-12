@@ -29,80 +29,46 @@ fn jwt_with_exp(exp: impl std::fmt::Display) -> String {
 	format!("{header}.{body}.sig")
 }
 
-#[test]
-fn cache_expiry_is_capped_by_subject_exp() {
-	let subject_exp = SystemTime::now()
-		.duration_since(UNIX_EPOCH)
-		.unwrap()
-		.as_secs()
-		+ 90;
-	let token = jwt_with_exp(subject_exp);
+const NOW_SECS: u64 = 1_700_000_000;
 
-	let expires_at =
-		cache_expiry(Some(3600), unverified_jwt_expiry(&token), DEFAULT_CACHE_TTL).unwrap();
-	assert_eq!(expires_at, UNIX_EPOCH + Duration::from_secs(subject_exp));
+fn at(offset_millis: i64) -> SystemTime {
+	let now = UNIX_EPOCH + Duration::from_secs(NOW_SECS);
+	let offset = Duration::from_millis(offset_millis.unsigned_abs());
+	if offset_millis < 0 {
+		now - offset
+	} else {
+		now + offset
+	}
 }
 
-#[test]
-fn cache_expiry_stores_endpoint_expiry_without_safety_margin() {
-	let now = SystemTime::now();
-	let expires_at = cache_expiry(Some(300), None, DEFAULT_CACHE_TTL).unwrap();
-
-	assert!(
-		expires_at.duration_since(now).unwrap() > Duration::from_secs(290),
-		"expires_at should not subtract the safety margin at insert time"
+#[rstest]
+#[case::zero_lifetime(Some(0), None, None)]
+#[case::ten_seconds(Some(10), None, Some(5_000))]
+#[case::fifteen_seconds(Some(15), None, Some(7_500))]
+#[case::sixteen_seconds(Some(16), None, Some(8_000))]
+#[case::thirty_seconds(Some(30), None, Some(15_000))]
+#[case::one_hour(Some(3600), None, Some(3_585_000))]
+#[case::missing_uses_default(None, None, Some(285_000))]
+#[case::oversized_is_capped(Some(u64::MAX), None, Some(86_385_000))]
+#[case::subject_expires_first(Some(3600), Some(90_000), Some(75_000))]
+#[case::fractional_subject(Some(3600), Some(30_500), Some(15_500))]
+#[case::subject_at_margin(Some(3600), Some(15_000), None)]
+#[case::subject_expired(Some(3600), Some(-10_000), None)]
+#[case::subject_margin_independent_of_endpoint(Some(20), Some(25_000), Some(10_000))]
+fn reuse_until_cases(
+	#[case] expires_in: Option<u64>,
+	#[case] not_after_millis: Option<i64>,
+	#[case] expected_millis: Option<i64>,
+) {
+	assert_eq!(
+		reuse_until(
+			expires_in,
+			not_after_millis.map(at),
+			DEFAULT_CACHE_TTL,
+			at(0)
+		),
+		expected_millis.map(at)
 	);
-	assert!(
-		expires_at.duration_since(now).unwrap() <= Duration::from_secs(301),
-		"expires_at should still reflect the endpoint ttl"
-	);
-}
-
-#[test]
-fn cache_expiry_skips_expired_subject_tokens() {
-	let subject_exp = SystemTime::now()
-		.duration_since(UNIX_EPOCH)
-		.unwrap()
-		.as_secs()
-		.saturating_sub(10);
-	let not_after = UNIX_EPOCH + Duration::from_secs(subject_exp);
-
-	assert!(cache_expiry(Some(3600), Some(not_after), DEFAULT_CACHE_TTL).is_none());
-}
-
-#[test]
-fn cache_expiry_skips_subject_tokens_near_expiry() {
-	let subject_exp = SystemTime::now()
-		.duration_since(UNIX_EPOCH)
-		.unwrap()
-		.as_secs()
-		+ CACHE_SAFETY_MARGIN.as_secs();
-	let not_after = UNIX_EPOCH + Duration::from_secs(subject_exp);
-
-	assert!(cache_expiry(Some(3600), Some(not_after), DEFAULT_CACHE_TTL).is_none());
-}
-
-#[test]
-fn cache_expiry_falls_back_to_default_ttl_without_expires_in() {
-	let now = SystemTime::now();
-	let expires_at = cache_expiry(None, None, Duration::from_secs(300)).unwrap();
-
-	let remaining = expires_at.duration_since(now).unwrap();
-	assert!(
-		remaining > Duration::from_secs(290) && remaining <= Duration::from_secs(301),
-		"expiry should reflect the default ttl, got {remaining:?}"
-	);
-}
-
-#[test]
-fn is_fresh_requires_safety_margin() {
-	let now = SystemTime::now();
-
-	assert!(!is_fresh(now + CACHE_SAFETY_MARGIN, now));
-	assert!(is_fresh(
-		now + CACHE_SAFETY_MARGIN + Duration::from_secs(1),
-		now
-	));
 }
 
 #[rstest]
