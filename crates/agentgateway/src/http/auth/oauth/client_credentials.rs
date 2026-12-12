@@ -8,9 +8,9 @@ use tracing::{debug, trace, warn};
 use super::TokenCacheConfig;
 use super::cache::InMemoryTokenCache;
 use super::{
-	ExchangeRequest, FetchError, OAuthClientAuth, OAuthClientAuthMethod, default_token_cache,
-	deserialize_token_cache, evaluate_additional_params, token_cache_from_proto, transport,
-	validate_additional_params, validate_token_endpoint_path, warn_on_invalid_resources,
+	FetchError, OAuthClientAuth, OAuthClientAuthMethod, TokenGrantInput, TokenRequestInput,
+	default_token_cache, deserialize_token_cache, evaluate_additional_params, token_cache_from_proto,
+	transport, validate_additional_params, validate_token_endpoint_path, warn_on_invalid_resources,
 	warn_on_invalid_scopes,
 };
 use crate::http::Request;
@@ -167,14 +167,15 @@ impl OAuthClientCredentialsAuth {
 		self.additional_params.values().map(Arc::as_ref)
 	}
 
-	fn build_exchange_request(&self, req: &Request) -> Result<ExchangeRequest, ProxyError> {
+	fn build_token_request_input(&self, req: &Request) -> Result<TokenRequestInput, ProxyError> {
 		let extra_params = evaluate_additional_params(&self.additional_params, req).map_err(|e| {
 			debug!("oauth client credentials additional parameter evaluation failed: {e}");
 			ProxyError::InvalidRequest
 		})?;
-		Ok(ExchangeRequest {
+		Ok(TokenRequestInput {
+			grant: TokenGrantInput::ClientCredentials,
 			extra_params,
-			..Default::default()
+			not_after: None,
 		})
 	}
 
@@ -191,17 +192,17 @@ pub(in crate::http::auth) async fn apply_client_credentials(
 	req: &mut Request,
 ) -> Result<bool, ProxyError> {
 	let client = PolicyClient::new(inputs.clone()).with_parent(req);
-	let exchange_req = auth.build_exchange_request(req)?;
+	let input = auth.build_token_request_input(req)?;
 
 	let access_token = match auth.cache.as_ref() {
 		Some(cache) => {
 			cache
-				.get_or_insert_with(&exchange_req, || async {
+				.get_or_insert_with(&input, &[], || async {
 					trace!("oauth client credentials cache miss");
 					transport::request_token_via_backend(
 						&client,
 						&transport::ConfiguredTokenEndpoint::from(auth),
-						&exchange_req,
+						&input,
 					)
 					.await
 				})
@@ -210,7 +211,7 @@ pub(in crate::http::auth) async fn apply_client_credentials(
 		None => transport::request_token_via_backend(
 			&client,
 			&transport::ConfiguredTokenEndpoint::from(auth),
-			&exchange_req,
+			&input,
 		)
 		.await
 		.map(|resp| resp.access_token),

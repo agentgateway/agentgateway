@@ -1,16 +1,17 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::UNIX_EPOCH;
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use rstest::rstest;
 
-use super::super::OAuthTokenType;
+use super::super::{OAuthTokenType, unverified_jwt_expiry};
 use super::*;
 
 struct CacheFetch {
-	req: ExchangeRequest,
+	req: TokenRequestInput,
 	access_token: &'static str,
 	expires_in: Option<u64>,
 }
@@ -22,7 +23,7 @@ struct CacheScenario {
 	expected_calls: usize,
 }
 
-fn jwt_with_exp(exp: u64) -> String {
+fn jwt_with_exp(exp: impl std::fmt::Display) -> String {
 	let header = BASE64_URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
 	let body = BASE64_URL_SAFE_NO_PAD.encode(format!(r#"{{"exp":{exp}}}"#).as_bytes());
 	format!("{header}.{body}.sig")
@@ -37,14 +38,15 @@ fn cache_expiry_is_capped_by_subject_exp() {
 		+ 90;
 	let token = jwt_with_exp(subject_exp);
 
-	let expires_at = cache_expiry(Some(3600), &token, DEFAULT_CACHE_TTL).unwrap();
+	let expires_at =
+		cache_expiry(Some(3600), unverified_jwt_expiry(&token), DEFAULT_CACHE_TTL).unwrap();
 	assert_eq!(expires_at, UNIX_EPOCH + Duration::from_secs(subject_exp));
 }
 
 #[test]
 fn cache_expiry_stores_endpoint_expiry_without_safety_margin() {
 	let now = SystemTime::now();
-	let expires_at = cache_expiry(Some(300), "not-a-jwt", DEFAULT_CACHE_TTL).unwrap();
+	let expires_at = cache_expiry(Some(300), None, DEFAULT_CACHE_TTL).unwrap();
 
 	assert!(
 		expires_at.duration_since(now).unwrap() > Duration::from_secs(290),
@@ -63,9 +65,9 @@ fn cache_expiry_skips_expired_subject_tokens() {
 		.unwrap()
 		.as_secs()
 		.saturating_sub(10);
-	let token = jwt_with_exp(subject_exp);
+	let not_after = UNIX_EPOCH + Duration::from_secs(subject_exp);
 
-	assert!(cache_expiry(Some(3600), &token, DEFAULT_CACHE_TTL).is_none());
+	assert!(cache_expiry(Some(3600), Some(not_after), DEFAULT_CACHE_TTL).is_none());
 }
 
 #[test]
@@ -75,15 +77,15 @@ fn cache_expiry_skips_subject_tokens_near_expiry() {
 		.unwrap()
 		.as_secs()
 		+ CACHE_SAFETY_MARGIN.as_secs();
-	let token = jwt_with_exp(subject_exp);
+	let not_after = UNIX_EPOCH + Duration::from_secs(subject_exp);
 
-	assert!(cache_expiry(Some(3600), &token, DEFAULT_CACHE_TTL).is_none());
+	assert!(cache_expiry(Some(3600), Some(not_after), DEFAULT_CACHE_TTL).is_none());
 }
 
 #[test]
 fn cache_expiry_falls_back_to_default_ttl_without_expires_in() {
 	let now = SystemTime::now();
-	let expires_at = cache_expiry(None, "not-a-jwt", Duration::from_secs(300)).unwrap();
+	let expires_at = cache_expiry(None, None, Duration::from_secs(300)).unwrap();
 
 	let remaining = expires_at.duration_since(now).unwrap();
 	assert!(
@@ -125,31 +127,48 @@ fn cache_key_separates_exchange_and_chained_params(
 	let left = exchange_req_with_params(left_extra, left_chained);
 	let right = exchange_req_with_params(right_extra, right_chained);
 
-	assert_ne!(TokenCacheKey::from(&left), TokenCacheKey::from(&right));
+	assert_ne!(
+		TokenCacheKey::new(&left, &[]),
+		TokenCacheKey::new(&right, &[])
+	);
 }
 
 fn exchange_req_with_params(
 	extra_params: &[(&str, &str)],
 	chained_extra_params: &[(&str, &str)],
-) -> ExchangeRequest {
-	ExchangeRequest {
-		extra_params: extra_params
+) -> TokenRequestInput {
+	let params = |params: &[(&str, &str)]| {
+		params
 			.iter()
 			.map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-			.collect(),
-		chained_extra_params: chained_extra_params
-			.iter()
-			.map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-			.collect(),
-		..exchange_req("subj", "urn:ietf:params:oauth:token-type:access_token")
+			.collect()
+	};
+	TokenRequestInput {
+		grant: TokenGrantInput::TokenExchange {
+			subject: TypedToken {
+				token: "subj".to_string().into(),
+				token_type: OAuthTokenType::AccessToken,
+			},
+			actor: None,
+			chained_extra_params: params(chained_extra_params),
+		},
+		extra_params: params(extra_params),
+		not_after: None,
 	}
 }
 
-fn exchange_req(subject: &str, token_type: &str) -> ExchangeRequest {
-	ExchangeRequest {
-		subject_token: subject.to_string().into(),
-		subject_token_type: OAuthTokenType::from_urn(token_type).unwrap(),
-		..Default::default()
+fn exchange_req(subject: &str, token_type: &str) -> TokenRequestInput {
+	TokenRequestInput {
+		grant: TokenGrantInput::TokenExchange {
+			subject: TypedToken {
+				token: subject.to_string().into(),
+				token_type: OAuthTokenType::from_urn(token_type).unwrap(),
+			},
+			actor: None,
+			chained_extra_params: vec![],
+		},
+		extra_params: vec![],
+		not_after: unverified_jwt_expiry(subject),
 	}
 }
 
@@ -158,6 +177,7 @@ fn exchange_req(subject: &str, token_type: &str) -> ExchangeRequest {
 #[case::per_subject_token_type(caches_per_subject_token_type_case())]
 #[case::missing_expires_in(missing_expires_in_falls_back_to_default_ttl_case())]
 #[case::expired_subject(expired_subject_not_cached_case())]
+#[case::fractional_subject_near_expiry(fractional_subject_near_expiry_not_cached_case())]
 #[tokio::test]
 async fn cache_fetch_cases(#[case] scenario: CacheScenario) {
 	let calls = Arc::new(AtomicUsize::new(0));
@@ -185,7 +205,7 @@ async fn cache_fetch_cases(#[case] scenario: CacheScenario) {
 
 async fn fetch_cached(
 	cache: &InMemoryTokenCache,
-	req: &ExchangeRequest,
+	req: &TokenRequestInput,
 	access_token: &str,
 	expires_in: Option<u64>,
 	calls: &Arc<AtomicUsize>,
@@ -194,7 +214,7 @@ async fn fetch_cached(
 	let calls = Arc::clone(calls);
 
 	cache
-		.get_or_insert_with(req, move || {
+		.get_or_insert_with(req, &[], move || {
 			calls.fetch_add(1, Ordering::Relaxed);
 			std::future::ready(Ok::<_, Infallible>(TokenEndpointResponse {
 				access_token: access_token.into(),
@@ -293,6 +313,32 @@ fn expired_subject_not_cached_case() -> CacheScenario {
 				req,
 				access_token: "second-token",
 				expires_in: Some(3600),
+			},
+		],
+		expected_tokens: vec!["first-token", "second-token"],
+		expected_calls: 2,
+	}
+}
+
+fn fractional_subject_near_expiry_not_cached_case() -> CacheScenario {
+	let now = SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.unwrap()
+		.as_secs_f64();
+	let subject = jwt_with_exp(now + 10.5);
+	let req = exchange_req(&subject, "urn:ietf:params:oauth:token-type:access_token");
+	CacheScenario {
+		cache: InMemoryTokenCache::default(),
+		fetches: vec![
+			CacheFetch {
+				req: req.clone(),
+				access_token: "first-token",
+				expires_in: Some(300),
+			},
+			CacheFetch {
+				req,
+				access_token: "second-token",
+				expires_in: Some(300),
 			},
 		],
 		expected_tokens: vec!["first-token", "second-token"],

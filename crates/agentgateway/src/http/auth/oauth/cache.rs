@@ -1,11 +1,11 @@
 use std::fmt;
 use std::future::Future;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use secrecy::{ExposeSecret, SecretString};
 
 use super::transport::TokenEndpointResponse;
-use super::{ExchangeRequest, decode_unverified_jwt_claims};
+use super::{TokenGrantInput, TokenRequestInput, TypedToken};
 use crate::crypto::digest::Sha256;
 use crate::http::expiring_cache::ExpiringCache;
 
@@ -29,9 +29,12 @@ impl InMemoryTokenCache {
 		}
 	}
 
+	/// `cache_context` holds request shape that varies within this cache; policy caches,
+	/// which have one fixed shape, pass none.
 	pub(super) async fn get_or_insert_with<F, Fut, E>(
 		&self,
-		req: &ExchangeRequest,
+		input: &TokenRequestInput,
+		cache_context: &[String],
 		fetch: F,
 	) -> Result<SecretString, E>
 	where
@@ -41,18 +44,14 @@ impl InMemoryTokenCache {
 	{
 		self
 			.entries
-			.get_or_fetch(TokenCacheKey::from(req), || async {
+			.get_or_fetch(TokenCacheKey::new(input, cache_context), || async {
 				let TokenEndpointResponse {
 					access_token,
 					expires_in,
 				} = fetch().await?;
-				let ttl = cache_expiry(
-					expires_in,
-					req.subject_token.expose_secret(),
-					self.default_ttl,
-				)
-				.and_then(|expires_at| expires_at.duration_since(SystemTime::now()).ok())
-				.and_then(|ttl| ttl.checked_sub(CACHE_SAFETY_MARGIN));
+				let ttl = cache_expiry(expires_in, input.not_after, self.default_ttl)
+					.and_then(|expires_at| expires_at.duration_since(SystemTime::now()).ok())
+					.and_then(|ttl| ttl.checked_sub(CACHE_SAFETY_MARGIN));
 				Ok::<_, E>((access_token, ttl))
 			})
 			.await
@@ -76,28 +75,36 @@ impl fmt::Debug for InMemoryTokenCache {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct TokenCacheKey([u8; 32]);
 
-impl From<&ExchangeRequest> for TokenCacheKey {
+impl TokenCacheKey {
 	#[deny(unused_variables)]
-	fn from(req: &ExchangeRequest) -> Self {
+	fn new(input: &TokenRequestInput, cache_context: &[String]) -> Self {
 		let mut digest = CacheKeyDigest::new();
 
-		let ExchangeRequest {
-			subject_token,
-			subject_token_type,
-			actor,
+		// `not_after` is derived from the credential, which is already part of the key.
+		let TokenRequestInput {
+			grant,
 			extra_params,
-			chained_extra_params,
-			cache_context,
-		} = req;
+			not_after: _,
+		} = input;
 
-		digest.field(subject_token.expose_secret());
-		digest.field(subject_token_type.as_str());
-		digest.optional(actor.as_ref(), |digest, (token, token_type)| {
-			digest.field(token.expose_secret());
-			digest.field(token_type.as_str());
-		});
+		match grant {
+			TokenGrantInput::ClientCredentials => digest.field("client_credentials"),
+			TokenGrantInput::TokenExchange {
+				subject,
+				actor,
+				chained_extra_params,
+			} => {
+				digest.field("token_exchange");
+				digest.token(subject);
+				digest.optional(actor.as_ref(), CacheKeyDigest::token);
+				digest.params(chained_extra_params);
+			},
+			TokenGrantInput::JwtBearer { assertion } => {
+				digest.field("jwt_bearer");
+				digest.field(assertion.expose_secret());
+			},
+		}
 		digest.params(extra_params);
-		digest.params(chained_extra_params);
 		digest.fields(cache_context);
 
 		digest.finish()
@@ -115,6 +122,13 @@ impl CacheKeyDigest {
 		let bytes = bytes.as_ref();
 		self.0.update((bytes.len() as u64).to_le_bytes());
 		self.0.update(bytes);
+	}
+
+	#[deny(unused_variables)]
+	fn token(&mut self, token: &TypedToken) {
+		let TypedToken { token, token_type } = token;
+		self.field(token.expose_secret());
+		self.field(token_type.as_str());
 	}
 
 	fn params(&mut self, params: &[(String, String)]) {
@@ -147,26 +161,15 @@ impl CacheKeyDigest {
 	}
 }
 
-// Best-effort `exp` from a JWT-shaped subject token; opaque tokens yield None.
-// Decoded without signature or expiry validation — we only need the raw `exp`.
-fn subject_token_exp(token: &str) -> Option<SystemTime> {
-	#[derive(serde::Deserialize)]
-	struct ExpClaim {
-		exp: Option<u64>,
-	}
-	let claims = decode_unverified_jwt_claims::<ExpClaim>(token)?;
-	UNIX_EPOCH.checked_add(Duration::from_secs(claims.exp?))
-}
-
 fn cache_expiry(
 	expires_in: Option<u64>,
-	subject_token: &str,
+	not_after: Option<SystemTime>,
 	default_ttl: Duration,
 ) -> Option<SystemTime> {
 	let now = SystemTime::now();
 	let mut expires_at = now.checked_add(expires_in.map_or(default_ttl, Duration::from_secs))?;
-	if let Some(subject_exp) = subject_token_exp(subject_token) {
-		expires_at = expires_at.min(subject_exp);
+	if let Some(not_after) = not_after {
+		expires_at = expires_at.min(not_after);
 	}
 	is_fresh(expires_at, now).then_some(expires_at)
 }

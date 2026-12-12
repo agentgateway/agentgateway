@@ -9,8 +9,8 @@ use tracing::{debug, warn};
 use url::form_urlencoded;
 
 use super::{
-	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthGrantType,
-	OAuthTokenExchangeAuth, OAuthTokenType,
+	ChainedExchange, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthTokenExchangeAuth,
+	OAuthTokenType, TokenGrantInput, TokenRequestInput,
 };
 use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
@@ -208,29 +208,16 @@ impl TokenResponse {
 	}
 }
 
-enum RequestGrantType {
-	TokenExchange,
-	JwtBearer,
-	ClientCredentials,
-}
-
-impl From<OAuthGrantType> for RequestGrantType {
-	fn from(grant_type: OAuthGrantType) -> Self {
-		match grant_type {
-			OAuthGrantType::TokenExchange => Self::TokenExchange,
-			OAuthGrantType::JwtBearer => Self::JwtBearer,
-		}
-	}
-}
-
+/// The static shape of a token request. The grant comes from the per-request input.
 pub(super) struct TokenRequestSpec<'a> {
 	uri: &'a str,
-	grant_type: RequestGrantType,
 	client_auth: Option<&'a OAuthClientAuth>,
 	audiences: &'a [String],
 	scopes: &'a [String],
 	resources: &'a [String],
+	/// Token exchange only.
 	requested_token_type: Option<OAuthTokenType>,
+	/// Token exchange only.
 	expected_issued_token_type: Option<OAuthTokenType>,
 	require_token_type: bool,
 }
@@ -257,7 +244,6 @@ impl<'a> From<&'a OAuthTokenExchangeAuth> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: auth.grant_type.into(),
 				client_auth: auth.client_auth.as_ref(),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
@@ -286,7 +272,6 @@ impl<'a> From<&'a ChainedExchange> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: RequestGrantType::JwtBearer,
 				client_auth: auth.client_auth.as_ref(),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
@@ -315,7 +300,6 @@ impl<'a> From<&'a OAuthClientCredentialsAuth> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: RequestGrantType::ClientCredentials,
 				client_auth: Some(&auth.client_auth),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
@@ -338,7 +322,6 @@ impl<'a> TokenRequestSpec<'a> {
 	) -> Self {
 		Self {
 			uri,
-			grant_type: RequestGrantType::TokenExchange,
 			client_auth: None,
 			audiences,
 			scopes,
@@ -353,9 +336,9 @@ impl<'a> TokenRequestSpec<'a> {
 pub(super) async fn request_token_via_backend(
 	client: &PolicyClient,
 	spec: &ConfiguredTokenEndpoint<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 ) -> Result<TokenEndpointResponse, FetchError> {
-	let mut req = build_token_request(&spec.request, req)?;
+	let mut req = build_token_request(&spec.request, input)?;
 	// Default timeout, overridable by backend request-timeout policy
 	req
 		.extensions_mut()
@@ -372,11 +355,11 @@ pub(super) async fn request_token_via_backend(
 pub(super) async fn request_token_at_uri(
 	client: &PolicyClient,
 	spec: &TokenRequestSpec<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 	timeout: Duration,
 	response_limit: usize,
 ) -> Result<TokenEndpointResponse, FetchError> {
-	let mut req = build_token_request(spec, req)?;
+	let mut req = build_token_request(spec, input)?;
 	req.extensions_mut().insert(BackendRequestTimeout(timeout));
 	req.extensions_mut().insert(DynamicBackendAddressValidation);
 	let resp = client
@@ -459,9 +442,9 @@ fn classify_token_endpoint_error(status: StatusCode, body: &[u8]) -> FetchError 
 
 fn build_token_request(
 	spec: &TokenRequestSpec<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 ) -> Result<::http::Request<Body>, FetchError> {
-	let form = build_token_request_form(spec, req)?;
+	let form = build_token_request_form(spec, input)?;
 
 	let builder = ::http::Request::builder()
 		.method(::http::Method::POST)
@@ -488,34 +471,38 @@ struct TokenRequestForm {
 
 fn build_token_request_form(
 	spec: &TokenRequestSpec<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 ) -> Result<TokenRequestForm, FetchError> {
+	debug_assert!(
+		matches!(input.grant, TokenGrantInput::TokenExchange { .. })
+			|| (spec.requested_token_type.is_none() && spec.expected_issued_token_type.is_none()),
+		"requested and issued token types apply only to token exchange"
+	);
 	let mut basic_auth = None;
 	let mut ser = form_urlencoded::Serializer::new(String::new());
-	let subject_token = req.subject_token.expose_secret();
-	match spec.grant_type {
-		RequestGrantType::TokenExchange => {
+	match &input.grant {
+		TokenGrantInput::TokenExchange { subject, actor, .. } => {
 			// RFC 8693 sends the incoming credential as subject_token
 			ser
 				.append_pair("grant_type", GRANT_TYPE_TOKEN_EXCHANGE)
-				.append_pair("subject_token", subject_token)
-				.append_pair("subject_token_type", req.subject_token_type.as_str());
-			if let Some((actor_token, actor_token_type)) = &req.actor {
+				.append_pair("subject_token", subject.token.expose_secret())
+				.append_pair("subject_token_type", subject.token_type.as_str());
+			if let Some(actor) = actor {
 				ser
-					.append_pair("actor_token", actor_token.expose_secret())
-					.append_pair("actor_token_type", actor_token_type.as_str());
+					.append_pair("actor_token", actor.token.expose_secret())
+					.append_pair("actor_token_type", actor.token_type.as_str());
 			}
 			if let Some(rtt) = &spec.requested_token_type {
 				ser.append_pair("requested_token_type", rtt.as_str());
 			}
 		},
-		RequestGrantType::JwtBearer => {
+		TokenGrantInput::JwtBearer { assertion } => {
 			// RFC 7523 sends the incoming credential as assertion
 			ser
 				.append_pair("grant_type", GRANT_TYPE_JWT_BEARER)
-				.append_pair("assertion", subject_token);
+				.append_pair("assertion", assertion.expose_secret());
 		},
-		RequestGrantType::ClientCredentials => {
+		TokenGrantInput::ClientCredentials => {
 			ser.append_pair("grant_type", GRANT_TYPE_CLIENT_CREDENTIALS);
 		},
 	}
@@ -528,7 +515,7 @@ fn build_token_request_form(
 	for resource in spec.resources {
 		ser.append_pair("resource", resource);
 	}
-	for (key, value) in &req.extra_params {
+	for (key, value) in &input.extra_params {
 		ser.append_pair(key, value);
 	}
 	if let Some(client_auth) = spec.client_auth {

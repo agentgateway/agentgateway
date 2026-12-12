@@ -151,11 +151,28 @@ fn cross_app_access_with_resources(
 	config.into()
 }
 
-fn exchange_req(subject: &str, token_type: &str) -> ExchangeRequest {
-	ExchangeRequest {
-		subject_token: subject.to_string().into(),
-		subject_token_type: token_type_from_urn(token_type),
-		..Default::default()
+fn exchange_req(subject: &str, token_type: &str) -> TokenRequestInput {
+	TokenRequestInput {
+		grant: TokenGrantInput::TokenExchange {
+			subject: TypedToken {
+				token: subject.to_string().into(),
+				token_type: token_type_from_urn(token_type),
+			},
+			actor: None,
+			chained_extra_params: vec![],
+		},
+		extra_params: vec![],
+		not_after: unverified_jwt_expiry(subject),
+	}
+}
+
+fn jwt_bearer_req(assertion: &str) -> TokenRequestInput {
+	TokenRequestInput {
+		grant: TokenGrantInput::JwtBearer {
+			assertion: assertion.to_string().into(),
+		},
+		extra_params: vec![],
+		not_after: unverified_jwt_expiry(assertion),
 	}
 }
 
@@ -238,7 +255,7 @@ fn missing_subject_token_is_invalid_request() {
 		.unwrap();
 
 	assert!(matches!(
-		auth.build_exchange_request(&req),
+		auth.build_token_request_input(&req),
 		Err(ProxyError::InvalidRequest)
 	));
 }
@@ -731,13 +748,9 @@ async fn jwt_bearer_sends_assertion() {
 		..base_auth(endpoint(&mock))
 	};
 
-	let tok = fetch_token(
-		&policy_client(),
-		&a,
-		exchange_req("the-jwt", TOKEN_TYPE_ACCESS),
-	)
-	.await
-	.expect("jwt-bearer exchange succeeds");
+	let tok = fetch_token(&policy_client(), &a, jwt_bearer_req("the-jwt"))
+		.await
+		.expect("jwt-bearer exchange succeeds");
 	assert_eq!(tok.expose_secret(), "upstream-token");
 
 	let pairs = sent_form_params(&mock).await;
@@ -1842,13 +1855,9 @@ async fn jwt_bearer_ignores_unexpected_issued_token_type() {
 		..base_auth(endpoint(&mock))
 	};
 
-	let token = fetch_token(
-		&policy_client(),
-		&a,
-		exchange_req("subj", TOKEN_TYPE_ACCESS),
-	)
-	.await
-	.expect("jwt-bearer response should not validate unneeded issued_token_type");
+	let token = fetch_token(&policy_client(), &a, jwt_bearer_req("subj"))
+		.await
+		.expect("jwt-bearer response should not validate unneeded issued_token_type");
 	assert_eq!(token.expose_secret(), "t");
 }
 
@@ -1917,16 +1926,12 @@ async fn invalid_token_endpoint_backend_is_local_failure() {
 async fn appends_additional_params() {
 	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
 	let a = auth(endpoint(&mock));
-	let req = ExchangeRequest {
-		subject_token: "subj".to_string().into(),
-		subject_token_type: OAuthTokenType::AccessToken,
-		actor: None,
+	let req = TokenRequestInput {
 		extra_params: vec![
 			("vendor_id".into(), "v1".into()),
 			("org".into(), "o2".into()),
 		],
-		chained_extra_params: vec![],
-		cache_context: vec![],
+		..exchange_req("subj", TOKEN_TYPE_ACCESS)
 	};
 
 	fetch_token(&policy_client(), &a, req).await.unwrap();
@@ -2442,13 +2447,20 @@ fn oauth_token_type_from_urn_cases(#[case] token_type: &str, #[case] expected: b
 async fn sends_actor_token() {
 	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
 	let a = auth(endpoint(&mock));
-	let req = ExchangeRequest {
-		subject_token: "subj".to_string().into(),
-		subject_token_type: OAuthTokenType::AccessToken,
-		actor: Some(("actor-tok".to_string().into(), OAuthTokenType::Jwt)),
+	let req = TokenRequestInput {
+		grant: TokenGrantInput::TokenExchange {
+			subject: TypedToken {
+				token: "subj".to_string().into(),
+				token_type: OAuthTokenType::AccessToken,
+			},
+			actor: Some(TypedToken {
+				token: "actor-tok".to_string().into(),
+				token_type: OAuthTokenType::Jwt,
+			}),
+			chained_extra_params: vec![],
+		},
 		extra_params: vec![],
-		chained_extra_params: vec![],
-		cache_context: vec![],
+		not_after: None,
 	};
 
 	fetch_token(&policy_client(), &a, req).await.unwrap();
@@ -2874,7 +2886,7 @@ fn rejects_only_expired_jwt_subject_tokens(
 		::http::header::AUTHORIZATION,
 		format!("Bearer {token}").parse().unwrap(),
 	);
-	let result = auth.build_exchange_request(&req);
+	let result = auth.build_token_request_input(&req);
 	if rejected {
 		assert!(matches!(result, Err(ProxyError::JwtAuthenticationFailure(
 			crate::http::jwt::TokenError::Invalid(ref error)))
@@ -2884,10 +2896,55 @@ fn rejects_only_expired_jwt_subject_tokens(
 	}
 }
 
+fn unsigned_jwt(payload: serde_json::Value) -> String {
+	let header = BASE64_URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
+	let body = BASE64_URL_SAFE_NO_PAD.encode(payload.to_string());
+	format!("{header}.{body}.sig")
+}
+
+#[rstest]
+#[case::whole_seconds(json!({"exp": 1_700_000_000}), Some(Duration::from_secs(1_700_000_000)))]
+#[case::fractional(json!({"exp": 1_700_000_000.5}), Some(Duration::from_millis(1_700_000_000_500)))]
+#[case::negative(json!({"exp": -5}), Some(Duration::ZERO))]
+#[case::too_far_ahead(json!({"exp": 1e300}), None)]
+#[case::non_numeric(json!({"exp": "1700000000"}), None)]
+#[case::missing(json!({"sub": "user"}), None)]
+fn unverified_jwt_expiry_cases(
+	#[case] payload: serde_json::Value,
+	#[case] since_epoch: Option<Duration>,
+) {
+	assert_eq!(
+		unverified_jwt_expiry(&unsigned_jwt(payload)),
+		since_epoch.map(|d| UNIX_EPOCH + d)
+	);
+}
+
+#[test]
+fn unverified_jwt_expiry_ignores_opaque_tokens() {
+	assert_eq!(unverified_jwt_expiry("opaque-token"), None);
+}
+
+#[test]
+fn policy_input_carries_fractional_subject_expiry() {
+	let auth = auth(Arc::new(SimpleBackendReference::Invalid));
+	let mut req = incoming_request();
+	let exp = jsonwebtoken::get_current_timestamp() as f64 + 30.5;
+	let token = unsigned_jwt(json!({ "exp": exp }));
+	req.headers_mut().insert(
+		::http::header::AUTHORIZATION,
+		format!("Bearer {token}").parse().unwrap(),
+	);
+	let input = auth.build_token_request_input(&req).unwrap();
+	assert_eq!(
+		input.not_after,
+		Some(UNIX_EPOCH + Duration::from_secs_f64(exp))
+	);
+}
+
 #[test]
 fn allows_opaque_subject_token() {
 	let auth = auth(Arc::new(SimpleBackendReference::Invalid));
-	assert!(auth.build_exchange_request(&incoming_request()).is_ok());
+	assert!(auth.build_token_request_input(&incoming_request()).is_ok());
 }
 
 #[tokio::test]
