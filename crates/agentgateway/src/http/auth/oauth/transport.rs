@@ -14,6 +14,7 @@ use super::{
 };
 use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
+use crate::http::auth::token_cache::TokenCacheKeyDigest;
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
 	GRANT_TYPE_CLIENT_CREDENTIALS, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
@@ -330,6 +331,40 @@ impl<'a> TokenRequestSpec<'a> {
 			requested_token_type,
 			require_token_type: false,
 		}
+	}
+}
+
+impl TokenRequestSpec<'_> {
+	/// Writes every field that shapes the request or decides whether its response is
+	/// accepted, for caches shared across specs.
+	#[deny(unused_variables)]
+	pub(super) fn write_cache_key(&self, digest: &mut TokenCacheKeyDigest) {
+		let Self {
+			uri,
+			client_auth,
+			audiences,
+			scopes,
+			resources,
+			requested_token_type,
+			expected_issued_token_type,
+			require_token_type,
+		} = self;
+		// A client ID alone doesn't establish that two client configurations may share a token.
+		assert!(
+			client_auth.is_none(),
+			"shared token caches do not isolate client credentials"
+		);
+		digest.field(uri);
+		digest.fields(audiences);
+		digest.fields(scopes);
+		digest.fields(resources);
+		digest.optional(requested_token_type.as_ref(), |digest, token_type| {
+			digest.field(token_type.as_str())
+		});
+		digest.optional(expected_issued_token_type.as_ref(), |digest, token_type| {
+			digest.field(token_type.as_str())
+		});
+		digest.field([u8::from(*require_token_type)]);
 	}
 }
 

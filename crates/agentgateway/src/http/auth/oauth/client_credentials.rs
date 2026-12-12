@@ -197,7 +197,7 @@ pub(in crate::http::auth) async fn apply_client_credentials(
 	let access_token = match auth.cache.as_ref() {
 		Some(cache) => {
 			cache
-				.get_or_insert_with(&input, &[], || async {
+				.get_or_insert_with(&input, || async {
 					trace!("oauth client credentials cache miss");
 					transport::request_token_via_backend(
 						&client,

@@ -848,16 +848,6 @@ impl TokenExchangeClient {
 				})
 			})
 			.transpose()?;
-		let cache_context = std::iter::once(request.endpoint.to_owned())
-			.chain(audiences.iter().map(|value| format!("audience:{value}")))
-			.chain(scopes.iter().map(|value| format!("scope:{value}")))
-			.chain(resources.iter().map(|value| format!("resource:{value}")))
-			.chain(
-				requested_token_type
-					.iter()
-					.map(|value| format!("requested_token_type:{}", value.as_str())),
-			)
-			.collect::<Vec<_>>();
 		let input = TokenRequestInput {
 			not_after: unverified_jwt_expiry(request.subject_token.expose_secret()),
 			grant: TokenGrantInput::TokenExchange {
@@ -879,7 +869,7 @@ impl TokenExchangeClient {
 		);
 		self
 			.cache
-			.get_or_insert_with(&input, &cache_context, || {
+			.get_or_insert_with_spec(&input, &spec, || {
 				transport::request_token_at_uri(client, &spec, &input, self.timeout, self.response_limit)
 			})
 			.await
@@ -1047,7 +1037,7 @@ async fn fetch_token(
 	match auth.cache.as_ref() {
 		Some(cache) => {
 			cache
-				.get_or_insert_with(&input, &[], || {
+				.get_or_insert_with(&input, || {
 					trace!("token exchange cache miss");
 					fetch_token_uncached(client, auth, &input)
 				})

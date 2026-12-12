@@ -358,6 +358,38 @@ async fn token_exchange_client_sends_and_caches_the_complete_request() {
 }
 
 #[tokio::test]
+async fn token_exchange_client_reuses_tokens_across_list_order() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let uri = format!("{}/token", endpoint.uri());
+	for (audiences, scopes) in [
+		(["a", "b"], ["read", "write"]),
+		(["b", "a"], ["write", "read"]),
+	] {
+		let audiences = audiences.map(String::from);
+		let scopes = scopes.map(String::from);
+		let token = exchange
+			.exchange(
+				&policy_client(),
+				TokenExchangeRequest {
+					endpoint: &uri,
+					subject_token: SecretString::from("actor-jwt".to_owned()),
+					audiences: &audiences,
+					scopes: &scopes,
+					resources: &[],
+					requested_token_type: None,
+					additional_parameters: &[],
+				},
+			)
+			.await
+			.unwrap();
+		assert_eq!(token.expose_secret(), "upstream-token");
+	}
+	assert_eq!(endpoint.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn token_exchange_client_rejects_unsafe_endpoint_addresses() {
 	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
 	let exchange =

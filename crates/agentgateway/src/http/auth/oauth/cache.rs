@@ -4,10 +4,9 @@ use std::time::{Duration, SystemTime};
 
 use secrecy::{ExposeSecret, SecretString};
 
-use super::transport::TokenEndpointResponse;
+use super::transport::{TokenEndpointResponse, TokenRequestSpec};
 use super::{TokenGrantInput, TokenRequestInput, TypedToken};
-use crate::crypto::digest::Sha256;
-use crate::http::expiring_cache::ExpiringCache;
+use crate::http::auth::token_cache::{CachedToken, TokenCache, TokenCacheKey, TokenCacheKeyDigest};
 
 pub(super) const DEFAULT_CACHE_CAPACITY: usize = 8192;
 pub(super) const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -17,24 +16,23 @@ const CACHE_SAFETY_MARGIN: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub(super) struct InMemoryTokenCache {
-	entries: ExpiringCache<TokenCacheKey, SecretString>,
+	tokens: TokenCache,
 	default_ttl: Duration,
 }
 
 impl InMemoryTokenCache {
 	pub(super) fn new(max_entries: usize, default_ttl: Duration) -> Self {
 		Self {
-			entries: ExpiringCache::new(max_entries),
+			tokens: TokenCache::new(max_entries),
 			default_ttl,
 		}
 	}
 
-	/// `cache_context` holds request shape that varies within this cache; policy caches,
-	/// which have one fixed shape, pass none.
+	/// Looks up a token in a cache owned by one policy, whose configuration fixes the
+	/// request shape.
 	pub(super) async fn get_or_insert_with<F, Fut, E>(
 		&self,
 		input: &TokenRequestInput,
-		cache_context: &[String],
 		fetch: F,
 	) -> Result<SecretString, E>
 	where
@@ -43,16 +41,50 @@ impl InMemoryTokenCache {
 		E: fmt::Display,
 	{
 		self
-			.entries
-			.get_or_fetch(TokenCacheKey::new(input, cache_context), || async {
+			.get_or_insert_keyed(policy_key(input), input.not_after, fetch)
+			.await
+	}
+
+	/// Looks up a token in a cache shared across request shapes, so the spec is part of
+	/// the key.
+	pub(super) async fn get_or_insert_with_spec<F, Fut, E>(
+		&self,
+		input: &TokenRequestInput,
+		spec: &TokenRequestSpec<'_>,
+		fetch: F,
+	) -> Result<SecretString, E>
+	where
+		F: FnOnce() -> Fut,
+		Fut: Future<Output = Result<TokenEndpointResponse, E>>,
+		E: fmt::Display,
+	{
+		self
+			.get_or_insert_keyed(shared_key(input, spec), input.not_after, fetch)
+			.await
+	}
+
+	async fn get_or_insert_keyed<F, Fut, E>(
+		&self,
+		key: TokenCacheKey,
+		not_after: Option<SystemTime>,
+		fetch: F,
+	) -> Result<SecretString, E>
+	where
+		F: FnOnce() -> Fut,
+		Fut: Future<Output = Result<TokenEndpointResponse, E>>,
+		E: fmt::Display,
+	{
+		self
+			.tokens
+			.get_or_insert_with(key, || async {
 				let TokenEndpointResponse {
 					access_token,
 					expires_in,
 				} = fetch().await?;
-				let ttl = cache_expiry(expires_in, input.not_after, self.default_ttl)
-					.and_then(|expires_at| expires_at.duration_since(SystemTime::now()).ok())
-					.and_then(|ttl| ttl.checked_sub(CACHE_SAFETY_MARGIN));
-				Ok::<_, E>((access_token, ttl))
+				Ok(CachedToken {
+					token: access_token,
+					reuse_until: reuse_until(expires_in, not_after, self.default_ttl),
+				})
 			})
 			.await
 	}
@@ -70,95 +102,63 @@ impl fmt::Debug for InMemoryTokenCache {
 	}
 }
 
-/// SHA-256 digest of the per-request exchange inputs. Keyed by digest so the raw
-/// bearer credential is never retained as a cache key.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-struct TokenCacheKey([u8; 32]);
-
-impl TokenCacheKey {
-	#[deny(unused_variables)]
-	fn new(input: &TokenRequestInput, cache_context: &[String]) -> Self {
-		let mut digest = CacheKeyDigest::new();
-
-		// `not_after` is derived from the credential, which is already part of the key.
-		let TokenRequestInput {
-			grant,
-			extra_params,
-			not_after: _,
-		} = input;
-
-		match grant {
-			TokenGrantInput::ClientCredentials => digest.field("client_credentials"),
-			TokenGrantInput::TokenExchange {
-				subject,
-				actor,
-				chained_extra_params,
-			} => {
-				digest.field("token_exchange");
-				digest.token(subject);
-				digest.optional(actor.as_ref(), CacheKeyDigest::token);
-				digest.params(chained_extra_params);
-			},
-			TokenGrantInput::JwtBearer { assertion } => {
-				digest.field("jwt_bearer");
-				digest.field(assertion.expose_secret());
-			},
-		}
-		digest.params(extra_params);
-		digest.fields(cache_context);
-
-		digest.finish()
-	}
+fn policy_key(input: &TokenRequestInput) -> TokenCacheKey {
+	let mut digest = TokenCacheKeyDigest::new();
+	write_input(&mut digest, input);
+	digest.finish()
 }
 
-struct CacheKeyDigest(Sha256);
+fn shared_key(input: &TokenRequestInput, spec: &TokenRequestSpec<'_>) -> TokenCacheKey {
+	let mut digest = TokenCacheKeyDigest::new();
+	write_input(&mut digest, input);
+	spec.write_cache_key(&mut digest);
+	digest.finish()
+}
 
-impl CacheKeyDigest {
-	fn new() -> Self {
-		Self(Sha256::new())
-	}
+#[deny(unused_variables)]
+fn write_input(digest: &mut TokenCacheKeyDigest, input: &TokenRequestInput) {
+	// `not_after` is derived from the credential, which is already part of the key.
+	let TokenRequestInput {
+		grant,
+		extra_params,
+		not_after: _,
+	} = input;
 
-	fn field(&mut self, bytes: impl AsRef<[u8]>) {
-		let bytes = bytes.as_ref();
-		self.0.update((bytes.len() as u64).to_le_bytes());
-		self.0.update(bytes);
+	match grant {
+		TokenGrantInput::ClientCredentials => digest.field("client_credentials"),
+		TokenGrantInput::TokenExchange {
+			subject,
+			actor,
+			chained_extra_params,
+		} => {
+			digest.field("token_exchange");
+			write_token(digest, subject);
+			digest.optional(actor.as_ref(), write_token);
+			digest.params(chained_extra_params);
+		},
+		TokenGrantInput::JwtBearer { assertion } => {
+			digest.field("jwt_bearer");
+			digest.field(assertion.expose_secret());
+		},
 	}
+	digest.params(extra_params);
+}
 
-	#[deny(unused_variables)]
-	fn token(&mut self, token: &TypedToken) {
-		let TypedToken { token, token_type } = token;
-		self.field(token.expose_secret());
-		self.field(token_type.as_str());
-	}
+#[deny(unused_variables)]
+fn write_token(digest: &mut TokenCacheKeyDigest, token: &TypedToken) {
+	let TypedToken { token, token_type } = token;
+	digest.field(token.expose_secret());
+	digest.field(token_type.as_str());
+}
 
-	fn params(&mut self, params: &[(String, String)]) {
-		self.0.update((params.len() as u64).to_le_bytes());
-		for (key, value) in params {
-			self.field(key);
-			self.field(value);
-		}
-	}
-
-	fn fields(&mut self, fields: &[String]) {
-		self.0.update((fields.len() as u64).to_le_bytes());
-		for field in fields {
-			self.field(field);
-		}
-	}
-
-	fn optional<T>(&mut self, value: Option<T>, write: impl FnOnce(&mut Self, T)) {
-		match value {
-			None => self.0.update([0]),
-			Some(value) => {
-				self.0.update([1]);
-				write(self, value);
-			},
-		}
-	}
-
-	fn finish(self) -> TokenCacheKey {
-		TokenCacheKey(self.0.finalize())
-	}
+/// The endpoint lifetime, capped by the subject's expiry, less a safety margin. `None` when
+/// that leaves nothing to reuse.
+fn reuse_until(
+	expires_in: Option<u64>,
+	not_after: Option<SystemTime>,
+	default_ttl: Duration,
+) -> Option<SystemTime> {
+	cache_expiry(expires_in, not_after, default_ttl)?.checked_sub(CACHE_SAFETY_MARGIN)
 }
 
 fn cache_expiry(

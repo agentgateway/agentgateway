@@ -127,10 +127,81 @@ fn cache_key_separates_exchange_and_chained_params(
 	let left = exchange_req_with_params(left_extra, left_chained);
 	let right = exchange_req_with_params(right_extra, right_chained);
 
-	assert_ne!(
-		TokenCacheKey::new(&left, &[]),
-		TokenCacheKey::new(&right, &[])
+	assert_ne!(policy_key(&left), policy_key(&right));
+}
+
+#[test]
+fn cache_key_keeps_duplicate_params() {
+	let once = exchange_req_with_params(&[("options", "one")], &[]);
+	let twice = exchange_req_with_params(&[("options", "one"), ("options", "one")], &[]);
+
+	assert_ne!(policy_key(&once), policy_key(&twice));
+}
+
+#[test]
+fn cache_key_separates_grants() {
+	let exchange = exchange_req("subj", "urn:ietf:params:oauth:token-type:access_token");
+	let jwt_bearer = TokenRequestInput {
+		grant: TokenGrantInput::JwtBearer {
+			assertion: "subj".to_string().into(),
+		},
+		extra_params: vec![],
+		not_after: None,
+	};
+	let client_credentials = TokenRequestInput {
+		grant: TokenGrantInput::ClientCredentials,
+		extra_params: vec![],
+		not_after: None,
+	};
+
+	assert_ne!(policy_key(&exchange), policy_key(&jwt_bearer));
+	assert_ne!(policy_key(&jwt_bearer), policy_key(&client_credentials));
+}
+
+struct SpecFields {
+	uri: &'static str,
+	audiences: Vec<String>,
+	scopes: Vec<String>,
+	resources: Vec<String>,
+	requested_token_type: Option<OAuthTokenType>,
+}
+
+fn spec_fields() -> SpecFields {
+	SpecFields {
+		uri: "https://auth.example/token",
+		audiences: vec!["audience".into()],
+		scopes: vec!["read".into()],
+		resources: vec!["https://resource.example".into()],
+		requested_token_type: Some(OAuthTokenType::AccessToken),
+	}
+}
+
+fn spec_key(fields: &SpecFields) -> TokenCacheKey {
+	let input = exchange_req("subj", "urn:ietf:params:oauth:token-type:jwt");
+	let spec = TokenRequestSpec::at_uri(
+		fields.uri,
+		&fields.audiences,
+		&fields.scopes,
+		&fields.resources,
+		fields.requested_token_type.clone(),
 	);
+	shared_key(&input, &spec)
+}
+
+#[rstest]
+#[case::uri(SpecFields { uri: "https://other.example/token", ..spec_fields() })]
+#[case::audiences(SpecFields { audiences: vec!["other".into()], ..spec_fields() })]
+#[case::scopes(SpecFields { scopes: vec!["read".into(), "write".into()], ..spec_fields() })]
+#[case::resources(SpecFields { resources: vec![], ..spec_fields() })]
+#[case::requested_token_type(SpecFields { requested_token_type: None, ..spec_fields() })]
+#[case::list_boundary(SpecFields {
+	audiences: vec!["audience".into(), "read".into()],
+	scopes: vec![],
+	..spec_fields()
+})]
+fn shared_cache_key_covers_each_spec_field(#[case] changed: SpecFields) {
+	assert_eq!(spec_key(&spec_fields()), spec_key(&spec_fields()));
+	assert_ne!(spec_key(&spec_fields()), spec_key(&changed));
 }
 
 fn exchange_req_with_params(
@@ -214,7 +285,7 @@ async fn fetch_cached(
 	let calls = Arc::clone(calls);
 
 	cache
-		.get_or_insert_with(req, &[], move || {
+		.get_or_insert_with(req, move || {
 			calls.fetch_add(1, Ordering::Relaxed);
 			std::future::ready(Ok::<_, Infallible>(TokenEndpointResponse {
 				access_token: access_token.into(),
