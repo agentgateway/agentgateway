@@ -5362,18 +5362,95 @@ textarea {
 	scrollbar-color: auto;
 }
 
-.ant-table .key-cell code {
-	min-height: 28px;
-	border-color: transparent;
-	background: var(--surface-3);
+.key-toolbar,
+.key-validation,
+.key-models {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 }
 
-.key-name-cell {
-	overflow-wrap: anywhere;
+.key-toolbar {
+	justify-content: space-between;
+	margin: -10px 0 8px;
+	flex-wrap: wrap;
+	font-size: 16px;
+}
+
+.key-toolbar .ant-input-affix-wrapper {
+	width: 280px;
+	max-width: 100%;
+}
+
+.key-toolbar svg,
+.key-cell code {
+	color: var(--muted);
+}
+
+.key-validation {
+	color: var(--ok);
+	margin-right: 10px;
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.key-validation.warn {
+	color: var(--warn-text);
+}
+
+.key-validation.warn svg {
+	color: var(--warn);
+}
+
+.key-empty {
+	text-align: center;
+	padding-top: 32px;
+}
+
+.key-empty .empty-state {
+	min-height: 0;
+	padding-top: 12px;
+}
+
+.key-empty > svg {
+	box-sizing: content-box;
+	padding: 10px;
+	border-radius: 10px;
+	background: var(--accent-soft);
+	color: var(--primary-strong);
 }
 
 .key-cell {
-	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+
+.key-cell .virtual-key-value {
+	grid-template-columns: minmax(0, auto) auto;
+	justify-content: start;
+	min-height: 30px;
+}
+
+.ant-table .key-cell code {
+	min-height: 0;
+	padding: 0;
+	border: none;
+	background: none;
+}
+
+.key-cell .virtual-key-value-actions {
+	gap: 0;
+}
+
+.key-models .ant-tag,
+.metadata-summary .ant-tag {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	max-width: 100%;
+}
+
+.key-models .ant-tag {
+	color: var(--primary-strong);
+	background: var(--accent-soft);
 }
 
 .api-key-budget-list {
@@ -5480,9 +5557,10 @@ textarea {
 
 .key-budget-summary-row {
 	display: grid;
-	grid-template-columns: minmax(56px, 0.55fr) minmax(72px, 1fr) 34px;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
 	gap: 8px;
+	font-variant-numeric: tabular-nums;
 	font-size: 12px;
 }
 
@@ -5494,13 +5572,9 @@ textarea {
 }
 
 .key-budget-summary-row .api-key-budget-meter {
+	grid-column: 1 / -1;
+	grid-row: 2;
 	height: 6px;
-}
-
-.key-budget-summary-pct {
-	color: var(--muted);
-	text-align: right;
-	font-variant-numeric: tabular-nums;
 }
 
 .api-key-budget-editor {
@@ -5716,7 +5790,7 @@ textarea {
 	color: var(--muted);
 }
 
-.key-name-cell .muted {
+.key-cell .muted {
 	font-weight: 500;
 }
 
@@ -6185,15 +6259,15 @@ textarea {
 .key-cell .virtual-key-value .ant-btn.table-action {
 	border-color: transparent;
 	background: transparent;
-	color: var(--muted);
+	color: var(--text);
 	padding: 0 6px;
 }
 
 .key-cell .virtual-key-value .ant-btn.table-action:not(:disabled):hover,
 .key-cell .virtual-key-value .ant-btn.table-action:not(:disabled):active {
 	border-color: transparent;
-	background: var(--surface-3);
-	color: var(--text);
+	background: var(--accent-soft);
+	color: var(--primary-strong);
 }
 
 .key-cell .virtual-key-value .ant-btn.table-action.copied,
