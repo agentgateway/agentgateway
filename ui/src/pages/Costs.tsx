@@ -266,7 +266,7 @@ export function CostsPage() {
 									{
 										key: 'actions',
 										onHeaderCell: () => ({ 'aria-label': 'Actions' }),
-										width: 56,
+										className: 'col-fit',
 										render: (_: unknown, row: CustomCostRow & { key: number }) => (
 											<Button
 												danger

@@ -233,6 +233,7 @@ export function TrafficDumpRoutesView(props: {
 						},
 						{
 							key: 'actions',
+							className: 'col-fit',
 							align: 'right',
 							render: (_, row) => (
 								<Tooltip content="View route">
@@ -304,6 +305,7 @@ function RuntimeListenerTable(props: {
 				},
 				{
 					key: 'actions',
+					className: 'col-fit',
 					align: 'right',
 					render: (_, { listener }) => (
 						<Tooltip content="View listener">

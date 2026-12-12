@@ -244,7 +244,7 @@ function DatabaseResourcesPanel(props: {
 						rowKey={resourceKey}
 						dataSource={props.resources}
 						pagination={false}
-						tableLayout="fixed"
+						scroll={{ x: 'max-content' }}
 						expandable={{
 							showExpandColumn: false,
 							expandedRowKeys: expanded ? [expanded] : [],
@@ -254,31 +254,33 @@ function DatabaseResourcesPanel(props: {
 							{
 								title: 'Kind',
 								dataIndex: 'kind',
-								width: '22%',
+								className: 'col-fit',
 								render: (kind: string) => <code>{kind}</code>
 							},
 							{
 								title: 'ID',
 								dataIndex: 'id',
-								width: '22%',
+								className: 'col-fill',
+								onCell: resource => ({ title: resource.id }),
 								render: (id: string) => <code>{id}</code>
 							},
 							{
 								title: 'Revision',
 								dataIndex: 'revision',
-								width: '10%',
+								className: 'col-fit',
 								render: (revision?: number) => revision ?? ''
 							},
 							{
 								title: 'Updated',
 								dataIndex: 'updatedAt',
-								width: '28%',
+								className: 'col-fit',
 								render: (updatedAt?: string) =>
 									updatedAt ? new Date(updatedAt).toLocaleString() : ''
 							},
 							{
 								title: 'Value',
 								key: 'value',
+								className: 'col-fit',
 								render: (_, resource) => {
 									const key = resourceKey(resource);
 									const open = expanded === key;

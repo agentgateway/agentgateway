@@ -63,6 +63,7 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 								{ title: 'Listener', dataIndex: 'listenerKey' },
 								{
 									key: 'actions',
+									className: 'col-fit',
 									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 									align: 'right',
 									render: (_, model) => (

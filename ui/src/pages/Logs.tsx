@@ -436,9 +436,8 @@ export function LogsPage() {
 						className="log-table"
 						rowKey="id"
 						size="small"
-						tableLayout="fixed"
 						pagination={false}
-						scroll={{ x: LOG_TABLE_MIN_WIDTH }}
+						scroll={{ x: 'max-content' }}
 						dataSource={visibleLogs}
 						columns={[...LOG_COLUMNS, Table.EXPAND_COLUMN]}
 						rowClassName={entry =>
@@ -1381,7 +1380,10 @@ function LogModelCell(props: { entry: LogEntry }) {
 	const operation = props.entry.genAi.operationName ?? 'chat';
 	const provider = props.entry.genAi.providerName ?? null;
 	return (
-		<span className="log-model-cell">
+		<span
+			className="log-model-cell"
+			title={showResolved ? `${primaryModel} → ${resolvedModel}` : primaryModel}
+		>
 			<ProviderIcon provider={providerIconName(provider)} />
 			<span className="log-cell-lines">
 				<span className="log-cell-primary log-model-name">{primaryModel}</span>
@@ -1416,15 +1418,12 @@ function logCacheReadTokens(entry: LogEntry) {
 	]);
 }
 
-// Leaves the Prompt column readable when the table scrolls.
-const LOG_TABLE_MIN_WIDTH = 800;
-
 const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Time',
 		key: 'time',
+		className: 'col-fit',
 		onCell: () => ({ className: 'log-td-time' }),
-		width: 144,
 		render: (_, entry) => (
 			<span className="log-cell-lines">
 				<span className="log-cell-primary">{formatRelativeTime(entry.completedAt)}</span>
@@ -1435,7 +1434,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Status',
 		key: 'status',
-		width: 88,
+		className: 'col-fit',
 		align: 'center',
 		render: (_, entry) => (
 			<span className="log-status-indicators">
@@ -1447,12 +1446,13 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Model',
 		key: 'model',
-		width: 240,
+		className: 'col-cap',
 		render: (_, entry) => <LogModelCell entry={entry} />
 	},
 	{
 		title: 'Prompt',
 		key: 'prompt',
+		className: 'col-fill',
 		render: (_, entry) => {
 			const preview = logMessagePreview(entry);
 			return <span className="log-call-preview">{preview}</span>;
@@ -1461,7 +1461,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Turn',
 		key: 'turn',
-		width: 72,
+		className: 'col-fit',
 		// Narrower windows drop the least used columns.
 		responsive: ['xxl'],
 		render: (_, entry) => <LogTurnBadge entry={entry} />
@@ -1469,17 +1469,15 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Duration',
 		key: 'duration',
-		width: 72,
 		align: 'right',
-		className: 'log-td-num',
+		className: 'col-fit log-td-num',
 		render: (_, entry) => formatDuration(entry.durationMs)
 	},
 	{
 		title: 'In',
 		key: 'in',
-		width: 56,
 		align: 'right',
-		className: 'log-td-num',
+		className: 'col-fit log-td-num',
 		onCell: entry => ({
 			title:
 				entry.usage.inputTokens != null
@@ -1491,9 +1489,8 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Out',
 		key: 'out',
-		width: 56,
 		align: 'right',
-		className: 'log-td-num',
+		className: 'col-fit log-td-num',
 		onCell: entry => ({
 			title:
 				entry.usage.outputTokens != null
@@ -1505,10 +1502,9 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Cache',
 		key: 'cache',
-		width: 60,
 		responsive: ['xxl'],
 		align: 'right',
-		className: 'log-td-num',
+		className: 'col-fit log-td-num',
 		onCell: entry => {
 			const cacheRead = logCacheReadTokens(entry);
 			return {
@@ -1526,9 +1522,8 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Cost',
 		key: 'cost',
-		width: 84,
 		align: 'right',
-		className: 'log-td-num',
+		className: 'col-fit log-td-num',
 		render: (_, entry) => <CostSummary entry={entry} />
 	}
 ];

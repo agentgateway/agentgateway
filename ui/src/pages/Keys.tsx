@@ -324,41 +324,39 @@ export function KeysPage() {
 					<Table<VirtualApiKey>
 						rowKey={item => keyValue(item)}
 						dataSource={keys}
-						tableLayout="fixed"
 						size="middle"
-						scroll={{ x: 980 }}
+						scroll={{ x: 'max-content' }}
 						pagination={false}
 						columns={[
 							{
 								title: 'Name',
 								key: 'name',
-								width: '12%',
-								className: 'strong key-name-cell',
+								className: 'strong key-name-cell col-cap',
+								onCell: item => ({ title: keyName(item) || undefined }),
 								render: (_, item) => keyName(item) || <span className="muted">Unnamed key</span>
 							},
 							{
 								title: 'Key',
 								key: 'key',
-								width: '27%',
-								className: 'key-cell',
+								className: 'key-cell col-fit',
 								render: (_, item) => <VirtualKeyValue apiKey={item} />
 							},
 							{
 								title: 'Models',
 								key: 'models',
-								width: '11%',
+								className: 'col-fit',
 								render: (_, item) => <AllowedModelsSummary value={item.allowedModels} />
 							},
 							{
 								title: 'Metadata',
 								key: 'metadata',
-								width: '13%',
+								className: 'col-fill',
 								render: (_, item) => <MetadataSummary value={item.metadata} />
 							},
 							{
 								title: 'Budgets',
 								key: 'budgets',
-								width: '21%',
+								className: 'col-cap',
 								render: (_, item) => (
 									<BudgetSummary
 										apiKeyName={keyName(item)}
@@ -369,7 +367,7 @@ export function KeysPage() {
 							},
 							{
 								key: 'actions',
-								width: '16%',
+								className: 'col-fit',
 								align: 'right',
 								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 								render: (_, item) => (
