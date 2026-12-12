@@ -667,7 +667,6 @@ fn records_completions_to_messages_request_drops() {
 				DropReason::Unsupported
 			),
 			("messages[2].reasoning_content", DropReason::Unsupported),
-			("tools[0].strict", DropReason::Unsupported),
 			("tools[1]", DropReason::Unsupported),
 			("reasoning_effort", DropReason::Unsupported),
 		]
@@ -675,7 +674,7 @@ fn records_completions_to_messages_request_drops() {
 	let wire = serde_json::to_value(request).expect("messages request serializes");
 	assert_eq!(
 		wire["tools"],
-		json!([{"name": "lookup", "input_schema": {"type": "object", "properties": {}}}])
+		json!([{"name": "lookup", "input_schema": {"type": "object", "properties": {}}, "strict": true}])
 	);
 	assert_eq!(wire.get("thinking"), None);
 	// Only the unsigned reasoning is left out; the call its result answers is still sent.
