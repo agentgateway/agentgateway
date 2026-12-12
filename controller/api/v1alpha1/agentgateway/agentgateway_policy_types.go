@@ -2733,10 +2733,10 @@ type BackendMCP struct {
 	// item and reject requests that do not meet the rule.
 	// +optional
 	Authorization *Authorization `json:"authorization,omitempty"`
-	// MCP backend-specific authentication rules.
+	// Backend MCP authentication is deprecated.
 	//
-	// This field is deprecated; prefer to use traffic policy `jwtAuthentication.mcp`, which ensures authentication runs before
-	// other policies such as transformation and rate limiting.
+	// Use `spec.traffic.jwtAuthentication.mcp` on an `AgentgatewayPolicy`
+	// to authenticate requests before transformation and rate limiting.
 	//
 	// +optional
 	Authentication *MCPAuthentication `json:"authentication,omitempty"`
