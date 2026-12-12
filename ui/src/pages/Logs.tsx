@@ -85,11 +85,24 @@ import {
 	analyticsGroupBy,
 	analyticsLogFilters,
 	analyticsTimelineData,
+	analyticsTokenUsageRows,
 	emptyAnalyticsFilterOptions,
 	isAnalyticsDimension,
 	mergeAnalyticsFilterOptions
 } from '@/pages/analytics/AnalyticsCharts';
 import { formatUsd, usdFractionDigits } from '@/pages/analytics/formatUsd';
+import {
+	ANALYTICS_MEASURES,
+	analyticsMeasureLabel,
+	isAnalyticsMeasure,
+	isAverageMeasure
+} from '@/pages/analytics/measures';
+import {
+	type AnalyticsTokenUsage,
+	formatCacheHitRate,
+	sumAnalyticsTokenUsage,
+	tokenUsageSegments
+} from '@/pages/analytics/tokenUsage';
 import type {
 	AnalyticsGroup,
 	AnalyticsTimeBucket,
@@ -687,7 +700,7 @@ function writeAnalyticsUrlState(state: AnalyticsUrlState) {
 
 function readAnalyticsMetric(params: URLSearchParams): AnalyticsMetric {
 	const value = params.get('metric');
-	return value === 'cost' || value === 'requests' || value === 'tokens' ? value : 'tokens';
+	return isAnalyticsMeasure(value) ? value : 'tokens';
 }
 
 function readAnalyticsTimeRange(params: URLSearchParams): LogTimeRange {
@@ -848,6 +861,11 @@ export function AnalyticsPage() {
 	const totalTokens = usage.reduce((sum, item) => sum + item.totalTokens, 0);
 	const totalRequests = usage.reduce((sum, item) => sum + item.requests, 0);
 	const totalCost = usage.reduce((sum, item) => sum + analyticsRecordCost(item), 0);
+	const tokenUsage = useMemo(() => sumAnalyticsTokenUsage(usage), [usage]);
+	const tokenUsageRows = useMemo(
+		() => analyticsTokenUsageRows(usage, selectedGroupBy),
+		[usage, selectedGroupBy]
+	);
 
 	return (
 		<div className="page-stack">
@@ -910,17 +928,21 @@ export function AnalyticsPage() {
 							<EnumSelector
 								ariaLabel="Measure"
 								value={metric}
-								options={[
-									{ value: 'tokens', label: 'Tokens' },
-									{ value: 'cost', label: 'Cost' },
-									{ value: 'requests', label: 'Requests' }
-								]}
+								options={ANALYTICS_MEASURES}
 								onChange={setMetric}
 							/>
 						</FieldGroup>
 					</div>
 				</div>
 			</Panel>
+			<AnalyticsTokenUsagePanel
+				usage={tokenUsage}
+				rows={tokenUsageRows}
+				groupLabel={selectedGroupBy
+					.map(dimension => ANALYTICS_DIMENSIONS.find(item => item.value === dimension)?.label)
+					.join(' / ')}
+				loading={loading}
+			/>
 			<Panel className="monitoring-activity-card">
 				<div className="monitoring-card-header">
 					<div>
@@ -941,8 +963,8 @@ export function AnalyticsPage() {
 						<h3>Breakdown</h3>
 						<p>
 							{selectedGroupBy.length
-								? `${analyticsMetricLabel(metric)} by ${selectedGroupBy.map(dimension => ANALYTICS_DIMENSIONS.find(item => item.value === dimension)?.label.toLowerCase()).join(', ')}`
-								: `${analyticsMetricLabel(metric)} total`}
+								? `${analyticsMeasureLabel(metric)} by ${selectedGroupBy.map(dimension => ANALYTICS_DIMENSIONS.find(item => item.value === dimension)?.label.toLowerCase()).join(', ')}`
+								: `${analyticsMeasureLabel(metric)} ${isAverageMeasure(metric) ? 'average' : 'total'}`}
 						</p>
 					</div>
 				</div>
@@ -957,6 +979,130 @@ function sortedUnique(values: string[]) {
 		a.localeCompare(b)
 	);
 }
+
+/**
+ * Splits the tokens of the selected range into input, prompt cache and output, in total and per
+ * group, so the cache share is visible without opening each log.
+ */
+function AnalyticsTokenUsagePanel(props: {
+	usage: AnalyticsTokenUsage;
+	rows: Array<{ name: string; usage: AnalyticsTokenUsage }>;
+	groupLabel: string;
+	loading: boolean;
+}) {
+	const { usage } = props;
+	const segments = tokenUsageSegments(usage);
+	return (
+		<Panel className="monitoring-activity-card analytics-token-usage">
+			<div className="monitoring-card-header">
+				<div>
+					<h3>Token usage</h3>
+					<p>
+						{props.loading
+							? 'Loading analytics...'
+							: 'Input and output tokens, with the share served from the prompt cache.'}
+					</p>
+				</div>
+			</div>
+			<div className="log-stat-row">
+				<LogStat
+					label="Input"
+					value={formatNumber(usage.input)}
+					sub={`${formatNumber(usage.uncachedInput)} uncached`}
+				/>
+				<LogStat label="Cache read" value={formatNumber(usage.cacheRead)} />
+				<LogStat label="Cache write" value={formatNumber(usage.cacheWrite)} />
+				<LogStat
+					label="Output"
+					value={formatNumber(usage.output)}
+					sub={usage.reasoning > 0 ? `${formatNumber(usage.reasoning)} reasoning` : undefined}
+				/>
+				<LogStat label="Cache hit" value={formatCacheHitRate(usage)} />
+			</div>
+			{segments.length ? (
+				<div className="analytics-token-bar">
+					<div className="token-bar" role="img" aria-label="Token usage by type">
+						{segments.map(segment => (
+							<span
+								key={segment.key}
+								className={`token-bar-${segment.key}`}
+								style={{ width: `${segment.percent}%` }}
+								title={`${segment.label}: ${formatNumber(segment.tokens)}`}
+							/>
+						))}
+					</div>
+					<ul className="analytics-token-legend">
+						{segments.map(segment => (
+							<li key={segment.key}>
+								<span className={`token-bar-${segment.key}`} aria-hidden="true" />
+								{segment.label} {Math.round(segment.percent)}%
+							</li>
+						))}
+					</ul>
+				</div>
+			) : null}
+			{props.groupLabel && props.rows.length ? (
+				<Table<{ name: string; usage: AnalyticsTokenUsage }>
+					className="analytics-token-table"
+					rowKey="name"
+					size="small"
+					pagination={false}
+					scroll={{ x: 820 }}
+					dataSource={props.rows}
+					columns={[
+						{ title: props.groupLabel, key: 'name', render: (_, row) => row.name },
+						...tokenUsageColumns
+					]}
+				/>
+			) : null}
+		</Panel>
+	);
+}
+
+const tokenUsageColumns: TableColumnsType<{ name: string; usage: AnalyticsTokenUsage }> = [
+	{
+		title: 'Requests',
+		key: 'requests',
+		align: 'right',
+		render: (_, row) => formatNumber(row.usage.requests)
+	},
+	{
+		title: 'Uncached input',
+		key: 'uncachedInput',
+		align: 'right',
+		render: (_, row) => formatNumber(row.usage.uncachedInput)
+	},
+	{
+		title: 'Cache read',
+		key: 'cacheRead',
+		align: 'right',
+		render: (_, row) => formatNumber(row.usage.cacheRead)
+	},
+	{
+		title: 'Cache write',
+		key: 'cacheWrite',
+		align: 'right',
+		render: (_, row) => formatNumber(row.usage.cacheWrite)
+	},
+	{
+		title: 'Output',
+		key: 'output',
+		align: 'right',
+		render: (_, row) => formatNumber(row.usage.output)
+	},
+	{
+		title: 'Cache hit',
+		key: 'cacheHit',
+		align: 'right',
+		render: (_, row) => formatCacheHitRate(row.usage)
+	},
+	{
+		title: 'Cost',
+		key: 'cost',
+		align: 'right',
+		render: (_, row) => formatUsd(row.usage.cost)
+	}
+];
 
 function AnalyticsExportDropdown(props: {
 	buckets: AnalyticsTimeBucket[];
@@ -989,6 +1135,11 @@ function downloadAnalyticsCsv(buckets: AnalyticsTimeBucket[], groupBy: Analytics
 		...groupBy.map(dimension => dimension),
 		'requests',
 		'total_tokens',
+		'input_tokens',
+		'output_tokens',
+		'cache_read_tokens',
+		'cache_write_tokens',
+		'reasoning_tokens',
 		'cost'
 	];
 	const rows = buckets.map(bucket => [
@@ -996,6 +1147,11 @@ function downloadAnalyticsCsv(buckets: AnalyticsTimeBucket[], groupBy: Analytics
 		...groupBy.map(dimension => analyticsCsvGroupValue(bucket.group, dimension)),
 		bucket.requests,
 		bucket.totalTokens,
+		bucket.inputTokens ?? '',
+		bucket.outputTokens ?? '',
+		bucket.cacheReadTokens ?? '',
+		bucket.cacheWriteTokens ?? '',
+		bucket.reasoningTokens ?? '',
 		bucket.cost ?? ''
 	]);
 	const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n');
@@ -1019,12 +1175,6 @@ function analyticsCsvGroupValue(group: Record<string, unknown>, dimension: Analy
 function csvCell(value: unknown) {
 	const text = value == null ? '' : String(value);
 	return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
-function analyticsMetricLabel(metric: AnalyticsMetric) {
-	if (metric === 'requests') return 'Requests';
-	if (metric === 'cost') return 'Cost';
-	return 'Tokens';
 }
 
 function analyticsRecordCost(value: unknown) {

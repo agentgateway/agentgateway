@@ -2411,6 +2411,108 @@ test('login loads without protected API requests and preserves the return destin
 	await expect(page.getByText('OAuth started')).toBeVisible();
 });
 
+test('analytics splits tokens into input, prompt cache and output', async ({ page }) => {
+	const totals = (model: string, values: Record<string, number>) => ({
+		group: { requestModel: model },
+		totalTokens: values.inputTokens + values.outputTokens,
+		...values
+	});
+	const groups = [
+		totals('claude-sonnet', {
+			requests: 5,
+			inputTokens: 10000,
+			outputTokens: 1000,
+			cacheReadTokens: 7000,
+			cacheWriteTokens: 2000,
+			reasoningTokens: 200,
+			cost: 0.05
+		}),
+		totals('gpt-4o', { requests: 2, inputTokens: 2000, outputTokens: 500, cost: 0.01 })
+	];
+	await mockGateway(page);
+	await page.route('**/api/logs/analytics/summary', route =>
+		route.fulfill({
+			json: {
+				timeRange: { from: '2025-01-01T00:00:00Z', to: '2025-01-01T01:00:00Z' },
+				bucketSeconds: 900,
+				buckets: groups.map(group => ({ ...group, start: '2025-01-01T00:30:00Z' })),
+				groups
+			}
+		})
+	);
+	await page.goto('/llm/analytics?groupBy=model');
+
+	const panel = page.locator('.analytics-token-usage');
+	const stat = (label: string) => panel.locator('.log-stat', { hasText: label });
+	await expect(stat('Input').locator('.log-stat-value')).toHaveText('12,000');
+	await expect(stat('Input').locator('.log-stat-sub')).toHaveText('3,000 uncached');
+	await expect(stat('Cache read').locator('.log-stat-value')).toHaveText('7,000');
+	await expect(stat('Cache write').locator('.log-stat-value')).toHaveText('2,000');
+	await expect(stat('Output').locator('.log-stat-sub')).toHaveText('200 reasoning');
+	await expect(stat('Cache hit').locator('.log-stat-value')).toHaveText('58%');
+
+	const rows = panel.locator('.analytics-token-table tbody tr.ant-table-row');
+	await expect(rows).toHaveCount(2);
+	await expect(rows.nth(0).getByRole('cell')).toHaveText([
+		'claude-sonnet',
+		'5',
+		'1,000',
+		'7,000',
+		'2,000',
+		'1,000',
+		'70%',
+		'$0.050'
+	]);
+	await expect(rows.nth(1).getByRole('cell').nth(6)).toHaveText('0%');
+});
+
+test('analytics charts input, output and speed measures', async ({ page }) => {
+	const groups = [
+		{
+			group: { requestModel: 'glm' },
+			requests: 4,
+			totalTokens: 5000,
+			inputTokens: 4500,
+			outputTokens: 500,
+			ttftRequests: 4,
+			ttftMs: 2000,
+			generationTokens: 500,
+			generationMs: 10000
+		},
+		{
+			group: { requestModel: 'qwen' },
+			requests: 1,
+			totalTokens: 300,
+			inputTokens: 200,
+			outputTokens: 100
+		}
+	];
+	await mockGateway(page);
+	await page.route('**/api/logs/analytics/summary', route =>
+		route.fulfill({
+			json: {
+				timeRange: { from: '2025-01-01T00:00:00Z', to: '2025-01-01T01:00:00Z' },
+				bucketSeconds: 900,
+				buckets: groups.map(group => ({ ...group, start: '2025-01-01T00:30:00Z' })),
+				groups
+			}
+		})
+	);
+
+	await page.goto('/llm/analytics?groupBy=model&metric=outputTokens');
+	await expect(page.getByText('Output tokens by model')).toBeVisible();
+
+	await page.goto('/llm/analytics?groupBy=model&metric=ttft');
+	await expect(page.getByText('Time to first token by model')).toBeVisible();
+	// qwen has no timing data, so it has no average to show.
+	const breakdown = page.locator('.analytics-breakdown-chart');
+	await expect(breakdown.locator('.analytics-breakdown-axis-label title')).toHaveText(['glm']);
+	await expect(breakdown.getByText('500 ms')).toBeVisible();
+
+	await page.goto('/llm/analytics?metric=decodeRate');
+	await expect(page.getByText('Decode speed average')).toBeVisible();
+});
+
 test('group by collapses extra values into a +n tag without clipping', async ({ page }) => {
 	await mockGateway(page);
 	const summary = page.waitForResponse('**/api/logs/analytics/summary');
