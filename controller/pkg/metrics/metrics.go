@@ -334,6 +334,19 @@ func SetRegistry(useBuiltinRegistry bool, r RegistererGatherer) {
 	metrics.Registry = r
 }
 
+// RegisterRESTClientMetrics enables the opt-in client-go REST client metrics.
+// Call after SetRegistry so collectors register into the served registry.
+func RegisterRESTClientMetrics() {
+	metrics.RegisterRESTClientMetrics(
+		metrics.MetricRequestLatency,
+		metrics.MetricDNSResolutionLatency,
+		metrics.MetricRequestSize,
+		metrics.MetricResponseSize,
+		metrics.MetricRateLimiterLatency,
+		metrics.MetricRequestRetry,
+	)
+}
+
 // isNil checks if the provided interface contains nil or a nil value.
 func isNil(arg any) bool {
 	if v := reflect.ValueOf(arg); !v.IsValid() || ((v.Kind() == reflect.Pointer ||
