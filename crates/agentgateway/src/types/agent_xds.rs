@@ -4807,6 +4807,9 @@ fn convert_regex_rules(
 							proto::agent::backend_policy_spec::ai::BuiltinRegexRule::CaSin => {
 								llm::policy::Builtin::CaSin
 							},
+							proto::agent::backend_policy_spec::ai::BuiltinRegexRule::Url => {
+								llm::policy::Builtin::Url
+							},
 							_ => {
 								diagnostics.add_warning(format!("unknown builtin regex rule value {b}; skipping"));
 								return None;

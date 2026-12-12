@@ -2876,6 +2876,7 @@ spec:
                                         - Email
                                         - PhoneNumber
                                         - Ssn
+                                        - Url
                                         type: string
                                       type: array
                                     matches:
@@ -5240,6 +5241,7 @@ spec:
                                         - Email
                                         - PhoneNumber
                                         - Ssn
+                                        - Url
                                         type: string
                                       type: array
                                     matches:

@@ -8023,7 +8023,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<Guardrails>.request[].regex`|object|Apply regex-based masking or rejection rules.|
 |`<Guardrails>.request[].regex.action`|enum|Action to take when a regex rule matches.<br>Possible values: `mask`, `reject`, `audit`.|
 |`<Guardrails>.request[].regex.rules`|[]object|Regex or built-in patterns to evaluate.|
-|`<Guardrails>.request[].regex.rules[].builtin`|enum|Use a built-in sensitive data pattern.<br>Built-in pattern name.<br>Possible values: `ssn`, `creditCard`, `phoneNumber`, `email`, `caSin`.|
+|`<Guardrails>.request[].regex.rules[].builtin`|enum|Use a built-in sensitive data pattern.<br>Built-in pattern name.<br>Possible values: `ssn`, `creditCard`, `phoneNumber`, `email`, `caSin`, `url`.|
 |`<Guardrails>.request[].regex.rules[].pattern`|string|Use a custom regular expression.<br>Regular expression pattern to evaluate.|
 |`<Guardrails>.request[].webhook`|object|Call a webhook to evaluate the prompt.|
 |`<Guardrails>.request[].webhook.target`|object|Backend that receives guardrail webhook requests, and the backend policies<br>(such as `backendTLS`) used when connecting to it. A `host` with an<br>`https://` scheme enables TLS with system roots automatically.<br>Exactly one of service, host, or backend may be set.|
@@ -8089,7 +8089,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<Guardrails>.response[].regex`|object|Apply regex-based masking or rejection rules.|
 |`<Guardrails>.response[].regex.action`|enum|Action to take when a regex rule matches.<br>Possible values: `mask`, `reject`, `audit`.|
 |`<Guardrails>.response[].regex.rules`|[]object|Regex or built-in patterns to evaluate.|
-|`<Guardrails>.response[].regex.rules[].builtin`|enum|Use a built-in sensitive data pattern.<br>Built-in pattern name.<br>Possible values: `ssn`, `creditCard`, `phoneNumber`, `email`, `caSin`.|
+|`<Guardrails>.response[].regex.rules[].builtin`|enum|Use a built-in sensitive data pattern.<br>Built-in pattern name.<br>Possible values: `ssn`, `creditCard`, `phoneNumber`, `email`, `caSin`, `url`.|
 |`<Guardrails>.response[].regex.rules[].pattern`|string|Use a custom regular expression.<br>Regular expression pattern to evaluate.|
 |`<Guardrails>.response[].webhook`|object|Call a webhook to evaluate the response.|
 |`<Guardrails>.response[].webhook.target`|object|Backend that receives guardrail webhook requests, and the backend policies<br>(such as `backendTLS`) used when connecting to it. A `host` with an<br>`https://` scheme enables TLS with system roots automatically.<br>Exactly one of service, host, or backend may be set.|

@@ -7,8 +7,10 @@ use crate::llm::policy::pii::phone_recognizer::PhoneRecognizer;
 use crate::llm::policy::pii::recognizer::Recognizer;
 
 mod ca_sin_recognizer;
+mod checksum;
 mod credit_card_recognizer;
 mod email_recognizer;
+mod numeric;
 mod pattern_recognizer;
 mod phone_recognizer;
 mod recognizer;
@@ -30,6 +32,9 @@ pub static SSN: Lazy<Box<dyn Recognizer + Sync + Send + 'static>> =
 
 pub static CA_SIN: Lazy<Box<dyn Recognizer + Sync + Send + 'static>> =
 	Lazy::new(|| Box::new(ca_sin_recognizer::CaSinRecognizer::new()));
+
+pub static URL: Lazy<Box<dyn Recognizer + Sync + Send + 'static>> =
+	Lazy::new(|| Box::new(url_recognizer::UrlRecognizer::new()));
 
 #[allow(clippy::borrowed_box)]
 pub fn recognizer(

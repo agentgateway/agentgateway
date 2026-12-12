@@ -1,7 +1,31 @@
 use regex::Regex;
 
+use super::numeric::{continues_number, extends_digit_groups};
 use super::recognizer::Recognizer;
 use super::recognizer_result::RecognizerResult;
+
+/// Longer rejected matches are skipped whole to keep unbounded patterns linear.
+const MAX_RETRY_LEN: usize = 64;
+
+/// How strictly a numeric match must be separated from neighbouring digits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Boundary {
+	/// Only what the regex itself enforces.
+	#[default]
+	Regex,
+	/// Not glued to a digit or joined to one by a decimal point.
+	Number,
+	/// `Number`, and a spaced match must not border another spaced digit group.
+	NumberGroup,
+}
+
+/// Per-pattern match filters. A match failing any filter is dropped.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PatternOptions {
+	/// Returns false to drop the matched text.
+	pub validator: Option<fn(&str) -> bool>,
+	pub boundary: Boundary,
+}
 
 #[derive(Debug)]
 pub struct Pattern {
@@ -9,6 +33,7 @@ pub struct Pattern {
 	pub name: String,
 	pub regex: Regex,
 	pub score: f32,
+	pub options: PatternOptions,
 }
 
 pub struct PatternRecognizer {
@@ -16,7 +41,6 @@ pub struct PatternRecognizer {
 	#[allow(dead_code)]
 	context: Vec<String>,
 	entity_type: String,
-	// validator: Option<&'a dyn PatternValidator>,
 }
 
 impl PatternRecognizer {
@@ -25,21 +49,38 @@ impl PatternRecognizer {
 			patterns: Vec::new(),
 			context,
 			entity_type: entity_type.to_string(),
-			// validator: None,
 		}
 	}
-	// pub fn with_validator(mut self, validator: &'a dyn PatternValidator) -> Self {
-	//     self.validator = Some(validator);
-	//     self
-	// }
 
+	/// Adds a pattern with no match filters.
 	pub fn add_pattern(&mut self, name: &str, regex: &str, score: f32) {
+		self.add_pattern_with(name, regex, score, PatternOptions::default());
+	}
+
+	/// Adds a pattern whose matches must also pass `options`.
+	pub fn add_pattern_with(&mut self, name: &str, regex: &str, score: f32, options: PatternOptions) {
 		let pattern = Pattern {
 			name: name.to_string(),
 			regex: Regex::new(regex).unwrap(),
 			score,
+			options,
 		};
 		self.patterns.push(pattern);
+	}
+
+	fn accepts(&self, options: &PatternOptions, text: &str, matched: &regex::Match) -> bool {
+		let (start, end) = (matched.start(), matched.end());
+		let bounded = match options.boundary {
+			Boundary::Regex => true,
+			Boundary::Number => !continues_number(text, start, end),
+			Boundary::NumberGroup => {
+				!continues_number(text, start, end) && !extends_digit_groups(text, start, end)
+			},
+		};
+		bounded
+			&& options
+				.validator
+				.is_none_or(|valid| valid(matched.as_str()))
 	}
 }
 
@@ -47,30 +88,25 @@ impl Recognizer for PatternRecognizer {
 	fn recognize(&self, text: &str) -> Vec<RecognizerResult> {
 		let mut results = Vec::new();
 		for pattern in &self.patterns {
-			for cap in pattern.regex.captures_iter(text) {
-				if let Some(matched) = cap.get(0) {
-					let candidate = matched.as_str();
-					let score = pattern.score;
-					let valid = true;
-					// if let Some(validator) = self.validator {
-					//     if let Some(false) = validator.validate(candidate) {
-					//         valid = false;
-					//         score = 0.0;
-					//     }
-					//     if let Some(true) = validator.invalidate(candidate) {
-					//         valid = false;
-					//         score = 0.0;
-					//     }
-					// }
-					if valid {
-						results.push(RecognizerResult {
-							entity_type: self.entity_type.clone(),
-							matched: candidate.to_string(),
-							start: matched.start(),
-							end: matched.end(),
-							score,
-						});
-					}
+			let mut at = 0;
+			while at <= text.len()
+				&& let Some(matched) = pattern.regex.find_at(text, at)
+			{
+				if !matched.is_empty() && self.accepts(&pattern.options, text, &matched) {
+					results.push(RecognizerResult {
+						entity_type: self.entity_type.clone(),
+						matched: matched.as_str().to_string(),
+						start: matched.start(),
+						end: matched.end(),
+						score: pattern.score,
+					});
+					at = matched.end();
+				} else if matched.len() > MAX_RETRY_LEN {
+					at = matched.end();
+				} else {
+					// a rejected candidate must not hide a valid one that overlaps it
+					let first_char = text[matched.start()..].chars().next();
+					at = matched.start() + first_char.map_or(1, char::len_utf8);
 				}
 			}
 		}

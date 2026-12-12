@@ -1,4 +1,5 @@
-use crate::llm::policy::pii::pattern_recognizer::PatternRecognizer;
+use crate::llm::policy::pii::checksum;
+use crate::llm::policy::pii::pattern_recognizer::{Boundary, PatternOptions, PatternRecognizer};
 use crate::llm::policy::pii::recognizer::Recognizer;
 
 pub struct CreditCardRecognizer {
@@ -24,31 +25,42 @@ impl CreditCardRecognizer {
 			],
 		);
 
-		recognizer.add_pattern(
+		let options = PatternOptions {
+			validator: Some(checksum::luhn),
+			// 16-digit float fractions often pass Luhn
+			boundary: Boundary::Number,
+		};
+
+		recognizer.add_pattern_with(
 			"visa",
 			r"\b4\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
 			0.3,
+			options,
 		);
-		recognizer.add_pattern(
+		recognizer.add_pattern_with(
 			"mastercard",
 			r"\b5[0-5]\d{2}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
 			0.3,
+			options,
 		);
-		recognizer.add_pattern(
+		recognizer.add_pattern_with(
 			"discover",
 			r"\b6\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
 			0.3,
+			options,
 		);
-		recognizer.add_pattern(
+		recognizer.add_pattern_with(
 			"amex",
 			r"\b3\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
 			0.3,
+			options,
 		);
 		// For Diners Club (1xxx), we need to be more specific to avoid 13-digit matches
-		recognizer.add_pattern(
+		recognizer.add_pattern_with(
 			"diners",
 			r"\b1\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{4,5})\b",
 			0.3,
+			options,
 		);
 
 		Self { recognizer }
@@ -57,42 +69,9 @@ impl CreditCardRecognizer {
 
 impl Recognizer for CreditCardRecognizer {
 	fn recognize(&self, text: &str) -> Vec<super::recognizer_result::RecognizerResult> {
-		self
-			.recognizer
-			.recognize(text)
-			.into_iter()
-			.filter(|result| luhn_checksum_is_valid(&result.matched))
-			.collect()
+		self.recognizer.recognize(text)
 	}
 	fn name(&self) -> &str {
 		self.recognizer.name()
 	}
-}
-
-// Luhn algorithm definition: https://www.pcisecuritystandards.org/faq/articles/Frequently_Asked_Question/how-can-i-validate-if-a-number-is-a-legitimate-credit-card-number/
-fn luhn_checksum_is_valid(value: &str) -> bool {
-	let mut checksum = 0;
-	let mut double = false;
-	let mut digits = 0;
-
-	for byte in value.bytes().rev() {
-		let mut digit = match byte {
-			b'0'..=b'9' => u32::from(byte - b'0'),
-			b'-' | b' ' => continue,
-			_ => return false,
-		};
-		digits += 1;
-
-		if double {
-			digit *= 2;
-			if digit > 9 {
-				digit -= 9;
-			}
-		}
-
-		checksum += digit;
-		double = !double;
-	}
-
-	digits > 0 && checksum % 10 == 0
 }
