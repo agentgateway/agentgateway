@@ -5030,4 +5030,123 @@ mod tests {
 			"section-targeted policy should NOT apply to a different listener in the same set"
 		);
 	}
+
+	#[test]
+	fn sub_backend_inline_ext_authz_precedence() {
+		use crate::types::agent::{RetryableBackend, SimpleBackendReference};
+
+		let make_ext_authz = |backend_key: &str| {
+			BackendTrafficPolicy::ExtAuthz(Arc::new(ext_authz::ExtAuthz {
+				target: RetryableBackend {
+					target: Arc::new(SimpleBackendReference::Backend(strng::new(backend_key))),
+					policies: Default::default(),
+				},
+				protocol: ext_authz::Protocol::default(),
+				failure_mode: ext_authz::FailureMode::default(),
+				include_request_headers: vec![],
+				include_request_body: None,
+				cache: None,
+				cache_store: ext_authz::default_cache_store(),
+			}))
+		};
+		let target_key = |pols: &BackendPolicies| -> Option<Strng> {
+			pols
+				.ext_authz
+				.as_ref()
+				.and_then(|ea| match ea.target.target.as_ref() {
+					SimpleBackendReference::Backend(k) => Some(k.clone()),
+					_ => None,
+				})
+		};
+
+		let mut store = Store::default();
+		let listener = ListenerName {
+			gateway_name: strng::new("gw"),
+			gateway_namespace: strng::new("default"),
+			listener_name: strng::new("llm"),
+			listener_set: None,
+		};
+
+		// Gateway-level backend extAuth
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("gw-extauth-policy"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::Gateway(ListenerTarget {
+				gateway_name: strng::new("gw"),
+				gateway_namespace: strng::new("default"),
+				listener_name: None,
+				port: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(make_ext_authz("default/gw-auth")),
+		});
+		// Backend-level extAuth
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("backend-extauth-policy"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::Backend(BackendTarget::Backend {
+				name: strng::new("model-backend"),
+				namespace: strng::new("default"),
+				section: None,
+				kind: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(make_ext_authz("default/backend-auth")),
+		});
+		// Sub-backend (section) extAuth
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("section-extauth-policy"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::Backend(BackendTarget::Backend {
+				name: strng::new("model-backend"),
+				namespace: strng::new("default"),
+				section: Some(strng::new("provider")),
+				kind: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(make_ext_authz("default/section-auth")),
+		});
+
+		let backend_pols = store.backend_policies(
+			BackendTargetRef::Backend {
+				name: "model-backend",
+				namespace: "default",
+				section: None,
+				kind: None,
+			},
+			&[],
+			Some(RoutePath {
+				listener: &listener,
+				service: None,
+				routes: vec![],
+				route_inlines: vec![],
+			}),
+		);
+		let sub_target = BackendTargetRef::Backend {
+			name: "model-backend",
+			namespace: "default",
+			section: Some("provider"),
+			kind: None,
+		};
+
+		// Inline model extAuth wins over section, backend, and gateway backend-level extAuth.
+		let inline = vec![make_ext_authz("default/model-inline-auth")];
+		let sub_with_inline = store.sub_backend_policies(sub_target.clone(), Some(&inline));
+		let merged_with_inline = backend_pols.clone().merge(sub_with_inline);
+		assert_eq!(
+			target_key(&merged_with_inline).as_deref(),
+			Some("default/model-inline-auth"),
+		);
+
+		// Without inline extAuth, section policy wins over backend and gateway.
+		let sub_without_inline = store.sub_backend_policies(sub_target, None);
+		let merged_without_inline = backend_pols.merge(sub_without_inline);
+		assert_eq!(
+			target_key(&merged_without_inline).as_deref(),
+			Some("default/section-auth"),
+		);
+	}
 }

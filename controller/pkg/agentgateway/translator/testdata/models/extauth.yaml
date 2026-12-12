@@ -1,0 +1,657 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: llm-gateway
+  namespace: default
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+  - name: llm
+    port: 8080
+    protocol: HTTP
+    allowedRoutes:
+      kinds:
+      - group: agentgateway.dev
+        kind: AgentgatewayModel
+      namespaces:
+        from: Same
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-server
+  namespace: default
+spec:
+  ports:
+  - port: 9001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: failover-auth-server
+  namespace: default
+spec:
+  ports:
+  - port: 9001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-server
+  namespace: other
+spec:
+  ports:
+  - port: 9001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-server
+  namespace: denied
+spec:
+  ports:
+  - port: 9001
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-default-models
+  namespace: other
+spec:
+  from:
+  - group: agentgateway.dev
+    kind: AgentgatewayModel
+    namespace: default
+  to:
+  - group: ""
+    kind: Service
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: auth-server-timeout
+  namespace: default
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: auth-server
+  - group: ""
+    kind: Service
+    name: failover-auth-server
+  backend:
+    http:
+      requestTimeout: 2s
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: extauth-grpc
+  namespace: default
+spec:
+  parentRefs:
+  - name: llm-gateway
+    sectionName: llm
+  match:
+    model: extauth-grpc
+  provider: OpenAI
+  policies:
+    extAuth:
+      backendRef:
+        name: auth-server
+        port: 9001
+      failureMode: FailClosed
+      grpc:
+        contextExtensions:
+          env: production
+        requestMetadata:
+          user: jwt.sub
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: extauth-http-url
+  namespace: default
+spec:
+  parentRefs:
+  - name: llm-gateway
+    sectionName: llm
+  match:
+    model: extauth-http-url
+  provider: OpenAI
+  policies:
+    extAuth:
+      url: https://auth.example.com/check
+      http: {}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: extauth-cross-ns-allowed
+  namespace: default
+spec:
+  parentRefs:
+  - name: llm-gateway
+    sectionName: llm
+  match:
+    model: extauth-cross-ns-allowed
+  provider: OpenAI
+  policies:
+    extAuth:
+      backendRef:
+        name: auth-server
+        namespace: other
+        port: 9001
+      grpc: {}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: extauth-cross-ns-denied
+  namespace: default
+spec:
+  parentRefs:
+  - name: llm-gateway
+    sectionName: llm
+  match:
+    model: extauth-cross-ns-denied
+  provider: OpenAI
+  policies:
+    extAuth:
+      backendRef:
+        name: auth-server
+        namespace: denied
+        port: 9001
+      grpc: {}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: failover-target
+  namespace: default
+spec:
+  parentRefs:
+  - name: llm-gateway
+    sectionName: llm
+  match:
+    model: gpt-5-mini
+  visibility: Internal
+  provider: OpenAI
+  policies:
+    extAuth:
+      backendRef:
+        name: failover-auth-server
+        port: 9001
+      grpc: {}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: failover-virtual
+  namespace: default
+spec:
+  parentRefs:
+  - name: llm-gateway
+    sectionName: llm
+  match:
+    model: failover-virtual
+  virtualModel:
+    failover:
+      targets:
+      - modelRef:
+          name: failover-target
+        model: gpt-5-mini
+        priority: 0
+
+---
+# Output
+output:
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - extAuthz:
+                grpc: {}
+                target:
+                  port: 9001
+                  service:
+                    hostname: auth-server.other.svc.cluster.local
+                    namespace: other
+            name: backend
+            openai: {}
+      key: default/extauth-cross-ns-allowed/backend.llm
+      name:
+        name: extauth-cross-ns-allowed
+        namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - extAuthz:
+                grpc:
+                  context:
+                    env: production
+                  metadata:
+                    user: jwt.sub
+                target:
+                  port: 9001
+                  service:
+                    hostname: auth-server.default.svc.cluster.local
+                    namespace: default
+            name: backend
+            openai: {}
+      key: default/extauth-grpc/backend.llm
+      name:
+        name: extauth-grpc
+        namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - extAuthz:
+                http:
+                  path: '"/check"'
+                inlinePolicies:
+                - backendTls:
+                    hostname: auth.example.com
+                target:
+                  inline:
+                    hostname: auth.example.com
+                    port: 443
+            name: backend
+            openai: {}
+      key: default/extauth-http-url/backend.llm
+      name:
+        name: extauth-http-url
+        namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - extAuthz:
+                grpc: {}
+                target:
+                  port: 9001
+                  service:
+                    hostname: failover-auth-server.default.svc.cluster.local
+                    namespace: default
+            name: backend
+            openai: {}
+      key: default/failover-target/backend.llm
+      name:
+        name: failover-target
+        namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - extAuthz:
+                grpc: {}
+                target:
+                  port: 9001
+                  service:
+                    hostname: failover-auth-server.default.svc.cluster.local
+                    namespace: default
+            name: failover-target
+            openai:
+              model: gpt-5-mini
+      key: default/failover-virtual/failover.llm
+      name:
+        name: failover-virtual
+        namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    bind:
+      key: 8080/default/llm-gateway
+      port: 8080
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 8080/default/llm-gateway
+      key: default/llm-gateway.llm
+      name:
+        gatewayName: llm-gateway
+        gatewayNamespace: default
+        listenerName: llm
+      protocol: HTTP
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/extauth-cross-ns-allowed/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: default/extauth-cross-ns-allowed.llm
+      listenerKey: default/llm-gateway.llm
+      match:
+        model: extauth-cross-ns-allowed
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/extauth-grpc/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: default/extauth-grpc.llm
+      listenerKey: default/llm-gateway.llm
+      match:
+        model: extauth-grpc
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/extauth-http-url/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: default/extauth-http-url.llm
+      listenerKey: default/llm-gateway.llm
+      match:
+        model: extauth-http-url
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/failover-target/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+        modelVisibility: INTERNAL
+      key: default/failover-target.llm
+      listenerKey: default/llm-gateway.llm
+      match:
+        model: gpt-5-mini
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    modelRoute:
+      key: default/failover-virtual.llm
+      listenerKey: default/llm-gateway.llm
+      match:
+        model: failover-virtual
+      virtualModel:
+        failover:
+          backend:
+            backend: default/failover-virtual/failover.llm
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        backendHttp:
+          requestTimeout: 2s
+      key: default/auth-server-timeout:backend-http:default/auth-server.default.svc.cluster.local
+      name:
+        kind: AgentgatewayPolicy
+        name: auth-server-timeout
+        namespace: default
+      target:
+        service:
+          hostname: auth-server.default.svc.cluster.local
+          namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        backendHttp:
+          requestTimeout: 2s
+      key: default/auth-server-timeout:backend-http:default/failover-auth-server.default.svc.cluster.local
+      name:
+        kind: AgentgatewayPolicy
+        name: auth-server-timeout
+        namespace: default
+      target:
+        service:
+          hostname: failover-auth-server.default.svc.cluster.local
+          namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: extauth-cross-ns-allowed
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: extauth-cross-ns-denied
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: 'failed to build extAuth: backendRef denied/auth-server not accessible
+          to an AgentgatewayModel in namespace "default" (missing a ReferenceGrant?)'
+        reason: Invalid
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: extauth-grpc
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: extauth-http-url
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: failover-target
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: failover-virtual
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: Gateway
+  metadata:
+    name: llm-gateway
+    namespace: default
+  spec: null
+  status:
+    attachedListenerSets: 0
+    conditions:
+    - lastTransitionTime: fake
+      message: ""
+      reason: Accepted
+      status: "True"
+      type: Accepted
+    - lastTransitionTime: fake
+      message: Successfully programmed Gateway
+      reason: Programmed
+      status: "True"
+      type: Programmed
+    listeners:
+    - attachedRoutes: 6
+      conditions:
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: NoConflicts
+        status: "False"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: llm
+      supportedKinds:
+      - group: agentgateway.dev
+        kind: AgentgatewayModel
