@@ -10,6 +10,7 @@ use std::time::Duration;
 use crossbeam_channel::{SendTimeoutError, Sender, bounded};
 use tracing_subscriber::fmt::MakeWriter;
 
+use super::log_metrics::{self, WriteErrors};
 use super::msg::Msg;
 use super::worker::Worker;
 
@@ -80,6 +81,7 @@ pub struct NonBlocking {
 	error_counter: ErrorCounter,
 	channel: Sender<Msg>,
 	is_lossy: bool,
+	write_errors: WriteErrors,
 }
 
 /// Tracks the number of times a log line was dropped by the background thread.
@@ -102,7 +104,8 @@ impl NonBlocking {
 
 		let (shutdown_sender, shutdown_receiver) = bounded(0);
 
-		let worker = Worker::new(receiver, writer, shutdown_receiver);
+		let write_errors = log_metrics::new();
+		let worker = Worker::new(receiver, writer, shutdown_receiver, write_errors.clone());
 		let worker_guard = WorkerGuard::new(
 			worker.worker_thread(thread_name),
 			sender.clone(),
@@ -114,6 +117,7 @@ impl NonBlocking {
 				channel: sender,
 				error_counter: ErrorCounter(Arc::new(AtomicUsize::new(0))),
 				is_lossy,
+				write_errors,
 			},
 			worker_guard,
 		)
@@ -124,6 +128,11 @@ impl NonBlocking {
 	#[cfg(test)]
 	pub fn error_counter(&self) -> ErrorCounter {
 		self.error_counter.clone()
+	}
+
+	/// Returns the shared counter of log write batches dropped on IO error.
+	pub fn write_errors(&self) -> WriteErrors {
+		self.write_errors.clone()
 	}
 }
 
@@ -433,5 +442,35 @@ mod test {
 
 		assert_eq!(10, hello_count);
 		assert_eq!(0, error_count.dropped_lines());
+	}
+
+	#[test]
+	fn worker_io_errors_visible_via_nonblocking() {
+		use std::time::Instant;
+		struct FailWriter;
+		impl std::io::Write for FailWriter {
+			fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+				Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+			}
+			fn flush(&mut self) -> std::io::Result<()> {
+				Ok(())
+			}
+		}
+		let (mut nb, _guard) = NonBlockingBuilder::default()
+			.lossy(false)
+			.buffered_lines_limit(100)
+			.finish(FailWriter);
+		let errors = nb.write_errors();
+		for _ in 0..5 {
+			nb.write_all(b"line\n").unwrap();
+		}
+		let label = crate::telemetry::log_metrics::WriteErrorLabels {
+			reason: crate::telemetry::log_metrics::Reason::BrokenPipe,
+		};
+		let deadline = Instant::now() + Duration::from_secs(2);
+		while errors.get_or_create(&label).get() == 0 && Instant::now() < deadline {
+			thread::sleep(Duration::from_millis(10));
+		}
+		assert!(errors.get_or_create(&label).get() > 0);
 	}
 }
