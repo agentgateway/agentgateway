@@ -207,5 +207,14 @@ info:
         "content": "Summarize."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "input[4].content[1]"
+    ],
+    "unread": [
+      "input[5]",
+      "input[6]"
+    ]
   }
 }

@@ -48,5 +48,10 @@ info:
         "content": "Summarize the document."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0]"
+    ]
   }
 }

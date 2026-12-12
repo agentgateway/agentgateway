@@ -189,5 +189,10 @@ info:
         "content": "Run JavaScript in both kernels."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[2].strict"
+    ]
   }
 }

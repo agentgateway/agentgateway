@@ -191,5 +191,10 @@ info:
         "content": "The tests are running."
       }
     ]
+  },
+  "translation": {
+    "unread": [
+      "tools[0].async"
+    ]
   }
 }

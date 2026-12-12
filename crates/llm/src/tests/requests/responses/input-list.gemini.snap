@@ -107,5 +107,14 @@ info:
         "content": "Please continue."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "input[1]"
+    ],
+    "unread": [
+      "input[8]",
+      "input[4]"
+    ]
   }
 }

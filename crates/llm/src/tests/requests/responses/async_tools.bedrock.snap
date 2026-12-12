@@ -208,5 +208,14 @@ info:
         "content": "The tests are running."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[0].strict",
+      "tools[1].strict"
+    ],
+    "unread": [
+      "tools[0].async"
+    ]
   }
 }

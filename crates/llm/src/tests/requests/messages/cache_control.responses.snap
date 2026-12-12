@@ -331,5 +331,15 @@ info:
         "content": "System-role block"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "system[1].cache_control.ttl",
+      "tools[0].cache_control",
+      "messages[0].content[1].cache_control.ttl",
+      "messages[1].content[0].cache_control.ttl",
+      "messages[1].content[1].cache_control.ttl",
+      "messages[2].content[3].cache_control"
+    ]
   }
 }

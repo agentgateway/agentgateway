@@ -173,5 +173,16 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0].cache_control"
+    ],
+    "unread": [
+      "messages[1].content[0]",
+      "messages[1].content[1]",
+      "messages[2].content[1]",
+      "messages[4].content[0].content[1]"
+    ]
   }
 }

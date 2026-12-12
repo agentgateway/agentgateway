@@ -228,5 +228,10 @@ info:
         "content": "case: reminder left pending at the end"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[2].content[1]"
+    ]
   }
 }

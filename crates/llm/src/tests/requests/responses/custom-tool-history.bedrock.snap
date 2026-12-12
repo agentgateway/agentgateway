@@ -102,5 +102,10 @@ info:
         "content": "Rename foo to bar in main.py."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[0]"
+    ]
   }
 }

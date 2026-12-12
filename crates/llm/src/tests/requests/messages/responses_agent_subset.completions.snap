@@ -213,5 +213,11 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[3]",
+      "metadata.trace_id"
+    ]
   }
 }

@@ -111,5 +111,10 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[2].content[0].is_error"
+    ]
   }
 }
