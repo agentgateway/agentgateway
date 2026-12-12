@@ -294,3 +294,51 @@ pub mod from_messages {
 		crate::conversion::completions::from_messages::translate_error(bytes, status)
 	}
 }
+
+pub mod from_generate_content {
+	use agent_core::strng;
+	use bytes::Bytes;
+	use types::responses::typed as responses;
+
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::types::ResponseType;
+	use crate::{AIError, logged_response_parsing, types};
+
+	pub fn translate_request(
+		req: &types::generate_content::RequestWithContext,
+	) -> Result<types::responses::Request, AIError> {
+		let mut dropped = ir::Drops::logged("gemini request fields not sent to responses");
+		let request = req.into_ir(&mut dropped)?;
+		types::responses::Request::from_ir(request, &mut dropped)
+	}
+
+	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
+		let resp = serde_json::from_slice::<responses::Response>(bytes)
+			.map_err(logged_response_parsing(bytes))?;
+		let provider_usage = resp.usage.as_ref().map(|u| super::super::ProviderUsage {
+			input_tokens: u.input_tokens as u64,
+			total_tokens: u.total_tokens as u64,
+			reasoning_tokens: Some(u.output_tokens_details.reasoning_tokens as u64),
+			cache_creation_12h_input_tokens: u
+				.input_tokens_details
+				.cache_write_tokens_details
+				.as_ref()
+				.and_then(|d| d.ttl_12h_tokens)
+				.map(|t| t as u64),
+			service_tier: resp.service_tier.as_ref().and_then(types::serialize_str),
+			..Default::default()
+		});
+		let id = Some(strng::new(&resp.id));
+		let finish_reasons = types::responses::typed_finish_reason(&resp).map(|r| vec![r]);
+		let mut dropped = ir::Drops::logged("responses reply fields not sent to gemini");
+		let reply = resp.into_ir(&mut dropped)?;
+		Ok(Box::new(super::super::ProviderResponse {
+			response: super::super::generate_content::write_client_reply(reply, &mut dropped),
+			usage: provider_usage,
+			id,
+			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
+		}))
+	}
+}

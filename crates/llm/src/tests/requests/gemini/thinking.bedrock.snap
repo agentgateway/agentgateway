@@ -1,0 +1,98 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/thinking.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: Prove that sqrt(2) is irrational.
+    - role: model
+      parts:
+        - text: The classic argument is by contradiction.
+          thought: true
+          thoughtSignature: Ck0BdGhvdWdodC1zaWduYXR1cmUtb25l
+        - text: Suppose sqrt(2) = a/b in lowest terms.
+          thoughtSignature: Ck0BdGhvdWdodC1zaWduYXR1cmUtdHdv
+    - role: user
+      parts:
+        - text: Continue.
+  generationConfig:
+    temperature: 1
+    thinkingConfig:
+      thinkingLevel: high
+      includeThoughts: true
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Prove that sqrt(2) is irrational."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "text": "Suppose sqrt(2) = a/b in lowest terms."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Continue."
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 4096
+    },
+    "additionalModelRequestFields": {
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": 4096
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {
+      "temperature": 1.0,
+      "reasoning_effort": "high"
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Prove that sqrt(2) is irrational."
+      },
+      {
+        "role": "assistant",
+        "content": "The classic argument is by contradiction. Suppose sqrt(2) = a/b in lowest terms."
+      },
+      {
+        "role": "user",
+        "content": "Continue."
+      }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "contents[1].content[0]",
+      "temperature"
+    ],
+    "unread": [
+      "contents[1].content[0].thoughtSignature",
+      "contents[1].content[1].thoughtSignature"
+    ]
+  }
+}

@@ -399,6 +399,11 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		chat(InputFormat::Responses, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Responses, ChatFormat::BedrockConverse),
 		chat(InputFormat::Responses, ChatFormat::AnthropicMessages),
+		// generateContent
+		buffered(InputFormat::GenerateContent, ChatFormat::AnthropicMessages),
+		buffered(InputFormat::GenerateContent, ChatFormat::OpenAIResponses),
+		buffered(InputFormat::GenerateContent, ChatFormat::OpenAICompletions),
+		buffered(InputFormat::GenerateContent, ChatFormat::BedrockConverse),
 	]
 });
 
@@ -447,10 +452,11 @@ fn render_openai_completions(
 			apply_openai_moderation(&mut request.moderation, ctx)?;
 			serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
 		},
-		// Missing: Gemini --> Completions (cross-provider translation is out of scope)
-		types::ChatRequest::GenerateContent(_) => Err(AIError::UnsupportedConversion(strng::literal!(
-			"gemini to completions"
-		))),
+		types::ChatRequest::GenerateContent(req) => {
+			let mut translated = conversion::completions::from_generate_content::translate_request(&req)?;
+			apply_openai_moderation(&mut translated.moderation, ctx)?;
+			serde_json::to_vec(&translated).map_err(AIError::RequestMarshal)
+		},
 	}?;
 	Ok(RenderedChatRequest {
 		body,
@@ -485,6 +491,11 @@ fn render_openai_responses(
 		},
 		types::ChatRequest::Messages(req) => {
 			let mut translated = conversion::responses::from_messages::translate_request(&req)?;
+			apply_openai_moderation(&mut translated.moderation, ctx)?;
+			serde_json::to_vec(&translated).map_err(AIError::RequestMarshal)
+		},
+		types::ChatRequest::GenerateContent(req) => {
+			let mut translated = conversion::responses::from_generate_content::translate_request(&req)?;
 			apply_openai_moderation(&mut translated.moderation, ctx)?;
 			serde_json::to_vec(&translated).map_err(AIError::RequestMarshal)
 		},
@@ -549,10 +560,17 @@ fn render_anthropic_messages(
 				fast,
 			)
 		},
-		types::ChatRequest::GenerateContent(_) => {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"gemini to messages"
-			)));
+		types::ChatRequest::GenerateContent(req) => {
+			let request = conversion::messages::from_generate_content::translate(
+				&req,
+				ctx.prompt_caching,
+				ctx.catalog,
+			)?;
+			let fast = request.speed == Some(types::messages::typed::Speed::Fast);
+			(
+				serde_json::to_vec(&request).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
 		},
 	};
 	// Fast mode rides on a beta header; make sure it is requested even when the
@@ -570,7 +588,7 @@ fn render_gemini_generate_content(req: types::ChatRequest) -> Result<RenderedCha
 		// Native Gemini inbound is a passthrough, so unlike the conversions it does not depend on
 		// Vertex specifics; the Gemini API provider renders through here too.
 		types::ChatRequest::GenerateContent(req) => {
-			serde_json::to_vec(&req).map_err(AIError::RequestMarshal)?
+			serde_json::to_vec(&req.inner).map_err(AIError::RequestMarshal)?
 		},
 		types::ChatRequest::Completions(req) => {
 			conversion::generate_content::from_completions::translate(&req)?
@@ -624,9 +642,15 @@ fn render_bedrock_converse(
 			ctx.prompt_caching,
 			ctx.catalog,
 		),
-		types::ChatRequest::GenerateContent(_) => Err(AIError::UnsupportedConversion(strng::literal!(
-			"gemini to bedrock converse"
-		))),
+		types::ChatRequest::GenerateContent(req) => {
+			conversion::bedrock::from_generate_content::translate(
+				&req,
+				provider,
+				Some(ctx.headers),
+				ctx.prompt_caching,
+				ctx.catalog,
+			)
+		},
 	}?;
 	Ok(RenderedChatRequest {
 		body: bedrock.body,
@@ -651,6 +675,8 @@ impl ChatTranslation {
 				InputFormat::Completions => custom::ProviderFormat::Completions,
 				InputFormat::Messages => custom::ProviderFormat::Messages,
 				InputFormat::Responses => custom::ProviderFormat::Responses,
+				// Converse has no generateContent route; Completions resolves the chat endpoint.
+				InputFormat::GenerateContent => custom::ProviderFormat::Completions,
 				_ => unreachable!("chat translation selected for non-chat input"),
 			},
 			ChatFormat::GeminiGenerateContent => custom::ProviderFormat::GenerateContent,
@@ -718,6 +744,9 @@ impl ChatTranslation {
 					ctx.model,
 					ctx.namespaces,
 				),
+				InputFormat::GenerateContent => {
+					conversion::completions::from_generate_content::translate_response(bytes, ctx.model)
+				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
 					self.output,
@@ -727,6 +756,9 @@ impl ChatTranslation {
 			ChatFormat::OpenAIResponses => match self.input {
 				InputFormat::Responses => AIProvider::parse_response::<types::responses::Response>(bytes),
 				InputFormat::Messages => conversion::responses::from_messages::translate_response(bytes),
+				InputFormat::GenerateContent => {
+					conversion::responses::from_generate_content::translate_response(bytes)
+				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
 					self.output,
@@ -740,6 +772,9 @@ impl ChatTranslation {
 				},
 				InputFormat::Responses => {
 					conversion::messages::from_responses::translate_response(bytes, ctx.namespaces)
+				},
+				InputFormat::GenerateContent => {
+					conversion::messages::from_generate_content::translate_response(bytes)
 				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
@@ -764,6 +799,13 @@ impl ChatTranslation {
 					ctx.tool_name_map,
 					ctx.namespaces,
 				),
+				InputFormat::GenerateContent => {
+					conversion::bedrock::from_generate_content::translate_response(
+						bytes,
+						ctx.model,
+						ctx.tool_name_map,
+					)
+				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
 					self.output,
@@ -948,6 +990,11 @@ impl ChatTranslation {
 				self.input
 			)))
 		};
+		if self.input == InputFormat::GenerateContent
+			&& self.output != ChatFormat::GeminiGenerateContent
+		{
+			return conversion::generate_content::translate_client_error(bytes, status);
+		}
 		match self.output {
 			ChatFormat::OpenAICompletions => match format {
 				ChatErrorFormat::OpenAI => match self.input {
@@ -2101,7 +2148,7 @@ impl AIProvider {
 				tokenize,
 				log,
 				catalog,
-				|req| types::ChatRequest::GenerateContent(req.inner),
+				types::ChatRequest::GenerateContent,
 			)
 			.await
 	}

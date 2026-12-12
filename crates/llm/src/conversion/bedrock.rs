@@ -2529,3 +2529,75 @@ pub fn message_id<T>(resp: &Response<T>) -> String {
 		.and_then(|s| s.to_str().ok().map(|s| s.to_owned()))
 		.unwrap_or_else(|| format!("{:016x}", rand::rng().random::<u64>()))
 }
+
+pub mod from_generate_content {
+	use bytes::Bytes;
+	use types::bedrock;
+
+	use super::helpers;
+	use crate::bedrock::Provider;
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::types::ResponseType;
+	use crate::{AIError, logged_response_parsing, types};
+
+	pub fn translate(
+		req: &types::generate_content::RequestWithContext,
+		provider: &Provider,
+		headers: Option<&http::HeaderMap>,
+		prompt_caching: Option<&crate::PromptCachingConfig>,
+		catalog: crate::model_catalog::Catalog<'_>,
+	) -> Result<super::BedrockRequest, AIError> {
+		let mut dropped = ir::Drops::logged("gemini request fields not sent to bedrock");
+		let mut request = req.into_ir(&mut dropped)?;
+		helpers::effort_beside_budget(
+			&mut request,
+			req.model.as_deref().unwrap_or_default(),
+			catalog,
+		);
+		let mut tool_names = super::BedrockToolNameMap::default();
+		let mut converse = bedrock::ConverseRequest::from_ir(
+			request,
+			ir::bedrock::RequestContext {
+				provider,
+				headers,
+				catalog,
+				tool_names: &mut tool_names,
+				dropped: &mut dropped,
+			},
+		)?;
+		if let Some(caching) = prompt_caching {
+			helpers::apply_prompt_caching(&mut converse, caching);
+		}
+		Ok(super::BedrockRequest {
+			body: serde_json::to_vec(&converse).map_err(AIError::RequestMarshal)?,
+			tool_name_map: tool_names,
+			namespaces: Default::default(),
+		})
+	}
+
+	pub fn translate_response(
+		bytes: &Bytes,
+		model: &str,
+		tool_name_map: Option<&super::BedrockToolNameMap>,
+	) -> Result<Box<dyn ResponseType>, AIError> {
+		let resp = serde_json::from_slice::<bedrock::ConverseResponse>(bytes)
+			.map_err(logged_response_parsing(bytes))?;
+		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
+		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
+		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to gemini");
+		let reply = resp.into_ir(ir::bedrock::ReplyContext {
+			id: format!("bedrock-{}", chrono::Utc::now().timestamp_millis()),
+			model,
+			plan: tool_name_map.map(|map| &map.reply),
+			dropped: &mut dropped,
+		})?;
+		Ok(Box::new(super::super::ProviderResponse {
+			response: super::super::generate_content::write_client_reply(reply, &mut dropped),
+			usage: provider_usage,
+			id: None,
+			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
+		}))
+	}
+}

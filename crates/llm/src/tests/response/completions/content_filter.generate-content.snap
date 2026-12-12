@@ -1,0 +1,49 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/content_filter.json
+info:
+  id: chatcmpl_filtered
+  object: chat.completion
+  created: 123
+  model: gpt-5.6-luna
+  choices:
+    - index: 0
+      message:
+        role: assistant
+        content: ""
+      finish_reason: content_filter
+  usage:
+    prompt_tokens: 10
+    completion_tokens: 0
+    total_tokens: 10
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model"
+        },
+        "finishReason": "SAFETY",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 10,
+      "candidatesTokenCount": 0,
+      "totalTokenCount": 10
+    },
+    "responseId": "chatcmpl_filtered",
+    "modelVersion": "gpt-5.6-luna"
+  },
+  "parsed": {
+    "input_tokens": 10,
+    "output_tokens": 0,
+    "total_tokens": 10,
+    "provider_model": "gpt-5.6-luna",
+    "response_id": "chatcmpl_filtered",
+    "finish_reasons": [
+      "content_filter"
+    ]
+  }
+}

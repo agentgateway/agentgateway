@@ -1,0 +1,65 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/media.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: "Compare the photo, the chart and the report."
+        - inlineData:
+            mimeType: image/png
+            data: iVBORw0KGgo=
+        - fileData:
+            mimeType: image/jpeg
+            fileUri: "https://example.com/chart.jpg"
+        - inlineData:
+            mimeType: application/pdf
+            data: JVBERi0=
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Compare the photo, the chart and the report."
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/png;base64,iVBORw0KGgo=",
+            "detail": "auto"
+          },
+          {
+            "type": "input_image",
+            "image_url": "https://example.com/chart.jpg",
+            "detail": "auto"
+          },
+          {
+            "type": "input_file",
+            "file_data": "data:application/pdf;base64,JVBERi0=",
+            "filename": "contents-0-3.pdf"
+          }
+        ]
+      }
+    ],
+    "model": "gpt-5",
+    "stream": false
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "responses",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Compare the photo, the chart and the report."
+      }
+    ]
+  }
+}

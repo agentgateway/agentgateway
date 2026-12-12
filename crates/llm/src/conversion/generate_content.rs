@@ -725,3 +725,61 @@ pub(crate) fn join_tool_call_id(base: String, signature: Option<&str>) -> String
 		_ => base,
 	}
 }
+
+/// Writes a provider's reply, read into the IR, for a Gemini client.
+pub(crate) fn write_client_reply(
+	reply: crate::conversion::ir::Reply,
+	dropped: &mut crate::conversion::ir::Drops,
+) -> types::generate_content::Response {
+	use crate::conversion::ir::WriteFromIr;
+
+	let Ok(response) = generate_content::GenerateContentResponse::from_ir(reply, dropped);
+	types::generate_content::Response(response)
+}
+
+/// Writes another provider's error in the Google shape a Gemini client reads, keeping the HTTP
+/// status. OpenAI and Anthropic nest the message under `error`; Bedrock puts it at the top.
+pub fn translate_client_error(bytes: &Bytes, status: ::http::StatusCode) -> Result<Bytes, AIError> {
+	let body = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+	let message = body
+		.as_ref()
+		.and_then(|body| {
+			body
+				.pointer("/error/message")
+				.or_else(|| body.get("message"))
+				.and_then(serde_json::Value::as_str)
+		})
+		.map_or_else(
+			|| String::from_utf8_lossy(bytes).into_owned(),
+			str::to_string,
+		);
+	let error = types::gemini::GoogleErrorResponse {
+		error: types::gemini::GoogleError {
+			code: status.as_u16().into(),
+			message,
+			status: Some(google_status(status).to_string()),
+		},
+	};
+	Ok(Bytes::from(
+		serde_json::to_vec(&error).map_err(AIError::ResponseMarshal)?,
+	))
+}
+
+/// The Google canonical status for an HTTP status.
+/// See <https://cloud.google.com/apis/design/errors#handling_errors>.
+fn google_status(status: ::http::StatusCode) -> &'static str {
+	match status.as_u16() {
+		400 => "INVALID_ARGUMENT",
+		401 => "UNAUTHENTICATED",
+		403 => "PERMISSION_DENIED",
+		404 => "NOT_FOUND",
+		409 => "ABORTED",
+		429 => "RESOURCE_EXHAUSTED",
+		499 => "CANCELLED",
+		501 => "UNIMPLEMENTED",
+		503 | 529 => "UNAVAILABLE",
+		504 => "DEADLINE_EXCEEDED",
+		500..=599 => "INTERNAL",
+		_ => "UNKNOWN",
+	}
+}

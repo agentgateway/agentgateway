@@ -1,0 +1,90 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/tool.json
+info:
+  id: msg_01Aq9w938a90dw8q
+  type: message
+  model: claude-opus-4-6
+  stop_reason: tool_use
+  role: assistant
+  content:
+    - type: text
+      text: "<thinking>I need to call the get_weather function, and the user wants SF, which is likely San Francisco, CA.</thinking>"
+    - type: tool_use
+      id: toolu_01A09q90qw90lq917835lq9
+      name: get_weather
+      input:
+        location: "San Francisco, CA"
+        unit: celsius
+  usage:
+    input_tokens: 558
+    cache_creation_input_tokens: 1
+    cache_read_input_tokens: 2
+    output_tokens: 48
+    service_tier: standard
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "<thinking>I need to call the get_weather function, and the user wants SF, which is likely San Francisco, CA.</thinking>"
+            },
+            {
+              "functionCall": {
+                "name": "get_weather",
+                "id": "toolu_01A09q90qw90lq917835lq9",
+                "args": {
+                  "location": "San Francisco, CA",
+                  "unit": "celsius"
+                }
+              }
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 561,
+      "candidatesTokenCount": 48,
+      "totalTokenCount": 609,
+      "cachedContentTokenCount": 2
+    },
+    "responseId": "msg_01Aq9w938a90dw8q",
+    "modelVersion": "claude-opus-4-6"
+  },
+  "parsed": {
+    "input_tokens": 558,
+    "output_tokens": 48,
+    "total_tokens": 606,
+    "cached_input_tokens": 2,
+    "service_tier": "standard",
+    "provider_model": "claude-opus-4-6",
+    "response_id": "msg_01Aq9w938a90dw8q",
+    "finish_reasons": [
+      "tool_use"
+    ],
+    "output_messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_call",
+            "id": "toolu_01A09q90qw90lq917835lq9",
+            "name": "get_weather",
+            "arguments": {
+              "location": "San Francisco, CA",
+              "unit": "celsius"
+            }
+          }
+        ],
+        "finish_reason": "STOP"
+      }
+    ]
+  }
+}
