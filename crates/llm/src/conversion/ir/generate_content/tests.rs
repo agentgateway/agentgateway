@@ -430,6 +430,54 @@ fn messages_to_gemini(request: Value) -> (Value, Vec<(String, DropReason)>) {
 	)
 }
 
+/// A Gemini client replays the thought parts it was given, so Anthropic reasoning written into a
+/// reply comes back signed on the next turn.
+#[test]
+fn gemini_client_replays_anthropic_reasoning() {
+	let reply: messages::MessagesResponse = serde_json::from_value(json!({
+		"id": "msg_1",
+		"type": "message",
+		"role": "assistant",
+		"model": "claude-sonnet-4-5",
+		"content": [
+			{"type": "thinking", "thinking": "Add them.", "signature": "sig_1"},
+			{"type": "redacted_thinking", "data": "opaque"},
+			{"type": "text", "text": "4"},
+		],
+		"stop_reason": "end_turn",
+		"usage": {"input_tokens": 3, "output_tokens": 5},
+	}))
+	.expect("anthropic reply parses");
+	let mut dropped = ir::Drops::new(true);
+	let Ok(reply) = reply.into_ir(&mut dropped);
+	let Ok(reply) = generate_content::GenerateContentResponse::from_ir(reply, &mut dropped);
+	let reply = serde_json::to_value(reply).expect("gemini reply serializes");
+
+	let request: generate_content::GenerateContentRequest = serde_json::from_value(json!({
+		"contents": [
+			{"role": "user", "parts": [{"text": "2+2?"}]},
+			reply["candidates"][0]["content"],
+			{"role": "user", "parts": [{"text": "And 3+3?"}]},
+		],
+	}))
+	.expect("gemini request parses");
+	let request = request.into_ir(&mut dropped).expect("reads");
+	assert_eq!(paths(dropped.list), vec![]);
+	let kinds: Vec<_> = request.history.into_iter().map(|item| item.kind).collect();
+	assert_eq!(
+		kinds[1..3],
+		[
+			ir::ItemKind::Reasoning {
+				text: "Add them.".to_string(),
+				signature: "sig_1".to_string(),
+			},
+			ir::ItemKind::RedactedReasoning {
+				data: "opaque".to_string(),
+			},
+		]
+	);
+}
+
 fn read_reply(reply: Value) -> (ir::Reply, Vec<(String, DropReason)>) {
 	let reply: generate_content::GenerateContentResponse =
 		serde_json::from_value(reply).expect("failed to parse reply");

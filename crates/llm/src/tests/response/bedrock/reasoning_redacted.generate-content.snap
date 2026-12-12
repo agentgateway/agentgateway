@@ -1,0 +1,67 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/reasoning_redacted.json
+info:
+  output:
+    message:
+      role: assistant
+      content:
+        - reasoningContent:
+            reasoningText:
+              text: Two plus two is four.
+              signature: SIG-xyz==
+        - reasoningContent:
+            redactedContent: cnNuX2pRenlYWklGSkxscEt5ZmxZa0NmdndJRmVMVjVaYkRXWDRo
+        - text: The answer is 4.
+  stopReason: end_turn
+  usage:
+    inputTokens: 18
+    outputTokens: 46
+    totalTokens: 64
+  metrics:
+    latencyMs: 2083
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "Two plus two is four.",
+              "thought": true,
+              "thoughtSignature": "W3sidHlwZSI6InRoaW5raW5nIiwidGhpbmtpbmciOiJUd28gcGx1cyB0d28gaXMgZm91ci4iLCJzaWduYXR1cmUiOiJTSUcteHl6PT0ifV0="
+            },
+            {
+              "text": "",
+              "thought": true,
+              "thoughtSignature": "W3sidHlwZSI6InJlZGFjdGVkX3RoaW5raW5nIiwiZGF0YSI6ImNuTnVYMnBSZW5sWVdrbEdTa3hzY0V0NVpteFphME5tZG5kSlJtVk1WalZhWWtSWFdEUm8ifV0="
+            },
+            {
+              "text": "The answer is 4."
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 18,
+      "candidatesTokenCount": 46,
+      "totalTokenCount": 64
+    },
+    "responseId": "[id]",
+    "modelVersion": "input-model"
+  },
+  "parsed": {
+    "input_tokens": 18,
+    "output_tokens": 46,
+    "total_tokens": 64,
+    "provider_model": "input-model",
+    "finish_reasons": [
+      "end_turn"
+    ]
+  }
+}

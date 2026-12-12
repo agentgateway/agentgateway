@@ -1,0 +1,109 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/reasoning-replay.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: "Which is larger, 2^10 or 10^3?"
+    - role: model
+      parts:
+        - text: The user wants the larger total.
+          thought: true
+          thoughtSignature: W3sidHlwZSI6InRoaW5raW5nIiwidGhpbmtpbmciOiJUaGUgdXNlciB3YW50cyB0aGUgbGFyZ2VyIHRvdGFsLiIsInNpZ25hdHVyZSI6IkVxUUJDa2dJQmhBQkdBSWlRTDJzaWcifV0=
+        - text: ""
+          thought: true
+          thoughtSignature: W3sidHlwZSI6InJlZGFjdGVkX3RoaW5raW5nIiwiZGF0YSI6IkVtd0tBaGdCRWd5M3ZhM3B6aXgvTGFmUHNuNGFERmcifV0=
+        - text: A thought from Gemini itself.
+          thought: true
+          thoughtSignature: Ck0BdGhvdWdodC1zaWduYXR1cmUtb25l
+        - text: 2^10 = 1024 is larger.
+    - role: user
+      parts:
+        - text: And 2^20 or 10^6?
+  generationConfig:
+    maxOutputTokens: 4096
+    thinkingConfig:
+      thinkingBudget: 2048
+      includeThoughts: true
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Which is larger, 2^10 or 10^3?"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "The user wants the larger total.",
+            "signature": "EqQBCkgIBhABGAIiQL2sig"
+          },
+          {
+            "type": "redacted_thinking",
+            "data": "EmwKAhgBEgy3va3pzix/LafPsn4aDFg"
+          },
+          {
+            "type": "text",
+            "text": "2^10 = 1024 is larger."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "And 2^20 or 10^6?"
+          }
+        ]
+      }
+    ],
+    "model": "claude-sonnet-4-5",
+    "max_tokens": 4096,
+    "thinking": {
+      "type": "enabled",
+      "budget_tokens": 2048
+    }
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-4-5",
+    "provider": "anthropic",
+    "streaming": false,
+    "params": {
+      "max_tokens": 4096
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Which is larger, 2^10 or 10^3?"
+      },
+      {
+        "role": "assistant",
+        "content": "The user wants the larger total.  A thought from Gemini itself. 2^10 = 1024 is larger."
+      },
+      {
+        "role": "user",
+        "content": "And 2^20 or 10^6?"
+      }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "contents[1].content[2]"
+    ],
+    "unread": [
+      "contents[1].content[2].thoughtSignature"
+    ]
+  }
+}

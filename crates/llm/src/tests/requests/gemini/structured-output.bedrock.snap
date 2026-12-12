@@ -1,0 +1,70 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/structured-output.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: List three planets.
+  generationConfig:
+    responseMimeType: application/json
+    responseSchema:
+      type: ARRAY
+      items:
+        type: OBJECT
+        properties:
+          name:
+            type: STRING
+          moons:
+            type: INTEGER
+          habitable:
+            type: BOOLEAN
+        required:
+          - name
+          - moons
+        propertyOrdering:
+          - name
+          - moons
+          - habitable
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "List three planets."
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 4096
+    },
+    "outputConfig": {
+      "textFormat": {
+        "type": "json_schema",
+        "structure": {
+          "jsonSchema": {
+            "schema": "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"moons\":{\"type\":\"integer\"},\"habitable\":{\"type\":\"boolean\"}},\"required\":[\"name\",\"moons\"]}}"
+          }
+        }
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "List three planets."
+      }
+    ]
+  }
+}

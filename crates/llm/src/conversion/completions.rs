@@ -379,3 +379,42 @@ pub fn passthrough_stream(
 		)
 	})
 }
+
+pub mod from_generate_content {
+	use agent_core::strng;
+	use bytes::Bytes;
+	use types::completions::typed as completions;
+
+	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::types::ResponseType;
+	use crate::{AIError, logged_response_parsing, types};
+
+	pub fn translate_request(
+		req: &types::generate_content::RequestWithContext,
+	) -> Result<completions::Request, AIError> {
+		let mut dropped = ir::Drops::logged("gemini request fields not sent to completions");
+		let request = req.into_ir(&mut dropped)?;
+		completions::Request::from_ir(request, (Default::default(), &mut dropped))
+	}
+
+	pub fn translate_response(bytes: &Bytes, model: &str) -> Result<Box<dyn ResponseType>, AIError> {
+		let mut resp = serde_json::from_slice::<completions::Response>(bytes)
+			.map_err(logged_response_parsing(bytes))?;
+		if resp.model.is_empty() {
+			resp.model = model.to_string();
+		}
+		let provider_usage = super::provider_usage(&resp);
+		let id = Some(strng::new(&resp.id));
+		let finish_reasons = resp.finish_reasons();
+		let mut dropped = ir::Drops::logged("completions reply fields not sent to gemini");
+		let reply = resp.into_ir(&mut dropped)?;
+		Ok(Box::new(super::super::ProviderResponse {
+			response: super::super::generate_content::write_client_reply(reply, &mut dropped),
+			usage: provider_usage,
+			id,
+			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
+		}))
+	}
+}

@@ -22,8 +22,8 @@ pub enum ChatRequest {
 	Completions(completions::Request),
 	Messages(messages::Request),
 	Responses(responses::Request),
-	/// Native Gemini generateContent/streamGenerateContent body
-	GenerateContent(generate_content::Request),
+	/// Native Gemini generateContent/streamGenerateContent, with the model from the path
+	GenerateContent(generate_content::RequestWithContext),
 }
 
 pub(crate) fn thinking_budget_for_anthropic_effort(effort: messages::typed::ThinkingEffort) -> u64 {

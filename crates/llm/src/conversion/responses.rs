@@ -392,6 +392,35 @@ pub mod from_completions {
 	}
 }
 
+pub mod from_generate_content {
+	use bytes::Bytes;
+
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::types::ResponseType;
+	use crate::{AIError, types};
+
+	pub fn translate_request(
+		req: &types::generate_content::RequestWithContext,
+	) -> Result<types::responses::Request, AIError> {
+		let mut dropped = ir::Drops::logged("gemini request fields not sent to responses");
+		let request = req.into_ir(&mut dropped)?;
+		types::responses::Request::from_ir(request, &mut dropped)
+	}
+
+	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
+		let response = super::translate_reply(
+			bytes,
+			"responses reply fields not sent to gemini",
+			|reply, dropped| {
+				Ok(super::super::generate_content::write_client_reply(
+					reply, dropped,
+				))
+			},
+		)?;
+		Ok(Box::new(response))
+	}
+}
+
 fn translate_reply<T>(
 	bytes: &bytes::Bytes,
 	drops: &'static str,
