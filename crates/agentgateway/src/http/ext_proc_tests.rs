@@ -3265,6 +3265,124 @@ async fn custom_llm_provider_inference_routing_sees_input_shape_and_amends_token
 	);
 }
 
+#[tokio::test]
+async fn custom_llm_provider_inference_routing_amends_token_rate_limit_after_client_disconnect() {
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+	// The backend stalls after two events, the second of which reports one output token.
+	let sent =
+		include_str!("../../../llm/src/tests/response/completions/stream-vllm_continuous_usage.json")
+			.lines()
+			.filter(|line| !line.is_empty())
+			.take(2)
+			.map(|line| format!("{line}\n\n"))
+			.collect::<String>();
+	let response = format!(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+		 transfer-encoding: chunked\r\n\r\n{:x}\r\n{sent}\r\n",
+		sent.len()
+	);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let backend_addr = listener.local_addr().unwrap();
+	tokio::spawn(async move {
+		let (mut socket, _) = listener.accept().await.unwrap();
+		let _ = socket.read(&mut [0; 4096]).await.unwrap();
+		socket.write_all(response.as_bytes()).await.unwrap();
+		std::future::pending::<()>().await;
+	});
+	let ext_proc = ExtProcMock::new(move || {
+		StandaloneInferenceRouter::new(Some(backend_addr.to_string()), Default::default())
+	})
+	.spawn()
+	.await;
+
+	let (rate_limit_tx, mut rate_limit_rx) = mpsc::unbounded_channel();
+	let rate_limit = ratelimitmock::RateLimitMock::new(move || RecordingRateLimit {
+		requests: rate_limit_tx.clone(),
+	})
+	.spawn()
+	.await;
+
+	let backend_name = "custom-ai";
+	let service = NamespacedHostname {
+		namespace: "default".into(),
+		hostname: STANDALONE_SERVICE_NAME.into(),
+	};
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_bind(simple_bind())
+		.with_raw_backend(custom_llm_backend(
+			backend_name,
+			SimpleBackendReference::Service {
+				name: service.clone(),
+				port: STANDALONE_SERVICE_PORT,
+			},
+			vec![custom::ProviderFormat::Completions],
+		))
+		.with_route(basic_named_route(strng::format!("/{backend_name}")));
+	configure_standalone_service(&t);
+	t.with_policy(TargetedPolicy {
+		key: "custom-provider-epp".into(),
+		name: None,
+		creation_timestamp: 0,
+		inheritance: PolicyInheritance::default(),
+		target: PolicyTarget::Backend(BackendTarget::Service {
+			hostname: service.hostname.clone(),
+			namespace: service.namespace.clone(),
+			port: Some(STANDALONE_SERVICE_PORT),
+		}),
+		policy: BackendTrafficPolicy::InferenceRouting(ext_proc::InferenceRouting {
+			target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
+				ext_proc.address,
+			))),
+			destination_mode: ext_proc::InferenceRoutingDestinationMode::Passthrough,
+			failure_mode: ext_proc::FailureMode::FailClosed,
+		})
+		.into(),
+	});
+	t.attach_route_policy(json!({
+		"remoteRateLimit": {
+			"domain": "llm",
+			"host": rate_limit.address.to_string(),
+			"descriptors": [{
+				"entries": [{
+					"key": "model",
+					"value": "\"model\"",
+				}],
+				"type": "tokens",
+				"cost": "llm.outputTokens * uint(1000) + llm.inputTokens",
+			}],
+		},
+	}))
+	.await;
+	let io = t.serve_http(BIND_KEY);
+
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo/v1/chat/completions",
+		br#"{"model":"m","stream":true,"messages":[{"role":"user","content":"Hi"}]}"#,
+	)
+	.await;
+	assert_eq!(res.status(), 200);
+	let mut body = res.into_body();
+	let mut received = 0;
+	while received < sent.len() {
+		let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+			.await
+			.expect("timed out waiting for the response body")
+			.unwrap()
+			.unwrap();
+		received += frame.data_ref().map_or(0, |data| data.len());
+	}
+	drop(body);
+
+	let initial_request = recv_rate_limit_request(&mut rate_limit_rx).await;
+	let amend_request = recv_rate_limit_request(&mut rate_limit_rx).await;
+	assert_eq!(initial_request.descriptors[0].hits_addend, Some(0));
+	assert_eq!(amend_request.descriptors[0].hits_addend, Some(1000 + 23));
+}
+
 // Shared ext_proc mock handlers used by the end-to-end tests above and below.
 #[derive(Debug, Default)]
 struct NopExtProc {
