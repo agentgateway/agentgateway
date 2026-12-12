@@ -72,6 +72,12 @@
       "output": "case: output without a call id"
     },
     {
+      "type": "function_call_output",
+      "call_id": null,
+      "name": "heartbeat",
+      "output": "<heartbeat>Check for updates.</heartbeat>"
+    },
+    {
       "role": "user",
       "content": "Summarize."
     }

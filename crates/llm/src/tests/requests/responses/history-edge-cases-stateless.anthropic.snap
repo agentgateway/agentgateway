@@ -45,6 +45,10 @@ info:
     - type: function_call_output
       call_id: ""
       output: "case: output without a call id"
+    - type: function_call_output
+      call_id: ~
+      name: heartbeat
+      output: "<heartbeat>Check for updates.</heartbeat>"
     - role: user
       content: Summarize.
 ---
@@ -91,6 +95,14 @@ info:
                 }
               }
             ]
+          },
+          {
+            "type": "text",
+            "text": "case: output without a call id"
+          },
+          {
+            "type": "text",
+            "text": "<heartbeat>Check for updates.</heartbeat>"
           },
           {
             "type": "text",
