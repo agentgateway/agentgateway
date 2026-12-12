@@ -1914,7 +1914,10 @@ async fn test_local_jwt_sign_resolves_file_key_into_runtime_auth() {
 		.await
 		.expect("conversion should load and parse the file key");
 	let req = crate::http::Request::new(crate::http::Body::empty());
-	auth.sign(&req).expect("resolved runtime auth must sign");
+	auth
+		.sign(&req)
+		.await
+		.expect("resolved runtime auth must sign");
 }
 
 #[test]
@@ -2251,4 +2254,78 @@ fn test_backend_auth_jwt_sign_registers_cel_expressions() {
 	let exprs: Vec<_> = auth.cel_expressions().collect();
 	assert_eq!(exprs.len(), 1);
 	assert_eq!(exprs[0].original_expression, "request.path");
+}
+
+#[tokio::test]
+async fn jwt_sign_reuse_selects_tokens_by_request_claims() {
+	let auth = reusing_jwt_sign(
+		&[
+			("sub", r#"request.headers["x-subject"]"#),
+			("n", r#"request.headers["x-n"] == "int" ? 1 : "1""#),
+		],
+		&[],
+	);
+	let sign = |headers: &[(&str, &str)]| auth.sign(&request_with_headers(headers));
+
+	let alice = sign(&[("x-subject", "alice")]).await.unwrap();
+	assert_eq!(sign(&[("x-subject", "alice")]).await.unwrap(), alice);
+
+	let others = [
+		sign(&[("x-subject", "bob")]).await.unwrap(),
+		sign(&[]).await.unwrap(),
+		sign(&[("x-subject", "alice"), ("x-n", "int")])
+			.await
+			.unwrap(),
+		sign(&[("x-subject", "alice"), ("x-n", "string")])
+			.await
+			.unwrap(),
+	];
+	let distinct: std::collections::HashSet<_> = others.iter().chain([&alice]).collect();
+	assert_eq!(
+		distinct.len(),
+		5,
+		"omitted and typed claim values select separate tokens"
+	);
+}
+
+#[tokio::test]
+async fn jwt_sign_reuse_checks_required_claims_before_lookup() {
+	let auth = reusing_jwt_sign(&[("sub", r#"request.headers["x-subject"]"#)], &["sub"]);
+	auth
+		.sign(&request_with_headers(&[("x-subject", "alice")]))
+		.await
+		.unwrap();
+	let err = auth.sign(&request_with_headers(&[])).await.unwrap_err();
+	assert!(err.to_string().contains("required"), "got: {err}");
+}
+
+fn reusing_jwt_sign(expressions: &[(&str, &str)], required: &[&str]) -> JwtSignAuth {
+	JwtSignAuth::try_new(
+		TEST_JWT_SIGN_EC_KEY,
+		JwtSigningAlg::Es256,
+		None,
+		[("iss".to_string(), "gw".into())].into_iter().collect(),
+		expressions
+			.iter()
+			.map(|(name, expression)| {
+				(
+					name.to_string(),
+					std::sync::Arc::new(crate::cel::Expression::new_strict(*expression).unwrap()),
+				)
+			})
+			.collect(),
+		required.iter().map(|name| name.to_string()).collect(),
+		None,
+		None,
+	)
+	.expect("jwt sign auth should build")
+	.with_token_reuse()
+}
+
+fn request_with_headers(headers: &[(&str, &str)]) -> crate::http::Request {
+	let mut req = ::http::Request::builder().uri("http://upstream/");
+	for (name, value) in headers {
+		req = req.header(*name, *value);
+	}
+	req.body(crate::http::Body::empty()).unwrap()
 }

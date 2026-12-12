@@ -150,3 +150,12 @@ impl TokenCacheKeyDigest {
 		TokenCacheKey(self.0.finalize())
 	}
 }
+
+/// Tokens stop being reused this long before they expire.
+const REUSE_MARGIN: Duration = Duration::from_secs(15);
+
+/// How long before expiry a token with `lifetime` stops being reused. Short-lived tokens use
+/// half their lifetime, so they are still reused.
+pub(super) fn reuse_margin(lifetime: Duration) -> Duration {
+	REUSE_MARGIN.min(lifetime / 2)
+}

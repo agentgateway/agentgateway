@@ -8,7 +8,7 @@ use secrecy::{ExposeSecret, SecretString};
 use super::transport::{TokenEndpointResponse, TokenRequestSpec};
 use super::{TokenGrantInput, TokenRequestInput, TypedToken};
 use crate::http::auth::token_cache::{
-	CachedRejection, CachedToken, TokenCache, TokenCacheKey, TokenCacheKeyDigest,
+	CachedRejection, CachedToken, TokenCache, TokenCacheKey, TokenCacheKeyDigest, reuse_margin,
 };
 use crate::http::expiring_cache::Fetch;
 use crate::telemetry::metrics::{
@@ -21,9 +21,6 @@ pub(super) const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
 
 /// Longest time an endpoint-issued token is reused, however long the endpoint says it lasts.
 const MAX_ENDPOINT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
-/// Tokens stop being reused this long before they expire. Short-lived tokens use half their
-/// lifetime instead, so they are still reused.
-const ENDPOINT_SAFETY_MARGIN: Duration = Duration::from_secs(15);
 /// Issued tokens stop being reused this long before the incoming credential expires.
 const SUBJECT_SAFETY_MARGIN: Duration = Duration::from_secs(15);
 
@@ -231,7 +228,7 @@ fn reuse_until(
 	if lifetime.is_zero() {
 		return Err(OAuthTokenCacheSkipReason::token_expired);
 	}
-	let token_reuse_until = now + (lifetime - ENDPOINT_SAFETY_MARGIN.min(lifetime / 2));
+	let token_reuse_until = now + (lifetime - reuse_margin(lifetime));
 	let Some(not_after) = not_after else {
 		return Ok(token_reuse_until);
 	};
