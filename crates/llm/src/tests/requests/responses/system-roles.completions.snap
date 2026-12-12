@@ -103,5 +103,11 @@ info:
         "content": "Hello."
       }
     ]
+  },
+  "translation": {
+    "unread": [
+      "previous_response_id",
+      "input[4]"
+    ]
   }
 }

@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::conversion::ir;
 
 fn fixture_path(relative_path: &str) -> PathBuf {
 	Path::new("src/tests").join(relative_path)
@@ -64,7 +65,7 @@ mod requests {
 		let input_str = fs::read_to_string(&input_path).expect("failed to read input file");
 		let input_raw: Value = serde_json::from_str(&input_str).expect("failed to parse input JSON");
 		let mut input_typed: I = serde_json::from_str(&input_str).expect("failed to parse input JSON");
-		let provider_response = xlate(&mut input_typed);
+		let (provider_response, dropped) = ir::capture_drops(|| xlate(&mut input_typed));
 		let mut llm_request = input_typed
 			.to_llm_request(
 				strng::new(match provider {
@@ -85,13 +86,16 @@ mod requests {
 			llm_request.prompt = Some(input_typed.get_messages().into());
 		}
 
-		let report = match provider_response {
+		let mut report = match provider_response {
 			Ok(body) => json!({
 				"request": serde_json::from_slice::<Value>(&body).expect("failed to parse provider JSON"),
 				"parsed": llm_request,
 			}),
 			Err(error) => json!({"error": error.to_string(), "parsed": llm_request}),
 		};
+		if !dropped.is_empty() {
+			report["translation"] = json!(dropped);
+		}
 		let (snapshot_path, snapshot_name) = snapshot_path_and_name(relative_path, provider);
 
 		insta::with_settings!({
@@ -921,7 +925,9 @@ mod responses {
 			*raw = raw.replace("\r\n", "\n");
 		}
 
-		let report = match xlate(Bytes::copy_from_slice(&provider_bytes)) {
+		let (provider_response, dropped) =
+			ir::capture_drops(|| xlate(Bytes::copy_from_slice(&provider_bytes)));
+		let mut report = match provider_response {
 			Ok(resp) => {
 				let llm_response = resp.to_llm_response(crate::LogContentFields {
 					completion: false,
@@ -940,6 +946,9 @@ mod responses {
 			},
 			Err(error) => json!({ "error": error.to_string() }),
 		};
+		if !dropped.is_empty() {
+			report["translation"] = json!(dropped);
+		}
 		let (snapshot_path, snapshot_name) = snapshot_path_and_name(relative_path, provider);
 
 		insta::with_settings!({

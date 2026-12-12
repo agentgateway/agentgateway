@@ -87,5 +87,10 @@ info:
     "finish_reasons": [
       "end_turn"
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "service_tier"
+    ]
   }
 }

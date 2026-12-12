@@ -101,5 +101,10 @@ info:
         "cached_input_tokens": 0
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "service_tier"
+    ]
   }
 }

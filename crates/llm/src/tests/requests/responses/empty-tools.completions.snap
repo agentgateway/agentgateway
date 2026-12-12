@@ -41,5 +41,11 @@ info:
         "content": "Generate a short title."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tool_choice",
+      "tool_choice.disable_parallel_tool_use"
+    ]
   }
 }

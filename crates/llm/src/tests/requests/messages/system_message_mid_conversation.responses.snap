@@ -200,5 +200,12 @@ info:
         "content": "Thanks, continue"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "system[0].cache_control",
+      "messages[6].content[0].cache_control",
+      "messages[7].content[0].cache_control"
+    ]
   }
 }

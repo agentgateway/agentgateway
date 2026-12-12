@@ -103,5 +103,10 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "parallel_tool_calls"
+    ]
   }
 }

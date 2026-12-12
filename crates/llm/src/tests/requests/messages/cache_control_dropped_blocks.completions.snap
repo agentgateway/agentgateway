@@ -170,5 +170,19 @@ info:
         "content": "Before server tool"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0]",
+      "messages[1].content[0]",
+      "tools[1]",
+      "tools[2].cache_control"
+    ],
+    "unread": [
+      "messages[2].content[0]",
+      "messages[2].content[2]",
+      "messages[2].content[3]",
+      "messages[3].content[2]"
+    ]
   }
 }

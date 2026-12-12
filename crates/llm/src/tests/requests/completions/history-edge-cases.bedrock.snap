@@ -441,5 +441,14 @@ info:
         "content": "Summarize."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[2]",
+      "messages[1].content[1]",
+      "messages[3].content[1]",
+      "messages[4]",
+      "messages[8]"
+    ]
   }
 }

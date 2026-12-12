@@ -163,5 +163,10 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0].cache_control"
+    ]
   }
 }

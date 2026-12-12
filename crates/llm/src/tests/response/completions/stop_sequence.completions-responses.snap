@@ -64,5 +64,10 @@ info:
     "finish_reasons": [
       "stop"
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "stop_sequence"
+    ]
   }
 }

@@ -137,5 +137,13 @@ info:
         "content": "Let me check."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "input[3].content[1]"
+    ],
+    "unread": [
+      "input[4]"
+    ]
   }
 }

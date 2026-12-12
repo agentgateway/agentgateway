@@ -156,5 +156,15 @@ info:
         "content": "Uncached suffix"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0]",
+      "messages[0].content[1]",
+      "messages[1].content[1]",
+      "messages[4].content[0]",
+      "messages[4].content[1]",
+      "cache_control"
+    ]
   }
 }

@@ -56,5 +56,11 @@ info:
         "content": "What is this document about?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0]",
+      "messages[0].content[1]"
+    ]
   }
 }

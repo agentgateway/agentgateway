@@ -145,5 +145,10 @@ info:
         "content": "Summarize."
       }
     ]
+  },
+  "translation": {
+    "unread": [
+      "input[4]"
+    ]
   }
 }

@@ -149,5 +149,10 @@ info:
         "content": "Please continue."
       }
     ]
+  },
+  "translation": {
+    "unread": [
+      "input[8]"
+    ]
   }
 }

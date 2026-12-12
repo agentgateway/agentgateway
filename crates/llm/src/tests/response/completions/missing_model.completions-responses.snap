@@ -77,5 +77,10 @@ info:
     "finish_reasons": [
       "stop"
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "usage audio tokens"
+    ]
   }
 }

@@ -76,5 +76,10 @@ info:
         "finish_reason": "tool_use"
       }
     ]
+  },
+  "translation": {
+    "unread": [
+      "choices[0].message.tool_calls[1]"
+    ]
   }
 }

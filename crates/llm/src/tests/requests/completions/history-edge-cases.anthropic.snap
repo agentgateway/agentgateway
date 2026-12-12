@@ -390,5 +390,14 @@ info:
         "content": "Summarize."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[1].content[1]",
+      "messages[3].content[1]",
+      "messages[4]",
+      "messages[8]",
+      "tools[2]"
+    ]
   }
 }

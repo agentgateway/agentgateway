@@ -43,5 +43,10 @@ info:
         "content": "Say hello."
       }
     ]
+  },
+  "translation": {
+    "unread": [
+      "reasoning.summary"
+    ]
   }
 }

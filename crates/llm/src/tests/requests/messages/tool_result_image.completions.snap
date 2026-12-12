@@ -132,5 +132,11 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[2].content[0].content[1]",
+      "messages[2].content[0].content[2]"
+    ]
   }
 }

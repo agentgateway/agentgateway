@@ -145,5 +145,14 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0]",
+      "messages[0].content[1]",
+      "messages[0].content[2]",
+      "messages[0].content[3]",
+      "messages[2].content[0].content[1]"
+    ]
   }
 }
