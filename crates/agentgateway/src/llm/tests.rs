@@ -3149,6 +3149,98 @@ async fn process_streaming_bedrock_completions_normalizes_sse_headers_and_done()
 	);
 }
 
+async fn bedrock_messages_response_model(streaming: bool, original_model: Option<&str>) -> String {
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	let bedrock = AIProvider::bedrock(bedrock::Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	});
+	let (fixture, content_type) = if streaming {
+		(
+			"response/bedrock/basic.bin",
+			"application/vnd.amazon.eventstream",
+		)
+	} else {
+		("response/bedrock/basic.json", "application/json")
+	};
+	let mut resp = Response::new(Body::from(
+		fs::read(fixture_path(fixture)).expect("failed to read Bedrock fixture"),
+	));
+	resp
+		.headers_mut()
+		.insert(::http::header::CONTENT_TYPE, content_type.parse().unwrap());
+	resp.headers_mut().insert(
+		crate::http::x_headers::X_AMZN_REQUESTID,
+		"request_id".parse().unwrap(),
+	);
+	let req = LLMRequest {
+		input_format: InputFormat::Messages,
+		cache_convention: CacheTokenConvention::pending(),
+		request_model: "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc"
+			.into(),
+		original_model: original_model.map(Into::into),
+		provider: "bedrock".into(),
+		streaming,
+		..Default::default()
+	};
+
+	let translated = bedrock
+		.process_response(
+			PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+			req,
+			LLMResponsePolicies::default(),
+			None,
+			Default::default(),
+			None,
+			resp,
+		)
+		.await
+		.expect("Bedrock messages translation should succeed");
+	let body = translated.collect().await.unwrap().to_bytes();
+	let text = String::from_utf8(body.to_vec()).expect("response should be valid UTF-8");
+	let message: Value = if streaming {
+		let start = text
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.map(|data| serde_json::from_str::<Value>(data).expect("SSE data should be JSON"))
+			.find(|event| event["type"] == "message_start")
+			.expect("stream should contain message_start");
+		start["message"].clone()
+	} else {
+		serde_json::from_str(&text).expect("response should be JSON")
+	};
+	message["model"]
+		.as_str()
+		.expect("response should carry a model")
+		.to_string()
+}
+
+#[tokio::test]
+async fn bedrock_messages_response_echoes_client_model_after_rewrite() {
+	for streaming in [false, true] {
+		assert_eq!(
+			bedrock_messages_response_model(streaming, Some("claude-opus-4-5")).await,
+			"claude-opus-4-5",
+			"streaming={streaming}",
+		);
+	}
+}
+
+#[tokio::test]
+async fn bedrock_messages_response_uses_request_model_without_rewrite() {
+	for streaming in [false, true] {
+		assert_eq!(
+			bedrock_messages_response_model(streaming, None).await,
+			"arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc",
+			"streaming={streaming}",
+		);
+	}
+}
+
 #[tokio::test]
 async fn process_streaming_exposes_request_llm_context_to_response_cel() {
 	use crate::cel::{Executor, Expression, LLMContext};
