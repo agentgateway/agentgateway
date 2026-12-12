@@ -32,6 +32,15 @@ pub enum Lookup<V> {
 	Vacant,
 }
 
+/// Why [`ExpiringCache::get_or_fetch`] is calling its fetch closure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetch {
+	/// Nothing usable is cached.
+	Cold,
+	/// The cached value is still served, but this caller was elected to replace it.
+	Refresh,
+}
+
 impl<V: Clone> Entry<V> {
 	fn lookup(&self, now: Instant) -> Lookup<V> {
 		if self.expires_at <= now {
@@ -84,7 +93,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 	/// `fetch` returns the value and how long to cache it, or `None` to not cache it.
 	pub async fn get_or_fetch<F, Fut, E>(&self, key: K, fetch: F) -> Result<V, E>
 	where
-		F: FnOnce() -> Fut,
+		F: FnOnce(Fetch) -> Fut,
 		Fut: Future<Output = Result<(V, Option<Duration>), E>>,
 		E: fmt::Display,
 	{
@@ -104,7 +113,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 			EntryResult::Vacant(guard) | EntryResult::Replaced(guard, _) => guard,
 			EntryResult::Removed(_, _) | EntryResult::Timeout => unreachable!(),
 		};
-		let (value, ttl) = fetch().await?;
+		let (value, ttl) = fetch(Fetch::Cold).await?;
 		if let Some(ttl) = ttl {
 			let _ = guard.insert(new_entry(value.clone(), ttl));
 		}
@@ -113,11 +122,11 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 
 	async fn refresh<F, Fut, E>(&self, key: K, elected: Entry<V>, fetch: F) -> Result<V, E>
 	where
-		F: FnOnce() -> Fut,
+		F: FnOnce(Fetch) -> Fut,
 		Fut: Future<Output = Result<(V, Option<Duration>), E>>,
 		E: fmt::Display,
 	{
-		match fetch().await {
+		match fetch(Fetch::Refresh).await {
 			Ok((value, ttl)) => {
 				if let Some(ttl) = ttl {
 					self.replace_elected(&key, &elected, new_entry(value.clone(), ttl));
@@ -211,16 +220,38 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn fetch_reports_cold_and_refresh() {
+		let cache = ExpiringCache::new(8);
+		let mut seen = vec![];
+		cache
+			.get_or_fetch("k", |fetch| {
+				seen.push(fetch);
+				async { Ok::<_, &str>((1, None)) }
+			})
+			.await
+			.unwrap();
+		refreshable(&cache, 1);
+		cache
+			.get_or_fetch("k", |fetch| {
+				seen.push(fetch);
+				async { Ok::<_, &str>((2, None)) }
+			})
+			.await
+			.unwrap();
+		assert_eq!(seen, [Fetch::Cold, Fetch::Refresh]);
+	}
+
+	#[tokio::test]
 	async fn failed_refresh_serves_cached_value() {
 		let cache = ExpiringCache::new(8);
 		refreshable(&cache, 1);
 		let v = cache
-			.get_or_fetch("k", || async { Err::<(i32, _), _>("down") })
+			.get_or_fetch("k", |_| async { Err::<(i32, _), _>("down") })
 			.await;
 		assert_eq!(v, Ok(1));
 		// The election stays taken, so no further refresh is attempted before expiry.
 		let v = cache
-			.get_or_fetch("k", || async { panic!("unexpected refresh") })
+			.get_or_fetch("k", |_| async { panic!("unexpected refresh") })
 			.await;
 		assert_eq!(v, Ok::<_, &str>(1));
 	}
@@ -239,7 +270,7 @@ mod tests {
 			},
 		);
 		let v = cache
-			.get_or_fetch("k", || async {
+			.get_or_fetch("k", |_| async {
 				tokio::time::sleep(Duration::from_millis(50)).await;
 				Err::<(i32, _), _>("down")
 			})
@@ -253,12 +284,12 @@ mod tests {
 		refreshable(&cache, 1);
 		let cancelled = tokio::time::timeout(
 			Duration::from_millis(10),
-			cache.get_or_fetch("k", std::future::pending::<Result<(i32, _), &str>>),
+			cache.get_or_fetch("k", |_| std::future::pending::<Result<(i32, _), &str>>()),
 		)
 		.await;
 		assert!(cancelled.is_err());
 		let v = cache
-			.get_or_fetch("k", || async { panic!("unexpected refresh") })
+			.get_or_fetch("k", |_| async { panic!("unexpected refresh") })
 			.await;
 		assert_eq!(v, Ok::<_, &str>(1));
 	}
@@ -268,7 +299,7 @@ mod tests {
 		let cache = ExpiringCache::new(8);
 		refreshable(&cache, 1);
 		let (release, released) = tokio::sync::oneshot::channel::<()>();
-		let refresh = cache.get_or_fetch("k", || async {
+		let refresh = cache.get_or_fetch("k", |_| async {
 			released.await.unwrap();
 			Ok::<_, &str>((2, Some(Duration::from_secs(60))))
 		});
@@ -286,7 +317,7 @@ mod tests {
 		let cache = ExpiringCache::new(8);
 		refreshable(&cache, 1);
 		let (release, released) = tokio::sync::oneshot::channel::<()>();
-		let refresh = cache.get_or_fetch("k", || async {
+		let refresh = cache.get_or_fetch("k", |_| async {
 			released.await.unwrap();
 			Ok::<_, &str>((2, Some(Duration::from_secs(60))))
 		});
@@ -302,14 +333,14 @@ mod tests {
 	#[tokio::test]
 	async fn waiter_checks_expiry_after_waiting() {
 		let cache = ExpiringCache::new(8);
-		let first = cache.get_or_fetch("k", || async {
+		let first = cache.get_or_fetch("k", |_| async {
 			tokio::time::sleep(Duration::from_millis(50)).await;
 			Ok::<_, &str>((1, Some(Duration::ZERO)))
 		});
 		let waiter = async {
 			tokio::time::sleep(Duration::from_millis(10)).await;
 			cache
-				.get_or_fetch("k", || async { Ok::<_, &str>((2, None)) })
+				.get_or_fetch("k", |_| async { Ok::<_, &str>((2, None)) })
 				.await
 		};
 		let (first, waiter) = tokio::join!(first, waiter);

@@ -105,7 +105,7 @@ impl AwsAssumeRoleCache {
 	{
 		self
 			.0
-			.get_or_fetch(key, || async {
+			.get_or_fetch(key, |_| async {
 				let creds = fetch().await?;
 				let ttl = match creds.expiry() {
 					Some(expiry) => expiry

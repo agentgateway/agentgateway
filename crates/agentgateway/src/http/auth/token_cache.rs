@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use secrecy::SecretString;
 
 use crate::crypto::digest::Sha256;
-use crate::http::expiring_cache::ExpiringCache;
+use crate::http::expiring_cache::{ExpiringCache, Fetch};
 
 /// Bounded in-memory store of issued tokens. Each producer decides how long its tokens may
 /// be reused; the store only enforces that deadline.
@@ -34,14 +34,14 @@ impl TokenCache {
 		fetch: F,
 	) -> Result<SecretString, E>
 	where
-		F: FnOnce() -> Fut,
+		F: FnOnce(Fetch) -> Fut,
 		Fut: Future<Output = Result<CachedToken, E>>,
 		E: fmt::Display,
 	{
 		self
 			.entries
-			.get_or_fetch(key, || async {
-				let CachedToken { token, reuse_until } = fetch().await?;
+			.get_or_fetch(key, |kind| async move {
+				let CachedToken { token, reuse_until } = fetch(kind).await?;
 				let ttl = reuse_until
 					.and_then(|reuse_until| reuse_until.duration_since(SystemTime::now()).ok())
 					.filter(|ttl| !ttl.is_zero());

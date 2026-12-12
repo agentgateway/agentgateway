@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::future::Future;
+use std::time::{Duration, Instant};
 
 use ::http::StatusCode;
 use ::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
@@ -24,7 +25,10 @@ use crate::http::{self, Body};
 use crate::json;
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
-use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
+use crate::telemetry::metrics::{
+	OAuthGrantLabels, OAuthTokenFetchLabels, OAuthTokenFetchResult, OutboundCallKind,
+	OutboundCallSubtype,
+};
 use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference};
 
 /// Default token-endpoint timeout, overridable by backend request-timeout policy
@@ -379,12 +383,15 @@ pub(super) async fn request_token_via_backend(
 		.extensions_mut()
 		.insert(BackendRequestTimeout(DEFAULT_TOKEN_ENDPOINT_TIMEOUT));
 
-	let resp = client
-		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
-		.call_reference_with_policies(req, spec.target, spec.policies)
-		.await
-		.map_err(classify_token_endpoint_call_error)?;
-	decode_token_response(resp, &spec.request).await
+	record_fetch(client, input, async {
+		let resp = client
+			.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
+			.call_reference_with_policies(req, spec.target, spec.policies)
+			.await
+			.map_err(classify_token_endpoint_call_error)?;
+		decode_token_response(resp, &spec.request).await
+	})
+	.await
 }
 
 pub(super) async fn request_token_at_uri(
@@ -397,11 +404,38 @@ pub(super) async fn request_token_at_uri(
 	let mut req = build_token_request(spec, input)?;
 	req.extensions_mut().insert(BackendRequestTimeout(timeout));
 	req.extensions_mut().insert(DynamicBackendAddressValidation);
-	let resp = client
-		.simple_call(req)
-		.await
-		.map_err(classify_token_endpoint_call_error)?;
-	decode_token_response_with_limit(resp, spec, response_limit).await
+	record_fetch(client, input, async {
+		let resp = client
+			.simple_call(req)
+			.await
+			.map_err(classify_token_endpoint_call_error)?;
+		decode_token_response_with_limit(resp, spec, response_limit).await
+	})
+	.await
+}
+
+async fn record_fetch(
+	client: &PolicyClient,
+	input: &TokenRequestInput,
+	call: impl Future<Output = Result<TokenEndpointResponse, FetchError>>,
+) -> Result<TokenEndpointResponse, FetchError> {
+	let start = Instant::now();
+	let response = call.await;
+	let metrics = &client.inputs.metrics;
+	let grant = input.grant.metric_label();
+	metrics
+		.oauth_token_fetch_duration
+		.get_or_create(&OAuthGrantLabels { grant })
+		.observe(start.elapsed().as_secs_f64());
+	let result = match response {
+		Ok(_) => OAuthTokenFetchResult::success,
+		Err(_) => OAuthTokenFetchResult::error,
+	};
+	metrics
+		.oauth_token_fetches
+		.get_or_create(&OAuthTokenFetchLabels { grant, result })
+		.inc();
+	response
 }
 
 async fn decode_token_response(

@@ -6,7 +6,7 @@ use tracing::{debug, trace, warn};
 
 #[cfg(feature = "schema")]
 use super::TokenCacheConfig;
-use super::cache::InMemoryTokenCache;
+use super::cache::{self, InMemoryTokenCache};
 use super::{
 	FetchError, OAuthClientAuth, OAuthClientAuthMethod, TokenGrantInput, TokenRequestInput,
 	default_token_cache, deserialize_token_cache, evaluate_additional_params, token_cache_from_proto,
@@ -17,6 +17,7 @@ use crate::http::Request;
 use crate::http::auth::{AuthorizationLocation, BackendAuthError, insert_local_auth};
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
+use crate::telemetry::metrics::OAuthTokenCacheLookup;
 use crate::types::agent::{
 	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
 };
@@ -197,7 +198,7 @@ pub(in crate::http::auth) async fn apply_client_credentials(
 	let access_token = match auth.cache.as_ref() {
 		Some(cache) => {
 			cache
-				.get_or_insert_with(&input, || async {
+				.get_or_insert_with(&input, &client.inputs.metrics, || async {
 					trace!("oauth client credentials cache miss");
 					transport::request_token_via_backend(
 						&client,
@@ -208,13 +209,20 @@ pub(in crate::http::auth) async fn apply_client_credentials(
 				})
 				.await
 		},
-		None => transport::request_token_via_backend(
-			&client,
-			&transport::ConfiguredTokenEndpoint::from(auth),
-			&input,
-		)
-		.await
-		.map(|resp| resp.access_token),
+		None => {
+			cache::record_lookup(
+				&client.inputs.metrics,
+				input.grant.metric_label(),
+				OAuthTokenCacheLookup::disabled,
+			);
+			transport::request_token_via_backend(
+				&client,
+				&transport::ConfiguredTokenEndpoint::from(auth),
+				&input,
+			)
+			.await
+			.map(|resp| resp.access_token)
+		},
 	}
 	.map_err(FetchError::into_client_credentials_proxy_error)?;
 

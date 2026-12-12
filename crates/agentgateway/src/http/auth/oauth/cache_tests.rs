@@ -9,6 +9,7 @@ use rstest::rstest;
 
 use super::super::{OAuthTokenType, unverified_jwt_expiry};
 use super::*;
+use crate::telemetry::metrics::OAuthTokenCacheSkipReason::{subject_near_expiry, token_expired};
 
 struct CacheFetch {
 	req: TokenRequestInput,
@@ -42,23 +43,23 @@ fn at(offset_millis: i64) -> SystemTime {
 }
 
 #[rstest]
-#[case::zero_lifetime(Some(0), None, None)]
-#[case::ten_seconds(Some(10), None, Some(5_000))]
-#[case::fifteen_seconds(Some(15), None, Some(7_500))]
-#[case::sixteen_seconds(Some(16), None, Some(8_000))]
-#[case::thirty_seconds(Some(30), None, Some(15_000))]
-#[case::one_hour(Some(3600), None, Some(3_585_000))]
-#[case::missing_uses_default(None, None, Some(285_000))]
-#[case::oversized_is_capped(Some(u64::MAX), None, Some(86_385_000))]
-#[case::subject_expires_first(Some(3600), Some(90_000), Some(75_000))]
-#[case::fractional_subject(Some(3600), Some(30_500), Some(15_500))]
-#[case::subject_at_margin(Some(3600), Some(15_000), None)]
-#[case::subject_expired(Some(3600), Some(-10_000), None)]
-#[case::subject_margin_independent_of_endpoint(Some(20), Some(25_000), Some(10_000))]
+#[case::zero_lifetime(Some(0), None, Err(token_expired))]
+#[case::ten_seconds(Some(10), None, Ok(5_000))]
+#[case::fifteen_seconds(Some(15), None, Ok(7_500))]
+#[case::sixteen_seconds(Some(16), None, Ok(8_000))]
+#[case::thirty_seconds(Some(30), None, Ok(15_000))]
+#[case::one_hour(Some(3600), None, Ok(3_585_000))]
+#[case::missing_uses_default(None, None, Ok(285_000))]
+#[case::oversized_is_capped(Some(u64::MAX), None, Ok(86_385_000))]
+#[case::subject_expires_first(Some(3600), Some(90_000), Ok(75_000))]
+#[case::fractional_subject(Some(3600), Some(30_500), Ok(15_500))]
+#[case::subject_at_margin(Some(3600), Some(15_000), Err(subject_near_expiry))]
+#[case::subject_expired(Some(3600), Some(-10_000), Err(subject_near_expiry))]
+#[case::subject_margin_independent_of_endpoint(Some(20), Some(25_000), Ok(10_000))]
 fn reuse_until_cases(
 	#[case] expires_in: Option<u64>,
 	#[case] not_after_millis: Option<i64>,
-	#[case] expected_millis: Option<i64>,
+	#[case] expected: Result<i64, OAuthTokenCacheSkipReason>,
 ) {
 	assert_eq!(
 		reuse_until(
@@ -67,7 +68,7 @@ fn reuse_until_cases(
 			DEFAULT_CACHE_TTL,
 			at(0)
 		),
-		expected_millis.map(at)
+		expected.map(at)
 	);
 }
 
@@ -217,6 +218,7 @@ fn exchange_req(subject: &str, token_type: &str) -> TokenRequestInput {
 #[case::fractional_subject_near_expiry(fractional_subject_near_expiry_not_cached_case())]
 #[tokio::test]
 async fn cache_fetch_cases(#[case] scenario: CacheScenario) {
+	let metrics = test_metrics();
 	let calls = Arc::new(AtomicUsize::new(0));
 	let cache = scenario.cache;
 	let mut tokens = Vec::with_capacity(scenario.fetches.len());
@@ -225,6 +227,7 @@ async fn cache_fetch_cases(#[case] scenario: CacheScenario) {
 		tokens.push(
 			fetch_cached(
 				&cache,
+				&metrics,
 				&fetch.req,
 				fetch.access_token,
 				fetch.expires_in,
@@ -240,8 +243,65 @@ async fn cache_fetch_cases(#[case] scenario: CacheScenario) {
 	assert_eq!(calls.load(Ordering::Relaxed), scenario.expected_calls);
 }
 
+#[tokio::test]
+async fn records_lookups_and_skips() {
+	let metrics = test_metrics();
+	let cache = InMemoryTokenCache::default();
+	let calls = Arc::new(AtomicUsize::new(0));
+	let access = "urn:ietf:params:oauth:token-type:access_token";
+	let cached = exchange_req("subj", access);
+	let expiring_subject = jwt_with_exp(
+		SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.unwrap()
+			.as_secs()
+			+ 10,
+	);
+	let fetches = [
+		(&cached, Some(3600)),
+		(&cached, Some(3600)),
+		(&exchange_req("expired-token", access), Some(0)),
+		(&exchange_req(&expiring_subject, access), Some(3600)),
+	];
+	for (req, expires_in) in fetches {
+		fetch_cached(&cache, &metrics, req, "token", expires_in, &calls).await;
+	}
+
+	let lookups = |result| {
+		metrics
+			.oauth_token_cache_lookups
+			.get_or_create(&OAuthTokenCacheLookupLabels {
+				grant: OAuthGrant::token_exchange,
+				result,
+			})
+			.get()
+	};
+	assert_eq!(lookups(OAuthTokenCacheLookup::hit), 1);
+	assert_eq!(lookups(OAuthTokenCacheLookup::miss), 3);
+	let skips = |reason| {
+		metrics
+			.oauth_token_cache_skips
+			.get_or_create(&OAuthTokenCacheSkipLabels {
+				grant: OAuthGrant::token_exchange,
+				reason,
+			})
+			.get()
+	};
+	assert_eq!(skips(token_expired), 1);
+	assert_eq!(skips(subject_near_expiry), 1);
+}
+
+fn test_metrics() -> Metrics {
+	Metrics::new(
+		&mut prometheus_client::registry::Registry::default(),
+		Default::default(),
+		Default::default(),
+	)
+}
+
 async fn fetch_cached(
 	cache: &InMemoryTokenCache,
+	metrics: &Metrics,
 	req: &TokenRequestInput,
 	access_token: &str,
 	expires_in: Option<u64>,
@@ -251,7 +311,7 @@ async fn fetch_cached(
 	let calls = Arc::clone(calls);
 
 	cache
-		.get_or_insert_with(req, move || {
+		.get_or_insert_with(req, metrics, move || {
 			calls.fetch_add(1, Ordering::Relaxed);
 			std::future::ready(Ok::<_, Infallible>(TokenEndpointResponse {
 				access_token: access_token.into(),

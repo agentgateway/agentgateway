@@ -7,6 +7,11 @@ use secrecy::{ExposeSecret, SecretString};
 use super::transport::{TokenEndpointResponse, TokenRequestSpec};
 use super::{TokenGrantInput, TokenRequestInput, TypedToken};
 use crate::http::auth::token_cache::{CachedToken, TokenCache, TokenCacheKey, TokenCacheKeyDigest};
+use crate::http::expiring_cache::Fetch;
+use crate::telemetry::metrics::{
+	Metrics, OAuthGrant, OAuthTokenCacheLookup, OAuthTokenCacheLookupLabels,
+	OAuthTokenCacheSkipLabels, OAuthTokenCacheSkipReason,
+};
 
 pub(super) const DEFAULT_CACHE_CAPACITY: usize = 8192;
 pub(super) const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -38,6 +43,7 @@ impl InMemoryTokenCache {
 	pub(super) async fn get_or_insert_with<F, Fut, E>(
 		&self,
 		input: &TokenRequestInput,
+		metrics: &Metrics,
 		fetch: F,
 	) -> Result<SecretString, E>
 	where
@@ -46,7 +52,7 @@ impl InMemoryTokenCache {
 		E: fmt::Display,
 	{
 		self
-			.get_or_insert_keyed(policy_key(input), input.not_after, fetch)
+			.get_or_insert_keyed(policy_key(input), input, metrics, fetch)
 			.await
 	}
 
@@ -56,6 +62,7 @@ impl InMemoryTokenCache {
 		&self,
 		input: &TokenRequestInput,
 		spec: &TokenRequestSpec<'_>,
+		metrics: &Metrics,
 		fetch: F,
 	) -> Result<SecretString, E>
 	where
@@ -64,14 +71,15 @@ impl InMemoryTokenCache {
 		E: fmt::Display,
 	{
 		self
-			.get_or_insert_keyed(shared_key(input, spec), input.not_after, fetch)
+			.get_or_insert_keyed(shared_key(input, spec), input, metrics, fetch)
 			.await
 	}
 
 	async fn get_or_insert_keyed<F, Fut, E>(
 		&self,
 		key: TokenCacheKey,
-		not_after: Option<SystemTime>,
+		input: &TokenRequestInput,
+		metrics: &Metrics,
 		fetch: F,
 	) -> Result<SecretString, E>
 	where
@@ -79,19 +87,42 @@ impl InMemoryTokenCache {
 		Fut: Future<Output = Result<TokenEndpointResponse, E>>,
 		E: fmt::Display,
 	{
-		self
+		let grant = input.grant.metric_label();
+		let mut lookup = OAuthTokenCacheLookup::hit;
+		let token = self
 			.tokens
-			.get_or_insert_with(key, || async {
-				let TokenEndpointResponse {
-					access_token,
-					expires_in,
-				} = fetch().await?;
-				Ok(CachedToken {
-					token: access_token,
-					reuse_until: reuse_until(expires_in, not_after, self.default_ttl, SystemTime::now()),
-				})
+			.get_or_insert_with(key, |kind| {
+				lookup = match kind {
+					Fetch::Cold => OAuthTokenCacheLookup::miss,
+					Fetch::Refresh => OAuthTokenCacheLookup::refresh,
+				};
+				async move {
+					let TokenEndpointResponse {
+						access_token,
+						expires_in,
+					} = fetch().await?;
+					let reuse_until = reuse_until(
+						expires_in,
+						input.not_after,
+						self.default_ttl,
+						SystemTime::now(),
+					)
+					.inspect_err(|&reason| {
+						metrics
+							.oauth_token_cache_skips
+							.get_or_create(&OAuthTokenCacheSkipLabels { grant, reason })
+							.inc();
+					})
+					.ok();
+					Ok(CachedToken {
+						token: access_token,
+						reuse_until,
+					})
+				}
 			})
-			.await
+			.await;
+		record_lookup(metrics, grant, lookup);
+		token
 	}
 }
 
@@ -105,6 +136,13 @@ impl fmt::Debug for InMemoryTokenCache {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_str("InMemoryTokenCache")
 	}
+}
+
+pub(super) fn record_lookup(metrics: &Metrics, grant: OAuthGrant, result: OAuthTokenCacheLookup) {
+	metrics
+		.oauth_token_cache_lookups
+		.get_or_create(&OAuthTokenCacheLookupLabels { grant, result })
+		.inc();
 }
 
 fn policy_key(input: &TokenRequestInput) -> TokenCacheKey {
@@ -157,21 +195,29 @@ fn write_token(digest: &mut TokenCacheKeyDigest, token: &TypedToken) {
 }
 
 /// The last time an issued token may be reused: before both the token and the incoming
-/// credential get close to expiry. `None` when that leaves nothing to reuse.
+/// credential get close to expiry. An error says why that leaves nothing to reuse.
 fn reuse_until(
 	expires_in: Option<u64>,
 	not_after: Option<SystemTime>,
 	default_ttl: Duration,
 	now: SystemTime,
-) -> Option<SystemTime> {
+) -> Result<SystemTime, OAuthTokenCacheSkipReason> {
 	let lifetime = expires_in
 		.map_or(default_ttl, Duration::from_secs)
 		.min(MAX_ENDPOINT_LIFETIME);
-	let mut reuse_until = now + (lifetime - ENDPOINT_SAFETY_MARGIN.min(lifetime / 2));
-	if let Some(not_after) = not_after {
-		reuse_until = reuse_until.min(not_after.checked_sub(SUBJECT_SAFETY_MARGIN)?);
+	if lifetime.is_zero() {
+		return Err(OAuthTokenCacheSkipReason::token_expired);
 	}
-	(reuse_until > now).then_some(reuse_until)
+	let token_reuse_until = now + (lifetime - ENDPOINT_SAFETY_MARGIN.min(lifetime / 2));
+	let Some(not_after) = not_after else {
+		return Ok(token_reuse_until);
+	};
+	match not_after.checked_sub(SUBJECT_SAFETY_MARGIN) {
+		Some(subject_reuse_until) if subject_reuse_until > now => {
+			Ok(token_reuse_until.min(subject_reuse_until))
+		},
+		_ => Err(OAuthTokenCacheSkipReason::subject_near_expiry),
+	}
 }
 
 #[cfg(test)]

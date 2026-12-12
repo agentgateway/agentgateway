@@ -21,6 +21,9 @@ use crate::http::oauth::{
 	TOKEN_TYPE_ACCESS, TOKEN_TYPE_ID, TOKEN_TYPE_ID_JAG, TOKEN_TYPE_JWT,
 };
 use crate::serdes::FileOrInline;
+use crate::telemetry::metrics::{
+	OAuthTokenCacheLookupLabels, OAuthTokenFetchLabels, OAuthTokenFetchResult,
+};
 use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference, Target};
 
 fn policy_client() -> PolicyClient {
@@ -818,12 +821,36 @@ async fn id_jag_chain_exchanges_two_legs_and_caches_final_token() {
 		vec!["https://api.resource-as.example/chat".into()],
 	);
 	let a = identity.oauth_token_exchange();
+	let client = policy_client();
 
 	for _ in 0..2 {
-		let tok = fetch_token(&policy_client(), a, exchange_req("id-token", TOKEN_TYPE_ID))
+		let tok = fetch_token(&client, a, exchange_req("id-token", TOKEN_TYPE_ID))
 			.await
 			.expect("id-jag chain succeeds");
 		assert_eq!(tok.expose_secret(), "resource-access-token");
+	}
+	assert_eq!(
+		lookup_count(
+			&client,
+			OAuthGrant::token_exchange,
+			OAuthTokenCacheLookup::miss
+		),
+		1
+	);
+	assert_eq!(
+		lookup_count(
+			&client,
+			OAuthGrant::token_exchange,
+			OAuthTokenCacheLookup::hit
+		),
+		1
+	);
+	for grant in [OAuthGrant::token_exchange, OAuthGrant::jwt_bearer] {
+		assert_eq!(
+			fetch_count(&client, grant, OAuthTokenFetchResult::success),
+			1,
+			"{grant:?}"
+		);
 	}
 
 	let idp_requests = idp.received_requests().await.unwrap();
@@ -851,6 +878,55 @@ async fn id_jag_chain_exchanges_two_legs_and_caches_final_token() {
 	// (bound via the ID-JAG claims).
 	assert_eq!(resource_pairs["scope"], "read");
 	assert!(!resource_pairs.contains_key("resource"));
+}
+
+#[tokio::test]
+async fn uncached_failed_exchange_records_disabled_lookup_and_error() {
+	let mock = mock_token_endpoint(ResponseTemplate::new(500)).await;
+	let a = OAuthTokenExchangeAuth {
+		cache: None,
+		..base_auth(endpoint(&mock))
+	};
+	let client = policy_client();
+
+	fetch_token(&client, &a, exchange_req("subj", TOKEN_TYPE_ACCESS))
+		.await
+		.unwrap_err();
+
+	assert_eq!(
+		lookup_count(
+			&client,
+			OAuthGrant::token_exchange,
+			OAuthTokenCacheLookup::disabled
+		),
+		1
+	);
+	assert_eq!(
+		fetch_count(
+			&client,
+			OAuthGrant::token_exchange,
+			OAuthTokenFetchResult::error
+		),
+		1
+	);
+}
+
+fn lookup_count(client: &PolicyClient, grant: OAuthGrant, result: OAuthTokenCacheLookup) -> u64 {
+	client
+		.inputs
+		.metrics
+		.oauth_token_cache_lookups
+		.get_or_create(&OAuthTokenCacheLookupLabels { grant, result })
+		.get()
+}
+
+fn fetch_count(client: &PolicyClient, grant: OAuthGrant, result: OAuthTokenFetchResult) -> u64 {
+	client
+		.inputs
+		.metrics
+		.oauth_token_fetches
+		.get_or_create(&OAuthTokenFetchLabels { grant, result })
+		.get()
 }
 
 #[tokio::test]

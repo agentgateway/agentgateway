@@ -16,6 +16,7 @@ use crate::mcp::auth::McpResourceChallenge;
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::serdes::schema;
+use crate::telemetry::metrics::{OAuthGrant, OAuthTokenCacheLookup};
 use crate::types::agent::{
 	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
 };
@@ -795,6 +796,16 @@ enum TokenGrantInput {
 	},
 }
 
+impl TokenGrantInput {
+	fn metric_label(&self) -> OAuthGrant {
+		match self {
+			Self::ClientCredentials => OAuthGrant::client_credentials,
+			Self::TokenExchange { .. } => OAuthGrant::token_exchange,
+			Self::JwtBearer { .. } => OAuthGrant::jwt_bearer,
+		}
+	}
+}
+
 #[derive(Clone, Debug)]
 struct TypedToken {
 	token: SecretString,
@@ -869,7 +880,7 @@ impl TokenExchangeClient {
 		);
 		self
 			.cache
-			.get_or_insert_with_spec(&input, &spec, || {
+			.get_or_insert_with_spec(&input, &spec, &client.inputs.metrics, || {
 				transport::request_token_at_uri(client, &spec, &input, self.timeout, self.response_limit)
 			})
 			.await
@@ -1033,21 +1044,27 @@ async fn fetch_token(
 	auth: &OAuthTokenExchangeAuth,
 	input: TokenRequestInput,
 ) -> Result<SecretString, FetchError> {
-	// TODO: export metrics
 	match auth.cache.as_ref() {
 		Some(cache) => {
 			cache
-				.get_or_insert_with(&input, || {
+				.get_or_insert_with(&input, &client.inputs.metrics, || {
 					trace!("token exchange cache miss");
 					fetch_token_uncached(client, auth, &input)
 				})
 				.await
 		},
-		None => Ok(
-			fetch_token_uncached(client, auth, &input)
-				.await?
-				.access_token,
-		),
+		None => {
+			cache::record_lookup(
+				&client.inputs.metrics,
+				input.grant.metric_label(),
+				OAuthTokenCacheLookup::disabled,
+			);
+			Ok(
+				fetch_token_uncached(client, auth, &input)
+					.await?
+					.access_token,
+			)
+		},
 	}
 }
 
