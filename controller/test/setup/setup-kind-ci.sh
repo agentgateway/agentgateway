@@ -28,7 +28,9 @@ CONTROLLER_IMAGE="${CONTROLLER_IMAGE:-${LOCAL_REGISTRY}/agentgateway-controller:
 PROXY_IMAGE="${PROXY_IMAGE:-${LOCAL_REGISTRY}/agentgateway-proxy:ci}"
 
 mkdir -p "$(dirname "${TIMINGS_FILE}")"
-: >"${TIMINGS_FILE}"
+if [[ "${KIND_ONLY:-}" != "true" ]]; then
+  : >"${TIMINGS_FILE}"
+fi
 
 get-tag () {
   if [[ -n "${TAG:-""}" ]]
@@ -97,6 +99,13 @@ kubeadmConfigPatches:
       extraArgs:
         "kube-api-burst": "500"
         "kube-api-qps": "250"
+  - |
+    kind: KubeProxyConfiguration
+    apiVersion: kubeproxy.config.k8s.io/v1alpha1
+    iptables:
+      minSyncPeriod: 0s
+    nftables:
+      minSyncPeriod: 0s
 networking:
   dnsSearch: []
 nodes:
@@ -139,7 +148,7 @@ step_deploy_metallb() {
   # conformance can request without racing parallel LoadBalancer allocations.
   RANGE="["
   POOL_IPS4=("${STATIC_CONFORMANCE_IP}")
-  for i in {0..19}; do
+  for i in {0..63}; do
     POOL_IPS4+=("${METALLB_IPS4[1]}")
     RANGE+="${METALLB_IPS4[1]},"
     METALLB_IPS4=("${METALLB_IPS4[@]:1}")
@@ -191,9 +200,12 @@ spec:
         ip_cmd=(sudo -n ip)
       fi
       if [[ "${EUID}" -eq 0 ]] || [[ "${ip_cmd[0]}" == "sudo" ]]; then
+        echo "Configuring ${#POOL_IPS4[@]} static MetalLB routes via ${kind_node_ip}"
         for cidr in "${POOL_IPS4[@]}"; do
           "${ip_cmd[@]}" route replace "${cidr}" via "${kind_node_ip}"
         done
+      else
+        echo "Skipping static MetalLB routes (EUID=${EUID}, no passwordless sudo)" >&2
       fi
     fi
   fi
@@ -313,8 +325,7 @@ function step_warm_test() {
   if [[ "${TEST_MODE}" == "e2e" ]]; then
     CGO_ENABLED=0 go test -trimpath -tags=e2e,agent,disable_pgv -exec=true -toolexec="${REPO_ROOT}/tools/go-compile-without-link" -vet=off ./controller/test/e2e
   elif [[ "${TEST_MODE}" == "conformance" ]]; then
-    # TODO
-    :
+    (cd "${REPO_ROOT}/controller" && CGO_ENABLED=0 go test -mod=mod -tags conformance -exec=true -toolexec="${REPO_ROOT}/tools/go-compile-without-link" -vet=off ./test/conformance/...)
   fi
 }
 
@@ -375,5 +386,9 @@ function main() {
   done
 }
 
-trap cleanup_controller_images EXIT
-main "$@"
+if [[ "${KIND_ONLY:-}" == "true" ]]; then
+  run_step "create-kind-cluster" step_create_kind_cluster
+else
+  trap cleanup_controller_images EXIT
+  main "$@"
+fi

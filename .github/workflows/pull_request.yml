@@ -242,12 +242,18 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
+    - name: Start Kind cluster in background
+      run: |
+        (rc=0; KIND_ONLY=true ./controller/test/setup/setup-kind-ci.sh >/tmp/kind.log 2>&1 || rc=$?; echo "$rc" >/tmp/kind.rc) </dev/null >/dev/null 2>&1 &
     - name: Set up controller toolchains
       uses: ./.github/actions/controller-build-cache
       with:
         rust: "true"
     - name: Setup
-      run: TEST_MODE=conformance ./controller/test/setup/setup-kind-ci.sh
+      run: |
+        until [ -f /tmp/kind.rc ]; do sleep 0.2; done
+        [ "$(cat /tmp/kind.rc)" = "0" ] || { cat /tmp/kind.log; exit 1; }
+        TEST_MODE=conformance ./controller/test/setup/setup-kind-ci.sh
     - name: Conformance
       run: |
         make -C controller agw-conformance
