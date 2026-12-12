@@ -340,6 +340,8 @@ fn parse_deprecated_tracing_endpoint(endpoint: &str) -> anyhow::Result<(Target, 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct NormalizedLocalConfig {
 	#[serde(skip)]
+	pub(crate) mcp_route_policies: crate::mcp::RouteAuthorizationPolicies,
+	#[serde(skip)]
 	pub(crate) standard_attributes: Arc<crate::telemetry::log::LoggingFields>,
 	#[serde(skip)]
 	pub(crate) session_attribute: Option<Arc<crate::cel::Expression>>,
@@ -1251,6 +1253,9 @@ struct LocalGateway {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 struct LocalAttachedRoute {
+	/// Disabled by default. When enabled, eligible active MCP tool-list subscriptions receive `notifications/tools/list_changed` whenever updates to this route's `policies.mcpAuthorization` take effect; requires an explicit route `name` that is unique within the listener.
+	#[serde(default)]
+	notify_on_mcp_authorization_change: bool,
 	/// gateways attaches this route to named gateways or gateway listeners.
 	/// This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.
 	/// If unset, the 'default' gateway will be used.
@@ -3554,7 +3559,18 @@ async fn convert(
 		all_backends.extend(bws);
 	}
 
+	let mut mcp_route_policies = crate::mcp::RouteAuthorizationPolicies::new();
+	let mut attached_route_keys = HashSet::new();
 	for route in routes {
+		let named = route
+			.route
+			.name
+			.name
+			.as_ref()
+			.is_some_and(|name| !name.trim().is_empty());
+		if route.notify_on_mcp_authorization_change && !named {
+			bail!("notifyOnMcpAuthorizationChange requires an explicit route name");
+		}
 		if route.gateways.is_empty() {
 			bail!(
 				"routes.{} must set gateways",
@@ -3563,6 +3579,14 @@ async fn convert(
 		}
 		let listeners =
 			resolve_gateway_references(&gateway_refs, &route.gateways, GatewayRouteKind::Http)?;
+		let policy = route
+			.route
+			.policies
+			.as_ref()
+			.and_then(|policies| policies.mcp_authorization.as_ref())
+			.map(serde_json::to_value)
+			.transpose()?;
+		let notify = route.notify_on_mcp_authorization_change;
 		for listener_key in listeners {
 			let idx = listener_route_count(&all_listener_routes, &listener_key);
 			let (route, backends) = Box::pin(convert_route(
@@ -3573,6 +3597,20 @@ async fn convert(
 				listener_key.clone(),
 			))
 			.await?;
+			if !attached_route_keys.insert(route.key.clone())
+				&& (notify
+					|| mcp_route_policies
+						.get(&route.key)
+						.is_some_and(|(enabled, _)| *enabled))
+			{
+				bail!(
+					"notifyOnMcpAuthorizationChange requires a unique route name: {}",
+					route.key
+				);
+			}
+			if named {
+				mcp_route_policies.insert(route.key.clone(), (notify, policy.clone()));
+			}
 			push_listener_routes(&mut all_listener_routes, listener_key, vec![route]);
 			all_backends.extend_from_slice(&backends);
 		}
@@ -3731,6 +3769,7 @@ async fn convert(
 	// Add frontend policies targeted to this listener
 	all_policies.extend_from_slice(&split_frontend_policies(gateway, frontend_policies).await?);
 	let normalized = NormalizedLocalConfig {
+		mcp_route_policies,
 		standard_attributes,
 		session_attribute,
 		budget_registration: Default::default(),

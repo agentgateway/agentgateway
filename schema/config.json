@@ -13487,6 +13487,11 @@
     "LocalAttachedRoute": {
       "type": "object",
       "properties": {
+        "notifyOnMcpAuthorizationChange": {
+          "description": "Disabled by default. When enabled, eligible active MCP tool-list subscriptions receive `notifications/tools/list_changed` whenever updates to this route's `policies.mcpAuthorization` take effect; requires an explicit route `name` that is unique within the listener.",
+          "type": "boolean",
+          "default": false
+        },
         "gateways": {
           "description": "gateways attaches this route to named gateways or gateway listeners.\nThis can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nIf unset, the 'default' gateway will be used.",
           "$ref": "#/$defs/LocalGatewayRefs",
@@ -15695,6 +15700,11 @@
     "traffic.route": {
       "type": "object",
       "properties": {
+        "notifyOnMcpAuthorizationChange": {
+          "description": "Disabled by default. When enabled, eligible active MCP tool-list subscriptions receive `notifications/tools/list_changed` whenever updates to this route's `policies.mcpAuthorization` take effect; requires an explicit route `name` that is unique within the listener.",
+          "type": "boolean",
+          "default": false
+        },
         "gateways": {
           "description": "gateways attaches this route to named gateways or gateway listeners.\nThis can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nIf unset, the 'default' gateway will be used.",
           "$ref": "#/$defs/LocalGatewayRefs",
