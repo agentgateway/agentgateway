@@ -18,6 +18,8 @@ info:
         properties:
           q:
             type: string
+    - type: function
+      name: get_time
   input:
     - role: system
       content: "case: system easy message"
@@ -169,6 +171,18 @@ info:
                     "type": "string"
                   }
                 }
+              }
+            }
+          }
+        },
+        {
+          "toolSpec": {
+            "name": "get_time",
+            "description": null,
+            "inputSchema": {
+              "json": {
+                "type": "object",
+                "properties": {}
               }
             }
           }
