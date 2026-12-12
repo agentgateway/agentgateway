@@ -327,7 +327,7 @@ pub async fn accept(conn: Socket, cfg: Arc<ServerConfig>) -> Result<Socket, Erro
 	Ok(Socket::from_tls(ext, counter, stream.into())?)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ExtendedServerName {
 	Native(ServerName<'static>),
 
@@ -350,6 +350,13 @@ impl TryFrom<String> for ExtendedServerName {
 }
 
 impl ExtendedServerName {
+	pub fn as_str(&self) -> std::borrow::Cow<'_, str> {
+		match self {
+			ExtendedServerName::Native(d) => d.to_str(),
+			ExtendedServerName::URI(uri) => std::borrow::Cow::Borrowed(uri.as_str()),
+		}
+	}
+
 	pub fn verify_server_name(
 		&self,
 		cert: &ParsedCertificate,
@@ -512,13 +519,13 @@ pub mod insecure {
 	#[derive(Debug)]
 	pub struct AltHostnameVerifier {
 		roots: Arc<rustls::RootCertStore>,
-		alt_server_names: Box<[super::ExtendedServerName]>,
+		alt_server_names: Arc<[super::ExtendedServerName]>,
 	}
 
 	impl AltHostnameVerifier {
 		pub fn new(
 			roots: Arc<rustls::RootCertStore>,
-			alt_server_names: Box<[super::ExtendedServerName]>,
+			alt_server_names: Arc<[super::ExtendedServerName]>,
 		) -> Self {
 			Self {
 				roots,
@@ -558,7 +565,7 @@ pub mod insecure {
 
 			// First attempt to verify the original server name...
 			let mut last_error = None;
-			for option in &self.alt_server_names {
+			for option in self.alt_server_names.iter() {
 				match option.verify_server_name(&cert, end_entity) {
 					Ok(_) => return Ok(ServerCertVerified::assertion()),
 					Err(e) => {
@@ -1296,7 +1303,7 @@ impl fmt::Display for IstioIdentity {
 }
 
 /// How to interpret the peer certificate's SPIFFE identity when extracting [`TlsInfo`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PeerIdentityMode {
 	/// Parse the peer SVID as an Istio `spiffe://<td>/ns/<ns>/sa/<sa>` identity (populates
 	/// `TlsInfo.identity`), in addition to the raw `spiffe_id`.
