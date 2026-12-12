@@ -16,7 +16,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{Mutex, OnceCell};
 
 use super::BackendAuthError;
-use crate::http::expiring_cache::ExpiringCache;
+use crate::http::expiring_cache::{ExpiringCache, Ttl};
 use crate::llm::bedrock::AwsRegion;
 use crate::util::ErrorContext;
 use crate::*;
@@ -115,7 +115,7 @@ impl AwsAssumeRoleCache {
 						.filter(|ttl| !ttl.is_zero()),
 					None => Some(Duration::MAX),
 				};
-				Ok::<_, anyhow::Error>((creds, ttl))
+				Ok::<_, anyhow::Error>((creds, ttl.map(Ttl::Refreshable)))
 			})
 			.await
 	}

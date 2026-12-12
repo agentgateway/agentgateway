@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::convert::Infallible;
 
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -2460,7 +2461,7 @@ fn disabled_cache_from_proto_disables_storage() {
 	}))
 	.unwrap();
 
-	assert!(cfg.into_cache().is_none());
+	assert!(cfg.into_cache::<Infallible>().is_none());
 
 	let auth = OAuthTokenExchangeAuth::from_proto(
 		proto::OAuthTokenExchange {

@@ -7,6 +7,7 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use rstest::rstest;
 
+use super::super::transport::{FetchError, TokenRejection};
 use super::super::{OAuthTokenType, unverified_jwt_expiry};
 use super::*;
 use crate::telemetry::metrics::OAuthTokenCacheSkipReason::{subject_near_expiry, token_expired};
@@ -441,4 +442,209 @@ fn fractional_subject_near_expiry_not_cached_case() -> CacheScenario {
 		expected_tokens: vec!["first-token", "second-token"],
 		expected_calls: 2,
 	}
+}
+
+#[tokio::test]
+async fn rejection_is_cached_until_its_ttl() {
+	let metrics = test_metrics();
+	let cache = rejecting_cache(Some(Duration::from_millis(100)));
+	let calls = AtomicUsize::new(0);
+	let req = client_credentials_req("a");
+
+	let first = fetch_or_reject(&cache, &metrics, &req, &calls, rejected).await;
+	let cached = fetch_or_reject(&cache, &metrics, &req, &calls, rejected).await;
+	assert_eq!(calls.load(Ordering::Relaxed), 1);
+	let (first, cached) = (first.unwrap_err(), cached.unwrap_err());
+	let chain = |error: FetchError| format!("{:#}", anyhow::Error::from(error));
+	assert!(
+		chain(first).contains("endpoint detail"),
+		"the caller that made the call gets the endpoint's error"
+	);
+	assert!(
+		!chain(cached).contains("endpoint detail"),
+		"a cached rejection carries no endpoint text"
+	);
+	assert_eq!(
+		fetch_or_reject(&cache, &metrics, &req, &calls, rejected)
+			.await
+			.unwrap_err()
+			.into_client_credentials_proxy_error()
+			.to_string(),
+		invalid_client()
+			.into_client_credentials_proxy_error()
+			.to_string(),
+	);
+
+	fetch_or_reject(
+		&cache,
+		&metrics,
+		&client_credentials_req("b"),
+		&calls,
+		issued,
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		calls.load(Ordering::Relaxed),
+		2,
+		"other keys are not rejected"
+	);
+
+	tokio::time::sleep(Duration::from_millis(150)).await;
+	fetch_or_reject(&cache, &metrics, &req, &calls, issued)
+		.await
+		.unwrap();
+	assert_eq!(
+		calls.load(Ordering::Relaxed),
+		3,
+		"retried after the rejection expires"
+	);
+	assert_eq!(lookups(&metrics, OAuthTokenCacheLookup::negative_hit), 2);
+}
+
+#[tokio::test]
+async fn concurrent_rejections_make_one_call() {
+	let metrics = test_metrics();
+	let cache = rejecting_cache(Some(Duration::from_secs(2)));
+	let calls = AtomicUsize::new(0);
+	let req = client_credentials_req("a");
+	let slow_rejection = || async {
+		calls.fetch_add(1, Ordering::Relaxed);
+		tokio::time::sleep(Duration::from_millis(20)).await;
+		Err(invalid_client())
+	};
+
+	let results = futures::future::join_all(
+		(0..3).map(|_| cache.get_or_insert_with(&req, &metrics, slow_rejection)),
+	)
+	.await;
+
+	assert_eq!(calls.load(Ordering::Relaxed), 1);
+	assert!(results.iter().all(Result::is_err));
+}
+
+#[rstest]
+#[case::server_error(|| endpoint_error(500, Some("invalid_client")))]
+#[case::rate_limited(|| endpoint_error(429, None))]
+#[case::other_oauth_error(|| endpoint_error(400, Some("invalid_grant")))]
+#[case::forbidden(|| endpoint_error(403, Some("invalid_client")))]
+#[case::no_oauth_error(|| endpoint_error(401, None))]
+#[case::transport(|| crate::http::auth::BackendAuthError::credential_provider(anyhow::anyhow!("timeout")).into())]
+#[tokio::test]
+async fn other_failures_are_not_cached(#[case] failure: fn() -> FetchError) {
+	let metrics = test_metrics();
+	let cache = rejecting_cache(Some(Duration::from_secs(2)));
+	let calls = AtomicUsize::new(0);
+	let req = client_credentials_req("a");
+	for _ in 0..2 {
+		fetch_or_reject(&cache, &metrics, &req, &calls, || Err(failure()))
+			.await
+			.unwrap_err();
+	}
+	assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[rstest]
+#[case::unset(None)]
+#[case::zero(Some(Duration::ZERO))]
+#[tokio::test]
+async fn rejections_are_not_cached_without_a_ttl(#[case] rejection_ttl: Option<Duration>) {
+	let metrics = test_metrics();
+	let cache = rejecting_cache(rejection_ttl);
+	let calls = AtomicUsize::new(0);
+	let req = client_credentials_req("a");
+	for _ in 0..2 {
+		fetch_or_reject(&cache, &metrics, &req, &calls, rejected)
+			.await
+			.unwrap_err();
+	}
+	assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn rejected_refresh_keeps_serving_the_cached_token() {
+	let metrics = test_metrics();
+	let cache = rejecting_cache(Some(Duration::from_secs(60)));
+	let calls = AtomicUsize::new(0);
+	let req = client_credentials_req("a");
+	// Reused for 2s, with the refresh window in the last 200ms.
+	let short_lived = || {
+		Ok(TokenEndpointResponse {
+			access_token: "token".into(),
+			expires_in: Some(4),
+		})
+	};
+	fetch_or_reject(&cache, &metrics, &req, &calls, short_lived)
+		.await
+		.unwrap();
+	tokio::time::sleep(Duration::from_millis(1900)).await;
+
+	for _ in 0..2 {
+		let token = fetch_or_reject(&cache, &metrics, &req, &calls, rejected)
+			.await
+			.unwrap();
+		assert_eq!(token.expose_secret(), "token");
+	}
+	assert_eq!(calls.load(Ordering::Relaxed), 2);
+	assert_eq!(lookups(&metrics, OAuthTokenCacheLookup::refresh), 1);
+}
+
+fn rejecting_cache(rejection_ttl: Option<Duration>) -> InMemoryTokenCache<TokenRejection> {
+	InMemoryTokenCache::with_rejections(DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_TTL, rejection_ttl)
+}
+
+fn client_credentials_req(scope: &str) -> TokenRequestInput {
+	TokenRequestInput {
+		grant: TokenGrantInput::ClientCredentials,
+		extra_params: vec![("scope".into(), scope.into())],
+		not_after: None,
+	}
+}
+
+async fn fetch_or_reject(
+	cache: &InMemoryTokenCache<TokenRejection>,
+	metrics: &Metrics,
+	req: &TokenRequestInput,
+	calls: &AtomicUsize,
+	result: impl FnOnce() -> Result<TokenEndpointResponse, FetchError>,
+) -> Result<SecretString, FetchError> {
+	cache
+		.get_or_insert_with(req, metrics, || {
+			calls.fetch_add(1, Ordering::Relaxed);
+			std::future::ready(result())
+		})
+		.await
+}
+
+fn issued() -> Result<TokenEndpointResponse, FetchError> {
+	Ok(TokenEndpointResponse {
+		access_token: "token".into(),
+		expires_in: Some(3600),
+	})
+}
+
+fn rejected() -> Result<TokenEndpointResponse, FetchError> {
+	Err(invalid_client())
+}
+
+fn invalid_client() -> FetchError {
+	endpoint_error(401, Some("invalid_client"))
+}
+
+fn endpoint_error(status: u16, oauth_error: Option<&str>) -> FetchError {
+	FetchError::Response {
+		status: ::http::StatusCode::from_u16(status).unwrap(),
+		oauth_error: oauth_error.map(Into::into),
+		source: anyhow::anyhow!("token endpoint returned status {status}: endpoint detail"),
+	}
+}
+
+fn lookups(metrics: &Metrics, result: OAuthTokenCacheLookup) -> u64 {
+	metrics
+		.oauth_token_cache_lookups
+		.get_or_create(&OAuthTokenCacheLookupLabels {
+			grant: OAuthGrant::client_credentials,
+			result,
+		})
+		.get()
 }

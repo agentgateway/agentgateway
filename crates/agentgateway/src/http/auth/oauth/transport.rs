@@ -15,7 +15,7 @@ use super::{
 };
 use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
-use crate::http::auth::token_cache::TokenCacheKeyDigest;
+use crate::http::auth::token_cache::{CachedRejection, TokenCacheKeyDigest};
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
 	GRANT_TYPE_CLIENT_CREDENTIALS, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
@@ -94,6 +94,36 @@ impl FetchError {
 				token_endpoint_backend_error(status, source).into()
 			},
 			err => err,
+		}
+	}
+}
+
+/// A token endpoint rejection of the gateway's client credentials. Retrying does not help
+/// until the credentials or the authorization server's client registration change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TokenRejection {
+	/// HTTP 400 or 401 with OAuth error `invalid_client`.
+	InvalidClient { status: StatusCode },
+}
+
+impl CachedRejection<FetchError> for TokenRejection {
+	fn classify(error: &FetchError) -> Option<Self> {
+		match error {
+			FetchError::Response {
+				status: status @ (StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED),
+				oauth_error: Some(code),
+				..
+			} if code == "invalid_client" => Some(Self::InvalidClient { status: *status }),
+			_ => None,
+		}
+	}
+
+	fn into_error(self) -> FetchError {
+		let Self::InvalidClient { status } = self;
+		FetchError::Response {
+			status,
+			oauth_error: Some("invalid_client".into()),
+			source: anyhow!("token endpoint returned status {status}: invalid_client (cached)"),
 		}
 	}
 }

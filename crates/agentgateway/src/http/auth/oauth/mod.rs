@@ -599,7 +599,7 @@ struct TokenCacheConfig {
 }
 
 impl TokenCacheConfig {
-	fn into_cache(self) -> Option<InMemoryTokenCache> {
+	fn into_cache<N: Clone>(self) -> Option<InMemoryTokenCache<N>> {
 		let max_entries = match self.max_entries {
 			Some(0) => return None,
 			Some(max_entries) => max_entries,
@@ -609,15 +609,21 @@ impl TokenCacheConfig {
 			.default_ttl
 			.filter(|d| !d.is_zero())
 			.unwrap_or(cache::DEFAULT_CACHE_TTL);
-		Some(InMemoryTokenCache::new(max_entries, default_ttl))
+		Some(InMemoryTokenCache::with_rejections(
+			max_entries,
+			default_ttl,
+			None,
+		))
 	}
 }
 
-fn default_token_cache() -> Option<InMemoryTokenCache> {
+fn default_token_cache<N: Clone>() -> Option<InMemoryTokenCache<N>> {
 	Some(InMemoryTokenCache::default())
 }
 
-fn deserialize_token_cache<'de, D>(deserializer: D) -> Result<Option<InMemoryTokenCache>, D::Error>
+fn deserialize_token_cache<'de, D, N: Clone>(
+	deserializer: D,
+) -> Result<Option<InMemoryTokenCache<N>>, D::Error>
 where
 	D: serde::Deserializer<'de>,
 {
@@ -644,9 +650,9 @@ fn token_cache_config_from_proto(
 	})
 }
 
-fn token_cache_from_proto(
+fn token_cache_from_proto<N: Clone>(
 	cache: Option<proto::o_auth_token_exchange::TokenCache>,
-) -> Result<Option<InMemoryTokenCache>, ProtoError> {
+) -> Result<Option<InMemoryTokenCache<N>>, ProtoError> {
 	Ok(token_cache_config_from_proto(cache)?.into_cache())
 }
 

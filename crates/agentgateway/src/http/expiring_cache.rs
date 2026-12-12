@@ -32,6 +32,15 @@ pub enum Lookup<V> {
 	Vacant,
 }
 
+/// How long a fetched value is cached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ttl {
+	/// Refreshed by one elected caller shortly before expiry.
+	Refreshable(Duration),
+	/// Served until expiry, then fetched cold.
+	Fixed(Duration),
+}
+
 /// Why [`ExpiringCache::get_or_fetch`] is calling its fetch closure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fetch {
@@ -84,7 +93,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 	}
 
 	pub fn insert(&self, key: K, value: V, ttl: Duration) {
-		self.0.insert(key, new_entry(value, ttl));
+		self.0.insert(key, new_entry(value, Ttl::Refreshable(ttl)));
 	}
 
 	/// Returns the cached value, or fetches it. Concurrent misses for the same key share
@@ -94,7 +103,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 	pub async fn get_or_fetch<F, Fut, E>(&self, key: K, fetch: F) -> Result<V, E>
 	where
 		F: FnOnce(Fetch) -> Fut,
-		Fut: Future<Output = Result<(V, Option<Duration>), E>>,
+		Fut: Future<Output = Result<(V, Option<Ttl>), E>>,
 		E: fmt::Display,
 	{
 		// quick_cache may run the callback after waiting for another fetch, so read the
@@ -123,7 +132,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 	async fn refresh<F, Fut, E>(&self, key: K, elected: Entry<V>, fetch: F) -> Result<V, E>
 	where
 		F: FnOnce(Fetch) -> Fut,
-		Fut: Future<Output = Result<(V, Option<Duration>), E>>,
+		Fut: Future<Output = Result<(V, Option<Ttl>), E>>,
 		E: fmt::Display,
 	{
 		match fetch(Fetch::Refresh).await {
@@ -162,12 +171,18 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 	}
 }
 
-fn new_entry<V>(value: V, ttl: Duration) -> Entry<V> {
-	let ttl = ttl.min(MAX_TTL);
+fn new_entry<V>(value: V, ttl: Ttl) -> Entry<V> {
+	let (ttl, refresh_window) = match ttl {
+		Ttl::Refreshable(ttl) => {
+			let ttl = ttl.min(MAX_TTL);
+			(ttl, refresh_window(ttl))
+		},
+		Ttl::Fixed(ttl) => (ttl.min(MAX_TTL), Duration::ZERO),
+	};
 	let now = Instant::now();
 	Entry {
 		value,
-		refresh_at: now + ttl - refresh_window(ttl),
+		refresh_at: now + ttl - refresh_window,
 		expires_at: now + ttl,
 		refreshing: Arc::new(AtomicBool::new(false)),
 	}
@@ -217,6 +232,16 @@ mod tests {
 		cache.insert("k", 2, Duration::ZERO);
 		assert!(matches!(cache.lookup(&"k"), Lookup::Expired));
 		assert!(matches!(cache.lookup(&"k"), Lookup::Vacant));
+	}
+
+	#[test]
+	fn fixed_entry_is_never_refreshed() {
+		let refreshable = new_entry(1, Ttl::Refreshable(Duration::from_secs(60)));
+		let fixed = new_entry(1, Ttl::Fixed(Duration::from_secs(60)));
+		let near_expiry = fixed.expires_at - Duration::from_millis(1);
+		assert!(matches!(refreshable.lookup(near_expiry), Lookup::Refresh));
+		assert!(matches!(fixed.lookup(near_expiry), Lookup::Hit(1)));
+		assert!(matches!(fixed.lookup(fixed.expires_at), Lookup::Expired));
 	}
 
 	#[tokio::test]
@@ -301,7 +326,7 @@ mod tests {
 		let (release, released) = tokio::sync::oneshot::channel::<()>();
 		let refresh = cache.get_or_fetch("k", |_| async {
 			released.await.unwrap();
-			Ok::<_, &str>((2, Some(Duration::from_secs(60))))
+			Ok::<_, &str>((2, Some(Ttl::Refreshable(Duration::from_secs(60)))))
 		});
 		let newer = async {
 			cache.insert("k", 3, Duration::from_secs(60));
@@ -319,7 +344,7 @@ mod tests {
 		let (release, released) = tokio::sync::oneshot::channel::<()>();
 		let refresh = cache.get_or_fetch("k", |_| async {
 			released.await.unwrap();
-			Ok::<_, &str>((2, Some(Duration::from_secs(60))))
+			Ok::<_, &str>((2, Some(Ttl::Refreshable(Duration::from_secs(60)))))
 		});
 		let evict = async {
 			cache.remove(&"k");
@@ -335,7 +360,7 @@ mod tests {
 		let cache = ExpiringCache::new(8);
 		let first = cache.get_or_fetch("k", |_| async {
 			tokio::time::sleep(Duration::from_millis(50)).await;
-			Ok::<_, &str>((1, Some(Duration::ZERO)))
+			Ok::<_, &str>((1, Some(Ttl::Refreshable(Duration::ZERO))))
 		});
 		let waiter = async {
 			tokio::time::sleep(Duration::from_millis(10)).await;

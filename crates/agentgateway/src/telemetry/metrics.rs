@@ -235,6 +235,8 @@ pub enum OAuthGrant {
 #[allow(non_camel_case_types)]
 pub enum OAuthTokenCacheLookup {
 	hit,
+	/// A stored endpoint rejection was returned without calling the endpoint.
+	negative_hit,
 	miss,
 	/// This caller was elected to fetch a replacement for a token near expiry.
 	refresh,

@@ -75,7 +75,7 @@ pub struct OAuthClientCredentialsAuth {
 		skip_serializing
 	)]
 	#[cfg_attr(feature = "schema", schemars(with = "Option<TokenCacheConfig>"))]
-	cache: Option<InMemoryTokenCache>,
+	cache: Option<InMemoryTokenCache<transport::TokenRejection>>,
 }
 
 impl OAuthClientCredentialsAuth {

@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::fmt;
 use std::future::Future;
 use std::time::{Duration, SystemTime};
@@ -6,7 +7,9 @@ use secrecy::{ExposeSecret, SecretString};
 
 use super::transport::{TokenEndpointResponse, TokenRequestSpec};
 use super::{TokenGrantInput, TokenRequestInput, TypedToken};
-use crate::http::auth::token_cache::{CachedToken, TokenCache, TokenCacheKey, TokenCacheKeyDigest};
+use crate::http::auth::token_cache::{
+	CachedRejection, CachedToken, TokenCache, TokenCacheKey, TokenCacheKeyDigest,
+};
 use crate::http::expiring_cache::Fetch;
 use crate::telemetry::metrics::{
 	Metrics, OAuthGrant, OAuthTokenCacheLookup, OAuthTokenCacheLookupLabels,
@@ -24,16 +27,29 @@ const ENDPOINT_SAFETY_MARGIN: Duration = Duration::from_secs(15);
 /// Issued tokens stop being reused this long before the incoming credential expires.
 const SUBJECT_SAFETY_MARGIN: Duration = Duration::from_secs(15);
 
+/// Token cache for one policy or client. `N` is the kind of endpoint rejection it may
+/// store; the default stores none.
 #[derive(Clone)]
-pub(super) struct InMemoryTokenCache {
-	tokens: TokenCache,
+pub(super) struct InMemoryTokenCache<N = Infallible> {
+	tokens: TokenCache<N>,
 	default_ttl: Duration,
 }
 
 impl InMemoryTokenCache {
 	pub(super) fn new(max_entries: usize, default_ttl: Duration) -> Self {
+		Self::with_rejections(max_entries, default_ttl, None)
+	}
+}
+
+impl<N: Clone> InMemoryTokenCache<N> {
+	/// A zero or missing `rejection_ttl` stores no rejections.
+	pub(super) fn with_rejections(
+		max_entries: usize,
+		default_ttl: Duration,
+		rejection_ttl: Option<Duration>,
+	) -> Self {
 		Self {
-			tokens: TokenCache::new(max_entries),
+			tokens: TokenCache::new(max_entries, rejection_ttl),
 			default_ttl,
 		}
 	}
@@ -50,6 +66,7 @@ impl InMemoryTokenCache {
 		F: FnOnce() -> Fut,
 		Fut: Future<Output = Result<TokenEndpointResponse, E>>,
 		E: fmt::Display,
+		N: CachedRejection<E>,
 	{
 		self
 			.get_or_insert_keyed(policy_key(input), input, metrics, fetch)
@@ -69,6 +86,7 @@ impl InMemoryTokenCache {
 		F: FnOnce() -> Fut,
 		Fut: Future<Output = Result<TokenEndpointResponse, E>>,
 		E: fmt::Display,
+		N: CachedRejection<E>,
 	{
 		self
 			.get_or_insert_keyed(shared_key(input, spec), input, metrics, fetch)
@@ -86,6 +104,7 @@ impl InMemoryTokenCache {
 		F: FnOnce() -> Fut,
 		Fut: Future<Output = Result<TokenEndpointResponse, E>>,
 		E: fmt::Display,
+		N: CachedRejection<E>,
 	{
 		let grant = input.grant.metric_label();
 		let mut lookup = OAuthTokenCacheLookup::hit;
@@ -121,18 +140,22 @@ impl InMemoryTokenCache {
 				}
 			})
 			.await;
+		// Only a stored rejection fails without calling the endpoint.
+		if lookup == OAuthTokenCacheLookup::hit && token.is_err() {
+			lookup = OAuthTokenCacheLookup::negative_hit;
+		}
 		record_lookup(metrics, grant, lookup);
 		token
 	}
 }
 
-impl Default for InMemoryTokenCache {
+impl<N: Clone> Default for InMemoryTokenCache<N> {
 	fn default() -> Self {
-		Self::new(DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_TTL)
+		Self::with_rejections(DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_TTL, None)
 	}
 }
 
-impl fmt::Debug for InMemoryTokenCache {
+impl<N> fmt::Debug for InMemoryTokenCache<N> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_str("InMemoryTokenCache")
 	}
