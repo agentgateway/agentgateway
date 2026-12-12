@@ -23,6 +23,10 @@ use crate::mcp::MCPOperation;
 use crate::proxy::ProxyResponseReason;
 use crate::types::agent::TransportProtocol;
 
+#[path = "activation_metrics.rs"]
+mod activation_metrics;
+pub use activation_metrics::{ActivationLabels, ActivationMetrics};
+
 #[derive(Clone, Hash, Default, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct RouteIdentifier {
 	pub bind: DefaultedUnknown<RichStrng>,
@@ -415,6 +419,8 @@ pub struct Metrics {
 	// Number of requests currently waiting for a Substrate actor to become routable.
 	pub substrate_request_parking_active: Gauge,
 
+	pub activation: ActivationMetrics,
+
 	pub label_limits: LabelLimits,
 }
 
@@ -658,6 +664,7 @@ impl Metrics {
 				);
 				m
 			},
+			activation: ActivationMetrics::register(&mut registry, histogram_mode),
 			requests: build(
 				&mut registry,
 				"requests",
@@ -730,7 +737,7 @@ impl Metrics {
 				m
 			},
 			request_duration: {
-				let m = histogram_family(histogram_mode, &HTTP_REQUEST_DURATION_BUCKET);
+				let m = histogram_family(histogram_mode, HTTP_REQUEST_DURATION_BUCKET);
 				registry.register_with_unit(
 					"request_duration",
 					"Duration of HTTP requests (seconds)",
@@ -750,7 +757,7 @@ impl Metrics {
 				m
 			},
 			substrate_route_duration: {
-				let m = histogram_family(histogram_mode, &HTTP_REQUEST_DURATION_BUCKET);
+				let m = histogram_family(histogram_mode, HTTP_REQUEST_DURATION_BUCKET);
 				registry.register_with_unit(
 					"atenet_router_route_duration",
 					"Time from receiving a Substrate request to resolving its worker endpoint",
@@ -809,7 +816,7 @@ impl Metrics {
 				m
 			},
 			upstream_call_duration: {
-				let m = histogram_family(histogram_mode, &HTTP_REQUEST_DURATION_BUCKET);
+				let m = histogram_family(histogram_mode, HTTP_REQUEST_DURATION_BUCKET);
 				registry.register_with_unit(
 					"upstream_call_duration",
 					"Duration of outbound calls made by agentgateway (seconds)",
@@ -912,11 +919,13 @@ const CONNECT_DURATION_BUCKET: [f64; 10] = [
 	2.71,   // 2.71 s
 	8.0,    // 8 s
 ];
-// HTTP request duration buckets - general purpose for all HTTP traffic
-// Covers 1ms to ~80 seconds with exponential growth
-const HTTP_REQUEST_DURATION_BUCKET: [f64; 14] = [
-	0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 80.0,
+// HTTP duration buckets, covering 1ms to 120s with exponential growth. HTTP request durations
+// stop at 80s. Activation holds keep the 120s bucket, the largest `maxWait`, so the longest holds
+// do not all collapse into `+Inf`.
+const HTTP_DURATION_BUCKETS: [f64; 15] = [
+	0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 80.0, 120.0,
 ];
+const HTTP_REQUEST_DURATION_BUCKET: &[f64] = HTTP_DURATION_BUCKETS.split_at(14).0;
 // Internal processing time
 // Covers 50us to 250ms with growth.
 const PROCESSING_DURATION_BUCKETS: [f64; 10] = [

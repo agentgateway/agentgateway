@@ -622,22 +622,71 @@ pub struct Dump {
 	pub services: Vec<Arc<Service>>,
 }
 
+thread_local! {
+	static DISCOVERY_READ_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Debug)]
 pub struct StoreUpdater {
 	state: Arc<RwLock<Store>>,
+	/// Signalled after every discovery write, including partially applied ones.
+	endpoint_changes: Sender<()>,
 }
 
 impl StoreUpdater {
 	/// Creates a new updater for the given stores.
 	pub fn new(state: Arc<RwLock<Store>>) -> Self {
-		Self { state }
+		Self {
+			state,
+			endpoint_changes: Sender::new(()),
+		}
+	}
+
+	/// Returns a receiver that changes after every discovery write. A change is a hint to re-read:
+	/// writes coalesce and most do not touch the caller's Service. To avoid lost wakeups, subscribe
+	/// (or `borrow_and_update`) before reading the store. After a change, re-fetch the `Service`,
+	/// because a load balancer configuration change replaces its `EndpointSet`.
+	pub(crate) fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<()> {
+		self.endpoint_changes.subscribe()
 	}
 	#[track_caller]
 	pub fn read(&self) -> crate::store::ReadGuard<'_, Store> {
-		thread_local! {
-			static DISCOVERY_READ_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-		}
 		crate::store::ReadGuard::new(&self.state, &DISCOVERY_READ_DEPTH)
+	}
+	/// Like `read`, but returns `None` instead of waiting while a writer holds the lock, so async
+	/// callers with a deadline can wait for the writer without blocking their thread.
+	pub(crate) fn try_read(&self) -> Option<crate::store::ReadGuard<'_, Store>> {
+		crate::store::ReadGuard::try_new(&self.state, &DISCOVERY_READ_DEPTH)
+	}
+	/// Reads the store without blocking the async worker thread while a discovery write holds the
+	/// lock. Every write goes through `write_and_notify`, so marking `endpoint_changes` seen before
+	/// `try_read` guarantees a wakeup once the contending writer releases the lock, with no polling.
+	pub(crate) async fn read_with<R>(&self, mut f: impl FnMut(&Store) -> R) -> R {
+		let mut changes = self.subscribe_changes();
+		loop {
+			changes.borrow_and_update();
+			if let Some(guard) = self.try_read() {
+				return f(&guard);
+			}
+			// The sender lives on `self`, so `changed()` only returns `Ok(())`.
+			let _ = changes.changed().await;
+		}
+	}
+	/// Applies a write, then notifies `subscribe_changes` receivers once the lock is released, even
+	/// when `f` fails or panics: a partially applied write is still a change and readers waiting in
+	/// `read_with` must always be woken once the lock drops.
+	fn write_and_notify<R>(&self, f: impl FnOnce(&mut Store) -> R) -> R {
+		struct NotifyOnDrop<'a>(&'a Sender<()>);
+		impl Drop for NotifyOnDrop<'_> {
+			fn drop(&mut self) {
+				self.0.send_replace(());
+			}
+		}
+		// Local variables drop in reverse declaration order (LIFO), so `s` releases the write lock
+		// before `_notify` signals `endpoint_changes`, even if `f` panics.
+		let _notify = NotifyOnDrop(&self.endpoint_changes);
+		let mut s = self.state.write().expect("mutex acquired");
+		f(&mut s)
 	}
 	pub fn dump(&self) -> Dump {
 		let store = self.read();
@@ -669,7 +718,15 @@ impl StoreUpdater {
 		workloads: Vec<LocalWorkload>,
 		prev: PreviousState,
 	) -> anyhow::Result<PreviousState> {
-		let mut s = self.state.write().expect("mutex acquired");
+		self.write_and_notify(|s| Self::sync_local_locked(s, services, workloads, prev))
+	}
+
+	fn sync_local_locked(
+		s: &mut Store,
+		services: Vec<Service>,
+		workloads: Vec<LocalWorkload>,
+		prev: PreviousState,
+	) -> anyhow::Result<PreviousState> {
 		let mut old_workloads = prev.workloads;
 		let mut old_services = prev.services;
 		let mut next_state = PreviousState {
@@ -742,18 +799,20 @@ impl agent_xds::Handler<XdsAddress> for StoreUpdater {
 		&self,
 		updates: Box<&mut dyn Iterator<Item = agent_xds::XdsUpdate<XdsAddress>>>,
 	) -> Result<(), Vec<agent_xds::RejectedConfig>> {
-		let mut state = self.state.write().unwrap();
-		let handle = |res: XdsUpdate<XdsAddress>| {
-			match res {
-				XdsUpdate::Update(w) => state.insert_address(w.resource)?,
-				XdsUpdate::Remove(name) => {
-					debug!("handling delete {}", name);
-					state.remove(&strng::new(name))
-				},
-			}
-			Ok(())
-		};
-		agent_xds::handle_single_resource(updates, handle)
+		// Rejected resources do not roll back accepted ones, so notify regardless of the result.
+		self.write_and_notify(|state| {
+			let handle = |res: XdsUpdate<XdsAddress>| {
+				match res {
+					XdsUpdate::Update(w) => state.insert_address(w.resource)?,
+					XdsUpdate::Remove(name) => {
+						debug!("handling delete {}", name);
+						state.remove(&strng::new(name))
+					},
+				}
+				Ok(())
+			};
+			agent_xds::handle_single_resource(updates, handle)
+		})
 	}
 }
 
@@ -772,3 +831,7 @@ pub struct LocalWorkload {
 	#[serde_as(as = "HashMap<_, HashMap<crate::types::discovery::PortKey, _>>")]
 	pub services: HashMap<String, HashMap<u16, u16>>,
 }
+
+#[cfg(test)]
+#[path = "discovery_test.rs"]
+mod tests;

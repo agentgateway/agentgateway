@@ -13,7 +13,7 @@ mod policy;
 
 use std::cell::Cell;
 use std::ops::Deref;
-use std::sync::{RwLock, RwLockReadGuard};
+use std::sync::{RwLock, RwLockReadGuard, TryLockError};
 use std::thread::LocalKey;
 
 pub use binds::{Dump as BindsDump, PreviousState as BindPreviousState};
@@ -115,7 +115,6 @@ pub struct ReadGuard<'a, T> {
 
 impl<'a, T> ReadGuard<'a, T> {
 	#[track_caller]
-	#[cfg_attr(not(debug_assertions), allow(unused_variables))]
 	fn new(lock: &'a RwLock<T>, depth: &'static LocalKey<Cell<u32>>) -> Self {
 		#[cfg(debug_assertions)]
 		assert_eq!(
@@ -123,7 +122,22 @@ impl<'a, T> ReadGuard<'a, T> {
 			0,
 			"re-entrant store read lock; this can deadlock against a writer"
 		);
-		let inner = lock.read().expect("mutex acquired");
+		Self::track(lock.read().expect("mutex acquired"), depth)
+	}
+
+	/// Like `new`, but returns `None` instead of waiting while a writer holds the lock. It never
+	/// blocks, so it cannot deadlock and skips the re-entrancy check.
+	fn try_new(lock: &'a RwLock<T>, depth: &'static LocalKey<Cell<u32>>) -> Option<Self> {
+		let inner = match lock.try_read() {
+			Ok(inner) => inner,
+			Err(TryLockError::WouldBlock) => return None,
+			Err(TryLockError::Poisoned(err)) => panic!("mutex acquired: {err}"),
+		};
+		Some(Self::track(inner, depth))
+	}
+
+	#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+	fn track(inner: RwLockReadGuard<'a, T>, depth: &'static LocalKey<Cell<u32>>) -> Self {
 		#[cfg(debug_assertions)]
 		depth.set(depth.get() + 1);
 		Self {

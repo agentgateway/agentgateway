@@ -851,6 +851,13 @@ async fn list_tools_follows_gateway_cursor() {
 	}
 }
 
+fn constant_list_cache() -> Option<crate::types::agent::McpListCache> {
+	Some(crate::types::agent::McpListCache {
+		ttl: std::time::Duration::from_secs(60),
+		key: Arc::new(crate::cel::Expression::new_strict("'all'").unwrap()),
+	})
+}
+
 #[tokio::test]
 async fn list_cache_follows_server_hints_and_fallback() {
 	use std::sync::atomic::Ordering;
@@ -868,13 +875,7 @@ async fn list_cache_follows_server_hints_and_fallback() {
 				("fallback", fallback.addr, false),
 				("plain", plain.addr, false),
 			],
-			vec![
-				None,
-				Some(crate::types::agent::McpListCache {
-					ttl: std::time::Duration::from_secs(60),
-					key: Arc::new(crate::cel::Expression::new_strict("'all'").unwrap()),
-				}),
-			],
+			vec![None, constant_list_cache()],
 		)
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::new("/mcp")));
@@ -882,16 +883,7 @@ async fn list_cache_follows_server_hints_and_fallback() {
 	let client = mcp_streamable_client(io).await;
 
 	for _ in 0..2 {
-		let first = client.list_tools(None).await.unwrap();
-		let cursor = first.next_cursor.expect("gateway must preserve pagination");
-		let second = client
-			.list_tools(Some(
-				rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)),
-			))
-			.await
-			.unwrap();
-		assert!(second.next_cursor.is_none());
-		assert_eq!(first.tools.len() + second.tools.len(), 6);
+		assert_eq!(walk_two_tool_pages(&client).await, 6);
 	}
 	// One fetch per page for the cached targets; the uncached target is listed on every walk.
 	assert_eq!(public_lists.load(Ordering::SeqCst), 2);
@@ -5800,6 +5792,21 @@ async fn setup_proxy_policies_with_target(
 		.with_route(basic_route(mock.addr));
 	let io = t.serve_real_listener(BIND_KEY).await;
 	(t, io)
+}
+
+async fn walk_two_tool_pages(
+	client: &RunningService<RoleClient, InitializeRequestParams>,
+) -> usize {
+	let first = client.list_tools(None).await.unwrap();
+	let cursor = first.next_cursor.expect("gateway must preserve pagination");
+	let second = client
+		.list_tools(Some(
+			rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)),
+		))
+		.await
+		.unwrap();
+	assert!(second.next_cursor.is_none());
+	first.tools.len() + second.tools.len()
 }
 
 pub async fn mcp_streamable_client(
@@ -10843,3 +10850,6 @@ async fn upstream_calls_proxy_grpc_policy() {
 		"application/grpc"
 	);
 }
+
+#[path = "activation_tests.rs"]
+mod activation_tests;
