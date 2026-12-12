@@ -1,0 +1,19 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-empty_no_finish_reason.json
+---
+event: message_start
+data: {"type":"message_start","message":{"id":"chatcmpl_empty","type":"message","role":"assistant","content":[],"model":"gpt-5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+
+event: error
+data: {"type":"error","error":{"type":"api_error","message":"upstream response ended without content or a finish reason"}}
+
+
+
+{
+  "input_tokens": 100,
+  "output_tokens": 5,
+  "total_tokens": 105,
+  "provider_model": "gpt-5",
+  "response_id": "chatcmpl_empty"
+}

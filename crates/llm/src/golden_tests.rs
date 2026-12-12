@@ -1364,6 +1364,10 @@ mod responses {
 			"stream-copilot_finish_reason_error",
 			&[COMPLETIONS_TO_RESPONSES],
 		),
+		(
+			"stream-copilot_finish_reason_error_eof",
+			&[COMPLETIONS_TO_RESPONSES],
+		),
 		("stream", ALL_COMPLETIONS),
 		("stream_mistral_reasoning", ALL_COMPLETIONS),
 		("stream_tool_empty_content", ALL_COMPLETIONS),
@@ -1376,6 +1380,8 @@ mod responses {
 		("stream-truncated_tool_call", ALL_COMPLETIONS),
 		// Captured from the API: the token limit cuts the text.
 		("stream-length", ALL_COMPLETIONS),
+		// Empty role-only chunk with usage and no finish_reason before [DONE].
+		("stream-empty_no_finish_reason", ALL_COMPLETIONS),
 	];
 	const VERTEX_GEMINI_STREAM_RESPONSES: &[&str] = &[
 		"stream_tool",
@@ -2397,6 +2403,70 @@ data: [DONE]
 
 		assert_eq!(start["message"]["usage"]["speed"], "fast");
 		assert!(start["message"]["usage"].get("service_tier").is_none());
+	}
+
+	#[tokio::test]
+	async fn completions_stream_text_without_finish_reason_completes_on_done() {
+		let input = r#"data: {"id":"chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}],"model":"gpt-5","usage":null}
+
+data: [DONE]
+
+"#;
+		let messages = conversion::completions::from_messages::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+		let messages = String::from_utf8(messages.to_vec()).unwrap();
+		assert!(messages.contains(r#""end_turn""#), "{messages}");
+		assert!(messages.contains("event: message_stop"), "{messages}");
+		assert!(!messages.contains("event: error"), "{messages}");
+
+		let responses = conversion::openai_compat::to_responses::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+			None,
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+		let responses = String::from_utf8(responses.to_vec()).unwrap();
+		assert!(responses.contains("response.completed"), "{responses}");
+		assert!(!responses.contains("response.failed"), "{responses}");
+	}
+
+	#[tokio::test]
+	async fn completions_to_responses_empty_tool_calls_without_finish_reason_fails_on_done() {
+		let input = r#"data: {"id":"chunk","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[]},"finish_reason":null}],"model":"gpt-5","usage":null}
+
+data: [DONE]
+
+"#;
+		let responses = conversion::openai_compat::to_responses::translate_stream(
+			agent_http::Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+			None,
+		)
+		.collect()
+		.await
+		.unwrap()
+		.to_bytes();
+		let responses = String::from_utf8(responses.to_vec()).unwrap();
+		assert!(responses.contains("response.failed"), "{responses}");
+		assert!(
+			!responses.contains("response.output_item.added"),
+			"{responses}"
+		);
 	}
 
 	#[tokio::test]
