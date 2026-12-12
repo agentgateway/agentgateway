@@ -790,7 +790,7 @@ pub mod request {
 		})
 	}
 
-	/// Inline data stays inline; a `gs://` URL is read by Vertex. Vertex cannot fetch a web image.
+	/// Inline data stays inline; Gemini fetches a `gs://` or http(s) URL itself.
 	fn image(source: Source, named_type: Option<String>) -> Result<gemini::Part, AIError> {
 		match source {
 			Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data)),
@@ -798,15 +798,22 @@ pub mod request {
 				if let Some((media_type, data)) = parse_data_url(&url) {
 					return Ok(inline_data(media_type, data.to_string()));
 				}
-				if !url.starts_with("gs://") {
+				let web = url.starts_with("https://") || url.starts_with("http://");
+				if !web && !url.starts_with("gs://") {
 					return Err(AIError::UnsupportedConversion(strng::format!(
-						"native Gemini path rejects http(s) image_url ({url}); upload to gs:// or send inline data:"
+						"image_url ({url}) is not a data:, gs:// or http(s) URL"
 					)));
 				}
-				// Vertex requires a media type for gs:// objects and does not infer one.
-				let Some(media_type) =
-					named_type.or_else(|| media_type_from_extension(&url).map(str::to_string))
-				else {
+				// A signed URL puts the extension before the query, and the query holds the signature.
+				let path = if web {
+					url.split(['?', '#']).next().unwrap_or(&url)
+				} else {
+					url.as_str()
+				};
+				let media_type = named_type.or_else(|| media_type_from_extension(path).map(str::to_string));
+				// Vertex refuses fileData without a media type. Both APIs read the fetched image's own
+				// format, so any image type serves a web URL that names none.
+				let Some(media_type) = media_type.or_else(|| web.then(|| "image/jpeg".to_string())) else {
 					return Err(AIError::UnsupportedConversion(strng::format!(
 						"gs:// image_url ({url}) has no recognised extension or MIME hint; pass image_url.format (or mime_type/content_type), or use an object with a known extension"
 					)));

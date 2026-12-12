@@ -1,0 +1,45 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/responses/empty-tools.json
+info:
+  model: gemini-4-neon
+  input: Generate a short title.
+  stream: true
+  tools: []
+  tool_choice: auto
+  parallel_tool_calls: false
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Generate a short title."
+          }
+        ]
+      }
+    ],
+    "toolConfig": {
+      "functionCallingConfig": {
+        "mode": "AUTO"
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gemini-4-neon",
+    "provider": "vertex",
+    "streaming": true,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Generate a short title."
+      }
+    ]
+  }
+}

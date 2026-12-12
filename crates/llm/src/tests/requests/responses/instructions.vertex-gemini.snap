@@ -1,0 +1,55 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/responses/instructions.json
+info:
+  model: gpt-4o
+  service_tier: flex
+  max_output_tokens: 1024
+  instructions: Always use the get_weather tool for weather questions.
+  input: What is the weather like in San Francisco?
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "What is the weather like in San Francisco?"
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "Always use the get_weather tool for weather questions."
+        }
+      ]
+    },
+    "generationConfig": {
+      "maxOutputTokens": 1024
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "Always use the get_weather tool for weather questions."
+      },
+      {
+        "role": "user",
+        "content": "What is the weather like in San Francisco?"
+      }
+    ]
+  }
+}

@@ -1,0 +1,97 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/messages/unknown_content.json
+info:
+  model: gpt-5.6-luna
+  max_tokens: 64
+  messages:
+    - role: system
+      content:
+        - type: future_block
+          data: unrecognized
+        - type: text
+          text: Be concise.
+    - role: user
+      content:
+        - type: future_block
+          data: unrecognized
+        - type: text
+          text: hello
+    - role: assistant
+      content:
+        - type: future_block
+          data: unrecognized
+        - type: text
+          text: Hello!
+    - role: user
+      content: Continue.
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "hello"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "Hello!"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Continue."
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "Be concise."
+        }
+      ]
+    },
+    "generationConfig": {
+      "maxOutputTokens": 64
+    }
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5.6-luna",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {
+      "max_tokens": 64
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "Be concise."
+      },
+      {
+        "role": "user",
+        "content": "hello"
+      },
+      {
+        "role": "assistant",
+        "content": "Hello!"
+      },
+      {
+        "role": "user",
+        "content": "Continue."
+      }
+    ]
+  }
+}

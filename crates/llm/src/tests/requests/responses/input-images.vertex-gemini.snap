@@ -1,0 +1,69 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/input-images.json
+info:
+  model: gpt-4o
+  input:
+    - role: user
+      content:
+        - type: input_text
+          text: Describe this image.
+        - type: input_image
+          image_url: "https://example.com/image.png"
+          detail: high
+    - type: message
+      role: user
+      content:
+        - type: input_image
+          image_url: "data:image/png;base64,iVBORw0KGgo="
+          detail: original
+        - type: input_text
+          text: Now compare it to this one.
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Describe this image."
+          },
+          {
+            "fileData": {
+              "mimeType": "image/png",
+              "fileUri": "https://example.com/image.png"
+            }
+          },
+          {
+            "inlineData": {
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgo="
+            }
+          },
+          {
+            "text": "Now compare it to this one."
+          }
+        ]
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Describe this image."
+      },
+      {
+        "role": "user",
+        "content": "Now compare it to this one."
+      }
+    ]
+  }
+}

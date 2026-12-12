@@ -308,7 +308,9 @@ pub enum ProviderState {
 	AnthropicMessages {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
-	VertexGemini,
+	VertexGemini {
+		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
+	},
 	VertexBatchEmbedContents,
 	SystemOneDecisions(Arc<conversion::systemone::from_decisions::State>),
 	DecisionsSystemOne(Arc<conversion::systemone::from_systemone::State>),

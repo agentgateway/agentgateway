@@ -1,0 +1,153 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/messages/cache_control_reasoning_prefix.json
+info:
+  model: gpt-5.6
+  max_tokens: 64
+  cache_control:
+    type: ephemeral
+    ttl: 1h
+  system: Retained system prefix
+  messages:
+    - role: user
+      content:
+        - type: document
+          source:
+            type: text
+            media_type: text/plain
+            data: omitted
+          cache_control:
+            type: ephemeral
+            ttl: 1h
+        - type: document
+          source:
+            type: text
+            media_type: text/plain
+            data: omitted
+          cache_control:
+            type: ephemeral
+            ttl: 1h
+        - type: text
+          text: Before current reasoning
+    - role: assistant
+      content:
+        - type: thinking
+          thinking: Use older user prefix
+          signature: signature
+        - type: document
+          source:
+            type: text
+            media_type: text/plain
+            data: omitted
+          cache_control:
+            type: ephemeral
+            ttl: 1h
+    - role: user
+      content:
+        - type: text
+          text: Before previous reasoning
+    - role: assistant
+      content:
+        - type: thinking
+          thinking: Previous reasoning-only message
+          signature: signature
+    - role: user
+      content:
+        - type: document
+          source:
+            type: text
+            media_type: text/plain
+            data: omitted
+          cache_control:
+            type: ephemeral
+            ttl: 1h
+        - type: document
+          source:
+            type: text
+            media_type: text/plain
+            data: omitted
+          cache_control:
+            type: ephemeral
+            ttl: 5m
+        - type: text
+          text: Uncached suffix
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "omitted"
+          },
+          {
+            "text": "omitted"
+          },
+          {
+            "text": "Before current reasoning"
+          },
+          {
+            "text": "Before previous reasoning"
+          },
+          {
+            "text": "omitted"
+          },
+          {
+            "text": "omitted"
+          },
+          {
+            "text": "Uncached suffix"
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "parts": [
+        {
+          "text": "Retained system prefix"
+        }
+      ]
+    },
+    "generationConfig": {
+      "maxOutputTokens": 64
+    }
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5.6",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {
+      "max_tokens": 64
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "Retained system prefix"
+      },
+      {
+        "role": "user",
+        "content": "Before current reasoning"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": "Before previous reasoning"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": "Uncached suffix"
+      }
+    ]
+  }
+}
