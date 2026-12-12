@@ -1407,13 +1407,32 @@ impl HTTPProxy {
 		response_policies: &mut ResponsePolicies,
 		req: &mut Request,
 	) -> Result<Response, ProxyError> {
-		let backend_call = build_connect_backend_call(
+		let substrate_selection = Box::pin(handle_substrate_backend_selection(
+			req,
+			&selected_backend.backend.backend,
+		))
+		.await;
+		if let Some(state) = req
+			.extensions()
+			.get::<http::substrate::SubstrateRequestState>()
+		{
+			record_substrate_selection(state, log);
+		}
+		substrate_selection?;
+		let mut backend_call = build_connect_backend_call(
 			self.inputs.as_ref(),
 			&selected_backend.backend.backend,
 			backend_policies,
 			log,
 			req,
 		)?;
+		if req
+			.extensions()
+			.get::<http::substrate::SubstrateRequestState>()
+			.is_some()
+		{
+			configure_tunnel_backend_call(&self.inputs, req, &mut backend_call)?;
+		}
 		let backend_info = auth::BackendInfo {
 			target: selected_backend.backend.backend.target(),
 			call_target: backend_call.target.clone(),
@@ -1465,7 +1484,16 @@ impl HTTPProxy {
 				},
 				matches!(&selected_backend.backend.backend, Backend::Dynamic(_, _)),
 			)
-			.await?;
+			.await
+			.inspect_err(|error| {
+				if matches!(error, ProxyError::StaleAssignment)
+					&& let Some(state) = req
+						.extensions_mut()
+						.get_mut::<http::substrate::SubstrateRequestState>()
+				{
+					state.evict();
+				}
+			})?;
 		let mut resp = ::http::Response::builder()
 			.status(StatusCode::OK)
 			.body(http::Body::empty())
@@ -2782,16 +2810,7 @@ async fn make_backend_call(
 		.get::<http::substrate::SubstrateRequestState>()
 	{
 		*substrate_state = Some(state.clone());
-		let resume = state.resume();
-		let actor_uid = state.actor_uid();
-		let route_duration = state.route_duration();
-		let route_outcome = state.route_outcome();
-		log.add(|l| {
-			l.ate_router_resume = Some(resume);
-			l.ate_actor_uid = actor_uid;
-			l.ate_router_route_duration = Some(route_duration);
-			l.ate_router_outcome = route_outcome;
-		});
+		log.add(|l| record_substrate_selection(state, l));
 	}
 	substrate_selection?;
 
@@ -3557,6 +3576,16 @@ async fn send_backend_call(
 	let response_body_limit = crate::http::response_buffer_limit(&resp);
 	let resp = resp.map(|b| dtrace::TracingBody::maybe_wrap("response", b, response_body_limit));
 	Ok(resp)
+}
+
+fn record_substrate_selection(
+	state: &http::substrate::SubstrateRequestState,
+	log: &mut RequestLog,
+) {
+	log.ate_router_resume = Some(state.resume());
+	log.ate_actor_uid = state.actor_uid();
+	log.ate_router_route_duration = Some(state.route_duration());
+	log.ate_router_outcome = state.route_outcome();
 }
 
 /// Resolves a Substrate actor assignment into an in-process dynamic backend result.
