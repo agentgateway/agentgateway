@@ -317,6 +317,17 @@
             }
           ]
         },
+        "otelAttributeNames": {
+          "description": "Attribute names for request spans, OTLP access logs and the `otel` stdout access log\npreset. Defaults to `legacy`.\n\n`latest` tracks OpenTelemetry semantic conventions v1.45.0 and GenAI semantic conventions\nv0.1.0. While those conventions are in Development status, `latest` follows them as they\nchange, so a later release can rename attributes in `latest`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtelAttributeNames"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "statsAddr": {
           "description": "Stats/metrics server address in the format \"ip:port\", \"localhost:port\", \"unix:/path/to/socket\", or \"off\"",
           "type": [
@@ -1130,6 +1141,26 @@
         }
       },
       "additionalProperties": false
+    },
+    "OtelAttributeNames": {
+      "description": "Attribute names for request spans, OTLP access logs and the `otel` stdout access log preset.",
+      "oneOf": [
+        {
+          "description": "Unprefixed agentgateway names, such as `route`, `grpc.status` and `trace.id`.",
+          "type": "string",
+          "const": "legacy"
+        },
+        {
+          "description": "Both the legacy and the latest names.",
+          "type": "string",
+          "const": "duplicate"
+        },
+        {
+          "description": "agentgateway attributes under `agw.`, and OpenTelemetry semantic convention names where\none exists, such as `rpc.status_code`. Request spans omit `agw.trace.id`, `agw.span.id`,\n`agw.duration` and `agw.error`, which the span itself carries. `agw.duration` is in seconds.\nAlso applies to child spans, such as outbound calls.",
+          "type": "string",
+          "const": "latest"
+        }
+      ]
     },
     "HistogramMode": {
       "oneOf": [

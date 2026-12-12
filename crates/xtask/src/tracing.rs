@@ -10,7 +10,7 @@ pub fn generate_tracing() -> Result<()> {
 	let attributes = runtime.block_on(span_attributes())?;
 
 	let mut markdown = String::from(
-		"# Trace span attributes\n\nAttributes on the request span. An attribute is set only when the request has a value for it.\n",
+		"# Trace span attributes\n\nAttributes on the request span with `otelAttributeNames: latest`. An attribute is set only when the request has a value for it. The legacy name is emitted with `otelAttributeNames: legacy`, the default, and both with `duplicate`.\n",
 	);
 	for kind in [
 		RequestKind::Common,
@@ -25,14 +25,17 @@ pub fn generate_tracing() -> Result<()> {
 		}
 		writeln!(
 			markdown,
-			"\n## {}\n\n| Attribute | Condition |\n| --- | --- |",
+			"\n## {}\n\n| Attribute | Legacy name | Condition |\n| --- | --- | --- |",
 			kind.title()
 		)?;
 		for attribute in group {
 			writeln!(
 				markdown,
-				"| `{}` | {} |",
+				"| `{}` | {} | {} |",
 				attribute.name,
+				attribute
+					.legacy_name
+					.map_or_else(|| "—".to_string(), |name| format!("`{name}`")),
 				attribute.condition.unwrap_or("—")
 			)?;
 		}
