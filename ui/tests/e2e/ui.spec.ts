@@ -879,7 +879,9 @@ test('XDS mode offers Client Setup with models from the config dump', async ({ p
 	await page.goto('/llm/client-setup');
 
 	const nav = page.getByRole('navigation', { name: 'Primary' });
-	await expect(nav.getByRole('link', { name: 'Client Setup' })).toBeVisible();
+	const llmSetup = nav.locator('a[href="/llm/client-setup"]');
+	await expect(llmSetup).toBeVisible();
+	await expect(llmSetup).toHaveAccessibleName('Client Setup');
 	await expect(page.getByText('This page configures the client only')).toBeVisible();
 	await expect(page.getByText('Enter the gateway base URL')).toBeVisible();
 
