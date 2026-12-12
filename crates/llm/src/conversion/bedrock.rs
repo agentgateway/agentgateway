@@ -4,12 +4,10 @@ use std::hash::{Hash, Hasher};
 use agent_core::strng;
 use http::Response;
 use rand::RngExt;
-use tracing::trace;
 
 use crate::AIError;
 use crate::conversion::ir::responses::ReasoningCarrier;
-use crate::types::completions::typed::UsagePromptDetails;
-use crate::types::{bedrock, messages, responses};
+use crate::types::{bedrock, responses};
 
 #[cfg(test)]
 #[path = "bedrock_tests.rs"]
@@ -24,81 +22,6 @@ pub struct BedrockRequest {
 	pub body: Vec<u8>,
 	pub tool_name_map: BedrockToolNameMap,
 	pub namespaces: super::namespace_tools::NamespaceToolMap,
-}
-
-fn reasoning_fields(
-	model: &str,
-	catalog: crate::model_catalog::Catalog<'_>,
-	explicit_budget: Option<u64>,
-	effort: Option<serde_json::Value>,
-	anthropic_effort: Option<messages::typed::ThinkingEffort>,
-) -> Result<(Option<serde_json::Value>, bool), AIError> {
-	let target_model = model.to_ascii_lowercase();
-	let fields = if target_model.contains("gpt-oss") || target_model.contains("deepseek") {
-		effort.map(|effort| serde_json::json!({ "reasoning_effort": effort }))
-	} else if target_model.contains("openai.") {
-		effort.map(|effort| serde_json::json!({ "reasoning": { "effort": effort } }))
-	} else if target_model.contains("amazon.nova-2-") {
-		match effort.filter(|effort| effort.as_str() != Some("none")) {
-			Some(effort) => {
-				if !matches!(effort.as_str(), Some("low" | "medium" | "high")) {
-					return Err(AIError::UnsupportedConversion(strng::literal!(
-						"Nova 2 reasoning_effort must be low, medium, or high"
-					)));
-				}
-				Some(
-					serde_json::json!({ "reasoningConfig": { "type": "enabled", "maxReasoningEffort": effort } }),
-				)
-			},
-			None => None,
-		}
-	} else {
-		return Ok(anthropic_reasoning_fields(
-			model,
-			catalog,
-			explicit_budget,
-			anthropic_effort,
-		));
-	};
-	Ok((fields, false))
-}
-
-fn anthropic_reasoning_fields(
-	model: &str,
-	catalog: crate::model_catalog::Catalog<'_>,
-	explicit_budget: Option<u64>,
-	effort: Option<messages::typed::ThinkingEffort>,
-) -> (Option<serde_json::Value>, bool) {
-	let capabilities = crate::model_catalog::anthropic_thinking_capabilities(model, catalog);
-	if let Some(budget_tokens) = explicit_budget
-		&& capabilities.legacy
-	{
-		return (
-			Some(serde_json::json!({
-				"thinking": { "type": "enabled", "budget_tokens": budget_tokens }
-			})),
-			true,
-		);
-	}
-	if (explicit_budget.is_some() || effort.is_some()) && capabilities.adaptive {
-		return (
-			Some(serde_json::json!({
-				"thinking": { "type": "adaptive" },
-				"output_config": { "effort": effort.unwrap_or(messages::typed::ThinkingEffort::High) }
-			})),
-			false,
-		);
-	}
-	let budget_tokens =
-		explicit_budget.or_else(|| effort.map(crate::types::thinking_budget_for_anthropic_effort));
-	(
-		budget_tokens.map(|budget_tokens| {
-			serde_json::json!({
-				"thinking": { "type": "enabled", "budget_tokens": budget_tokens }
-			})
-		}),
-		budget_tokens.is_some(),
-	)
 }
 
 /// Per-request mapping between client tool names and Bedrock-safe tool names.
@@ -218,7 +141,7 @@ fn responses_output_status(stop_reason: &bedrock::StopReason) -> responses::type
 	}
 }
 
-struct CanonicalImage {
+pub(super) struct CanonicalImage {
 	media_type: String,
 	bytes_base64: String,
 }
@@ -230,7 +153,7 @@ impl CanonicalImage {
 			.filter(|format| !format.is_empty())
 	}
 
-	fn from_data_url(url: &str) -> Result<Self, AIError> {
+	pub(super) fn from_data_url(url: &str) -> Result<Self, AIError> {
 		if !url.starts_with("data:") {
 			return Err(AIError::UnsupportedConversion(strng::literal!(
 				"bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported"
@@ -252,7 +175,10 @@ impl CanonicalImage {
 		})
 	}
 
-	fn from_media_type_and_base64(media_type: &str, bytes_base64: &str) -> Result<Self, AIError> {
+	pub(super) fn from_media_type_and_base64(
+		media_type: &str,
+		bytes_base64: &str,
+	) -> Result<Self, AIError> {
 		let Some(_) = Self::image_format(media_type) else {
 			return Err(AIError::UnsupportedConversion(strng::literal!(
 				"bedrock image inputs must use a non-empty image/* media type"
@@ -264,7 +190,7 @@ impl CanonicalImage {
 		})
 	}
 
-	fn into_bedrock_image_block(self) -> bedrock::ImageBlock {
+	pub(super) fn into_bedrock_image_block(self) -> bedrock::ImageBlock {
 		bedrock::ImageBlock {
 			format: self
 				.media_type
@@ -277,7 +203,7 @@ impl CanonicalImage {
 		}
 	}
 
-	fn into_bedrock_content_block(self) -> bedrock::ContentBlock {
+	pub(super) fn into_bedrock_content_block(self) -> bedrock::ContentBlock {
 		bedrock::ContentBlock::Image(self.into_bedrock_image_block())
 	}
 }
@@ -304,25 +230,6 @@ fn invalid_request_error(bytes: &[u8]) -> Result<bytes::Bytes, AIError> {
 	Ok(bytes::Bytes::from(
 		serde_json::to_vec(&m).map_err(AIError::ResponseMarshal)?,
 	))
-}
-
-impl ReasoningCarrier {
-	fn into_bedrock(self) -> bedrock::ContentBlock {
-		bedrock::ContentBlock::ReasoningContent(match self {
-			Self::Thinking {
-				thinking,
-				signature,
-			} => bedrock::ReasoningContentBlock::Structured {
-				reasoning_text: bedrock::ReasoningText {
-					text: thinking,
-					signature: Some(signature),
-				},
-			},
-			Self::RedactedThinking { data } => bedrock::ReasoningContentBlock::Redacted {
-				redacted_content: data,
-			},
-		})
-	}
 }
 
 impl From<&bedrock::TokenUsage> for super::ProviderUsage {
@@ -662,240 +569,23 @@ pub mod from_embeddings {
 }
 
 pub mod from_completions {
-	use std::cell::RefCell;
-	use std::collections::{HashMap, HashSet};
+	use std::collections::HashMap;
 	use std::time::Instant;
 
-	use agent_core::strng;
 	use agent_http::Body;
 	use bytes::Bytes;
-	use itertools::Itertools;
 	use types::bedrock;
 	use types::completions::typed as completions;
 
 	use super::helpers;
 	use crate::bedrock::Provider;
 	use crate::conversion::ToolCallSource;
-	use crate::conversion::completions::parse_data_url;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
 	use crate::types::completions::typed::UsagePromptDetails;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
 
-	fn push_text_content(
-		out: &mut Vec<bedrock::ContentBlock>,
-		text: &completions::RequestMessageContentPartText,
-		cache_points_used: &mut usize,
-	) {
-		if !text.text.trim().is_empty() {
-			out.push(bedrock::ContentBlock::Text(text.text.clone()));
-		}
-		helpers::insert_cache_point_on_prefix(
-			out,
-			text.prompt_cache_breakpoint.as_ref(),
-			cache_points_used,
-		);
-	}
-
-	fn text_blocks_from_user_content(
-		content: &completions::RequestUserMessageContent,
-		cache_points_used: &mut usize,
-		used_doc_names: &RefCell<HashSet<String>>,
-	) -> Result<Vec<bedrock::ContentBlock>, AIError> {
-		let mut out = Vec::new();
-		match content {
-			completions::RequestUserMessageContent::Text(text) => {
-				if !text.trim().is_empty() {
-					out.push(bedrock::ContentBlock::Text(text.clone()));
-				}
-			},
-			completions::RequestUserMessageContent::Array(parts) => {
-				for part in parts {
-					match part {
-						completions::RequestUserMessageContentPart::Text(text) => {
-							push_text_content(&mut out, text, cache_points_used);
-						},
-						completions::RequestUserMessageContentPart::ImageUrl(image) => {
-							out.push(
-								super::CanonicalImage::from_data_url(&image.image_url.url)?
-									.into_bedrock_content_block(),
-							);
-							helpers::maybe_insert_cache_point(
-								&mut out,
-								image.prompt_cache_breakpoint.as_ref(),
-								cache_points_used,
-							);
-						},
-						completions::RequestUserMessageContentPart::File(file) => {
-							let file_data = file.file.file_data.as_deref().unwrap_or_default();
-							let Some((media_type, data)) = parse_data_url(file_data) else {
-								if let Some(file_id) = file.file.file_id.as_deref() {
-									return Err(AIError::UnsupportedConversion(strng::new(format!(
-										"bedrock path cannot resolve OpenAI file_id ({file_id}); send file.file_data as an inline data: URI"
-									))));
-								}
-								return Err(AIError::UnsupportedConversion(strng::literal!(
-									"file content part requires file.file_data as an inline base64 data: URI"
-								)));
-							};
-							let format = super::from_responses::derive_doc_format(
-								Some(media_type),
-								file.file.filename.as_deref(),
-							)?;
-							// Bedrock requires document names to be unique within a request; track
-							// names already used so repeated filenames (or missing ones) get a
-							// numeric suffix.
-							let mut name =
-								super::from_responses::sanitize_doc_name(file.file.filename.as_deref());
-							{
-								let mut used = used_doc_names.borrow_mut();
-								if !used.insert(name.clone()) {
-									let mut i = 2;
-									name = loop {
-										let candidate = format!("{name} [{i}]");
-										if used.insert(candidate.clone()) {
-											break candidate;
-										}
-										i += 1;
-									};
-								}
-							}
-							out.push(bedrock::ContentBlock::Document(bedrock::DocumentBlock {
-								format: format.to_string(),
-								name,
-								source: bedrock::DocumentSource {
-									bytes: data.to_string(),
-								},
-							}));
-							helpers::maybe_insert_cache_point(
-								&mut out,
-								file.prompt_cache_breakpoint.as_ref(),
-								cache_points_used,
-							);
-						},
-						completions::RequestUserMessageContentPart::InputAudio(_) => {},
-					}
-				}
-			},
-		}
-		Ok(out)
-	}
-
-	fn assistant_content_to_bedrock(
-		msg: &completions::RequestAssistantMessage,
-		tool_name_map: &mut super::BedrockToolNameMap,
-		cache_points_used: &mut usize,
-	) -> Vec<bedrock::ContentBlock> {
-		let mut content = Vec::new();
-		// This Completions path replays signed thinking before text/toolUse blocks.
-		// Anthropic requires the original signature; other Bedrock models can accept
-		// unsigned reasoning, but this path currently omits it.
-		if let Some(signature) = msg.reasoning_signature.as_deref().filter(|s| !s.is_empty()) {
-			content.push(bedrock::ContentBlock::ReasoningContent(
-				bedrock::ReasoningContentBlock::Structured {
-					reasoning_text: bedrock::ReasoningText {
-						text: msg.reasoning_content.clone().unwrap_or_default(),
-						signature: Some(signature.to_string()),
-					},
-				},
-			));
-		}
-		if let Some(content_field) = &msg.content {
-			match content_field {
-				completions::RequestAssistantMessageContent::Text(text) => {
-					if !text.trim().is_empty() {
-						content.push(bedrock::ContentBlock::Text(text.to_string()));
-					}
-				},
-				completions::RequestAssistantMessageContent::Array(parts) => {
-					for part in parts {
-						match part {
-							completions::RequestAssistantMessageContentPart::Text(text) => {
-								push_text_content(&mut content, text, cache_points_used);
-							},
-							completions::RequestAssistantMessageContentPart::Refusal(refusal) => {
-								if !refusal.refusal.trim().is_empty() {
-									content.push(bedrock::ContentBlock::Text(refusal.refusal.clone()));
-								}
-							},
-						}
-					}
-				},
-			}
-		}
-		if let Some(refusal) = &msg.refusal
-			&& !refusal.trim().is_empty()
-		{
-			content.push(bedrock::ContentBlock::Text(refusal.clone()));
-		}
-
-		if let Some(tool_calls) = &msg.tool_calls {
-			for call in tool_calls {
-				match call {
-					completions::MessageToolCalls::Function(call) => {
-						// Converse rejects non-object toolUse.input values, despite input being a document.
-						let input = match serde_json::from_str::<serde_json::Value>(&call.function.arguments) {
-							Ok(serde_json::Value::Object(input)) => serde_json::Value::Object(input),
-							_ => serde_json::json!({}),
-						};
-						content.push(bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
-							tool_use_id: call.id.clone(),
-							name: tool_name_map.register(&call.function.name),
-							input,
-						}));
-					},
-					completions::MessageToolCalls::Custom(call) => {
-						let input = match serde_json::from_str::<serde_json::Value>(&call.custom.input) {
-							Ok(serde_json::Value::Object(input)) => serde_json::Value::Object(input),
-							_ => serde_json::json!({}),
-						};
-						content.push(bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
-							tool_use_id: call.id.clone(),
-							name: tool_name_map.register(&call.custom.name),
-							input,
-						}));
-					},
-				}
-			}
-		}
-		content
-	}
-
-	fn tool_content_to_bedrock(
-		msg: &completions::RequestToolMessage,
-		cache_points_used: &mut usize,
-	) -> Vec<bedrock::ContentBlock> {
-		let mut marked = None;
-		let content = match &msg.content {
-			completions::RequestToolMessageContent::Text(text) => {
-				vec![bedrock::ToolResultContentBlock::Text(text.to_string())]
-			},
-			completions::RequestToolMessageContent::Array(parts) => parts
-				.iter()
-				.map(|part| match part {
-					completions::RequestToolMessageContentPart::Text(text) => {
-						marked = marked.or(text.prompt_cache_breakpoint.as_ref());
-						bedrock::ToolResultContentBlock::Text(text.text.clone())
-					},
-				})
-				.collect(),
-		};
-		if content.is_empty() {
-			return Vec::new();
-		}
-		let mut blocks = vec![bedrock::ContentBlock::ToolResult(
-			bedrock::ToolResultBlock {
-				tool_use_id: msg.tool_call_id.clone(),
-				content,
-				// OpenAI tool messages do not carry explicit success/error status.
-				// Keep this unset rather than asserting success.
-				status: None,
-			},
-		)];
-		helpers::maybe_insert_cache_point(&mut blocks, marked, cache_points_used);
-		blocks
-	}
-
-	/// translate an OpenAI completions request to a Bedrock converse  request
+	/// translate an OpenAI completions request to a Bedrock converse request
 	pub fn translate(
 		req: &types::completions::Request,
 		provider: &Provider,
@@ -924,303 +614,25 @@ pub mod from_completions {
 		prompt_caching: Option<&crate::PromptCachingConfig>,
 		catalog: crate::model_catalog::Catalog<'_>,
 	) -> Result<(bedrock::ConverseRequest, super::BedrockToolNameMap), AIError> {
-		let mut tool_name_map = super::BedrockToolNameMap::default();
-		for tool in req.tools.iter().flatten() {
-			if let completions::Tool::Function(function_tool) = tool {
-				tool_name_map.register(&function_tool.function.name);
-			}
-		}
-		if let Some(completions::ToolChoiceOption::Function(completions::NamedToolChoice {
-			function,
-		})) = &req.tool_choice
-		{
-			tool_name_map.register(&function.name);
-		}
-		for msg in &req.messages {
-			let completions::RequestMessage::Assistant(assistant) = msg else {
-				continue;
-			};
-			for call in assistant
-				.tool_calls
-				.iter()
-				.flat_map(|tool_calls| tool_calls.iter())
-			{
-				match call {
-					completions::MessageToolCalls::Function(call) => {
-						tool_name_map.register(&call.function.name);
-					},
-					completions::MessageToolCalls::Custom(call) => {
-						tool_name_map.register(&call.custom.name);
-					},
-				};
-			}
-		}
-		let mut system_parts = Vec::new();
-		for message in &req.messages {
-			match message {
-				completions::RequestMessage::System(message) => match &message.content {
-					completions::RequestSystemMessageContent::Text(text) => {
-						if !text.trim().is_empty() {
-							system_parts.push((text.clone(), None));
-						}
-					},
-					completions::RequestSystemMessageContent::Array(parts) => {
-						for part in parts {
-							let completions::RequestSystemMessageContentPart::Text(text) = part;
-							if !text.text.trim().is_empty() {
-								system_parts.push((text.text.clone(), text.prompt_cache_breakpoint.as_ref()));
-							} else if let Some((_, marked)) = system_parts.last_mut() {
-								*marked = marked.or(text.prompt_cache_breakpoint.as_ref());
-							}
-						}
-					},
-				},
-				completions::RequestMessage::Developer(message) => match &message.content {
-					completions::RequestDeveloperMessageContent::Text(text) => {
-						if !text.trim().is_empty() {
-							system_parts.push((text.clone(), None));
-						}
-					},
-					completions::RequestDeveloperMessageContent::Array(parts) => {
-						for part in parts {
-							let completions::RequestDeveloperMessageContentPart::Text(text) = part;
-							if !text.text.trim().is_empty() {
-								system_parts.push((text.text.clone(), text.prompt_cache_breakpoint.as_ref()));
-							} else if let Some((_, marked)) = system_parts.last_mut() {
-								*marked = marked.or(text.prompt_cache_breakpoint.as_ref());
-							}
-						}
-					},
-				},
-				_ => {},
-			}
-		}
-		let mut cache_points_used = 0;
-		let used_doc_names = RefCell::new(HashSet::<String>::new());
-		let has_explicit_system_cache = system_parts.iter().any(|(_, marked)| marked.is_some());
-		let system_content = if system_parts.is_empty() {
-			None
-		} else if has_explicit_system_cache {
-			let mut blocks = Vec::new();
-			for (text, marked) in &system_parts {
-				blocks.push(bedrock::SystemContentBlock::Text { text: text.clone() });
-				helpers::maybe_insert_cache_point(&mut blocks, *marked, &mut cache_points_used);
-			}
-			Some(blocks)
-		} else {
-			Some(vec![bedrock::SystemContentBlock::Text {
-				text: system_parts
-					.iter()
-					.map(|(text, _)| text.as_str())
-					.collect::<Vec<_>>()
-					.join("\n"),
-			}])
-		};
-
-		let inference_config = bedrock::InferenceConfiguration {
-			max_tokens: req.max_tokens(),
-			temperature: req.temperature,
-			top_p: req.top_p,
-			stop_sequences: req.stop_sequence(),
-		};
-		let top_k = req.vendor_extensions.top_k;
-
-		let tool_choice = match req.tool_choice {
-			Some(completions::ToolChoiceOption::Function(completions::NamedToolChoice { function })) => {
-				Some(bedrock::ToolChoice::Tool {
-					name: tool_name_map.register(&function.name),
-				})
+		let mut dropped = ir::Drops::logged("completions request fields not sent to bedrock");
+		let mut request = req.into_ir(&mut dropped)?;
+		helpers::effort_beside_budget(&mut request, &model_id, catalog);
+		request.model = Some(model_id);
+		let mut tool_names = super::BedrockToolNameMap::default();
+		let mut converse = bedrock::ConverseRequest::from_ir(
+			request,
+			ir::bedrock::request::RequestContext {
+				provider,
+				headers,
+				catalog,
+				tool_names: &mut tool_names,
+				dropped: &mut dropped,
 			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Auto)) => {
-				Some(bedrock::ToolChoice::Auto {})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Required)) => {
-				Some(bedrock::ToolChoice::Any {})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::None)) => None,
-			_ => None,
-		};
-		let tools = req.tools.map(|tools| {
-			tools
-				.into_iter()
-				.filter_map(|tool| match tool {
-					completions::Tool::Function(function_tool) => {
-						let tool_spec = bedrock::ToolSpecification {
-							name: tool_name_map.register(&function_tool.function.name),
-							description: function_tool.function.description,
-							input_schema: function_tool
-								.function
-								.parameters
-								.map(bedrock::ToolInputSchema::Json),
-						};
-
-						Some(bedrock::Tool::ToolSpec(tool_spec))
-					},
-					_ => {
-						tracing::warn!("Unsupported tool type in Bedrock conversion");
-						None
-					},
-				})
-				.collect_vec()
-		});
-		let tool_config = tools
-			.filter(|tools| !tools.is_empty())
-			.map(|tools| bedrock::ToolConfiguration { tools, tool_choice });
-
-		let mut messages = Vec::new();
-		for msg in &req.messages {
-			let msg = match msg {
-				completions::RequestMessage::System(_) | completions::RequestMessage::Developer(_) => None,
-				completions::RequestMessage::User(user) => {
-					let content =
-						text_blocks_from_user_content(&user.content, &mut cache_points_used, &used_doc_names)?;
-					(!content.is_empty()).then_some(bedrock::Message {
-						role: bedrock::Role::User,
-						content,
-					})
-				},
-				completions::RequestMessage::Assistant(assistant) => {
-					let content =
-						assistant_content_to_bedrock(assistant, &mut tool_name_map, &mut cache_points_used);
-					(!content.is_empty()).then_some(bedrock::Message {
-						role: bedrock::Role::Assistant,
-						content,
-					})
-				},
-				completions::RequestMessage::Tool(tool_result) => {
-					let content = tool_content_to_bedrock(tool_result, &mut cache_points_used);
-					(!content.is_empty()).then_some(bedrock::Message {
-						role: bedrock::Role::User,
-						content,
-					})
-				},
-				completions::RequestMessage::Function(function) => function
-					.content
-					.as_ref()
-					.filter(|s| !s.trim().is_empty())
-					.map(|s| bedrock::Message {
-						role: bedrock::Role::User,
-						content: vec![bedrock::ContentBlock::Text(s.clone())],
-					}),
-			};
-			if let Some(msg) = msg {
-				helpers::push_or_merge_message(&mut messages, msg);
-			}
-		}
-
-		// Build guardrail configuration if specified
-		let guardrail_config = if let (Some(identifier), Some(version)) =
-			(&provider.guardrail_identifier, &provider.guardrail_version)
-		{
-			Some(bedrock::GuardrailConfiguration {
-				guardrail_identifier: identifier.to_string(),
-				guardrail_version: version.to_string(),
-				trace: Some("enabled".to_string()),
-			})
-		} else {
-			None
-		};
-
-		// x-bedrock-metadata is an explicit Bedrock requestMetadata escape hatch. Forward it
-		// unchanged so Bedrock, not the gateway, rejects operator-supplied invalid values.
-		let metadata = super::helpers::extract_metadata_from_headers(headers).unwrap_or_default();
-		let metadata = if metadata.is_empty() {
-			None
-		} else {
-			Some(metadata)
-		};
-
-		let effort = req
-			.reasoning_effort
-			.as_ref()
-			.and_then(crate::types::anthropic_effort_for_reasoning_effort);
-		let (mut additional_model_request_fields, manual_thinking) = super::reasoning_fields(
-			&model_id,
-			catalog,
-			req.vendor_extensions.thinking_budget_tokens,
-			req
-				.reasoning_effort
-				.as_ref()
-				.map(|effort| serde_json::json!(effort)),
-			effort,
 		)?;
-		// Anthropic manual thinking is incompatible with custom sampling parameters.
-		if !manual_thinking && let Some(top_k) = top_k {
-			additional_model_request_fields
-				.get_or_insert_with(|| serde_json::json!({}))
-				.as_object_mut()
-				.expect("additional model request fields must be a JSON object")
-				.insert("top_k".to_string(), top_k.into());
-		}
-		let output_config = req
-			.response_format
-			.as_ref()
-			.and_then(completions_response_format_to_bedrock_output_config);
-
-		let mut bedrock_request = bedrock::ConverseRequest {
-			model_id,
-			messages,
-			system: system_content,
-			inference_config: Some(inference_config),
-			output_config,
-			tool_config,
-			guardrail_config,
-			additional_model_request_fields,
-			prompt_variables: None,
-			additional_model_response_field_paths: None,
-			request_metadata: metadata,
-			performance_config: None,
-			service_tier: req
-				.service_tier
-				.as_ref()
-				.and_then(|tier| helpers::service_tier_from_openai(tier.as_str())),
-		};
 		if let Some(caching) = prompt_caching {
-			helpers::apply_prompt_caching(&mut bedrock_request, caching);
+			helpers::apply_prompt_caching(&mut converse, caching);
 		}
-		helpers::ensure_tool_config_for_history(&mut bedrock_request);
-
-		Ok((bedrock_request, tool_name_map))
-	}
-
-	fn completions_response_format_to_bedrock_output_config(
-		response_format: &completions::ResponseFormat,
-	) -> Option<bedrock::OutputConfig> {
-		let (name, description, schema) = match response_format {
-			completions::ResponseFormat::Text => return None,
-			completions::ResponseFormat::JsonObject => (
-				None,
-				None,
-				std::borrow::Cow::Owned(
-					serde_json::json!({ "type": "object", "additionalProperties": true }),
-				),
-			),
-			completions::ResponseFormat::JsonSchema { json_schema } => (
-				Some(json_schema.name.clone()),
-				json_schema.description.clone(),
-				std::borrow::Cow::Borrowed(&json_schema.schema),
-			),
-		};
-
-		let Ok(schema_json) = serde_json::to_string(schema.as_ref()) else {
-			tracing::warn!(
-				"Dropping structured output for Bedrock conversion: schema is not serializable"
-			);
-			return None;
-		};
-
-		Some(bedrock::OutputConfig {
-			text_format: Some(bedrock::OutputFormat {
-				r#type: bedrock::OutputFormatType::JsonSchema,
-				structure: bedrock::OutputFormatStructure {
-					json_schema: bedrock::JsonSchemaDefinition {
-						schema: schema_json,
-						name,
-						description,
-					},
-				},
-			}),
-		})
+		Ok((converse, tool_names))
 	}
 
 	pub fn translate_response(
@@ -1232,7 +644,16 @@ pub mod from_completions {
 			.map_err(logged_response_parsing(bytes))?;
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
-		let openai = translate_response_internal(resp, model, tool_name_map)?;
+		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to completions");
+		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+			id: format!("bedrock-{}", chrono::Utc::now().timestamp_millis()),
+			model,
+			tool_names: tool_name_map,
+			dropped: &mut dropped,
+		})?;
+		let Ok(mut openai) = completions::Response::from_ir(reply, &mut dropped);
+		// A Chat Completions reply always carries usage, with zero counts when Bedrock reports none.
+		openai.usage.get_or_insert_default();
 		let passthrough = json::convert::<_, types::completions::Response>(&openai)
 			.map_err(AIError::ResponseParsing)?;
 		Ok(Box::new(super::super::ProviderResponse {
@@ -1242,15 +663,6 @@ pub mod from_completions {
 			finish_reasons,
 			tool_calls: ToolCallSource::ClientResponse,
 		}))
-	}
-
-	fn translate_response_internal(
-		resp: bedrock::ConverseResponse,
-		model: &str,
-		tool_name_map: Option<&super::BedrockToolNameMap>,
-	) -> Result<types::completions::typed::Response, AIError> {
-		let adapter = super::ConverseResponseAdapter::from_response(resp, model)?;
-		Ok(adapter.to_completions(tool_name_map))
 	}
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
@@ -1537,11 +949,9 @@ pub mod from_completions {
 }
 
 pub mod from_messages {
-	use std::cell::RefCell;
 	use std::collections::{HashMap, HashSet};
 	use std::time::Instant;
 
-	use agent_core::strng;
 	use agent_http::Body;
 	use base64::Engine;
 	use bytes::Bytes;
@@ -1551,6 +961,7 @@ pub mod from_messages {
 	use super::helpers;
 	use crate::bedrock::Provider;
 	use crate::conversion::ToolCallSource;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
 
@@ -1577,654 +988,25 @@ pub mod from_messages {
 	}
 
 	pub(super) fn translate_internal(
-		mut req: messages::Request,
+		req: messages::Request,
 		provider: &Provider,
 		headers: Option<&http::HeaderMap>,
 		catalog: crate::model_catalog::Catalog<'_>,
 	) -> Result<(bedrock::ConverseRequest, super::BedrockToolNameMap), AIError> {
-		let capabilities = crate::model_catalog::anthropic_thinking_capabilities(&req.model, catalog);
-		if capabilities.adaptive
-			&& !capabilities.legacy
-			&& let Some(messages::ThinkingInput::Enabled { display, .. }) = req.thinking
-		{
-			req.thinking = Some(messages::ThinkingInput::Adaptive { display });
-			req
-				.output_config
-				.get_or_insert_default()
-				.effort
-				.get_or_insert(messages::ThinkingEffort::High);
-		}
-		if matches!(req.thinking, Some(messages::ThinkingInput::Disabled {})) {
-			// Always-on models reject `disabled`; omitting `thinking` is the documented remedy.
-			if capabilities.always_on {
-				req.thinking = None;
-			// Between-tools models turn thinking off with `between_tools` instead of `disabled`.
-			} else if capabilities.between_tools {
-				req.thinking = Some(messages::ThinkingInput::BetweenTools {});
-			}
-		}
-		let mut tool_name_map = super::BedrockToolNameMap::default();
-		for tool in req.tools.iter().flatten() {
-			tool_name_map.register(tool.name());
-		}
-		if let Some(messages::ToolChoice::Tool { name, .. }) = &req.tool_choice {
-			tool_name_map.register(name);
-		}
-		for msg in &req.messages {
-			for block in &msg.content {
-				if let messages::ContentBlock::ToolUse { name, .. } = block {
-					tool_name_map.register(name);
-				}
-			}
-		}
-		let mut cache_points_used = 0;
-		let used_doc_names = RefCell::new(HashSet::<String>::new());
-		// Converse placement note (AWS docs):
-		// - Anthropic-specific params are sent via additionalModelRequestFields for Converse:
-		//   https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference-call.html
-		//   https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html
-		// - Adaptive thinking knob is thinking.type = "adaptive":
-		//   https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
-		// - Effort knob is output_config.effort in Anthropic request shape:
-		//   https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-request-response.html
-		let requested_thinking = req.thinking.as_ref();
-		let requested_output_config = req.output_config.as_ref();
-		let output_config = requested_output_config
-			.and_then(|cfg| cfg.format.as_ref())
-			.and_then(messages_output_format_to_bedrock_output_config);
-		let requested_output_config_json = requested_output_config.and_then(|cfg| {
-			let mut output_config = serde_json::Map::new();
-			if let Some(effort) = cfg.effort {
-				output_config.insert("effort".to_string(), serde_json::json!(effort));
-			}
-			if output_config.is_empty() {
-				// Preserve an explicitly empty output_config when present in the input request.
-				if cfg.format.is_none() {
-					Some(serde_json::Value::Object(output_config))
-				} else {
-					None
-				}
-			} else {
-				Some(serde_json::Value::Object(output_config))
-			}
-		});
-
-		// Bedrock applies strict inference constraints only to explicit extended thinking.
-		let thinking_enabled = requested_thinking
-			.is_some_and(|thinking| matches!(thinking, messages::ThinkingInput::Enabled { .. }));
-
-		// Prepare typed tools before messages so definitions keep priority if a previous tool-use
-		// name would otherwise collide. Cache points are inserted later in their original order.
-		let pending_tool_config = if let Some(tools) = req.tools {
-			let mut bedrock_tools: Vec<(bedrock::Tool, Option<messages::CacheControlEphemeral>)> =
-				Vec::with_capacity(tools.len());
-			for tool in tools {
-				let messages::Tool::Custom(tool) = tool else {
-					if let Some((_, marked)) = bedrock_tools.last_mut()
-						&& marked.is_none()
-					{
-						*marked = tool.cache_control().cloned();
-					}
-					// Bedrock's Converse API has no native equivalent of an Anthropic server tool
-					// (e.g. web_search_20250305) executing upstream of the model. Drop it rather
-					// than fail the whole request; the model just won't see this tool offered.
-					tracing::debug!("Unsupported server tool in Bedrock conversion: {:?}", tool);
-					continue;
-				};
-				bedrock_tools.push((
-					bedrock::Tool::ToolSpec(bedrock::ToolSpecification {
-						name: tool_name_map.register(&tool.name),
-						description: tool.description,
-						input_schema: Some(bedrock::ToolInputSchema::Json(tool.input_schema)),
-					}),
-					tool.cache_control,
-				));
-			}
-
-			if bedrock_tools.is_empty() {
-				None
-			} else {
-				// Forward tool_choice as-is. Extended thinking only allows `auto`/`none`, so forced
-				// tool use is left for Bedrock to reject, as the Anthropic API does.
-				let tool_choice = match req.tool_choice {
-					Some(messages::ToolChoice::Auto { .. }) => Some(bedrock::ToolChoice::Auto {}),
-					Some(messages::ToolChoice::Any { .. }) => Some(bedrock::ToolChoice::Any {}),
-					Some(messages::ToolChoice::Tool { name, .. }) => Some(bedrock::ToolChoice::Tool {
-						name: tool_name_map.register(&name),
-					}),
-					Some(messages::ToolChoice::None {}) | None => None,
-				};
-
-				Some((bedrock_tools, tool_choice))
-			}
-		} else {
-			None
-		};
-
-		// Convert system prompt to Bedrock format with cache point insertion
-		// Note: Anthropic MessagesRequest.system is Option<SystemPrompt>, Bedrock wants Option<Vec<SystemContentBlock>>
-		let mut system_content = req.system.as_ref().map(|sys| {
-			let mut result = Vec::new();
-			match sys {
-				messages::SystemPrompt::Text(text) => {
-					result.push(bedrock::SystemContentBlock::Text { text: text.clone() });
-				},
-				messages::SystemPrompt::Blocks(blocks) => {
-					// Convert Anthropic system blocks to Bedrock system blocks with cache points
-					for block in blocks {
-						match block {
-							messages::SystemContentBlock::Text {
-								text,
-								cache_control,
-							} => {
-								result.push(bedrock::SystemContentBlock::Text { text: text.clone() });
-								// Insert cache point if this block has cache_control
-								helpers::maybe_insert_cache_point(
-									&mut result,
-									cache_control.as_ref(),
-									&mut cache_points_used,
-								);
-							},
-						}
-					}
-				},
-			}
-			result
-		});
-
-		// Convert typed Anthropic messages to Bedrock messages
-		let mut messages: Vec<bedrock::Message> = Vec::new();
-		// Mid-conversation system messages waiting to be placed after the next tool results.
-		let mut pending_reminders = Vec::new();
-		for msg in req.messages {
-			let role = match msg.role {
-				messages::Role::Assistant => bedrock::Role::Assistant,
-				messages::Role::User => bedrock::Role::User,
-				// Converse has no mid-conversation system role. Hoisting these into `system` would change the
-				// cached prefix ahead of every message, so render them in place as user reminders instead.
-				messages::Role::System if !messages.is_empty() => {
-					let mut reminder = Vec::new();
-					for block in msg.content {
-						if let messages::ContentBlock::Text(messages::ContentTextBlock {
-							text,
-							cache_control,
-							..
-						}) = block
-						{
-							reminder.push(bedrock::ContentBlock::Text(format!(
-								"<system-reminder>\n{text}\n</system-reminder>"
-							)));
-							helpers::maybe_insert_cache_point(
-								&mut reminder,
-								cache_control.as_ref(),
-								&mut cache_points_used,
-							);
-						}
-					}
-					// Tool results must directly follow their tool use, so defer the reminder until after them.
-					let awaiting_tool_results = messages.last().is_some_and(|m| {
-						m.role == bedrock::Role::Assistant
-							&& m
-								.content
-								.iter()
-								.any(|b| matches!(b, bedrock::ContentBlock::ToolUse(_)))
-					});
-					if awaiting_tool_results {
-						pending_reminders.extend(reminder);
-					} else if !reminder.is_empty() {
-						helpers::push_or_merge_message(
-							&mut messages,
-							bedrock::Message {
-								role: bedrock::Role::User,
-								content: reminder,
-							},
-						);
-					}
-					continue;
-				},
-				messages::Role::System => {
-					for block in msg.content {
-						if let messages::ContentBlock::Text(messages::ContentTextBlock {
-							text,
-							cache_control,
-							..
-						}) = block
-						{
-							let system_content = system_content.get_or_insert_with(Vec::new);
-							system_content.push(bedrock::SystemContentBlock::Text { text });
-							helpers::maybe_insert_cache_point(
-								system_content,
-								cache_control.as_ref(),
-								&mut cache_points_used,
-							);
-						}
-					}
-					continue;
-				},
-			};
-
-			// Convert ContentBlocks from Anthropic → Bedrock, inserting cache points
-			let mut content = Vec::with_capacity(msg.content.len() * 2);
-			for block in msg.content {
-				let (bedrock_block, cache_control) = match block {
-					messages::ContentBlock::Text(messages::ContentTextBlock {
-						text,
-						cache_control,
-						..
-					}) => (bedrock::ContentBlock::Text(text), cache_control),
-					messages::ContentBlock::Image(messages::ContentImageBlock {
-						source,
-						cache_control,
-					}) => {
-						if let Some(media_type) = source.get("media_type").and_then(|v| v.as_str())
-							&& let Some(data) = source.get("data").and_then(|v| v.as_str())
-						{
-							(
-								super::CanonicalImage::from_media_type_and_base64(media_type, data)?
-									.into_bedrock_content_block(),
-								cache_control,
-							)
-						} else {
-							return Err(AIError::UnsupportedConversion(strng::literal!(
-								"bedrock image source must be base64 (media_type + data); URL image sources are unsupported"
-							)));
-						}
-					},
-					messages::ContentBlock::ToolUse {
-						id,
-						name,
-						input,
-						cache_control,
-					} => (
-						bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
-							tool_use_id: id,
-							name: tool_name_map.register(&name),
-							input,
-						}),
-						cache_control,
-					),
-					messages::ContentBlock::ToolResult {
-						tool_use_id,
-						content: tool_content,
-						is_error,
-						cache_control,
-					} => {
-						// Bedrock only supports top-level checkpoints. Use the last supported nested
-						// marker after the whole result unless the result has its own marker.
-						let mut nested_cache_control = None;
-						let bedrock_content = match tool_content {
-							messages::ToolResultContent::Text(text) => {
-								vec![bedrock::ToolResultContentBlock::Text(text)]
-							},
-							messages::ToolResultContent::Array(parts) => parts
-								.into_iter()
-								.filter_map(|part| match part {
-									messages::ToolResultContentPart::Text {
-										text,
-										cache_control,
-										..
-									} => {
-										nested_cache_control = cache_control.or(nested_cache_control.take());
-										Some(bedrock::ToolResultContentBlock::Text(text))
-									},
-									messages::ToolResultContentPart::Image {
-										source,
-										cache_control,
-									} => {
-										nested_cache_control = cache_control.or(nested_cache_control.take());
-										if let Some(media_type) = source.get("media_type").and_then(|v| v.as_str())
-											&& let Some(data) = source.get("data").and_then(|v| v.as_str())
-											&& let Ok(image) =
-												super::CanonicalImage::from_media_type_and_base64(media_type, data)
-										{
-											Some(bedrock::ToolResultContentBlock::Image(
-												image.into_bedrock_image_block(),
-											))
-										} else {
-											None
-										}
-									},
-									messages::ToolResultContentPart::ToolReference {
-										tool_name,
-										cache_control,
-									} => {
-										nested_cache_control = cache_control.or(nested_cache_control.take());
-										Some(bedrock::ToolResultContentBlock::Text(tool_name))
-									},
-									messages::ToolResultContentPart::Document { cache_control, .. }
-									| messages::ToolResultContentPart::SearchResult { cache_control, .. } => {
-										nested_cache_control = cache_control.or(nested_cache_control.take());
-										None
-									},
-									messages::ToolResultContentPart::Unknown => None,
-								})
-								.collect(),
-						};
-
-						let status = is_error.map(|is_err| match is_err {
-							true => bedrock::ToolResultStatus::Error,
-							false => bedrock::ToolResultStatus::Success,
-						});
-
-						(
-							bedrock::ContentBlock::ToolResult(bedrock::ToolResultBlock {
-								tool_use_id,
-								content: bedrock_content,
-								status,
-							}),
-							cache_control.or(nested_cache_control),
-						)
-					},
-					messages::ContentBlock::Thinking { signature, .. } if signature.is_empty() => continue,
-					messages::ContentBlock::Thinking {
-						thinking,
-						signature,
-					} => (
-						bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Structured {
-							reasoning_text: bedrock::ReasoningText {
-								text: thinking,
-								signature: Some(signature),
-							},
-						}),
-						None,
-					),
-					messages::ContentBlock::RedactedThinking { data } => (
-						bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Redacted {
-							redacted_content: data,
-						}),
-						None,
-					),
-					messages::ContentBlock::Document(messages::ContentDocumentBlock {
-						source,
-						cache_control,
-						title,
-						..
-					}) => {
-						let base64_source = (source.get("type").and_then(|v| v.as_str()) == Some("base64"))
-							.then(|| {
-								let media_type = source.get("media_type").and_then(|v| v.as_str())?;
-								let data = source.get("data").and_then(|v| v.as_str())?;
-								Some((media_type, data))
-							})
-							.flatten();
-						let Some((media_type, data)) = base64_source else {
-							// Other document source types (text, url, content) aren't supported by
-							// Bedrock Converse. Keep the breakpoint on the retained prefix when dropping.
-							helpers::insert_cache_point_on_retained_prefix(
-								&mut content,
-								&mut messages,
-								system_content.as_mut(),
-								cache_control.as_ref(),
-								&mut cache_points_used,
-							);
-							continue;
-						};
-						let format =
-							super::from_responses::derive_doc_format(Some(media_type), title.as_deref())?;
-						// Bedrock requires document names to be unique within a request; track
-						// names already used so repeated titles (or missing ones) get a numeric
-						// suffix.
-						let mut name = super::from_responses::sanitize_doc_name(title.as_deref());
-						{
-							let mut used = used_doc_names.borrow_mut();
-							if !used.insert(name.clone()) {
-								let mut i = 2;
-								name = loop {
-									let candidate = format!("{name} [{i}]");
-									if used.insert(candidate.clone()) {
-										break candidate;
-									}
-									i += 1;
-								};
-							}
-						}
-						(
-							bedrock::ContentBlock::Document(bedrock::DocumentBlock {
-								format: format.to_string(),
-								name,
-								source: bedrock::DocumentSource {
-									bytes: data.to_string(),
-								},
-							}),
-							cache_control,
-						)
-					},
-					messages::ContentBlock::SearchResult(messages::ContentSearchResultBlock {
-						cache_control,
-						..
-					})
-					| messages::ContentBlock::WebSearchToolResult { cache_control, .. }
-					| messages::ContentBlock::ServerToolUse { cache_control, .. } => {
-						// Keep the breakpoint on the retained prefix when dropping unsupported content.
-						helpers::insert_cache_point_on_retained_prefix(
-							&mut content,
-							&mut messages,
-							system_content.as_mut(),
-							cache_control.as_ref(),
-							&mut cache_points_used,
-						);
-						continue;
-					},
-					messages::ContentBlock::Unknown => continue,
-				};
-
-				content.push(bedrock_block);
-
-				helpers::maybe_insert_cache_point(
-					&mut content,
-					cache_control.as_ref(),
-					&mut cache_points_used,
-				);
-			}
-
-			if !pending_reminders.is_empty() {
-				if role == bedrock::Role::User {
-					content.append(&mut pending_reminders);
-				} else {
-					helpers::push_or_merge_message(
-						&mut messages,
-						bedrock::Message {
-							role: bedrock::Role::User,
-							content: std::mem::take(&mut pending_reminders),
-						},
-					);
-				}
-			}
-			if !content.is_empty() {
-				helpers::push_or_merge_message(&mut messages, bedrock::Message { role, content });
-			}
-		}
-		if !pending_reminders.is_empty() {
-			helpers::push_or_merge_message(
-				&mut messages,
-				bedrock::Message {
-					role: bedrock::Role::User,
-					content: pending_reminders,
-				},
-			);
-		}
-
-		// Build inference config from typed fields
-		let inference_config = bedrock::InferenceConfiguration {
-			max_tokens: req.max_tokens,
-			// Extended thinking requires temperature/top_p/top_k to be unset.
-			temperature: if thinking_enabled {
-				None
-			} else {
-				req.temperature
+		let mut dropped = ir::Drops::logged("messages request fields not sent to bedrock");
+		let request = req.into_ir(&mut dropped)?;
+		let mut tool_names = super::BedrockToolNameMap::default();
+		let converse = bedrock::ConverseRequest::from_ir(
+			request,
+			ir::bedrock::request::RequestContext {
+				provider,
+				headers,
+				catalog,
+				tool_names: &mut tool_names,
+				dropped: &mut dropped,
 			},
-			top_p: if thinking_enabled { None } else { req.top_p },
-			stop_sequences: req.stop_sequences,
-		};
-		let top_k = if thinking_enabled { None } else { req.top_k };
-
-		let tool_config = pending_tool_config.map(|(tools, tool_choice)| {
-			let mut bedrock_tools = Vec::with_capacity(tools.len() * 2);
-			for (tool, cache_control) in tools {
-				bedrock_tools.push(tool);
-				helpers::maybe_insert_cache_point(
-					&mut bedrock_tools,
-					cache_control.as_ref(),
-					&mut cache_points_used,
-				);
-			}
-			bedrock::ToolConfiguration {
-				tools: bedrock_tools,
-				tool_choice,
-			}
-		});
-
-		// Build Anthropic model-specific fields under Converse's additionalModelRequestFields.
-		let mut additional_fields = requested_thinking.map(|thinking| {
-			let (mut thinking_json, display) = match thinking {
-				messages::ThinkingInput::Enabled {
-					budget_tokens,
-					display,
-				} => (
-					serde_json::json!({
-						"type": "enabled",
-						"budget_tokens": budget_tokens
-					}),
-					display.as_deref(),
-				),
-				messages::ThinkingInput::Disabled {} => (
-					serde_json::json!({
-						"type": "disabled"
-					}),
-					None,
-				),
-				messages::ThinkingInput::Adaptive { display } => (
-					serde_json::json!({
-						"type": "adaptive"
-					}),
-					display.as_deref(),
-				),
-				messages::ThinkingInput::BetweenTools {} => (
-					serde_json::json!({
-						"type": "between_tools"
-					}),
-					None,
-				),
-			};
-			if let Some(display) = display {
-				thinking_json["display"] = serde_json::json!(display);
-			}
-			serde_json::json!({ "thinking": thinking_json })
-		});
-		let mut upsert_additional_field = |key: &str, value: serde_json::Value| {
-			let fields =
-				additional_fields.get_or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-			fields
-				.as_object_mut()
-				.expect("additional model request fields must be a JSON object")
-				.insert(key.to_string(), value);
-		};
-
-		if let Some(top_k) = top_k {
-			upsert_additional_field("top_k", top_k.into());
-		}
-
-		// Preserve the Anthropic fast-mode request.
-		if let Some(speed) = &req.speed {
-			upsert_additional_field("speed", String::from(speed.clone()).into());
-		}
-
-		// Preserve explicit output_config in Anthropic's model-specific envelope.
-		if let Some(output_config) = requested_output_config_json {
-			upsert_additional_field("output_config", output_config);
-		}
-
-		let required_beta =
-			(req.speed == Some(messages::Speed::Fast)).then_some(crate::anthropic::FAST_MODE_BETA);
-		let betas = helpers::converse_betas(headers, required_beta);
-		if !betas.is_empty() {
-			upsert_additional_field("anthropic_beta", betas.into());
-		}
-
-		// Build guardrail configuration if provider has it configured
-		let guardrail_config = if let (Some(identifier), Some(version)) =
-			(&provider.guardrail_identifier, &provider.guardrail_version)
-		{
-			Some(bedrock::GuardrailConfiguration {
-				guardrail_identifier: identifier.to_string(),
-				guardrail_version: version.to_string(),
-				trace: Some("enabled".to_string()),
-			})
-		} else {
-			None
-		};
-
-		if let Some(metadata) = req.metadata.map(|m| m.fields)
-			&& !metadata.is_empty()
-		{
-			// Anthropic metadata is opaque to Bedrock requestMetadata validation. Preserve it
-			// in the Anthropic model request envelope instead of dropping provider-specific data.
-			upsert_additional_field("metadata", serde_json::json!(metadata));
-		}
-
-		// x-bedrock-metadata is an explicit Bedrock requestMetadata escape hatch. Forward it
-		// unchanged so Bedrock, not the gateway, rejects operator-supplied invalid values.
-		let metadata = helpers::extract_metadata_from_headers(headers).unwrap_or_default();
-		let metadata = if metadata.is_empty() {
-			None
-		} else {
-			Some(metadata)
-		};
-
-		if let Some((last, earlier)) = messages.split_last_mut() {
-			helpers::insert_cache_point_on_retained_prefix(
-				&mut last.content,
-				earlier,
-				system_content.as_mut(),
-				req.cache_control.as_ref(),
-				&mut cache_points_used,
-			);
-		}
-
-		let mut bedrock_request = bedrock::ConverseRequest {
-			model_id: req.model,
-			messages,
-			system: system_content,
-			inference_config: Some(inference_config),
-			output_config,
-			tool_config,
-			guardrail_config,
-			additional_model_request_fields: additional_fields,
-			prompt_variables: None,
-			additional_model_response_field_paths: None,
-			request_metadata: metadata,
-			performance_config: None,
-			service_tier: None,
-		};
-		helpers::ensure_tool_config_for_history(&mut bedrock_request);
-		Ok((bedrock_request, tool_name_map))
-	}
-
-	fn messages_output_format_to_bedrock_output_config(
-		format: &messages::OutputFormat,
-	) -> Option<bedrock::OutputConfig> {
-		let schema = match format {
-			messages::OutputFormat::JsonSchema { schema } => schema,
-		};
-		let Ok(schema_json) = serde_json::to_string(schema) else {
-			tracing::warn!(
-				"Dropping output_config.format for Bedrock conversion: schema is not serializable"
-			);
-			return None;
-		};
-
-		Some(bedrock::OutputConfig {
-			text_format: Some(bedrock::OutputFormat {
-				r#type: bedrock::OutputFormatType::JsonSchema,
-				structure: bedrock::OutputFormatStructure {
-					json_schema: bedrock::JsonSchemaDefinition {
-						schema: schema_json,
-						name: None,
-						description: None,
-					},
-				},
-			}),
-		})
+		)?;
+		Ok((converse, tool_names))
 	}
 
 	pub fn translate_response(
@@ -2236,9 +1018,23 @@ pub mod from_messages {
 			.map_err(logged_response_parsing(bytes))?;
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
-		let openai = translate_response_internal(resp, model, tool_name_map)?;
-		let passthrough =
-			json::convert::<_, types::messages::Response>(&openai).map_err(AIError::ResponseParsing)?;
+		// The IR keeps no cache write lifetimes, so they come straight from the Bedrock usage.
+		let cache_creation = resp.usage.as_ref().and_then(helpers::cache_creation);
+		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to messages");
+		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+			id: helpers::generate_anthropic_message_id(),
+			model,
+			tool_names: tool_name_map,
+			dropped: &mut dropped,
+		})?;
+		// Bedrock tool input is already JSON, so it goes to the client as sent.
+		let options = ir::messages::reply::ReplyOptions {
+			keep_unparsed_tool_input: true,
+		};
+		let Ok(mut anthropic) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));
+		anthropic.usage.cache_creation = cache_creation;
+		let passthrough = json::convert::<_, types::messages::Response>(&anthropic)
+			.map_err(AIError::ResponseParsing)?;
 		Ok(Box::new(super::super::ProviderResponse {
 			response: passthrough,
 			usage: provider_usage,
@@ -2246,15 +1042,6 @@ pub mod from_messages {
 			finish_reasons,
 			tool_calls: ToolCallSource::ClientResponse,
 		}))
-	}
-
-	fn translate_response_internal(
-		resp: bedrock::ConverseResponse,
-		model: &str,
-		tool_name_map: Option<&super::BedrockToolNameMap>,
-	) -> Result<types::messages::typed::MessagesResponse, AIError> {
-		let adapter = super::ConverseResponseAdapter::from_response(resp, model)?;
-		adapter.to_anthropic(tool_name_map)
 	}
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
@@ -2599,14 +1386,13 @@ pub mod from_messages {
 }
 
 pub mod from_responses {
-	use std::collections::{HashMap, HashSet};
+	use std::collections::HashMap;
 	use std::time::Instant;
 
 	use agent_core::strng;
 	use agent_http::Body;
 	use base64::Engine;
 	use bytes::Bytes;
-	use helpers::*;
 	use rand::RngExt;
 	use responses::{
 		AssistantRole, FunctionToolCall, IncompleteDetails, InputTokenDetails, OutputContent,
@@ -2623,7 +1409,7 @@ pub mod from_responses {
 	use super::{ReasoningCarrier, helpers, responses_output_status};
 	use crate::bedrock::Provider;
 	use crate::conversion::ToolCallSource;
-	use crate::conversion::completions::parse_data_url;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
 
@@ -2644,7 +1430,7 @@ pub mod from_responses {
 		}
 	}
 
-	pub(super) fn derive_doc_format(
+	pub(in crate::conversion) fn derive_doc_format(
 		media_type: Option<&str>,
 		filename: Option<&str>,
 	) -> Result<&'static str, AIError> {
@@ -2665,7 +1451,7 @@ pub mod from_responses {
 	// Bedrock document names may only contain alphanumerics, whitespace, hyphens,
 	// parentheses, and square brackets, with no consecutive whitespace. Notably this
 	// excludes periods, so "notes.txt" must be rewritten before sending.
-	pub(super) fn sanitize_doc_name(filename: Option<&str>) -> String {
+	pub(in crate::conversion) fn sanitize_doc_name(filename: Option<&str>) -> String {
 		let Some(name) = filename else {
 			return "document".to_string();
 		};
@@ -2691,17 +1477,6 @@ pub mod from_responses {
 		} else {
 			out
 		}
-	}
-
-	/// Parse a `data:` URL into its optional media type and base64 payload.
-	/// Errors if the data URL is not base64-encoded.
-	fn parse_doc_data_url(url: &str) -> Result<(Option<&str>, String), AIError> {
-		let Some((mt, data)) = parse_data_url(url) else {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock file data URLs must be base64-encoded"
-			)));
-		};
-		Ok((Some(mt), data.to_string()))
 	}
 
 	/// translate an OpenAI responses request to a Bedrock converse request
@@ -2735,51 +1510,6 @@ pub mod from_responses {
 		})
 	}
 
-	/// Joins a tool output's text parts, returning the first cache breakpoint among them.
-	fn tool_output_text(
-		parts: &[responses::InputContent],
-	) -> (String, Option<responses::PromptCacheBreakpointConfig>) {
-		// TODO: cache non-text tool output parts if/when we support proxying them to Bedrock.
-		let texts = parts.iter().filter_map(|part| match part {
-			responses::InputContent::InputText(text) => Some(text),
-			_ => None,
-		});
-		let marked = texts
-			.clone()
-			.find_map(|text| text.prompt_cache_breakpoint.clone());
-		let text = texts
-			.map(|text| text.text.as_str())
-			.collect::<Vec<_>>()
-			.join("\n");
-		(text, marked)
-	}
-
-	fn push_tool_result(
-		messages: &mut Vec<bedrock::Message>,
-		call_id: String,
-		output_text: String,
-		marked: Option<&responses::PromptCacheBreakpointConfig>,
-		cache_points_used: &mut usize,
-	) {
-		let mut content = vec![bedrock::ContentBlock::ToolResult(
-			bedrock::ToolResultBlock {
-				tool_use_id: call_id,
-				content: vec![bedrock::ToolResultContentBlock::Text(output_text)],
-				// Responses tool outputs do not carry explicit success/error metadata.
-				// Leave Bedrock status unset instead of assuming success.
-				status: None,
-			},
-		)];
-		maybe_insert_cache_point(&mut content, marked, cache_points_used);
-		push_or_merge_message(
-			messages,
-			bedrock::Message {
-				role: bedrock::Role::User,
-				content,
-			},
-		);
-	}
-
 	pub(super) fn translate_internal(
 		req: responses::CreateResponse,
 		explicit_thinking_budget: Option<u64>,
@@ -2789,568 +1519,46 @@ pub mod from_responses {
 		prompt_caching: Option<&crate::PromptCachingConfig>,
 		catalog: crate::model_catalog::Catalog<'_>,
 	) -> Result<(bedrock::ConverseRequest, super::BedrockToolNameMap), AIError> {
-		use responses::{
-			CustomToolCallOutput, CustomToolCallOutputOutput, EasyInputContent, FunctionCallOutput,
-			InputContent, InputItem, InputMessage, InputParam, InputRole, InputTextContent, Item,
-			MessageItem, OutputMessageContent, Role as ResponsesRole,
-		};
-
-		let mut tool_name_map = super::BedrockToolNameMap::default();
-		for tool in req.tools.iter().flatten() {
-			if let responses::Tool::Function(func) = tool {
-				tool_name_map.register(&func.name);
-			}
+		let mut dropped = ir::Drops::logged("responses request fields not sent to bedrock");
+		let mut request = req.into_ir(&mut dropped)?;
+		require_media_in_user_messages(&request)?;
+		// Responses metadata labels a response OpenAI stores, and Anthropic's `metadata` takes only
+		// `user_id`.
+		for key in std::mem::take(&mut request.metadata).into_keys() {
+			dropped.unread(|| format!("metadata.{key}"));
 		}
-		if let Some(responses::ToolChoiceParam::Function(responses::ToolChoiceFunction { name })) =
-			&req.tool_choice
-		{
-			tool_name_map.register(name);
+		// A budget the gateway set replaces the client's reasoning mode. The client's effort stays
+		// for models that take an effort, and picks the fallback where neither is given.
+		if let Some(tokens) = explicit_thinking_budget {
+			let effort = request.reasoning.effort.as_ref();
+			request.reasoning.mode = Some(ir::ReasoningField::new(
+				ir::ReasoningMode::Budget {
+					tokens: ir::ReasoningField::new(tokens, "thinking_budget_tokens"),
+					fallback_effort: effort.map_or_else(
+						|| crate::types::anthropic_effort_for_thinking_budget(tokens).into(),
+						|effort| effort.value,
+					),
+				},
+				"thinking_budget_tokens",
+			));
 		}
-		if let responses::InputParam::Items(items) = &req.input {
-			for item in items {
-				match item {
-					responses::InputItem::Item(responses::Item::FunctionCall(call)) => {
-						tool_name_map.register(&call.name);
-					},
-					responses::InputItem::Item(responses::Item::CustomToolCall(call)) => {
-						tool_name_map.register(&call.name);
-					},
-					_ => {},
-				}
-			}
-		}
-
-		// Convert tools from typed Responses API format to Bedrock format before messages so
-		// definitions keep priority if a previous tool-use name would otherwise collide.
-		let (tools, tool_choice) = if let Some(response_tools) = &req.tools {
-			let bedrock_tools: Vec<bedrock::Tool> = response_tools
-				.iter()
-				.filter_map(|tool_def| {
-					use responses::Tool;
-					match tool_def {
-						Tool::Function(func) => Some(bedrock::Tool::ToolSpec(bedrock::ToolSpecification {
-							name: tool_name_map.register(&func.name),
-							description: func.description.clone(),
-							input_schema: Some(bedrock::ToolInputSchema::Json(
-								func.parameters.clone().unwrap_or_default(),
-							)),
-						})),
-						_ => {
-							tracing::warn!("Unsupported tool type in Responses API: {:?}", tool_def);
-							None
-						},
-					}
-				})
-				.collect();
-
-			let bedrock_tool_choice = req.tool_choice.as_ref().and_then(|tc| {
-				use responses::{ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam};
-				match tc {
-					ToolChoiceParam::Option(ToolChoiceOptions::Auto) => Some(bedrock::ToolChoice::Auto {}),
-					ToolChoiceParam::Option(ToolChoiceOptions::Required) => Some(bedrock::ToolChoice::Any {}),
-					ToolChoiceParam::Option(ToolChoiceOptions::None) => None,
-					ToolChoiceParam::Function(ToolChoiceFunction { name }) => {
-						Some(bedrock::ToolChoice::Tool {
-							name: tool_name_map.register(name),
-						})
-					},
-					ToolChoiceParam::BuiltIn(_) => {
-						tracing::warn!("Hosted tool choice not supported for Bedrock");
-						None
-					},
-					ToolChoiceParam::AllowedTools(_)
-					| ToolChoiceParam::Mcp(_)
-					| ToolChoiceParam::Custom(_)
-					| ToolChoiceParam::ProgrammaticToolCalling
-					| ToolChoiceParam::ApplyPatch
-					| ToolChoiceParam::Shell => {
-						tracing::warn!("Unsupported tool choice for Bedrock: {:?}", tc);
-						None
-					},
-				}
-			});
-
-			(bedrock_tools, bedrock_tool_choice)
-		} else {
-			(vec![], None)
-		};
-
-		let mut cache_points_used = 0;
-
-		// Convert input to Bedrock messages and system content
-		let mut messages: Vec<bedrock::Message> = Vec::new();
-		let mut system_blocks: Vec<bedrock::SystemContentBlock> = Vec::new();
-
-		if let Ok(json) = serde_json::to_string_pretty(&req.input) {
-			tracing::debug!("Converting Responses input to Bedrock: {}", json);
-		}
-
-		// Convert Input format to items
-		let items = match &req.input {
-			InputParam::Text(text) => vec![InputItem::from(InputMessage {
-				content: vec![InputContent::InputText(InputTextContent {
-					text: text.clone(),
-					prompt_cache_breakpoint: None,
-				})],
-				role: InputRole::User,
-				status: None,
-			})],
-			InputParam::Items(items) => items.clone(),
-		};
-
-		// Bedrock requires document names to be unique within a request; track names
-		// already used so repeated filenames (or missing ones) get a numeric suffix.
-		let used_doc_names = std::cell::RefCell::new(HashSet::<String>::new());
-		let input_parts_to_blocks = |parts: &[InputContent],
-		                             role: bedrock::Role,
-		                             cache_points_used: &mut usize|
-		 -> Result<Vec<bedrock::ContentBlock>, AIError> {
-			let mut blocks = Vec::new();
-			tracing::debug!("Processing {} content parts", parts.len());
-			for part in parts {
-				match part {
-					InputContent::InputText(input_text) => {
-						tracing::debug!("Found InputText with text: {}", input_text.text);
-						blocks.push(bedrock::ContentBlock::Text(input_text.text.clone()));
-						maybe_insert_cache_point(
-							&mut blocks,
-							input_text.prompt_cache_breakpoint.as_ref(),
-							cache_points_used,
-						);
-					},
-					InputContent::InputImage(input_image) => {
-						if role != bedrock::Role::User {
-							return Err(AIError::UnsupportedConversion(strng::literal!(
-								"bedrock image inputs are only supported on user messages"
-							)));
-						}
-						let Some(image_url) = input_image.image_url.as_deref() else {
-							return Err(AIError::UnsupportedConversion(strng::literal!(
-								"bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported"
-							)));
-						};
-						if !image_url.starts_with("data:") {
-							// Remote URLs and file_ids would require the gateway to fetch content itself
-							return Err(AIError::UnsupportedConversion(strng::literal!(
-								"bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported"
-							)));
-						};
-						blocks
-							.push(super::CanonicalImage::from_data_url(image_url)?.into_bedrock_content_block());
-						maybe_insert_cache_point(
-							&mut blocks,
-							input_image.prompt_cache_breakpoint.as_ref(),
-							cache_points_used,
-						);
-					},
-					InputContent::InputFile(input_file) => {
-						if role != bedrock::Role::User {
-							return Err(AIError::UnsupportedConversion(strng::literal!(
-								"bedrock document inputs are only supported on user messages"
-							)));
-						}
-						// Bedrock-side constraints we do NOT pre-validate here (Bedrock enforces them
-						// and they may change; see the Converse API docs):
-						// - a document must be accompanied by a text block in the same message
-						// - at most 5 documents per request, each no larger than 4.5 MB
-						// https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html
-						//
-						// Resolve base64 bytes and optional media type from file_data or file_url.
-						// file_id cannot be resolved without an external API call.
-						let (media_type, bytes) = if let Some(file_data) = &input_file.file_data {
-							if file_data.starts_with("data:") {
-								parse_doc_data_url(file_data)?
-							} else {
-								// Raw base64 without a data URL wrapper; format comes from the filename
-								(None, file_data.clone())
-							}
-						} else if let Some(file_url) = &input_file.file_url {
-							if file_url.starts_with("data:") {
-								parse_doc_data_url(file_url)?
-							} else {
-								return Err(AIError::UnsupportedConversion(strng::literal!(
-									"bedrock file inputs must be base64 data URLs; remote URLs are unsupported"
-								)));
-							}
-						} else {
-							return Err(AIError::UnsupportedConversion(strng::literal!(
-								"bedrock file inputs must supply file_data or a base64 data URL in file_url; file_id is unsupported"
-							)));
-						};
-						let format = derive_doc_format(media_type, input_file.filename.as_deref())?;
-						let mut name = sanitize_doc_name(input_file.filename.as_deref());
-						{
-							let mut used = used_doc_names.borrow_mut();
-							if !used.insert(name.clone()) {
-								let mut i = 2;
-								name = loop {
-									let candidate = format!("{name} [{i}]");
-									if used.insert(candidate.clone()) {
-										break candidate;
-									}
-									i += 1;
-								};
-							}
-						}
-						blocks.push(bedrock::ContentBlock::Document(bedrock::DocumentBlock {
-							format: format.to_string(),
-							name,
-							source: bedrock::DocumentSource { bytes },
-						}));
-						maybe_insert_cache_point(
-							&mut blocks,
-							input_file.prompt_cache_breakpoint.as_ref(),
-							cache_points_used,
-						);
-					},
-				}
-			}
-			tracing::debug!("Created {} content blocks", blocks.len());
-			Ok(blocks)
-		};
-		let input_parts_to_system_blocks = |parts: &[InputContent],
-		                                    cache_points_used: &mut usize|
-		 -> Result<Vec<bedrock::SystemContentBlock>, AIError> {
-			let mut blocks = Vec::new();
-			for part in parts {
-				match part {
-					InputContent::InputText(input_text) => {
-						blocks.push(bedrock::SystemContentBlock::Text {
-							text: input_text.text.clone(),
-						});
-						maybe_insert_cache_point(
-							&mut blocks,
-							input_text.prompt_cache_breakpoint.as_ref(),
-							cache_points_used,
-						);
-					},
-					InputContent::InputImage(_) => {
-						return Err(AIError::UnsupportedConversion(strng::literal!(
-							"bedrock image inputs are only supported on user messages"
-						)));
-					},
-					InputContent::InputFile(_) => {
-						return Err(AIError::UnsupportedConversion(strng::literal!(
-							"bedrock document inputs are only supported on user messages"
-						)));
-					},
-				}
-			}
-			Ok(blocks)
-		};
-
-		// Process each input item
-		for item in items {
-			match item {
-				InputItem::EasyMessage(msg) => {
-					let role = match msg.role {
-						ResponsesRole::User => bedrock::Role::User,
-						ResponsesRole::Assistant => bedrock::Role::Assistant,
-						ResponsesRole::System | ResponsesRole::Developer => {
-							match &msg.content {
-								EasyInputContent::Text(text) => {
-									system_blocks.push(bedrock::SystemContentBlock::Text { text: text.clone() });
-								},
-								EasyInputContent::ContentList(parts) => {
-									system_blocks
-										.extend(input_parts_to_system_blocks(parts, &mut cache_points_used)?);
-								},
-							}
-							continue;
-						},
-					};
-
-					let content = match &msg.content {
-						EasyInputContent::Text(text) => {
-							vec![bedrock::ContentBlock::Text(text.clone())]
-						},
-						EasyInputContent::ContentList(parts) => {
-							input_parts_to_blocks(parts, role, &mut cache_points_used)?
-						},
-					};
-
-					helpers::push_or_merge_message(&mut messages, bedrock::Message { role, content });
-				},
-				InputItem::Item(Item::Message(MessageItem::Input(msg))) => {
-					let role = match msg.role {
-						InputRole::User => bedrock::Role::User,
-						InputRole::System | InputRole::Developer => {
-							system_blocks.extend(input_parts_to_system_blocks(
-								&msg.content,
-								&mut cache_points_used,
-							)?);
-							continue;
-						},
-					};
-
-					let content = input_parts_to_blocks(&msg.content, role, &mut cache_points_used)?;
-					helpers::push_or_merge_message(&mut messages, bedrock::Message { role, content });
-				},
-				InputItem::Item(Item::Message(MessageItem::Output(msg))) => {
-					// TODO: Insert cache points once the SDK's OutputTextContent
-					// supports prompt_cache_breakpoint.
-					let content = msg
-						.content
-						.iter()
-						.filter_map(|part| match part {
-							OutputMessageContent::OutputText(output_text) => {
-								Some(bedrock::ContentBlock::Text(output_text.text.clone()))
-							},
-							_ => None,
-						})
-						.collect::<Vec<_>>();
-					if !content.is_empty() {
-						helpers::push_or_merge_message(
-							&mut messages,
-							bedrock::Message {
-								role: bedrock::Role::Assistant,
-								content,
-							},
-						);
-					}
-				},
-				InputItem::Item(Item::Reasoning(reasoning)) => {
-					// Signed reasoning replays from encrypted_content alone; clients may drop content.
-					let content: Vec<_> = match reasoning
-						.encrypted_content
-						.as_deref()
-						.and_then(ReasoningCarrier::decode)
-					{
-						Some(blocks) => blocks
-							.into_iter()
-							.map(ReasoningCarrier::into_bedrock)
-							.collect(),
-						None => reasoning
-							.content
-							.unwrap_or_default()
-							.into_iter()
-							.map(|part| {
-								let responses::ReasoningItemContent::ReasoningText(text) = part;
-								text.text
-							})
-							.map(|text| {
-								bedrock::ContentBlock::ReasoningContent(
-									bedrock::ReasoningContentBlock::Structured {
-										reasoning_text: bedrock::ReasoningText {
-											text,
-											signature: None,
-										},
-									},
-								)
-							})
-							.collect(),
-					};
-					if !content.is_empty() {
-						helpers::push_or_merge_message(
-							&mut messages,
-							bedrock::Message {
-								role: bedrock::Role::Assistant,
-								content,
-							},
-						);
-					}
-				},
-				InputItem::Item(Item::FunctionCall(call)) => {
-					// Converse rejects non-object toolUse.input values, despite input being a document.
-					// Keep the call (rather than dropping it) so its function_call_output still pairs.
-					let input = match serde_json::from_str::<serde_json::Value>(&call.arguments) {
-						Ok(serde_json::Value::Object(input)) => serde_json::Value::Object(input),
-						_ => serde_json::json!({}),
-					};
-
-					helpers::push_or_merge_message(
-						&mut messages,
-						bedrock::Message {
-							role: bedrock::Role::Assistant,
-							content: vec![bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
-								tool_use_id: call.call_id,
-								name: tool_name_map.register(&call.name),
-								input,
-							})],
-						},
-					);
-				},
-				InputItem::Item(Item::FunctionCallOutput(output)) => {
-					let Some(call_id) = output.call_id.filter(|call_id| !call_id.is_empty()) else {
-						continue;
-					};
-					let (output_text, marked) = match output.output {
-						FunctionCallOutput::Text(text) => (text, None),
-						FunctionCallOutput::Content(parts) => tool_output_text(&parts),
-					};
-					push_tool_result(
-						&mut messages,
-						call_id,
-						output_text,
-						marked.as_ref(),
-						&mut cache_points_used,
-					);
-				},
-				InputItem::Item(Item::CustomToolCall(call)) => {
-					helpers::push_or_merge_message(
-						&mut messages,
-						bedrock::Message {
-							role: bedrock::Role::Assistant,
-							content: vec![bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
-								tool_use_id: call.call_id,
-								name: tool_name_map.register(&call.name),
-								input: serde_json::json!({ "input": call.input }),
-							})],
-						},
-					);
-				},
-				InputItem::Item(Item::CustomToolCallOutput(CustomToolCallOutput {
-					call_id,
-					output,
-					..
-				})) => {
-					let (output_text, marked) = match output {
-						CustomToolCallOutputOutput::Text(text) => (text, None),
-						CustomToolCallOutputOutput::List(parts) => tool_output_text(&parts),
-					};
-					push_tool_result(
-						&mut messages,
-						call_id,
-						output_text,
-						marked.as_ref(),
-						&mut cache_points_used,
-					);
-				},
-				_ => {
-					tracing::debug!("Skipping unsupported Responses input item for Bedrock translation");
-				},
-			}
-		}
-
-		let mut system_content = if system_blocks.is_empty() {
-			None
-		} else {
-			Some(system_blocks)
-		};
-
-		// Add instructions field to system content if present
-		if let Some(instructions) = &req.instructions {
-			let instructions_block = bedrock::SystemContentBlock::Text {
-				text: instructions.clone(),
-			};
-			if let Some(ref mut system) = system_content {
-				system.insert(0, instructions_block);
-			} else {
-				system_content = Some(vec![instructions_block]);
-			}
-		}
-
-		let inference_config = bedrock::InferenceConfiguration {
-			max_tokens: req.max_output_tokens.unwrap_or(4096) as usize,
-			temperature: req.temperature,
-			top_p: req.top_p,
-			stop_sequences: vec![],
-		};
-		let output_config = req
-			.text
-			.as_ref()
-			.and_then(responses_text_format_to_bedrock_output_config);
-		let effort = req.reasoning.as_ref().and_then(|reasoning| {
-			use responses::ReasoningEffort;
-			use types::messages::typed::ThinkingEffort;
-			match reasoning.effort.as_ref()? {
-				ReasoningEffort::None => None,
-				ReasoningEffort::Minimal | ReasoningEffort::Low => Some(ThinkingEffort::Low),
-				ReasoningEffort::Medium => Some(ThinkingEffort::Medium),
-				ReasoningEffort::High => Some(ThinkingEffort::High),
-				ReasoningEffort::Xhigh => Some(ThinkingEffort::Xhigh),
-				ReasoningEffort::Max => Some(ThinkingEffort::Max),
-			}
-		});
-		let (additional_model_request_fields, _) = super::reasoning_fields(
-			&model_id,
-			catalog,
-			explicit_thinking_budget,
-			req
-				.reasoning
-				.as_ref()
-				.and_then(|r| r.effort.as_ref())
-				.map(|effort| serde_json::json!(effort)),
-			effort,
+		helpers::effort_beside_budget(&mut request, &model_id, catalog);
+		request.model = Some(model_id);
+		let mut tool_names = super::BedrockToolNameMap::default();
+		let mut converse = bedrock::ConverseRequest::from_ir(
+			request,
+			ir::bedrock::request::RequestContext {
+				provider,
+				headers,
+				catalog,
+				tool_names: &mut tool_names,
+				dropped: &mut dropped,
+			},
 		)?;
-
-		let tool_config = if !tools.is_empty() {
-			Some(bedrock::ToolConfiguration { tools, tool_choice })
-		} else {
-			None
-		};
-
-		let guardrail_config = if let (Some(identifier), Some(version)) =
-			(&provider.guardrail_identifier, &provider.guardrail_version)
-		{
-			Some(bedrock::GuardrailConfiguration {
-				guardrail_identifier: identifier.to_string(),
-				guardrail_version: version.to_string(),
-				trace: Some("enabled".to_string()),
-			})
-		} else {
-			None
-		};
-
-		// x-bedrock-metadata is an explicit Bedrock requestMetadata escape hatch. Forward it
-		// unchanged so Bedrock, not the gateway, rejects operator-supplied invalid values.
-		let metadata = extract_metadata_from_headers(headers).unwrap_or_default();
-		let metadata = if metadata.is_empty() {
-			None
-		} else {
-			Some(metadata)
-		};
-
-		let mut bedrock_request = bedrock::ConverseRequest {
-			model_id,
-			messages,
-			system: system_content,
-			inference_config: Some(inference_config),
-			output_config,
-			tool_config,
-			guardrail_config,
-			additional_model_request_fields,
-			prompt_variables: None,
-			additional_model_response_field_paths: None,
-			request_metadata: metadata,
-			performance_config: None,
-			service_tier: req.service_tier.as_ref().and_then(|tier| {
-				use responses::ServiceTierResponses as Tier;
-				let tier_type = match tier {
-					Tier::Priority => bedrock::ServiceTierType::Priority,
-					Tier::Default => bedrock::ServiceTierType::Default,
-					Tier::Flex => bedrock::ServiceTierType::Flex,
-					Tier::Auto | Tier::Scale | Tier::Fast | Tier::Ultrafast => return None,
-				};
-				Some(bedrock::ServiceTier { tier_type })
-			}),
-		};
-
 		if let Some(caching) = prompt_caching {
-			helpers::apply_prompt_caching(&mut bedrock_request, caching);
+			helpers::apply_prompt_caching(&mut converse, caching);
 		}
-		ensure_tool_config_for_history(&mut bedrock_request);
-
-		tracing::debug!(
-			"Bedrock request - messages: {}, system blocks: {}, tools: {}, tool_choice: {:?}",
-			bedrock_request.messages.len(),
-			bedrock_request
-				.system
-				.as_ref()
-				.map(|s| s.len())
-				.unwrap_or(0),
-			bedrock_request
-				.tool_config
-				.as_ref()
-				.map(|tc| tc.tools.len())
-				.unwrap_or(0),
-			bedrock_request
-				.tool_config
-				.as_ref()
-				.and_then(|tc| tc.tool_choice.as_ref())
-		);
-
-		Ok((bedrock_request, tool_name_map))
+		Ok((converse, tool_names))
 	}
 
 	fn extract_responses_thinking_budget_tokens(req: &types::responses::Request) -> Option<u64> {
@@ -3358,44 +1566,6 @@ pub mod from_responses {
 			.vendor_extensions
 			.as_ref()
 			.and_then(|v| v.thinking_budget_tokens)
-	}
-
-	fn responses_text_format_to_bedrock_output_config(
-		text: &responses::ResponseTextParam,
-	) -> Option<bedrock::OutputConfig> {
-		let (name, description, schema) = match &text.format {
-			responses::TextResponseFormatConfiguration::Text => return None,
-			responses::TextResponseFormatConfiguration::JsonObject => (
-				None,
-				None,
-				std::borrow::Cow::Owned(
-					serde_json::json!({ "type": "object", "additionalProperties": true }),
-				),
-			),
-			responses::TextResponseFormatConfiguration::JsonSchema(json_schema) => (
-				Some(json_schema.name.clone()),
-				json_schema.description.clone(),
-				std::borrow::Cow::Borrowed(&json_schema.schema),
-			),
-		};
-
-		let Ok(schema_json) = serde_json::to_string(schema.as_ref()) else {
-			tracing::warn!("Dropping text.format for Bedrock conversion: schema is not serializable");
-			return None;
-		};
-
-		Some(bedrock::OutputConfig {
-			text_format: Some(bedrock::OutputFormat {
-				r#type: bedrock::OutputFormatType::JsonSchema,
-				structure: bedrock::OutputFormatStructure {
-					json_schema: bedrock::JsonSchemaDefinition {
-						schema: schema_json,
-						name,
-						description,
-					},
-				},
-			}),
-		})
 	}
 
 	pub fn translate_response(
@@ -3408,8 +1578,16 @@ pub mod from_responses {
 			.map_err(logged_response_parsing(bytes))?;
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
-		let adapter = super::ConverseResponseAdapter::from_response(resp, model)?;
-		let mut typed = adapter.to_responses_typed(tool_name_map);
+		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to responses");
+		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+			id: format!("resp_{:016x}", rand::rng().random::<u64>()),
+			model,
+			tool_names: tool_name_map,
+			dropped: &mut dropped,
+		})?;
+		let stop_reason = reply.stop_reason.clone();
+		let Ok(mut typed) = responses::Response::from_ir(reply, &mut dropped);
+		keep_bedrock_reply_shape(&mut typed, &stop_reason);
 		if let Some(namespaces) = namespaces {
 			namespaces.restore_response(&mut typed);
 		}
@@ -3422,6 +1600,66 @@ pub mod from_responses {
 			finish_reasons,
 			tool_calls: ToolCallSource::ClientResponse,
 		}))
+	}
+
+	/// Converse takes media only from the user. A Responses request with media elsewhere is refused
+	/// rather than sent without it.
+	fn require_media_in_user_messages(request: &ir::Request) -> Result<(), AIError> {
+		for item in &request.history {
+			let ir::ItemKind::Message { role, parts, .. } = &item.kind else {
+				continue;
+			};
+			if *role == ir::Role::User {
+				continue;
+			}
+			for (_, part) in parts {
+				let message = match part {
+					ir::Part::Image { .. } => {
+						strng::literal!("bedrock image inputs are only supported on user messages")
+					},
+					ir::Part::Document(_) | ir::Part::File(_) => {
+						strng::literal!("bedrock document inputs are only supported on user messages")
+					},
+					ir::Part::Text(_) | ir::Part::Unread { .. } => continue,
+				};
+				return Err(AIError::UnsupportedConversion(message));
+			}
+		}
+		Ok(())
+	}
+
+	/// The reply shape Responses clients of Bedrock expect: a cut-off reply is incomplete with
+	/// `max_tokens`, a filtered one fails, every item is incomplete when the reply stopped early,
+	/// and call ids double as item ids.
+	fn keep_bedrock_reply_shape(response: &mut responses::Response, stop_reason: &ir::StopReason) {
+		match stop_reason {
+			ir::StopReason::Length | ir::StopReason::ContextWindow => {
+				response.incomplete_details = Some(responses::IncompleteDetails {
+					reason: "max_tokens".to_string(),
+				});
+			},
+			ir::StopReason::ContentFilter => {
+				response.status = responses::Status::Failed;
+				response.incomplete_details = None;
+				response.error = Some(responses::ResponseError {
+					code: responses::ResponseErrorCode::Other("content_filter".to_string()),
+					message: "Content filtered by guardrails".to_string(),
+					misalignment: None,
+					param: None,
+					r#type: None,
+				});
+			},
+			_ => {},
+		}
+		let stopped_early = !matches!(response.status, responses::Status::Completed);
+		for item in &mut response.output {
+			if stopped_early {
+				ir::responses::reply::mark_incomplete(item);
+			}
+			if let responses::OutputItem::FunctionCall(call) = item {
+				call.id = Some(call.call_id.clone());
+			}
+		}
 	}
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
@@ -3980,16 +2218,15 @@ pub mod from_responses {
 
 pub use helpers::filter_native_beta_header;
 
-mod helpers {
+pub(super) mod helpers {
 	use std::collections::{HashMap, HashSet};
 	use std::sync::LazyLock;
 
 	use itertools::Itertools;
 
 	use crate::AIError;
-	use crate::types::completions::typed::PromptCacheBreakpointParam;
-	use crate::types::messages::typed::{CacheControlEphemeral, CacheCreation};
-	use crate::types::responses::typed::PromptCacheBreakpointConfig;
+	use crate::conversion::ir;
+	use crate::types::messages::typed::CacheCreation;
 
 	// Betas Bedrock accepts (Runtime, Mantle, and Converse); it rejects any other value. Checked
 	// against Bedrock 2026-11-15. AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS replaces this list,
@@ -4076,8 +2313,29 @@ mod helpers {
 	});
 	use crate::types::bedrock;
 
-	// Bedrock requires toolConfig when the conversation contains tool history. Use a
-	// static placeholder instead of advertising historical tool names the model could call.
+	/// A Chat Completions or Responses effort says how hard to reason, not Anthropic's output
+	/// effort. Beside the gateway's budget it reaches only models that take an effort or reason
+	/// adaptively; a model with a fixed budget gets the budget alone.
+	pub fn effort_beside_budget(
+		request: &mut ir::Request,
+		model: &str,
+		catalog: crate::model_catalog::Catalog<'_>,
+	) {
+		let Some(ir::ReasoningField {
+			value: ir::ReasoningMode::Budget { .. },
+			..
+		}) = request.reasoning.mode
+		else {
+			return;
+		};
+		let capabilities = crate::model_catalog::anthropic_thinking_capabilities(model, catalog);
+		let adaptive = capabilities.adaptive && !capabilities.legacy;
+		if !adaptive && !ir::bedrock::request::reasons_by_effort(model) {
+			request.reasoning.effort = None;
+		}
+	}
+
+	/// Bedrock requires `toolConfig` for tool history, so use a placeholder tool.
 	pub fn ensure_tool_config_for_history(req: &mut bedrock::ConverseRequest) {
 		if req.tool_config.is_some() {
 			return;
@@ -4150,28 +2408,17 @@ mod helpers {
 		}
 	}
 
-	impl CachePoint for Option<&PromptCacheBreakpointParam> {
+	impl CachePoint for Option<ir::CacheMark> {
 		fn cache_point(self) -> Option<bedrock::CachePointBlock> {
-			self.map(|_| create_cache_point())
-		}
-	}
-
-	impl CachePoint for Option<&PromptCacheBreakpointConfig> {
-		fn cache_point(self) -> Option<bedrock::CachePointBlock> {
-			self.map(|_| create_cache_point())
-		}
-	}
-
-	impl CachePoint for Option<&CacheControlEphemeral> {
-		fn cache_point(self) -> Option<bedrock::CachePointBlock> {
-			let CacheControlEphemeral::Ephemeral { ttl, .. } = self?;
+			let ir::CacheMark { ttl } = self?;
 			Some(bedrock::CachePointBlock {
-				ttl: ttl.clone(),
+				ttl,
 				..create_cache_point()
 			})
 		}
 	}
 
+	/// Place the breakpoint after the last eligible block in the retained prefix.
 	pub fn insert_cache_point_on_retained_prefix(
 		content: &mut Vec<bedrock::ContentBlock>,
 		messages: &mut [bedrock::Message],
@@ -4373,23 +2620,6 @@ mod helpers {
 		metadata
 	}
 
-	pub fn service_tier_from_openai(tier: &str) -> Option<bedrock::ServiceTier> {
-		let tier_type = match tier {
-			"priority" => bedrock::ServiceTierType::Priority,
-			"default" => bedrock::ServiceTierType::Default,
-			"flex" => bedrock::ServiceTierType::Flex,
-			"auto" => return None,
-			unsupported => {
-				tracing::warn!(
-					service_tier = unsupported,
-					"service tier is not supported by Bedrock; request is served at the default tier"
-				);
-				return None;
-			},
-		};
-		Some(bedrock::ServiceTier { tier_type })
-	}
-
 	/// Betas for Converse's `additionalModelRequestFields.anthropic_beta`.
 	/// A client header that is not valid text is ignored.
 	pub fn converse_betas<'a>(
@@ -4480,414 +2710,6 @@ mod helpers {
 		} else {
 			messages.push(msg);
 		}
-	}
-}
-
-struct ConverseResponseAdapter {
-	model: String,
-	stop_reason: bedrock::StopReason,
-	usage: Option<bedrock::TokenUsage>,
-	message: bedrock::Message,
-}
-
-impl ConverseResponseAdapter {
-	fn from_response(resp: bedrock::ConverseResponse, model: &str) -> Result<Self, AIError> {
-		let bedrock::ConverseResponse {
-			output,
-			stop_reason,
-			usage,
-			metrics: _,
-			trace,
-			additional_model_response_fields: _,
-			performance_config: _,
-		} = resp;
-
-		if let Some(trace) = trace.as_ref()
-			&& let Some(guardrail_trace) = &trace.guardrail
-		{
-			trace!("Bedrock guardrail trace: {:?}", guardrail_trace);
-		}
-
-		let message = match output {
-			Some(bedrock::ConverseOutput::Message(msg)) => msg,
-			_ => return Err(AIError::IncompleteResponse),
-		};
-
-		Ok(Self {
-			model: model.to_string(),
-			stop_reason,
-			usage,
-			message,
-		})
-	}
-
-	fn to_completions(
-		&self,
-		tool_name_map: Option<&BedrockToolNameMap>,
-	) -> crate::types::completions::typed::Response {
-		use crate::types::completions::typed as completions;
-		let mut tool_calls: Vec<completions::MessageToolCalls> = Vec::new();
-		let mut content = None;
-		let mut reasoning_content = None;
-		let mut reasoning_signature = None;
-		let mut reasoning_blocks = 0;
-		for block in &self.message.content {
-			match block {
-				bedrock::ContentBlock::Text(text) => {
-					// A message may contain multiple text blocks (e.g. text split around
-					// citations); concatenate them into the single OpenAI `content` field.
-					content.get_or_insert_with(String::new).push_str(text);
-				},
-				bedrock::ContentBlock::ReasoningContent(reasoning) => {
-					// Extract text and signature from either format. The signature is forwarded so
-					// downstream consumers can preserve thinking blocks across conversation turns;
-					// empty signatures are excluded so callers can use Option::is_some() as the
-					// "safe to replay" guard.
-					let (text, signature) = match reasoning {
-						bedrock::ReasoningContentBlock::Structured { reasoning_text } => (
-							reasoning_text.text.clone(),
-							reasoning_text.signature.clone(),
-						),
-						// Completions has no field for encrypted reasoning.
-						bedrock::ReasoningContentBlock::Redacted { .. } => continue,
-						bedrock::ReasoningContentBlock::Simple { text } => (text.clone(), None),
-					};
-					reasoning_blocks += 1;
-					reasoning_content
-						.get_or_insert_with(String::new)
-						.push_str(&text);
-					if let Some(sig) = signature
-						&& !sig.is_empty()
-					{
-						reasoning_signature = Some(sig);
-					}
-				},
-				bedrock::ContentBlock::ToolUse(tu) => {
-					let Some(args) = serde_json::to_string(&tu.input).ok() else {
-						continue;
-					};
-					tool_calls.push(completions::MessageToolCalls::Function(
-						completions::MessageToolCall {
-							id: tu.tool_use_id.clone(),
-							function: completions::FunctionCall {
-								name: restore_tool_name(tool_name_map, &tu.name),
-								arguments: args,
-							},
-							..Default::default()
-						},
-					));
-				},
-				bedrock::ContentBlock::Image(_)
-				| bedrock::ContentBlock::Document(_)
-				| bedrock::ContentBlock::ToolResult(_)
-				| bedrock::ContentBlock::CachePoint(_) => {
-					continue;
-				},
-			}
-		}
-
-		// A single signature cannot authenticate multiple concatenated reasoning blocks.
-		if reasoning_blocks > 1 {
-			reasoning_signature = None;
-		}
-
-		let tool_calls = (!tool_calls.is_empty()).then_some(tool_calls);
-		let message = completions::ResponseMessage {
-			content,
-			tool_calls,
-			reasoning_content,
-			reasoning_signature,
-			..completions::ResponseMessage::assistant()
-		};
-
-		let choice = completions::ChatChoice {
-			rest: Default::default(),
-			index: 0,
-			message,
-			finish_reason: Some(from_completions::translate_stop_reason(&self.stop_reason)),
-			logprobs: None,
-		};
-
-		let usage = self
-			.usage
-			.as_ref()
-			.map(|token_usage| {
-				let input_tokens = token_usage.input_tokens
-					+ token_usage.cache_read_input_tokens.unwrap_or_default()
-					+ token_usage.cache_write_input_tokens.unwrap_or_default();
-				completions::Usage {
-					prompt_tokens: input_tokens as u32,
-					completion_tokens: token_usage.output_tokens as u32,
-					total_tokens: token_usage.total_tokens as u32,
-					cache_read_input_tokens: token_usage.cache_read_input_tokens.map(|i| i as u64),
-					prompt_tokens_details: UsagePromptDetails::from_cache_tokens(
-						token_usage.cache_read_input_tokens.map(|i| i as u64),
-						token_usage.cache_write_input_tokens.map(|i| i as u64),
-					),
-					cache_creation_input_tokens: token_usage.cache_write_input_tokens.map(|i| i as u64),
-					..Default::default()
-				}
-			})
-			.unwrap_or_default();
-
-		completions::Response {
-			id: format!("bedrock-{}", chrono::Utc::now().timestamp_millis()),
-			object: "chat.completion".to_string(),
-			created: chrono::Utc::now().timestamp() as u32,
-			model: self.model.clone(),
-			choices: vec![choice],
-			usage: Some(usage),
-			service_tier: None,
-			system_fingerprint: None,
-		}
-	}
-
-	fn to_responses_typed(
-		&self,
-		tool_name_map: Option<&BedrockToolNameMap>,
-	) -> responses::typed::Response {
-		use crate::types::responses::typed as responsest;
-		let response_id = format!("resp_{:016x}", rand::rng().random::<u64>());
-		let response_builder =
-			crate::types::responses::ResponseBuilder::new(response_id, self.model.clone());
-		let output_status = responses_output_status(&self.stop_reason);
-
-		// Convert Bedrock content blocks to Responses OutputItem
-		let mut outputs: Vec<responsest::OutputItem> = Vec::new();
-
-		// Group content by type for proper message construction
-		let mut text_parts: Vec<responsest::OutputMessageContent> = Vec::new();
-		let mut tool_calls: Vec<responsest::OutputItem> = Vec::new();
-
-		for block in &self.message.content {
-			match block {
-				bedrock::ContentBlock::Text(text) => {
-					text_parts.push(responsest::OutputMessageContent::OutputText(
-						responsest::OutputTextContent {
-							annotations: vec![],
-							logprobs: None,
-							text: text.clone(),
-						},
-					));
-				},
-				bedrock::ContentBlock::ReasoningContent(reasoning) => {
-					let (text, encrypted_content) = match reasoning {
-						bedrock::ReasoningContentBlock::Structured { reasoning_text } => (
-							Some(reasoning_text.text.clone()),
-							reasoning_text.signature.clone().map(|signature| {
-								ReasoningCarrier::Thinking {
-									thinking: reasoning_text.text.clone(),
-									signature,
-								}
-								.encode()
-							}),
-						),
-						bedrock::ReasoningContentBlock::Redacted { redacted_content } => (
-							None,
-							Some(
-								ReasoningCarrier::RedactedThinking {
-									data: redacted_content.clone(),
-								}
-								.encode(),
-							),
-						),
-						bedrock::ReasoningContentBlock::Simple { text } => (Some(text.clone()), None),
-					};
-					outputs.push(responsest::OutputItem::Reasoning(
-						responsest::ReasoningItem {
-							id: Some(format!("rs_{:016x}", rand::rng().random::<u64>())),
-							summary: vec![],
-							content: text.map(|text| {
-								vec![responsest::ReasoningItemContent::ReasoningText(
-									responsest::ReasoningTextContent { text },
-								)]
-							}),
-							encrypted_content,
-							status: Some(output_status),
-						},
-					));
-				},
-				bedrock::ContentBlock::ToolUse(tool_use) => {
-					let arguments_str = serde_json::to_string(&tool_use.input).unwrap_or_default();
-					tool_calls.push(responsest::OutputItem::FunctionCall(
-						responsest::FunctionToolCall {
-							arguments: arguments_str,
-							call_id: tool_use.tool_use_id.clone(),
-							namespace: None,
-							name: restore_tool_name(tool_name_map, &tool_use.name),
-							caller: None,
-							id: Some(tool_use.tool_use_id.clone()),
-							status: Some(output_status),
-							r#async: None,
-						},
-					));
-				},
-				bedrock::ContentBlock::Image(_)
-				| bedrock::ContentBlock::Document(_)
-				| bedrock::ContentBlock::ToolResult(_)
-				| bedrock::ContentBlock::CachePoint(_) => {
-					// Skip these in responses (not part of output)
-				},
-			}
-		}
-
-		if !text_parts.is_empty() {
-			outputs.push(responsest::OutputItem::Message(responsest::OutputMessage {
-				id: format!("msg_{:016x}", rand::rng().random::<u64>()),
-				role: responsest::AssistantRole::Assistant,
-				phase: None,
-				content: text_parts,
-				status: output_status,
-			}));
-		}
-
-		outputs.extend(tool_calls);
-
-		let output = outputs;
-
-		// Determine status from stop reason
-		let status = match self.stop_reason {
-			bedrock::StopReason::EndTurn | bedrock::StopReason::StopSequence => {
-				responsest::Status::Completed
-			},
-			bedrock::StopReason::MaxTokens | bedrock::StopReason::ModelContextWindowExceeded => {
-				responsest::Status::Incomplete
-			},
-			bedrock::StopReason::ToolUse => responsest::Status::Completed,
-			bedrock::StopReason::ContentFiltered | bedrock::StopReason::GuardrailIntervened => {
-				responsest::Status::Failed
-			},
-		};
-
-		let incomplete_details = match self.stop_reason {
-			bedrock::StopReason::MaxTokens | bedrock::StopReason::ModelContextWindowExceeded => {
-				Some(responsest::IncompleteDetails {
-					reason: "max_tokens".to_string(),
-				})
-			},
-			_ => None,
-		};
-
-		let error = match self.stop_reason {
-			bedrock::StopReason::ContentFiltered | bedrock::StopReason::GuardrailIntervened => {
-				Some(responsest::ResponseError {
-					code: responsest::ResponseErrorCode::Other("content_filter".to_string()),
-					message: "Content filtered by guardrails".to_string(),
-					misalignment: None,
-					param: None,
-					r#type: None,
-				})
-			},
-			_ => None,
-		};
-
-		// Build usage
-		let usage = self.usage.as_ref().map(|u| {
-			let input_tokens = u.input_tokens
-				+ u.cache_read_input_tokens.unwrap_or_default()
-				+ u.cache_write_input_tokens.unwrap_or_default();
-			responsest::ResponseUsage {
-				input_tokens: input_tokens as u32,
-				output_tokens: u.output_tokens as u32,
-				total_tokens: u.total_tokens as u32,
-				input_tokens_details: responsest::InputTokenDetails {
-					cached_tokens: u.cache_read_input_tokens.unwrap_or(0) as u32,
-					cache_write_tokens: u.cache_write_input_tokens.map(|tokens| tokens as i64),
-					cache_write_tokens_details: None,
-				},
-				output_tokens_details: responsest::OutputTokenDetails {
-					reasoning_tokens: 0,
-				},
-			}
-		});
-
-		let mut response = response_builder.response(status, usage, error, incomplete_details);
-		response.output = output;
-		response
-	}
-
-	fn to_anthropic(
-		&self,
-		tool_name_map: Option<&BedrockToolNameMap>,
-	) -> Result<messages::typed::MessagesResponse, AIError> {
-		use crate::types::messages::typed as messagest;
-		fn translate_content_block_to_anthropic(
-			block: &bedrock::ContentBlock,
-			tool_name_map: Option<&BedrockToolNameMap>,
-		) -> Option<messagest::ContentBlock> {
-			match block {
-				bedrock::ContentBlock::Text(text) => Some(messagest::ContentBlock::text(text.clone())),
-				bedrock::ContentBlock::ReasoningContent(reasoning) => {
-					// Extract text and signature from either format
-					let (thinking_text, signature) = match reasoning {
-						bedrock::ReasoningContentBlock::Structured { reasoning_text } => (
-							reasoning_text.text.clone(),
-							reasoning_text.signature.clone().unwrap_or_default(),
-						),
-						// Encrypted reasoning maps to Anthropic's native redacted_thinking
-						// block, preserving the opaque payload for turn replay.
-						bedrock::ReasoningContentBlock::Redacted { redacted_content } => {
-							return Some(messagest::ContentBlock::RedactedThinking {
-								data: redacted_content.clone(),
-							});
-						},
-						bedrock::ReasoningContentBlock::Simple { text } => (text.clone(), String::new()),
-					};
-					Some(messagest::ContentBlock::Thinking {
-						thinking: thinking_text,
-						signature,
-					})
-				},
-				bedrock::ContentBlock::ToolUse(tool_use) => Some(messagest::ContentBlock::ToolUse {
-					id: tool_use.tool_use_id.clone(),
-					name: restore_tool_name(tool_name_map, &tool_use.name),
-					input: tool_use.input.clone(),
-					cache_control: None,
-				}),
-				bedrock::ContentBlock::Image(img) => Some(messagest::ContentBlock::Image(
-					messagest::ContentImageBlock {
-						source: serde_json::json!({
-							"type": "base64",
-							"media_type": format!("image/{}", img.format),
-							"data": img.source.bytes
-						}),
-						cache_control: None,
-					},
-				)),
-				bedrock::ContentBlock::ToolResult(_) => None, // Skip tool results in responses
-				bedrock::ContentBlock::Document(_) => None,   // Input-only; never in a Bedrock response
-				bedrock::ContentBlock::CachePoint(_) => None, // Skip cache points - they're metadata only
-			}
-		}
-		let content: Vec<messagest::ContentBlock> = self
-			.message
-			.content
-			.iter()
-			.filter_map(|block| translate_content_block_to_anthropic(block, tool_name_map))
-			.collect();
-
-		let usage = self
-			.usage
-			.as_ref()
-			.map(|u| messagest::Usage {
-				cache_creation: helpers::cache_creation(u),
-				input_tokens: u.input_tokens,
-				output_tokens: u.output_tokens,
-				cache_creation_input_tokens: u.cache_write_input_tokens,
-				cache_read_input_tokens: u.cache_read_input_tokens,
-				..Default::default()
-			})
-			.unwrap_or_default();
-
-		Ok(messagest::MessagesResponse {
-			content,
-			stop_reason: Some(from_messages::translate_stop_reason(self.stop_reason)),
-			usage,
-			..messagest::MessagesResponse::start(
-				helpers::generate_anthropic_message_id(),
-				self.model.clone(),
-			)
-		})
 	}
 }
 

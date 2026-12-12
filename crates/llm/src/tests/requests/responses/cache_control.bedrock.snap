@@ -72,21 +72,19 @@ info:
             "cachePoint": {
               "type": "default"
             }
+          },
+          {
+            "text": "<system-reminder>\nCached system input\n</system-reminder>"
+          },
+          {
+            "cachePoint": {
+              "type": "default"
+            }
+          },
+          {
+            "text": "<system-reminder>\nCached developer input\n</system-reminder>"
           }
         ]
-      }
-    ],
-    "system": [
-      {
-        "text": "Cached system input"
-      },
-      {
-        "cachePoint": {
-          "type": "default"
-        }
-      },
-      {
-        "text": "Cached developer input"
       }
     ],
     "inferenceConfig": {
