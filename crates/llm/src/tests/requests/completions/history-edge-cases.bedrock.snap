@@ -263,9 +263,6 @@ info:
             }
           },
           {
-            "text": "case: tool result without a matching call"
-          },
-          {
             "toolResult": {
               "toolUseId": "call_unknown",
               "content": [
@@ -275,6 +272,9 @@ info:
               ],
               "status": null
             }
+          },
+          {
+            "text": "case: tool result without a matching call"
           },
           {
             "text": "case: function role"

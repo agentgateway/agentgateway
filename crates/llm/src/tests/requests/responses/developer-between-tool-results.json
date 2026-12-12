@@ -1,0 +1,15 @@
+{
+  "model": "gpt-4o",
+  "input": [
+    { "role": "user", "content": "Check all three cities." },
+    { "type": "function_call", "call_id": "call_1", "name": "get_weather", "arguments": "{\"city\":\"Paris\"}" },
+    { "type": "function_call", "call_id": "call_2", "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" },
+    { "type": "function_call", "call_id": "call_3", "name": "get_weather", "arguments": "{\"city\":\"Rome\"}" },
+    { "role": "developer", "content": "Answer in one sentence." },
+    { "type": "function_call_output", "call_id": "call_1", "output": "sunny" },
+    { "role": "developer", "content": "Mention the temperature." },
+    { "type": "function_call_output", "call_id": "call_2", "output": "snow" },
+    { "type": "function_call_output", "call_id": null, "output": "<heartbeat>Check for updates.</heartbeat>" },
+    { "type": "function_call_output", "call_id": "call_3", "output": "rain" }
+  ]
+}
