@@ -9,6 +9,7 @@ pub mod request {
 	use std::collections::{BTreeMap, HashMap};
 
 	use agent_core::strng;
+	use base64::Engine;
 	use serde_json::{Map, Value, json};
 
 	use crate::conversion::ir::{
@@ -720,11 +721,11 @@ pub mod request {
 				filename,
 				cache,
 			} = file;
-			let source = match (data.map(split_data_url), url) {
-				(Some(Ok((media_type, data))), _) => {
-					source_value("base64", [("media_type", media_type), ("data", data)])
+			let source = match (data.map(split_data_url), url.map(split_data_url)) {
+				(Some(Ok((media_type, data))), _) | (None, Some(Ok((media_type, data)))) => {
+					inline_file_source(&media_type, data, filename.as_deref())?
 				},
-				(None, Some(url)) => url_source(url),
+				(None, Some(Err(url))) => source_value("url", [("url", url)]),
 				(Some(Err(_)) | None, _) => {
 					return Err(match id {
 						Some(id) => AIError::UnsupportedConversion(strng::format!(
@@ -1159,6 +1160,45 @@ pub mod request {
 			},
 			source => write_image_source(source)?,
 		})
+	}
+
+	// Messages accepts inline PDFs and plain text. Use the extension for missing or generic MIME types.
+	fn inline_file_source(
+		media_type: &str,
+		data: String,
+		filename: Option<&str>,
+	) -> Result<Value, AIError> {
+		let generic =
+			media_type.is_empty() || media_type.eq_ignore_ascii_case("application/octet-stream");
+		let effective = filename
+			.filter(|_| generic)
+			.and_then(|name| mime_guess::from_path(name).first_raw())
+			.unwrap_or(media_type)
+			.to_ascii_lowercase();
+		if effective == "application/pdf" {
+			return Ok(source_value(
+				"base64",
+				[("media_type", effective), ("data", data)],
+			));
+		}
+		if effective.starts_with("text/") {
+			let text = base64::engine::general_purpose::STANDARD
+				.decode(&data)
+				.ok()
+				.and_then(|bytes| String::from_utf8(bytes).ok())
+				.ok_or_else(|| {
+					AIError::UnsupportedConversion(strng::literal!(
+						"text file is not base64-encoded UTF-8; messages cannot send it"
+					))
+				})?;
+			return Ok(source_value(
+				"text",
+				[("media_type", "text/plain".to_string()), ("data", text)],
+			));
+		}
+		Err(AIError::UnsupportedConversion(strng::format!(
+			"file of type {media_type} cannot be sent to messages; send a PDF or a text file"
+		)))
 	}
 
 	/// A base64 `data:` URL becomes inline data; any other URL is left for the provider to fetch.

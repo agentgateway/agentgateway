@@ -24,8 +24,7 @@ pub struct NamespaceToolMap {
 }
 
 impl NamespaceToolMap {
-	/// Rewrite namespace definitions, forced function choices, and function-call history
-	/// for Chat Completions and Bedrock Converse. Returns aliases for response restoration.
+	/// Flatten namespaces in tool definitions, choices, and history. Return aliases to restore namespaces in replies.
 	/// Bare choices must identify a unique member; qualified `namespace__function` names
 	/// are also accepted. Custom namespace members and allowed-tool constraints are unsupported.
 	/// On error the request may be partially rewritten and must be discarded.
@@ -107,10 +106,9 @@ impl NamespaceToolMap {
 		choice: &mut Option<responses::ToolChoiceParam>,
 		names: &HashSet<&str>,
 	) -> Result<(), AIError> {
-		// Neither target conversion can enforce an allowed-tools constraint.
 		if matches!(choice, Some(responses::ToolChoiceParam::AllowedTools(_))) {
 			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"allowed_tools tool choice is unsupported for Chat Completions and Bedrock Converse"
+				"allowed_tools tool choice is unsupported when translating Responses"
 			)));
 		}
 
@@ -250,7 +248,7 @@ mod tests {
 			),
 			(
 				json!({"tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "js"}]}}),
-				"allowed_tools tool choice is unsupported for Chat Completions and Bedrock Converse",
+				"allowed_tools tool choice is unsupported when translating Responses",
 			),
 		] {
 			let mut request = json!({"input": "hello"});

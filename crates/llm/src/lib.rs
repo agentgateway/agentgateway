@@ -305,6 +305,9 @@ pub enum ProviderState {
 	OpenAICompletions {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
+	AnthropicMessages {
+		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
+	},
 	VertexGemini,
 	VertexBatchEmbedContents,
 	SystemOneDecisions(Arc<conversion::systemone::from_decisions::State>),
