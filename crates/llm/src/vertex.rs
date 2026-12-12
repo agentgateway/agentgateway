@@ -263,7 +263,10 @@ impl Provider {
 	}
 
 	pub fn embeddings_path(&self, request_model: &str, batch_embed_contents: bool) -> Strng {
-		let model = strip_google_model_prefix(request_model);
+		let model = crate::model_path::encode_segment(
+			strip_google_model_prefix(request_model),
+			crate::model_path::GOOGLE_SEGMENT,
+		);
 		let location = self.region.as_deref().unwrap_or("global");
 		let method = if batch_embed_contents {
 			"batchEmbedContents"
@@ -304,9 +307,10 @@ impl Provider {
 		let model = request_model;
 		let stripped = strip_google_model_prefix(model);
 
-		// The publisher path supplies its own `.../models/` prefix, so what is left has to be a
-		// single segment; a `/` still in it would be choosing the upstream path, not a model.
-		if !crate::model_path::is_safe_segment(stripped) {
+		// The publisher path supplies its own `.../models/` prefix and `:{method}` suffix, so what
+		// is left has to be a single segment without a `:`; either would be choosing the upstream
+		// path, not a model.
+		if !crate::model_path::is_safe_segment(stripped) || stripped.contains(':') {
 			return None;
 		}
 
@@ -334,8 +338,7 @@ impl Provider {
 		let model = request_model;
 
 		let model: &str = model
-			.split_once("publishers/anthropic/models/")
-			.map(|(_, m)| m)
+			.strip_prefix("publishers/anthropic/models/")
 			.or_else(|| model.strip_prefix("anthropic/"))
 			.or_else(|| {
 				if model.starts_with("claude-") {
@@ -344,6 +347,10 @@ impl Provider {
 					None
 				}
 			})?;
+		// As in `gemini_model`, the id fills the publisher path's `{model}` segment.
+		if !crate::model_path::is_safe_segment(model) || model.contains(':') {
+			return None;
+		}
 
 		// Replace -YYYYMMDD with @YYYYMMDD
 		if model.len() > 8 && model.as_bytes()[model.len() - 9] == b'-' {
@@ -363,8 +370,7 @@ impl Provider {
 /// family regardless of how fully qualified the configured value is.
 fn strip_google_model_prefix(model: &str) -> &str {
 	model
-		.split_once("publishers/google/models/")
-		.map(|(_, m)| m)
+		.strip_prefix("publishers/google/models/")
 		.or_else(|| model.strip_prefix("models/"))
 		.or_else(|| model.strip_prefix("google/"))
 		.unwrap_or(model)

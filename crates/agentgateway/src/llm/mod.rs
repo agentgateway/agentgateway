@@ -1614,7 +1614,11 @@ impl AIProvider {
 			AIProvider::Azure(provider) => http::modify_req(req, |req| {
 				http::modify_uri(req, |uri| {
 					if let Some(l) = llm_request {
-						let path = provider.get_path_for_model(route_type, l.request_model.as_str());
+						let path = provider
+							.get_path_for_model(route_type, l.request_model.as_str())
+							.ok_or_else(|| {
+								anyhow::anyhow!("model {:?} is not a valid Azure deployment name", l.request_model)
+							})?;
 						let path = Self::with_path_prefix(&path, path_prefix);
 						Self::set_path_and_query(uri, &path)?;
 					}
