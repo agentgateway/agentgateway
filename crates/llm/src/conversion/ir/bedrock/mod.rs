@@ -797,7 +797,10 @@ pub mod request {
 						let spec = bedrock::ToolSpecification {
 							name: self.tool_names.register(&name),
 							description,
-							input_schema: parameters.map(bedrock::ToolInputSchema::Json),
+							// Converse requires a schema even for parameterless tools.
+							input_schema: Some(bedrock::ToolInputSchema::Json(
+								parameters.unwrap_or_else(|| json!({"type": "object", "properties": {}})),
+							)),
 						};
 						out.push((bedrock::Tool::ToolSpec(spec), cache));
 					},
