@@ -360,12 +360,10 @@ pub mod request {
 			system: &mut Option<Vec<bedrock::SystemContentBlock>>,
 		) -> Result<Vec<bedrock::Message>, AIError> {
 			let mut messages = Vec::new();
-			// Tool results must directly follow their calls, so a reminder waits until after them.
-			let mut reminders = Vec::new();
 			for Turn { side, items } in turns(history) {
 				let role = match side {
 					Side::System => {
-						self.system_turn(items, &mut messages, system, &mut reminders);
+						self.system_turn(items, &mut messages, system);
 						continue;
 					},
 					Side::User => bedrock::Role::User,
@@ -375,31 +373,14 @@ pub mod request {
 				for item in items {
 					self.item(item, &mut content, &mut messages, system.as_mut())?;
 				}
-				if !reminders.is_empty() {
-					if role == bedrock::Role::User {
-						content.append(&mut reminders);
-					} else {
-						helpers::push_or_merge_message(
-							&mut messages,
-							bedrock::Message {
-								role: bedrock::Role::User,
-								content: std::mem::take(&mut reminders),
-							},
-						);
-					}
-				}
 				if !content.is_empty() {
 					helpers::push_or_merge_message(&mut messages, bedrock::Message { role, content });
 				}
 			}
-			if !reminders.is_empty() {
-				helpers::push_or_merge_message(
-					&mut messages,
-					bedrock::Message {
-						role: bedrock::Role::User,
-						content: reminders,
-					},
-				);
+			for message in &mut messages {
+				if message.role == bedrock::Role::User {
+					put_tool_results_first(&mut message.content);
+				}
 			}
 			Ok(messages)
 		}
@@ -409,7 +390,6 @@ pub mod request {
 			items: Vec<Item>,
 			messages: &mut Vec<bedrock::Message>,
 			system: &mut Option<Vec<bedrock::SystemContentBlock>>,
-			reminders: &mut Vec<bedrock::ContentBlock>,
 		) {
 			let mut reminder = Vec::new();
 			for item in items {
@@ -442,16 +422,7 @@ pub mod request {
 					}
 				}
 			}
-			let awaiting_tool_results = messages.last().is_some_and(|message| {
-				message.role == bedrock::Role::Assistant
-					&& message
-						.content
-						.iter()
-						.any(|block| matches!(block, bedrock::ContentBlock::ToolUse(_)))
-			});
-			if awaiting_tool_results {
-				reminders.append(&mut reminder);
-			} else if !reminder.is_empty() {
+			if !reminder.is_empty() {
 				helpers::push_or_merge_message(
 					messages,
 					bedrock::Message {
@@ -897,6 +868,40 @@ pub mod request {
 				}),
 			}
 		}
+	}
+
+	/// Claude requires tool results before other user content.
+	fn put_tool_results_first(content: &mut Vec<bedrock::ContentBlock>) {
+		let ordered = !content
+			.iter()
+			.skip_while(|block| {
+				matches!(
+					block,
+					bedrock::ContentBlock::ToolResult(_) | bedrock::ContentBlock::CachePoint(_)
+				)
+			})
+			.any(|block| matches!(block, bedrock::ContentBlock::ToolResult(_)));
+		if ordered {
+			return;
+		}
+		let mut results = Vec::new();
+		let mut rest = Vec::new();
+		let mut marks_result = false;
+		for block in content.drain(..) {
+			match block {
+				bedrock::ContentBlock::ToolResult(_) => {
+					marks_result = true;
+					results.push(block);
+				},
+				bedrock::ContentBlock::CachePoint(_) if marks_result => results.push(block),
+				_ => {
+					marks_result = false;
+					rest.push(block);
+				},
+			}
+		}
+		results.append(&mut rest);
+		*content = results;
 	}
 
 	/// Bedrock model IDs name the provider, as in `anthropic.claude-…` or `us.anthropic.claude-…`.
