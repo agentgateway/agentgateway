@@ -83,6 +83,16 @@ export interface ConfigResourcesResponse<K extends ConfigResourceKind = ConfigRe
 	resources: ConfigResource<K>[];
 }
 
+/** The shared (`default`) settings from the file and the database; file fields win. */
+export function settingsBySource<K extends 'llm.settings' | 'mcp.settings'>(
+	resources: ConfigResource<K>[] | undefined
+) {
+	const shared = (resources ?? []).filter(resource => resource.id === 'default');
+	const file = shared.find(resource => resource.source === 'file')?.value;
+	const database = shared.find(resource => resource.source === 'database')?.value;
+	return { file, merged: { ...database, ...file } as ConfigResourceValue<K> };
+}
+
 export function listConfigResources() {
 	return requestJson<ConfigResourcesResponse>('/api/config/resources');
 }

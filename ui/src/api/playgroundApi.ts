@@ -15,7 +15,8 @@ export async function sendChatCompletion(args: {
 	if (args.apiKey) headers.Authorization = `Bearer ${args.apiKey}`;
 	const response = await fetch(url, {
 		method: 'POST',
-		credentials: 'omit',
+		// Without a key, a same-origin gateway can authenticate the signed-in UI session.
+		credentials: args.apiKey ? 'omit' : 'same-origin',
 		headers,
 		body: JSON.stringify({
 			model: args.model,
@@ -55,7 +56,7 @@ export async function sendMcpJsonRpc(args: {
 	try {
 		response = await fetch(args.baseUrl, {
 			method: 'POST',
-			credentials: 'omit',
+			credentials: args.bearerToken?.trim() ? 'omit' : 'same-origin',
 			headers,
 			body: JSON.stringify(args.body)
 		});

@@ -65,7 +65,17 @@ const trafficPolicySections: Array<{ title: string; keys: string[] }> = [
 	{ title: 'Backend', keys: ['backendTLS', 'backendTunnel', 'backendAuth'] },
 	{
 		title: 'Security',
-		keys: ['cors', 'apiKey', 'basicAuth', 'jwtAuth', 'oidc', 'authorization', 'extAuthz', 'csrf']
+		keys: [
+			'requireAuthentication',
+			'cors',
+			'apiKey',
+			'basicAuth',
+			'jwtAuth',
+			'oidc',
+			'authorization',
+			'extAuthz',
+			'csrf'
+		]
 	},
 	{
 		title: 'Mutation',

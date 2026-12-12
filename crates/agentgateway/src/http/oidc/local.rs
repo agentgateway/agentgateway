@@ -65,6 +65,12 @@ pub enum OidcCredentials {
 	///
 	/// **Warning:** Pair this mode with `authorization` or another enforcement point.
 	Permissive,
+	/// Identify requests from a browser session or bearer JWT when present, but never reject or
+	/// redirect them. Login starts only at the configured `login.path`.
+	///
+	/// Use this on a gateway, with features choosing accepted credentials through
+	/// `requireAuthentication`.
+	Passive,
 }
 
 /// Optional browser login entry point and unauthenticated redirect destination.

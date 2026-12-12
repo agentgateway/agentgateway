@@ -14,14 +14,16 @@ import {
 	listConfigResourcesByKind,
 	type PolicyResourceKind,
 	putConfigResources,
+	settingsBySource,
 	updateConfigResource
 } from '@/api/configResourcesApi';
 import { getRuntimeInfo, type RuntimeInfo } from '@/api/runtimeApi';
 import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
+import { apiKeyRef, hasKeyValue, keyLabel, llmGatewayAcceptsApiKeys } from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
 import { trafficGatewayMap } from '@/traffic';
-import type { CorsPolicy, GatewayConfig, VirtualApiKey } from '@/types';
+import type { CorsPolicy, GatewayConfig } from '@/types';
 
 let hybridFileWriteOverride = false;
 
@@ -131,7 +133,27 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', options);
 	const providerQuery = useConfigResourcesByKind('llm.provider', options);
 	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', options);
-	const globalApiKeyQuery = useConfigResourcesByKind('identity.apiKey', options);
+	const policyQuery = useConfigResourcesByKind('llm.policy', options);
+	const settingsQuery = useConfigResourcesByKind('llm.settings', options);
+	const gateways = useConfigResourcesByKind('traffic.gateway', options);
+	const policies = policyQuery.data?.resources;
+	const local = policies?.some(row => row.id === 'apiKey' && row.value != null);
+	const required = policies?.find(row => row.id === 'requireAuthentication')?.value;
+	const gatewayPolicy =
+		settingsQuery.isSuccess &&
+		gateways.isSuccess &&
+		llmGatewayAcceptsApiKeys(
+			settingsBySource(settingsQuery.data.resources).merged,
+			gateways.data.resources
+		);
+	const acceptsKeys = Boolean(
+		policyQuery.isSuccess &&
+			(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
+			(local || gatewayPolicy)
+	);
+	const globalApiKeyQuery = useConfigResourcesByKind('identity.apiKey', {
+		enabled: options?.enabled !== false && acceptsKeys
+	});
 	const models = useMemo(
 		() => modelQuery.data?.resources.map(resource => resource.value) ?? [],
 		[modelQuery.data]
@@ -144,14 +166,35 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		() => providerQuery.data?.resources.map(resource => resource.value) ?? [],
 		[providerQuery.data]
 	);
-	const apiKeys = useMemo(
-		(): VirtualApiKey[] =>
-			[...(apiKeyQuery.data?.resources ?? []), ...(globalApiKeyQuery.data?.resources ?? [])].map(
-				resource => resource.value
-			),
-		[apiKeyQuery.data, globalApiKeyQuery.data]
-	);
-	const queries = [modelQuery, virtualModelQuery, providerQuery, apiKeyQuery, globalApiKeyQuery];
+	const apiKeys = useMemo(() => {
+		if (!acceptsKeys) return [];
+		const rows = [
+			...(local ? (apiKeyQuery.data?.resources ?? []) : []),
+			...(globalApiKeyQuery.data?.resources ?? [])
+		];
+		return rows.flatMap(row =>
+			hasKeyValue(row.value)
+				? [
+						{
+							ref: apiKeyRef(row),
+							key: row.value.key,
+							label: keyLabel(row.value) + (row.kind === 'llm.apiKey' ? ' (LLM only)' : ''),
+							kind: row.kind
+						}
+					]
+				: []
+		);
+	}, [acceptsKeys, local, apiKeyQuery.data, globalApiKeyQuery.data]);
+	const queries = [
+		modelQuery,
+		virtualModelQuery,
+		providerQuery,
+		apiKeyQuery,
+		policyQuery,
+		settingsQuery,
+		gateways,
+		...(acceptsKeys ? [globalApiKeyQuery] : [])
+	];
 	return {
 		models,
 		virtualModels,
@@ -360,18 +403,21 @@ export function useEnableSurface() {
  * The row of `kind/id` as it was when its editor or dialog opened, to pass as a write's `row`.
  * Pass no `id` while closed. Not for an editor that stays open after saving: its row goes stale.
  */
-export function useLoadedRow(
-	resources: ConfigResource[] | undefined,
+export function useLoadedRow<R extends ConfigResource[]>(
+	resources: R | undefined,
 	kind: ConfigResourceKind,
 	id: string | undefined
 ) {
-	const [loaded, setLoaded] = useState<{ id: string; row?: ConfigResource }>();
-	const current = id ? resources?.find(row => row.kind === kind && row.id === id) : undefined;
+	const [loaded, setLoaded] = useState<R[number]>();
+	const current = id
+		? (resources?.find(row => row.kind === kind && row.id === id) as R[number] | undefined)
+		: undefined;
 	// Reads the list once per open, or once it loads, and then ignores its refetches.
-	if (loaded?.id !== id || (current && !loaded?.row)) {
-		setLoaded(id ? { id, row: current } : undefined);
+	if (loaded?.kind !== kind || loaded?.id !== id) {
+		if (loaded !== current) setLoaded(current);
+		return current;
 	}
-	return loaded?.id === id ? loaded?.row : current;
+	return loaded;
 }
 
 /**

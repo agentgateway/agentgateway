@@ -1,5 +1,5 @@
 import { Input } from 'antd';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
@@ -12,6 +12,7 @@ import {
 	useSigningKeys,
 	ValidationMode
 } from '@/policies/AuthenticationFields';
+import { IdentifyOnlyContext } from '@/policies/IdentifyOnly';
 import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty, isRecord, parseYamlText, toYamlMappingText } from '@/policies/policyUtils';
 import type { McpAuthenticationDraft } from '@/policies/types';
@@ -26,6 +27,7 @@ export function McpAuthenticationPolicyEditor(props: {
 	saving: boolean;
 	onSave: (authentication: McpAuthenticationDraft) => void;
 }) {
+	const identifyOnly = useContext(IdentifyOnlyContext);
 	const keys = useSigningKeys(props.authentication?.jwks);
 	const [step, setStep] = useState<number | null>(0);
 	const [mode, setMode] = useState<AuthMode>(props.authentication?.mode ?? 'strict');
@@ -90,11 +92,13 @@ export function McpAuthenticationPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<ValidationMode
-				value={mode}
-				onChange={setMode}
-				tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'mode')}
-			/>
+			{identifyOnly ? null : (
+				<ValidationMode
+					value={mode}
+					onChange={setMode}
+					tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'mode')}
+				/>
+			)}
 			<PolicySteps
 				active={step}
 				onChange={setStep}

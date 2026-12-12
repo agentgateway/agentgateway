@@ -4531,6 +4531,7 @@ fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 		TrafficPolicy::Delay(_) => "delay",
 		TrafficPolicy::AI(_) => "ai",
 		TrafficPolicy::Authorization(_) => "authorization",
+		TrafficPolicy::RequireAuthentication(_) => "requireAuthentication",
 		TrafficPolicy::LocalRateLimit(_) => "localRateLimit",
 		TrafficPolicy::ConcurrencyLimit(_) => "concurrencyLimit",
 		TrafficPolicy::RemoteRateLimit(_) => "remoteRateLimit",

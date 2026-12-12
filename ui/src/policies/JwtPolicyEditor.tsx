@@ -1,5 +1,5 @@
 import { Button } from 'antd';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
 import { FieldGroup } from '@/components/Primitives';
@@ -16,6 +16,7 @@ import {
 	authorizationLocationToValue,
 	CredentialLocationSetting
 } from '@/policies/AuthorizationLocation';
+import { IdentifyOnlyContext } from '@/policies/IdentifyOnly';
 import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty } from '@/policies/policyUtils';
 import type { JwtPolicy } from '@/policies/types';
@@ -39,6 +40,7 @@ export function JwtPolicyEditor(props: {
 	saving: boolean;
 	onSave: (jwt: JwtPolicy) => void;
 }) {
+	const identifyOnly = useContext(IdentifyOnlyContext);
 	const keys = useSigningKeys(props.jwt?.jwks);
 	const [step, setStep] = useState<number | null>(0);
 	const [mode, setMode] = useState<JwtMode>(props.jwt?.mode ?? 'optional');
@@ -89,11 +91,13 @@ export function JwtPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<ValidationMode
-				value={mode}
-				onChange={setMode}
-				tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'mode')}
-			/>
+			{identifyOnly ? null : (
+				<ValidationMode
+					value={mode}
+					onChange={setMode}
+					tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'mode')}
+				/>
+			)}
 			<PolicySteps
 				active={step}
 				onChange={setStep}

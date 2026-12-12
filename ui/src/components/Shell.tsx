@@ -266,7 +266,6 @@ function navigationGroups(options: {
 						{ to: '/llm/models', label: 'Models', icon: Bot },
 						{ to: '/llm/policies', label: 'Policies', icon: Bolt },
 						{ to: '/llm/guardrails', label: 'Guardrails', icon: Shield },
-						{ to: '/llm/keys', label: 'Virtual API Keys', icon: KeyRound },
 						{ to: '/llm/costs', label: 'Costs', icon: Coins },
 						{ to: '/llm/analytics', label: 'Analytics', icon: BarChart3 },
 						{ to: '/llm/logs', label: 'Logs', icon: ScrollText },
@@ -299,6 +298,13 @@ function navigationGroups(options: {
 							placeholder: true
 						}
 					]
+		});
+		groups.push({
+			title: 'Access',
+			items: [
+				{ to: '/access/api-keys', label: 'API Keys', icon: KeyRound },
+				{ to: '/access/authentication', label: 'Authentication', icon: ShieldCheck }
+			]
 		});
 	} else {
 		groups.push({

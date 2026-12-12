@@ -1,5 +1,4 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
-import { keyValue } from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
 import { providerNames } from '@/providerName';
 import type {
@@ -236,25 +235,24 @@ export function ensureMcpPolicies(config: GatewayConfig, endpoint?: string) {
 	return scope.policies as Record<string, unknown>;
 }
 
-export function getApiKeyPolicy(config: GatewayConfig): LlmApiKeyPolicy {
-	const policies = ensureLlmPolicies(config);
-	policies.apiKey ??= {
-		keys: [],
-		mode: 'strict',
-		location: { header: { name: 'authorization', prefix: 'Bearer ' } }
-	};
-	return policies.apiKey;
-}
-
-export function upsertVirtualKey(config: GatewayConfig, key: VirtualApiKey, previousKey?: string) {
-	const policy = getApiKeyPolicy(config);
-	policy.keys ??= [];
-	const index = policy.keys.findIndex(item => keyValue(item) === (previousKey ?? keyValue(key)));
-	if (index >= 0) {
-		policy.keys[index] = key;
-	} else {
-		policy.keys.push(key);
+export function upsertApiKey(
+	config: GatewayConfig,
+	key: VirtualApiKey,
+	llmOnly: boolean,
+	previousId?: string
+) {
+	if (!llmOnly) config.apiKeys ??= [];
+	const keys = llmOnly ? config.llm?.policies?.apiKey?.keys : config.apiKeys;
+	if (!keys) return;
+	if (!previousId) {
+		keys.push(key);
+		return;
 	}
+	const index = keys.findIndex((item, i) => {
+		const metadata = item.metadata as Record<string, unknown> | undefined;
+		return (metadata?.['agentgateway.dev/id'] || `@index:${i}`) === previousId;
+	});
+	if (index >= 0) keys[index] = key;
 }
 
 export function promptCompletionLoggingEnabled(accessLog: AccessLogConfig | undefined) {

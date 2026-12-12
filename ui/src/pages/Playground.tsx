@@ -11,7 +11,8 @@ import {
 	Loader2,
 	Send,
 	TextCursorInput,
-	User
+	User,
+	UserRound
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
@@ -32,7 +33,6 @@ import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
 import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy, waitForLlmCors } from '@/cors';
-import { hasKeyValue, keyLabel } from '@/credentialDisplay';
 import { isSameOriginUrl, llmGatewayOrigin, mcpPlaygroundEndpoint } from '@/gatewayUrls';
 import {
 	useConfigResourcesByKind,
@@ -157,7 +157,7 @@ export function PlaygroundPage() {
 		],
 		[models, providers, virtualModels]
 	);
-	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
+
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
 	const [model, setModel] = useState(() => queryModel() ?? storedModel);
 	const endpoints = runtime.data?.config?.endpoints;
@@ -167,7 +167,8 @@ export function PlaygroundPage() {
 	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
 	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
-	const [apiKeyMode, setApiKeyMode] = useState<'saved' | 'raw'>(() => storedApiKeyMode());
+	const [apiKeyMode, setApiKeyMode] = useState<ApiKeyMode>(() => storedApiKeyMode());
+	const signedIn = Boolean(runtime.data?.user);
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
 	const [apiKey, setApiKey] = useState('');
 	const [system, setSystem] = useState('You are a concise assistant.');
@@ -204,19 +205,11 @@ export function PlaygroundPage() {
 	const selectedCatalogProvider = selectedModelConfig
 		? catalogProviderName(selectedModelConfig.provider, providers)
 		: null;
-	const selectedKeyOptionRef = rawVirtualKeys.some(
-		(item, index) => virtualKeyStorageRef(item, index) === selectedKeyRef
-	)
-		? selectedKeyRef
-		: rawVirtualKeys[0]
-			? virtualKeyStorageRef(rawVirtualKeys[0], 0)
-			: '';
-	const savedKey =
-		rawVirtualKeys.find((item, index) => virtualKeyStorageRef(item, index) === selectedKeyOptionRef)
-			?.key ??
-		rawVirtualKeys[0]?.key ??
-		'';
-	const selectedKeyValue = apiKeyMode === 'saved' && rawVirtualKeys.length > 0 ? savedKey : apiKey;
+	const selectedKey = apiKeys.find(item => item.ref === selectedKeyRef) ?? apiKeys[0];
+	const usingSession = apiKeyMode === 'session' && signedIn;
+	const usingSaved = apiKeyMode === 'saved' && selectedKey;
+	const selectedKeyValue = usingSession ? '' : usingSaved ? selectedKey.key : apiKey;
+	const mcpKey = usingSaved && selectedKey.kind === 'llm.apiKey' ? '' : selectedKeyValue;
 	const llmCorsResource = llmPolicyQuery.data?.resources.find(policy => policy.id === 'cors');
 	const llmCors = llmCorsResource?.value as CorsPolicy | undefined;
 	const applyCors = useMutation({
@@ -243,10 +236,7 @@ export function PlaygroundPage() {
 		loading,
 		displayRequestModel,
 		prompt,
-		modelOptionsCount: modelOptions.length,
-		selectedKeyValue,
-		apiKeyMode,
-		virtualKeysCount: rawVirtualKeys.length
+		modelOptionsCount: modelOptions.length
 	});
 	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
 	if (applyCors.isPending || applyCors.isError)
@@ -274,15 +264,6 @@ export function PlaygroundPage() {
 	useEffect(() => {
 		setStoredModel(model);
 	}, [model, setStoredModel]);
-
-	useEffect(() => {
-		if (
-			rawVirtualKeys[0]?.key &&
-			!rawVirtualKeys.some((item, index) => virtualKeyStorageRef(item, index) === selectedKeyRef)
-		) {
-			setSelectedKeyRef(virtualKeyStorageRef(rawVirtualKeys[0], 0));
-		}
-	}, [selectedKeyRef, setSelectedKeyRef, rawVirtualKeys]);
 
 	useEffect(() => {
 		localStorage.setItem(storageKeys.apiKeyMode, apiKeyMode);
@@ -355,7 +336,7 @@ export function PlaygroundPage() {
 					{ label: 'Sending chat completion', state: 'pending' },
 					{ label: 'Waiting for model response', state: 'pending' }
 				]);
-				const loaded = await loadMcpTools(selectedKeyValue);
+				const loaded = await loadMcpTools(mcpKey);
 				availableMcpTools = loaded.tools;
 				activeMcpSessionId = loaded.sessionId;
 				if (availableMcpTools.length === 0) {
@@ -435,7 +416,7 @@ export function PlaygroundPage() {
 					availableMcpTools,
 					derivedMcpBaseUrl,
 					activeMcpSessionId,
-					selectedKeyValue,
+					mcpKey,
 					setMcpSessionId
 				);
 				activeMcpSessionId = executionResult.sessionId;
@@ -592,18 +573,23 @@ export function PlaygroundPage() {
 							)}
 						</div>
 						<div className="playground-control-row">
-							<FieldGroup label="Virtual API key">
+							<FieldGroup label="API key">
 								<Dropdown
-									ariaLabel="Virtual API key"
-									value={
-										apiKeyMode === 'saved' && rawVirtualKeys.length > 0
-											? selectedKeyOptionRef
-											: '__raw__'
-									}
+									ariaLabel="API key"
+									value={usingSession ? '__session__' : usingSaved ? selectedKey.ref : '__raw__'}
 									options={[
-										...rawVirtualKeys.map((item, index) => ({
-											value: virtualKeyStorageRef(item, index),
-											label: keyLabel(item),
+										...(signedIn
+											? [
+													{
+														value: '__session__',
+														label: 'Signed-in session',
+														icon: <UserRound size={16} />
+													}
+												]
+											: []),
+										...apiKeys.map(item => ({
+											value: item.ref,
+											label: item.label,
 											icon: <KeyRound size={16} />
 										})),
 										{
@@ -613,7 +599,9 @@ export function PlaygroundPage() {
 										}
 									]}
 									onChange={next => {
-										if (next === '__raw__') {
+										if (next === '__session__') {
+											setApiKeyMode('session');
+										} else if (next === '__raw__') {
 											setApiKeyMode('raw');
 										} else {
 											setApiKeyMode('saved');
@@ -622,7 +610,7 @@ export function PlaygroundPage() {
 									}}
 								/>
 							</FieldGroup>
-							{apiKeyMode === 'raw' || rawVirtualKeys.length === 0 ? (
+							{!usingSession && !usingSaved ? (
 								<Field label="Raw API key">
 									<Input
 										value={apiKey}
@@ -768,18 +756,11 @@ export function PlaygroundPage() {
 	);
 }
 
-function storedApiKeyMode(): 'saved' | 'raw' {
-	return localStorage.getItem(storageKeys.apiKeyMode) === 'raw' ? 'raw' : 'saved';
-}
+type ApiKeyMode = 'saved' | 'raw' | 'session';
 
-function virtualKeyStorageRef(key: { metadata?: unknown }, index: number) {
-	const metadata =
-		key.metadata && typeof key.metadata === 'object' && !Array.isArray(key.metadata)
-			? (key.metadata as Record<string, unknown>)
-			: {};
-	const name =
-		typeof metadata.name === 'string' && metadata.name.trim() ? metadata.name.trim() : '';
-	return name ? `name:${name}` : `index:${index}`;
+function storedApiKeyMode(): ApiKeyMode {
+	const stored = localStorage.getItem(storageKeys.apiKeyMode);
+	return stored === 'raw' || stored === 'session' ? stored : 'saved';
 }
 
 function queryModel() {
@@ -1061,9 +1042,6 @@ function sendReadinessBlockers(args: {
 	displayRequestModel: string;
 	prompt: string;
 	modelOptionsCount: number;
-	selectedKeyValue: string;
-	apiKeyMode: 'saved' | 'raw';
-	virtualKeysCount: number;
 }) {
 	const blockers: string[] = [];
 	if (args.loading) blockers.push('Request in progress');

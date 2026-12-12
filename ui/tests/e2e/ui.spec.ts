@@ -20,7 +20,7 @@ const pages = [
 	['/llm/guardrails', 'LLM Guardrails'],
 	['/llm/logs', 'Logs'],
 	['/llm/analytics', 'Analytics'],
-	['/llm/keys', 'Virtual API Keys'],
+	['/access/api-keys', 'API Keys'],
 	['/llm/playground', 'LLM Playground'],
 	['/llm/client-setup', 'Client Setup'],
 	['/mcp/servers', 'MCP Servers'],
@@ -30,6 +30,7 @@ const pages = [
 	['/traffic/listeners', 'Traffic Listeners'],
 	['/traffic/routes', 'Traffic Routes'],
 	['/cel', 'CEL Playground'],
+	['/access/authentication', 'Authentication'],
 	['/settings', 'UI']
 ] as const;
 
@@ -1464,18 +1465,10 @@ test('hybrid file-owned API key policy is read-only', async ({ page }) => {
 	const gateway = await mockGateway(page, config);
 	gateway.useHybridStore();
 
-	await page.goto('/llm/keys');
-	const disablePolicy = page.getByRole('button', {
-		name: 'Disable API Key Policy'
-	});
-	await expect(disablePolicy).toBeDisabled();
-	await disablePolicy.hover({ force: true });
-	await expect(page.getByRole('tooltip')).toContainText('file-owned and cannot be modified');
-
-	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.goto('/llm/policies#apiKey');
 	const drawer = page.locator('.drawer');
 	await expect(drawer.getByRole('button', { name: 'Save policy' })).toBeDisabled();
-	await expect(drawer.getByRole('button', { name: 'Disable', exact: true })).toBeDisabled();
+	await expect(drawer.getByRole('button', { name: 'Delete policy' })).toBeDisabled();
 	expect(gateway.postedConfigs).toHaveLength(0);
 });
 
@@ -1630,7 +1623,11 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 		'/mcp/policies#cors'
 	);
 
+	await page.goto('/access/authentication');
+	await page.getByRole('button', { name: 'Edit UI sign-in' }).click();
+	await expect(page.locator('.drawer')).toContainText('UI sign-in · OIDC');
 	await page.goto('/settings/ui');
+	await expect(page.getByRole('button', { name: 'Edit UI sign-in' })).toHaveCount(0);
 	await page.getByText('CORS', { exact: true }).click();
 	await page.getByRole('button', { name: 'Add current origin' }).click();
 	await page.getByRole('button', { name: 'Save policy' }).click();
@@ -1662,18 +1659,32 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 	await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 });
 
-test('reveals a virtual API key explicitly', async ({ page }) => {
-	await mockGateway(page);
-	await page.goto('/llm/keys');
-
+test('distinguishes same-named global and LLM-only API keys when revealing a key', async ({
+	page
+}) => {
+	const config = sameOriginGatewayConfig();
+	config.gateways = { public: { port: 8080, apiKey: { mode: 'permissive' } } };
+	config.mcp = { ...(config.mcp as object), policies: { requireAuthentication: ['apiKey'] } };
+	config.apiKeys = [{ key: 'global-example-123456789', metadata: { name: 'Test key' } }];
+	await mockGateway(page, config);
+	await page.goto('/access/api-keys');
+	await expect(page.locator('.key-usage')).toHaveText('Enabled for LLM, MCP');
+	await expect(page.getByRole('link', { name: 'Customize' })).toHaveAttribute(
+		'href',
+		'/access/authentication'
+	);
+	const legacy = page.getByRole('row').filter({ hasText: '*' });
+	await legacy.locator('sup').hover();
+	await expect(page.getByRole('tooltip')).toContainText('only applies to LLM');
 	await expect(page.getByText('agw_sk_testkey123456789')).toHaveCount(0);
-	await page.getByRole('button', { name: 'Show full key' }).click();
+	await legacy.getByRole('button', { name: 'Show full key' }).click();
 	await expect(page.getByText('agw_sk_testkey123456789')).toBeVisible();
+	await expect(page.getByText('global-example-123456789')).toHaveCount(0);
 });
 
 test('warns that API key budgets require the primary database', async ({ page }) => {
 	await mockGateway(page);
-	await page.goto('/llm/keys');
+	await page.goto('/access/api-keys');
 
 	await page.getByRole('button', { name: 'Edit key' }).click();
 	await page.getByRole('button', { name: /^Budgets/ }).click();
@@ -1683,7 +1694,7 @@ test('warns that API key budgets require the primary database', async ({ page })
 
 test('clearing a budget rolling window saves a budget that never resets', async ({ page }) => {
 	const gateway = await mockGateway(page);
-	await page.goto('/llm/keys');
+	await page.goto('/access/api-keys');
 
 	await page.getByRole('button', { name: 'Edit key' }).click();
 	await page.getByRole('button', { name: /^Budgets/ }).click();
@@ -1710,7 +1721,7 @@ test('clearing a budget rolling window saves a budget that never resets', async 
 
 test('removing an earlier budget keeps the later budget row', async ({ page }) => {
 	const gateway = await mockGateway(page);
-	await page.goto('/llm/keys');
+	await page.goto('/access/api-keys');
 
 	await page.getByRole('button', { name: 'Edit key' }).click();
 	await page.getByRole('button', { name: /^Budgets/ }).click();

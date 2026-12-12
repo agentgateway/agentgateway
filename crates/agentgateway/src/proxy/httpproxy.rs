@@ -277,6 +277,10 @@ async fn apply_request_policies(
 		.api_key
 		.apply_without_response("api key", c, l, req, rp.headers())
 		.await?;
+	pol
+		.require_authentication
+		.apply_without_response("require authentication", c, l, req, rp.headers())
+		.await?;
 
 	pol
 		.ext_authz
@@ -562,6 +566,16 @@ async fn apply_gateway_policies(
 	policies
 		.api_key
 		.apply_without_response("gateway api key", c, l, req, response_policies.headers())
+		.await?;
+	policies
+		.require_authentication
+		.apply_without_response(
+			"gateway require authentication",
+			c,
+			l,
+			req,
+			response_policies.headers(),
+		)
 		.await?;
 
 	policies

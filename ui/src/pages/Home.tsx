@@ -3,7 +3,7 @@ import { Bot, Network, Server, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
-import type { ConfigResource, LlmSettingsResource } from '@/api/configResourcesApi';
+import { type LlmSettingsResource, settingsBySource } from '@/api/configResourcesApi';
 import type { RuntimeEndpoint } from '@/api/runtimeApi';
 import { ButtonLink, PageHeader, StatusBanner } from '@/components/Primitives';
 import { configWarnings, llmSettingsFields, mcpSettingsFields } from '@/config';
@@ -102,7 +102,11 @@ export function HomePage() {
 	const uiGatewayNeedsAuthWarning = Boolean(
 		uiGateway &&
 			uiPolicies &&
-			!uiPolicies.some(policy => policy.value && uiAuthPolicyKeys.includes(policy.id))
+			!uiPolicies.some(policy =>
+				policy.id === 'requireAuthentication'
+					? Array.isArray(policy.value) && policy.value.length > 0
+					: policy.value && uiAuthPolicyKeys.includes(policy.id)
+			)
 	);
 	const callableModels = models.length + virtualModels.length;
 	// A hidden list is unknown, not empty: it must not prompt the user to set the surface up.
@@ -215,7 +219,7 @@ export function HomePage() {
 				<div className="startup-chip-grid">
 					<StartupChip
 						label="LLM"
-						description="Models, providers, and API keys."
+						description="Models, providers, and routing."
 						enabled={hasLlm || locallyEnabled.has('llm')}
 						disabled={enable.isPending || update.isPending}
 						icon={<Bot size={24} />}
@@ -281,10 +285,10 @@ export function HomePage() {
 				<StatusBanner
 					state="warn"
 					title="UI is exposed without authentication"
-					action={<ButtonLink to="/settings/ui">Configure UI policies</ButtonLink>}
+					action={<ButtonLink to="/access/authentication">Configure authentication</ButtonLink>}
 				>
-					Unauthenticated users can access the UI; consider adding authentication or authorization
-					policies to secure the UI.
+					Unauthenticated users can access the UI. Set up a sign-in method and require it for the
+					UI.
 				</StatusBanner>
 			) : null}
 
@@ -458,16 +462,6 @@ function surfaceEndpointLabel(
 
 function firstGatewayRef(gateways: string | string[] | undefined) {
 	return Array.isArray(gateways) ? gateways[0] : gateways;
-}
-
-/** The shared (`default`) settings from the file and the database; file fields win. */
-function settingsBySource<K extends 'llm.settings' | 'mcp.settings'>(
-	resources: ConfigResource<K>[] | undefined
-) {
-	const shared = (resources ?? []).filter(resource => resource.id === 'default');
-	const file = shared.find(resource => resource.source === 'file')?.value;
-	const database = shared.find(resource => resource.source === 'database')?.value;
-	return { file, merged: { ...database, ...file } };
 }
 
 function fileOwnedFields(
