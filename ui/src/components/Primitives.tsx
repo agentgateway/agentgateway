@@ -396,6 +396,7 @@ export function SegmentedControl<T extends string>(props: {
 }
 
 export function Tooltip(props: {
+	focusable?: boolean;
 	content: ReactNode;
 	children: ReactNode;
 	side?: 'top' | 'right' | 'bottom' | 'left';
@@ -438,7 +439,14 @@ export function Tooltip(props: {
 				if (!open) setFocused(false);
 			}}
 		>
-			<span ref={wrapRef} className="tooltip-wrap">
+			<span
+				ref={wrapRef}
+				className="tooltip-wrap"
+				tabIndex={props.focusable ? 0 : undefined}
+				aria-description={
+					props.focusable && typeof props.content === 'string' ? props.content : undefined
+				}
+			>
 				{props.children}
 			</span>
 		</AntTooltip>

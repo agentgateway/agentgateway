@@ -14,6 +14,7 @@ const layouts = {
 export function CopyButton(props: {
 	value: string;
 	disabled?: boolean;
+	compact?: boolean;
 	layout?: keyof typeof layouts;
 }) {
 	const layout = props.layout ?? 'toolbar';
@@ -43,7 +44,11 @@ export function CopyButton(props: {
 				setResult({ value: props.value, copied });
 			}}
 		>
-			{layout === 'toolbar' ? (feedback ?? label) : layout === 'key' ? 'Copy' : null}
+			{layout === 'toolbar'
+				? (feedback ?? label)
+				: layout === 'key' && !props.compact
+					? 'Copy'
+					: null}
 		</Button>
 	);
 	return layout === 'key' ? <Tooltip content={feedback ?? label}>{button}</Tooltip> : button;
