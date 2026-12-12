@@ -142,7 +142,8 @@ info:
             "code"
           ],
           "additionalProperties": false
-        }
+        },
+        "strict": false
       },
       {
         "name": "other_kernel__js",
@@ -158,7 +159,8 @@ info:
             "code"
           ],
           "additionalProperties": false
-        }
+        },
+        "strict": false
       },
       {
         "name": "finish",
@@ -167,7 +169,8 @@ info:
           "type": "object",
           "properties": {},
           "additionalProperties": false
-        }
+        },
+        "strict": true
       }
     ],
     "tool_choice": {

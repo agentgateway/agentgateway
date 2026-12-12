@@ -67,7 +67,7 @@ info:
             "type": "tool_use",
             "id": "call_3",
             "name": "get_weather",
-            "input": "{\"location\":\"Bos"
+            "input": {}
           }
         ]
       },

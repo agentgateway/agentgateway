@@ -262,6 +262,7 @@ mod requests {
 			&[COMPLETIONS, BEDROCK, RESPONSES],
 		),
 		("responses_agent_subset", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("cache_control_unread_parts", &[RESPONSES]),
 		(
 			"tool_result_error",
 			&[COMPLETIONS, RESPONSES, BEDROCK_PROMPT_CACHING, BEDROCK],
@@ -307,6 +308,7 @@ mod requests {
 		("system-roles", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
 		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
 		("history-edge-cases", &[BEDROCK]),
+		("developer-between-tool-results", &[BEDROCK]),
 		// Messages rejects the stored item reference and inline Office files in `history-edge-cases`.
 		("history-edge-cases-stateless", &[ANTHROPIC]),
 		("empty-tools", &[COMPLETIONS]),

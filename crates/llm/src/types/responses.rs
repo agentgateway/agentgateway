@@ -33,6 +33,21 @@ impl RawInputItem {
 		Self(item)
 	}
 
+	/// A tool output given as a string becomes a list, which a breakpoint needs.
+	pub(crate) fn last_content_part_mut(&mut self) -> Option<&mut Value> {
+		let item = self.0.as_object_mut()?;
+		let key = if item.contains_key("content") {
+			"content"
+		} else {
+			"output"
+		};
+		let parts = item.get_mut(key)?;
+		if let Value::String(text) = parts {
+			*parts = serde_json::json!([{"type": "input_text", "text": std::mem::take(text)}]);
+		}
+		parts.as_array_mut()?.last_mut()
+	}
+
 	fn from_user_text(text: String) -> Self {
 		Self::from_typed(InputItem::from(InputMessage {
 			content: vec![InputContent::InputText(InputTextContent {

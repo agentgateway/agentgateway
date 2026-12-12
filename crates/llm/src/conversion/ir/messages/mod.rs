@@ -878,16 +878,28 @@ pub mod request {
 						id,
 						name,
 						arguments,
-						custom: _,
+						custom,
 						cache,
-					} => content.push(messages::ContentBlock::ToolUse {
-						id,
-						name,
-						// TODO(mk): Messages refuses an input that is not an object, such as a custom
-						// tool's free text or arguments cut off by the token limit.
-						input: conversion::tool_arguments_to_input(&arguments),
-						cache_control: self.cache(cache, path),
-					}),
+					} => {
+						// Messages requires tool inputs to be JSON objects.
+						let input = if custom {
+							json!({ "input": arguments })
+						} else {
+							match conversion::tool_arguments_to_input(&arguments) {
+								input @ Value::Object(_) => input,
+								_ => {
+									self.dropped.unsupported(|| format!("{location}.arguments"));
+									json!({})
+								},
+							}
+						};
+						content.push(messages::ContentBlock::ToolUse {
+							id,
+							name,
+							input,
+							cache_control: self.cache(cache, path),
+						});
+					},
 					ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
 				}
 			}
@@ -934,19 +946,13 @@ pub mod request {
 						strict,
 						cache,
 					} => {
-						// TODO(mk): Messages supports strict tools; decide whether to send the flag.
-						if strict == Some(true) {
-							self
-								.dropped
-								.unsupported(|| format!("tools[{index}].strict"));
-						}
 						out.push(messages::Tool::Custom(messages::CustomTool {
 							name,
 							description,
 							// Messages requires a schema even for a tool that takes no arguments.
 							input_schema: parameters
 								.unwrap_or_else(|| json!({"type": "object", "properties": {}})),
-							strict: None,
+							strict,
 							cache_control: self.cache(cache, || format!("tools[{index}]")),
 						}));
 					},

@@ -162,7 +162,6 @@ fn records_responses_request_reads() {
 			unread("previous_response_id"),
 			unread("store"),
 			unread("input[0]"),
-			unread("input[1]"),
 			unread("input[2].content[0].annotations"),
 			unread("input[3]"),
 			unread("reasoning.summary"),
@@ -219,7 +218,6 @@ fn records_responses_to_completions_request_drops() {
 			("previous_response_id", DropReason::Unread),
 			("store", DropReason::Unread),
 			("input[0]", DropReason::Unread),
-			("input[3]", DropReason::Unread),
 			("text.verbosity", DropReason::Unread),
 			("tool_choice", DropReason::Unread),
 			("input[4].content[1]", DropReason::Unsupported),
@@ -669,7 +667,6 @@ fn records_completions_to_messages_request_drops() {
 				DropReason::Unsupported
 			),
 			("messages[2].reasoning_content", DropReason::Unsupported),
-			("tools[0].strict", DropReason::Unsupported),
 			("tools[1]", DropReason::Unsupported),
 			("reasoning_effort", DropReason::Unsupported),
 		]
@@ -677,7 +674,7 @@ fn records_completions_to_messages_request_drops() {
 	let wire = serde_json::to_value(request).expect("messages request serializes");
 	assert_eq!(
 		wire["tools"],
-		json!([{"name": "lookup", "input_schema": {"type": "object", "properties": {}}}])
+		json!([{"name": "lookup", "input_schema": {"type": "object", "properties": {}}, "strict": true}])
 	);
 	assert_eq!(wire.get("thinking"), None);
 	// Only the unsigned reasoning is left out; the call its result answers is still sent.
