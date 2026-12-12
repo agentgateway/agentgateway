@@ -3452,6 +3452,32 @@ details summary {
 	min-width: 170px;
 }
 
+.dump-policies-filter-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	align-items: end;
+	margin-bottom: 16px;
+}
+
+.dump-policies-filter-bar .field {
+	flex: 1 1 220px;
+	min-width: 200px;
+	margin-bottom: 0;
+}
+
+.dump-policies-filter-bar .multi-check {
+	flex: 1 1 220px;
+	min-width: 220px;
+}
+
+.dump-policies-filter-summary {
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	color: var(--muted);
+}
+
 .analytics-controls-left .multi-check {
 	flex: 0 1 220px;
 }
