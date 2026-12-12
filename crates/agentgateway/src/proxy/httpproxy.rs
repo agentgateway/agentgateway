@@ -418,6 +418,132 @@ async fn apply_request_policies(
 	Ok(route_retry)
 }
 
+/// CEL and body preparation required before backend access policies run.
+#[derive(Clone, Copy)]
+enum AccessCelPrep {
+	None,
+	Http { ai_backend: bool },
+}
+
+/// Coordinates when backend access policies (`authorization`, `ext_authz`) and their CEL/body
+/// setup run relative to backend-call construction and service activation.
+enum BackendAccessPhase {
+	Evaluated,
+	Deferred(AccessCelPrep),
+}
+
+impl BackendAccessPhase {
+	/// Evaluates backend access checks before backend-call construction when activation applies to
+	/// `backend`, so denied requests never hold or publish scaler demand.
+	#[allow(clippy::result_large_err, clippy::too_many_arguments)]
+	async fn before_build(
+		backend: &Backend,
+		policies: &BackendPolicies,
+		eligibility: proxy::activation::HoldEligibility,
+		client: &PolicyClient,
+		req: &mut Request,
+		log: &mut Option<&mut RequestLog>,
+		rp: &mut ResponsePolicies,
+		cel_prep: AccessCelPrep,
+	) -> Result<Self, ProxyError> {
+		if !proxy::activation::gates_backend_access(backend, policies, eligibility) {
+			return Ok(Self::Deferred(cel_prep));
+		}
+		prepare_cel_for_access(cel_prep, policies, req, log).await?;
+		Box::pin(apply_backend_access_policies(
+			policies, client, req, log, None, rp,
+		))
+		.await?;
+		Ok(Self::Evaluated)
+	}
+
+	/// Completes the backend access phase after backend-call construction: refreshes the resolved
+	/// endpoint in CEL context when checks already ran, or prepares CEL/body context and runs
+	/// access checks now.
+	#[allow(clippy::result_large_err, clippy::too_many_arguments)]
+	async fn after_build(
+		self,
+		policies: &BackendPolicies,
+		client: &PolicyClient,
+		req: &mut Request,
+		log: &mut Option<&mut RequestLog>,
+		endpoint: Option<&Target>,
+		rp: &mut ResponsePolicies,
+	) -> Result<(), ProxyError> {
+		match self {
+			Self::Evaluated => {
+				set_backend_cel_context(req, log.as_ref(), endpoint);
+				Ok(())
+			},
+			Self::Deferred(cel_prep) => {
+				prepare_cel_for_access(cel_prep, policies, req, log).await?;
+				Box::pin(apply_backend_access_policies(
+					policies, client, req, log, endpoint, rp,
+				))
+				.await
+			},
+		}
+	}
+}
+
+/// Registers backend CEL expressions, optional LLM request context, and request body buffering
+/// required before evaluating backend access policies.
+#[allow(clippy::result_large_err)]
+async fn prepare_cel_for_access(
+	cel_prep: AccessCelPrep,
+	policies: &BackendPolicies,
+	req: &mut Request,
+	log: &mut Option<&mut RequestLog>,
+) -> Result<(), ProxyError> {
+	let AccessCelPrep::Http { ai_backend } = cel_prep else {
+		return Ok(());
+	};
+	let Some(log) = log.as_mut() else {
+		return Ok(());
+	};
+	policies.register_cel_expressions(log.cel.ctx());
+	// Provider policies are only known once a provider is selected.
+	if ai_backend {
+		Box::pin(set_protocol_cel_context(
+			req,
+			RequestProtocol::AI,
+			&Backend::Invalid,
+			log.cel.ctx(),
+		))
+		.await?;
+	}
+	Box::pin(log.cel.ctx().maybe_buffer_request_body(req)).await?;
+	Ok(())
+}
+
+/// Installs backend `response_header_modifier`, updates the backend CEL context, and evaluates
+/// backend `authorization` and `ext_authz`.
+#[allow(clippy::result_large_err)]
+async fn apply_backend_access_policies(
+	policies: &BackendPolicies,
+	client: &PolicyClient,
+	req: &mut Request,
+	log: &mut Option<&mut RequestLog>,
+	endpoint: Option<&Target>,
+	rp: &mut ResponsePolicies,
+) -> Result<(), ProxyError> {
+	// Install response header modifiers before access checks so denied responses still receive
+	// configured backend response headers.
+	rp.backend_response_header = policies.response_header_modifier.as_response_policy();
+	set_backend_cel_context(req, log.as_ref(), endpoint);
+	let _ = policies
+		.authorization
+		.apply("backend authorization", client, log, req, rp.headers())
+		.await?;
+	// Ext auth has no response-side
+	let _ = policies
+		.ext_authz
+		.apply("backend ext authz", client, log, req, rp.headers())
+		.await?;
+	Ok(())
+}
+
+/// Evaluates backend policies that run after access checks and endpoint selection.
 #[allow(clippy::result_large_err)]
 async fn apply_backend_policies(
 	backend_info: auth::BackendInfo,
@@ -448,10 +574,12 @@ async fn apply_backend_policies(
 		mcp_guardrails: _,
 		// Applied elsewhere
 		inference_routing: _,
-		authorization,
-		ext_authz,
+		// Applied by apply_backend_access_policies
+		authorization: _,
+		ext_authz: _,
 		request_header_modifier,
-		response_header_modifier,
+		// Installed by apply_backend_access_policies
+		response_header_modifier: _,
 		request_redirect,
 		url_rewrite,
 		transformation,
@@ -462,17 +590,9 @@ async fn apply_backend_policies(
 		override_dest: _,
 		// Applied elsewhere
 		health: _,
+		// Applied before endpoint selection
+		activation: _,
 	} = &*backend_call.backend_policies;
-	rp.backend_response_header = response_header_modifier.as_response_policy();
-
-	let _ = authorization
-		.apply("backend authorization", &client, log, req, rp.headers())
-		.await?;
-
-	// Ext auth has no response-side
-	let _ = ext_authz
-		.apply("backend ext authz", &client, log, req, rp.headers())
-		.await?;
 
 	if let Some(auth) = backend_auth {
 		auth::apply_backend_auth(&backend_info, auth, req).await?;
@@ -1408,28 +1528,50 @@ impl HTTPProxy {
 		response_policies: &mut ResponsePolicies,
 		req: &mut Request,
 	) -> Result<Response, ProxyError> {
+		let policy_client = self.policy_client();
+		let access = {
+			let mut maybe_log = Some(&mut *log);
+			BackendAccessPhase::before_build(
+				&selected_backend.backend.backend,
+				&backend_policies,
+				proxy::activation::HoldEligibility::Eligible,
+				&policy_client,
+				req,
+				&mut maybe_log,
+				response_policies,
+				AccessCelPrep::None,
+			)
+			.await?
+		};
 		let backend_call = build_connect_backend_call(
 			self.inputs.as_ref(),
 			&selected_backend.backend.backend,
 			backend_policies,
 			log,
 			req,
-		)?;
+		)
+		.await?;
 		let backend_info = auth::BackendInfo {
 			target: selected_backend.backend.backend.target(),
 			call_target: backend_call.target.clone(),
 			inputs: self.inputs.clone(),
 		};
-		set_backend_cel_context(
-			req,
-			Some(&log),
-			backend_call.static_target.then_some(&backend_call.target),
-		);
+		let endpoint = backend_call.static_target.then_some(&backend_call.target);
 		{
 			let mut maybe_log = Some(&mut *log);
+			access
+				.after_build(
+					&backend_call.backend_policies,
+					&policy_client,
+					req,
+					&mut maybe_log,
+					endpoint,
+					response_policies,
+				)
+				.await?;
 			apply_backend_policies(
 				backend_info,
-				self.policy_client(),
+				policy_client,
 				&backend_call,
 				req,
 				&mut maybe_log,
@@ -1453,6 +1595,7 @@ impl HTTPProxy {
 			None,
 		)
 		.await?;
+		let pending_demand = backend_call.pending_demand;
 		let upstream = self
 			.inputs
 			.upstream
@@ -1473,7 +1616,10 @@ impl HTTPProxy {
 			.map_err(ProxyError::Http)?;
 		resp.extensions_mut().insert(ConnectTunnel {
 			upgrade,
-			upstream: Arc::new(Mutex::new(Some(upstream))),
+			upstream: Arc::new(Mutex::new(Some(ConnectUpstream {
+				socket: upstream,
+				_pending_demand: pending_demand,
+			}))),
 		});
 		Ok(resp)
 	}
@@ -1676,6 +1822,7 @@ impl HTTPProxy {
 			Some(log),
 			response_policies,
 			substrate_state,
+			proxy::activation::HoldEligibility::Eligible,
 		)
 		.assert_size::<{ MAKE_BACKEND_CALL_FUTURE_SIZE }>();
 
@@ -1795,7 +1942,11 @@ async fn handle_upgrade(
 		.ok_or_else(|| ProxyError::ProcessingString("no upgrade".to_string()))?
 		.await
 		.map_err(|e| ProxyError::ProcessingString(format!("upgrade failed: {e:?}")))?;
+	let _demand_guard = resp
+		.extensions_mut()
+		.remove::<Arc<telemetry::metrics::GaugeGuard>>();
 	tokio::task::spawn(async move {
+		let _demand_guard = _demand_guard;
 		let req = match upgrade.await {
 			Ok(u) => u,
 			Err(e) => {
@@ -1867,7 +2018,7 @@ fn handle_connect_tunnel(connect: ConnectTunnel, resp: Response, log: DropOnLog)
 		let mut downstream = TokioIo::new(downstream);
 		let _ = agent_core::copy::copy_bidirectional(
 			&mut downstream,
-			&mut upstream,
+			&mut upstream.socket,
 			&agent_core::copy::ConnectionResult {},
 		)
 		.await;
@@ -2468,6 +2619,24 @@ async fn apply_inference_routing(
 	Ok((maybe_inference, service_override))
 }
 
+/// Reads the route `RequestDeadline` from the request and resolves service activation.
+fn resolve_activation<'a>(
+	inputs: &'a ProxyInputs,
+	policies: &'a BackendPolicies,
+	eligibility: proxy::activation::HoldEligibility,
+	svc: &'a Arc<Service>,
+	port: u16,
+	req: &Request,
+) -> impl Future<Output = Result<(Arc<Service>, Option<telemetry::metrics::GaugeGuard>), ProxyError>>
++ Send
++ 'a {
+	let request_deadline = req
+		.extensions()
+		.get::<http::filters::RequestDeadline>()
+		.map(|d| d.0);
+	proxy::activation::resolve_service(inputs, policies, eligibility, svc, port, request_deadline)
+}
+
 /// Builds a call for an already-resolved simple backend without re-entering
 /// full AI or MCP backend dispatch.
 #[allow(clippy::too_many_arguments)]
@@ -2479,6 +2648,7 @@ async fn build_simple_backend_call(
 	req: &mut Request,
 	log: &mut Option<&mut RequestLog>,
 	hbone_source: Option<HboneSourceRole>,
+	eligibility: proxy::activation::HoldEligibility,
 ) -> Result<
 	(
 		BackendCall,
@@ -2490,6 +2660,9 @@ async fn build_simple_backend_call(
 		apply_inference_routing(&policies, policy_client, req, log).await?;
 	let backend_call = match backend {
 		SimpleBackend::Service(svc, port) => {
+			// Hold client traffic while an activation-enabled Service has no endpoints.
+			let (svc, pending_demand) =
+				resolve_activation(inputs, &policies, eligibility, svc, *port, req).await?;
 			// If user explicitly set auto hostname, we support it for Service.
 			// Otherwise, the implicit default only applies to AgentgatewayBackend.
 			if let Some(auto) = req.extensions_mut().get_mut::<AutoHostname>()
@@ -2502,10 +2675,11 @@ async fn build_simple_backend_call(
 				policies,
 				log,
 				service_override,
-				svc,
+				&svc,
 				port,
 				req.uri().host(),
 				hbone_source,
+				pending_demand,
 			)?
 		},
 		SimpleBackend::Opaque(_, target) => BackendCall::from_shared(target.clone(), policies),
@@ -2701,6 +2875,7 @@ async fn make_backend_call(
 	mut log: Option<&mut RequestLog>,
 	response_policies: &mut ResponsePolicies,
 	substrate_state: &mut Option<http::substrate::SubstrateRequestState>,
+	eligibility: proxy::activation::HoldEligibility,
 ) -> Result<Response, ProxyError> {
 	let callout = req.extensions_mut().remove::<Callout>().is_some();
 	let resolved_backend;
@@ -2761,16 +2936,13 @@ async fn make_backend_call(
 					.should_passthrough(&base_policies, mcp_backend, &req)
 			{
 				let target = super::resolve_simple_backend_with_policies(&be, inputs.as_ref())?;
-				let tgt = target.backend.target();
-				let policies = inputs
-					.stores
-					.read_binds()
-					.sub_backend_policies(tgt, Some(&target.inline_policies));
+				let policies = inputs.stores.read_binds().mcp_passthrough_policies(
+					&base_policies,
+					&target.backend,
+					&target.inline_policies,
+				);
 
-				(
-					&Backend::from(target.backend),
-					Arc::new(base_policies.as_ref().clone().merge(policies)),
-				)
+				(&Backend::from(target.backend), Arc::new(policies))
 			} else {
 				(backend, base_policies)
 			}
@@ -2803,7 +2975,21 @@ async fn make_backend_call(
 		}
 	});
 
-	let (backend_call, maybe_inference) = match backend {
+	let access = BackendAccessPhase::before_build(
+		backend,
+		&policies,
+		eligibility,
+		&policy_client,
+		&mut req,
+		&mut log,
+		response_policies,
+		AccessCelPrep::Http {
+			ai_backend: matches!(backend, Backend::AI(..)),
+		},
+	)
+	.await?;
+
+	let (mut backend_call, maybe_inference) = match backend {
 		Backend::AI(n, ai) => {
 			let affinity_key = policies
 				.session_affinity
@@ -2871,6 +3057,10 @@ async fn make_backend_call(
 					&mut req,
 					&mut log,
 					hbone_source,
+					// AI provider Services are not held. `requests_active` labels a delegated call with
+					// the AI backend name, not the Service `hostname:port` of the pending gauge, so scaler
+					// demand would vanish at dispatch. A cold provider Service fails fast.
+					proxy::activation::HoldEligibility::Ineligible,
 				)
 				.await?
 			} else {
@@ -2941,6 +3131,7 @@ async fn make_backend_call(
 				&mut req,
 				&mut log,
 				hbone_source,
+				eligibility,
 			)
 			.await?
 		},
@@ -2954,6 +3145,7 @@ async fn make_backend_call(
 				&mut req,
 				&mut log,
 				hbone_source,
+				eligibility,
 			)
 			.await?
 		},
@@ -2967,6 +3159,7 @@ async fn make_backend_call(
 				&mut req,
 				&mut log,
 				hbone_source,
+				eligibility,
 			)
 			.await?
 		},
@@ -3027,27 +3220,27 @@ async fn make_backend_call(
 		Backend::Invalid => return Err(ProxyError::BackendDoesNotExist),
 	};
 	log.add(|l| l.health_policy = backend_call.backend_policies.health.clone());
-	if let Some(log) = log.as_mut() {
-		backend_call
-			.backend_policies
-			.register_cel_expressions(log.cel.ctx());
-		// Provider policies are only known once a provider is selected.
-		if let Backend::AI(..) = backend {
-			Box::pin(set_protocol_cel_context(
-				&mut req,
-				RequestProtocol::AI,
-				backend,
-				log.cel.ctx(),
-			))
-			.await?;
-		}
-		Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await?;
+	let endpoint = backend_call.static_target.then_some(&backend_call.target);
+	access
+		.after_build(
+			&backend_call.backend_policies,
+			&policy_client,
+			&mut req,
+			&mut log,
+			endpoint,
+			response_policies,
+		)
+		.await?;
+	if let Backend::Service(svc, port) = backend
+		&& let Some(guard) = proxy::activation::pinned_demand(
+			&inputs,
+			&backend_call.backend_policies,
+			eligibility,
+			svc,
+			*port,
+		) {
+		backend_call.pending_demand = Some(guard);
 	}
-	set_backend_cel_context(
-		&mut req,
-		log.as_ref(),
-		backend_call.static_target.then_some(&backend_call.target),
-	);
 	// Apply auth before LLM request setup, so the providers can assume auth is in standardized header
 	// Apply auth as early as possible so any ext_proc or transformations won't be repeated on retries in case it fails.
 	let backend_info = auth::BackendInfo {
@@ -3408,6 +3601,7 @@ async fn send_backend_call(
 			backend: Some(backend.name()),
 		},
 		dynamic_backend: matches!(backend, Backend::Dynamic(_, _)),
+		pending_demand: backend_call.pending_demand,
 	};
 	let span_target = backend_call.span_target;
 	dtrace::trace(|trace| trace.backend_call_started(&call.target));
@@ -3623,15 +3817,24 @@ fn connect_authority_target(req: &Request) -> Result<Target, ProxyError> {
 	Ok(Target::from((authority.host(), port)))
 }
 
-fn build_connect_backend_call(
+async fn build_connect_backend_call(
 	inputs: &ProxyInputs,
 	backend: &Backend,
 	policies: Arc<BackendPolicies>,
 	log: &mut RequestLog,
-	req: &Request,
+	req: &mut Request,
 ) -> Result<BackendCall, ProxyError> {
 	match backend {
 		Backend::Service(svc, port) => {
+			let (svc, pending_demand) = resolve_activation(
+				inputs,
+				&policies,
+				proxy::activation::HoldEligibility::Eligible,
+				svc,
+				*port,
+				req,
+			)
+			.await?;
 			let mut maybe_log = Some(log);
 			let service_override = ServiceCallOverride {
 				affinity_key: policies
@@ -3645,10 +3848,11 @@ fn build_connect_backend_call(
 				policies,
 				&mut maybe_log,
 				service_override,
-				svc,
+				&svc,
 				port,
 				req.uri().host(),
 				None,
+				pending_demand,
 			)
 		},
 		Backend::Opaque(_, target) => Ok(BackendCall::from_shared(target.clone(), policies)),
@@ -3684,6 +3888,7 @@ pub fn build_service_call(
 	port: &u16,
 	request_host: Option<&str>,
 	hbone_source: Option<HboneSourceRole>,
+	pending_demand: Option<telemetry::metrics::GaugeGuard>,
 ) -> Result<BackendCall, ProxyError> {
 	let port = *port;
 	let http_version_override = if svc.port_is_http2(port) {
@@ -3708,6 +3913,7 @@ pub fn build_service_call(
 			backend_policies,
 			tunnel_proxy: None,
 			dynamic_backend: false,
+			pending_demand,
 		});
 	}
 
@@ -3723,12 +3929,26 @@ pub fn build_service_call(
 	};
 
 	let discovery = inputs.stores.read_discovery();
+	// Validated pinned destinations (such as stateful MCP sessions) may arrive with a Service
+	// snapshot captured before a rebuild. Refresh the Service from this same discovery snapshot so
+	// membership lookup and workload selection stay consistent, while `http_version_override` stays
+	// derived from the caller's `svc`.
+	let refreshed_svc;
+	let routing_svc: &Arc<Service> = if validated_dest.is_some() {
+		refreshed_svc = discovery
+			.services
+			.get_by_namespaced_host(&svc.namespaced_hostname())
+			.ok_or(ProxyError::NoHealthyEndpoints)?;
+		&refreshed_svc
+	} else {
+		svc
+	};
 	let workloads = &discovery.workloads;
-	let (ep, handle, wl) = svc
+	let (ep, handle, wl) = routing_svc
 		.endpoints
 		.select_endpoint_with_affinity(
 			workloads,
-			svc.as_ref(),
+			routing_svc.as_ref(),
 			port,
 			validated_dest,
 			service_override.affinity_key,
@@ -3737,7 +3957,7 @@ pub fn build_service_call(
 
 	let target_port = select_service_target_port(
 		ep.as_ref(),
-		svc.as_ref(),
+		routing_svc.as_ref(),
 		port,
 		validated_dest,
 		service_override.inference_failed_open,
@@ -3757,96 +3977,97 @@ pub fn build_service_call(
 	} else {
 		None
 	};
-	let mut transport_override = Some((wl.protocol, workload_and_service_sans(&wl, svc)));
+	let mut transport_override = Some((wl.protocol, workload_and_service_sans(&wl, routing_svc)));
 
 	// Check if the service has ingress_use_waypoint set and a waypoint configured.
 	// When set, route traffic through the waypoint instead of directly to the workload.
 	// Skip when we are acting as a waypoint: ingress_use_waypoint should only affect
 	// ingress gateways, never waypoint-to-waypoint traffic.
-	let waypoint = if svc.ingress_use_waypoint && hbone_source != Some(HboneSourceRole::Waypoint) {
-		if let Some(wp) = &svc.waypoint {
-			let default_wp_port = if wp.hbone_mtls_port > 0 {
-				wp.hbone_mtls_port
-			} else {
-				agent_hbone::DEFAULT_HBONE_PORT
-			};
-			// Resolve the waypoint to a concrete backing workload so we know its IP (not the
-			// service VIP) and its network — the latter lets us detect a remote waypoint and
-			// route to it through the network gateway via double HBONE.
-			let waypoint_info = match &wp.destination {
-				types::discovery::gatewayaddress::Destination::Address(net_addr) => {
-					if let Some(wp_wl) = discovery.workloads.find_address(net_addr) {
-						// A pod IP: use the workload identity directly (no service SANs available).
-						Some((
-							SocketAddr::new(net_addr.address, default_wp_port),
-							vec![wp_wl.identity()],
-							wp_wl,
-						))
-					} else if let Some(wp_svc) = discovery.services.get_by_vip(net_addr) {
-						// A service VIP: resolve a backing endpoint to get a real workload IP.
-						resolve_service_endpoint(&discovery, &wp_svc, default_wp_port)
-					} else {
-						None
-					}
-				},
-				types::discovery::gatewayaddress::Destination::Hostname(nh) => discovery
-					.services
-					.get_by_namespaced_host(&NamespacedHostname {
-						namespace: nh.namespace.clone(),
-						hostname: nh.hostname.clone(),
-					})
-					.and_then(|wp_svc| resolve_service_endpoint(&discovery, &wp_svc, default_wp_port)),
-			};
-			match waypoint_info {
-				Some((address, identities, wp_wl)) => {
-					if wp_wl.network != inputs.cfg.network {
-						// Remote waypoint: reach it through the network gateway via double HBONE.
-						// The inner HBONE identities are the waypoint's; the outer ones are the
-						// gateway's, resolved below.
-						if let Some(gw) = resolve_network_gateway(
-							inputs,
-							&discovery,
-							wp_wl.as_ref(),
-							"ingress_use_waypoint selected a remote waypoint workload",
-						) {
-							network_gateway = Some(gw);
-							transport_override = Some((InboundProtocol::HBONE, identities));
+	let waypoint =
+		if routing_svc.ingress_use_waypoint && hbone_source != Some(HboneSourceRole::Waypoint) {
+			if let Some(wp) = &routing_svc.waypoint {
+				let default_wp_port = if wp.hbone_mtls_port > 0 {
+					wp.hbone_mtls_port
+				} else {
+					agent_hbone::DEFAULT_HBONE_PORT
+				};
+				// Resolve the waypoint to a concrete backing workload so we know its IP (not the
+				// service VIP) and its network — the latter lets us detect a remote waypoint and
+				// route to it through the network gateway via double HBONE.
+				let waypoint_info = match &wp.destination {
+					types::discovery::gatewayaddress::Destination::Address(net_addr) => {
+						if let Some(wp_wl) = discovery.workloads.find_address(net_addr) {
+							// A pod IP: use the workload identity directly (no service SANs available).
+							Some((
+								SocketAddr::new(net_addr.address, default_wp_port),
+								vec![wp_wl.identity()],
+								wp_wl,
+							))
+						} else if let Some(wp_svc) = discovery.services.get_by_vip(net_addr) {
+							// A service VIP: resolve a backing endpoint to get a real workload IP.
+							resolve_service_endpoint(&discovery, &wp_svc, default_wp_port)
+						} else {
+							None
+						}
+					},
+					types::discovery::gatewayaddress::Destination::Hostname(nh) => discovery
+						.services
+						.get_by_namespaced_host(&NamespacedHostname {
+							namespace: nh.namespace.clone(),
+							hostname: nh.hostname.clone(),
+						})
+						.and_then(|wp_svc| resolve_service_endpoint(&discovery, &wp_svc, default_wp_port)),
+				};
+				match waypoint_info {
+					Some((address, identities, wp_wl)) => {
+						if wp_wl.network != inputs.cfg.network {
+							// Remote waypoint: reach it through the network gateway via double HBONE.
+							// The inner HBONE identities are the waypoint's; the outer ones are the
+							// gateway's, resolved below.
+							if let Some(gw) = resolve_network_gateway(
+								inputs,
+								&discovery,
+								wp_wl.as_ref(),
+								"ingress_use_waypoint selected a remote waypoint workload",
+							) {
+								network_gateway = Some(gw);
+								transport_override = Some((InboundProtocol::HBONE, identities));
+								tracing::debug!(
+									service = %routing_svc.hostname,
+									waypoint = %address.ip(),
+									waypoint_port = %address.port(),
+									"ingress_use_waypoint: routing to remote waypoint through network gateway"
+								);
+							}
+							None
+						} else {
 							tracing::debug!(
-								service = %svc.hostname,
+								service = %routing_svc.hostname,
 								waypoint = %address.ip(),
 								waypoint_port = %address.port(),
-								"ingress_use_waypoint: routing to remote waypoint through network gateway"
+								"ingress_use_waypoint: routing through waypoint"
 							);
+							Some(WaypointTarget {
+								address,
+								service_hostname: routing_svc.hostname.clone(),
+								identities,
+							})
 						}
-						None
-					} else {
-						tracing::debug!(
-							service = %svc.hostname,
-							waypoint = %address.ip(),
-							waypoint_port = %address.port(),
-							"ingress_use_waypoint: routing through waypoint"
+					},
+					None => {
+						tracing::warn!(
+							service = %routing_svc.hostname,
+							"ingress_use_waypoint set but waypoint could not be resolved"
 						);
-						Some(WaypointTarget {
-							address,
-							service_hostname: svc.hostname.clone(),
-							identities,
-						})
-					}
-				},
-				None => {
-					tracing::warn!(
-						service = %svc.hostname,
-						"ingress_use_waypoint set but waypoint could not be resolved"
-					);
-					None
-				},
+						None
+					},
+				}
+			} else {
+				None
 			}
 		} else {
 			None
-		}
-	} else {
-		None
-	};
+		};
 
 	// Waypoint: target = service hostname (becomes the inner CONNECT authority).
 	// Double HBONE: target = service hostname (resolved by the gateway).
@@ -3854,12 +4075,12 @@ pub fn build_service_call(
 		Target::Hostname(wp.service_hostname.clone(), port)
 	} else if network_gateway.is_some() {
 		tracing::debug!(
-			hostname=%svc.hostname,
+			hostname=%routing_svc.hostname,
 			port=%port,
 			"using hostname-based target for double hbone"
 		);
 		// Use the original service port, not the target port; the gateway will resolve it
-		Target::Hostname(svc.hostname.clone(), port)
+		Target::Hostname(routing_svc.hostname.clone(), port)
 	} else {
 		// TODO: this should only be used with DNS resolution type! maybe?
 		if wl.workload_ips.is_empty()
@@ -3885,7 +4106,7 @@ pub fn build_service_call(
 	Ok(BackendCall {
 		static_target: false,
 		target,
-		span_target: Some(Target::Hostname(svc.hostname.clone(), port)),
+		span_target: Some(Target::Hostname(routing_svc.hostname.clone(), port)),
 		http_version_override,
 		transport_override,
 		hbone_port,
@@ -3894,6 +4115,7 @@ pub fn build_service_call(
 		backend_policies,
 		tunnel_proxy: None,
 		dynamic_backend: false,
+		pending_demand,
 	})
 }
 
@@ -4942,10 +5164,15 @@ struct RequestUpgrade {
 	upgrade: OnUpgrade,
 }
 
+struct ConnectUpstream {
+	socket: Socket,
+	_pending_demand: Option<telemetry::metrics::GaugeGuard>,
+}
+
 #[derive(Clone)]
 struct ConnectTunnel {
 	upgrade: OnUpgrade,
-	upstream: Arc<Mutex<Option<Socket>>>,
+	upstream: Arc<Mutex<Option<ConnectUpstream>>>,
 }
 
 #[derive(Clone)]
@@ -5208,6 +5435,9 @@ pub struct BackendCall {
 	tunnel_proxy: Option<Box<BackendCall>>,
 	/// The target came from a dynamic backend, so loopback destinations are rejected unless allowed.
 	pub(super) dynamic_backend: bool,
+	/// Pending demand handed to the upstream client, which releases it once `requests_active`
+	/// counts the request.
+	pending_demand: Option<telemetry::metrics::GaugeGuard>,
 }
 
 impl BackendCall {
@@ -5232,6 +5462,7 @@ impl BackendCall {
 			backend_policies,
 			tunnel_proxy: None,
 			dynamic_backend: false,
+			pending_demand: None,
 		}
 	}
 
@@ -5415,6 +5646,7 @@ struct PolicyClientContext {
 	span_writer: SpanWriter,
 	dtrace_scope: Option<String>,
 	buffer_limit: Option<http::BufferLimit>,
+	request_deadline: Option<http::filters::RequestDeadline>,
 }
 
 impl PolicyClient {
@@ -5432,8 +5664,9 @@ impl PolicyClient {
 	pub(crate) fn with_parent_extensions(&self, extensions: &::http::Extensions) -> PolicyClient {
 		let span_writer = extensions.get::<SpanWriter>();
 		let buffer_limit = extensions.get::<http::BufferLimit>();
+		let request_deadline = extensions.get::<http::filters::RequestDeadline>();
 		let context = self.context.as_deref();
-		if span_writer.is_none() && buffer_limit.is_none() {
+		if span_writer.is_none() && buffer_limit.is_none() && request_deadline.is_none() {
 			return self.clone();
 		}
 		PolicyClient {
@@ -5445,7 +5678,12 @@ impl PolicyClient {
 					.cloned()
 					.unwrap_or_default(),
 				dtrace_scope: context.and_then(|c| c.dtrace_scope.clone()),
-				buffer_limit: buffer_limit.cloned(),
+				buffer_limit: buffer_limit
+					.or_else(|| context.and_then(|c| c.buffer_limit.as_ref()))
+					.cloned(),
+				request_deadline: request_deadline
+					.or_else(|| context.and_then(|c| c.request_deadline.as_ref()))
+					.copied(),
 			})),
 		}
 	}
@@ -5472,6 +5710,7 @@ impl PolicyClient {
 					.unwrap_or_default(),
 				dtrace_scope: None,
 				buffer_limit: self.context.as_ref().and_then(|c| c.buffer_limit.clone()),
+				request_deadline: self.context.as_ref().and_then(|c| c.request_deadline),
 			})),
 		}
 	}
@@ -5488,6 +5727,7 @@ impl PolicyClient {
 					.unwrap_or_default(),
 				dtrace_scope: Some(scope.into()),
 				buffer_limit: self.context.as_ref().and_then(|c| c.buffer_limit.clone()),
+				request_deadline: self.context.as_ref().and_then(|c| c.request_deadline),
 			})),
 		}
 	}
@@ -5758,16 +5998,29 @@ impl PolicyClient {
 		req
 			.extensions_mut()
 			.get_or_insert(BackendRequestTimeout(Duration::from_secs(10)));
-		self.record_outbound(&mut req);
-		if !matches!(
-			self.outbound(),
-			Some(OutboundCallLabels {
-				kind: OutboundCallKind::Primary | OutboundCallKind::Mirror,
-				..
-			})
-		) {
-			req.extensions_mut().insert(Callout);
+		if let Some(deadline) = self.context.as_ref().and_then(|c| c.request_deadline) {
+			req.extensions_mut().get_or_insert(deadline);
 		}
+		self.record_outbound(&mut req);
+		// Only primary calls carry client traffic that may wait for activation.
+		let eligibility = match self.outbound().map(|labels| labels.kind) {
+			Some(OutboundCallKind::Primary) => {
+				if req
+					.extensions()
+					.get::<proxy::activation::NoHold>()
+					.is_none()
+				{
+					proxy::activation::HoldEligibility::Eligible
+				} else {
+					proxy::activation::HoldEligibility::Ineligible
+				}
+			},
+			Some(OutboundCallKind::Mirror) => proxy::activation::HoldEligibility::Ineligible,
+			_ => {
+				req.extensions_mut().insert(Callout);
+				proxy::activation::HoldEligibility::Ineligible
+			},
+		};
 		let mut req = Some(req);
 		Box::pin(async move {
 			let mut response_policies = Default::default();
@@ -5785,6 +6038,7 @@ impl PolicyClient {
 					None,
 					&mut response_policies,
 					&mut substrate_state,
+					eligibility,
 				)
 				.assert_size::<{ MAKE_BACKEND_CALL_FUTURE_SIZE }>(),
 			);

@@ -176,6 +176,11 @@ impl Client {
 		self.maybe_insert_session_id(&mut req)?;
 
 		ctx.apply(&mut req).map_err(ClientError::new)?;
+		// Ending a session is not demand for the Service. It may run after the client disconnected,
+		// so it must never wait for, or wake, a scaled-to-zero Service.
+		req
+			.extensions_mut()
+			.insert(crate::proxy::activation::NoHold);
 
 		let resp = self.http_client.call(req).await?;
 

@@ -211,7 +211,8 @@ pub struct EndpointSet<T> {
 	// Updates to `buckets` are atomically swapped to make reads fast, but every writer does
 	// load→modify→store, which races when two writers touch the same bucket concurrently.
 	// action_mutex serializes all mutators: XDS add/delete, rebucket, and the eviction worker.
-	// Readers don't take it — they just load_full the ArcSwap.
+	// Readers don't take it — they just load_full the ArcSwap. The one exception is `is_empty`,
+	// which takes it to confirm an empty scan.
 	action_mutex: Arc<Mutex<()>>,
 }
 fn contains_target_port(ep: &Endpoint, wanted_target: u16) -> bool {
@@ -614,6 +615,21 @@ impl<T: Clone + Sync + Send + 'static> EndpointSet<T> {
 			})
 			// TODO: allow selecting across multiple buckets.
 			.unwrap_or_else(|| self.buckets[0].load_full())
+	}
+
+	/// Returns true when no bucket holds an endpoint. Ejected endpoints count, because `select`
+	/// falls back to them.
+	///
+	/// A non-empty scan returns without locking. An empty scan is confirmed under the mutation
+	/// lock, because `rebucket` can briefly leave every bucket empty while moving an endpoint.
+	pub fn is_empty(&self) -> bool {
+		!self.any(|_| true) && self.confirm_empty()
+	}
+
+	/// Rescans under the mutation lock, so an in-flight `rebucket` move has completed.
+	fn confirm_empty(&self) -> bool {
+		let _mu = self.action_mutex.lock();
+		!self.any(|_| true)
 	}
 
 	pub fn any<F>(&self, mut f: F) -> bool
@@ -1619,6 +1635,98 @@ mod tests {
 			.expect("current unevict timer should eventually restore the endpoint");
 		let group = eps.best_bucket();
 		assert_eq!(*group.active.get(&key).unwrap().endpoint, "backend2");
+	}
+
+	#[test]
+	fn endpoint_set_is_empty() {
+		assert!(EndpointSet::<&str>::new_empty(1).is_empty());
+		assert!(EndpointSet::<&str>::new_empty(3).is_empty());
+		assert!(EndpointSet::<&str>::new(vec![]).is_empty());
+
+		let eps = EndpointSet::new(vec![vec![(strng::new("ep1"), "backend1")]]);
+		assert!(!eps.is_empty());
+
+		// An endpoint in a lower priority bucket still makes the set non-empty.
+		let eps = EndpointSet::<&str>::new_empty(3);
+		eps.insert_key(strng::new("ep1"), "backend1", 2);
+		assert!(!eps.is_empty());
+	}
+
+	#[test]
+	fn endpoint_set_is_empty_transitions() {
+		let eps = EndpointSet::<&str>::new_empty(2);
+		assert!(eps.is_empty());
+		eps.insert_key(strng::new("ep1"), "backend1", 1);
+		assert!(!eps.is_empty());
+		eps.insert_key(strng::new("ep2"), "backend2", 0);
+		eps.remove(strng::new("ep1"));
+		assert!(!eps.is_empty());
+		eps.remove(strng::new("ep2"));
+		assert!(eps.is_empty());
+	}
+
+	#[tokio::test]
+	async fn endpoint_set_with_only_rejected_endpoint_is_not_empty() {
+		tokio::time::pause();
+		let key: Strng = "ep1".into();
+		let eps = EndpointSet::new(vec![vec![(key.clone(), "backend1")]]);
+
+		eps.evict(key.clone(), Instant::now() + Duration::from_secs(60));
+		yield_until(|| eps.best_bucket().rejected.contains_key(&key))
+			.await
+			.expect("endpoint should be evicted");
+		let group = eps.best_bucket();
+		assert!(group.active.is_empty());
+		assert!(!group.rejected.is_empty());
+		assert!(
+			!eps.is_empty(),
+			"an outlier-ejected endpoint must not count as scaled to zero"
+		);
+
+		// Removing the ejected endpoint makes the set empty.
+		eps.remove(key.clone());
+		assert!(eps.is_empty());
+	}
+
+	#[test]
+	fn endpoint_set_is_not_empty_during_rebucket() {
+		let eps = EndpointSet::<&'static str>::new_empty(2);
+		install(&eps, 0, build_group(&["a"], &[]));
+
+		// Replay rebucket moving "a" from bucket 0 to bucket 1, paused between the two stores.
+		let moved = eps.buckets[0].load_full();
+		let mu = eps.action_mutex.lock();
+		eps.buckets[0].store(Arc::new(EndpointGroup::default()));
+		// The lock-free scan sees the gap, so `is_empty` must not trust it alone.
+		assert!(!eps.any(|_| true));
+		let started = std::sync::Barrier::new(3);
+		std::thread::scope(|s| {
+			let confirm_reader = s.spawn(|| {
+				started.wait();
+				eps.confirm_empty()
+			});
+			let public_reader = s.spawn(|| {
+				started.wait();
+				eps.is_empty()
+			});
+			// Both checks need the lock, which is held until the move completes, so neither may
+			// return early while the endpoint is between buckets.
+			started.wait();
+			std::thread::sleep(Duration::from_millis(20));
+			assert!(
+				!confirm_reader.is_finished(),
+				"confirm_empty must wait for the lock"
+			);
+			assert!(
+				!public_reader.is_finished(),
+				"is_empty must wait for confirm_empty while buckets are moving"
+			);
+			eps.buckets[1].store(moved);
+			drop(mu);
+			assert!(!confirm_reader.join().unwrap());
+			assert!(!public_reader.join().unwrap());
+		});
+		assert!(!eps.is_empty());
 	}
 
 	async fn yield_until(mut f: impl FnMut() -> bool) -> Result<(), ()> {

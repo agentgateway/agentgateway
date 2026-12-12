@@ -52,6 +52,10 @@ pub struct Call {
 	pub connection: ConnectionConfig,
 	/// The target came from a dynamic backend, so loopback destinations are rejected unless allowed.
 	pub dynamic_backend: bool,
+	/// Pending demand for the request, such as a request held for a scaled-to-zero Service. It is
+	/// released right after `requests_active` counts the request, or kept for the response lifetime
+	/// when the client has no metrics, so pending plus active demand never reads zero mid-request.
+	pub pending_demand: Option<metrics::GaugeGuard>,
 }
 
 pub struct TCPCall {
@@ -710,6 +714,7 @@ impl Client {
 					backend: None,
 				},
 				dynamic_backend,
+				pending_demand: None,
 			})
 			.await
 	}
@@ -850,6 +855,7 @@ impl Client {
 			mut req,
 			target,
 			connection,
+			pending_demand,
 			..
 		} = call;
 		async move {
@@ -920,6 +926,11 @@ impl Client {
 						.clone();
 					metrics::GaugeGuard::new(gauge)
 				});
+			// `active` is constructed (incrementing `requests_active`) before `Option::or` consumes
+			// and drops `pending_demand`, so pending + active never drops to zero during the handoff.
+			// A client without metrics never counts it as active, so `pending_demand` stays with the
+			// response body instead and never reads zero mid-request.
+			let mut active = active.or(pending_demand);
 			let key = PoolKey(target.clone(), dest, connection, version);
 			trace!(?req, ?key, "sending request");
 			req.extensions_mut().insert(key);
@@ -998,6 +1009,18 @@ impl Client {
 				.extensions_mut()
 				.insert(transport::BufferLimit::new(buffer_limit));
 			resp.extensions_mut().insert(ResolvedDestination(dest));
+			// For HTTP 101 upgrades, the empty response body finishes immediately while the
+			// upgraded socket stays open in `handle_upgrade`, so hand off the demand guard via
+			// extensions instead of tying it to the response body.
+			if resp.status() == ::http::StatusCode::SWITCHING_PROTOCOLS
+				&& resp
+					.extensions()
+					.get::<hyper::upgrade::OnUpgrade>()
+					.is_some()
+				&& let Some(guard) = active.take()
+			{
+				resp.extensions_mut().insert(Arc::new(guard));
+			}
 			let trailer_observer = upstream_call.as_ref().map(|call| call.trailer_observer());
 			Ok(resp.map(|body| {
 				let mut body = http::Body::new(body).with_drop_guard(active);

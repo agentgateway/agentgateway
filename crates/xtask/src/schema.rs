@@ -174,7 +174,7 @@ fn add_resources(config_json: &str) -> Result<(String, String)> {
 				"`name`",
 			),
 			ConfigResourceKind::McpPolicy => (
-				policy_values(defs, "FilterOrPolicy")?,
+				policy_values(defs, "McpFilterOrPolicy")?,
 				"`mcp.policies.<id>`".to_string(),
 				"Field name",
 			),
