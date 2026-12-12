@@ -155,7 +155,7 @@ impl ContextBuilder {
 		Ok(())
 	}
 	pub async fn maybe_buffer_response_body(&self, resp: &mut crate::http::Response) {
-		if self.before_log_has(Attributes::ResponseBody) {
+		if self.needs_response_body() {
 			resp.body_mut().require_inspection();
 			let _ = crate::http::inspect_response_body(resp).await;
 		} else if self.log_only_has(Attributes::ResponseBody) {
@@ -166,6 +166,10 @@ impl ContextBuilder {
 			let limit = crate::http::response_buffer_limit(resp);
 			resp.body_mut().record(limit);
 		}
+	}
+
+	pub fn needs_response_body(&self) -> bool {
+		self.before_log_has(Attributes::ResponseBody)
 	}
 
 	pub fn needs_llm(&self) -> bool {

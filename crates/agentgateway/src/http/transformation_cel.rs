@@ -154,11 +154,12 @@ impl Transformation {
 		Ok(())
 	}
 
+	/// Returns whether the transformation replaced the response body.
 	pub fn apply_response(
 		&self,
 		resp: &mut crate::http::Response,
 		request: Option<&RequestSnapshot>,
-	) -> anyhow::Result<()> {
+	) -> anyhow::Result<bool> {
 		if let Some(request_metadata) = request.and_then(|req| req.metadata.as_ref()) {
 			// Transformation metadata is currently stored in request/response extensions.
 			// Seed request metadata into the response extension so response-phase CEL,
@@ -177,9 +178,9 @@ impl Transformation {
 			}
 		}
 		if let Some(config) = &self.response {
-			Self::apply(resp.into(), config, request)?;
+			return Self::apply(resp.into(), config, request);
 		}
-		Ok(())
+		Ok(false)
 	}
 
 	fn exec_header<'a>(
@@ -206,7 +207,7 @@ impl Transformation {
 		mut r: RequestOrResponse<'a>,
 		cfg: &TransformerConfig,
 		request: Option<&'a RequestSnapshot>,
-	) -> anyhow::Result<()> {
+	) -> anyhow::Result<bool> {
 		if !cfg.metadata.is_empty() {
 			for (name, expr) in &cfg.metadata {
 				if let Ok(v) = eval_metadata(&r, expr, request) {
@@ -266,9 +267,10 @@ impl Transformation {
 				.map_err(|err| anyhow::anyhow!("transformation body expression failed: {err}"))?;
 			if let Some(bytes) = bytes {
 				r.replace_body_bytes(bytes);
+				return Ok(true);
 			}
 		}
-		Ok(())
+		Ok(false)
 	}
 
 	fn get_meta<'a>(r: &'a mut RequestOrResponse<'_>) -> &'a mut TransformationMetadata {
