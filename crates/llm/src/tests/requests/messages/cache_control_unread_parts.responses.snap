@@ -1,0 +1,300 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/messages/cache_control_unread_parts.json
+info:
+  model: gpt-5.6
+  max_tokens: 1024
+  messages:
+    - role: user
+      content:
+        - type: text
+          text: Use this search result
+        - type: search_result
+          source: "https://example.com"
+          title: Example
+          content:
+            - type: text
+              text: search result body
+          cache_control:
+            type: ephemeral
+    - role: assistant
+      content:
+        - type: text
+          text: Searching the web
+        - type: server_tool_use
+          id: srvtoolu_1
+          name: web_search
+          input:
+            query: agentgateway
+          cache_control:
+            type: ephemeral
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_1
+          content: []
+    - role: user
+      content:
+        - type: search_result
+          source: "https://example.com"
+          title: Example
+          content:
+            - type: text
+              text: search result body
+          cache_control:
+            type: ephemeral
+        - type: text
+          text: And this one?
+    - role: assistant
+      content:
+        - type: tool_use
+          id: call_search
+          name: lookup
+          input: {}
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: call_search
+          content:
+            - type: text
+              text: tool result text
+            - type: search_result
+              source: "https://example.com"
+              title: Example
+              content:
+                - type: text
+                  text: search result body
+              cache_control:
+                type: ephemeral
+            - type: text
+              text: after the search result
+    - role: assistant
+      content:
+        - type: tool_use
+          id: call_again
+          name: lookup
+          input: {}
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: call_again
+          content: plain tool result
+        - type: search_result
+          source: "https://example.com"
+          title: Example
+          content:
+            - type: text
+              text: search result body
+          cache_control:
+            type: ephemeral
+        - type: text
+          text: Last question
+    - role: assistant
+      content:
+        - type: tool_use
+          id: call_only_unread
+          name: lookup
+          input: {}
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: call_only_unread
+          content:
+            - type: search_result
+              source: "https://example.com"
+              title: Example
+              content:
+                - type: text
+                  text: search result body
+              cache_control:
+                type: ephemeral
+  tools:
+    - name: lookup
+      description: Look up information
+      input_schema:
+        type: object
+        properties: {}
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Use this search result",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "id": "msg_redacted",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Searching the web",
+            "annotations": [],
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "And this one?"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call_search",
+        "name": "lookup",
+        "arguments": "{}",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call_search",
+        "output": [
+          {
+            "type": "input_text",
+            "text": "tool result text",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          },
+          {
+            "type": "input_text",
+            "text": "after the search result"
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "function_call",
+        "call_id": "call_again",
+        "name": "lookup",
+        "arguments": "{}",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call_again",
+        "output": [
+          {
+            "type": "input_text",
+            "text": "plain tool result",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Last question"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call_only_unread",
+        "name": "lookup",
+        "arguments": "{}",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call_only_unread",
+        "output": [
+          {
+            "type": "input_text",
+            "text": "",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
+          }
+        ],
+        "status": "completed"
+      }
+    ],
+    "model": "gpt-5.6",
+    "max_output_tokens": 1024,
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "name": "lookup",
+        "description": "Look up information",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        },
+        "strict": false
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5.6",
+    "provider": "responses",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Use this search result"
+      },
+      {
+        "role": "assistant",
+        "content": "Searching the web"
+      },
+      {
+        "role": "user",
+        "content": "And this one?"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": "Last question"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      }
+    ]
+  }
+}

@@ -262,6 +262,7 @@ mod requests {
 			&[COMPLETIONS, BEDROCK, RESPONSES],
 		),
 		("responses_agent_subset", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		("cache_control_unread_parts", &[RESPONSES]),
 		(
 			"tool_result_error",
 			&[COMPLETIONS, RESPONSES, BEDROCK_PROMPT_CACHING, BEDROCK],

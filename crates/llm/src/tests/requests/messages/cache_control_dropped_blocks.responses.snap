@@ -97,7 +97,10 @@ info:
           },
           {
             "type": "input_text",
-            "text": "No preceding content to cache"
+            "text": "No preceding content to cache",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
           }
         ]
       },
@@ -107,7 +110,10 @@ info:
         "content": [
           {
             "type": "input_text",
-            "text": "Before search result"
+            "text": "Before search result",
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
           },
           {
             "type": "input_text",
@@ -123,7 +129,10 @@ info:
           {
             "type": "output_text",
             "text": "Before server tool",
-            "annotations": []
+            "annotations": [],
+            "prompt_cache_breakpoint": {
+              "mode": "explicit"
+            }
           }
         ],
         "status": "completed"
