@@ -1,5 +1,7 @@
 use agent_core::prelude::Strng;
 
+use crate::AIError;
+
 pub mod bedrock;
 pub mod completions;
 pub mod copilot;
@@ -12,6 +14,39 @@ pub mod responses;
 pub mod systemone;
 pub mod vertex;
 pub mod vertex_gemini;
+
+fn error_type(status: ::http::StatusCode) -> &'static str {
+	match status {
+		::http::StatusCode::BAD_REQUEST => "invalid_request_error",
+		::http::StatusCode::UNAUTHORIZED => "authentication_error",
+		::http::StatusCode::FORBIDDEN => "permission_error",
+		::http::StatusCode::NOT_FOUND => "not_found_error",
+		::http::StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
+		_ => "api_error",
+	}
+}
+
+fn error_message(bytes: &[u8]) -> String {
+	serde_json::from_slice::<crate::types::bedrock::ConverseErrorResponse>(bytes)
+		.map(|res| res.message)
+		.unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn openai_error(error_type: &str, message: String) -> Result<bytes::Bytes, AIError> {
+	let m = crate::types::completions::typed::ChatCompletionErrorResponse {
+		event_id: None,
+		error: crate::types::completions::typed::ChatCompletionError {
+			r#type: Some(error_type.to_string()),
+			message,
+			param: None,
+			code: (error_type == "rate_limit_error").then(|| "rate_limit_exceeded".into()),
+			event_id: None,
+		},
+	};
+	Ok(bytes::Bytes::from(
+		serde_json::to_vec(&m).map_err(AIError::ResponseMarshal)?,
+	))
+}
 
 /// Rough token estimate (words x 1.3) used for the promptCaching policy's minTokens.
 pub(crate) fn estimate_tokens<'a>(texts: impl IntoIterator<Item = &'a str>) -> usize {

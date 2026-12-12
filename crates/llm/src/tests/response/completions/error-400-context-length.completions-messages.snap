@@ -1,0 +1,18 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/error-400-context-length.json
+info:
+  error:
+    message: input rejected
+    type: invalid_request_error
+    code: context_length_exceeded
+---
+{
+  "response": {
+    "type": "error",
+    "error": {
+      "type": "invalid_request_error",
+      "message": "capability_rejected: prompt_too_long input rejected"
+    }
+  }
+}

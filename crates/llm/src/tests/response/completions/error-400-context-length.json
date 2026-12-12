@@ -1,0 +1,7 @@
+{
+  "error": {
+    "message": "input rejected",
+    "type": "invalid_request_error",
+    "code": "context_length_exceeded"
+  }
+}

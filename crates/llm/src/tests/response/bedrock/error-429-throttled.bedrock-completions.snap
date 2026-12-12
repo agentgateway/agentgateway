@@ -1,0 +1,16 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/error-429-throttled.json
+info:
+  message: Slow down
+---
+{
+  "response": {
+    "event_id": null,
+    "error": {
+      "type": "rate_limit_error",
+      "message": "Slow down",
+      "code": "rate_limit_exceeded"
+    }
+  }
+}

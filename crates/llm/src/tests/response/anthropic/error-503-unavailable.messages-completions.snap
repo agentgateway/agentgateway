@@ -1,0 +1,18 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/error-503-unavailable.json
+info:
+  type: error
+  error:
+    type: overloaded_error
+    message: Busy
+---
+{
+  "response": {
+    "event_id": null,
+    "error": {
+      "type": "overloaded_error",
+      "message": "Busy"
+    }
+  }
+}

@@ -927,7 +927,7 @@ impl ChatTranslation {
 				ChatErrorFormat::Anthropic => match self.input {
 					InputFormat::Messages => conversion::messages::translate_anthropic_error(bytes, status),
 					InputFormat::Completions => {
-						conversion::messages::from_completions::translate_error(bytes)
+						conversion::messages::from_completions::translate_error(bytes, status)
 					},
 					_ => unsupported(),
 				},
@@ -940,9 +940,12 @@ impl ChatTranslation {
 
 			ChatFormat::BedrockConverse => match format {
 				ChatErrorFormat::Bedrock => match self.input {
-					InputFormat::Completions => conversion::bedrock::from_completions::translate_error(bytes),
-					InputFormat::Messages => conversion::bedrock::from_messages::translate_error(bytes),
-					InputFormat::Responses => conversion::bedrock::from_responses::translate_error(bytes),
+					InputFormat::Completions | InputFormat::Responses => {
+						conversion::bedrock::translate_openai_error(bytes, status)
+					},
+					InputFormat::Messages => {
+						conversion::bedrock::from_messages::translate_error(bytes, status)
+					},
 					_ => unsupported(),
 				},
 				ChatErrorFormat::OpenAI => match self.input {
@@ -3704,17 +3707,14 @@ impl AIProvider {
 				Ok(bytes.clone())
 			},
 			(_, InputFormat::CountTokens) => Ok(bytes.clone()),
-			(AIProvider::Bedrock(_), InputFormat::Embeddings) => {
-				conversion::bedrock::from_embeddings::translate_error(bytes)
+			(AIProvider::Bedrock(_), InputFormat::Embeddings | InputFormat::Rerank) => {
+				conversion::bedrock::translate_openai_error(bytes, status)
 			},
 			(AIProvider::Custom(_), InputFormat::Rerank) => Ok(bytes.clone()),
 			(
 				AIProvider::OpenAI(_) | AIProvider::Copilot(_) | AIProvider::Azure(_),
 				InputFormat::Rerank,
 			) => Ok(bytes.clone()),
-			(AIProvider::Bedrock(_), InputFormat::Rerank) => {
-				conversion::bedrock::from_rerank::translate_error(bytes)
-			},
 			(AIProvider::Vertex(_), InputFormat::Rerank) => {
 				conversion::vertex::from_rerank::translate_error(bytes)
 			},

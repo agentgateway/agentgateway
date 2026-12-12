@@ -2713,46 +2713,33 @@ fn test_messages_output_config_format_maps_to_openai_response_format() {
 	);
 }
 
-/// Verifies that `process_response` routes a non-success response through
-/// the buffered error path even when the request has `streaming: true`.
-///
-/// Constructs a Bedrock 400 JSON error response and passes it through
-/// `process_response` with a streaming `LLMRequest`. Asserts the returned
-/// body is non-empty, valid JSON, and preserves the original error message.
 #[tokio::test]
-async fn process_response_routes_streaming_error_to_buffered_path() {
-	use crate::proxy::httpproxy::PolicyClient;
+async fn bedrock_throttling_preserves_status_and_headers() {
 	use crate::test_helpers::proxymock::setup_proxy_test;
 
-	let bedrock = AIProvider::bedrock(bedrock::Provider {
-		model_override: Some(strng::new("anthropic.claude-3-5-sonnet-20241022-v2:0")),
+	let provider = AIProvider::bedrock(bedrock::Provider {
+		model_override: None,
 		region: strng::new("us-west-2"),
 		guardrail_identifier: None,
 		guardrail_version: None,
-		endpoint_preference: Default::default(),
+		endpoint_preference: bedrock::BedrockEndpointPreference::RuntimeOnly,
 	});
-
-	let error_json = r#"{"message":"Expected toolResult blocks at messages.2.content for the following Ids: tooluse_abc123"}"#;
-
+	let client = PolicyClient::new(setup_proxy_test("{}").unwrap().pi);
+	let throttled = fs::read(fixture_path("response/bedrock/error-429-throttled.json")).unwrap();
 	let req = LLMRequest {
 		input_format: InputFormat::Completions,
-		cache_convention: CacheTokenConvention::pending(),
-		request_model: "input-model".into(),
+		request_model: "anthropic.claude-3-5-sonnet-20241022-v2:0".into(),
 		streaming: true,
 		..Default::default()
 	};
-
-	let body = Body::from(error_json.as_bytes().to_vec());
-	let mut resp = Response::new(body);
-	*resp.status_mut() = ::http::StatusCode::BAD_REQUEST;
-	resp.headers_mut().insert(
-		::http::header::CONTENT_TYPE,
-		"application/json".parse().unwrap(),
-	);
-
-	let client = PolicyClient::new(setup_proxy_test("{}").unwrap().pi);
-
-	let result = bedrock
+	let upstream = ::http::Response::builder()
+		.status(429)
+		.header("content-type", "application/json")
+		.header("retry-after", "12")
+		.header("x-request-id", "req-123")
+		.body(Body::from(throttled))
+		.unwrap();
+	let response = provider
 		.process_response(
 			client,
 			req,
@@ -2760,30 +2747,16 @@ async fn process_response_routes_streaming_error_to_buffered_path() {
 			None,
 			Default::default(),
 			None,
-			resp,
+			upstream,
 		)
 		.await
-		.expect("process_response should succeed for error responses");
-
-	assert_eq!(result.status(), ::http::StatusCode::BAD_REQUEST);
-
-	let result_body = result.collect().await.unwrap().to_bytes();
-	assert!(
-		!result_body.is_empty(),
-		"error response body must not be empty",
-	);
-
-	let parsed: Value =
-		serde_json::from_slice(&result_body).expect("translated error should be valid JSON");
-
-	let message = parsed
-		.pointer("/error/message")
-		.and_then(|v| v.as_str())
-		.unwrap_or_default();
-	assert!(
-		message.contains("toolResult"),
-		"translated error should preserve the original message, got: {message}",
-	);
+		.unwrap();
+	assert_eq!(response.status(), 429);
+	assert_eq!(response.headers()["retry-after"], "12");
+	assert_eq!(response.headers()["x-request-id"], "req-123");
+	let bytes = response.collect().await.unwrap().to_bytes();
+	let error: Value = serde_json::from_slice(&bytes).unwrap();
+	assert_eq!(error["error"]["type"], "rate_limit_error");
 }
 
 #[tokio::test]
@@ -2857,115 +2830,6 @@ async fn upstream_encoding_is_applied_after_messages_response_translation() {
 	let body: Value = serde_json::from_slice(&body).unwrap();
 	assert_eq!(body["type"], "message");
 	assert_eq!(body["policy_applied"], true);
-}
-
-#[test]
-fn openai_completions_error_translates_to_messages_client() {
-	let provider = custom_provider(custom::ProviderFormat::Completions);
-	let mut req = llm_request_with_tokens(None);
-	req.input_format = InputFormat::Messages;
-	req.request_model = "gpt-4o".into();
-
-	let error = Bytes::from_static(
-		br#"{"error":{"message":"bad request","type":"invalid_request_error","param":null,"code":400}}"#,
-	);
-	let translated = provider
-		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, None)
-		.expect("OpenAI error should translate to messages error");
-	let body: Value = serde_json::from_slice(&translated).expect("translated error should be JSON");
-
-	assert_eq!(body["type"], json!("error"));
-	assert_eq!(body["error"]["type"], json!("invalid_request_error"));
-	assert_eq!(body["error"]["message"], json!("bad request"));
-}
-
-#[tokio::test]
-async fn context_overflow_reaches_messages_client_with_status_and_request_id() {
-	use crate::proxy::httpproxy::PolicyClient;
-	use crate::test_helpers::proxymock::setup_proxy_test;
-
-	for (provider, model, format, error, expected_message) in [
-		(
-			AIProvider::Copilot(copilot::Provider {
-				model_override: None,
-			}),
-			"gpt-6-astra",
-			ChatFormat::OpenAIResponses,
-			json!({"message": "Your input exceeds the context window of this model. Please adjust your input and try again."}),
-			"capability_rejected: prompt_too_long Your input exceeds the context window of this model. Please adjust your input and try again.",
-		),
-		(
-			custom_provider(custom::ProviderFormat::Completions),
-			"gpt-4o",
-			ChatFormat::OpenAICompletions,
-			json!({"type": "invalid_request_error", "code": "context_length_exceeded", "message": "input rejected"}),
-			"capability_rejected: prompt_too_long input rejected",
-		),
-	] {
-		assert_eq!(
-			provider
-				.chat_translation(InputFormat::Messages, model, None)
-				.unwrap()
-				.output,
-			format,
-		);
-		for streaming in [false, true] {
-			let mut req = llm_request_with_tokens(None);
-			req.input_format = InputFormat::Messages;
-			req.request_model = model.into();
-			req.streaming = streaming;
-			let upstream = ::http::Response::builder()
-				.status(::http::StatusCode::BAD_REQUEST)
-				.header(::http::header::CONTENT_TYPE, "application/json")
-				.header("x-request-id", "overflow-regression")
-				.body(Body::from(
-					serde_json::to_vec(&json!({"error": error})).unwrap(),
-				))
-				.unwrap();
-			let response = provider
-				.process_response(
-					PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
-					req,
-					LLMResponsePolicies::default(),
-					None,
-					Default::default(),
-					None,
-					upstream,
-				)
-				.await
-				.unwrap();
-			assert_eq!(response.status(), ::http::StatusCode::BAD_REQUEST);
-			assert_eq!(response.headers()["x-request-id"], "overflow-regression");
-			let body: Value =
-				serde_json::from_slice(&response.collect().await.unwrap().to_bytes()).unwrap();
-			assert_eq!(
-				body,
-				json!({
-					"type": "error",
-					"error": {"type": "invalid_request_error", "message": expected_message}
-				})
-			);
-		}
-	}
-}
-
-#[test]
-fn custom_messages_error_translates_to_completions_client() {
-	let provider = custom_provider(custom::ProviderFormat::Messages);
-	let mut req = llm_request_with_tokens(None);
-	req.input_format = InputFormat::Completions;
-	req.request_model = "claude-test".into();
-
-	let error = Bytes::from_static(
-		br#"{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}"#,
-	);
-	let translated = provider
-		.process_error(&req, ::http::StatusCode::BAD_REQUEST, &error, None)
-		.expect("Anthropic error should translate to completions error");
-	let body: Value = serde_json::from_slice(&translated).expect("translated error should be JSON");
-
-	assert_eq!(body["error"]["type"], json!("invalid_request_error"));
-	assert_eq!(body["error"]["message"], json!("bad request"));
 }
 
 #[test]
