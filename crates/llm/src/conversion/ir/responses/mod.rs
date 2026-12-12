@@ -323,6 +323,18 @@ pub mod request {
 					is_error: None,
 					cache: None,
 				},
+				// Codex sends heartbeats as tool output without a call ID.
+				responses::Item::FunctionCallOutput(responses::FunctionCallOutputItemParam {
+					output,
+					..
+				}) => ItemKind::Message {
+					role: Role::User,
+					parts: match output {
+						responses::FunctionCallOutput::Text(text) => vec![(location, Part::Text(text.into()))],
+						responses::FunctionCallOutput::Content(parts) => self.read_content(parts, location)?,
+					},
+					plain: false,
+				},
 				responses::Item::CustomToolCall(responses::CustomToolCall {
 					call_id,
 					input,
