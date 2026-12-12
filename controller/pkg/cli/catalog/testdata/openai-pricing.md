@@ -1,4 +1,4 @@
-Realtime & Audio
+GPT-Realtime
 
 
 
@@ -26,6 +26,30 @@ Realtime & Audio
 | gpt-realtime | Audio | $32.00 | $64.00 | $0.40 |
 | gpt-realtime | Text | $4.00 | $16.00 | $0.40 |
 | gpt-realtime | Image | $5.00 | - | $0.50 |
+
+
+
+  <a id="other-audio-models"></a>
+
+
+Speech and transcription
+
+
+
+
+
+### Grouped Pricing Table data
+
+| Model | Details | Input | Output | Estimated cost |
+| --- | --- | --- | --- | --- |
+| gpt-realtime-translate | Live translation | - | - | $0.034 / minute |
+| gpt-live-transcribe | Live transcription | - | - | $0.017 / minute |
+| gpt-realtime-whisper | Live transcription | - | - | $0.017 / minute |
+| gpt-transcribe | Transcription | - | - | $0.0045 / minute |
+| gpt-4o-transcribe | Transcription | $2.50 | $10.00 | $0.006 / minute |
+| gpt-4o-mini-transcribe | Transcription | $1.25 | $5.00 | $0.003 / minute |
+| gpt-4o-transcribe-diarize | Transcription + diarization | $2.50 | $10.00 | $0.006 / minute |
+| Whisper | Transcription | - | - | $0.006 / minute |
 | gpt-audio-1.5 | Audio | $32.00 | $64.00 | - |
 | gpt-audio-1.5 | Text | $2.50 | $10.00 | - |
 | gpt-audio-mini | Audio | $10.00 | $20.00 | - |
@@ -36,26 +60,3 @@ Realtime & Audio
 | gpt-4o-mini-tts | Text | $0.60 | - | - |
 | tts-1 | Text | $15.00 / 1M characters | - | - |
 | tts-1-hd | Text | $30.00 / 1M characters | - | - |
-
-
-
-  
-
-Transcription
-
-
-
-
-
-### Grouped Pricing Table data
-
-| Model | Use case | Input | Output | Estimated cost |
-| --- | --- | --- | --- | --- |
-| gpt-realtime-translate | Live translation | - | - | $0.034 / minute |
-| gpt-live-transcribe | Live transcription | - | - | $0.017 / minute |
-| gpt-realtime-whisper | Live transcription | - | - | $0.017 / minute |
-| gpt-transcribe | Transcription | - | - | $0.0045 / minute |
-| gpt-4o-transcribe | Transcription | $2.50 | $10.00 | $0.006 / minute |
-| gpt-4o-mini-transcribe | Transcription | $1.25 | $5.00 | $0.003 / minute |
-| gpt-4o-transcribe-diarize | Transcription + diarization | $2.50 | $10.00 | $0.006 / minute |
-| Whisper | Transcription | - | - | $0.006 / minute |
