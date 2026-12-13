@@ -1592,6 +1592,80 @@ mod passthrough {
 		assert_eq!(info.response.output_tokens, Some(5));
 		assert_eq!(info.response.total_tokens, Some(12));
 		assert_eq!(info.response.completion, Some(vec!["Hello".to_string()]));
+		assert!(
+			info.response.output_messages.is_none(),
+			"output_messages must stay None when tool_calls logging is disabled"
+		);
+	}
+
+	#[tokio::test]
+	async fn passthrough_stream_records_inter_chunk_latencies_and_tool_calls() {
+		let frames = [
+			"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"get_weather\",\"id\":\"fc_1\",\"args\":{\"city\":\"Tokyo\"}}}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15},\"modelVersion\":\"gemini-2.5-flash\",\"responseId\":\"r1\"}\n\n",
+			"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Checking Tokyo.\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":12,\"totalTokenCount\":22},\"modelVersion\":\"gemini-2.5-flash\",\"responseId\":\"r1\"}\n\n",
+		];
+		let captured = captured_info();
+		let update_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		struct CountingCapture {
+			info: Arc<Mutex<LLMInfo>>,
+			updates: Arc<std::sync::atomic::AtomicUsize>,
+		}
+		impl StreamingUsageReporter for CountingCapture {
+			fn update(&self, f: &mut dyn FnMut(&mut LLMInfo)) {
+				self
+					.updates
+					.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+				f(&mut self.info.lock().unwrap());
+			}
+			fn report_usage(&mut self) {}
+		}
+
+		let out = passthrough_stream(
+			body_from_frames(&frames),
+			1024 * 1024,
+			StreamingUsageGuard::new(Box::new(CountingCapture {
+				info: captured.clone(),
+				updates: update_count.clone(),
+			})),
+			LogContentFields {
+				completion: true,
+				tool_calls: true,
+			},
+		)
+		.collect()
+		.await
+		.expect("collect stream")
+		.to_bytes();
+
+		assert_eq!(out.as_ref(), frames.concat().as_bytes());
+		let info = captured.lock().unwrap();
+		assert!(info.response.first_token.is_some());
+		assert!(
+			!info.response.inter_chunk_latencies.is_empty(),
+			"inter_chunk_latencies must be recorded for subsequent chunks"
+		);
+		let messages = info
+			.response
+			.output_messages
+			.as_ref()
+			.expect("output_messages must be populated when tool_calls logging is enabled");
+		assert_eq!(messages.len(), 1);
+		assert_eq!(messages[0].role.as_str(), "assistant");
+		assert_eq!(messages[0].finish_reason.as_deref(), Some("STOP"));
+		let tool_calls = messages[0].tool_calls();
+		assert_eq!(tool_calls.len(), 1);
+		assert_eq!(tool_calls[0].id.as_str(), "fc_1");
+		assert_eq!(tool_calls[0].name.as_str(), "get_weather");
+		assert_eq!(tool_calls[0].arguments, json!({"city": "Tokyo"}));
+		assert_eq!(
+			info.response.completion,
+			Some(vec!["Checking Tokyo.".to_string()])
+		);
+		assert_eq!(
+			update_count.load(std::sync::atomic::Ordering::Relaxed),
+			2,
+			"each SSE chunk should perform a single log.update"
+		);
 	}
 
 	/// An unparseable event must not poison the stream: the bytes still reach the client and the

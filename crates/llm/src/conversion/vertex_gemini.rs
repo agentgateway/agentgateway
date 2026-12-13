@@ -42,44 +42,20 @@ pub fn passthrough_stream(
 	log_content: crate::LogContentFields,
 ) -> agent_http::Body {
 	use std::time::Instant;
-	let mut saw_token = false;
+	let mut last_token_at: Option<Instant> = None;
 	crate::parse::sse::json_passthrough::<vg::GenerateContentResponse>(b, buffer_limit, move |f| {
 		// Gemini never sends a [DONE] sentinel, so f(None) does not fire; all bookkeeping
 		// happens per-chunk and the guard flushes on drop.
 		let Some(Ok(chunk)) = f else {
 			return;
 		};
-		if !saw_token {
-			saw_token = true;
-			log.update(|r| r.response.first_token = Some(Instant::now()));
-		}
-		if let Some(m) = &chunk.model_version {
-			log.update(|r| {
-				if r.response.provider_model.is_none() {
-					r.response.provider_model = Some(strng::new(m));
-				}
-			});
-		}
-		record_provider_chunk(&log, &chunk);
-		if let Some(um) = &chunk.usage_metadata {
-			let (prompt, completion, total) = um.counts();
-			log.update(|r| {
-				r.response.input_tokens = Some(prompt);
-				r.response.output_tokens = Some(completion);
-				r.response.total_tokens = Some(total);
-				r.response.cached_input_tokens = um.cached_content_token_count;
-				r.response.reasoning_tokens = um.thoughts_token_count;
-				r.response.service_tier = um
-					.service_tier
-					.as_deref()
-					.or(um.traffic_type.as_deref())
-					.map(strng::new);
-			});
-		}
-		if log_content.completion {
-			let text: String = chunk
-				.candidates
-				.first()
+		let now = Instant::now();
+		let gap = last_token_at
+			.replace(now)
+			.map(|prev| now.duration_since(prev));
+		let first_candidate = chunk.candidates.first();
+		let text: String = if log_content.completion {
+			first_candidate
 				.and_then(|c| c.content.as_ref())
 				.map(|c| {
 					c.parts
@@ -90,31 +66,106 @@ pub fn passthrough_stream(
 						})
 						.collect()
 				})
-				.unwrap_or_default();
-			if !text.is_empty() {
-				log.update(|r| {
-					let completion = r
-						.response
-						.completion
-						.get_or_insert_with(|| vec![String::new()]);
-					if let Some(first) = completion.first_mut() {
-						first.push_str(&text);
-					}
-				});
+				.unwrap_or_default()
+		} else {
+			String::new()
+		};
+		let mut tool_calls: Vec<crate::OutputMessagePart> = if log_content.tool_calls {
+			first_candidate
+				.and_then(|c| c.content.as_ref())
+				.map(|c| {
+					c.parts
+						.iter()
+						.filter_map(|p| match p {
+							vg::Part::FunctionCall(fc) => Some(crate::OutputMessagePart::ToolCall {
+								id: strng::new(fc.function_call.id.as_deref().unwrap_or_default()),
+								name: strng::new(&fc.function_call.name),
+								arguments: fc.function_call.args.clone(),
+							}),
+							_ => None,
+						})
+						.collect()
+				})
+				.unwrap_or_default()
+		} else {
+			Vec::new()
+		};
+		let first_finish_reason = first_candidate.and_then(|c| c.finish_reason.as_deref());
+		let usage = chunk.usage_metadata.as_ref().map(|um| (um, um.counts()));
+		log.update(|r| {
+			match gap {
+				None => r.response.first_token = Some(now),
+				Some(gap) => r.response.inter_chunk_latencies.record(gap),
 			}
-		}
+			if let Some(m) = &chunk.model_version
+				&& r.response.provider_model.is_none()
+			{
+				r.response.provider_model = Some(strng::new(m));
+			}
+			apply_provider_chunk(&mut r.response, &chunk);
+			if let Some((um, (prompt, completion, total))) = usage {
+				r.response.input_tokens = Some(prompt);
+				r.response.output_tokens = Some(completion);
+				r.response.total_tokens = Some(total);
+				r.response.cached_input_tokens = um.cached_content_token_count;
+				r.response.reasoning_tokens = um.thoughts_token_count;
+				r.response.service_tier = um
+					.service_tier
+					.as_deref()
+					.or(um.traffic_type.as_deref())
+					.map(strng::new);
+			}
+			if !text.is_empty() {
+				let completion = r
+					.response
+					.completion
+					.get_or_insert_with(|| vec![String::new()]);
+				if let Some(first) = completion.first_mut() {
+					first.push_str(&text);
+				}
+			}
+			if !tool_calls.is_empty() {
+				let msgs = r.response.output_messages.get_or_insert_with(|| {
+					vec![crate::OutputMessage {
+						role: strng::literal!("assistant"),
+						content: Vec::new(),
+						finish_reason: None,
+					}]
+				});
+				if let Some(first) = msgs.first_mut() {
+					first.content.append(&mut tool_calls);
+				}
+			}
+			if let Some(reason) = first_finish_reason
+				&& let Some(msgs) = r.response.output_messages.as_mut()
+				&& let Some(first) = msgs.first_mut()
+			{
+				first.finish_reason = Some(strng::new(reason));
+			}
+		});
 	})
 }
 
-fn record_provider_chunk(log: &crate::StreamingUsageGuard, chunk: &vg::GenerateContentResponse) {
+fn apply_provider_chunk(response: &mut crate::LLMResponse, chunk: &vg::GenerateContentResponse) {
 	if let Some(id) = &chunk.response_id {
-		log.update(|r| r.response.response_id = Some(strng::new(id)));
+		response.response_id = Some(strng::new(id));
 	}
 	for (i, candidate) in chunk.candidates.iter().enumerate() {
 		if let Some(reason) = &candidate.finish_reason {
 			let index = candidate.index.map_or(i, |index| index as usize);
-			log.update(|r| r.response.set_finish_reason(index, strng::new(reason)));
+			response.set_finish_reason(index, strng::new(reason));
 		}
+	}
+}
+
+fn record_provider_chunk(log: &crate::StreamingUsageGuard, chunk: &vg::GenerateContentResponse) {
+	if chunk.response_id.is_some()
+		|| chunk
+			.candidates
+			.iter()
+			.any(|candidate| candidate.finish_reason.is_some())
+	{
+		log.update(|r| apply_provider_chunk(&mut r.response, chunk));
 	}
 }
 
