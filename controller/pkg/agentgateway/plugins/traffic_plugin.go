@@ -486,6 +486,14 @@ func ClonePoliciesForTarget(base []*api.Policy, policyTarget *api.PolicyTarget) 
 	return out
 }
 
+func logPolicyError(name string, err error) {
+	if jwks.IsMissingKeyset(err) {
+		logger.Info("waiting for JWKS", "policy", name, "error", err)
+		return
+	}
+	logger.Error("error processing policy", "policy", name, "error", err)
+}
+
 func translateTrafficPolicyToAgw(
 	ctx PolicyCtx,
 	policy *agentgateway.AgentgatewayPolicy,
@@ -507,7 +515,7 @@ func translateTrafficPolicyToAgw(
 		return func(p *api.Policy, err error) {
 			if err != nil {
 				name := fmt.Sprintf("%s %s", kind, policyName)
-				logger.Error("error processing policy", "policy", name, "error", err)
+				logPolicyError(name, err)
 				errs = append(errs, err)
 			}
 			if p != nil {
@@ -521,7 +529,7 @@ func translateTrafficPolicyToAgw(
 		return func(policies []*api.Policy, err error) {
 			if err != nil {
 				name := fmt.Sprintf("%s %s", kind, policyName)
-				logger.Error("error processing policy", "policy", name, "error", err)
+				logPolicyError(name, err)
 				errs = append(errs, err)
 			}
 			for _, p := range policies {
@@ -2780,6 +2788,9 @@ func BackendReferencesFromBackendPolicy(s *agentgateway.BackendFull, app func(re
 	}
 	if auth := s.Auth; auth != nil {
 		if oauth := auth.OAuthTokenExchange; oauth != nil {
+			appP(oauth.BackendRef)
+		}
+		if oauth := auth.OAuthClientCredentials; oauth != nil {
 			appP(oauth.BackendRef)
 		}
 		if cross := auth.CrossAppAccess; cross != nil {

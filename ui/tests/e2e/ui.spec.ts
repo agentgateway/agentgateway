@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Request, test } from '@playwright/test';
 
 import {
 	configWithClaudeSubscriptionKey,
@@ -364,6 +364,45 @@ test('onboards LLM and MCP onto the UI gateway when present', async ({ page }) =
 	await expect(page.getByRole('button', { name: /^Traffic enabled/ })).toBeVisible();
 	await expect(page.locator('.nav-list').getByRole('link', { name: 'Gateways' })).toBeVisible();
 });
+
+for (const delayed of ['first', 'second']) {
+	test(`shows the welcome screen when the ${delayed} runtime request resolves last`, async ({
+		page
+	}) => {
+		await mockGateway(page, {
+			config: {},
+			gateways: {
+				default: {
+					port: 4000
+				}
+			},
+			ui: {
+				gateways: 'default'
+			}
+		});
+		let runtimeRequests = 0;
+		let held: Request | undefined;
+		let otherFinished = () => {};
+		const otherResponse = new Promise<void>(resolve => {
+			otherFinished = resolve;
+		});
+		page.on('requestfinished', request => {
+			if (request !== held && new URL(request.url()).pathname === '/api/runtime') otherFinished();
+		});
+		await page.route('**/api/runtime', async route => {
+			const request = runtimeRequests++ === 0 ? 'first' : 'second';
+			if (request === delayed) {
+				held = route.request();
+				await otherResponse;
+				await new Promise(resolve => setTimeout(resolve, 250));
+			}
+			await route.fallback();
+		});
+		await page.goto('/');
+
+		await expect(page.getByRole('heading', { name: 'Welcome to Agentgateway' })).toBeVisible();
+	});
+}
 
 // #4608: neither surface sets gateways or port, so both land on the default gateway rather than
 // the legacy 4000/3000 ports.

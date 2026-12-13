@@ -27,7 +27,27 @@ pub mod from_responses {
 		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
 		let mut dropped = ir::Drops::logged("responses request fields not sent to completions");
 		let mut request = typed.into_ir(&mut dropped)?;
+		require_media_in_user_messages(&request)?;
 		require_image_urls(&request)?;
+		// TODO(mk): Decide whether Chat Completions providers get an explicit `reasoning_effort: "none"`.
+		if request
+			.reasoning
+			.effort
+			.is_some_and(|effort| effort.value == ir::Effort::None)
+		{
+			request.reasoning.mode = None;
+			request.reasoning.effort = None;
+			dropped.unread("reasoning.effort");
+		}
+		// TODO(mk): Decide whether Chat Completions providers get unsigned reasoning as
+		// `reasoning_content`.
+		request.history.retain(|item| match &item.kind {
+			ir::ItemKind::Reasoning { signature, .. } if signature.is_empty() => {
+				dropped.unread(|| item.location.to_string());
+				false
+			},
+			_ => true,
+		});
 		// Preserve the developer role for Responses instructions. The shared writer uses system.
 		// TODO(mk): Move this role mapping into the shared conversion.
 		if let Some(instructions) = request.instructions.take() {
@@ -53,7 +73,9 @@ pub mod from_responses {
 			);
 		}
 		// Keep provider service-class selection under gateway control.
-		if request.speed.take().is_some() {
+		let speed = request.speed.take();
+		let service_tier = request.service_tier.take();
+		if speed.is_some() || service_tier.is_some() {
 			dropped.unread("service_tier");
 		}
 		let options = ir::completions::request::RequestOptions {
@@ -65,6 +87,28 @@ pub mod from_responses {
 			request: completions::Request::from_ir(request, (options, &mut dropped))?,
 			namespaces,
 		})
+	}
+
+	/// The Responses API itself rejects images and files outside user messages.
+	fn require_media_in_user_messages(request: &ir::Request) -> Result<(), AIError> {
+		let media_outside_user_message = request.history.iter().any(|item| match &item.kind {
+			ir::ItemKind::Message { role, parts, .. } => {
+				*role != ir::Role::User
+					&& parts.iter().any(|(_, part)| {
+						matches!(
+							part,
+							ir::Part::Image { .. } | ir::Part::Document(_) | ir::Part::File(_)
+						)
+					})
+			},
+			_ => false,
+		});
+		if media_outside_user_message {
+			return Err(AIError::UnsupportedConversion(agent_core::strng::literal!(
+				"responses image and file inputs are allowed only in user messages"
+			)));
+		}
+		Ok(())
 	}
 
 	/// Reject unresolved images so the provider cannot answer from an incomplete prompt.

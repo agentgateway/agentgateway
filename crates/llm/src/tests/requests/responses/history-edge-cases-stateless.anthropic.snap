@@ -1,0 +1,149 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/history-edge-cases-stateless.json
+info:
+  model: gpt-4o
+  instructions: "case: instructions go first"
+  text:
+    format:
+      type: text
+  tool_choice:
+    type: function
+    name: lookup
+  tools:
+    - type: function
+      name: lookup
+      parameters:
+        type: object
+        properties:
+          q:
+            type: string
+  input:
+    - role: system
+      content: "case: system easy message"
+    - type: message
+      id: msg_1
+      role: assistant
+      status: completed
+      content:
+        - type: output_text
+          text: "case: output message with a refusal"
+          annotations: []
+        - type: refusal
+          refusal: "I can't open that."
+    - type: function_call
+      call_id: call_1
+      name: lookup
+      arguments: "{\"q\":\"one\"}"
+    - type: function_call_output
+      call_id: call_1
+      output:
+        - type: input_text
+          text: "case: tool output keeps only text"
+        - type: input_image
+          image_url: "https://example.com/chart.png"
+    - type: function_call_output
+      call_id: ""
+      output: "case: output without a call id"
+    - role: user
+      content: Summarize.
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "case: output message with a refusal"
+          },
+          {
+            "type": "text",
+            "text": "I can't open that."
+          },
+          {
+            "type": "tool_use",
+            "id": "call_1",
+            "name": "lookup",
+            "input": {
+              "q": "one"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_1",
+            "content": [
+              {
+                "type": "text",
+                "text": "case: tool output keeps only text"
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "url",
+                  "url": "https://example.com/chart.png"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "Summarize."
+          }
+        ]
+      }
+    ],
+    "system": "case: instructions go first\ncase: system easy message",
+    "model": "gpt-4o",
+    "max_tokens": 4096,
+    "tools": [
+      {
+        "name": "lookup",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "q": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    ],
+    "tool_choice": {
+      "type": "tool",
+      "name": "lookup"
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "anthropic",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "system",
+        "content": "case: instructions go first"
+      },
+      {
+        "role": "system",
+        "content": "case: system easy message"
+      },
+      {
+        "role": "assistant",
+        "content": "case: output message with a refusal"
+      },
+      {
+        "role": "user",
+        "content": "Summarize."
+      }
+    ]
+  }
+}

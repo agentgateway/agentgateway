@@ -77,7 +77,7 @@ info:
       tool_calls:
         - id: call_c
           type: custom
-          custom_tool:
+          custom:
             name: run_sql
             input: select 1
     - role: tool
@@ -223,6 +223,13 @@ info:
             }
           },
           {
+            "toolResult": {
+              "toolUseId": "call_a",
+              "content": [],
+              "status": null
+            }
+          },
+          {
             "text": "case: custom tool call with plain text input"
           }
         ]
@@ -234,7 +241,9 @@ info:
             "toolUse": {
               "toolUseId": "call_c",
               "name": "run_sql",
-              "input": {}
+              "input": {
+                "input": "select 1"
+              }
             }
           }
         ]

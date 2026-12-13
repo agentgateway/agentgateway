@@ -13,7 +13,7 @@ info:
             url: "gs://my-bucket/photo.png"
 ---
 {
-  "error": "unsupported conversion: bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported",
+  "error": "unsupported conversion: bedrock image source must be base64 (media_type + data); URL image sources are unsupported",
   "parsed": {
     "input_format": "Completions",
     "cache_convention": "InputIncludesCache",

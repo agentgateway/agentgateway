@@ -20,8 +20,8 @@ pub mod request {
 	use crate::conversion::ir::{
 		self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
 		Location, OutputFormat, Part, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, Role, Side,
-		Source, Speed, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart, Turn,
-		WriteFromIr, base64_data_url, keep_cache, turns,
+		Source, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr,
+		base64_data_url, keep_cache, turns,
 	};
 	use crate::conversion::{self, GeminiThoughtSignature, supports_prompt_cache_breakpoint};
 	use crate::types::completions::typed as completions;
@@ -84,7 +84,8 @@ pub mod request {
 				#[expect(deprecated, reason = "report drops of the predecessor to tools")]
 				functions,
 
-				vendor_extensions: _, // Internal only
+				// Set only by the gateway itself.
+				vendor_extensions,
 			} = self;
 
 			for (field, present) in [
@@ -138,16 +139,12 @@ pub mod request {
 				history,
 				temperature,
 				top_p,
-				top_k: None,
+				top_k: vendor_extensions.top_k,
 				stop_sequences,
 				stream: stream.unwrap_or_default(),
-				speed: service_tier.and_then(|tier| reader.read_speed(&tier)),
-				reasoning: Reasoning {
-					mode: None,
-					effort: reasoning_effort
-						.map(|effort| ReasoningField::new(effort.into(), "reasoning_effort")),
-					display: None,
-				},
+				speed: service_tier.as_ref().and_then(super::read_speed),
+				service_tier: service_tier.map(|tier| tier.as_str().to_string()),
+				reasoning: read_reasoning(reasoning_effort, vendor_extensions.thinking_budget_tokens),
 				output_format: response_format.and_then(read_output_format),
 				tools,
 				tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
@@ -419,7 +416,6 @@ pub mod request {
 						}
 						(call.id, call.function.name, call.function.arguments, false)
 					},
-					// A custom call carries free-form text, which stays as the call's arguments.
 					completions::MessageToolCalls::Custom(call) => {
 						(call.id, call.custom.name, call.custom.input, true)
 					},
@@ -488,14 +484,6 @@ pub mod request {
 			out
 		}
 
-		fn read_speed(&mut self, tier: &completions::ServiceTier) -> Option<Speed> {
-			let speed = super::read_speed(tier);
-			if speed.is_none() {
-				self.dropped.unread("service_tier");
-			}
-			speed
-		}
-
 		fn read_tool_choice(&mut self, choice: completions::ToolChoiceOption) -> Option<ToolChoice> {
 			Some(match choice {
 				completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Auto) => {
@@ -539,6 +527,37 @@ pub mod request {
 
 	fn plain_part(location: Location, text: String) -> (Location, Part) {
 		(location, Part::Text(text.into()))
+	}
+
+	/// Chat Completions asks the model to reason at an effort. A token budget comes only from the
+	/// gateway itself, and the effort then stands in for the budget where a destination takes none.
+	fn read_reasoning(
+		effort: Option<completions::ReasoningEffort>,
+		budget_tokens: Option<u64>,
+	) -> Reasoning {
+		let effort = effort.map(|effort| ReasoningField::new(effort.into(), "reasoning_effort"));
+		match (budget_tokens, effort) {
+			(Some(tokens), effort) => Reasoning {
+				mode: Some(ReasoningField::new(
+					ReasoningMode::Budget {
+						tokens: ReasoningField::new(tokens, "thinking_budget_tokens"),
+						fallback_effort: effort.as_ref().map_or_else(
+							|| types::anthropic_effort_for_thinking_budget(tokens).into(),
+							|effort| effort.value,
+						),
+					},
+					"thinking_budget_tokens",
+				)),
+				effort,
+				display: None,
+			},
+			(None, Some(effort)) => Reasoning {
+				mode: Some(ReasoningField::new(ReasoningMode::Effort, effort.path)),
+				effort: Some(effort),
+				display: None,
+			},
+			(None, None) => Reasoning::default(),
+		}
 	}
 
 	fn read_output_format(format: completions::ResponseFormat) -> Option<OutputFormat> {
@@ -638,6 +657,7 @@ pub mod request {
 				top_k,
 				cache,
 				speed,
+				service_tier,
 			} = req;
 
 			let request_messages = writer.messages(instructions, history)?;
@@ -708,7 +728,9 @@ pub mod request {
 				tools: (!tools.is_empty()).then_some(tools),
 				tool_choice: tool_choice.map(Into::into),
 				parallel_tool_calls,
-				service_tier: speed.map(completions::ServiceTier::from),
+				service_tier: service_tier
+					.map(completions::ServiceTier::from)
+					.or_else(|| speed.map(completions::ServiceTier::from)),
 				..Self::default()
 			})
 		}
@@ -802,9 +824,13 @@ pub mod request {
 				display,
 			} = reasoning;
 			let rendered = match &mode {
-				None => effort,
+				None
+				| Some(ReasoningField {
+					value: ReasoningMode::Effort,
+					..
+				}) => effort,
 				Some(ReasoningField {
-					value: ReasoningMode::Off,
+					value: ReasoningMode::Off | ReasoningMode::BetweenTools,
 					..
 				}) => {
 					if let Some(effort) = effort {
@@ -830,8 +856,9 @@ pub mod request {
 				},
 			};
 			if !self.keep_reasoning_effort && !conversion::supports_reasoning_effort(model) {
-				// The display belongs to the mode, so it needs no drop of its own.
-				if let Some(mode) = mode {
+				// The display belongs to the mode, so it needs no drop of its own. An effort mode is
+				// dropped with its effort.
+				if let Some(mode) = mode.filter(|mode| mode.value != ReasoningMode::Effort) {
 					self.dropped.unsupported(mode.path);
 				}
 				if let Some(effort) = effort {
@@ -1003,6 +1030,7 @@ pub mod request {
 						let part = self.file(file, path)?;
 						content.push(completions::RequestUserMessageContentPart::File(part));
 					},
+					Part::Unread { .. } => {},
 				}
 			}
 			// TODO(mk): Preserve empty user messages on the Responses route.
@@ -1137,6 +1165,7 @@ pub mod request {
 						Part::Image { .. } | Part::Document(_) | Part::File(_) => {
 							self.dropped.unsupported(path);
 						},
+						Part::Unread { .. } => {},
 					}
 				}
 				if content.is_empty() {
@@ -1211,6 +1240,7 @@ pub mod request {
 								Part::Image { .. } | Part::Document(_) | Part::File(_) => {
 									self.dropped.unsupported(path);
 								},
+								Part::Unread { .. } => {},
 							}
 						}
 					},
@@ -1601,18 +1631,14 @@ pub mod reply {
 						content.get_or_insert_default().push_str(&text);
 					},
 					ReplyPart::Refusal(text) => refusal.get_or_insert_default().push_str(&text),
+					ReplyPart::Image { .. } => self.dropped.unsupported("image"),
 					ReplyPart::Reasoning { text, signature } => {
 						if let Some(carrier) = GeminiThoughtSignature::decode(&signature) {
 							gemini_signatures.insert(carrier.call_id, carrier.signature);
 							continue;
 						}
-						match reasoning_content.as_mut() {
-							Some(joined) => {
-								joined.push_str("\n\n");
-								joined.push_str(&text);
-							},
-							None => reasoning_content = Some(text),
-						}
+						// Streams send reasoning blocks back to back, so a buffered reply does too.
+						reasoning_content.get_or_insert_default().push_str(&text);
 						signatures.push(signature);
 					},
 					ReplyPart::RedactedReasoning { .. } => self.dropped.unsupported("redacted_reasoning"),
@@ -1679,10 +1705,13 @@ pub mod reply {
 					completions::FinishReason::ToolCalls
 				},
 				StopReason::Completed => completions::FinishReason::Stop,
-				StopReason::StopSequence(_) => {
-					self.dropped.unsupported("stop_sequence");
+				StopReason::StopSequence(sequence) => {
+					if sequence.is_some() {
+						self.dropped.unsupported("stop_sequence");
+					}
 					completions::FinishReason::Stop
 				},
+				StopReason::ToolUse => completions::FinishReason::ToolCalls,
 				StopReason::Length | StopReason::ContextWindow => completions::FinishReason::Length,
 				StopReason::ContentFilter => completions::FinishReason::ContentFilter,
 			}
@@ -1697,9 +1726,10 @@ fn stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> ir::S
 		Some(completions::FinishReason::ToolCalls | completions::FinishReason::FunctionCall) | None => {
 			ir::StopReason::Completed
 		},
-		Some(completions::FinishReason::Stop) => {
-			choice_stop_sequence(rest).map_or(ir::StopReason::Completed, ir::StopReason::StopSequence)
-		},
+		Some(completions::FinishReason::Stop) => choice_stop_sequence(rest)
+			.map_or(ir::StopReason::Completed, |sequence| {
+				ir::StopReason::StopSequence(Some(sequence))
+			}),
 	}
 }
 

@@ -281,26 +281,34 @@ mod requests {
 		("async_tools", &[ANTHROPIC, RESPONSES, COMPLETIONS, BEDROCK]),
 	];
 	const RESPONSES_REQUESTS: &[(&str, &[&str])] = &[
-		("namespace-tools", &[BEDROCK, GEMINI]),
+		("namespace-tools", &[ANTHROPIC, BEDROCK, GEMINI]),
 		("namespace-tools-long", &[BEDROCK, COMPLETIONS]),
-		("basic", &[BEDROCK, GEMINI]),
-		("instructions", &[BEDROCK, GEMINI]),
-		("input-list", &[BEDROCK, GEMINI]),
-		("codex-assistant-history", &[BEDROCK, GEMINI]),
-		("parallel-tool-call", &[BEDROCK, GEMINI]),
-		("structured-output", &[BEDROCK, COMPLETIONS]),
+		("basic", &[ANTHROPIC, BEDROCK, GEMINI]),
+		("instructions", &[ANTHROPIC, BEDROCK, GEMINI]),
+		("input-list", &[ANTHROPIC, BEDROCK, GEMINI]),
+		("codex-assistant-history", &[ANTHROPIC, BEDROCK, GEMINI]),
+		("parallel-tool-call", &[ANTHROPIC, BEDROCK, GEMINI]),
+		("structured-output", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
 		("structured-output-json-object", &[BEDROCK, COMPLETIONS]),
-		("input-media", &[BEDROCK, COMPLETIONS]),
+		("input-media", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
 		("input-images", &[COMPLETIONS]),
 		("cache_control", &[BEDROCK, GEMINI]),
-		("cache_control_tool_outputs", &[BEDROCK, COMPLETIONS]),
+		(
+			"cache_control_tool_outputs",
+			&[ANTHROPIC, BEDROCK, COMPLETIONS],
+		),
 		("assistant-text-then-call", &[COMPLETIONS]),
 		("custom-tool-history", &[COMPLETIONS, BEDROCK]),
-		("reasoning-effort-minimal", &[BEDROCK, COMPLETIONS]),
+		(
+			"reasoning-effort-minimal",
+			&[ANTHROPIC, BEDROCK, COMPLETIONS],
+		),
 		("reasoning-effort-none", &[BEDROCK, COMPLETIONS]),
-		("system-roles", &[BEDROCK, COMPLETIONS]),
+		("system-roles", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
 		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
 		("history-edge-cases", &[BEDROCK]),
+		// Messages rejects the stored item reference and inline Office files in `history-edge-cases`.
+		("history-edge-cases-stateless", &[ANTHROPIC]),
 		("empty-tools", &[COMPLETIONS]),
 		("async_tools", &[BEDROCK, COMPLETIONS, GEMINI]),
 	];
@@ -516,6 +524,12 @@ mod requests {
 			let path = format!("requests/responses/{name}.json");
 			for provider in *providers {
 				match *provider {
+					ANTHROPIC => test_request(ANTHROPIC, &path, |i: &mut types::responses::Request| {
+						let mut buffered = i.clone();
+						buffered.stream = Some(false);
+						conversion::messages::from_responses::translate(&buffered, None, None)
+							.and_then(|r| serde_json::to_vec(&r.request).map_err(AIError::RequestMarshal))
+					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
 						conversion::bedrock::from_responses::translate(i, &bedrock, None, None, None)
 							.map(|r| r.body)
@@ -1091,6 +1105,7 @@ mod responses {
 	const COMPLETIONS_TO_DETECT: &str = "completions-detect";
 	const MESSAGES_TO_MESSAGES: &str = "messages-messages";
 	const MESSAGES_TO_COMPLETIONS: &str = "messages-completions";
+	const MESSAGES_TO_RESPONSES: &str = "messages-responses";
 	const MESSAGES_TO_DETECT: &str = "messages-detect";
 	const BEDROCK_TO_COMPLETIONS: &str = "bedrock-completions";
 	const BEDROCK_TO_MESSAGES: &str = "bedrock-messages";
@@ -1122,18 +1137,31 @@ mod responses {
 		MESSAGES_TO_COMPLETIONS,
 		MESSAGES_TO_DETECT,
 	];
+	const ALL_ANTHROPIC_BUFFERED: &[&str] = &[
+		MESSAGES_TO_MESSAGES,
+		MESSAGES_TO_COMPLETIONS,
+		MESSAGES_TO_RESPONSES,
+		MESSAGES_TO_DETECT,
+	];
 	const ANTHROPIC_RESPONSES: &[(&str, &[&str])] = &[
-		("basic", ALL_ANTHROPIC),
+		("basic", ALL_ANTHROPIC_BUFFERED),
 		(
 			"iterations",
-			&[MESSAGES_TO_MESSAGES, MESSAGES_TO_COMPLETIONS],
+			&[
+				MESSAGES_TO_MESSAGES,
+				MESSAGES_TO_COMPLETIONS,
+				MESSAGES_TO_RESPONSES,
+			],
 		),
-		("tool", ALL_ANTHROPIC),
-		("thinking", ALL_ANTHROPIC),
-		("multiple_text_blocks", ALL_ANTHROPIC),
-		("max_tokens", ALL_ANTHROPIC),
-		("refusal", &[MESSAGES_TO_COMPLETIONS]),
-		("redacted_thinking", &[MESSAGES_TO_COMPLETIONS]),
+		("tool", ALL_ANTHROPIC_BUFFERED),
+		("thinking", ALL_ANTHROPIC_BUFFERED),
+		("multiple_text_blocks", ALL_ANTHROPIC_BUFFERED),
+		("max_tokens", ALL_ANTHROPIC_BUFFERED),
+		("refusal", &[MESSAGES_TO_COMPLETIONS, MESSAGES_TO_RESPONSES]),
+		(
+			"redacted_thinking",
+			&[MESSAGES_TO_COMPLETIONS, MESSAGES_TO_RESPONSES],
+		),
 	];
 	const ALL_COMPLETIONS: &[&str] = &[
 		COMPLETIONS_TO_COMPLETIONS,
@@ -1393,6 +1421,14 @@ mod responses {
 				.unwrap();
 		let translated =
 			conversion::openai_compat::from_responses::translate_request(&request).unwrap();
+		let messages = conversion::messages::from_responses::translate(&request, None, None).unwrap();
+		test_response(
+			MESSAGES_TO_RESPONSES,
+			"response/anthropic/namespace-tools.json",
+			|bytes| {
+				conversion::messages::from_responses::translate_response(&bytes, Some(&messages.namespaces))
+			},
+		);
 		test_response(
 			BEDROCK_TO_RESPONSES,
 			"response/bedrock/namespace-tools.json",
@@ -1510,6 +1546,9 @@ mod responses {
 					}),
 					MESSAGES_TO_COMPLETIONS => test_response(provider, &path, |i| {
 						conversion::messages::from_completions::translate_response(&i)
+					}),
+					MESSAGES_TO_RESPONSES => test_response(provider, &path, |i| {
+						conversion::messages::from_responses::translate_response(&i, None)
 					}),
 					MESSAGES_TO_DETECT => test_response(provider, &path, |bytes| {
 						Ok(Box::new(

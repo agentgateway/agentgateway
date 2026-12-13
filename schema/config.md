@@ -7906,6 +7906,46 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthTokenExchange.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
 |`<BackendAuth>.oauthTokenExchange.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
 |`<BackendAuth>.oauthTokenExchange.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
+|`<BackendAuth>.oauthClientCredentials`|object|Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.<br>Obtains a backend access token from an OAuth 2.0 token endpoint using the<br>RFC 6749 §4.4 `client_credentials` grant. Responses are cached.<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.oauthClientCredentials.service`|object|Service reference. Service must be defined in the top level services list.|
+|`<BackendAuth>.oauthClientCredentials.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`<BackendAuth>.oauthClientCredentials.service.port`|integer|Port on the target Service to route to.|
+|`<BackendAuth>.oauthClientCredentials.host`|string|Hostname or IP address|
+|`<BackendAuth>.oauthClientCredentials.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`<BackendAuth>.oauthClientCredentials.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.oauthClientCredentials.path`|string|Token endpoint path on the backend; defaults to "/".|
+|`<BackendAuth>.oauthClientCredentials.clientAuth`|object|Client authentication used when calling the token endpoint.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.clientSecret`|object||
+|`<BackendAuth>.oauthClientCredentials.clientAuth.clientSecret.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.method`|enum|Possible values: `clientSecretBasic`.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.method`|enum|Possible values: `clientSecretPost`.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.certificate.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.kid`|string||
+|`<BackendAuth>.oauthClientCredentials.clientAuth.assertionAudience`|string||
+|`<BackendAuth>.oauthClientCredentials.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
+|`<BackendAuth>.oauthClientCredentials.audiences`|[]string|`audience` parameters naming the target services at the authorization server.|
+|`<BackendAuth>.oauthClientCredentials.scopes`|[]string|`scope` values for the requested token, sent space-delimited.|
+|`<BackendAuth>.oauthClientCredentials.resources`|[]string|`resource` parameters with the target service URIs.|
+|`<BackendAuth>.oauthClientCredentials.additionalParams`|object|Extra form parameters appended to the token request.<br>Values are CEL expressions evaluated against the incoming request.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation`|object|Where to place the issued token in the backend request. Defaults to the<br>Authorization header with a "Bearer " prefix. The CEL `expression` source is<br>not valid here (it cannot insert).<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.header`|object|Read the credential from an HTTP header.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.header.name`|string|Header name containing the credential.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.queryParameter`|object|Read the credential from a URL query parameter.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.queryParameter.name`|string|Query parameter name containing the credential.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.cookie`|object|Read the credential from a request cookie.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
+|`<BackendAuth>.oauthClientCredentials.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`<BackendAuth>.oauthClientCredentials.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
+|`<BackendAuth>.oauthClientCredentials.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
+|`<BackendAuth>.oauthClientCredentials.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
 |`<BackendAuth>.crossAppAccess`|object|Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.<br>Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity<br>provider exchanges their ID token for an identity assertion, which the resource authorization<br>server then exchanges for the backend access token.|
 |`<BackendAuth>.crossAppAccess.identityProvider`|object|The user's IdP authorization server, used for the RFC 8693 token exchange.<br>Exactly one of service, host, or backend may be set.|
 |`<BackendAuth>.crossAppAccess.identityProvider.service`|object|Service reference. Service must be defined in the top level services list.|

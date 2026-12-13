@@ -21,7 +21,7 @@ pub mod request {
 	use crate::conversion::ir::{
 		self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
 		Location, OutputFormat, Part, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, Role,
-		Source, Speed, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart, WriteFromIr,
+		Source, TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart, WriteFromIr,
 		base64_data_url, keep_cache,
 	};
 	use crate::conversion::{
@@ -144,7 +144,8 @@ pub mod request {
 				tools,
 				parallel_tool_calls,
 				cache: None,
-				speed: service_tier.and_then(|tier| reader.read_speed(&tier)),
+				speed: service_tier.as_ref().and_then(super::read_speed),
+				service_tier: service_tier.as_ref().map(super::enum_name),
 			})
 		}
 	}
@@ -180,19 +181,35 @@ pub mod request {
 			reasoning: responses::ReasoningItem,
 			location: Location,
 		) -> Vec<ItemKind> {
-			let Some(encrypted) = reasoning.encrypted_content else {
-				self.dropped.unread(|| location.to_string());
-				return Vec::new();
-			};
-			if GeminiThoughtSignature::decode(&encrypted).is_some() {
+			let encrypted = reasoning.encrypted_content;
+			if let Some(encrypted) = encrypted
+				.as_ref()
+				.filter(|encrypted| GeminiThoughtSignature::decode(encrypted).is_some())
+			{
 				return vec![ItemKind::Reasoning {
 					text: String::new(),
-					signature: encrypted,
+					signature: encrypted.clone(),
 				}];
 			}
-			let Some(blocks) = ReasoningCarrier::decode(&encrypted) else {
-				self.dropped.unread(|| location.to_string());
-				return Vec::new();
+			// Signed reasoning replays from `encrypted_content` alone, as clients may drop `content`.
+			// Reasoning a provider did not sign replays from its text.
+			let Some(blocks) = encrypted.as_deref().and_then(ReasoningCarrier::decode) else {
+				let unsigned: Vec<_> = reasoning
+					.content
+					.unwrap_or_default()
+					.into_iter()
+					.map(|content| {
+						let responses::ReasoningItemContent::ReasoningText(content) = content;
+						ItemKind::Reasoning {
+							text: content.text,
+							signature: String::new(),
+						}
+					})
+					.collect();
+				if unsigned.is_empty() {
+					self.dropped.unread(|| location.to_string());
+				}
+				return unsigned;
 			};
 			blocks
 				.into_iter()
@@ -238,7 +255,7 @@ pub mod request {
 						},
 						responses::EasyInputContent::ContentList(parts) => ItemKind::Message {
 							role,
-							parts: self.read_content(role, parts, location)?,
+							parts: self.read_content(parts, location)?,
 							plain: false,
 						},
 					};
@@ -266,7 +283,7 @@ pub mod request {
 					};
 					ItemKind::Message {
 						role,
-						parts: self.read_content(role, content, location)?,
+						parts: self.read_content(content, location)?,
 						plain: false,
 					}
 				},
@@ -342,7 +359,6 @@ pub mod request {
 
 		fn read_content(
 			&mut self,
-			role: Role,
 			content: Vec<responses::InputContent>,
 			location: Location,
 		) -> Result<Vec<(Location, Part)>, AIError> {
@@ -361,13 +377,6 @@ pub mod request {
 						citations: None,
 						cache: prompt_cache_breakpoint.map(CacheMark::from),
 					}),
-					responses::InputContent::InputImage(_) | responses::InputContent::InputFile(_)
-						if role != Role::User =>
-					{
-						return unsupported(
-							"responses image and file inputs are allowed only in user messages",
-						);
-					},
 					responses::InputContent::InputImage(responses::InputImageContent {
 						detail,
 						file_id,
@@ -389,6 +398,11 @@ pub mod request {
 						if detail.is_some() {
 							self.dropped.unread(|| format!("{location}.detail"));
 						}
+						// A `data:` URL is inline data, whichever field the client put it in.
+						let (file_data, file_url) = match (file_data, file_url) {
+							(None, Some(url)) if url.starts_with("data:") => (Some(url), None),
+							other => other,
+						};
 						Part::File(File {
 							data: file_data,
 							id: file_id,
@@ -504,23 +518,20 @@ pub mod request {
 				},
 				None => None,
 			};
+			let effort = self
+				.read_effort(effort)
+				.map(|effort| ReasoningField::new(effort, "reasoning.effort"));
 			Reasoning {
-				mode: None,
-				effort: self
-					.read_effort(effort)
-					.map(|effort| ReasoningField::new(effort, "reasoning.effort")),
+				mode: effort
+					.as_ref()
+					.map(|effort| ReasoningField::new(ReasoningMode::Effort, effort.path)),
+				effort,
 				display,
 			}
 		}
 
 		fn read_effort(&mut self, effort: Option<responses::ReasoningEffort>) -> Option<ir::Effort> {
-			match effort? {
-				responses::ReasoningEffort::None => {
-					self.dropped.unread("reasoning.effort");
-					None
-				},
-				effort => Some(effort.into()),
-			}
+			effort.map(Into::into)
 		}
 
 		fn read_tools(&mut self, tools: Vec<responses::Tool>) -> Result<Vec<Tool>, AIError> {
@@ -584,14 +595,6 @@ pub mod request {
 				});
 			}
 			Ok(out)
-		}
-
-		fn read_speed(&mut self, tier: &responses::ServiceTierResponses) -> Option<Speed> {
-			let speed = super::read_speed(tier);
-			if speed.is_none() {
-				self.dropped.unread("service_tier");
-			}
-			speed
 		}
 
 		fn read_tool_choice(&mut self, choice: responses::ToolChoiceParam) -> Option<ToolChoice> {
@@ -708,7 +711,11 @@ pub mod request {
 				parallel_tool_calls,
 				cache,
 				speed,
+				service_tier,
 			} = req;
+			if service_tier.is_some() && speed.is_none() {
+				writer.dropped.unsupported("service_tier");
+			}
 			let model_name = model.as_deref().unwrap_or_default();
 
 			// Responses lacks these; drop them rather than fail the request (#2662).
@@ -849,7 +856,12 @@ pub mod request {
 			} = reasoning;
 			if !supports_reasoning_effort(model) {
 				// Dropping the mode covers its display.
-				if let Some(mode) = mode.filter(|mode| mode.value != ReasoningMode::Off) {
+				if let Some(mode) = mode.filter(|mode| {
+					!matches!(
+						mode.value,
+						ReasoningMode::Off | ReasoningMode::BetweenTools | ReasoningMode::Effort
+					)
+				}) {
 					self.dropped.unsupported(mode.path);
 				}
 				if let Some(effort) = effort {
@@ -862,8 +874,8 @@ pub mod request {
 			}
 			let effort_value = effort.map(|effort| effort.value);
 			let rendered = match mode.map(|mode| mode.value) {
-				None => effort_value,
-				Some(ReasoningMode::Off) => {
+				None | Some(ReasoningMode::Effort) => effort_value,
+				Some(ReasoningMode::Off | ReasoningMode::BetweenTools) => {
 					if let Some(effort) = effort {
 						self.dropped.unsupported(effort.path);
 					}
@@ -1037,6 +1049,7 @@ pub mod request {
 						self.mark(&mut value, file.cache, path);
 						content.push(value);
 					},
+					Part::Unread { .. } => {},
 				}
 			}
 			push_input_message("user", content, out);
@@ -1065,6 +1078,7 @@ pub mod request {
 						content.push(value);
 					},
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
+					Part::Unread { .. } => {},
 				}
 			}
 			push_output_message(content, out);
@@ -1082,6 +1096,7 @@ pub mod request {
 				match part {
 					Part::Text(text) => content.push(self.input_text(text, path)),
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
+					Part::Unread { .. } => {},
 				}
 			}
 			push_input_message(role, content, out);
@@ -1616,6 +1631,7 @@ pub mod reply {
 					let encrypted_content = ReasoningCarrier::RedactedThinking { data }.encode();
 					self.reasoning(String::new(), Some(encrypted_content));
 				},
+				ReplyPart::Image { .. } => self.dropped.unsupported("image"),
 				ReplyPart::ToolCall {
 					id,
 					name,
@@ -1679,8 +1695,8 @@ pub mod reply {
 			Option<responses::ResponseError>,
 		) {
 			let incomplete_reason = match reason {
-				StopReason::Completed => None,
-				StopReason::StopSequence(_) => {
+				StopReason::Completed | StopReason::ToolUse | StopReason::StopSequence(None) => None,
+				StopReason::StopSequence(Some(_)) => {
 					self.dropped.unsupported("stop_sequence");
 					None
 				},
@@ -1745,7 +1761,7 @@ pub mod reply {
 		}
 	}
 
-	fn mark_incomplete(item: &mut responses::OutputItem) {
+	pub fn mark_incomplete(item: &mut responses::OutputItem) {
 		let incomplete = responses::OutputStatus::Incomplete;
 		match item {
 			responses::OutputItem::Message(message) => message.status = incomplete,

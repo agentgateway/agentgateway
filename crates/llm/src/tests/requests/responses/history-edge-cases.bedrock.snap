@@ -108,6 +108,9 @@ info:
             "text": "case: output message with a refusal"
           },
           {
+            "text": "I can't open that."
+          },
+          {
             "toolUse": {
               "toolUseId": "call_1",
               "name": "lookup",

@@ -33,9 +33,9 @@ Use safeLabelValue because some Kubernetes name fields are limited to 63 chars (
 Selector labels
 */}}
 {{- define "kgateway.gateway.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "kgateway.gateway.name" . }}
-app.kubernetes.io/instance: {{ include "kgateway.gateway.fullname" . }}
-gateway.networking.k8s.io/gateway-name: {{ include "kgateway.gateway.fullname" . }}
+app.kubernetes.io/name: {{ include "kgateway.gateway.name" . | quote }}
+app.kubernetes.io/instance: {{ include "kgateway.gateway.fullname" . | quote }}
+gateway.networking.k8s.io/gateway-name: {{ include "kgateway.gateway.fullname" . | quote }}
 {{- end }}
 
 {{/*
@@ -53,7 +53,7 @@ All labels including selector labels, standard labels, and custom gateway labels
 {{- if .Chart.AppVersion -}}
 {{- $_ := set $labels "app.kubernetes.io/version" .Chart.AppVersion -}}
 {{- end -}}
-{{- $labels | toYaml -}}
+{{- $labels | toJson -}}
 {{- end -}}
 
 {{/*
@@ -95,13 +95,13 @@ metadata:
   {{- if and $gateway.xds.tls $gateway.xds.tls.enabled }}
   {{- $_ := set $managedChecksums "checksum/xds-ca" (include (print $.Template.BasePath "/xds-ca-configmap.yaml") . | sha256sum) }}
   {{- end }}
-  {{- toYaml (merge
+  {{- toJson (merge
       $managedChecksums
       (deepCopy ($gateway.gatewayAnnotations | default dict))
       $promAnnotations
    ) | nindent 4 }}
   labels:
-    {{- toYaml (merge
+    {{- toJson (merge
       (dict "gateway.networking.k8s.io/gateway-class-name" .Values.agentgateway.gatewayClassName)
       (include "kgateway.gateway.selectorLabels" . | fromYaml)
       ($gateway.gatewayLabels | default dict)
@@ -117,7 +117,7 @@ spec:
         value: "0"
   containers:
     - name: agentgateway
-      image: "{{ template "kgateway.gateway.image" $gateway.image }}"
+      image: {{ include "kgateway.gateway.image" $gateway.image | quote }}
       {{- if $gateway.image.pullPolicy }}
       imagePullPolicy: {{ $gateway.image.pullPolicy | quote }}
       {{- end }}
@@ -151,8 +151,7 @@ spec:
         name: metrics
         protocol: TCP
       {{- with $gateway.resources }}
-      resources:
-        {{- toYaml . | nindent 8 }}
+      resources: {{ toJson . }}
       {{- end }}
       args:
         - -f
@@ -202,21 +201,21 @@ spec:
         - name: SESSION_KEY
           valueFrom:
             secretKeyRef:
-              name: {{ required "agentgateway.sessionKeySecretName is required" $gateway.sessionKeySecretName }}
+              name: {{ required "agentgateway.sessionKeySecretName is required" $gateway.sessionKeySecretName | quote }}
               key: key
         {{- end }}
         {{- if $gateway.oidcCookieKeySecretName }}
         - name: OIDC_COOKIE_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ $gateway.oidcCookieKeySecretName }}
+              name: {{ $gateway.oidcCookieKeySecretName | quote }}
               key: key
         {{- end }}
         - name: XDS_ADDRESS
           {{- if and $gateway.xds.tls $gateway.xds.tls.enabled }}
-          value: "https://{{ $gateway.xds.host }}:{{ $gateway.xds.port }}"
+          value: {{ printf "https://%s:%v" $gateway.xds.host $gateway.xds.port | quote }}
           {{- else }}
-          value: "http://{{ $gateway.xds.host }}:{{ $gateway.xds.port }}"
+          value: {{ printf "http://%s:%v" $gateway.xds.host $gateway.xds.port | quote }}
           {{- end }}
         {{- if and $gateway.xds.tls $gateway.xds.tls.enabled }}
         - name: XDS_ROOT_CA
@@ -230,7 +229,7 @@ spec:
         {{- end }}
         {{- if not (hasKey $userEnvNames "GATEWAY") }}
         - name: GATEWAY
-          value: {{ include "kgateway.gateway.fullname" . }}
+          value: {{ include "kgateway.gateway.fullname" . | quote }}
         {{- end }}
         {{- if not (hasKey $userEnvNames "CPU_LIMIT") }}
         - name: CPU_LIMIT
@@ -272,8 +271,8 @@ spec:
           value: {{ $gateway.istio.network | quote }}
         {{- end }}
       {{- /* User-specified env vars */}}
-      {{- with $gateway.env }}
-        {{- toYaml . | nindent 8 }}
+      {{- range $gateway.env }}
+        - {{ toJson . }}
       {{- end }}
       volumeMounts:
         - name: config-volume
@@ -299,8 +298,8 @@ spec:
         {{- end }}
         {{- range ($gateway.modelCatalog).sources }}
         {{- if .configMap }}
-        - name: model-catalog-{{ .configMap.name }}
-          mountPath: /etc/agentgateway/model-catalog/{{ .configMap.name }}
+        - name: {{ printf "model-catalog-%s" .configMap.name | quote }}
+          mountPath: {{ printf "/etc/agentgateway/model-catalog/%s" .configMap.name | quote }}
           readOnly: true
         {{- end }}
         {{- end }}
@@ -345,12 +344,12 @@ spec:
     {{- end }}
     {{- range ($gateway.modelCatalog).sources }}
     {{- if .configMap }}
-    - name: model-catalog-{{ .configMap.name }}
+    - name: {{ printf "model-catalog-%s" .configMap.name | quote }}
       configMap:
-        name: {{ .configMap.name }}
+        name: {{ .configMap.name | quote }}
         items:
-        - key: {{ .configMap.key | default "catalog.json" }}
-          path: {{ .configMap.name }}.json
+        - key: {{ .configMap.key | default "catalog.json" | quote }}
+          path: {{ printf "%s.json" .configMap.name | quote }}
     {{- end }}
     {{- end }}
     {{- if hasKey $gateway "spiffe" }}

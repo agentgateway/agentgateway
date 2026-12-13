@@ -1,0 +1,90 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/redacted_thinking.json
+info:
+  id: msg_01RedactedThinking
+  type: message
+  role: assistant
+  model: claude-opus-4-6
+  content:
+    - type: thinking
+      thinking: Checking the forecast first.
+      signature: Es8DCkYI
+    - type: redacted_thinking
+      data: EmwKAhgBEgy3va3pzix/LafPsn4aDFIT2Xlxh0L5L8rLVyIwxtE3rAFBa8cr3qpP
+    - type: text
+      text: It will be sunny.
+  stop_reason: end_turn
+  stop_sequence: ~
+  usage:
+    input_tokens: 40
+    output_tokens: 120
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "completed",
+    "output": [
+      {
+        "type": "reasoning",
+        "id": "[id]",
+        "summary": [],
+        "content": [
+          {
+            "type": "reasoning_text",
+            "text": "Checking the forecast first."
+          }
+        ],
+        "encrypted_content": "[{\"type\":\"thinking\",\"thinking\":\"Checking the forecast first.\",\"signature\":\"Es8DCkYI\"}]",
+        "status": "completed"
+      },
+      {
+        "type": "reasoning",
+        "id": "[id]",
+        "summary": [],
+        "encrypted_content": "[{\"type\":\"redacted_thinking\",\"data\":\"EmwKAhgBEgy3va3pzix/LafPsn4aDFIT2Xlxh0L5L8rLVyIwxtE3rAFBa8cr3qpP\"}]",
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": "It will be sunny."
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "completed"
+      }
+    ],
+    "model": "claude-opus-4-6",
+    "usage": {
+      "input_tokens": 40,
+      "output_tokens": 120,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 160
+    },
+    "created_at": "[date]",
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 40,
+    "output_tokens": 120,
+    "total_tokens": 160,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 0,
+    "provider_model": "claude-opus-4-6",
+    "response_id": "msg_01RedactedThinking",
+    "finish_reasons": [
+      "end_turn"
+    ]
+  }
+}

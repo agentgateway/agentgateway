@@ -19,8 +19,8 @@ pub use jws::JwtSigningAlg;
 pub(crate) use jws::signing_alg_from_proto;
 pub use jwt_sign::JwtSignAuth;
 pub use oauth::{
-	CrossAppAccessAuth, OAuthClientAuth, OAuthClientAuthMethod, OAuthGrantType,
-	OAuthTokenExchangeAuth, PrivateKeyJwt,
+	CrossAppAccessAuth, OAuthClientAuth, OAuthClientAuthMethod, OAuthClientCredentialsAuth,
+	OAuthGrantType, OAuthTokenExchangeAuth, PrivateKeyJwt,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -102,6 +102,9 @@ pub enum BackendAuthKind {
 	/// Use OAuth token exchange flows to obtain a backend access token.
 	#[serde(rename = "oauthTokenExchange")]
 	OAuthTokenExchange(Box<OAuthTokenExchangeAuth>),
+	/// Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.
+	#[serde(rename = "oauthClientCredentials")]
+	OAuthClientCredentials(Box<OAuthClientCredentialsAuth>),
 	/// Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.
 	#[serde(rename = "crossAppAccess")]
 	CrossAppAccess(Box<CrossAppAccessAuth>),
@@ -171,11 +174,16 @@ impl BackendAuth {
 			},
 			_ => None,
 		};
+		let oauth_client_credentials = match self.kind.as_ref() {
+			Some(BackendAuthKind::OAuthClientCredentials(cfg)) => Some(cfg.cel_expressions()),
+			_ => None,
+		};
 		kind
 			.into_iter()
 			.chain(aws.into_iter().flatten())
 			.chain(jwt_sign.into_iter().flatten())
 			.chain(oauth_token_exchange.into_iter().flatten())
+			.chain(oauth_client_credentials.into_iter().flatten())
 			.chain(self.credentials.iter().filter_map(|c| match &c.source {
 				BackendAuthCredentialSource::Key(value) => value.expression(),
 				BackendAuthCredentialSource::Gcp(_) => None,
@@ -413,6 +421,12 @@ async fn apply_backend_auth_kind(
 		},
 		BackendAuthKind::OAuthTokenExchange(te_auth) => {
 			let explicit = oauth::apply_token_exchange(&backend_info.inputs, te_auth, req).await?;
+			req
+				.extensions_mut()
+				.insert(AppliedBackendAuthLocation { explicit });
+		},
+		BackendAuthKind::OAuthClientCredentials(cc_auth) => {
+			let explicit = oauth::apply_client_credentials(&backend_info.inputs, cc_auth, req).await?;
 			req
 				.extensions_mut()
 				.insert(AppliedBackendAuthLocation { explicit });

@@ -379,7 +379,8 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		// Responses
 		chat(InputFormat::Responses, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Responses, ChatFormat::BedrockConverse),
-		// Missing: Responses -> Messages
+		// Buffered requests only.
+		chat(InputFormat::Responses, ChatFormat::AnthropicMessages),
 	]
 });
 
@@ -493,6 +494,7 @@ fn render_anthropic_messages(
 	req: types::ChatRequest,
 	ctx: &ChatRequestContext<'_>,
 ) -> Result<RenderedChatRequest, AIError> {
+	let mut provider_state = None;
 	let (body, fast) = match req {
 		types::ChatRequest::Completions(req) => {
 			let xlated =
@@ -513,10 +515,21 @@ fn render_anthropic_messages(
 				fast,
 			)
 		},
-		types::ChatRequest::Responses(_) => {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"responses to messages"
-			)));
+		types::ChatRequest::Responses(req) => {
+			let conversion::messages::from_responses::TranslatedRequest {
+				request,
+				namespaces,
+			} = conversion::messages::from_responses::translate(&req, ctx.prompt_caching, ctx.catalog)?;
+			if !namespaces.is_empty() {
+				provider_state = Some(ProviderState::AnthropicMessages {
+					namespaces: Arc::new(namespaces),
+				});
+			}
+			let fast = request.speed == Some(types::messages::typed::Speed::Fast);
+			(
+				serde_json::to_vec(&request).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
 		},
 		types::ChatRequest::Gemini(_) => {
 			return Err(AIError::UnsupportedConversion(strng::literal!(
@@ -528,7 +541,7 @@ fn render_anthropic_messages(
 	// client format had no place to carry it (#4076).
 	Ok(RenderedChatRequest {
 		body,
-		provider_state: None,
+		provider_state,
 		needs_fast_mode_beta: fast,
 	})
 }
@@ -697,6 +710,9 @@ impl ChatTranslation {
 				InputFormat::Messages => AIProvider::parse_response::<types::messages::Response>(bytes),
 				InputFormat::Completions => {
 					conversion::messages::from_completions::translate_response(bytes)
+				},
+				InputFormat::Responses => {
+					conversion::messages::from_responses::translate_response(bytes, ctx.namespaces)
 				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
@@ -929,6 +945,7 @@ impl ChatTranslation {
 					InputFormat::Completions => {
 						conversion::messages::from_completions::translate_error(bytes)
 					},
+					InputFormat::Responses => conversion::messages::from_responses::translate_error(bytes),
 					_ => unsupported(),
 				},
 				ChatErrorFormat::OpenAI => match self.input {
@@ -1152,11 +1169,8 @@ impl AIProvider {
 			},
 			AIProvider::Azure(_) => vec![ChatFormat::OpenAIResponses, ChatFormat::OpenAICompletions],
 
-			// Claude: Completions is translated to native Messages rather than sent to Databricks'
-			// OpenAI-compatible API, which keeps prompt caching, thinking and cache-token usage intact.
-			// Responses still passes through to that API only because there is no Responses -> Messages
-			// translation; once one exists, drop OpenAIResponses here and Responses from
-			// supported_formats so Claude always uses Messages.
+			// Native Messages preserves Claude prompt caching, thinking and cache-token usage.
+			// Keep Responses passthrough for streaming, which the Messages converter rejects.
 			AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
 				vec![ChatFormat::AnthropicMessages, ChatFormat::OpenAIResponses]
 			},
@@ -1992,7 +2006,7 @@ impl AIProvider {
 		let streaming = req.uri().path().ends_with(":streamGenerateContent");
 		let json_stream = streaming && !query_requests_sse(req.uri());
 		let (parts, managed_body, mut req) = self
-			.read_gemini_body_and_default_model::<types::gemini::Request>(policies, req, log)
+			.read_body_and_default_model::<types::gemini::Request>(policies, req, log)
 			.await?;
 		req.streaming = streaming;
 		req.json_stream = json_stream;
@@ -2259,7 +2273,7 @@ impl AIProvider {
 		// countTokens does accept a body-level one, which stands in when the URI has none (an
 		// `endpoints/{id}:countTokens` path, say).
 		let (parts, managed_body, mut req) = self
-			.read_gemini_body_and_default_model::<types::gemini::CountTokensRequest>(policies, req, log)
+			.read_body_and_default_model::<types::gemini::CountTokensRequest>(policies, req, log)
 			.await?;
 		self.apply_model_alias(policies, &mut req);
 
@@ -3537,40 +3551,18 @@ impl AIProvider {
 		Ok(resp)
 	}
 
+	/// When the URI carries the model (Vertex `:rawPredict`, native Gemini routes), the path (or a
+	/// backend pin) outranks anything a client puts in the body: the model router authorizes and
+	/// rewrites the path model, so a body `model` would otherwise defeat `allowedModels`, per-model
+	/// authorization and virtual-model rewrites. The resolved model is still injected into the
+	/// body JSON before the operator's body mutations run, so a `transformations`/`overrides` entry
+	/// for `model` applies here exactly as it does on `/v1/chat/completions`; the Gemini request
+	/// types keep it off the wire.
 	async fn read_body_and_default_model<T: RequestType + DeserializeOwned>(
 		&self,
 		policies: Option<&Policy>,
 		hreq: Request,
 		log: &mut Option<&mut RequestLog>,
-	) -> Result<(Parts, Body, T), AIError> {
-		self
-			.read_body_resolving_model(policies, hreq, log, false)
-			.await
-	}
-
-	/// Native Gemini bodies have no `model` of their own — the URI carries it — so the path (or a
-	/// backend pin) outranks anything a client puts in the body, which would otherwise defeat
-	/// virtual-model rewrites and path-based policy. The resolved model is still injected into the
-	/// body JSON before the operator's body mutations run, so a `transformations`/`overrides` entry
-	/// for `model` applies here exactly as it does on `/v1/chat/completions`; the Gemini request
-	/// types keep it off the wire.
-	async fn read_gemini_body_and_default_model<T: RequestType + DeserializeOwned>(
-		&self,
-		policies: Option<&Policy>,
-		hreq: Request,
-		log: &mut Option<&mut RequestLog>,
-	) -> Result<(Parts, Body, T), AIError> {
-		self
-			.read_body_resolving_model(policies, hreq, log, true)
-			.await
-	}
-
-	async fn read_body_resolving_model<T: RequestType + DeserializeOwned>(
-		&self,
-		policies: Option<&Policy>,
-		hreq: Request,
-		log: &mut Option<&mut RequestLog>,
-		path_model_wins: bool,
 	) -> Result<(Parts, Body, T), AIError> {
 		let buffer = http::buffer_limit(&hreq);
 		let (mut parts, mut managed_body) = hreq.into_parts();
@@ -3621,7 +3613,7 @@ impl AIProvider {
 			None => serde_json::from_slice(&bytes)
 				.map_err(|err| AIError::RequestParsing(T::input_format(), err))?,
 		};
-		self.set_provider_request_model(&mut parts, &mut request, path_model_wins)?;
+		self.set_provider_request_model(&mut parts, &mut request)?;
 		let mut request = if let Some(p) = policies {
 			p.apply_request_body_mutations(request, log)?
 		} else {
@@ -3638,17 +3630,12 @@ impl AIProvider {
 		&self,
 		parts: &mut Parts,
 		req: &mut serde_json::Value,
-		path_model_wins: bool,
 	) -> Result<(), AIError> {
 		let Some(obj) = req.as_object_mut() else {
 			return Err(AIError::MissingField("request must be an object".into()));
 		};
+		let path_model = types::detect::extract_model_from_path(parts.uri.path());
 		let body_model = obj.get("model").and_then(serde_json::Value::as_str);
-		let path_model = if path_model_wins || body_model.is_none() {
-			types::detect::extract_model_from_path(parts.uri.path())
-		} else {
-			None
-		};
 		if let Some(client_model) = path_model.as_deref().or(body_model) {
 			model_router::OriginalModel::record(&mut parts.extensions, client_model.to_string());
 		}
@@ -3854,7 +3841,9 @@ fn namespace_tool_map(
 ) -> Option<&Arc<conversion::namespace_tools::NamespaceToolMap>> {
 	match &req.provider_state {
 		Some(
-			ProviderState::Bedrock { namespaces, .. } | ProviderState::OpenAICompletions { namespaces },
+			ProviderState::Bedrock { namespaces, .. }
+			| ProviderState::OpenAICompletions { namespaces }
+			| ProviderState::AnthropicMessages { namespaces },
 		) => Some(namespaces),
 		_ => None,
 	}

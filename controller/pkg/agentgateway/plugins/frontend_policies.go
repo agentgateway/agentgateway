@@ -39,7 +39,7 @@ func translateFrontendPolicyToAgw(
 		return func(p *api.Policy, err error) {
 			if err != nil {
 				name := fmt.Sprintf("%s %s", kind, policyName)
-				logger.Error("error processing policy", "policy", name, "error", err)
+				logPolicyError(name, err)
 				errs = append(errs, err)
 			}
 			if p != nil {

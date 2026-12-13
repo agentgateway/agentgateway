@@ -98,7 +98,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: eecf8edcf37f75935e67bb280c4158573434f258386cad8ed2dc680782155efb
+        checksum/config: 650cfeba82381eced8ff731b651eff91df8f8c83cbe66f107fe828795123c76d
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         extra-annotation: v1

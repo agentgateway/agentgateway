@@ -1,0 +1,79 @@
+{
+  "model": "gpt-4o",
+  "instructions": "case: instructions go first",
+  "text": {
+    "format": {
+      "type": "text"
+    }
+  },
+  "tool_choice": {
+    "type": "function",
+    "name": "lookup"
+  },
+  "tools": [
+    {
+      "type": "function",
+      "name": "lookup",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "input": [
+    {
+      "role": "system",
+      "content": "case: system easy message"
+    },
+    {
+      "type": "message",
+      "id": "msg_1",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "case: output message with a refusal",
+          "annotations": []
+        },
+        {
+          "type": "refusal",
+          "refusal": "I can't open that."
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_1",
+      "name": "lookup",
+      "arguments": "{\"q\":\"one\"}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_1",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "case: tool output keeps only text"
+        },
+        {
+          "type": "input_image",
+          "image_url": "https://example.com/chart.png"
+        }
+      ]
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "",
+      "output": "case: output without a call id"
+    },
+    {
+      "role": "user",
+      "content": "Summarize."
+    }
+  ]
+}

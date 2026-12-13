@@ -1,6 +1,7 @@
 import { Input } from 'antd';
 
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { SecretInput } from '@/components/SecretInput';
 import type { AwsAssumeRole } from '@/gateway-config';
 import { AssumeRoleSetting } from '@/policies/backendAuth/AssumeRoleSetting';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
@@ -83,7 +84,7 @@ export function AwsFields(props: {
 							path="aws.secretAccessKey"
 							tooltip={tip('secretAccessKey')}
 						>
-							<Input.Password
+							<SecretInput
 								value={draft.secretAccessKey}
 								onChange={event => patch({ secretAccessKey: event.target.value })}
 							/>
@@ -95,7 +96,7 @@ export function AwsFields(props: {
 						tooltip={tip('sessionToken')}
 						hint="Only for temporary credentials."
 					>
-						<Input.Password
+						<SecretInput
 							value={draft.sessionToken}
 							onChange={event => patch({ sessionToken: event.target.value })}
 						/>

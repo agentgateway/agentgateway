@@ -102,7 +102,7 @@ import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
 import { HealthFields } from '@/policies/HealthPolicyEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
-import { cleanEmpty, parseYamlText, toYamlText } from '@/policies/policyUtils';
+import { cleanEmpty, isRecord, parseYamlText, toYamlText } from '@/policies/policyUtils';
 import type { AuthorizationDraft } from '@/policies/types';
 import { canonicalProviderName } from '@/providerName';
 import { randomUuid } from '@/randomUuid';
@@ -688,12 +688,22 @@ function ModelEditor(props: {
 	);
 	const [reached, setReached] = useState<ModelStepNumber>(step);
 	const warnings = modelWarnings(model);
-	const invalidApiKey = invalidProviderApiKey(model.params?.apiKey);
+	const incompleteClientCredentials = incompleteOAuthClientCredentials(model.auth);
+	const missingWorkspace =
+		canonicalProviderName(providerLabel(model.provider)) === 'databricks' &&
+		!model.params?.databricksWorkspace?.trim();
+	const invalidApiKey = invalidProviderApiKey(model.params?.apiKey) || incompleteClientCredentials;
+	const invalidConnection = invalidApiKey || missingWorkspace;
 	const nameTaken =
 		model.name.trim() !== (props.previousId ? props.initial.name : undefined) &&
 		props.takenNames.includes(model.name.trim());
-	const providerApiKeyError =
-		saveAttempted && invalidApiKey ? 'Enter an API key, or choose No API key.' : null;
+	const providerApiKeyError = !saveAttempted
+		? null
+		: incompleteClientCredentials
+			? 'Enter a client ID and client secret.'
+			: invalidApiKey
+				? 'Enter an API key, or choose No API key.'
+				: null;
 	const policyPatch = buildModelPolicyPatch({
 		transformation,
 		finalTransformation,
@@ -760,7 +770,7 @@ function ModelEditor(props: {
 
 	function continueToModels() {
 		setSaveAttempted(true);
-		if (invalidApiKey) return;
+		if (invalidConnection) return;
 		setSaveAttempted(false);
 		openStep(3);
 	}
@@ -768,7 +778,7 @@ function ModelEditor(props: {
 	// The section holding a field that blocks saving.
 	function blockingStep(): ModelStepNumber | null {
 		if (!preview?.provider) return 1;
-		if (invalidApiKey) return 2;
+		if (invalidConnection) return 2;
 		if (nameTaken || !model.name.trim()) return 3;
 		return null;
 	}
@@ -813,6 +823,7 @@ function ModelEditor(props: {
 				providers={props.providers}
 				help={props.help}
 				apiKeyError={providerApiKeyError}
+				workspaceError={saveAttempted && missingWorkspace ? 'Enter a Databricks workspace.' : null}
 				onProviderChange={(provider, params) => {
 					if (step === 1) setReached(1);
 					setForm(current => {
@@ -1190,6 +1201,20 @@ function editableAwsSummary(model: LlmModel) {
 		: null;
 }
 
+function incompleteOAuthClientCredentials(auth: LlmModel['auth']) {
+	if (typeof auth !== 'object' || !auth || !('oauthClientCredentials' in auth)) return false;
+	const cc = auth.oauthClientCredentials;
+	const clientAuth: Record<string, unknown> =
+		isRecord(cc) && isRecord(cc.clientAuth) ? cc.clientAuth : {};
+	const secret =
+		clientAuth.method === 'privateKeyJwt' ? clientAuth.signingKey : clientAuth.clientSecret;
+	return (
+		typeof clientAuth.clientId !== 'string' ||
+		!clientAuth.clientId.trim() ||
+		!(typeof secret === 'string' ? secret.trim() : isRecord(secret) && secret.file)
+	);
+}
+
 function credentialSummary(model: LlmModel) {
 	const reference = providerReferenceName(model.provider);
 	if (reference) return `Uses ${reference} credentials`;
@@ -1199,6 +1224,11 @@ function credentialSummary(model: LlmModel) {
 	const aws = editableAwsSummary(model);
 	if (aws) return aws;
 	if (isPassthroughAuth(model.auth)) return 'Passthrough';
+	if (typeof model.auth === 'object' && model.auth && 'oauthClientCredentials' in model.auth) {
+		return canonicalProviderName(providerLabel(model.provider)) === 'databricks'
+			? 'Service principal'
+			: 'OAuth client credentials';
+	}
 	if (model.auth) return 'Custom credentials';
 	return 'No API key';
 }

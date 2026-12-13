@@ -9,6 +9,7 @@ pub mod request {
 	use std::collections::{BTreeMap, HashMap};
 
 	use agent_core::strng;
+	use base64::Engine;
 	use serde_json::{Map, Value, json};
 
 	use crate::conversion::ir::{
@@ -90,6 +91,7 @@ pub mod request {
 				parallel_tool_calls: parallel_tool_calls.flatten(),
 				cache: cache_control.map(CacheMark::from),
 				speed: reader.read_speed(speed),
+				service_tier: None,
 			})
 		}
 	}
@@ -210,13 +212,26 @@ pub mod request {
 					// Server tool calls and results are modeled once both halves can be normalized together.
 					(
 						_,
+						messages::ContentBlock::SearchResult(messages::ContentSearchResultBlock {
+							cache_control,
+							..
+						})
+						| messages::ContentBlock::ServerToolUse { cache_control, .. }
+						| messages::ContentBlock::WebSearchToolResult { cache_control, .. },
+					) => {
+						self.dropped.unread(path);
+						let unread = Part::Unread {
+							cache: cache_control.map(CacheMark::from),
+						};
+						parts.push((location, unread));
+						continue;
+					},
+					(
+						_,
 						messages::ContentBlock::Thinking { .. }
 						| messages::ContentBlock::RedactedThinking { .. }
 						| messages::ContentBlock::ToolUse { .. }
 						| messages::ContentBlock::ToolResult { .. }
-						| messages::ContentBlock::SearchResult(_)
-						| messages::ContentBlock::ServerToolUse { .. }
-						| messages::ContentBlock::WebSearchToolResult { .. }
 						| messages::ContentBlock::Unknown,
 					) => {
 						self.dropped.unread(path);
@@ -324,9 +339,8 @@ pub mod request {
 	) -> Reasoning {
 		let (mode, display) = match thinking {
 			None => (None, None),
-			Some(messages::ThinkingInput::Disabled {} | messages::ThinkingInput::BetweenTools {}) => {
-				(Some(ReasoningMode::Off), None)
-			},
+			Some(messages::ThinkingInput::Disabled {}) => (Some(ReasoningMode::Off), None),
+			Some(messages::ThinkingInput::BetweenTools {}) => (Some(ReasoningMode::BetweenTools), None),
 			Some(messages::ThinkingInput::Adaptive { display }) => {
 				(Some(ReasoningMode::Adaptive), display)
 			},
@@ -515,7 +529,11 @@ pub mod request {
 				parallel_tool_calls,
 				cache,
 				speed,
+				service_tier,
 			} = req;
+			if service_tier.is_some() && speed.is_none() {
+				writer.dropped.unsupported("service_tier");
+			}
 			let model = model.unwrap_or_default();
 			let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
 
@@ -589,6 +607,7 @@ pub mod request {
 						Part::Image { .. } | Part::Document(_) | Part::File(_) => {
 							self.dropped.unsupported(|| location.to_string());
 						},
+						Part::Unread { .. } => {},
 					}
 				}
 			}
@@ -704,6 +723,7 @@ pub mod request {
 					self.document(document, path)?,
 				)),
 				Part::File(file) => Some(self.file(file, path)?),
+				Part::Unread { .. } => None,
 			})
 		}
 
@@ -720,11 +740,11 @@ pub mod request {
 				filename,
 				cache,
 			} = file;
-			let source = match (data.map(split_data_url), url) {
-				(Some(Ok((media_type, data))), _) => {
-					source_value("base64", [("media_type", media_type), ("data", data)])
+			let source = match (data.map(split_data_url), url.map(split_data_url)) {
+				(Some(Ok((media_type, data))), _) | (None, Some(Ok((media_type, data)))) => {
+					inline_file_source(&media_type, data, filename.as_deref())?
 				},
-				(None, Some(url)) => url_source(url),
+				(None, Some(Err(url))) => source_value("url", [("url", url)]),
 				(Some(Err(_)) | None, _) => {
 					return Err(match id {
 						Some(id) => AIError::UnsupportedConversion(strng::format!(
@@ -835,6 +855,7 @@ pub mod request {
 								Part::Image { .. } | Part::Document(_) | Part::File(_) => {
 									self.dropped.unsupported(|| location.to_string());
 								},
+								Part::Unread { .. } => {},
 							}
 						}
 					},
@@ -1010,7 +1031,7 @@ pub mod request {
 			let display_path = display.as_ref().map(|display| display.path);
 			let display_value = display.map(|display| display.value);
 			match mode.map(|mode| mode.value) {
-				None => {
+				None | Some(ReasoningMode::Effort) => {
 					let (Some(effort), Some(value)) = (effort, effort_value) else {
 						return (None, None);
 					};
@@ -1028,14 +1049,18 @@ pub mod request {
 						None,
 					)
 				},
-				Some(ReasoningMode::Off) => {
+				Some(mode @ (ReasoningMode::Off | ReasoningMode::BetweenTools)) => {
 					if let Some(effort) = effort {
 						self.dropped.unsupported(effort.path);
 					}
 					if let Some(path) = display_path {
 						self.dropped.unsupported(path);
 					}
-					(Some(messages::ThinkingInput::Disabled {}), None)
+					let thinking = match mode {
+						ReasoningMode::BetweenTools => messages::ThinkingInput::BetweenTools {},
+						_ => messages::ThinkingInput::Disabled {},
+					};
+					(Some(thinking), None)
 				},
 				Some(ReasoningMode::Adaptive) => (
 					Some(messages::ThinkingInput::Adaptive {
@@ -1117,7 +1142,9 @@ pub mod request {
 		}
 	}
 
-	const fn write_effort(effort: Effort) -> Option<messages::ThinkingEffort> {
+	pub(in crate::conversion::ir) const fn write_effort(
+		effort: Effort,
+	) -> Option<messages::ThinkingEffort> {
 		match effort {
 			Effort::None => None,
 			Effort::Minimal | Effort::Low => Some(messages::ThinkingEffort::Low),
@@ -1161,6 +1188,45 @@ pub mod request {
 		})
 	}
 
+	// Messages accepts inline PDFs and plain text. Use the extension for missing or generic MIME types.
+	fn inline_file_source(
+		media_type: &str,
+		data: String,
+		filename: Option<&str>,
+	) -> Result<Value, AIError> {
+		let generic =
+			media_type.is_empty() || media_type.eq_ignore_ascii_case("application/octet-stream");
+		let effective = filename
+			.filter(|_| generic)
+			.and_then(|name| mime_guess::from_path(name).first_raw())
+			.unwrap_or(media_type)
+			.to_ascii_lowercase();
+		if effective == "application/pdf" {
+			return Ok(source_value(
+				"base64",
+				[("media_type", effective), ("data", data)],
+			));
+		}
+		if effective.starts_with("text/") {
+			let text = base64::engine::general_purpose::STANDARD
+				.decode(&data)
+				.ok()
+				.and_then(|bytes| String::from_utf8(bytes).ok())
+				.ok_or_else(|| {
+					AIError::UnsupportedConversion(strng::literal!(
+						"text file is not base64-encoded UTF-8; messages cannot send it"
+					))
+				})?;
+			return Ok(source_value(
+				"text",
+				[("media_type", "text/plain".to_string()), ("data", text)],
+			));
+		}
+		Err(AIError::UnsupportedConversion(strng::format!(
+			"file of type {media_type} cannot be sent to messages; send a PDF or a text file"
+		)))
+	}
+
 	/// A base64 `data:` URL becomes inline data; any other URL is left for the provider to fetch.
 	fn url_source(url: String) -> Value {
 		match split_data_url(url) {
@@ -1196,7 +1262,7 @@ pub mod request {
 pub mod reply {
 	use std::collections::HashSet;
 
-	use serde_json::Value;
+	use serde_json::{Value, json};
 
 	use super::{token_count, write_citations};
 	use crate::conversion::ir::{
@@ -1273,9 +1339,7 @@ pub mod reply {
 					| messages::StopReason::ToolUse
 					| messages::StopReason::PauseTurn,
 				) => StopReason::Completed,
-				Some(messages::StopReason::StopSequence) => {
-					stop_sequence.map_or(StopReason::Completed, StopReason::StopSequence)
-				},
+				Some(messages::StopReason::StopSequence) => StopReason::StopSequence(stop_sequence),
 				Some(messages::StopReason::MaxTokens) => StopReason::Length,
 				Some(messages::StopReason::Refusal) => StopReason::ContentFilter,
 				Some(messages::StopReason::ModelContextWindowExceeded) => StopReason::ContextWindow,
@@ -1406,7 +1470,7 @@ pub mod reply {
 				.iter()
 				.any(|block| matches!(block, messages::ContentBlock::ToolUse { .. }));
 			let (stop_reason, stop_sequence) = match stop_reason {
-				StopReason::StopSequence(sequence) => (messages::StopReason::StopSequence, Some(sequence)),
+				StopReason::StopSequence(sequence) => (messages::StopReason::StopSequence, sequence),
 				reason => (write_stop_reason(&reason, calls_tool, refused), None),
 			};
 			Ok(Self {
@@ -1436,6 +1500,7 @@ pub mod reply {
 			StopReason::Completed if refused => messages::StopReason::Refusal,
 			StopReason::Completed => messages::StopReason::EndTurn,
 			StopReason::StopSequence(_) => messages::StopReason::StopSequence,
+			StopReason::ToolUse => messages::StopReason::ToolUse,
 			StopReason::Length => messages::StopReason::MaxTokens,
 			StopReason::ContentFilter => messages::StopReason::Refusal,
 			StopReason::ContextWindow => messages::StopReason::ModelContextWindowExceeded,
@@ -1467,6 +1532,12 @@ pub mod reply {
 					signature,
 				},
 				ReplyPart::RedactedReasoning { data } => messages::ContentBlock::RedactedThinking { data },
+				ReplyPart::Image { media_type, data } => {
+					messages::ContentBlock::Image(messages::ContentImageBlock {
+						source: json!({"type": "base64", "media_type": media_type, "data": data}),
+						cache_control: None,
+					})
+				},
 				ReplyPart::ToolCall {
 					id,
 					name,

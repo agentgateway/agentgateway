@@ -157,6 +157,9 @@ export function ClientAuthFields(props: {
 	help: SchemaHelp;
 	at: string;
 	required?: boolean;
+	// A secret-based method must carry a secret, even when sent in the form body.
+	secretRequired?: boolean;
+	tooltip?: string;
 	onChange: (next: ClientAuthDraft) => void;
 }) {
 	const draft = props.value;
@@ -167,9 +170,10 @@ export function ClientAuthFields(props: {
 			<FieldGroup
 				label="Client authentication"
 				tooltip={
-					props.required
+					props.tooltip ??
+					(props.required
 						? props.help.field('CrossAppAccessEndpoint', 'clientAuth')
-						: props.help.field('OAuthTokenExchangeAuth', 'clientAuth')
+						: props.help.field('OAuthTokenExchangeAuth', 'clientAuth'))
 				}
 			>
 				<EnumSelector<ClientAuthMethod>
@@ -220,7 +224,10 @@ export function ClientAuthFields(props: {
 					value={draft.clientSecret}
 					onChange={clientSecret => patch({ clientSecret })}
 					filePlaceholder="/etc/agentgateway/client-secret"
-					missing={draft.method === 'clientSecretBasic' && !secretToValue(draft.clientSecret)}
+					missing={
+						(draft.method === 'clientSecretBasic' || props.secretRequired) &&
+						!secretToValue(draft.clientSecret)
+					}
 				/>
 			) : null}
 			{draft.method === 'privateKeyJwt' ? (

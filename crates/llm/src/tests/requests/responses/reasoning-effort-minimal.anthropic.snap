@@ -1,0 +1,47 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/reasoning-effort-minimal.json
+info:
+  model: gpt-5
+  input: Say hello.
+  reasoning:
+    effort: minimal
+    summary: auto
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Say hello."
+          }
+        ]
+      }
+    ],
+    "model": "gpt-5",
+    "max_tokens": 4096,
+    "thinking": {
+      "type": "enabled",
+      "budget_tokens": 1024
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "anthropic",
+    "streaming": false,
+    "params": {
+      "reasoning_effort": "minimal"
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ]
+  }
+}

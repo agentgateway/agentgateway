@@ -14,6 +14,7 @@ import (
 	"helm.sh/helm/v4/pkg/release"
 	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
+	"istio.io/istio/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,6 +34,18 @@ import (
 )
 
 var logger = logging.New("deployer")
+
+// allowedRenderedGVKs are the kinds the proxy chart and the AgentgatewayParameters overlays produce.
+var allowedRenderedGVKs = sets.New(
+	wellknown.DeploymentGVK,
+	wellknown.DaemonSetGVK,
+	wellknown.ServiceGVK,
+	wellknown.ServiceAccountGVK,
+	wellknown.ConfigMapGVK,
+	wellknown.PodDisruptionBudgetGVK,
+	wellknown.HorizontalPodAutoscalerGVK,
+	wellknown.VerticalPodAutoscalerGVK,
+)
 
 type ControlPlaneInfo struct {
 	XdsHost          string
@@ -224,6 +237,25 @@ func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]cl
 		objs, err = postProcessor.PostProcessObjects(ctx, obj, objs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to post-process objects for %s.%s: %w", obj.GetNamespace(), obj.GetName(), err)
+		}
+	}
+
+	// The rendered output is built from user-controlled values, so it must stay within the
+	// kinds and names the chart produces and the owner's namespace. Every object is named after
+	// the owner, except the xDS CA ConfigMap.
+	name := safeLabelValue(obj.GetName())
+	for _, o := range objs {
+		gvk := o.GetObjectKind().GroupVersionKind()
+		if !allowedRenderedGVKs.Contains(gvk) {
+			return nil, fmt.Errorf("rendered object %s %q for %s.%s has unexpected kind", gvk, o.GetName(), obj.GetNamespace(), obj.GetName())
+		}
+		if ns := o.GetNamespace(); ns != "" && ns != obj.GetNamespace() {
+			return nil, fmt.Errorf("rendered object %s %q for %s.%s has namespace %q, must be %q",
+				gvk, o.GetName(), obj.GetNamespace(), obj.GetName(), ns, obj.GetNamespace())
+		}
+		if o.GetName() != name && (gvk != wellknown.ConfigMapGVK || o.GetName() != name+"-xds-ca") {
+			return nil, fmt.Errorf("rendered object %s %q for %s.%s has unexpected name, must be %q",
+				gvk, o.GetName(), obj.GetNamespace(), obj.GetName(), name)
 		}
 	}
 

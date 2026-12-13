@@ -5,17 +5,17 @@ metadata:
   name: {{ include "kgateway.gateway.fullname" . }}
   {{- with $gateway.gatewayAnnotations }}
   annotations:
-    {{- toYaml . | nindent 4 }}
+    {{- toJson . | nindent 4 }}
   {{- end }}
   labels:
     {{- include "kgateway.gateway.allLabels" . | nindent 4 }}
 spec:
-  type: {{ $gateway.service.type | default "LoadBalancer" }}
+  type: {{ $gateway.service.type | default "LoadBalancer" | quote }}
   {{- with $gateway.service.clusterIP }}
-  clusterIP: {{ . }}
+  clusterIP: {{ . | quote }}
   {{- end }}
   {{- with $gateway.service.loadBalancerIP }}
-  loadBalancerIP: {{ . }}
+  loadBalancerIP: {{ . | quote }}
   {{- end }}
   ports:
   {{- range $p := $gateway.ports }}

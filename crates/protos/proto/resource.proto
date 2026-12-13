@@ -388,6 +388,7 @@ message BackendAuthPolicy {
     OAuthTokenExchange oauth_token_exchange = 6;
     CrossAppAccessAuth cross_app_access = 7;
     JwtSign jwt_sign = 9;
+    OAuthClientCredentials oauth_client_credentials = 10;
   }
 
   // Additional credentials to inject on the backend request, independent of `kind`.
@@ -2474,6 +2475,39 @@ message OAuthTokenExchange {
 
   // On translation failure, the data plane rejects requests using this config.
   optional string translation_error = 16;
+}
+
+// OAuth 2.0 client credentials grant (RFC 6749 §4.4) backend authentication.
+message OAuthClientCredentials {
+  // ----- Token endpoint -----
+  BackendReference token_endpoint = 1;
+  // Token endpoint path on the backend that must start with "/" (defaults to "/").
+  optional string token_endpoint_path = 2;
+  // Inline backend policies (e.g. TLS, auth) for the token endpoint.
+  repeated BackendPolicySpec inline_policies = 3;
+
+  // ----- Authorization server client authentication -----
+  // Required client authentication for the token endpoint.
+  OAuthClientAuth client_auth = 4;
+
+  // ----- Token request parameters -----
+  repeated string audiences = 5;
+  // OAuth scope-token values joined with spaces into a single `scope` param.
+  repeated string scopes = 6;
+  repeated string resources = 7;
+  // Arbitrary extra string form fields appended to the token request.
+  // Values are CEL expressions evaluated against the incoming request.
+  map<string, string> additional_params = 8;
+
+  // ----- Output and runtime behavior -----
+  // Where to forward the issued token to the upstream. The expression location
+  // is not valid here. Defaults to Authorization header with "Bearer " prefix.
+  AuthorizationLocation authorization_location = 9;
+  // Response cache configuration. When unset uses InMemory cache with defaults.
+  OAuthTokenExchange.TokenCache cache = 10;
+
+  // On translation failure, the data plane rejects requests using this config.
+  optional string translation_error = 11;
 }
 
 // Cross App Access / ID-JAG backend authentication.

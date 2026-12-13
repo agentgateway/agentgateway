@@ -499,7 +499,8 @@ mod thinking_round_trip {
 		assert!(msgs[3].get("content").is_none());
 	}
 
-	/// The same rule on the response path, where the single-block case is the `thinking` golden.
+	/// The same signature rule on the response path, where the single-block case is the `thinking`
+	/// golden. The blocks are joined back to back, as a streamed reply sends them.
 	#[test]
 	fn several_thinking_blocks_are_joined_in_a_response() {
 		let body = json!({
@@ -517,7 +518,7 @@ mod thinking_round_trip {
 				.unwrap();
 		let translated: Value = serde_json::from_slice(&translated.serialize().unwrap()).unwrap();
 		let message = &translated["choices"][0]["message"];
-		assert_eq!(message["reasoning_content"], "one\n\ntwo");
+		assert_eq!(message["reasoning_content"], "onetwo");
 		assert!(message.get("reasoning_signature").is_none());
 		assert_eq!(message["content"], "answer");
 	}

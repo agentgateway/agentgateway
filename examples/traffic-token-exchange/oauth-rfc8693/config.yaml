@@ -30,3 +30,21 @@ binds:
                 method: clientSecretBasic
               audiences:
               - target-client
+    # RFC 6749 §4.4 client credentials: gateway authenticates as itself, no inbound token
+    - name: client-credentials
+      matches:
+      - path:
+          pathPrefix: /client-credentials
+      backends:
+      - host: localhost:18080
+        policies:
+          backendAuth:
+            oauthClientCredentials:
+              host: localhost:7080
+              path: /realms/backend-oauth/protocol/openid-connect/token
+              clientAuth:
+                clientId: requester-client
+                clientSecret: requester-secret
+                method: clientSecretBasic
+              audiences:
+              - target-client

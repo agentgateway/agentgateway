@@ -1748,8 +1748,8 @@ const (
 	HostnameRewriteModeNone HostnameRewriteMode = "None"
 )
 
-// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;crossAppAccess;jwtSign
-// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.crossAppAccess) || has(self.jwtSign)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/crossAppAccess/jwtSign (credentials may be combined with a primary auth kind)"
+// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;oauthClientCredentials;crossAppAccess;jwtSign
+// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.oauthClientCredentials) || has(self.crossAppAccess) || has(self.jwtSign)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials/crossAppAccess/jwtSign (credentials may be combined with a primary auth kind)"
 // +kubebuilder:validation:XValidation:rule="has(self.location) ? has(self.key) || has(self.secretRef) || has(self.passthrough) : true",message="location may only be set for key, secretRef, or passthrough auth"
 type BackendAuth struct {
 	// Inline key to use as the value of the
@@ -1793,6 +1793,11 @@ type BackendAuth struct {
 	// If this configuration is invalid, requests using it are rejected.
 	// +optional
 	OAuthTokenExchange *OAuthTokenExchange `json:"oauthTokenExchange,omitempty"`
+
+	// OAuth 2.0 client credentials grant (RFC 6749 §4.4) authentication.
+	// If this configuration is invalid, requests using it are rejected.
+	// +optional
+	OAuthClientCredentials *OAuthClientCredentials `json:"oauthClientCredentials,omitempty"`
 
 	// Cross App Access (Identity Assertion / ID-JAG) authentication.
 	// If this configuration is invalid, requests using it are rejected.
@@ -2131,6 +2136,59 @@ type OAuthTokenExchange struct {
 	ClientAuth *OAuthClientAuth `json:"clientAuth,omitempty"`
 
 	// Where the exchanged token is written to the backend request.
+	// Defaults to Authorization: Bearer.
+	// +optional
+	Location *AuthorizationLocation `json:"location,omitempty"`
+
+	// Response cache configuration.
+	// +optional
+	Cache *OAuthTokenCache `json:"cache,omitempty"`
+}
+
+// OAuth 2.0 client credentials grant (RFC 6749 §4.4) settings for backend authentication.
+// +kubebuilder:validation:ExactlyOneOf=backendRef;url
+// +kubebuilder:validation:XValidation:rule="has(self.url) ? !has(self.path) : true",message="path may not be set when url is set"
+// +kubebuilder:validation:XValidation:rule="has(self.clientAuth.secretRef) || has(self.clientAuth.privateKeyJwt)",message="clientAuth requires secretRef or privateKeyJwt for client credentials"
+type OAuthClientCredentials struct {
+	// OAuth 2.0 token endpoint backend.
+	// +optional
+	PolicyBackendEndpoint `json:",inline"`
+
+	// Token endpoint path; defaults to "/". Must start with "/".
+	// +kubebuilder:validation:Pattern=`^/`
+	// +optional
+	Path *string `json:"path,omitempty"`
+
+	// Client authentication for the token endpoint.
+	// +required
+	ClientAuth OAuthClientAuth `json:"clientAuth"`
+
+	// Audiences sent to the token endpoint.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Audiences []ShortString `json:"audiences,omitempty"`
+
+	// Scopes sent to the token endpoint.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Scopes []string `json:"scopes,omitempty"`
+
+	// Resources sent to the token endpoint.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Resources []string `json:"resources,omitempty"`
+
+	// Extra form params; values are CEL expressions over the incoming request.
+	// Parameters set by the gateway itself (for example `scope`, `audience`, or `client_id`) may not be overridden.
+	// +kubebuilder:validation:MaxProperties=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k.lowerAscii() in ['grant_type', 'subject_token', 'subject_token_type', 'actor_token', 'actor_token_type', 'assertion', 'audience', 'resource', 'scope', 'requested_token_type', 'client_id', 'client_secret', 'client_assertion', 'client_assertion_type']))",message="additionalParams may not override a reserved OAuth parameter"
+	// +optional
+	AdditionalParams map[string]CELExpression `json:"additionalParams,omitempty"`
+
+	// Where the issued token is written to the backend request.
 	// Defaults to Authorization: Bearer.
 	// +optional
 	Location *AuthorizationLocation `json:"location,omitempty"`

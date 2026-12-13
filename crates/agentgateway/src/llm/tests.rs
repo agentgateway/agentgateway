@@ -331,6 +331,98 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	}
 }
 
+#[rstest::rstest]
+#[case::buffered(false, None)]
+#[case::streamed(true, Some("streaming responses to messages"))]
+fn responses_inbound_to_anthropic_renders_messages(
+	#[case] stream: bool,
+	#[case] refusal: Option<&str>,
+) {
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let translation = provider
+		.chat_translation(InputFormat::Responses, "claude-opus-4", None)
+		.expect("translation");
+	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "claude-opus-4",
+		"input": "hello",
+		"stream": stream,
+	}))
+	.expect("valid request");
+	let rendered = translation.render_request(
+		types::ChatRequest::Responses(request),
+		&ChatRequestContext {
+			catalog: None,
+			provider: &provider,
+			headers: &HeaderMap::new(),
+			prompt_caching: None,
+		},
+	);
+	match (rendered, refusal) {
+		(Ok(rendered), None) => {
+			let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
+			assert_eq!(
+				body["messages"],
+				json!([{"role": "user", "content": [{"type": "text", "text": "hello"}]}])
+			);
+		},
+		(Err(AIError::UnsupportedConversion(reason)), Some(expected)) => {
+			assert_eq!(reason.as_str(), expected)
+		},
+		(other, _) => panic!("unexpected render result: {:?}", other.map(|r| r.body)),
+	}
+}
+
+#[rstest::rstest]
+#[case::anthropic(AIProvider::Anthropic(anthropic::Provider {
+	model_override: None,
+}))]
+#[case::vertex(AIProvider::Vertex(vertex::Provider {
+	project_id: strng::new("test-project"),
+	model_override: None,
+	region: None,
+}))]
+fn responses_inbound_to_anthropic_keeps_namespace_aliases(#[case] provider: AIProvider) {
+	let translation = provider
+		.chat_translation(InputFormat::Responses, "claude-opus-4", None)
+		.expect("translation");
+	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "claude-opus-4",
+		"input": "hello",
+		"tools": [{
+			"type": "namespace",
+			"name": "kernel",
+			"description": "",
+			"tools": [{"type": "function", "name": "js"}]
+		}],
+	}))
+	.expect("valid request");
+	let rendered = translation
+		.render_request(
+			types::ChatRequest::Responses(request),
+			&ChatRequestContext {
+				catalog: None,
+				provider: &provider,
+				headers: &HeaderMap::new(),
+				prompt_caching: None,
+			},
+		)
+		.expect("rendered");
+	let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
+	assert_eq!(body["tools"][0]["name"], "kernel__js");
+	if matches!(provider, AIProvider::Vertex(_)) {
+		assert_eq!(body.get("model"), None);
+		assert!(body.get("anthropic_version").is_some());
+	}
+	assert!(matches!(
+		rendered.provider_state,
+		Some(ProviderState::AnthropicMessages { .. })
+	));
+}
+
 #[test]
 fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 	let anthropic = AIProvider::Anthropic(anthropic::Provider {
@@ -4809,6 +4901,36 @@ async fn read_body_decodes_gzip_request_before_json_parse() {
 			.get(::http::header::CONTENT_ENCODING)
 			.is_none()
 	);
+}
+
+#[tokio::test]
+async fn read_body_path_model_outranks_body_model() {
+	// The model router authorizes the URI model, so that is the one the provider must receive.
+	let provider = custom_provider(custom::ProviderFormat::Messages);
+	for body in [
+		json!({"model": "claude-opus-4-6", "max_tokens": 8, "messages": []}),
+		json!({"max_tokens": 8, "messages": []}),
+	] {
+		let req = ::http::Request::builder()
+			.uri(
+				"/v1/projects/p/locations/us-east5/publishers/anthropic/models/claude-haiku-4-5:rawPredict",
+			)
+			.header(::http::header::CONTENT_TYPE, "application/json")
+			.body(Body::from(serde_json::to_vec(&body).unwrap()))
+			.unwrap();
+		let (parts, _, parsed) = provider
+			.read_body_and_default_model::<types::messages::Request>(None, req, &mut None)
+			.await
+			.expect("rawPredict request should parse");
+		assert_eq!(parsed.model.as_deref(), Some("claude-haiku-4-5"), "{body}");
+		assert_eq!(
+			parts
+				.extensions
+				.get::<model_router::OriginalModel>()
+				.map(|m| m.0.as_str()),
+			Some("claude-haiku-4-5")
+		);
+	}
 }
 
 #[tokio::test]

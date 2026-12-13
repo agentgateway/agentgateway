@@ -9,6 +9,7 @@ use std::mem::DropGuard;
 
 use serde_json::Value;
 
+pub mod bedrock;
 pub mod completions;
 pub mod gemini;
 pub mod messages;
@@ -35,6 +36,9 @@ pub struct Request {
 	pub model: Option<String>,
 	pub max_output_tokens: Option<usize>,
 	pub speed: Option<Speed>,
+	/// The capacity tier the client asked for, as sent, such as `priority` or `flex`. A faster
+	/// tier also sets `speed`, for destinations that offer a speed instead.
+	pub service_tier: Option<String>,
 	/// The leading system prompt; later system turns stay in `history`.
 	pub instructions: Option<Instructions>,
 	pub history: Vec<Item>,
@@ -211,6 +215,11 @@ pub enum Part {
 	},
 	Document(Document),
 	File(File),
+	/// A block the reader does not model, with its cache mark so a writer can still place the
+	/// breakpoint.
+	Unread {
+		cache: Option<CacheMark>,
+	},
 }
 
 /// How closely the model should look at an image.
@@ -337,8 +346,13 @@ impl<T> ReasoningField<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReasoningMode {
 	Off,
+	/// Reasoning only between tool calls. A destination without this mode treats it as `Off`.
+	BetweenTools,
 	/// The model decides how much to reason.
 	Adaptive,
+	/// Reasoning at the effort given beside the mode, which the destination expresses its own way,
+	/// such as adaptive thinking or a token budget. Effort without a mode is only output effort.
+	Effort,
 	Budget {
 		tokens: ReasoningField<u64>,
 		/// For destinations that take an effort instead of a budget.
@@ -460,8 +474,13 @@ pub enum ReplyPart {
 		text: String,
 		signature: String,
 	},
-	/// Reasoning the provider encrypted, which a later turn must replay as is.
+	/// Reasoning the provider encrypted, which a later turn must replay unchanged.
 	RedactedReasoning {
+		data: String,
+	},
+	Image {
+		media_type: String,
+		/// Base64-encoded bytes.
 		data: String,
 	},
 	ToolCall {
@@ -501,12 +520,15 @@ pub struct Citation {
 	pub title: String,
 }
 
-/// Why the model stopped. Tool-call and refusal stops are left to the writer, which sees the parts.
+/// Why the model stopped. Unless the provider said it stopped for a tool call, tool-call and
+/// refusal stops are left to the writer, which sees the parts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopReason {
 	Completed,
-	/// The output matched this client stop sequence.
-	StopSequence(String),
+	/// The output matched a client stop sequence: this one, or one the provider did not name.
+	StopSequence(Option<String>),
+	/// The provider said the model stopped to call a tool, even if no call survived reading.
+	ToolUse,
 	/// The output reached a token limit.
 	Length,
 	ContentFilter,

@@ -133,6 +133,34 @@ func TestTransformOmitsModelsWithoutCost(t *testing.T) {
 	}
 }
 
+func TestTransformNamesDatabricksModelsByUnityName(t *testing.T) {
+	api, err := modelsDevDecodeAPI(strings.NewReader(`{"databricks": {"models": {
+		"databricks-claude-opus-4-7": {"cost": {"text": {"input": {"price": 5}}}},
+		"databricks-gemini-4-argon": {"cost": {"text": {"input": {"price": 3}}}},
+		"databricks-gpt-5-5": {"cost": {"text": {"input": {"price": 1}}}},
+		"system.ai.gpt-5-5": {"cost": {"text": {"input": {"price": 2}}}}
+	}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, _, err := modelsDevTransform(api, []string{"databricks"}, false, "2026-11-18")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Money{}
+	for id, m := range cat.Providers["databricks"].Models {
+		got[id] = m.Rates.Input
+	}
+	want := map[string]Money{
+		"system.ai.claude-opus-4-7":           "5",
+		"system.ai.databricks-gemini-4-argon": "3",
+		"system.ai.gpt-5-5":                   "2",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func TestTransformSkipsUnsupportedProvider(t *testing.T) {
 	_, warns, err := modelsDevTransform(sampleAPI(), []string{"alibaba-cn"}, false, "2026-11-18")
 	if err == nil || !strings.Contains(err.Error(), "no providers matched") {

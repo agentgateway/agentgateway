@@ -1,0 +1,193 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/namespace-tools.json
+info:
+  model: gpt-4o
+  max_output_tokens: 1024
+  input:
+    - role: user
+      content: Run JavaScript in both kernels.
+    - type: function_call
+      call_id: call_1
+      namespace: mcp__node_repl
+      name: js
+      arguments: "{\"code\":\"1 + 1\"}"
+    - type: function_call_output
+      call_id: call_1
+      output: "2"
+    - type: function_call
+      call_id: call_2
+      namespace: other_kernel
+      name: js
+      arguments: "{\"code\":\"2 + 2\"}"
+    - type: function_call_output
+      call_id: call_2
+      output: "4"
+  tools:
+    - type: namespace
+      name: mcp__node_repl
+      description: Run JavaScript in the persistent Node kernel.
+      tools:
+        - type: function
+          name: js
+          description: Run JavaScript.
+          parameters:
+            type: object
+            properties:
+              code:
+                type: string
+            required:
+              - code
+            additionalProperties: false
+          strict: false
+    - type: namespace
+      name: other_kernel
+      description: Run JavaScript in another kernel.
+      tools:
+        - type: function
+          name: js
+          description: Run JavaScript.
+          parameters:
+            type: object
+            properties:
+              code:
+                type: string
+            required:
+              - code
+            additionalProperties: false
+          strict: false
+    - type: function
+      name: finish
+      description: Finish the task.
+      parameters:
+        type: object
+        properties: {}
+        additionalProperties: false
+      strict: true
+  tool_choice: auto
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Run JavaScript in both kernels."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "call_1",
+            "name": "mcp__node_repl__js",
+            "input": {
+              "code": "1 + 1"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_1",
+            "content": "2"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "call_2",
+            "name": "other_kernel__js",
+            "input": {
+              "code": "2 + 2"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_2",
+            "content": "4"
+          }
+        ]
+      }
+    ],
+    "model": "gpt-4o",
+    "max_tokens": 1024,
+    "tools": [
+      {
+        "name": "mcp__node_repl__js",
+        "description": "Run JavaScript in the persistent Node kernel.\n\nRun JavaScript.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "other_kernel__js",
+        "description": "Run JavaScript in another kernel.\n\nRun JavaScript.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "finish",
+        "description": "Finish the task.",
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    ],
+    "tool_choice": {
+      "type": "auto"
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "anthropic",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Run JavaScript in both kernels."
+      }
+    ]
+  }
+}

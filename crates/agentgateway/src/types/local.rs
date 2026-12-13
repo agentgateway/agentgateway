@@ -2558,6 +2558,10 @@ where
 				auth.validate_load().map_err(serde::de::Error::custom)?;
 				Ok(LocalBackendAuthKind::OAuthTokenExchange(auth))
 			},
+			LocalBackendAuthKind::OAuthClientCredentials(auth) => {
+				auth.validate_load().map_err(serde::de::Error::custom)?;
+				Ok(LocalBackendAuthKind::OAuthClientCredentials(auth))
+			},
 			LocalBackendAuthKind::CrossAppAccess(auth) => {
 				// The derived exchange is built on deserialize; validate here so untagged
 				// compat parsing still returns the real cross-field error.
@@ -2670,6 +2674,9 @@ impl LocalBackendAuth {
 			Some(LocalBackendAuthKind::OAuthTokenExchange(auth)) => {
 				Some(BackendAuthKind::OAuthTokenExchange(auth))
 			},
+			Some(LocalBackendAuthKind::OAuthClientCredentials(auth)) => {
+				Some(BackendAuthKind::OAuthClientCredentials(auth))
+			},
 			Some(LocalBackendAuthKind::CrossAppAccess(auth)) => {
 				Some(BackendAuthKind::CrossAppAccess(auth))
 			},
@@ -2769,6 +2776,9 @@ enum LocalBackendAuthKind {
 	/// Use OAuth token exchange flows to obtain a backend access token.
 	#[serde(rename = "oauthTokenExchange")]
 	OAuthTokenExchange(Box<crate::http::auth::OAuthTokenExchangeAuth>),
+	/// Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.
+	#[serde(rename = "oauthClientCredentials")]
+	OAuthClientCredentials(Box<crate::http::auth::OAuthClientCredentialsAuth>),
 	/// Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.
 	#[serde(rename = "crossAppAccess")]
 	CrossAppAccess(Box<crate::http::auth::CrossAppAccessAuth>),

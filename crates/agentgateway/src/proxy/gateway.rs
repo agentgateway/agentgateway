@@ -445,64 +445,80 @@ impl Gateway {
 
 			"opened",
 		);
-		match bind_protocol {
-			BindProtocol::http => {
-				let err = Self::proxy(
+		let Some(handler) = Box::pin(Self::connection_handler(
+			&bind_name,
+			bind_protocol,
+			raw_stream,
+			&inputs,
+			&policies,
+			peer_addr,
+		))
+		.await
+		else {
+			return;
+		};
+		match handler {
+			ConnectionHandler::Http {
+				listener,
+				listener_change,
+				stream,
+				warn_on_error,
+			} => {
+				let result = Box::pin(Self::proxy(
 					bind_name,
 					inputs,
-					None,
-					None,
-					raw_stream,
+					listener,
+					listener_change,
+					stream,
 					Arc::new(policies),
 					drain,
-				)
+				))
 				.await;
-				if let Err(e) = err {
+				if let Err(e) = result
+					&& warn_on_error
+				{
 					warn!(src.addr = %peer_addr, "proxy error: {e}");
 				}
 			},
-			BindProtocol::tcp => Self::proxy_tcp(bind_name, inputs, None, raw_stream, drain).await,
+			ConnectionHandler::Tcp { listener, stream } => {
+				Box::pin(Self::proxy_tcp(bind_name, inputs, listener, stream, drain)).await
+			},
+		}
+	}
+
+	async fn connection_handler(
+		bind_name: &BindKey,
+		bind_protocol: BindProtocol,
+		raw_stream: Socket,
+		inputs: &Arc<ProxyInputs>,
+		policies: &FrontendPolices,
+		peer_addr: SocketAddr,
+	) -> Option<ConnectionHandler> {
+		match bind_protocol {
+			BindProtocol::http => Some(ConnectionHandler::Http {
+				listener: None,
+				listener_change: None,
+				stream: raw_stream,
+				warn_on_error: true,
+			}),
+			BindProtocol::tcp => Some(ConnectionHandler::Tcp {
+				listener: None,
+				stream: raw_stream,
+			}),
 			BindProtocol::udp => {
 				warn!(bind=%bind_name, "stream connection cannot be served by a UDP bind");
+				None
 			},
 			BindProtocol::tls => {
-				match Self::maybe_terminate_tls(
-					inputs.clone(),
+				Self::terminated_tls_handler(
+					inputs,
 					raw_stream,
-					&policies,
-					bind_name.clone(),
-					false,
+					policies,
+					bind_name,
+					bind_protocol,
+					peer_addr,
 				)
 				.await
-				{
-					Ok((selected_listener, stream)) => match &selected_listener.protocol {
-						ListenerProtocol::HTTPS(_) => {
-							let rx = inputs.stores.read_binds().subscribe_listener_changes();
-							let _ = Self::proxy(
-								bind_name,
-								inputs,
-								Some(selected_listener),
-								Some(rx),
-								stream,
-								Arc::new(policies),
-								drain,
-							)
-							.await;
-						},
-						ListenerProtocol::TLS(_) => {
-							Self::proxy_tcp(bind_name, inputs, Some(selected_listener), stream, drain).await
-						},
-						_ => {
-							error!(
-								"invalid: TLS listener protocol is neither HTTPS nor TLS: {:?}",
-								selected_listener.protocol
-							)
-						},
-					},
-					Err(e) => {
-						log_tls_termination_error(peer_addr, &bind_protocol, &e);
-					},
-				}
 			},
 			BindProtocol::auto => {
 				// Auto-detect: peek at the first bytes to distinguish TLS, plaintext
@@ -521,9 +537,11 @@ impl Gateway {
 				match tokio::time::timeout(to, peek_auto_protocol(&mut rewind, &mut buf)).await {
 					Err(_) => {
 						debug!(bind=%bind_name, "auto protocol detection timed out");
+						None
 					},
 					Ok(Ok(0)) => {
 						debug!(bind=%bind_name, "auto protocol detection: connection closed before any bytes");
+						None
 					},
 					Ok(Ok(n)) => {
 						rewind.rewind();
@@ -531,76 +549,76 @@ impl Gateway {
 						let peeked = &buf[..n];
 						if peeked[0] == 0x16 {
 							// TLS ClientHello — dispatch as TLS
-							match Self::maybe_terminate_tls(
-								inputs.clone(),
+							Self::terminated_tls_handler(
+								inputs,
 								stream,
-								&policies,
-								bind_name.clone(),
-								false,
+								policies,
+								bind_name,
+								bind_protocol,
+								peer_addr,
 							)
 							.await
-							{
-								Ok((selected_listener, tls_stream)) => match selected_listener.protocol {
-									ListenerProtocol::HTTPS(_) => {
-										let rx = inputs.stores.read_binds().subscribe_listener_changes();
-										let _ = Self::proxy(
-											bind_name,
-											inputs,
-											Some(selected_listener),
-											Some(rx),
-											tls_stream,
-											Arc::new(policies),
-											drain,
-										)
-										.await;
-									},
-									ListenerProtocol::TLS(_) => {
-										Self::proxy_tcp(
-											bind_name,
-											inputs,
-											Some(selected_listener),
-											tls_stream,
-											drain,
-										)
-										.await
-									},
-									_ => {
-										error!(
-											"invalid: TLS listener protocol is neither HTTPS nor TLS: {:?}",
-											selected_listener.protocol
-										)
-									},
-								},
-								Err(e) => {
-									log_tls_termination_error(peer_addr, &bind_protocol, &e);
-								},
-							}
 						} else if looks_like_http(peeked) {
-							// Plaintext HTTP
-							let err = Self::proxy(
-								bind_name,
-								inputs,
-								None,
-								None,
+							Some(ConnectionHandler::Http {
+								listener: None,
+								listener_change: None,
 								stream,
-								Arc::new(policies),
-								drain,
-							)
-							.await;
-							if let Err(e) = err {
-								warn!(src.addr = %peer_addr, "proxy error: {e}");
-							}
+								warn_on_error: true,
+							})
 						} else {
 							// Neither a TLS ClientHello nor a recognizable HTTP request
 							// line -- treat as opaque TCP rather than force-feeding it to
 							// the HTTP server, where it would just fail to parse.
-							Self::proxy_tcp(bind_name, inputs, None, stream, drain).await
+							Some(ConnectionHandler::Tcp {
+								listener: None,
+								stream,
+							})
 						}
 					},
 					Ok(Err(e)) => {
 						debug!(bind=%bind_name, "auto protocol detection failed: {e}");
+						None
 					},
 				}
+			},
+		}
+	}
+
+	async fn terminated_tls_handler(
+		inputs: &Arc<ProxyInputs>,
+		stream: Socket,
+		policies: &FrontendPolices,
+		bind_name: &BindKey,
+		bind_protocol: BindProtocol,
+		peer_addr: SocketAddr,
+	) -> Option<ConnectionHandler> {
+		let (listener, stream) =
+			match Self::maybe_terminate_tls(inputs.clone(), stream, policies, bind_name.clone(), false)
+				.await
+			{
+				Ok(terminated) => terminated,
+				Err(e) => {
+					log_tls_termination_error(peer_addr, &bind_protocol, &e);
+					return None;
+				},
+			};
+		match &listener.protocol {
+			ListenerProtocol::HTTPS(_) => Some(ConnectionHandler::Http {
+				listener_change: Some(inputs.stores.read_binds().subscribe_listener_changes()),
+				listener: Some(listener),
+				stream,
+				warn_on_error: false,
+			}),
+			ListenerProtocol::TLS(_) => Some(ConnectionHandler::Tcp {
+				listener: Some(listener),
+				stream,
+			}),
+			_ => {
+				error!(
+					"invalid: TLS listener protocol is neither HTTPS nor TLS: {:?}",
+					listener.protocol
+				);
+				None
 			},
 		}
 	}
@@ -1806,6 +1824,20 @@ const METHODS: &[&[u8]] = &[
 	b"TRACE ",
 	b"PATCH ",
 ];
+
+/// How proxy_bind serves an accepted connection once its protocol is known.
+enum ConnectionHandler {
+	Http {
+		listener: Option<Arc<Listener>>,
+		listener_change: Option<watch::Receiver<u64>>,
+		stream: Socket,
+		warn_on_error: bool,
+	},
+	Tcp {
+		listener: Option<Arc<Listener>>,
+		stream: Socket,
+	},
+}
 
 /// Recognizes the start of a plaintext HTTP/1.x request line (an uppercase
 /// method token followed by a space -- RFC 7230's `method SP request-target`)

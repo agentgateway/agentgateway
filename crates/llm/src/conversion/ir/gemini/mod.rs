@@ -70,6 +70,7 @@ pub mod request {
 				parallel_tool_calls,
 				cache,
 				speed,
+				service_tier,
 			} = req;
 			let Extras {
 				frequency_penalty,
@@ -107,7 +108,7 @@ pub mod request {
 			if cache.is_some() {
 				writer.dropped.unsupported("cache_control");
 			}
-			if speed.is_some() {
+			if speed.is_some() || service_tier.is_some() {
 				writer.dropped.unsupported("service_tier");
 			}
 			if user_id.is_some() {
@@ -267,6 +268,7 @@ pub mod request {
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => {
 						self.dropped.unsupported(|| location.to_string());
 					},
+					Part::Unread { .. } => {},
 				}
 			}
 			text
@@ -291,6 +293,7 @@ pub mod request {
 						flush(&mut responses, contents);
 						let parts = message
 							.into_iter()
+							.filter(|(_, part)| !matches!(part, Part::Unread { .. }))
 							.map(|(location, part)| self.user_part(location, part))
 							.collect::<Result<_, _>>()?;
 						contents.push("user", parts);
@@ -406,6 +409,7 @@ pub mod request {
 					self.drop_cache(file.cache.as_ref(), path);
 					self::file(file, named_type)?
 				},
+				Part::Unread { .. } => unreachable!("unread parts are skipped before writing"),
 			})
 		}
 
@@ -438,6 +442,7 @@ pub mod request {
 								Part::Image { .. } | Part::Document(_) | Part::File(_) => {
 									self.dropped.unsupported(path);
 								},
+								Part::Unread { .. } => {},
 							}
 						}
 					},
@@ -579,9 +584,14 @@ pub mod request {
 			};
 			let family = ThinkingFamily::of(model);
 			let effort = match mode {
-				None => effort?,
+				None
+				| Some(ReasoningField {
+					value: ReasoningMode::Effort,
+					..
+				}) => effort?,
+				// Gemini cannot limit thinking to between tool calls, so that mode turns it off.
 				Some(ReasoningField {
-					value: ReasoningMode::Off,
+					value: ReasoningMode::Off | ReasoningMode::BetweenTools,
 					path,
 				}) => {
 					if let Some(effort) = effort {
@@ -641,8 +651,11 @@ pub mod request {
 				effort,
 				display,
 			} = reasoning;
+			// An effort mode is dropped with its effort.
 			for path in [
-				mode.map(|mode| mode.path),
+				mode
+					.filter(|mode| mode.value != ReasoningMode::Effort)
+					.map(|mode| mode.path),
 				effort.map(|effort| effort.path),
 				display.map(|display| display.path),
 			]

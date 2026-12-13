@@ -9,14 +9,15 @@ use tracing::{debug, warn};
 use url::form_urlencoded;
 
 use super::{
-	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthGrantType, OAuthTokenExchangeAuth,
-	OAuthTokenType,
+	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthGrantType,
+	OAuthTokenExchangeAuth, OAuthTokenType,
 };
 use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
-	GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE, format_token_endpoint_error_body,
+	GRANT_TYPE_CLIENT_CREDENTIALS, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
+	format_token_endpoint_error_body,
 };
 use crate::http::{self, Body};
 use crate::json;
@@ -35,7 +36,7 @@ pub(super) struct TokenEndpointResponse {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum FetchError {
-	#[error("token exchange returned status {status}")]
+	#[error("token endpoint returned status {status}")]
 	Response {
 		status: ::http::StatusCode,
 		oauth_error: Option<String>,
@@ -56,6 +57,15 @@ impl FetchError {
 				debug!(%status, error = %source, "oauth token exchange rejected by authorization server");
 				ProxyError::InvalidRequest
 			},
+			FetchError::Response { status, source, .. } => {
+				ProxyError::BackendAuthenticationFailed(token_endpoint_backend_error(status, source))
+			},
+			FetchError::Backend(error) => ProxyError::BackendAuthenticationFailed(error),
+		}
+	}
+
+	pub(in crate::http::auth) fn into_client_credentials_proxy_error(self) -> ProxyError {
+		match self {
 			FetchError::Response { status, source, .. } => {
 				ProxyError::BackendAuthenticationFailed(token_endpoint_backend_error(status, source))
 			},
@@ -85,11 +95,11 @@ impl FetchError {
 
 fn token_endpoint_backend_error(status: StatusCode, source: anyhow::Error) -> BackendAuthError {
 	if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-		debug!(%status, error = %source, "oauth token exchange rejected gateway credentials");
-		BackendAuthError::local(anyhow!("token exchange returned status {status}"))
+		debug!(%status, error = %source, "oauth token endpoint rejected gateway credentials");
+		BackendAuthError::local(anyhow!("token endpoint returned status {status}"))
 	} else {
-		warn!(%status, error = %source, "oauth token exchange returned non-success status");
-		BackendAuthError::credential_provider(anyhow!("token exchange returned status {status}"))
+		warn!(%status, error = %source, "oauth token endpoint returned non-success status");
+		BackendAuthError::credential_provider(anyhow!("token endpoint returned status {status}"))
 	}
 }
 
@@ -147,7 +157,7 @@ impl TokenResponse {
 				let Some(token_type) = self.token_type.as_deref() else {
 					return Err(
 						BackendAuthError::credential_provider(anyhow!(
-							"token exchange response missing token_type"
+							"token endpoint response missing token_type"
 						))
 						.into(),
 					);
@@ -155,7 +165,7 @@ impl TokenResponse {
 				if !token_type.eq_ignore_ascii_case("Bearer") {
 					return Err(
 						BackendAuthError::credential_provider(anyhow!(
-							"token exchange returned unsupported token_type: {token_type}",
+							"token endpoint returned unsupported token_type: {token_type}",
 						))
 						.into(),
 					);
@@ -185,7 +195,7 @@ impl TokenResponse {
 		if self.access_token.expose_secret().is_empty() {
 			return Err(
 				BackendAuthError::credential_provider(anyhow!(
-					"token exchange response contained an empty access_token"
+					"token endpoint response contained an empty access_token"
 				))
 				.into(),
 			);
@@ -198,9 +208,24 @@ impl TokenResponse {
 	}
 }
 
+enum RequestGrantType {
+	TokenExchange,
+	JwtBearer,
+	ClientCredentials,
+}
+
+impl From<OAuthGrantType> for RequestGrantType {
+	fn from(grant_type: OAuthGrantType) -> Self {
+		match grant_type {
+			OAuthGrantType::TokenExchange => Self::TokenExchange,
+			OAuthGrantType::JwtBearer => Self::JwtBearer,
+		}
+	}
+}
+
 pub(super) struct TokenRequestSpec<'a> {
 	uri: &'a str,
-	grant_type: OAuthGrantType,
+	grant_type: RequestGrantType,
 	client_auth: Option<&'a OAuthClientAuth>,
 	audiences: &'a [String],
 	scopes: &'a [String],
@@ -232,7 +257,7 @@ impl<'a> From<&'a OAuthTokenExchangeAuth> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: auth.grant_type,
+				grant_type: auth.grant_type.into(),
 				client_auth: auth.client_auth.as_ref(),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
@@ -261,8 +286,37 @@ impl<'a> From<&'a ChainedExchange> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: OAuthGrantType::JwtBearer,
+				grant_type: RequestGrantType::JwtBearer,
 				client_auth: auth.client_auth.as_ref(),
+				audiences: &auth.audiences,
+				scopes: &auth.scopes,
+				resources: &auth.resources,
+				requested_token_type: None,
+				expected_issued_token_type: None,
+				require_token_type: true,
+			},
+		}
+	}
+}
+
+impl<'a> From<&'a OAuthClientCredentialsAuth> for ConfiguredTokenEndpoint<'a> {
+	fn from(auth: &'a OAuthClientCredentialsAuth) -> Self {
+		Self {
+			target: auth.target.target.target.as_ref(),
+			policies: &auth.target.target.policies,
+			request: TokenRequestSpec {
+				uri: auth.target.path.as_ref().map_or_else(
+					|| {
+						if auth.path.is_empty() {
+							"/"
+						} else {
+							&auth.path
+						}
+					},
+					|path| path.as_str(),
+				),
+				grant_type: RequestGrantType::ClientCredentials,
+				client_auth: Some(&auth.client_auth),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
 				resources: &auth.resources,
@@ -284,7 +338,7 @@ impl<'a> TokenRequestSpec<'a> {
 	) -> Self {
 		Self {
 			uri,
-			grant_type: OAuthGrantType::TokenExchange,
+			grant_type: RequestGrantType::TokenExchange,
 			client_auth: None,
 			audiences,
 			scopes,
@@ -356,7 +410,7 @@ async fn decode_token_response_with_limit(
 	json::from_body_with_limit::<TokenResponse>(resp.into_body(), limit)
 		.await
 		.map_err(|e| {
-			BackendAuthError::credential_provider(anyhow!("token exchange response decode failed: {e}"))
+			BackendAuthError::credential_provider(anyhow!("token endpoint response decode failed: {e}"))
 		})?
 		.into_token(
 			spec.expected_issued_token_type.clone(),
@@ -377,7 +431,7 @@ fn classify_token_endpoint_call_error(error: ProxyError) -> FetchError {
 			| ProxyError::ProcessingString(_)
 			| ProxyError::BackendAuthenticationFailed(BackendAuthError::Local(_))
 	);
-	let detail = format!("token exchange request failed: {error}");
+	let detail = format!("token endpoint request failed: {error}");
 	let source = anyhow::Error::new(error).context(detail);
 	if is_local_configuration_error {
 		BackendAuthError::local(source).into()
@@ -395,7 +449,7 @@ fn classify_token_endpoint_error(status: StatusCode, body: &[u8]) -> FetchError 
 		.ok()
 		.and_then(|error| error.error);
 	let body = format_token_endpoint_error_body(body, 256);
-	let detailed = anyhow!("token exchange returned status {status}: {body}");
+	let detailed = anyhow!("token endpoint returned status {status}: {body}");
 	FetchError::Response {
 		status,
 		oauth_error,
@@ -440,7 +494,7 @@ fn build_token_request_form(
 	let mut ser = form_urlencoded::Serializer::new(String::new());
 	let subject_token = req.subject_token.expose_secret();
 	match spec.grant_type {
-		OAuthGrantType::TokenExchange => {
+		RequestGrantType::TokenExchange => {
 			// RFC 8693 sends the incoming credential as subject_token
 			ser
 				.append_pair("grant_type", GRANT_TYPE_TOKEN_EXCHANGE)
@@ -455,11 +509,14 @@ fn build_token_request_form(
 				ser.append_pair("requested_token_type", rtt.as_str());
 			}
 		},
-		OAuthGrantType::JwtBearer => {
+		RequestGrantType::JwtBearer => {
 			// RFC 7523 sends the incoming credential as assertion
 			ser
 				.append_pair("grant_type", GRANT_TYPE_JWT_BEARER)
 				.append_pair("assertion", subject_token);
+		},
+		RequestGrantType::ClientCredentials => {
+			ser.append_pair("grant_type", GRANT_TYPE_CLIENT_CREDENTIALS);
 		},
 	}
 	for audience in spec.audiences {

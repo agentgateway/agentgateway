@@ -423,15 +423,12 @@ impl OAuthClientAuth {
 
 	pub(super) fn validate_load(&self) -> Result<(), String> {
 		if self.client_id.is_empty() {
-			return Err("oauth token exchange client_id must not be empty".into());
+			return Err("oauth client_id must not be empty".into());
 		}
 		match &self.method {
 			OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
 				if client_secret.expose_secret().is_empty() {
-					return Err(
-						"oauth token exchange client_secret is required with the client_secret_basic method"
-							.into(),
-					);
+					return Err("oauth client_secret is required with the client_secret_basic method".into());
 				}
 			},
 			OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
@@ -439,7 +436,7 @@ impl OAuthClientAuth {
 					.as_ref()
 					.is_some_and(|secret| secret.expose_secret().is_empty())
 				{
-					return Err("oauth token exchange client_secret must not be empty".into());
+					return Err("oauth client_secret must not be empty".into());
 				}
 			},
 			OAuthClientAuthMethod::PrivateKeyJwt(key) => {

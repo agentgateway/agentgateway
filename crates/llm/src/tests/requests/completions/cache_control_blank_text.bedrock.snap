@@ -67,6 +67,11 @@ info:
           },
           {
             "text": "suffix"
+          },
+          {
+            "cachePoint": {
+              "type": "default"
+            }
           }
         ]
       },
