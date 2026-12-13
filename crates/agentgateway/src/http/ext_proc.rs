@@ -439,6 +439,9 @@ struct ExtProcInstance {
 	rx_resp_for_request: Option<Receiver<ProcessingResponse>>,
 	rx_resp_for_response: Option<Receiver<ProcessingResponse>>,
 	cleanly_closed: Arc<AtomicBool>,
+	// Set once mutate_response completes cleanly or hands off streaming cancellation to the
+	// response continuation task so Drop does not race with normal completion or live streams.
+	handed_off: bool,
 	// Cancelled when the downstream drops while a request or response phase is awaiting the
 	// processor, resetting the gRPC stream so the processor can release any state (e.g. EPP queue slot).
 	cancel: CancellationToken,
@@ -479,6 +482,7 @@ impl ExtProcInstance {
 			rx_resp_for_request: None,
 			rx_resp_for_response: None,
 			cleanly_closed: Arc::new(AtomicBool::new(false)),
+			handed_off: false,
 			cancel: CancellationToken::new(),
 			metadata_context,
 			req_attributes,
@@ -883,11 +887,23 @@ impl ExtProcInstance {
 		response_trailers: Arc<Mutex<Option<http::HeaderMap>>>,
 		send_response_body: bool,
 		send_response_headers: bool,
+		cancel: CancellationToken,
 	) {
 		loop {
-			let Some(presp) = rx.recv().await else {
-				trace!("done receiving response");
-				return;
+			let presp = tokio::select! {
+				biased;
+				_ = tx_chunk.closed() => {
+					trace!("downstream dropped, resetting ext_proc stream");
+					cancel.cancel();
+					return;
+				},
+				msg = rx.recv() => match msg {
+					Some(presp) => presp,
+					None => {
+						trace!("done receiving response");
+						return;
+					},
+				},
 			};
 			let response = handle_response_for_response_mutation(
 				send_response_body,
@@ -903,6 +919,7 @@ impl ExtProcInstance {
 				Ok(response) => response,
 				Err(error) => {
 					warn!("response stream mutation failed: {error}");
+					cancel.cancel();
 					return;
 				},
 			};
@@ -1536,6 +1553,9 @@ impl ExtProcInstance {
 			Ok((response, policy_response))
 		}
 		.await;
+		if result.is_ok() {
+			self.handed_off = true;
+		}
 		cancel_on_drop.disarm();
 		result
 	}
@@ -1834,6 +1854,7 @@ impl ExtProcInstance {
 						response_trailers.clone(),
 						true,
 						send_response_headers,
+						self.cancel.clone(),
 					));
 				} else if !eos
 					&& response_fsm.send_body
@@ -1850,6 +1871,7 @@ impl ExtProcInstance {
 						response_trailers.clone(),
 						true,
 						send_response_headers,
+						self.cancel.clone(),
 					));
 				}
 				if response_fsm.send_body
@@ -1862,6 +1884,14 @@ impl ExtProcInstance {
 				}
 				return Ok((resp, None));
 			}
+		}
+	}
+}
+
+impl Drop for ExtProcInstance {
+	fn drop(&mut self) {
+		if !self.handed_off && !self.cleanly_closed.load(Ordering::Relaxed) {
+			self.cancel.cancel();
 		}
 	}
 }
