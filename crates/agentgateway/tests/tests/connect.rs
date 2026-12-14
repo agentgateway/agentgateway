@@ -266,9 +266,7 @@ async fn incoming_connect_tunnel_reenters_internal_bind() {
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let outer_addr = listener.local_addr().unwrap();
 	drop(listener);
-	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let inner_addr = listener.local_addr().unwrap();
-	drop(listener);
+	let inner_addr: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
 
 	let mut outer = simple_bind();
 	outer.key = strng::literal!("outer");
