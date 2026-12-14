@@ -187,7 +187,9 @@ pub(super) async fn handle_response_for_request_mutation(
 		match b {
 			Mutation::StreamedResponse(bb) => {
 				let eos = bb.end_of_stream;
-				let _ = body_tx.send(Ok(Frame::data(bb.body))).await;
+				if !bb.body.is_empty() {
+					let _ = body_tx.send(Ok(Frame::data(bb.body))).await;
+				}
 				trace!(eos, "got stream request body");
 				return Ok((res, eos));
 			},
@@ -313,7 +315,9 @@ pub(super) async fn handle_response_for_response_mutation(
 		match b {
 			Mutation::StreamedResponse(bb) => {
 				let eos = bb.end_of_stream;
-				let _ = body_tx.send(Ok(Frame::data(bb.body))).await;
+				if !bb.body.is_empty() {
+					let _ = body_tx.send(Ok(Frame::data(bb.body))).await;
+				}
 				trace!(%eos, "got body chunk");
 				return Ok((res, eos));
 			},

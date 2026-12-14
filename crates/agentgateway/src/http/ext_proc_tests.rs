@@ -5307,6 +5307,31 @@ mod body_streaming_and_trailers {
 	use super::*;
 
 	#[tokio::test]
+	async fn full_duplex_bodies_end_without_extra_empty_data_frame() {
+		async fn assert_single_frame(mut body: Body) {
+			let frame = body.frame().await.unwrap().unwrap();
+			assert_eq!(frame.into_data().unwrap(), "audio");
+			assert!(body.frame().await.is_none());
+		}
+
+		let processor = ExtProcMock::new(|| {
+			ModeAwareBodyExtProc::new(BufferedBodyMode::Echo, BufferedBodyMode::Echo)
+		})
+		.spawn()
+		.await;
+		let mut ext_proc = build_ext_proc_request_for_test(processor.address, Default::default());
+		// EOF arrives on the next poll, so ExtProc sends a separate empty EOS message.
+		let audio = || Body::from_stream(tokio_stream::iter([Ok::<_, Infallible>("audio")]));
+		let mut req = http::Request::new(audio());
+		ext_proc.mutate_request(&mut req).await.unwrap();
+		assert_single_frame(req.into_body()).await;
+
+		let mut resp = http::Response::new(audio());
+		ext_proc.mutate_response(&mut resp, None).await.unwrap();
+		assert_single_frame(resp.into_body()).await;
+	}
+
+	#[tokio::test]
 	async fn buffered_noop_preserves_content_length_and_records_over_http1() {
 		for bytes in ["original", ""] {
 			let processor = ExtProcMock::new(|| {
