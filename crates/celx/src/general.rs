@@ -163,27 +163,24 @@ pub fn form_decode<'a>(ftx: &mut FunctionContext<'a, '_>, v: Argument) -> Resolv
 	let v = v.load(ftx)?.always_materialize_owned();
 	let bytes = v.as_bytes_pre_materialized()?;
 	let pairs = form_urlencoded::parse(bytes);
-	let mut map = cel::types::map::IndexMap::<Key, Value<'static>>::default();
+	let mut grouped = cel::types::map::IndexMap::<Key, Vec<Value<'static>>>::default();
 	for (key, value) in pairs {
-		let key = Key::from(key.into_owned());
-		let value = Value::from(value.into_owned());
-		match map.entry(key) {
-			indexmap::map::Entry::Vacant(entry) => {
-				entry.insert(value);
-			},
-			indexmap::map::Entry::Occupied(mut entry) => match entry.get_mut() {
-				Value::List(values) => {
-					let mut values = values.as_ref().to_vec();
-					values.push(value);
-					entry.insert(Value::from(values));
-				},
-				existing => {
-					let first = std::mem::replace(existing, Value::Null);
-					entry.insert(Value::from(vec![first, value]));
-				},
-			},
-		}
+		grouped
+			.entry(Key::from(key.into_owned()))
+			.or_default()
+			.push(Value::from(value.into_owned()));
 	}
+	let map = grouped
+		.into_iter()
+		.map(|(key, mut values)| {
+			let value = if values.len() == 1 {
+				values.pop().unwrap()
+			} else {
+				Value::from(values)
+			};
+			(key, value)
+		})
+		.collect::<cel::types::map::IndexMap<_, _>>();
 
 	Ok(Value::Map(MapValue::Owned(Arc::new(map))))
 }

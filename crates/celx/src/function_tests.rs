@@ -343,6 +343,10 @@ fn form() {
 	);
 	assert(json!({"a": ["1", "2"]}), r#"form.decode("a=1&a=2")"#);
 	assert(
+		json!({"a": ["1", "2", "3"], "b": "x"}),
+		r#"form.decode("a=1&b=x&a=2&a=3")"#,
+	);
+	assert(
 		json!("scope=openid+profile"),
 		r#"form.encode({"scope": "openid profile"})"#,
 	);
