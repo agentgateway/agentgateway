@@ -70,5 +70,10 @@ info:
     "finish_reasons": [
       "max_tokens"
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "service_tier"
+    ]
   }
 }

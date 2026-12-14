@@ -174,5 +174,17 @@ info:
         "content": "Uncached suffix"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "cache_control",
+      "messages[0].content[0].cache_control.ttl",
+      "messages[0].content[1].cache_control.ttl",
+      "messages[1].content[0]",
+      "messages[1].content[1]",
+      "messages[3].content[0]",
+      "messages[4].content[0].cache_control.ttl",
+      "messages[4].content[1].cache_control.ttl"
+    ]
   }
 }

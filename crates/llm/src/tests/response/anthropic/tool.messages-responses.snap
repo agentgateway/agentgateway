@@ -96,5 +96,10 @@ info:
         "finish_reason": "completed"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "service_tier"
+    ]
   }
 }

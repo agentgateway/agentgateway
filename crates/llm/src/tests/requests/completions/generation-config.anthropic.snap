@@ -145,5 +145,13 @@ info:
         "content": "What is the weather?"
       }
     ]
+  },
+  "translation": {
+    "unread": [
+      "frequency_penalty",
+      "n",
+      "presence_penalty",
+      "seed"
+    ]
   }
 }

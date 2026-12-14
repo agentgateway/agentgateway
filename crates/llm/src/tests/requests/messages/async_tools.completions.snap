@@ -213,5 +213,10 @@ info:
         "content": ""
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[1]"
+    ]
   }
 }

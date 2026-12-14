@@ -67,5 +67,10 @@ info:
         "content": "What is this document about?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0].cache_control"
+    ]
   }
 }

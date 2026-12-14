@@ -138,5 +138,13 @@ info:
         "content": "Please continue."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "input[4]"
+    ],
+    "unread": [
+      "input[8]"
+    ]
   }
 }

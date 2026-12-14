@@ -77,7 +77,7 @@ info:
       tool_calls:
         - id: call_c
           type: custom
-          custom_tool:
+          custom:
             name: run_sql
             input: select 1
     - role: tool
@@ -420,6 +420,14 @@ info:
         "role": "user",
         "content": "Summarize."
       }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[2]",
+      "messages[14].tool_calls[0].custom.input",
+      "messages[1].content[1].cache_control",
+      "messages[3].content[1].cache_control"
     ]
   }
 }

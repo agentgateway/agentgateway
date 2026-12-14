@@ -60,5 +60,10 @@ info:
         "finish_reason": "max_tokens"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tool call call_1"
+    ]
   }
 }

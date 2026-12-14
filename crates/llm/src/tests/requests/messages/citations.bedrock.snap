@@ -87,5 +87,12 @@ info:
         "content": "Continue."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[0].content[0].citations",
+      "messages[1].content[0].citations",
+      "messages[2].content[0].citations"
+    ]
   }
 }

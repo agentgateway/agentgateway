@@ -109,5 +109,10 @@ info:
         "finish_reason": "completed"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "usage audio tokens"
+    ]
   }
 }

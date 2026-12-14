@@ -60,5 +60,10 @@ info:
         "content": "Search the web for today's date"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[0]"
+    ]
   }
 }

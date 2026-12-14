@@ -566,17 +566,29 @@ impl Drops {
 		}
 	}
 
-	/// Records only when debug logging is on, and logs the drops under `message` when the guard
-	/// goes out of scope, including when the translation fails.
+	/// Records only when debug logging is on. Logs the drops under `message` when the
+	/// guard goes out of scope, including when the translation fails.
 	pub fn logged(message: &'static str) -> DropGuard<Self, impl FnOnce(Self)> {
-		DropGuard::new(
-			Self::new(tracing::enabled!(tracing::Level::DEBUG)),
-			move |drops| {
-				if !drops.list.is_empty() {
-					tracing::debug!(dropped = ?drops.list, "{message}");
-				}
-			},
-		)
+		let recording = tracing::enabled!(tracing::Level::DEBUG);
+		#[cfg(test)]
+		let recording = recording || CAPTURED.try_with(|_| ()).is_ok();
+
+		DropGuard::new(Self::new(recording), move |drops| {
+			if !drops.list.is_empty() {
+				tracing::debug!(dropped = ?drops.list, "{message}");
+
+				#[cfg(test)]
+				let _ = CAPTURED.try_with(|captured| {
+					let mut captured = captured.borrow_mut();
+					for Dropped { path, reason } in drops.list {
+						match reason {
+							DropReason::Unsupported => captured.unsupported.push(path),
+							DropReason::Unread => captured.unread.push(path),
+						}
+					}
+				});
+			}
+		})
 	}
 
 	pub fn unsupported(&mut self, path: impl DropPath) {
@@ -594,6 +606,35 @@ impl Drops {
 				reason,
 			});
 		}
+	}
+}
+
+#[cfg(test)]
+tokio::task_local! {
+	static CAPTURED: std::cell::RefCell<CapturedDrops>;
+}
+
+#[cfg(test)]
+pub(crate) fn capture_drops<T>(f: impl FnOnce() -> T) -> (T, CapturedDrops) {
+	CAPTURED.sync_scope(Default::default(), || {
+		let result = f();
+		(result, CAPTURED.with(std::cell::RefCell::take))
+	})
+}
+
+#[cfg(test)]
+#[derive(Debug, Default, serde::Serialize)]
+pub(crate) struct CapturedDrops {
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	unsupported: Vec<String>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	unread: Vec<String>,
+}
+
+#[cfg(test)]
+impl CapturedDrops {
+	pub(crate) fn is_empty(&self) -> bool {
+		self.unsupported.is_empty() && self.unread.is_empty()
 	}
 }
 

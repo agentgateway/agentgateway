@@ -86,5 +86,13 @@ info:
     "finish_reasons": [
       "end_turn"
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "service_tier"
+    ],
+    "unread": [
+      "content[1].citations[0]"
+    ]
   }
 }

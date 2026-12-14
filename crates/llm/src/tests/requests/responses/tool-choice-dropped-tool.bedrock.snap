@@ -45,5 +45,11 @@ info:
         "content": "Apply the fix."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[0]",
+      "tool_choice"
+    ]
   }
 }

@@ -60,5 +60,10 @@ info:
     "finish_reasons": [
       "end_turn"
     ]
+  },
+  "translation": {
+    "unread": [
+      "content[1].citations[0]"
+    ]
   }
 }

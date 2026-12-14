@@ -44,5 +44,10 @@ info:
         "content": "What is the weather like in San Francisco?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "service_tier"
+    ]
   }
 }

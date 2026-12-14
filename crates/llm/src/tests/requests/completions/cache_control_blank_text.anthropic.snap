@@ -111,5 +111,16 @@ info:
         "content": " \n retained  \n"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "system[0]",
+      "messages[1].content[0]",
+      "messages[2].content[0]",
+      "messages[2].content[2]",
+      "messages[2].content[3]",
+      "messages[3].content[0]",
+      "messages[3].content[2]"
+    ]
   }
 }

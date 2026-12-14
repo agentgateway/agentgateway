@@ -124,5 +124,10 @@ info:
     "finish_reasons": [
       "stop"
     ]
+  },
+  "translation": {
+    "unread": [
+      "output[0].content[0].annotations[1]"
+    ]
   }
 }

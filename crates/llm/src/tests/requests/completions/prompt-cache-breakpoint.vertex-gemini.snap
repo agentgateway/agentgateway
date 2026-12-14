@@ -151,5 +151,15 @@ info:
         "content": "Prompt caching reuses a prompt prefix."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "system[0].cache_control",
+      "messages[1].content[0].cache_control",
+      "messages[2].content[0].cache_control",
+      "messages[2].content[1].cache_control",
+      "messages[3].content[0].cache_control",
+      "messages[4].content[0].cache_control"
+    ]
   }
 }

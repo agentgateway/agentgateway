@@ -53,5 +53,10 @@ info:
       "stop",
       "length"
     ]
+  },
+  "translation": {
+    "unread": [
+      "choices[1]"
+    ]
   }
 }
