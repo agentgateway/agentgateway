@@ -54,6 +54,11 @@ jobs:
         cache-key: proxy-test
         # PRs restore the default branch cache; only postsubmit rolls it forward.
         save: ${{ github.ref == 'refs/heads/main' }}
+    - name: Install nextest
+      if: ${{ startsWith(matrix.os, 'blacksmith-') }}
+      uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      with:
+        tool: nextest@0.9.152
     - name: Start validation dependencies
       if: ${{ startsWith(matrix.os, 'blacksmith-') }}
       run: tools/manage-validation-deps.sh start
@@ -63,13 +68,19 @@ jobs:
         docker run -d --name agw-test-postgres -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
         timeout 60 bash -c 'until docker exec agw-test-postgres pg_isready -U postgres -h 127.0.0.1; do sleep 1; done'
     - name: Test
+      if: ${{ startsWith(matrix.os, 'blacksmith-') }}
+      env:
+        KEYCLOAK_AVAILABLE: "1"
+        AGW_TEST_POSTGRES_URL: postgres://postgres:test@127.0.0.1:55432/postgres
+        AGW_TEST_REQUIRE_POSTGRES: "1"
+      run: |
+        cargo nextest run --profile ci --tests --examples --timings
+        # Keep the Divan and Criterion smoke tests on their custom harnesses.
+        cargo test --bench bench_tests --bench runtime
+    - name: Test with Cargo
+      if: ${{ !startsWith(matrix.os, 'blacksmith-') }}
       run: make test
       env:
-        KEYCLOAK_AVAILABLE: ${{ startsWith(matrix.os, 'blacksmith-') && '1' || '' }}
-        # Postgres integration tests run only where the step above starts the database.
-        AGW_TEST_POSTGRES_URL: ${{ startsWith(matrix.os, 'blacksmith-') && 'postgres://postgres:test@127.0.0.1:55432/postgres' || '' }}
-        AGW_TEST_REQUIRE_POSTGRES: ${{ startsWith(matrix.os, 'blacksmith-') && '1' || '' }}
-        # Generate Cargo's per-crate build report for the artifact below.
         TIMINGS: true
     - name: Upload cargo timings
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
