@@ -46,7 +46,7 @@ use crate::telemetry::metrics::{
 use crate::telemetry::trc::TraceParent;
 use crate::telemetry::{log_store, semconv, trc};
 use crate::transport::stream::{TCPConnectionInfo, TLSConnectionInfo};
-use crate::types::agent::{BackendInfo, BindKey, ListenerName, RouteName, Target};
+use crate::types::agent::{BackendInfo, BindKey, ListenerName, RouteName, Target, TracingPolicy};
 use crate::types::loadbalancer::ActiveHandle;
 use crate::{a2a, cel, llm, mcp};
 
@@ -549,6 +549,17 @@ pub struct TraceSampler {
 }
 
 impl TraceSampler {
+	pub fn from_policy(policy: Option<&TracingPolicy>) -> Self {
+		let Some(policy) = policy else {
+			return Self::default();
+		};
+		Self {
+			random_sampling: policy.config.random_sampling.clone(),
+			client_sampling: policy.config.client_sampling.clone(),
+			parent_not_sampled: policy.config.parent_not_sampled.clone(),
+		}
+	}
+
 	/// Exactly one of the three settings applies to any given request.
 	pub fn trace_sampled(&self, req: &Request, tp: Option<&TraceParent>) -> (bool, &'static str) {
 		let TraceSampler {
@@ -1208,6 +1219,7 @@ impl RequestLog {
 			mcp_status: Default::default(),
 			incoming_span: None,
 			outgoing_span: None,
+			transport_span: None,
 			model_discovery: false,
 			llm_request: None,
 			llm_response: Default::default(),
@@ -1252,6 +1264,15 @@ impl RequestLog {
 		let writer = self.span_writer();
 		if writer.is_enabled() || writer.upstream_calls.is_some() {
 			extensions.insert(writer);
+		}
+	}
+	pub fn move_trace_spans(&self, trace_id: u128) {
+		let Ok(mut spans) = self.trace_spans.lock() else {
+			return;
+		};
+		for span in spans.iter_mut() {
+			span.span.trace_id = trace_id;
+			span.parent.trace_id = trace_id;
 		}
 	}
 	fn span_writer_inner(&self) -> Option<SpanWriterInner> {
@@ -1461,6 +1482,9 @@ pub struct RequestLog {
 
 	pub incoming_span: Option<trc::TraceParent>,
 	pub outgoing_span: Option<trc::TraceParent>,
+	/// The HTTP trace context, when an MCP `_meta` context replaced it as the parent. Exported as a
+	/// span link.
+	pub transport_span: Option<trc::TraceParent>,
 
 	pub model_discovery: bool,
 	pub llm_request: Option<llm::LLMRequest>,
@@ -3990,6 +4014,29 @@ mod tests {
 				assert!(error_type.is_none());
 			}
 		}
+	}
+
+	#[test]
+	fn move_trace_spans_keeps_span_ids_and_parents() {
+		let (tracer, _exporter) = test_tracer();
+		let mut request = test_request_log();
+		request.tracer = Some(tracer);
+		let mut outgoing = trc::TraceParent::new();
+		outgoing.flags = 1;
+		request.outgoing_span = Some(outgoing.clone());
+		drop(request.span_writer().start_outbound(OutboundCallLabels {
+			kind: OutboundCallKind::Primary,
+			subtype: OutboundCallSubtype::Mcp,
+		}));
+
+		let trace_id = trc::TraceParent::new().trace_id;
+		request.move_trace_spans(trace_id);
+
+		let spans = request.trace_spans.lock().unwrap();
+		assert_eq!(spans.len(), 1);
+		assert_eq!(spans[0].span.trace_id, trace_id);
+		assert_eq!(spans[0].parent.trace_id, trace_id);
+		assert_eq!(spans[0].parent.span_id, outgoing.span_id);
 	}
 
 	#[test]
