@@ -20,7 +20,7 @@ fn fips_policy_applies_to_public_api() {
 	let err = jsonwebtoken::encode(
 		&Header::new(Algorithm::HS256),
 		&claims,
-		&EncodingKey::from_secret(&short_secret),
+		&EncodingKey::from_secret(&short_secret).unwrap(),
 	)
 	.unwrap_err();
 	assert!(matches!(err.kind(), ErrorKind::Provider(_)), "{err:?}");
@@ -28,7 +28,7 @@ fn fips_policy_applies_to_public_api() {
 	// header {"alg":"HS256"}, payload {}, arbitrary signature
 	let err = jsonwebtoken::decode::<Value>(
 		"eyJhbGciOiJIUzI1NiJ9.e30.c2ln",
-		&DecodingKey::from_secret(&short_secret),
+		&DecodingKey::from_secret(&short_secret).unwrap(),
 		&Validation::new(Algorithm::HS256),
 	)
 	.unwrap_err();
