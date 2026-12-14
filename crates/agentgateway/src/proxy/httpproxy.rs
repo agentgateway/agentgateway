@@ -999,6 +999,10 @@ impl HTTPProxy {
 		if let Some(e) = listener_error {
 			return Err(ProxyError::InvalidListener(e)).snapshot_on_err(log, &mut req);
 		}
+
+		// Set X-Forwarded-Proto/Host after listener resolution so we can use the
+		// listener's protocol configuration rather than the connection state.
+		set_forwarded_headers(&mut req, selected_listener.protocol.clone());
 		gateway_policies.register_cel_expressions(log.cel.ctx());
 		// This is unfortunate but we record the request twice possibly; we want to record it as early as possible
 		// (for logging, etc) and also after we register the expressions since new fields may be available.
@@ -5067,6 +5071,43 @@ fn normalize_uri(is_https: bool, req: &mut Request) -> Result<(), ProxyError> {
 	Ok(())
 }
 
+/// Set `X-Forwarded-Proto` from the listener protocol and `X-Forwarded-Host`
+/// from the original request authority, preserving values set by upstream proxies.
+fn set_forwarded_headers(req: &mut Request, protocol: ListenerProtocol) {
+	let proto = match protocol {
+		ListenerProtocol::HTTPS(_) => Some("https"),
+		ListenerProtocol::HTTP => Some("http"),
+		// For non-HTTP protocols (TLS passthrough, TCP, HBONE), don't set the header
+		// as these aren't HTTP requests.
+		_ => None,
+	};
+
+	// Only set if not already present - preserve upstream proxy values
+	if let Some(proto) = proto
+		&& !req
+			.headers()
+			.contains_key(http::x_headers::X_FORWARDED_PROTO)
+		&& let Ok(value) = HeaderValue::from_str(proto)
+	{
+		req
+			.headers_mut()
+			.insert(http::x_headers::X_FORWARDED_PROTO, value);
+	}
+
+	// The authority is the original client value here; normalize_uri has already
+	// moved Host into it and no rewrite policies have run yet.
+	if !req
+		.headers()
+		.contains_key(http::x_headers::X_FORWARDED_HOST)
+		&& let Some(authority) = req.uri().authority()
+		&& let Ok(value) = HeaderValue::from_str(authority.as_str())
+	{
+		req
+			.headers_mut()
+			.insert(http::x_headers::X_FORWARDED_HOST, value);
+	}
+}
+
 /// Record the normalized HTTP request hostname in the destination CEL context.
 fn set_destination_hostname(req: &mut Request) {
 	let hostname = req
@@ -5142,6 +5183,195 @@ mod destination_context_tests {
 				Target::from(("example.internal", expected_port))
 			);
 		}
+	}
+}
+
+#[cfg(test)]
+mod forwarded_headers_tests {
+	use super::*;
+
+	#[test]
+	fn https_listener_sets_x_forwarded_proto_https() {
+		let mut req = ::http::Request::builder()
+			.uri("https://example.com/test")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(
+			&mut req,
+			ListenerProtocol::HTTPS(ServerTLSConfig::new_invalid()),
+		);
+
+		assert_eq!(
+			req
+				.headers()
+				.get(http::x_headers::X_FORWARDED_PROTO)
+				.unwrap()
+				.to_str()
+				.unwrap(),
+			"https"
+		);
+	}
+
+	#[test]
+	fn http_listener_sets_x_forwarded_proto_http() {
+		let mut req = ::http::Request::builder()
+			.uri("http://example.com/test")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(&mut req, ListenerProtocol::HTTP);
+
+		assert_eq!(
+			req
+				.headers()
+				.get(http::x_headers::X_FORWARDED_PROTO)
+				.unwrap()
+				.to_str()
+				.unwrap(),
+			"http"
+		);
+	}
+
+	#[test]
+	fn preserves_existing_x_forwarded_proto() {
+		// An upstream proxy may have already set X-Forwarded-Proto.
+		// The gateway should preserve it (non-destructive behavior).
+		let mut req = ::http::Request::builder()
+			.uri("https://example.com/test")
+			.header("x-forwarded-proto", "https")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(&mut req, ListenerProtocol::HTTP);
+
+		// The existing value should be preserved
+		let values: Vec<_> = req
+			.headers()
+			.get_all(http::x_headers::X_FORWARDED_PROTO)
+			.iter()
+			.collect();
+		assert_eq!(values.len(), 1);
+		assert_eq!(values[0].to_str().unwrap(), "https");
+	}
+
+	#[test]
+	fn non_http_listener_does_not_set_header() {
+		// For non-HTTP protocols (TLS passthrough, TCP, HBONE), don't set the header
+		let mut req = ::http::Request::builder()
+			.uri("https://example.com/test")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(&mut req, ListenerProtocol::TCP);
+
+		assert!(
+			req
+				.headers()
+				.get(http::x_headers::X_FORWARDED_PROTO)
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn https_listener_sets_x_forwarded_host() {
+		let mut req = ::http::Request::builder()
+			.uri("https://example.com/test")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(
+			&mut req,
+			ListenerProtocol::HTTPS(ServerTLSConfig::new_invalid()),
+		);
+
+		assert_eq!(
+			req
+				.headers()
+				.get(http::x_headers::X_FORWARDED_HOST)
+				.unwrap()
+				.to_str()
+				.unwrap(),
+			"example.com"
+		);
+	}
+
+	#[test]
+	fn preserves_existing_x_forwarded_host() {
+		// An upstream proxy may have already set X-Forwarded-Host.
+		let mut req = ::http::Request::builder()
+			.uri("https://example.com/test")
+			.header("x-forwarded-host", "original.example.com")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(
+			&mut req,
+			ListenerProtocol::HTTPS(ServerTLSConfig::new_invalid()),
+		);
+
+		let values: Vec<_> = req
+			.headers()
+			.get_all(http::x_headers::X_FORWARDED_HOST)
+			.iter()
+			.collect();
+		assert_eq!(values.len(), 1);
+		assert_eq!(values[0].to_str().unwrap(), "original.example.com");
+	}
+
+	#[test]
+	fn authority_with_port_sets_x_forwarded_host_with_port() {
+		let mut req = ::http::Request::builder()
+			.uri("https://example.com:8443/test")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(&mut req, ListenerProtocol::HTTP);
+
+		assert_eq!(
+			req
+				.headers()
+				.get(http::x_headers::X_FORWARDED_HOST)
+				.unwrap()
+				.to_str()
+				.unwrap(),
+			"example.com:8443"
+		);
+	}
+
+	#[test]
+	fn no_authority_does_not_set_x_forwarded_host() {
+		let mut req = ::http::Request::builder()
+			.uri("/test")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(&mut req, ListenerProtocol::HTTP);
+
+		assert!(
+			req
+				.headers()
+				.get(http::x_headers::X_FORWARDED_HOST)
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn tls_listener_does_not_set_header() {
+		// TLS passthrough listener should not set X-Forwarded-Proto
+		let mut req = ::http::Request::builder()
+			.uri("https://example.com/test")
+			.body(http::Body::empty())
+			.unwrap();
+
+		set_forwarded_headers(&mut req, ListenerProtocol::TLS(None));
+
+		assert!(
+			req
+				.headers()
+				.get(http::x_headers::X_FORWARDED_PROTO)
+				.is_none()
+		);
 	}
 }
 
