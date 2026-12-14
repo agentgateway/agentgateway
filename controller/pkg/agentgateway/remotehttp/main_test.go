@@ -1,4 +1,4 @@
-package remotehttp
+package remotehttp_test
 
 import (
 	"testing"
