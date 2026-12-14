@@ -199,11 +199,17 @@ where
 #[allow(clippy::disallowed_methods)]
 fn generate_test_certs(name: &str) -> rustls::ServerConfig {
 	let (cert_der, key_der) = test_identity(name);
-	let client_verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(test_roots()))
-		.build()
-		.unwrap();
+	let provider = agentgateway::transport::tls::provider();
+	let client_verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+		Arc::new(test_roots()),
+		provider.clone(),
+	)
+	.build()
+	.unwrap();
 
-	let mut config = rustls::ServerConfig::builder()
+	let mut config = rustls::ServerConfig::builder_with_provider(provider)
+		.with_safe_default_protocol_versions()
+		.unwrap()
 		.with_client_cert_verifier(client_verifier)
 		.with_single_cert(vec![cert_der], key_der)
 		.unwrap();
