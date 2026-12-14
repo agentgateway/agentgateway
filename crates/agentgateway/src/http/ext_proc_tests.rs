@@ -5930,6 +5930,144 @@ mod body_streaming_and_trailers {
 			.await
 			.expect("ext_proc stream should be reset once the downstream request is dropped");
 	}
+
+	#[tokio::test]
+	async fn prefill_phase_resets_stream_when_downstream_is_dropped() {
+		// Answers request headers and keeps the stream open waiting for response headers
+		// (simulating the upstream prefill / TTFT window).
+		#[derive(Clone)]
+		struct HoldUntilResponse(mpsc::UnboundedSender<Sender<Result<ProcessingResponse, Status>>>);
+
+		#[async_trait::async_trait]
+		impl Handler for HoldUntilResponse {
+			async fn handle_request_headers(
+				&mut self,
+				_headers: &HttpHeaders,
+				sender: &Sender<Result<ProcessingResponse, Status>>,
+			) -> Result<(), Status> {
+				let _ = self.0.send(sender.clone());
+				sender.send(request_header_response(None)).await.unwrap();
+				Ok(())
+			}
+		}
+
+		let (tx, mut rx) = mpsc::unbounded_channel();
+		let ext_proc = ExtProcMock::new(move || HoldUntilResponse(tx.clone()))
+			.spawn()
+			.await;
+		let processing_options = ext_proc::ProcessingOptions {
+			request_header_mode: ext_proc::HeaderSendMode::Send,
+			request_body_mode: ext_proc::BodySendMode::None,
+			response_header_mode: ext_proc::HeaderSendMode::Send,
+			response_body_mode: ext_proc::BodySendMode::FullDuplexStreamed,
+			..Default::default()
+		};
+		let mut ext_proc_request =
+			build_ext_proc_request_for_test(ext_proc.address, processing_options);
+		let mut req = http::Request::new(Body::empty());
+		ext_proc_request.mutate_request(&mut req).await.unwrap();
+		let processor_tx = rx.recv().await.unwrap();
+
+		// Simulate client disconnect during upstream prefill (before mutate_response runs).
+		drop(ext_proc_request);
+		tokio::time::timeout(Duration::from_secs(5), processor_tx.closed())
+			.await
+			.expect("ext_proc stream should be reset when dropped during upstream prefill");
+	}
+
+	#[tokio::test]
+	async fn full_duplex_response_resets_stream_when_downstream_is_dropped() {
+		// Echoes streamed response chunks while tracking the server-side response sender.
+		#[derive(Clone)]
+		struct StreamEcho(mpsc::UnboundedSender<Sender<Result<ProcessingResponse, Status>>>);
+
+		#[async_trait::async_trait]
+		impl Handler for StreamEcho {
+			async fn handle_response_headers(
+				&mut self,
+				_headers: &HttpHeaders,
+				sender: &Sender<Result<ProcessingResponse, Status>>,
+			) -> Result<(), Status> {
+				let _ = self.0.send(sender.clone());
+				sender.send(response_header_response(None)).await.unwrap();
+				Ok(())
+			}
+
+			async fn handle_response_body(
+				&mut self,
+				body: &proto::HttpBody,
+				sender: &Sender<Result<ProcessingResponse, Status>>,
+			) -> Result<(), Status> {
+				sender
+					.send(Ok(ProcessingResponse {
+						response: Some(processing_response::Response::ResponseBody(
+							proto::BodyResponse {
+								response: Some(CommonResponse {
+									body_mutation: Some(BodyMutation {
+										mutation: Some(body_mutation::Mutation::StreamedResponse(
+											proto::StreamedBodyResponse {
+												body: body.body.clone(),
+												end_of_stream: body.end_of_stream,
+											},
+										)),
+									}),
+									..Default::default()
+								}),
+							},
+						)),
+						..Default::default()
+					}))
+					.await
+					.unwrap();
+				Ok(())
+			}
+		}
+
+		let (tx, mut rx) = mpsc::unbounded_channel();
+		let ext_proc = ExtProcMock::new(move || StreamEcho(tx.clone()))
+			.spawn()
+			.await;
+		let processing_options = ext_proc::ProcessingOptions {
+			request_body_mode: ext_proc::BodySendMode::None,
+			response_body_mode: ext_proc::BodySendMode::FullDuplexStreamed,
+			request_header_mode: ext_proc::HeaderSendMode::Send,
+			response_header_mode: ext_proc::HeaderSendMode::Send,
+			request_trailer_mode: ext_proc::TrailerSendMode::Skip,
+			response_trailer_mode: ext_proc::TrailerSendMode::Send,
+			..Default::default()
+		};
+		let mut ext_proc_request =
+			build_ext_proc_request_for_test(ext_proc.address, processing_options);
+
+		let (upstream_tx, upstream_rx) = mpsc::channel::<Result<Frame<Bytes>, Infallible>>(1);
+		upstream_tx
+			.send(Ok(Frame::data(Bytes::from_static(b"data: 1\n\n"))))
+			.await
+			.unwrap();
+		let mut resp = http::Response::new(Body::new(http_body_util::StreamBody::new(
+			tokio_stream::wrappers::ReceiverStream::new(upstream_rx),
+		)));
+		ext_proc_request
+			.mutate_response(&mut resp, None)
+			.await
+			.unwrap();
+		// Drop ext_proc_request right after mutate_response returns (matching send_backend_call).
+		drop(ext_proc_request);
+		let processor_tx = rx.recv().await.unwrap();
+
+		let mut body = resp.into_body();
+		let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+		assert_eq!(first.as_ref(), b"data: 1\n\n");
+
+		// Client disconnects mid-stream: both upstream body and EPP gRPC stream must close.
+		drop(body);
+		tokio::time::timeout(Duration::from_secs(5), upstream_tx.closed())
+			.await
+			.expect("upstream body should be dropped once the downstream body is dropped");
+		tokio::time::timeout(Duration::from_secs(5), processor_tx.closed())
+			.await
+			.expect("ext_proc stream should be reset once the downstream body is dropped");
+	}
 }
 
 // CEL metadata_context and ext_proc request/response attribute evaluation.
