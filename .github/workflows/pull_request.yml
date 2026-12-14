@@ -220,6 +220,8 @@ jobs:
         make -C controller verify
 
   controller-e2e:
+    env:
+      TEST_MODE: e2e
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -227,19 +229,34 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
+    - &start-kind
+      name: Start Kind cluster in background
+      run: |
+        (
+          rc=0
+          KIND_ONLY=true ./controller/test/setup/setup-kind-ci.sh >"$RUNNER_TEMP/kind.log" 2>&1 || rc=$?
+          echo "$rc" >"$RUNNER_TEMP/kind.rc"
+        ) </dev/null >/dev/null 2>&1 &
     - name: Set up controller toolchains
       uses: ./.github/actions/controller-build-cache
       with:
         rust: "true"
         # Only postsubmit rolls the Rust build cache forward.
         save: ${{ github.ref == 'refs/heads/main' }}
-    - name: Setup
-      run: TEST_MODE=e2e ./controller/test/setup/setup-kind-ci.sh
+    - &setup-kind
+      name: Setup
+      run: |
+        while [[ ! -s "$RUNNER_TEMP/kind.rc" ]] && (( SECONDS < 180 )); do sleep 0.2; done
+        if ! grep -qx 0 "$RUNNER_TEMP/kind.rc"; then
+          cat "$RUNNER_TEMP/kind.log"
+          exit 1
+        fi
+        ./controller/test/setup/setup-kind-ci.sh
     - name: E2E
       run: |
         CGO_ENABLED=0 PERSIST_INSTALL=true go test -trimpath -tags=e2e,agent,disable_pgv -v ./controller/test/e2e
     - name: Verify Kind images
-      run: TEST_MODE=e2e ./controller/test/setup/verify-kind-images.sh
+      run: ./controller/test/setup/verify-kind-images.sh
     - name: Archive bug report directory on failure
       if: ${{ failure() }}
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -259,6 +276,8 @@ jobs:
         cat controller/_test/ci-step-timings.log >> $GITHUB_STEP_SUMMARY
 
   controller-conformance:
+    env:
+      TEST_MODE: conformance
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -266,23 +285,17 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - name: Start Kind cluster in background
-      run: |
-        (rc=0; KIND_ONLY=true ./controller/test/setup/setup-kind-ci.sh >/tmp/kind.log 2>&1 || rc=$?; echo "$rc" >/tmp/kind.rc) </dev/null >/dev/null 2>&1 &
+    - *start-kind
     - name: Set up controller toolchains
       uses: ./.github/actions/controller-build-cache
       with:
         rust: "true"
-    - name: Setup
-      run: |
-        until [ -f /tmp/kind.rc ]; do sleep 0.2; done
-        [ "$(cat /tmp/kind.rc)" = "0" ] || { cat /tmp/kind.log; exit 1; }
-        TEST_MODE=conformance ./controller/test/setup/setup-kind-ci.sh
+    - *setup-kind
     - name: Conformance
       run: |
         make -C controller agw-conformance
     - name: Verify Kind images
-      run: TEST_MODE=conformance ./controller/test/setup/verify-kind-images.sh
+      run: ./controller/test/setup/verify-kind-images.sh
     - name: Debug Info
       if: ${{ failure() }}
       run: |
@@ -318,6 +331,8 @@ jobs:
         cat controller/_test/ci-step-timings.log >> $GITHUB_STEP_SUMMARY
 
   controller-gie-conformance:
+    env:
+      TEST_MODE: gie-conformance
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -325,17 +340,17 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
+    - *start-kind
     - name: Set up controller toolchains
       uses: ./.github/actions/controller-build-cache
       with:
         rust: "true"
-    - name: Setup
-      run: TEST_MODE=gie-conformance ./controller/test/setup/setup-kind-ci.sh
+    - *setup-kind
     - name: GIE Conformance
       run: |
         make -C controller gie-conformance
     - name: Verify Kind images
-      run: TEST_MODE=gie-conformance ./controller/test/setup/verify-kind-images.sh
+      run: ./controller/test/setup/verify-kind-images.sh
     - name: Debug Info
       if: ${{ failure() }}
       run: |

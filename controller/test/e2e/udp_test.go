@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -22,6 +23,7 @@ func TestUDPRouteNetworkAuthorization(tt *testing.T) {
 	if testutils.ShouldUsePortForward() {
 		t.Skip("port-forwarding does not carry UDP")
 	}
+	t.Parallel() // Uses its own Gateway and UDPRoute.
 	t.Apply(manifest("udp", "udp-route.yaml"))
 
 	t.GatewayReady("udp-gateway", base.Namespace)
@@ -41,10 +43,14 @@ func TestUDPRouteNetworkAuthorization(tt *testing.T) {
 	// Test traffic never comes from 192.0.2.0/24, so every new session is denied.
 	t.Apply(manifest("udp", "network-authz.yaml"))
 	retry.UntilSuccessOrFail(t, func() error {
-		if err := udpEcho(address, "denied"); err == nil {
-			return fmt.Errorf("session was allowed")
+		err := udpEcho(address, "denied")
+		if err == nil {
+			return errors.New("session was allowed")
 		}
-		return nil
+		if op, ok := errors.AsType[*net.OpError](err); ok && op.Op == "read" && op.Timeout() {
+			return nil
+		}
+		return err
 	}, retry.Converge(3), retry.Timeout(30*time.Second))
 }
 
@@ -54,7 +60,7 @@ func udpEcho(address, payload string) error {
 		return err
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
 		return err
 	}
 	if _, err := conn.Write([]byte(payload)); err != nil {

@@ -97,7 +97,13 @@ func setup(t *testing.T) {
 	done()
 
 	done = base.TraceStep(t, "applied base config")
-	base.SetupBaseConfig(agwCtx, t, agwInstallation, e2e.ManifestPath("agent-gateway-base.yaml"))
+	manifests := []string{e2e.ManifestPath("agent-gateway-base.yaml")}
+	if os.Getenv("TEST_MODE") == "e2e" {
+		// Start slow dependencies while the base Gateway comes up. Each test
+		// still applies its own manifest and waits for readiness when run alone.
+		manifests = append(manifests, globalRateLimitManifest("rate-limit-server.yaml"), otelManifest("setup.yaml"))
+	}
+	base.SetupBaseConfig(agwCtx, t, agwInstallation, manifests...)
 	done()
 
 	done = base.TraceStep(t, "resolved base gateway")

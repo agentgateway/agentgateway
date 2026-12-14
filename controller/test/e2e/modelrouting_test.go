@@ -27,6 +27,7 @@ var modelRoutingSetupManifest = manifest("modelrouting", "setup.yaml")
 
 func TestAgentgatewayModelRouting(tt *testing.T) {
 	t := New(tt, base.WithMinGwApiVersion(base.GwApiRequireRouteNames))
+	t.Parallel()
 	t.Apply(modelRoutingSetupManifest)
 	t.GatewayReady(modelRoutingGatewayName, modelRoutingNamespace)
 
