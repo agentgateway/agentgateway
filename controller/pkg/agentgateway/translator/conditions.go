@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -93,6 +94,8 @@ func SetConditions(generation int64, existingConditions []metav1.Condition, cond
 			c.Reason = cond.Reason
 			c.Message = cond.Message
 		}
+
+		c.Message = reports.BoundConditionMessage(c.Message)
 
 		idx := slices.IndexFunc(out, func(e metav1.Condition) bool {
 			return e.Type == k

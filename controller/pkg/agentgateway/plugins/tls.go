@@ -7,19 +7,21 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/util/cert"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/cacert"
 )
 
 var (
 	ErrInvalidTlsSecret = errors.New("invalid TLS secret")
 
 	InvalidTlsSecretError = func(n, ns string, err error) error {
-		return fmt.Errorf("%w %s/%s: %v", ErrInvalidTlsSecret, ns, n, err)
+		return fmt.Errorf("%w %s/%s: %v", ErrInvalidTlsSecret, ns, n, cacert.BoundedParseError(err))
 	}
 
 	ErrMissingCACertKey = errors.New("ca.crt key missing")
 
 	ErrInvalidCACertificate = func(n, ns string, err error) error {
-		return fmt.Errorf("invalid ca.crt in ConfigMap %s/%s: %v", ns, n, err)
+		return fmt.Errorf("invalid ca.crt in ConfigMap %s/%s: %v", ns, n, cacert.BoundedParseError(err))
 	}
 )
 

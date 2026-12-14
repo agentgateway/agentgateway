@@ -148,7 +148,7 @@ func setConditions(generation int64, existingConditions []metav1.Condition, cond
 				ObservedGeneration: generation,
 				LastTransitionTime: metav1.Now(),
 				Reason:             cond.Error.Reason,
-				Message:            cond.Error.Message,
+				Message:            reports.BoundConditionMessage(cond.Error.Message),
 			})
 		} else {
 			status := cond.Status
@@ -161,7 +161,7 @@ func setConditions(generation int64, existingConditions []metav1.Condition, cond
 				ObservedGeneration: generation,
 				LastTransitionTime: metav1.Now(),
 				Reason:             cond.Reason,
-				Message:            cond.Message,
+				Message:            reports.BoundConditionMessage(cond.Message),
 			})
 		}
 	}

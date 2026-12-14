@@ -21,6 +21,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
+	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -247,7 +248,7 @@ func buildXBackendStatus(
 		if translationErr != nil {
 			condition.Status = metav1.ConditionFalse
 			condition.Reason = "Invalid"
-			condition.Message = translationErr.Error()
+			condition.Message = reports.BoundConditionMessage(translationErr.Error())
 		}
 		ancestorRef := gwv1.ParentReference{
 			Group:     new(gwv1.Group(wellknown.GatewayGVK.Group)),
