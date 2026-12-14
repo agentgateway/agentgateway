@@ -1283,47 +1283,59 @@ impl Store {
 		let inline = current
 			.as_deref()
 			.map_or(&listener.inline_policies, |l| &l.inline_policies);
-		// Gateway policy fields use first-writer-wins semantics. Visit policies at each
-		// attachment level oldest first so the oldest policy wins. Listener inline policies
-		// take precedence over policies attached to the listener.
+		// Gateway policy fields are merged with last-writer-wins semantics, walking from the least
+		// specific attachment level to the most specific one, and newest first within each level so
+		// the oldest policy wins. Listener inline policies are applied last.
 		let attached = self
 			.listener_policies_oldest_first(name, None)
-			.filter_map(|p| p.policy.as_traffic_gateway_phase());
-		let rules = inline.iter().chain(attached);
+			.rev()
+			.filter_map(|p| {
+				p.policy
+					.as_traffic_gateway_phase()
+					.map(|inner| (p.inheritance, inner))
+			});
+		let rules = attached.chain(inline.iter().map(|p| (PolicyInheritance::Default, p)));
 
 		let mut authz = Vec::new();
+		let mut authz_locked = false;
 		let mut pol = GatewayPolicies::default();
-		for rule in rules {
+		for (inheritance, rule) in rules {
+			let lock_inheritance = inheritance == PolicyInheritance::Override;
 			match rule {
 				TrafficPolicy::CORS(p) => {
-					pol.cors.set_if_unset(p);
+					pol.cors.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Oidc(p) => {
-					pol.oidc.set_if_unset(p);
+					pol.oidc.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::JwtAuth(p) => {
-					pol.jwt.set_if_unset(p);
+					pol.jwt.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::BasicAuth(p) => {
-					pol.basic_auth.set_if_unset(p);
+					pol.basic_auth.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::APIKey(p) => {
-					pol.api_key.set_if_unset(p);
+					pol.api_key.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Budget(p) => {
-					pol.budget.set_if_unset(p);
+					pol.budget.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Authorization(p) => {
-					authz.push(p.clone().0);
+					if !authz_locked {
+						authz.push(p.clone().0);
+						authz_locked = lock_inheritance;
+					}
 				},
 				TrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.set_if_unset(p);
+					pol.ext_authz.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::ExtProc(p) => {
-					pol.ext_proc.set_if_unset(p);
+					pol.ext_proc.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Transformation(p) => {
-					pol.transformation.set_if_unset(p);
+					pol
+						.transformation
+						.merge_with_inheritance(p, lock_inheritance);
 				},
 				other => {
 					warn!("unexpected gateway policy: {:?}", other);
@@ -4273,6 +4285,70 @@ mod tests {
 
 		assert!(authorization(&in_set));
 		assert!(!authorization(&listener()));
+	}
+
+	#[test]
+	fn gateway_policies_honor_override_inheritance() {
+		let mut store = Store::default();
+		let name = ListenerName {
+			listener_set: Some(ResourceName::new(
+				strng::new("my-ls"),
+				strng::new("default"),
+			)),
+			..listener()
+		};
+		let mut insert = |key: &str, target, inheritance, mode| {
+			store.insert_policy(TargetedPolicy {
+				key: strng::new(key),
+				name: None,
+				creation_timestamp: 0,
+				target,
+				inheritance,
+				policy: (
+					TrafficPolicy::APIKey(RequestPolicy::single(http::apikey::APIKeyAuthentication {
+						users: Default::default(),
+						mode,
+						location: Default::default(),
+					})),
+					agent::PolicyPhase::Gateway,
+				)
+					.into(),
+			});
+		};
+		insert(
+			"gateway",
+			PolicyTarget::Gateway(ListenerTarget {
+				gateway_name: name.gateway_name.clone(),
+				gateway_namespace: name.gateway_namespace.clone(),
+				listener_name: None,
+				port: None,
+			}),
+			PolicyInheritance::Override,
+			http::apikey::Mode::Strict,
+		);
+		insert(
+			"listenerset",
+			PolicyTarget::ListenerSet(ListenerSetTarget {
+				name: strng::new("my-ls"),
+				namespace: strng::new("default"),
+				section: None,
+			}),
+			PolicyInheritance::Default,
+			http::apikey::Mode::Optional,
+		);
+
+		let pol = store.gateway_policies(
+			&strng::literal!("8080/ns/gw"),
+			&Listener {
+				name,
+				..Default::default()
+			},
+		);
+		let selected = pol
+			.api_key
+			.select("apiKey", &request_for_policy_selection())
+			.unwrap();
+		assert!(selected.mode == http::apikey::Mode::Strict);
 	}
 
 	#[test]
