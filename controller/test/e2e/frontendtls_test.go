@@ -34,6 +34,7 @@ const (
 
 func TestFrontendTLS(tt *testing.T) {
 	t := New(tt, base.WithMinGwApiVersion(base.GwApiRequireFrontendTLSConfig))
+	t.Parallel()
 	ca1, ca1Key := generateCA(t, "*", 24*time.Hour, nil, nil)
 	ca2, ca2Key := generateCA(t, "*", 24*time.Hour, nil, nil)
 
