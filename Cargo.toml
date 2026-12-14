@@ -134,7 +134,7 @@ indexmap = { version = "2.13", features = ["serde"] }
 insta = { version = "1.47", features = ["json", "redactions", "filters", "yaml"] }
 ipnet = { version = "2.12", features = ["serde"] }
 itertools = "0.15"
-jsonwebtoken = { version = "11" }
+jsonwebtoken = { version = "12" }
 lazy_static = "1.5"
 libc = "0.2"
 notify = "9.0"
@@ -174,7 +174,7 @@ prost-types = "0.14"
 prost-wkt-types = { version = "0.7", features = ["vendored-protox"] }
 pwhash = "1"
 rand = "0.10"
-quick_cache = "0.7.0"
+quick_cache = "0.8.0"
 rcgen = { version = "0.14", default-features = false, features = ["pem", "x509-parser", "aws_lc_rs"] }
 regex = "1.12"
 reqwest = { version = "0.13", default-features = false, features = [
