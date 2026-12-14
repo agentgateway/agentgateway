@@ -64,6 +64,7 @@ WORKDIR /app
 COPY Makefile Cargo.toml Cargo.lock ./
 COPY .cargo ./.cargo
 COPY crates ./crates
+COPY fuzz ./fuzz
 COPY tools ./tools
 COPY catalog ./catalog
 COPY --from=node /app/dist ./ui/dist

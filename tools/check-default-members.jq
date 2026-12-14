@@ -1,5 +1,5 @@
 . as $metadata
-| ["xtask"] as $allowed_omissions
+| ["xtask", "agentgateway-fuzz"] as $allowed_omissions
 | [
     (.workspace_members - .workspace_default_members)[] as $id
     | $metadata.packages[]
