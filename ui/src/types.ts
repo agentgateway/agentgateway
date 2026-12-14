@@ -183,18 +183,12 @@ export interface AnalyticsSummaryRequest {
 	timeRange?: TimeRange;
 	filters?: LogFilters;
 	groupBy?: Array<{
-		field:
-			| 'provider'
-			| 'requestModel'
-			| 'responseModel'
-			| 'httpStatus'
-			| 'attributes'
-			| 'ttft'
-			| 'outputTokensPerSecond';
+		field: 'provider' | 'requestModel' | 'responseModel' | 'httpStatus' | 'attributes';
 		key?: string | null;
 	}>;
 	bucketCount?: number;
 	bucketSeconds?: number;
+	includeDistributions?: boolean;
 }
 
 export interface SearchLogsResponse {
@@ -223,6 +217,10 @@ export interface AnalyticsTotals {
 	cacheReadTokens: number;
 	cacheWriteTokens: number;
 	reasoningTokens: number;
+	distributions?: {
+		ttft: Record<string, number>;
+		outputTokensPerSecond: Record<string, number>;
+	};
 }
 
 export interface AnalyticsGroup extends AnalyticsTotals {
