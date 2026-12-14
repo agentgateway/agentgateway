@@ -674,7 +674,11 @@ fn records_completions_to_messages_request_drops() {
 	let wire = serde_json::to_value(request).expect("messages request serializes");
 	assert_eq!(
 		wire["tools"],
-		json!([{"name": "lookup", "input_schema": {"type": "object", "properties": {}}, "strict": true}])
+		json!([{
+			"name": "lookup",
+			"input_schema": {"type": "object", "properties": {}, "additionalProperties": false},
+			"strict": true,
+		}])
 	);
 	assert_eq!(wire.get("thinking"), None);
 	// Only the unsigned reasoning is left out; the call its result answers is still sent.

@@ -949,9 +949,11 @@ pub mod request {
 						out.push(messages::Tool::Custom(messages::CustomTool {
 							name,
 							description,
-							// Messages requires a schema even for a tool that takes no arguments.
-							input_schema: parameters
-								.unwrap_or_else(|| json!({"type": "object", "properties": {}})),
+							// Messages requires a schema even for a tool that takes no arguments, and a strict
+							// tool's schema must forbid additional properties.
+							input_schema: parameters.unwrap_or_else(
+								|| json!({"type": "object", "properties": {}, "additionalProperties": false}),
+							),
 							strict,
 							cache_control: self.cache(cache, || format!("tools[{index}]")),
 						}));
