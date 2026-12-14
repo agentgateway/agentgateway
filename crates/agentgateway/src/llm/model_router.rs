@@ -1257,6 +1257,12 @@ pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 			encode_model_path_segment(target)
 		));
 	}
+	if let Some((prefix, _, operation)) = llm::types::detect::azure_deployment_path(path) {
+		return Some(format!(
+			"{prefix}/openai/deployments/{}/{operation}",
+			encode_model_path_segment(target)
+		));
+	}
 	if path.ends_with(":generateContent")
 		|| path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":countTokens")
@@ -2225,6 +2231,14 @@ mod tests {
 			)
 			.as_deref(),
 			Some("/v1/projects/p/locations/global/publishers/google/models/gemini-2.5-flash:countTokens")
+		);
+	}
+
+	#[test]
+	fn rewrite_path_model_rewrites_azure_deployments() {
+		assert_eq!(
+			rewrite_path_model("/openai/deployments/virtual/chat/completions", "gpt-5").as_deref(),
+			Some("/openai/deployments/gpt-5/chat/completions")
 		);
 	}
 
