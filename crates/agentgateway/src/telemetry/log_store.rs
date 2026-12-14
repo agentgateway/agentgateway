@@ -14,6 +14,7 @@ use tracing::{debug, warn};
 
 use crate::database::DatabaseConfig;
 
+mod analytics;
 mod postgres;
 mod sqlite;
 
@@ -517,6 +518,9 @@ pub struct AnalyticsSummaryRequest {
 	/// range.
 	#[serde(default)]
 	pub bucket_seconds: Option<i64>,
+	/// Include time to first token and output speed histograms in each group and time bucket.
+	#[serde(default)]
+	pub include_distributions: bool,
 }
 
 /// A request to follow the request log as entries complete, oldest first.
@@ -564,11 +568,6 @@ pub enum GroupByField {
 	HttpStatus,
 	/// A logged attribute, named by `key`.
 	Attributes,
-	/// Time to first token histogram; the group value is the bucket's lower bound in milliseconds.
-	/// Requests without a recorded first-token time group under null.
-	Ttft,
-	/// Output tokens per second histogram; the group value is the bucket's lower bound.
-	OutputTokensPerSecond,
 }
 
 pub(crate) const MIGRATIONS_TABLE: &str = "_agentgateway_request_log_migrations";
@@ -579,18 +578,6 @@ pub(crate) const TTFT_BOUNDS_MS: &[i64] = &[
 pub(crate) const OUTPUT_TOKENS_PER_SECOND_BOUNDS: &[i64] = &[
 	0, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 25_000,
 ];
-
-/// A `CASE` labelling each row with the lower bound of the bucket `value` falls in, or NULL when
-/// `value` is NULL.
-pub(crate) fn histogram_bucket_sql(value: &str, bounds: &[i64]) -> String {
-	let mut sql = format!("CASE WHEN {value} IS NULL THEN NULL");
-	for pair in bounds.windows(2) {
-		sql.push_str(&format!(" WHEN {value} < {} THEN '{}'", pair[1], pair[0]));
-	}
-	let last = bounds.last().copied().unwrap_or_default();
-	sql.push_str(&format!(" ELSE '{last}' END"));
-	sql
-}
 
 /// The `AnalyticsTotals` select list, valid in both SQLite and Postgres. Aliases must match the
 /// struct's field names.
@@ -645,6 +632,16 @@ pub struct AnalyticsSummaryResponse {
 	pub filter_options: BTreeMap<String, Vec<String>>,
 }
 
+/// Sparse histograms keyed by bucket lower bound. Missing measurements are excluded.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyticsDistributions {
+	/// Time to first token, in milliseconds.
+	pub ttft: BTreeMap<String, i64>,
+	/// Output speed, in tokens per second.
+	pub output_tokens_per_second: BTreeMap<String, i64>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TailResponse {
@@ -697,6 +694,10 @@ pub struct AnalyticsTotals {
 	pub cache_write_tokens: i64,
 	/// Reasoning tokens (included in `outputTokens`).
 	pub reasoning_tokens: i64,
+	/// Request counts by histogram bucket for these totals, when requested.
+	#[sqlx(skip)]
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub distributions: Option<AnalyticsDistributions>,
 }
 
 impl AnalyticsTotals {
@@ -718,6 +719,7 @@ impl AnalyticsTotals {
 			cache_read_tokens,
 			cache_write_tokens,
 			reasoning_tokens,
+			distributions,
 		} = other;
 		self.requests += requests;
 		self.total_tokens += total_tokens;
@@ -734,6 +736,20 @@ impl AnalyticsTotals {
 		self.cache_read_tokens += cache_read_tokens;
 		self.cache_write_tokens += cache_write_tokens;
 		self.reasoning_tokens += reasoning_tokens;
+		if let Some(counts) = distributions {
+			let sum = self.distributions.get_or_insert_default();
+			for (target, source) in [
+				(&mut sum.ttft, &counts.ttft),
+				(
+					&mut sum.output_tokens_per_second,
+					&counts.output_tokens_per_second,
+				),
+			] {
+				for (bound, count) in source {
+					*target.entry(bound.clone()).or_default() += count;
+				}
+			}
+		}
 	}
 }
 
