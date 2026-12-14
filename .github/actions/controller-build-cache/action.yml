@@ -1,19 +1,15 @@
-name: Controller toolchains
-description: Set up Go and optionally start Kind and prepare Rust for integration tests
+name: Controller Go toolchain
+description: Set up Go and optionally start Kind for integration tests
 
 inputs:
   integration:
-    description: Start Kind and set up the Rust toolchain and build cache
+    description: Start Kind for integration tests
     required: false
     default: "false"
   go-version-file:
     description: File containing the Go toolchain version
     required: false
     default: go.mod
-  save:
-    description: Save the Rust build cache after a successful job
-    required: false
-    default: "false"
 
 runs:
   using: composite
@@ -51,20 +47,8 @@ runs:
       # PRs reuse the default branch's modules, but only postsubmit updates them.
       commit: ${{ github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
 
-  # tools/kind uses Go and the module cache. Overlap cluster startup with Rust setup.
-  - name: Start Kind cluster in background
+  # The pinned tools/kind wrapper needs Go and the module cache.
+  - name: Start Kind cluster
     if: ${{ inputs.integration == 'true' }}
     shell: bash
-    run: |
-      (
-        rc=0
-        KIND_ONLY=true ./controller/test/setup/setup-kind-ci.sh >"$RUNNER_TEMP/kind.log" 2>&1 || rc=$?
-        echo "$rc" >"$RUNNER_TEMP/kind.rc"
-      ) </dev/null >/dev/null 2>&1 &
-
-  - name: Set up Rust build cache
-    if: ${{ inputs.integration == 'true' }}
-    uses: ./.github/actions/rust-build-cache
-    with:
-      cache-key: controller-e2e
-      save: ${{ inputs.save }}
+    run: KIND_ONLY=true timeout 180s ./controller/test/setup/setup-kind-ci.sh

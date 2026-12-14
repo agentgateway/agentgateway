@@ -229,21 +229,21 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - name: Set up controller toolchains
-      uses: ./.github/actions/controller-build-cache
-      with:
-        integration: "true"
-        # Only postsubmit rolls the Rust build cache forward.
-        save: ${{ github.ref == 'refs/heads/main' }}
+    - &controller-toolchains
+      parallel:
+        - name: Set up Go and start Kind
+          uses: ./.github/actions/controller-build-cache
+          with:
+            integration: "true"
+        - name: Set up Rust build cache
+          uses: ./.github/actions/rust-build-cache
+          with:
+            cache-key: controller-e2e
+            # Only the E2E job on main rolls the shared Rust cache forward.
+            save: ${{ github.job == 'controller-e2e' && github.ref == 'refs/heads/main' }}
     - &setup-kind
       name: Setup
-      run: |
-        while [[ ! -s "$RUNNER_TEMP/kind.rc" ]] && (( SECONDS < 180 )); do sleep 0.2; done
-        if ! grep -qx 0 "$RUNNER_TEMP/kind.rc"; then
-          cat "$RUNNER_TEMP/kind.log"
-          exit 1
-        fi
-        ./controller/test/setup/setup-kind-ci.sh
+      run: ./controller/test/setup/setup-kind-ci.sh
     - name: E2E
       run: |
         CGO_ENABLED=0 PERSIST_INSTALL=true go test -trimpath -tags=e2e,agent,disable_pgv -v ./controller/test/e2e
@@ -277,10 +277,7 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - name: Set up controller toolchains
-      uses: ./.github/actions/controller-build-cache
-      with:
-        integration: "true"
+    - *controller-toolchains
     - *setup-kind
     - name: Conformance
       run: |
@@ -331,10 +328,7 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - name: Set up controller toolchains
-      uses: ./.github/actions/controller-build-cache
-      with:
-        integration: "true"
+    - *controller-toolchains
     - *setup-kind
     - name: GIE Conformance
       run: |
