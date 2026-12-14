@@ -22,6 +22,7 @@ import { HomePage } from '@/pages/Home';
 import { KeysPage } from '@/pages/Keys';
 import { LoginPage } from '@/pages/Login';
 import { AnalyticsPage, LogsPage } from '@/pages/Logs';
+import { McpClientSetupPage } from '@/pages/McpClientSetup';
 import { McpPlaygroundPage } from '@/pages/McpPlayground';
 import { McpServersPage } from '@/pages/McpServers';
 import { ModelsPage } from '@/pages/Models';
@@ -168,6 +169,12 @@ const mcpPlaygroundRoute = createRoute({
 	component: McpPlaygroundPage
 });
 
+const mcpClientSetupRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/mcp/client-setup',
+	component: McpClientSetupPage
+});
+
 const trafficListenersRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/traffic/listeners',
@@ -265,6 +272,7 @@ const router = createRouter({
 			mcpGetStartedRoute,
 			mcpServersRoute,
 			mcpPoliciesRoute,
+			mcpClientSetupRoute,
 			mcpPlaygroundRoute,
 			trafficGetStartedRoute,
 			trafficGatewaysRoute,
