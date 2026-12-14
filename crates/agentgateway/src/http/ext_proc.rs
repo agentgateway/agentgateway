@@ -1,4 +1,3 @@
-use std::convert::Infallible;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -44,9 +43,11 @@ const TRACE_POLICY_KIND: &str = "ext_proc";
 const INFERENCE_DESTINATION_HEADER: HeaderName =
 	HeaderName::from_static("x-gateway-destination-endpoint");
 
+type BodyFrame = Result<Frame<Bytes>, Error>;
+
 struct ResponseLoopContext<'a> {
 	response: Option<&'a mut http::Response>,
-	body_tx: &'a mut Sender<Result<Frame<Bytes>, Infallible>>,
+	body_tx: &'a mut Sender<BodyFrame>,
 	fsm: &'a mut ResponseFlowFsm,
 	send_headers: bool,
 	ignore_mode_override: bool,
@@ -55,7 +56,7 @@ struct ResponseLoopContext<'a> {
 
 struct RequestLoopContext<'a> {
 	request: Option<&'a mut http::Request>,
-	body_tx: &'a mut Sender<Result<Frame<Bytes>, Infallible>>,
+	body_tx: &'a mut Sender<BodyFrame>,
 	fsm: &'a mut RequestFlowFsm,
 	send_headers: bool,
 	ignore_mode_override: bool,
@@ -879,14 +880,17 @@ impl ExtProcInstance {
 
 	async fn forward_response_stream_continuation(
 		mut rx: Receiver<ProcessingResponse>,
-		mut tx_chunk: Sender<Result<Frame<Bytes>, Infallible>>,
+		mut tx_chunk: Sender<BodyFrame>,
+		cleanly_closed: Arc<AtomicBool>,
 		response_trailers: Arc<Mutex<Option<http::HeaderMap>>>,
 		send_response_body: bool,
 		send_response_headers: bool,
 	) {
 		loop {
 			let Some(presp) = rx.recv().await else {
-				trace!("done receiving response");
+				if !cleanly_closed.load(Ordering::Relaxed) {
+					let _ = tx_chunk.send(Err(Error::NoMoreResponses)).await;
+				}
 				return;
 			};
 			let response = handle_response_for_response_mutation(
@@ -1322,13 +1326,16 @@ impl ExtProcInstance {
 					request_fsm.enter_streaming_continuation();
 					trace!("spawn body!");
 					let immediate_response = self.request_body_immediate_response.clone();
+					let cleanly_closed = self.cleanly_closed.clone();
 					let request_trailers = request_trailers.clone();
 					// Move remaining body response handling to an async task so we can return
 					// the request to the caller while body chunks continue to flow.
 					tokio::task::spawn(async move {
 						loop {
 							let Some(presp) = rx.recv().await else {
-								trace!("done receiving request");
+								if !cleanly_closed.load(Ordering::Relaxed) {
+									let _ = tx_chunk.send(Err(Error::NoMoreResponses)).await;
+								}
 								return;
 							};
 							if let Some(resp) = to_immediate_response(&presp) {
@@ -1484,7 +1491,7 @@ impl ExtProcInstance {
 
 	async fn forward_body_to_channel(
 		mut body: http::Body,
-		tx_chunk: Sender<Result<Frame<Bytes>, Infallible>>,
+		tx_chunk: Sender<BodyFrame>,
 		body_error_message: &'static str,
 	) -> Result<(), Error> {
 		while let Some(frame) = body
@@ -1503,7 +1510,7 @@ impl ExtProcInstance {
 
 	fn spawn_forward_body_to_channel(
 		body: http::Body,
-		tx_chunk: Sender<Result<Frame<Bytes>, Infallible>>,
+		tx_chunk: Sender<BodyFrame>,
 		body_error_message: &'static str,
 	) {
 		tokio::task::spawn(async move {
@@ -1831,6 +1838,7 @@ impl ExtProcInstance {
 					tokio::task::spawn(Self::forward_response_stream_continuation(
 						rx,
 						tx_chunk,
+						self.cleanly_closed.clone(),
 						response_trailers.clone(),
 						true,
 						send_response_headers,
@@ -1847,6 +1855,7 @@ impl ExtProcInstance {
 					tokio::task::spawn(Self::forward_response_stream_continuation(
 						rx,
 						tx_chunk,
+						self.cleanly_closed.clone(),
 						response_trailers.clone(),
 						true,
 						send_response_headers,
