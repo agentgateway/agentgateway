@@ -5304,7 +5304,72 @@ mod mode_override_guardrails {
 
 // Body stream helper behavior and end-to-end trailer forwarding.
 mod body_streaming_and_trailers {
+	use super::super::BodyStreamDirection;
 	use super::*;
+
+	#[tokio::test]
+	async fn full_duplex_stream_error_aborts_request_body() {
+		assert_stream_error_aborts_body(BodyStreamDirection::Request).await;
+	}
+
+	#[tokio::test]
+	async fn full_duplex_stream_error_aborts_response_body() {
+		assert_stream_error_aborts_body(BodyStreamDirection::Response).await;
+	}
+
+	async fn assert_stream_error_aborts_body(direction: BodyStreamDirection) {
+		struct Processor(mpsc::UnboundedSender<Sender<Result<ProcessingResponse, Status>>>);
+
+		#[async_trait::async_trait]
+		impl Handler for Processor {
+			async fn handle_request_headers(
+				&mut self,
+				_headers: &HttpHeaders,
+				sender: &Sender<Result<ProcessingResponse, Status>>,
+			) -> Result<(), Status> {
+				self.0.send(sender.clone()).unwrap();
+				sender.send(request_header_response(None)).await.unwrap();
+				Ok(())
+			}
+		}
+
+		let (tx, mut rx) = mpsc::unbounded_channel();
+		let processor = ExtProcMock::new(move || Processor(tx.clone()))
+			.spawn()
+			.await;
+		let mut ext_proc = build_ext_proc_request_for_test(processor.address, Default::default());
+		let (input, chunks) = mpsc::channel(1);
+		input.send(Ok::<_, Infallible>("prefix")).await.unwrap();
+		let body = Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(chunks));
+		let mut body = match direction {
+			BodyStreamDirection::Request => {
+				let mut req = http::Request::new(body);
+				ext_proc.mutate_request(&mut req).await.unwrap();
+				req.into_body()
+			},
+			BodyStreamDirection::Response => {
+				let mut req = http::Request::new(Body::empty());
+				ext_proc.mutate_request(&mut req).await.unwrap();
+				let mut resp = http::Response::new(body);
+				ext_proc.mutate_response(&mut resp, None).await.unwrap();
+				resp.into_body()
+			},
+		};
+		let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+		assert_eq!(first, "prefix");
+		let sender = rx.recv().await.unwrap();
+		sender
+			.send(Err(Status::unavailable("processor failed")))
+			.await
+			.unwrap();
+		let next = tokio::time::timeout(Duration::from_secs(5), body.frame())
+			.await
+			.unwrap();
+		assert!(
+			matches!(next, Some(Err(_))),
+			"expected a body error, got {next:?}"
+		);
+	}
 
 	#[tokio::test]
 	async fn buffered_noop_preserves_content_length_and_records_over_http1() {
