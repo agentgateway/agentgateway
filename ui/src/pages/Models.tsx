@@ -1,23 +1,31 @@
-import { Button, Input, InputNumber, Tag } from 'antd';
+import { useMutation } from '@tanstack/react-query';
+import { Button, Input, InputNumber, type MenuProps, Tag } from 'antd';
 import {
 	Activity,
 	ArrowDown,
 	ArrowUp,
 	Boxes,
 	Braces,
+	Check,
+	CircleAlert,
+	CircleCheck,
 	CornerDownRight,
 	Database,
 	FileOutput,
 	FilePenLine,
 	FileText,
 	GitBranch,
+	LoaderCircle,
 	Pencil,
+	Play,
 	Plus,
 	ShieldCheck,
 	Trash2
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import type { ConfigResource } from '@/api/configResourcesApi';
+import { testChatModel } from '@/api/playgroundApi';
 import { CatalogModelSelector } from '@/components/CatalogModelSelector';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import {
@@ -28,6 +36,7 @@ import {
 } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import {
+	ButtonLink,
 	ConfirmDialog,
 	Drawer,
 	EmptyState,
@@ -59,17 +68,23 @@ import type {
 	LocalLLMParams,
 	LocalLLMWeightedRouting
 } from '@/gateway-config';
+import { llmGatewayOrigin } from '@/gatewayUrls';
 import {
 	resetFinishedSaves,
 	useConfigDumpMode,
 	useConfigResourcesByKind,
 	useDeleteConfigResource,
+	useLlmClientAuth,
 	useLoadedRow,
 	useRuntimeInfo,
 	useUpsertConfigResource
 } from '@/hooks';
 import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
-import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
+import {
+	catalogProviderName,
+	isWildcardModelName,
+	selectedConfiguredModelName
+} from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { useModelActivity } from '@/pages/models/ModelActivity';
@@ -82,7 +97,11 @@ import {
 	promptCachingSummary,
 	YamlMappingEditor
 } from '@/pages/models/ModelPolicyEditors';
-import { ModelRoutingPreview, type RoutingUpstream } from '@/pages/models/ModelRoutingPreview';
+import {
+	ModelRoutingPreview,
+	type RoutingUpstream,
+	useModelRoutingPreview
+} from '@/pages/models/ModelRoutingPreview';
 import { ModelTargetCombobox } from '@/pages/models/ModelTargetCombobox';
 import {
 	clearModelSearch,
@@ -199,10 +218,20 @@ function ModelsEditorPage() {
 		providerQuery.isLoading;
 	const error = runtime.error ?? modelQuery.error ?? virtualModelQuery.error ?? providerQuery.error;
 	const upsertResource = useUpsertConfigResource();
+	const endpoint = runtime.data?.config?.endpoints.llm;
+	const sameOrigin = endpoint?.kind === 'sameOrigin';
+	const auth = useLlmClientAuth({ enabled: sameOrigin });
+	const useSession = auth.acceptsSession && !!runtime.data?.user?.canLogout;
+	const testConnection =
+		sameOrigin && auth.readyForTest && (!auth.requiresCredential || useSession)
+			? { baseUrl: llmGatewayOrigin(endpoint), useSession }
+			: undefined;
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
 	const [editing, setEditing] = useState<{
 		previousId?: string;
+		editorKey?: string;
+		row?: ConfigResource;
 		model: LlmModel;
 	} | null>(() => {
 		const provider = providerFromUrl();
@@ -235,6 +264,7 @@ function ModelsEditorPage() {
 					model: structuredClone(hashEditModel)
 				}
 			: null);
+	const editorKey = editing?.editorKey ?? activeEditing?.previousId ?? 'new';
 	const activeVirtualEditing =
 		editingVirtual ??
 		(modelHash?.kind === 'add' && modelHash.type === 'virtual'
@@ -384,11 +414,26 @@ function ModelsEditorPage() {
 		resetFinishedSaves(upsertResource, deleteResource);
 	}
 
-	function saveModel(model: LlmModel, previousId?: string) {
-		if (hybrid) model.id ??= randomUuid();
+	function saveModel(model: LlmModel, afterSave?: () => void) {
+		if (hybrid) model = { ...model, id: model.id ?? editing?.model.id ?? randomUuid() };
 		upsertResource.mutate(
-			{ kind: 'llm.model', value: model, previousId, row: editingRow },
-			{ onSuccess: closeModelEditor }
+			{
+				kind: 'llm.model',
+				value: model,
+				previousId: activeEditing?.previousId,
+				row: editing?.row ?? editingRow
+			},
+			{
+				onSuccess: response => {
+					if (!afterSave) return closeModelEditor();
+					const previousId = modelIdentity(model);
+					setEditing({ model, previousId, editorKey, row: response.resources[0] });
+					clearModelSearch();
+					setModelHashState({ kind: 'edit', modelId: previousId });
+					setModelHash({ kind: 'edit', modelId: previousId }, 'replace');
+					afterSave();
+				}
+			}
 		);
 	}
 
@@ -464,7 +509,7 @@ function ModelsEditorPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
+			{saved && !activeEditing ? <StatusBanner state="ok" title="Configuration saved" /> : null}
 
 			<Panel>
 				{isLoading ? (
@@ -642,7 +687,7 @@ function ModelsEditorPage() {
 			)}
 			{activeEditing ? (
 				<ModelEditor
-					key={activeEditing.previousId ?? 'new'}
+					key={editorKey}
 					previousId={activeEditing.previousId}
 					initial={activeEditing.model}
 					databaseBacked={editingDatabaseModel}
@@ -658,6 +703,7 @@ function ModelsEditorPage() {
 					saving={saving}
 					saveError={saveError}
 					onCancel={closeModelEditor}
+					testConnection={testConnection}
 					onSave={saveModel}
 				/>
 			) : null}
@@ -740,10 +786,11 @@ function ModelEditor(props: {
 	saving: boolean;
 	saveError?: string | null;
 	onCancel: () => void;
-	onSave: (model: LlmModel, previousId?: string) => void;
+	testConnection?: { baseUrl: string; useSession: boolean };
+	onSave: (model: LlmModel, afterSave?: () => void) => void;
 }) {
 	const [form, setForm] = useState(() => modelFormFrom(props.initial));
-	const [initialForm] = useState(form);
+	const [initialForm, setInitialForm] = useState(form);
 	const {
 		source,
 		model,
@@ -819,6 +866,19 @@ function ModelEditor(props: {
 		'LocalLLMModels'
 	]);
 	const preview = merged.value;
+	const reference = providerReferenceName(preview?.provider ?? null);
+	const sharedProvider = reference
+		? props.providers.find(item => item.name === reference)
+		: undefined;
+	const provider = sharedProvider?.provider ?? preview?.provider;
+	const providerParams = sharedProvider?.params ?? model.params;
+	const formats =
+		provider && typeof provider === 'object' && 'custom' in provider
+			? provider.custom.formats
+			: undefined;
+	const { testConnection } = props;
+	const [testAfterSave, setTestAfterSave] = useState(true);
+	const chatTest = useMutation({ mutationFn: testChatModel });
 	const providerSelected = Boolean(model.provider);
 
 	function update(patch: Partial<ModelForm>) {
@@ -874,7 +934,14 @@ function ModelEditor(props: {
 	}
 
 	function save() {
-		if (validateModel()) props.onSave(preview ?? model, props.previousId);
+		if (!validateModel()) return;
+		const value = preview ?? model;
+		if (!testAfterSave || !testRequest) return props.onSave(value);
+		chatTest.reset();
+		props.onSave(value, () => {
+			setInitialForm(form);
+			chatTest.mutate(testRequest);
+		});
 	}
 
 	function providerEditor(section: 'provider' | 'credentials') {
@@ -936,21 +1003,57 @@ function ModelEditor(props: {
 		? catalogProviderName(model.provider, props.providers)
 		: null;
 	const routed = preview?.name ? preview : model;
-	const routingPreview = (
-		<ModelRoutingPreview
-			match={routed.name}
-			upstream={routingUpstream(routed, props.providers)}
-			provider={catalogProvider}
-			configuredModels={props.otherModels
-				.filter(
-					other =>
-						!isWildcardModelName(other.name) &&
-						JSON.stringify(other.provider) === JSON.stringify(model.provider)
-				)
-				.map(other => other.name)}
-			onCustomize={exposeMode === 'custom' ? undefined : () => setExposeMode('custom')}
-		/>
-	);
+	const routing = useModelRoutingPreview({
+		match: routed.name,
+		upstream: routingUpstream(routed, props.providers),
+		provider: catalogProvider,
+		bedrockRegion:
+			provider === 'bedrock' && !providerParams?.bedrockEndpointPreference?.startsWith('mantle')
+				? providerParams?.awsRegion
+				: undefined,
+		configuredModels: props.otherModels
+			.filter(
+				other =>
+					!isWildcardModelName(other.name) &&
+					JSON.stringify(other.provider) === JSON.stringify(model.provider)
+			)
+			.map(other => other.name),
+		onCustomize: exposeMode === 'custom' ? undefined : () => setExposeMode('custom')
+	});
+	const routingPreview = <ModelRoutingPreview {...routing} />;
+	const requested = routing.example.trim();
+	const readyToSave = reached >= 3;
+	const testRequest =
+		readyToSave &&
+		testConnection &&
+		requested &&
+		!isWildcardModelName(requested) &&
+		!preview?.matches?.length &&
+		(!formats?.length || formats.some(format => format.type === 'completions')) &&
+		(!routing.wildcard ||
+			(!props.takenNames.includes(requested) &&
+				selectedConfiguredModelName(requested, [...props.otherModels, routed]) === routed.name))
+			? { ...testConnection, model: requested, disableReasoning: routing.disableReasoning }
+			: null;
+	const dirty = JSON.stringify(form) !== JSON.stringify(initialForm);
+	const justSaved = !chatTest.isIdle && !dirty;
+	const currentTest = chatTest.variables?.model === requested;
+	const testing = chatTest.isPending || Boolean(testAfterSave && testRequest && props.saving);
+	const target = routing.wildcard ? ` (${requested})` : '';
+	const testLabel = `Save and test${target}`;
+	const saveMenu: MenuProps = {
+		selectable: true,
+		selectedKeys: [testAfterSave ? 'test' : 'save'],
+		items: [
+			{ key: 'test', label: testLabel, icon: <Check size={15} opacity={testAfterSave ? 1 : 0} /> },
+			{
+				key: 'save',
+				label: 'Save model',
+				icon: <Check size={15} opacity={testAfterSave ? 0 : 1} />
+			}
+		],
+		onClick: ({ key }) => setTestAfterSave(key === 'test')
+	};
 
 	const modelFields = (
 		<>
@@ -1083,7 +1186,7 @@ function ModelEditor(props: {
 		<Drawer
 			title={props.previousId ? 'Edit model' : 'Add model'}
 			onClose={props.onCancel}
-			dirty={JSON.stringify(form) !== JSON.stringify(initialForm)}
+			dirty={dirty}
 			saving={props.saving}
 			error={props.saveError}
 			raw={{
@@ -1098,20 +1201,70 @@ function ModelEditor(props: {
 				empty: makeEmptyModel()
 			}}
 			footer={requestClose => (
-				<ConfigDiffSaveActions
-					allowHybridWrite={props.databaseBacked}
-					resourceDiff={{
-						original: props.previousId ? modelConfigForDisplay(props.initial) : {},
-						modified: modelConfigForDisplay(preview)
-					}}
-					diffTitle="Model resource diff"
-					saveLabel="Save model"
-					saveDisabled={reached < 3}
-					saving={props.saving}
-					onCancel={requestClose}
-					onSave={save}
-					beforeDiff={validateModel}
-				/>
+				<div className="model-save-actions">
+					{testing || (justSaved && currentTest) ? (
+						<div role="status" className="model-test-status">
+							{testing ? (
+								<>
+									<LoaderCircle size={16} className="spin" />
+									{props.saving ? 'Saving…' : `Testing ${chatTest.variables?.model}…`}
+								</>
+							) : chatTest.isError ? (
+								<>
+									<CircleAlert size={16} color="var(--bad)" />
+									<span style={{ color: 'var(--bad)' }}>
+										Saved. Test failed: {chatTest.error.message}
+									</span>
+								</>
+							) : (
+								<>
+									<CircleCheck size={16} color="var(--ok)" />
+									<span style={{ color: 'var(--ok)' }}>Connection successful.</span>
+								</>
+							)}
+						</div>
+					) : null}
+					{justSaved ? (
+						<div className="button-row">
+							{currentTest && chatTest.isSuccess ? (
+								<ButtonLink
+									to="/llm/playground"
+									search={{
+										model: routed.name,
+										specificModel: routing.wildcard ? requested : undefined
+									}}
+									icon={<Play size={15} />}
+								>
+									Open playground
+								</ButtonLink>
+							) : testRequest ? (
+								<Button disabled={testing} onClick={() => chatTest.mutate(testRequest)}>
+									{currentTest && chatTest.isError ? 'Retry test' : 'Test'}
+									{target}
+								</Button>
+							) : null}
+							<Button type="primary" onClick={props.onCancel}>
+								Done
+							</Button>
+						</div>
+					) : (
+						<ConfigDiffSaveActions
+							allowHybridWrite={props.databaseBacked}
+							resourceDiff={{
+								original: props.previousId ? modelConfigForDisplay(props.initial) : {},
+								modified: modelConfigForDisplay(preview)
+							}}
+							diffTitle="Model resource diff"
+							saveLabel={testRequest && testAfterSave ? testLabel : 'Save model'}
+							saveMenu={testRequest ? saveMenu : undefined}
+							saveDisabled={!readyToSave || testing}
+							saving={props.saving}
+							onCancel={requestClose}
+							onSave={save}
+							beforeDiff={validateModel}
+						/>
+					)}
+				</div>
 			)}
 		>
 			{fixedAndTransformed ? (

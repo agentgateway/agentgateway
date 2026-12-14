@@ -563,6 +563,49 @@ td.row-actions > * + * {
 	padding: 18px 20px;
 }
 
+.model-save-actions {
+	width: 100%;
+	min-width: 0;
+	flex-wrap: wrap;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 12px;
+}
+
+.model-save-actions > .button-row {
+	min-width: 0;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.model-save-actions .ant-btn {
+	max-width: 100%;
+	height: auto;
+	min-height: 32px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.model-test-status {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-right: auto;
+	min-width: 0;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.model-test-status svg {
+	flex-shrink: 0;
+}
+
+.model-test-status span {
+	max-height: 100px;
+	overflow: auto;
+}
+
 .drawer-save-error {
 	position: sticky;
 	bottom: -20px;
