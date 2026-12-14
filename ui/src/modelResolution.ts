@@ -69,7 +69,7 @@ export function wildcardResolvedSuffix(targetModel: string, wildcardName: string
 	return targetModel.startsWith(prefix) ? targetModel.slice(prefix.length) : targetModel;
 }
 
-export function selectedConfiguredModelName(concreteModel: string, models: LlmModel[]) {
+export function selectedConfiguredModelName(concreteModel: string, models: { name: string }[]) {
 	const exact = models.find(model => model.name === concreteModel);
 	if (exact) return exact.name;
 	const wildcard = models

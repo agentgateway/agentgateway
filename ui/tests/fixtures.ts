@@ -379,13 +379,53 @@ export function xdsDump(models: DumpModel[] = xdsDumpModels()): StoresDump {
 	};
 }
 
+async function mockAnalyticsSummary(route: Route) {
+	const now = new Date('2025-01-01T00:00:00.000Z');
+	await json(route, {
+		timeRange: {
+			from: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+			to: now.toISOString()
+		},
+		bucketSeconds: 900,
+		buckets: [
+			{
+				start: new Date(now.getTime() - 15 * 60 * 1000).toISOString(),
+				group: { requestModel: 'resilient' },
+				errors: 0,
+				durationMs: 3500,
+				inputTokens: 120,
+				outputTokens: 220,
+				totalTokens: 340,
+				cost: 0.0042,
+				requests: 7
+			}
+		],
+		groups: [
+			{
+				group: { requestModel: 'resilient' },
+				errors: 0,
+				durationMs: 3500,
+				inputTokens: 120,
+				outputTokens: 220,
+				totalTokens: 340,
+				cost: 0.0042,
+				requests: 7
+			}
+		]
+	});
+}
+
 export async function mockXdsGateway(page: Page, dump: StoresDump = xdsDump()) {
 	const writeRequests: string[] = [];
 	page.on('request', request => {
+		const path = new URL(request.url()).pathname;
+		if (request.method() === 'POST' && path === '/api/logs/analytics/summary') return;
 		if (request.method() !== 'GET' && request.method() !== 'HEAD') {
-			writeRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+			writeRequests.push(`${request.method()} ${path}`);
 		}
 	});
+
+	await page.route('**/api/logs/analytics/summary', mockAnalyticsSummary);
 
 	await page.route('**/api/runtime', async route => {
 		await json(route, {
@@ -741,37 +781,7 @@ ${Array.from({ length: 24 }, (_, index) => `/workspace/path-${index + 1}`).join(
 		});
 	});
 
-	await page.route('**/api/logs/analytics/summary', async route => {
-		const now = new Date('2025-01-01T00:00:00.000Z');
-		await json(route, {
-			timeRange: {
-				from: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
-				to: now.toISOString()
-			},
-			bucketSeconds: 900,
-			buckets: [
-				{
-					start: new Date(now.getTime() - 15 * 60 * 1000).toISOString(),
-					group: { requestModel: 'resilient' },
-					inputTokens: 120,
-					outputTokens: 220,
-					totalTokens: 340,
-					cost: 0.0042,
-					requests: 7
-				}
-			],
-			groups: [
-				{
-					group: { requestModel: 'resilient' },
-					inputTokens: 120,
-					outputTokens: 220,
-					totalTokens: 340,
-					cost: 0.0042,
-					requests: 7
-				}
-			]
-		});
-	});
+	await page.route('**/api/logs/analytics/summary', mockAnalyticsSummary);
 
 	await page.route('**/api/logs/analytics/token-usage', async route => {
 		await json(route, {
