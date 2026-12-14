@@ -91,14 +91,6 @@ pub fn router(
 		model_catalog,
 	};
 	let router = Router::new()
-		// OIDC intercepts this path to start login; without OIDC, return to the UI.
-		.route(
-			"/api/auth/login",
-			get(|base_path: Option<Extension<UiBasePath>>| async move {
-				Redirect::to(&format!("{}/ui", ui_base_path(base_path.as_deref())))
-			}),
-		)
-		.route("/api/runtime", get(get_runtime))
 		.route("/api/config", get(get_config).post(write_config))
 		.route(
 			"/api/config/raw",
@@ -114,6 +106,18 @@ pub fn router(
 			"/api/config/resources/{kind}/{id}",
 			put(update_config_resource).delete(delete_config_resource),
 		)
+		.route_layer(axum::middleware::from_fn_with_state(
+			cfg.config_reload_status.clone(),
+			wait_for_reload,
+		))
+		// OIDC intercepts this path to start login; without OIDC, return to the UI.
+		.route(
+			"/api/auth/login",
+			get(|base_path: Option<Extension<UiBasePath>>| async move {
+				Redirect::to(&format!("{}/ui", ui_base_path(base_path.as_deref())))
+			}),
+		)
+		.route("/api/runtime", get(get_runtime))
 		// Legacy path
 		.route("/cel", axum::routing::post(handle_cel))
 		.route("/api/cel", axum::routing::post(handle_cel))
@@ -150,6 +154,49 @@ pub fn router(
 			authorize_route,
 		))
 		.with_state(app)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigWriteOptions {
+	#[serde(default)]
+	wait_for_reload: bool,
+}
+
+/// Config writes return after persistence unless the caller opts into ?waitForReload=true.
+async fn wait_for_reload(
+	State(status): State<Arc<crate::ConfigReloadStatus>>,
+	request: axum::extract::Request,
+	next: axum::middleware::Next,
+) -> Result<Response, ErrorResponse> {
+	use axum::http::Method;
+	if !matches!(
+		*request.method(),
+		Method::POST | Method::PUT | Method::DELETE
+	) || request.uri().query().is_none()
+	{
+		return Ok(next.run(request).await);
+	}
+	let Query(options) = Query::<ConfigWriteOptions>::try_from_uri(request.uri())
+		.map_err(|e| ErrorResponse::Status(StatusCode::BAD_REQUEST, e.to_string()))?;
+	let response = next.run(request).await;
+	if options.wait_for_reload && response.status().is_success() {
+		match tokio::time::timeout(Duration::from_secs(30), status.request_reload()).await {
+			Ok(Ok(())) => (),
+			Ok(Err(error)) => {
+				return Err(ErrorResponse::String(format!(
+					"Configuration saved, but reload failed: {error}"
+				)));
+			},
+			Err(_) => {
+				return Err(ErrorResponse::Status(
+					StatusCode::GATEWAY_TIMEOUT,
+					"Configuration saved, but timed out waiting for reload".into(),
+				));
+			},
+		}
+	}
+	Ok(response)
 }
 
 #[derive(Clone, Default)]

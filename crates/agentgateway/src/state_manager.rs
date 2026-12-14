@@ -191,6 +191,9 @@ impl LocalClient {
 							}
 						}
 					}
+					_ = lc.config.config_reload_status.reload_requested() => {
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+					}
 					changed = resource_changes.changed() => {
 						if changed.is_err() {
 							break;
@@ -233,6 +236,9 @@ impl LocalClient {
 			let mut retry_at = None;
 			loop {
 				tokio::select! {
+					_ = lc.config.config_reload_status.reload_requested() => {
+						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
+					}
 					changed = resource_changes.changed() => {
 						if changed.is_err() {
 							break;
@@ -332,6 +338,9 @@ impl LocalClient {
 		retry_at: &mut Option<tokio::time::Instant>,
 	) -> PreviousState {
 		debug!("Config dependency changed, reloading...");
+		// Only acknowledge writes that completed before we start reading the config.
+		let status = &self.config.config_reload_status;
+		let waiters = std::mem::take(&mut *status.waiters.lock().unwrap());
 		let result = self.reload_config(prev.clone()).await;
 		*retry_at = match &result {
 			Err(e) if e.chain().any(|c| c.is::<sqlx::Error>()) => {
@@ -339,7 +348,8 @@ impl LocalClient {
 			},
 			_ => None,
 		};
-		match result {
+		let outcome = result.as_ref().map(|_| ()).map_err(ToString::to_string);
+		let next = match result {
 			Ok(nxt) => {
 				self.metrics.config_synchronized.set(1);
 				debug!("Config reloaded successfully");
@@ -347,14 +357,15 @@ impl LocalClient {
 			},
 			Err(e) => {
 				self.metrics.config_synchronized.set(0);
-				self
-					.config
-					.config_reload_status
-					.record_failure(e.to_string());
+				status.record_failure(e.to_string());
 				error!("Failed to reload config: {}", e);
 				prev
 			},
+		};
+		for waiter in waiters {
+			let _ = waiter.send(outcome.clone());
 		}
+		next
 	}
 }
 
@@ -763,9 +774,17 @@ frontendPolicies:
 			metrics,
 		};
 
-		// The initial successful load starts with no recorded error.
-		let prev = local_client
-			.reload_config(PreviousState::default())
+		let router = crate::ui::router(
+			config.clone(),
+			local_client.model_catalog.clone(),
+			None,
+			local_client.resource_manager.clone(),
+			&crate::ui::EMPTY_ASSETS_DIR,
+		);
+		local_client
+			.run_with_watch_options(
+				crate::util::WatchFilesOptions::default().debounce(Duration::from_secs(60)),
+			)
 			.await
 			.unwrap();
 		assert!(config.config_reload_status.last_error().is_none());
@@ -773,24 +792,27 @@ frontendPolicies:
 		// A rejected reload records its error alongside the config_synchronized metric.
 		let invalid = local_config("invalid").replace("'\"invalid\"'", "'('");
 		fs_err::tokio::write(&path, invalid).await.unwrap();
-		let _ = local_client
-			.reload_config_after_change(prev.clone(), &mut None)
-			.await;
-		assert!(
-			config
-				.config_reload_status
-				.last_error()
-				.is_some_and(|e| !e.is_empty()),
-			"rejected reload should record its error"
-		);
+		let error = tokio::time::timeout(
+			Duration::from_secs(5),
+			config.config_reload_status.request_reload(),
+		)
+		.await
+		.unwrap()
+		.unwrap_err();
+		assert!(!error.is_empty());
+		assert_eq!(config.config_reload_status.last_error(), Some(error));
 
-		// A subsequent successful reload clears the error.
-		fs_err::tokio::write(&path, local_config("second"))
-			.await
+		// The write should recover the live config before the file watcher fires.
+		use tower::ServiceExt;
+		let request = axum::extract::Request::post("/api/config/raw?waitForReload=true")
+			.header("content-type", "application/yaml")
+			.body(axum::body::Body::from(local_config("second")))
 			.unwrap();
-		let _ = local_client
-			.reload_config_after_change(prev, &mut None)
-			.await;
+		let response = tokio::time::timeout(Duration::from_secs(5), router.oneshot(request))
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(response.status(), axum::http::StatusCode::OK);
 		assert!(config.config_reload_status.last_error().is_none());
 	}
 }
