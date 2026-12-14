@@ -156,9 +156,12 @@ where
 		_ => return Err(Error::UnsupportedEncoding),
 	};
 
-	Ok(axum_core::body::Body::from_stream(ReaderStream::new(
-		decoder,
-	)))
+	// Each decoded chunk consumes cooperative budget, so consumers that discard data still yield.
+	let stream = ReaderStream::new(decoder).then(|chunk| async move {
+		tokio::task::consume_budget().await;
+		chunk
+	});
+	Ok(axum_core::body::Body::from_stream(stream))
 }
 
 /// Buffer and decompress within the attached body deadline, limiting decoded bytes.
