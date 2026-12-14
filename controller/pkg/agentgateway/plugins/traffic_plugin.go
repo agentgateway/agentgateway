@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/google/cel-go/cel"
@@ -1084,6 +1085,8 @@ func processOIDCPolicy(
 			errs = append(errs, err)
 		} else if secret, ok := data[key]; !ok {
 			errs = append(errs, fmt.Errorf("oidc client secret %v found, but doesn't contain %q key", client.SecretRef.Name, key))
+		} else if !utf8.Valid(secret) {
+			errs = append(errs, fmt.Errorf("oidc client secret %v key %q is not valid UTF-8", client.SecretRef.Name, key))
 		} else {
 			p.ClientSecret = string(secret)
 		}
@@ -1160,8 +1163,11 @@ func processBasicAuthenticationPolicy(
 			d, ok := data[key]
 			if !ok {
 				errs = append(errs, fmt.Errorf("basic authentication secret %v found, but doesn't contain %q key", s.Name, key))
+			} else if !utf8.Valid(d) {
+				errs = append(errs, fmt.Errorf("basic authentication secret %v key %q is not valid UTF-8", s.Name, key))
+			} else {
+				p.HtpasswdContent = string(d)
 			}
-			p.HtpasswdContent = string(d)
 		}
 	}
 	if len(ba.Users) > 0 {
@@ -1268,6 +1274,10 @@ func processAPIKeyAuthenticationPolicy(
 			trimmed := bytes.TrimSpace(v)
 			if len(trimmed) == 0 {
 				errs = append(errs, fmt.Errorf("%s %v contains invalid key %v: empty value", s.kind, s.name, k))
+				continue
+			}
+			if !utf8.Valid(trimmed) {
+				errs = append(errs, fmt.Errorf("%s %v contains invalid key %v: not valid UTF-8", s.kind, s.name, k))
 				continue
 			}
 			var ke APIKeyEntry
