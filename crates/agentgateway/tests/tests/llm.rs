@@ -2292,6 +2292,12 @@ async fn llm_remote_ratelimit_response(#[case] check_requests: bool) {
 	// Envoy's advisory selection keeps the first descriptor on a remaining-count tie.
 	// Retry-After must instead wait for every denied window, and an earlier allowed
 	// request check must not overwrite either set of denial headers.
+	let denied_by: Vec<_> = res
+		.headers()
+		.get_all("x-ratelimit-denied-by")
+		.iter()
+		.collect();
+	assert_eq!(denied_by, ["tokens", "spend"]);
 	assert_eq!(
 		json!({
 			"status": res.status().as_u16(),
