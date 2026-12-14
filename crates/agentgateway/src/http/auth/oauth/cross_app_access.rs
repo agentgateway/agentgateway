@@ -1,23 +1,26 @@
-use std::collections::BTreeMap;
-
 use tracing::warn;
 
 #[cfg(feature = "schema")]
 use super::TokenCacheConfig;
 use super::cache::InMemoryTokenCache;
+use super::grant::{self, GrantChain, GrantEndpoint, GrantPolicy, GrantProfile};
 use super::{
-	GrantRedemption, OAuthClientAuth, OAuthGrantType, OAuthTokenExchangeAuth, OAuthTokenType,
-	TokenSpec, default_token_cache, deserialize_token_cache, proto_token_type,
-	token_cache_from_proto,
+	OAuthClientAuth, OAuthTokenExchangeAuth, OAuthTokenType, TokenSpec, default_token_cache,
+	deserialize_token_cache, proto_token_type, token_cache_from_proto,
 };
 use crate::http::auth::AuthorizationLocation;
 use crate::http::oauth::TOKEN_TYPE_ACCESS;
-use crate::types::agent::{
-	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
-};
-use crate::types::agent_xds::{Diagnostics, authorization_location, resolve_simple_reference};
+use crate::types::agent::SimpleBackendReferenceWithPoliciesAndPath;
+use crate::types::agent_xds::{Diagnostics, authorization_location};
 use crate::types::proto::{ProtoError, agent};
 use crate::{apply, schema, schema_enum};
+
+const POLICY: GrantPolicy = GrantPolicy {
+	name: "crossAppAccess",
+	issuer_field: "identityProvider",
+	redeemer_field: "resourceAuthorizationServer",
+	grant_token_type: OAuthTokenType::IdJag,
+};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(from = "CrossAppAccessAuthConfig")]
@@ -107,25 +110,24 @@ impl CrossAppAccessProfile {
 	fn is_default(&self) -> bool {
 		*self == Self::default()
 	}
+}
 
-	pub(super) fn requested_token_type(self) -> Option<OAuthTokenType> {
-		match self {
-			Self::IdJag => Some(OAuthTokenType::IdJag),
-			Self::IdentityChaining => None,
+impl From<CrossAppAccessProfile> for GrantProfile {
+	fn from(profile: CrossAppAccessProfile) -> Self {
+		match profile {
+			CrossAppAccessProfile::IdJag => Self::IdJag,
+			CrossAppAccessProfile::IdentityChaining => Self::IdentityChaining,
 		}
 	}
+}
 
-	pub(super) fn issued_token_type(self) -> OAuthTokenType {
-		match self {
-			Self::IdJag => OAuthTokenType::IdJag,
-			Self::IdentityChaining => OAuthTokenType::Jwt,
-		}
-	}
+impl TryFrom<GrantProfile> for CrossAppAccessProfile {
+	type Error = String;
 
-	pub(super) fn grant_name(self) -> &'static str {
-		match self {
-			Self::IdJag => "id-jag",
-			Self::IdentityChaining => "identity chaining jwt grant",
+	fn try_from(profile: GrantProfile) -> Result<Self, Self::Error> {
+		match profile {
+			GrantProfile::IdJag => Ok(Self::IdJag),
+			GrantProfile::IdentityChaining => Ok(Self::IdentityChaining),
 		}
 	}
 }
@@ -174,97 +176,38 @@ impl From<CrossAppAccessAuthConfig> for CrossAppAccessAuth {
 			subject_token,
 			cache,
 		} = config;
-		let CrossAppAccessEndpoint {
-			target,
-			path,
-			client_auth,
-		} = identity_provider;
 		let CrossAppAccessSubjectToken { source, token_type } = subject_token.unwrap_or_default();
-		let redemption_scopes = access_token_scopes.unwrap_or_else(|| scopes.clone());
-		// An ID-JAG carries the protected resource, so it is requested from the IdP. Identity
-		// Chaining names the protected resource when the grant is redeemed (draft §2.4.1).
-		let (grant_resources, redemption_resources) = match profile {
-			CrossAppAccessProfile::IdJag => (resources, Vec::new()),
-			CrossAppAccessProfile::IdentityChaining => (Vec::new(), resources),
-		};
-		let grant_redemption = resource_authorization_server.into_grant_redemption(
-			profile,
-			redemption_scopes,
-			redemption_resources,
-		);
-		let oauth = OAuthTokenExchangeAuth {
-			target,
-			path,
-			grant_type: OAuthGrantType::TokenExchange,
-			subject_token: TokenSpec { source, token_type },
-			actor_token: None,
-			audiences: vec![audience],
+		let oauth = GrantChain {
+			profile: profile.into(),
+			issuer: identity_provider.into(),
+			redeemer: resource_authorization_server.into(),
+			audience,
+			resources,
 			scopes,
-			resources: grant_resources,
-			requested_token_type: profile.requested_token_type(),
-			client_auth: Some(client_auth),
-			additional_params: BTreeMap::new(),
-			grant_redemption: Some(grant_redemption),
-			authorization_location: AuthorizationLocation::default(),
+			access_token_scopes,
+			subject_token: TokenSpec { source, token_type },
 			cache,
-		};
+		}
+		.into_token_exchange();
 		Self { oauth }
 	}
 }
 
 impl CrossAppAccessAuth {
 	pub(crate) fn validate_load(&self) -> Result<(), String> {
-		if self.audience().is_empty() {
-			return Err("crossAppAccess audience must not be empty".into());
-		}
-		match (self.profile(), &self.oauth.subject_token.token_type) {
-			(_, OAuthTokenType::IdJag) => {
-				return Err("crossAppAccess subjectToken tokenType id-jag is not supported".into());
-			},
-			(CrossAppAccessProfile::IdentityChaining, OAuthTokenType::IdToken) => {
-				warn!(
-					"crossAppAccess identityChaining usually needs subjectToken.tokenType {TOKEN_TYPE_ACCESS}"
-				);
-			},
-			_ => {},
-		}
-		self.validate_endpoint_paths()?;
-		self.warn_on_unreachable_access_token_scopes();
-		self.oauth.validate_load()
-	}
-
-	// Warn because the IdP may grant scopes beyond those requested.
-	// TODO(mk): Use Diagnostics to attach the warning to its source resource.
-	fn warn_on_unreachable_access_token_scopes(&self) {
-		if self.oauth.scopes.is_empty() {
-			return;
-		}
-		let unreachable = self
-			.grant_redemption()
-			.scopes
-			.iter()
-			.filter(|scope| !self.oauth.scopes.contains(scope))
-			.map(String::as_str)
-			.collect::<Vec<_>>();
-		if !unreachable.is_empty() {
+		if self.profile() == CrossAppAccessProfile::IdentityChaining
+			&& self.oauth.subject_token.token_type == OAuthTokenType::IdToken
+		{
 			warn!(
-				scopes = unreachable.join(" "),
-				"crossAppAccess accessTokenScopes not in scopes; expect invalid_scope"
+				"crossAppAccess identityChaining usually needs subjectToken.tokenType {TOKEN_TYPE_ACCESS}"
 			);
 		}
-	}
-
-	pub(super) fn audience(&self) -> &str {
-		self
-			.oauth
-			.audiences
-			.first()
-			.map(String::as_str)
-			.unwrap_or_default()
+		grant::validate_load(&self.oauth, &POLICY)
 	}
 
 	pub(super) fn profile(&self) -> CrossAppAccessProfile {
-		self.grant_redemption().profile
+		CrossAppAccessProfile::try_from(grant::grant_redemption(&self.oauth).profile)
+			.expect("cross app access only builds its own profiles")
 	}
 
 	pub(in crate::http::auth) fn oauth_token_exchange(&self) -> &OAuthTokenExchangeAuth {
@@ -272,76 +215,37 @@ impl CrossAppAccessAuth {
 	}
 
 	fn config_for_serialize(&self) -> Result<CrossAppAccessAuthConfig, String> {
-		let grant_redemption = self.grant_redemption();
-		let client_auth = self
-			.oauth
-			.client_auth
-			.as_ref()
-			.ok_or_else(|| "cross app access identity provider must have client auth".to_string())?;
-		let redemption_client_auth = grant_redemption
-			.client_auth
-			.as_ref()
-			.expect("cross app access grant redemption always has client auth");
-		let audience = match self.oauth.audiences.as_slice() {
-			[audience] => audience.clone(),
-			audiences => {
-				return Err(format!(
-					"cross app access auth must have exactly one audience, got {}",
-					audiences.len()
-				));
-			},
-		};
-
-		Ok(CrossAppAccessAuthConfig {
-			identity_provider: CrossAppAccessEndpoint {
-				target: self.oauth.target.clone(),
-				path: self.oauth.path.clone(),
-				client_auth: client_auth.clone(),
-			},
-			resource_authorization_server: CrossAppAccessEndpoint {
-				target: grant_redemption.target.clone(),
-				path: grant_redemption.path.clone(),
-				client_auth: redemption_client_auth.clone(),
-			},
+		let GrantChain {
+			profile,
+			issuer,
+			redeemer,
 			audience,
-			profile: grant_redemption.profile,
+			resources,
+			scopes,
+			access_token_scopes,
+			subject_token,
+			cache,
+		} = GrantChain::from_token_exchange(&self.oauth, &POLICY)?;
+		Ok(CrossAppAccessAuthConfig {
+			identity_provider: CrossAppAccessEndpoint::try_from_grant_endpoint(
+				issuer,
+				"identity provider",
+			)?,
+			resource_authorization_server: CrossAppAccessEndpoint::try_from_grant_endpoint(
+				redeemer,
+				"resource authorization server",
+			)?,
+			audience,
+			profile: profile.try_into()?,
 			subject_token: Some(CrossAppAccessSubjectToken {
-				source: self.oauth.subject_token.source.clone(),
-				token_type: self.oauth.subject_token.token_type.clone(),
+				source: subject_token.source,
+				token_type: subject_token.token_type,
 			}),
-			resources: match grant_redemption.profile {
-				CrossAppAccessProfile::IdJag => self.oauth.resources.clone(),
-				CrossAppAccessProfile::IdentityChaining => grant_redemption.resources.clone(),
-			},
-			scopes: self.oauth.scopes.clone(),
-			access_token_scopes: (grant_redemption.scopes != self.oauth.scopes)
-				.then(|| grant_redemption.scopes.clone()),
-			cache: self.oauth.cache.clone(),
+			resources,
+			scopes,
+			access_token_scopes,
+			cache,
 		})
-	}
-
-	fn validate_endpoint_paths(&self) -> Result<(), String> {
-		if !self.oauth.path.is_empty() && !self.oauth.path.starts_with('/') {
-			return Err(format!(
-				"crossAppAccess.identityProvider.path {:?} must start with /",
-				self.oauth.path
-			));
-		}
-		let redemption_path = &self.grant_redemption().path;
-		if !redemption_path.is_empty() && !redemption_path.starts_with('/') {
-			return Err(format!(
-				"crossAppAccess.resourceAuthorizationServer.path {redemption_path:?} must start with /"
-			));
-		}
-		Ok(())
-	}
-
-	fn grant_redemption(&self) -> &GrantRedemption {
-		self
-			.oauth
-			.grant_redemption
-			.as_ref()
-			.expect("cross app access always has a grant redemption")
 	}
 
 	pub(crate) fn from_proto(
@@ -410,44 +314,41 @@ impl CrossAppAccessEndpoint {
 		diagnostics: &mut Diagnostics,
 	) -> Result<Self, ProtoError> {
 		let t = t.ok_or(ProtoError::MissingRequiredField)?;
-		let token_endpoint = t
-			.token_endpoint
-			.as_ref()
-			.ok_or(ProtoError::MissingRequiredField)?;
-		let client_auth = t
-			.client_auth
-			.ok_or(ProtoError::MissingRequiredField)?
-			.try_into()?;
-		let policies =
-			crate::types::agent_xds::backend_policies_from_proto(&t.inline_policies, diagnostics)?;
+		if t.client_auth.is_none() {
+			return Err(ProtoError::MissingRequiredField);
+		}
+		let endpoint = GrantEndpoint::from_proto(
+			t.token_endpoint.as_ref(),
+			t.token_endpoint_path,
+			t.client_auth,
+			&t.inline_policies,
+			diagnostics,
+		)?;
+		Self::try_from_grant_endpoint(endpoint, "endpoint").map_err(ProtoError::Generic)
+	}
+
+	fn try_from_grant_endpoint(endpoint: GrantEndpoint, name: &str) -> Result<Self, String> {
+		let GrantEndpoint {
+			target,
+			path,
+			client_auth,
+		} = endpoint;
+		let client_auth =
+			client_auth.ok_or_else(|| format!("cross app access {name} must have client auth"))?;
 		Ok(Self {
-			target: SimpleBackendReferenceWithPoliciesAndPath {
-				target: SimpleBackendReferenceWithPolicies {
-					target: std::sync::Arc::new(resolve_simple_reference(Some(token_endpoint))),
-					policies,
-				},
-				path: None,
-			},
-			path: t.token_endpoint_path.unwrap_or_default(),
+			target,
+			path,
 			client_auth,
 		})
 	}
+}
 
-	fn into_grant_redemption(
-		self,
-		profile: CrossAppAccessProfile,
-		scopes: Vec<String>,
-		resources: Vec<String>,
-	) -> GrantRedemption {
-		GrantRedemption {
-			profile,
-			target: self.target,
-			path: self.path,
-			client_auth: Some(self.client_auth),
-			audiences: Vec::new(),
-			scopes,
-			resources,
-			additional_params: BTreeMap::new(),
+impl From<CrossAppAccessEndpoint> for GrantEndpoint {
+	fn from(endpoint: CrossAppAccessEndpoint) -> Self {
+		Self {
+			target: endpoint.target,
+			path: endpoint.path,
+			client_auth: Some(endpoint.client_auth),
 		}
 	}
 }

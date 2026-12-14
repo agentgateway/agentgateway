@@ -2477,7 +2477,7 @@ fn private_key_jwt_serialization_omits_unset_optional_headers() {
 		requested_token_type: Some(TOKEN_TYPE_ID_JAG.to_string()),
 		..Default::default()
 	},
-	"only supported by local backendAuth.crossAppAccess"
+	"only supported by backendAuth.crossAppAccess"
 )]
 #[case::invalid_subject_token_type(
 	proto::OAuthTokenExchange {

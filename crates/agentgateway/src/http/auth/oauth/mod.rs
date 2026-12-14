@@ -30,6 +30,7 @@ mod cache;
 pub(crate) mod client_auth;
 mod client_credentials;
 mod cross_app_access;
+mod grant;
 mod transport;
 
 use cache::InMemoryTokenCache;
@@ -37,6 +38,7 @@ pub use client_auth::{OAuthClientAuth, OAuthClientAuthMethod, PrivateKeyJwt};
 pub use client_credentials::OAuthClientCredentialsAuth;
 pub(super) use client_credentials::apply_client_credentials;
 pub use cross_app_access::{CrossAppAccessAuth, CrossAppAccessProfile};
+use grant::GrantProfile;
 pub(crate) use transport::FetchError;
 
 /// Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token
@@ -117,7 +119,7 @@ pub struct OAuthTokenExchangeAuth {
 struct GrantRedemption {
 	/// Determines which grant the first exchange may return.
 	#[serde(skip)]
-	profile: CrossAppAccessProfile,
+	profile: GrantProfile,
 	/// Backend serving the grant redemption token endpoint and policies used when connecting to it.
 	#[serde(flatten)]
 	target: SimpleBackendReferenceWithPoliciesAndPath,
@@ -240,14 +242,23 @@ impl OAuthTokenExchangeAuth {
 				));
 			}
 		}
-		if self.requested_token_type == Some(OAuthTokenType::IdJag) {
+		if let Some(grant) = self
+			.requested_token_type
+			.as_ref()
+			.and_then(GrantProfile::for_grant_token_type)
+		{
 			if self.grant_redemption.is_none() {
-				return Err(
-					"requested_token_type id-jag is only supported by backendAuth.crossAppAccess".into(),
-				);
+				return Err(format!(
+					"requested_token_type {} is only supported by {}",
+					grant.grant_name(),
+					grant.policy()
+				));
 			}
 			if self.audiences.is_empty() {
-				return Err("requested_token_type id-jag requires at least one audience".into());
+				return Err(format!(
+					"requested_token_type {} requires at least one audience",
+					grant.grant_name()
+				));
 			}
 		}
 
@@ -303,10 +314,15 @@ impl OAuthTokenExchangeAuth {
 			)?),
 			_ => None,
 		};
-		if requested_token_type == Some(OAuthTokenType::IdJag) {
-			return Err(ProtoError::Generic(
-				"requested_token_type id-jag is only supported by local backendAuth.crossAppAccess".into(),
-			));
+		if let Some(grant) = requested_token_type
+			.as_ref()
+			.and_then(GrantProfile::for_grant_token_type)
+		{
+			return Err(ProtoError::Generic(format!(
+				"requested_token_type {} is only supported by {}",
+				grant.grant_name(),
+				grant.policy()
+			)));
 		}
 
 		let client_auth = t.client_auth.map(OAuthClientAuth::try_from).transpose()?;
@@ -824,11 +840,16 @@ impl TokenExchangeClient {
 				})
 			})
 			.transpose()?;
-		// An ID-JAG is a grant for an authorization server, never a backend credential.
-		if requested_token_type == Some(OAuthTokenType::IdJag) {
+		// A grant is for an authorization server, never a backend credential.
+		if let Some(grant) = requested_token_type
+			.as_ref()
+			.and_then(GrantProfile::for_grant_token_type)
+		{
 			return Err(
 				BackendAuthError::local(anyhow::anyhow!(
-					"requested token type id-jag is only supported by crossAppAccess"
+					"requested token type {} is only supported by {}",
+					grant.grant_name(),
+					grant.policy()
 				))
 				.into(),
 			);
@@ -882,21 +903,26 @@ pub(super) async fn apply_token_exchange(
 	Ok(explicit)
 }
 
-pub(super) async fn apply_identity_assertion(
+/// Requests a grant and redeems it for the backend access token, for a token exchange built
+/// from a [`grant::GrantChain`].
+pub(super) async fn apply_authorization_grant(
 	inputs: &Arc<crate::ProxyInputs>,
-	auth: &CrossAppAccessAuth,
+	oauth: &OAuthTokenExchangeAuth,
 	req: &mut Request,
 ) -> Result<bool, ProxyError> {
-	let oauth = auth.oauth_token_exchange();
 	let client = PolicyClient::new(inputs.clone()).with_parent(req);
 
-	trace!(audience = %auth.audience(), profile = ?auth.profile(), "performing cross app access exchange");
+	let profile = grant::grant_redemption(oauth).profile;
+	trace!(audiences = ?oauth.audiences, ?profile, "performing authorization grant exchange");
 	let access_token = fetch_token(&client, oauth, oauth.build_exchange_request(req)?)
 		.await
 		.map_err(FetchError::into_proxy_error)?;
 
 	let explicit = oauth.insert_exchanged_token(req, access_token.expose_secret())?;
-	trace!("attached cross app access exchanged access token");
+	trace!(
+		?profile,
+		"attached authorization grant exchanged access token"
+	);
 	Ok(explicit)
 }
 

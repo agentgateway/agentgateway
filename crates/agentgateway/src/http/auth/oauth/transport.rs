@@ -8,9 +8,10 @@ use serde::Deserialize;
 use tracing::{debug, warn};
 use url::form_urlencoded;
 
+use super::grant::GrantProfile;
 use super::{
-	CrossAppAccessProfile, ExchangeRequest, GrantRedemption, OAuthClientAuth,
-	OAuthClientCredentialsAuth, OAuthGrantType, OAuthTokenExchangeAuth, OAuthTokenType,
+	ExchangeRequest, GrantRedemption, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthGrantType,
+	OAuthTokenExchangeAuth, OAuthTokenType,
 };
 use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
@@ -139,12 +140,12 @@ impl TokenResponse {
 		})
 	}
 
-	fn into_grant(self, profile: CrossAppAccessProfile) -> Result<AuthorizationGrant, FetchError> {
+	fn into_grant(self, profile: GrantProfile) -> Result<AuthorizationGrant, FetchError> {
 		self.check_grant(profile)?;
 		Ok(AuthorizationGrant(non_empty(self.access_token)?))
 	}
 
-	fn check_grant(&self, profile: CrossAppAccessProfile) -> Result<(), FetchError> {
+	fn check_grant(&self, profile: GrantProfile) -> Result<(), FetchError> {
 		let issued = self.issued_token_type.as_deref().ok_or_else(|| {
 			BackendAuthError::credential_provider(anyhow!(
 				"token exchange response missing issued_token_type"
@@ -153,8 +154,7 @@ impl TokenResponse {
 		check_issued_token_type(issued, &profile.issued_token_type())?;
 		match self.token_type.as_deref() {
 			Some(token_type) if token_type.eq_ignore_ascii_case("N_A") => Ok(()),
-			// Accept missing `token_type` for compatibility with existing ID-JAG issuers.
-			None if profile == CrossAppAccessProfile::IdJag => Ok(()),
+			None if profile.allows_missing_token_type() => Ok(()),
 			None => Err(
 				BackendAuthError::credential_provider(anyhow!(
 					"token exchange response missing token_type for {}",
@@ -197,15 +197,17 @@ impl TokenResponse {
 				);
 			},
 		}
-		if self
+		if let Some(grant) = self
 			.issued_token_type
 			.as_deref()
 			.and_then(OAuthTokenType::from_urn)
-			== Some(OAuthTokenType::IdJag)
+			.as_ref()
+			.and_then(GrantProfile::for_grant_token_type)
 		{
 			return Err(
 				BackendAuthError::credential_provider(anyhow!(
-					"token exchange returned an id-jag, which is not a backend credential"
+					"token exchange returned an {}, which is not a backend credential",
+					grant.grant_name()
 				))
 				.into(),
 			);
@@ -398,7 +400,7 @@ pub(super) async fn request_grant(
 	client: &PolicyClient,
 	endpoint: &ConfiguredTokenEndpoint<'_>,
 	req: &ExchangeRequest,
-	profile: CrossAppAccessProfile,
+	profile: GrantProfile,
 ) -> Result<AuthorizationGrant, FetchError> {
 	send_via_backend(client, endpoint, req)
 		.await?
