@@ -784,6 +784,7 @@ test('XDS mode lists models from the config dump as read-only', async ({ page })
 	await expect(row('default/tiered.llm')).toContainText('1 rule, fallback');
 	await expect(row('default/tiered.llm')).toContainText('gpt-4o, llama');
 	await expect(row('default/resilient.llm')).toContainText('Failover');
+	await expect(row('default/resilient.llm').getByRole('link')).toHaveText('7');
 	await expect(row('default/resilient.llm')).toContainText('default/resilient/backend.llm');
 
 	await page.getByRole('button', { name: 'View smart' }).click();

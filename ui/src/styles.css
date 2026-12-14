@@ -3920,6 +3920,31 @@ details summary {
 	font-weight: 700;
 }
 
+.model-activity {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--primary-strong);
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.model-activity:hover {
+	text-decoration: underline;
+}
+
+.model-activity-details {
+	display: grid;
+	grid-template-columns: auto auto;
+	gap: 3px 20px;
+	font-variant-numeric: tabular-nums;
+}
+
+.model-activity-details strong {
+	text-align: right;
+}
+
 .model-name-pattern {
 	color: var(--muted);
 	font-size: 13px;

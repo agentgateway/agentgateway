@@ -4,9 +4,11 @@ import { Eye } from 'lucide-react';
 import { Drawer, EmptyState, Panel, Tooltip, YamlBlock } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { DumpModel, VirtualModelRouting } from '@/gateway-admin';
+import { ModelActivity, useModelActivity } from '@/pages/models/ModelActivity';
 import { routeBackendLabel } from '@/pages/traffic/TrafficConfigDumpPanel';
 
 export function DumpModelsView(props: { models: DumpModel[] }) {
+	const activity = useModelActivity(props.models);
 	const [selectedKey, setSelectedKey] = useStickyQueryParam('model');
 	const selectedModel = props.models.find(model => model.key === selectedKey);
 
@@ -61,6 +63,17 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 									}
 								},
 								{ title: 'Listener', dataIndex: 'listenerKey' },
+								...(activity
+									? [
+											{
+												title: 'Last 24h',
+												key: 'activity',
+												render: (_: unknown, model: DumpModel) => (
+													<ModelActivity name={model.name} data={activity.get(model.name)} />
+												)
+											}
+										]
+									: []),
 								{
 									key: 'actions',
 									onHeaderCell: () => ({ 'aria-label': 'Actions' }),

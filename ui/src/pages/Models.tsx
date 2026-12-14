@@ -69,6 +69,7 @@ import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
+import { ModelActivity, useModelActivity } from '@/pages/models/ModelActivity';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
 	HeaderModifierEditor,
@@ -246,6 +247,8 @@ function ModelsEditorPage() {
 		deleting?.kind === 'model' ? 'llm.model' : 'llm.virtualModel',
 		deleting?.id
 	);
+	const activityModels = useMemo(() => [...models, ...virtualModels], [models, virtualModels]);
+	const activity = useModelActivity(activityModels);
 	const modelRows: ModelRow[] = [
 		...(modelResources ?? []).map(({ source, value }) => ({
 			kind: 'model' as const,
@@ -482,6 +485,20 @@ function ModelsEditorPage() {
 											/>
 										)
 								},
+								...(activity
+									? [
+											{
+												title: 'Last 24h',
+												key: 'activity',
+												render: (_: unknown, row: ModelRow) => (
+													<ModelActivity
+														name={row.model.name}
+														data={activity.get(row.model.name)}
+													/>
+												)
+											}
+										]
+									: []),
 								{
 									key: 'actions',
 									align: 'right',
