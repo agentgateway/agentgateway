@@ -1,0 +1,159 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/codex-sub-agent.json
+info:
+  model: us.openai.gpt-5.6-luna
+  input:
+    - type: message
+      id: msg_developer
+      role: developer
+      content:
+        - type: input_text
+          text: You are Codex.
+    - type: message
+      id: msg_user
+      role: user
+      content:
+        - type: input_text
+          text: Probe the tools.
+    - type: function_call
+      status: completed
+      id: fc_spawn
+      namespace: collaboration
+      name: spawn_agent
+      arguments: "{\"task_name\":\"probe\"}"
+      call_id: call_spawn
+    - type: function_call_output
+      id: fco_spawn
+      call_id: call_spawn
+      output: aborted
+    - type: message
+      id: msg_child
+      role: developer
+      content:
+        - type: input_text
+          text: You are now a newly spawned child agent.
+    - type: agent_message
+      id: amsg_task
+      author: /root
+      recipient: /root/probe
+      content:
+        - type: input_text
+          text: "Message Type: NEW_TASK\nPayload:\n"
+        - type: encrypted_content
+          encrypted_content: Probe the tools and report back.
+  tools:
+    - type: namespace
+      name: collaboration
+      description: Sub-agents.
+      tools:
+        - type: function
+          name: spawn_agent
+          description: Spawn an agent.
+          strict: false
+          parameters:
+            type: object
+            properties: {}
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "developer",
+        "content": [
+          {
+            "type": "text",
+            "text": "You are Codex."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Probe the tools."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_spawn",
+            "function": {
+              "name": "collaboration__spawn_agent",
+              "arguments": "{\"task_name\":\"probe\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "aborted",
+        "tool_call_id": "call_spawn"
+      },
+      {
+        "role": "developer",
+        "content": [
+          {
+            "type": "text",
+            "text": "You are now a newly spawned child agent."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Message Type: NEW_TASK\nPayload:\n"
+          },
+          {
+            "type": "text",
+            "text": "Probe the tools and report back."
+          }
+        ]
+      }
+    ],
+    "model": "us.openai.gpt-5.6-luna",
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "collaboration__spawn_agent",
+          "description": "Sub-agents.\n\nSpawn an agent.",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          },
+          "strict": false
+        }
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "us.openai.gpt-5.6-luna",
+    "provider": "openai",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "developer",
+        "content": "You are Codex."
+      },
+      {
+        "role": "user",
+        "content": "Probe the tools."
+      },
+      {
+        "role": "developer",
+        "content": "You are now a newly spawned child agent."
+      }
+    ]
+  }
+}

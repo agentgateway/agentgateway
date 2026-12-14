@@ -62,6 +62,36 @@ fn typed_decisions_request(
 		.map_err(|err| crate::AIError::RequestParsing(crate::InputFormat::Decisions, err))
 }
 
+fn typed_responses_request(
+	request: &crate::types::responses::Request,
+) -> Result<crate::types::responses::typed::CreateResponse, crate::AIError> {
+	use serde_json::Value;
+
+	let mut request = serde_json::to_value(request).map_err(crate::AIError::RequestMarshal)?;
+	if let Some(items) = request.get_mut("input").and_then(Value::as_array_mut) {
+		for item in items {
+			// Codex's multi-agent `agent_message` items have no Responses equivalent.
+			if item.get("type").and_then(Value::as_str) != Some("agent_message") {
+				continue;
+			}
+			let content: Vec<Value> = item
+				.get_mut("content")
+				.and_then(Value::as_array_mut)
+				.map(std::mem::take)
+				.unwrap_or_default()
+				.into_iter()
+				.filter_map(|part| {
+					let text = part.get("text").or_else(|| part.get("encrypted_content"))?;
+					Some(serde_json::json!({"type": "input_text", "text": text}))
+				})
+				.collect();
+			*item = serde_json::json!({"type": "message", "role": "user", "content": content});
+		}
+	}
+	serde_json::from_value(request)
+		.map_err(|err| crate::AIError::RequestParsing(crate::InputFormat::Responses, err))
+}
+
 /// Google and SystemOne take text-only question instructions, so JSON parts are rendered as text
 /// and image parts are rejected.
 fn decisions_text_instructions(
