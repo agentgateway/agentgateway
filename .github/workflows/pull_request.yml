@@ -180,7 +180,17 @@ jobs:
         GORACE: atexit_sleep_ms=0
         # Linking is heavy, make it smaller
         GOFLAGS: -ldflags=-s
-      run: go test -race ./...
+      run: |
+        flags=()
+        # Keep full race instrumentation on main. The CRD tests spend much
+        # of their time in CEL compilation and YAML parsing under -race.
+        if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+          flags+=(-gcflags=github.com/google/cel-go/...=-race=false -gcflags=go.yaml.in/yaml/...=-race=false)
+        fi
+        # Start the slow packages first. Go deduplicates matches from ./...
+        go test -race "${flags[@]}" ./controller/test/helm ./controller/api/tests \
+          ./controller/pkg/agentgateway/translator ./controller/pkg/agentgateway/plugins \
+          ./controller/test/deployer ./...
 
   controller-lint:
     runs-on: blacksmith-4vcpu-ubuntu-2404
