@@ -5,28 +5,56 @@
       "kind": "server",
       "attributes": [
         {
+          "name": "agw.endpoint",
+          "type": "string"
+        },
+        {
+          "name": "agw.gateway",
+          "type": "string"
+        },
+        {
+          "name": "agw.inferencepool.selected_endpoint",
+          "type": "string"
+        },
+        {
+          "name": "agw.jwt.sub",
+          "type": "string"
+        },
+        {
+          "name": "agw.listener",
+          "type": "string"
+        },
+        {
+          "name": "agw.protocol",
+          "type": "string"
+        },
+        {
+          "name": "agw.reason",
+          "type": "string"
+        },
+        {
+          "name": "agw.retry.attempt",
+          "type": "int"
+        },
+        {
+          "name": "agw.route",
+          "type": "string"
+        },
+        {
+          "name": "agw.route_rule",
+          "type": "string"
+        },
+        {
+          "name": "agw.src.identity",
+          "type": "string"
+        },
+        {
           "name": "client.address",
-          "type": "string"
-        },
-        {
-          "name": "duration",
-          "type": "string"
-        },
-        {
-          "name": "endpoint",
           "type": "string"
         },
         {
           "name": "error.type",
           "type": "string"
-        },
-        {
-          "name": "gateway",
-          "type": "string"
-        },
-        {
-          "name": "grpc.status",
-          "type": "int"
         },
         {
           "name": "http.request.method",
@@ -37,39 +65,15 @@
           "type": "int"
         },
         {
-          "name": "inferencepool.selected_endpoint",
-          "type": "string"
-        },
-        {
-          "name": "jwt.sub",
-          "type": "string"
-        },
-        {
-          "name": "listener",
-          "type": "string"
-        },
-        {
           "name": "network.protocol.version",
           "type": "string"
         },
         {
-          "name": "protocol",
+          "name": "rpc.status_code",
           "type": "string"
         },
         {
-          "name": "reason",
-          "type": "string"
-        },
-        {
-          "name": "retry.attempt",
-          "type": "int"
-        },
-        {
-          "name": "route",
-          "type": "string"
-        },
-        {
-          "name": "route_rule",
+          "name": "rpc.system.name",
           "type": "string"
         },
         {
@@ -79,22 +83,6 @@
         {
           "name": "server.port",
           "type": "int"
-        },
-        {
-          "name": "span.id",
-          "type": "string"
-        },
-        {
-          "name": "src.identity",
-          "type": "string"
-        },
-        {
-          "name": "tls.sni",
-          "type": "string"
-        },
-        {
-          "name": "trace.id",
-          "type": "string"
         },
         {
           "name": "url.path",
@@ -122,6 +110,10 @@
         },
         {
           "name": "agw.ai.time_to_first_token",
+          "type": "double"
+        },
+        {
+          "name": "agw.ai.usage.audio_seconds",
           "type": "double"
         },
         {
@@ -229,11 +221,11 @@
           "type": "string"
         },
         {
-          "name": "gen_ai.usage.audio_seconds",
-          "type": "double"
+          "name": "gen_ai.usage.audio.input_tokens",
+          "type": "int"
         },
         {
-          "name": "gen_ai.usage.cache_creation.input_tokens",
+          "name": "gen_ai.usage.audio.output_tokens",
           "type": "int"
         },
         {
@@ -241,7 +233,11 @@
           "type": "int"
         },
         {
-          "name": "gen_ai.usage.input_audio_tokens",
+          "name": "gen_ai.usage.cache_write.input_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.image.output_tokens",
           "type": "int"
         },
         {
@@ -249,20 +245,28 @@
           "type": "int"
         },
         {
-          "name": "gen_ai.usage.output_audio_tokens",
-          "type": "int"
-        },
-        {
-          "name": "gen_ai.usage.output_image_tokens",
-          "type": "int"
-        },
-        {
           "name": "gen_ai.usage.output_tokens",
           "type": "int"
         },
         {
-          "name": "gen_ai.usage.reasoning_tokens",
+          "name": "gen_ai.usage.reasoning.output_tokens",
           "type": "int"
+        },
+        {
+          "name": "agw.mcp.error.code",
+          "type": "int"
+        },
+        {
+          "name": "agw.mcp.error.message",
+          "type": "string"
+        },
+        {
+          "name": "agw.mcp.resource.type",
+          "type": "string"
+        },
+        {
+          "name": "agw.mcp.target",
+          "type": "string"
         },
         {
           "name": "gen_ai.prompt.name",
@@ -273,19 +277,7 @@
           "type": "string"
         },
         {
-          "name": "mcp.error.code",
-          "type": "int"
-        },
-        {
-          "name": "mcp.error.message",
-          "type": "string"
-        },
-        {
           "name": "mcp.method.name",
-          "type": "string"
-        },
-        {
-          "name": "mcp.resource.type",
           "type": "string"
         },
         {
@@ -297,31 +289,27 @@
           "type": "string"
         },
         {
-          "name": "mcp.target",
-          "type": "string"
-        },
-        {
-          "name": "a2a.context.id",
-          "type": "string"
-        },
-        {
-          "name": "a2a.method",
-          "type": "string"
-        },
-        {
-          "name": "a2a.response.error_code",
-          "type": "int"
-        },
-        {
-          "name": "a2a.response.outcome",
-          "type": "string"
-        },
-        {
-          "name": "a2a.result.kind",
+          "name": "a2a.method.name",
           "type": "string"
         },
         {
           "name": "a2a.task.state",
+          "type": "string"
+        },
+        {
+          "name": "agw.a2a.response.error_code",
+          "type": "int"
+        },
+        {
+          "name": "agw.a2a.response.outcome",
+          "type": "string"
+        },
+        {
+          "name": "agw.a2a.result.kind",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.conversation.id",
           "type": "string"
         },
         {

@@ -46,12 +46,13 @@ use crate::store::{
 	BackendPolicies, FrontendPolices, GatewayPolicies, LLMRequestPolicies, LLMResponsePolicies,
 	ResponsePolicy, RoutePath,
 };
-use crate::telemetry::log;
 use crate::telemetry::log::{
 	AsyncLog, DropOnLog, RequestLog, SpanWriteOnDrop, SpanWriter, TraceSampler,
 };
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallLabels, OutboundCallSubtype};
+use crate::telemetry::semconv::OtelAttributeNames;
 use crate::telemetry::trc::TraceParent;
+use crate::telemetry::{log, semconv};
 use crate::transport::stream::{Extension, Socket, TCPConnectionInfo, TLSConnectionInfo};
 use crate::types::local::InternalBackend;
 use crate::types::{backend, frontend};
@@ -3452,6 +3453,14 @@ async fn send_backend_call(
 				"http.path",
 				http::get_path_and_query(call.req.uri()).to_owned(),
 			));
+			if let Some(attempt) = log.retry_attempt
+				&& log.cel.otel_attribute_names != OtelAttributeNames::Legacy
+			{
+				span.add_attribute(KeyValue::new(
+					semconv::attribute::HTTP_REQUEST_RESEND_COUNT,
+					i64::from(attempt),
+				));
+			}
 			span.inject_context(&mut call.req);
 			span
 		})

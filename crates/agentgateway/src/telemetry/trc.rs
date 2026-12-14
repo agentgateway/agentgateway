@@ -13,7 +13,12 @@ pub use traceparent::TraceParent;
 use crate::cel;
 use crate::telemetry::log::{CelLoggingExecutor, LoggingFields, RequestLog};
 use crate::telemetry::otlp::{OtlpProcessor, Traces};
+use crate::telemetry::semconv;
+use crate::telemetry::semconv::attribute::{AGW_DURATION, AGW_ERROR, AGW_SPAN_ID, AGW_TRACE_ID};
 use crate::types::agent::TracingConfig;
+
+const SPAN_EXCLUDED_ATTRIBUTES: [&str; 5] =
+	["error", AGW_ERROR, AGW_TRACE_ID, AGW_SPAN_ID, AGW_DURATION];
 
 #[derive(Clone, Debug)]
 pub struct Tracer {
@@ -238,13 +243,6 @@ impl Tracer {
 		protocol_span_name: Option<&str>,
 		attrs: &[(&str, Option<ValueBag<'v>>)],
 	) {
-		let mut attributes = attrs
-			.iter()
-			.filter(|(k, _)| !self.fields.has(k))
-			.filter(|(k, _)| *k != "error")
-			.filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
-			.map(|(k, v)| KeyValue::new(Key::new(k.to_string()), to_otel(v)))
-			.collect_vec();
 		let Some(out_span) = request.outgoing_span.as_ref() else {
 			return;
 		};
@@ -257,21 +255,39 @@ impl Tracer {
 		let start = request.start.as_system_time();
 		let end = end.as_system_time();
 
-		attributes.reserve(self.fields.add.len());
+		let names = request.cel.otel_attribute_names;
+		let mut base = attrs
+			.iter()
+			.filter(|(k, _)| !self.fields.has_otel(k))
+			.cloned()
+			.collect_vec();
+		semconv::apply_otel_attributes(names, &mut base);
+		let mut attributes = base
+			.iter()
+			.filter(|(k, _)| !SPAN_EXCLUDED_ATTRIBUTES.contains(k))
+			.filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
+			.map(|(k, v)| KeyValue::new(Key::new(k.to_string()), to_otel(v)))
+			.collect_vec();
 
 		// To avoid lifetime issues need to store the expression before we give it to ValueBag reference.
 		// TODO: we could allow log() to take a list of borrows and then a list of OwnedValueBag
 		let raws = cel_exec.eval(&self.fields.add);
 		let mut span_name = None;
-		for (k, v) in raws {
+		let mut additions = Vec::with_capacity(raws.len());
+		for (k, v) in &raws {
 			if k == "span.name"
 				&& let Some(serde_json::Value::String(s)) = v
 			{
-				span_name = Some(s);
-			} else if let Some(eval) = v.as_ref().map(ValueBag::capture_serde1) {
-				attributes.push(KeyValue::new(Key::new(k.to_string()), to_otel(&eval)));
+				span_name = Some(s.clone());
+			} else if let Some(v) = v {
+				additions.push((k.as_ref(), Some(ValueBag::capture_serde1(v))));
 			}
 		}
+		semconv::apply_otel_attributes(names, &mut additions);
+		attributes.extend(additions.iter().filter_map(|(k, v)| {
+			v.as_ref()
+				.map(|v| KeyValue::new(Key::new(k.to_string()), to_otel(v)))
+		}));
 
 		let span_name = span_name.unwrap_or_else(|| {
 			protocol_span_name.map(str::to_owned).unwrap_or_else(|| {
@@ -659,6 +675,7 @@ mod tests {
 			metric_fields: MetricFields::default(),
 			standard_attributes: LoggingFields::default(),
 			database_fields: LoggingFields::default(),
+			otel_attribute_names: Default::default(),
 		};
 		let mut registry = Registry::default();
 		let metrics = Arc::new(Metrics::new(

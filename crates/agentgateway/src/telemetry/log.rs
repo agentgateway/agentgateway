@@ -107,22 +107,22 @@ impl<'a> HttpSemconvAttributes<'a> {
 			.reserve(1 + usize::from(self.server_port.is_some()) + usize::from(self.url_query.is_some()));
 
 		for (key, value) in &mut *attributes {
-			*key = semconv::http_attribute(key);
 			match *key {
-				semconv::attribute::CLIENT_ADDRESS => {
+				"src.addr" => {
 					*value = Some(self.client_address.as_str().into());
 				},
-				semconv::attribute::SERVER_ADDRESS => {
+				"http.host" => {
 					*value = self.server_address.map(Into::into);
 				},
-				semconv::attribute::URL_PATH => {
+				"http.path" => {
 					*value = self.url_path.map(Into::into);
 				},
-				semconv::attribute::NETWORK_PROTOCOL_VERSION => {
+				"http.version" => {
 					*value = self.network_protocol_version.map(Into::into);
 				},
 				_ => {},
 			}
+			*key = semconv::http_attribute(key);
 		}
 
 		attributes.push((semconv::attribute::URL_SCHEME, Some(self.url_scheme.into())));
@@ -419,6 +419,7 @@ pub struct Config {
 	pub format: crate::LoggingFormat,
 	/// Optional request log database sink.
 	pub database: Option<crate::database::DatabaseConfig>,
+	pub otel_attribute_names: semconv::OtelAttributeNames,
 }
 
 #[derive(serde::Serialize, Default, Clone, Debug)]
@@ -523,6 +524,29 @@ impl LoggingFields {
 	pub fn has(&self, k: &str) -> bool {
 		(!self.remove.is_empty() && self.remove.contains(k)) || self.add.contains_key(k)
 	}
+
+	pub fn has_otel(&self, k: &str) -> bool {
+		if self.remove.is_empty() && self.add.is_empty() {
+			return false;
+		}
+		self.has(k) || semconv::latest_attribute(k).is_some_and(|latest| self.has(latest))
+	}
+}
+
+fn rename_otel_log_attributes<'a>(
+	names: semconv::OtelAttributeNames,
+	duration: Duration,
+	attributes: &mut Vec<(&'a str, Option<ValueBag<'a>>)>,
+) {
+	if names == semconv::OtelAttributeNames::Legacy {
+		return;
+	}
+	semconv::apply_otel_attributes(names, attributes);
+	for (key, value) in attributes {
+		if *key == semconv::attribute::AGW_DURATION && value.is_some() {
+			*value = Some(duration.as_secs_f64().into());
+		}
+	}
 }
 
 fn json_value_to_value_bag(v: &Value) -> ValueBag<'_> {
@@ -588,6 +612,7 @@ pub struct CelLogging {
 	pub standard_attributes: LoggingFields,
 	pub database_fields: LoggingFields,
 	pub metric_fields: MetricFields,
+	pub otel_attribute_names: semconv::OtelAttributeNames,
 }
 
 pub struct CelLoggingExecutor<'a> {
@@ -758,6 +783,7 @@ impl CelLogging {
 			standard_attributes,
 			database_fields: LoggingFields::default(),
 			metric_fields: metrics.metric_fields,
+			otel_attribute_names: cfg.otel_attribute_names,
 		}
 	}
 
@@ -781,6 +807,7 @@ impl CelLogging {
 			standard_attributes,
 			database_fields,
 			metric_fields,
+			otel_attribute_names: _,
 		} = self;
 		let mut executor = if inputs.req.is_none() && inputs.source_context.is_some() {
 			// TCP case: use new_tcp_logger
@@ -2323,6 +2350,7 @@ impl Drop for DropOnLog {
 					.is_some_and(|span| span.is_sampled());
 
 			let needs_otel = trace_needs_otel || passes_otlp_filter || use_otel_stdout;
+			let otel_names = log.cel.otel_attribute_names;
 			let http_semconv = (needs_otel && !is_tcp).then(|| HttpSemconvAttributes::new(&log));
 
 			let mut otel_kv = needs_otel.then(|| {
@@ -2361,7 +2389,11 @@ impl Drop for DropOnLog {
 					&& trc::should_export_span(t.filter.as_deref(), &cel_exec.executor)
 					&& let Ok(mut spans) = log.trace_spans.lock()
 				{
-					for buffered_span in spans.drain(..) {
+					for mut buffered_span in spans.drain(..) {
+						semconv::apply_span_attributes(
+							log.cel.otel_attribute_names,
+							&mut buffered_span.attributes,
+						);
 						t.processor.emit(buffered_span.into_span_data());
 					}
 				}
@@ -2375,15 +2407,18 @@ impl Drop for DropOnLog {
 					.clone();
 				otlp_kv.reserve(cel_exec.otlp_fields.add.len());
 				for (k, v) in &mut otlp_kv {
-					if cel_exec.otlp_fields.has(k) {
+					if cel_exec.otlp_fields.has_otel(k) {
 						*v = None;
 					}
 				}
+				rename_otel_log_attributes(otel_names, duration, &mut otlp_kv);
 				let otlp_raws = cel_exec.eval_otlp_additions();
-				for (k, v) in &otlp_raws {
-					let eval = v.as_ref().map(json_value_to_value_bag);
-					otlp_kv.push((k, eval));
-				}
+				let mut additions = otlp_raws
+					.iter()
+					.map(|(k, v)| (k.as_ref(), v.as_ref().map(json_value_to_value_bag)))
+					.collect_vec();
+				semconv::apply_otel_attributes(otel_names, &mut additions);
+				otlp_kv.extend(additions);
 				otel.emit(level, "request", &otlp_kv);
 			}
 
@@ -2415,15 +2450,18 @@ impl Drop for DropOnLog {
 						stdout_kv.reserve(fields.add.len());
 
 						for (k, v) in &mut stdout_kv {
-							if fields.has(k) {
+							if fields.has_otel(k) {
 								*v = None;
 							}
 						}
+						rename_otel_log_attributes(otel_names, duration, &mut stdout_kv);
 
-						for (k, v) in &raws {
-							let eval = v.as_ref().map(json_value_to_value_bag);
-							stdout_kv.push((k, eval));
-						}
+						let mut additions = raws
+							.iter()
+							.map(|(k, v)| (k.as_ref(), v.as_ref().map(json_value_to_value_bag)))
+							.collect_vec();
+						semconv::apply_otel_attributes(otel_names, &mut additions);
+						stdout_kv.extend(additions);
 
 						agent_core::telemetry::log(level, "request", &stdout_kv);
 					} else {
@@ -2696,14 +2734,14 @@ fn otlp_log_record(level: &str, kv: &[(&str, Option<ValueBag<'_>>)]) -> ProtoLog
 		let Some(v) = v else { continue };
 
 		match k {
-			"trace.id" => {
+			"trace.id" | semconv::attribute::AGW_TRACE_ID => {
 				if let Some(s) = v.to_str()
 					&& let Ok(id) = u128::from_str_radix(&s, 16)
 				{
 					trace_id_val = Some(id);
 				}
 			},
-			"span.id" => {
+			"span.id" | semconv::attribute::AGW_SPAN_ID => {
 				if let Some(s) = v.to_str()
 					&& let Ok(id) = u64::from_str_radix(&s, 16)
 				{
@@ -3054,6 +3092,10 @@ mod tests {
 	}
 
 	fn test_tracer() -> (Arc<trc::Tracer>, RecordingSpanExporter) {
+		test_tracer_with_fields(LoggingFields::default())
+	}
+
+	fn test_tracer_with_fields(fields: LoggingFields) -> (Arc<trc::Tracer>, RecordingSpanExporter) {
 		let exporter = RecordingSpanExporter::default();
 		let processor = trc::SharedSpanProcessor::new(SimpleSpanProcessor::new(exporter.clone()));
 		let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
@@ -3063,7 +3105,7 @@ mod tests {
 			Arc::new(trc::Tracer {
 				provider: crate::telemetry::NonBlockingDrop::new(provider),
 				processor,
-				fields: Arc::new(LoggingFields::default()),
+				fields: Arc::new(fields),
 				filter: None,
 			}),
 			exporter,
@@ -3080,6 +3122,7 @@ mod tests {
 			metric_fields: MetricFields::default(),
 			standard_attributes: LoggingFields::default(),
 			database_fields: LoggingFields::default(),
+			otel_attribute_names: Default::default(),
 		};
 		let mut registry = Registry::default();
 		let metrics = Arc::new(Metrics::new(
@@ -4264,5 +4307,442 @@ mod tests {
 		] {
 			assert!(has(expected), "expected {expected} span attribute");
 		}
+	}
+
+	fn export_request_span(
+		names: semconv::OtelAttributeNames,
+		fields: LoggingFields,
+		setup: impl FnOnce(&mut RequestLog),
+	) -> Vec<KeyValue> {
+		let (tracer, exporter) = test_tracer_with_fields(fields);
+		let mut log = test_request_log();
+		log.cel.otel_attribute_names = names;
+		log.tracer = Some(tracer.clone());
+		let mut outgoing = trc::TraceParent::new();
+		outgoing.flags = 1;
+		log.outgoing_span = Some(outgoing);
+		setup(&mut log);
+
+		drop(DropOnLog::from(log));
+		let _ = tracer.provider.force_flush();
+
+		exporter
+			.finished_spans()
+			.into_iter()
+			.find(|span| span.name.as_ref() == "unknown")
+			.expect("request span should be exported")
+			.attributes
+	}
+
+	fn span_value<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a opentelemetry::Value> {
+		attributes
+			.iter()
+			.find(|attr| attr.key.as_str() == key)
+			.map(|attr| &attr.value)
+	}
+
+	fn renamed_request(log: &mut RequestLog) {
+		log.retry_attempt = Some(2);
+		log.error = Some("upstream failed".to_string());
+		log.grpc_status.store(Some(14));
+		log.jwt_sub = Some("subject".to_string());
+		log.tls_info = Some(TLSConnectionInfo {
+			src_identity: None,
+			server_name: Some("sni.example.com".to_string()),
+			negotiated_alpn: None,
+			handshake: None,
+		});
+	}
+
+	#[test]
+	fn request_span_uses_legacy_attribute_names_by_default() {
+		let attributes = export_request_span(
+			Default::default(),
+			LoggingFields::default(),
+			renamed_request,
+		);
+		assert_eq!(
+			span_value(&attributes, "grpc.status"),
+			Some(&opentelemetry::Value::I64(14))
+		);
+		for present in [
+			"retry.attempt",
+			"tls.sni",
+			"jwt.sub",
+			"trace.id",
+			"duration",
+		] {
+			assert!(
+				span_value(&attributes, present).is_some(),
+				"missing {present}"
+			);
+		}
+		for absent in [
+			"rpc.status_code",
+			"rpc.system.name",
+			"agw.retry.attempt",
+			"agw.jwt.sub",
+			"error",
+		] {
+			assert_eq!(span_value(&attributes, absent), None, "unexpected {absent}");
+		}
+	}
+
+	#[test]
+	fn request_span_uses_latest_attribute_names() {
+		let attributes = export_request_span(
+			semconv::OtelAttributeNames::Latest,
+			LoggingFields::default(),
+			renamed_request,
+		);
+		assert_eq!(
+			span_value(&attributes, "agw.retry.attempt"),
+			Some(&opentelemetry::Value::I64(2))
+		);
+		assert_eq!(
+			span_value(&attributes, "rpc.status_code"),
+			Some(&opentelemetry::Value::String("UNAVAILABLE".into()))
+		);
+		assert_eq!(
+			span_value(&attributes, "rpc.system.name"),
+			Some(&opentelemetry::Value::String("grpc".into()))
+		);
+		assert_eq!(
+			span_value(&attributes, "server.address"),
+			Some(&opentelemetry::Value::String("sni.example.com".into()))
+		);
+		assert!(span_value(&attributes, "agw.jwt.sub").is_some());
+		for absent in [
+			"retry.attempt",
+			"http.request.resend_count",
+			"grpc.status",
+			"tls.sni",
+			"jwt.sub",
+			"trace.id",
+			"span.id",
+			"duration",
+			"error",
+			"agw.trace.id",
+			"agw.span.id",
+			"agw.duration",
+			"agw.error",
+		] {
+			assert_eq!(span_value(&attributes, absent), None, "unexpected {absent}");
+		}
+	}
+
+	#[test]
+	fn request_span_duplicates_attribute_names() {
+		let attributes = export_request_span(
+			semconv::OtelAttributeNames::Duplicate,
+			LoggingFields::default(),
+			renamed_request,
+		);
+		assert_eq!(
+			span_value(&attributes, "grpc.status"),
+			Some(&opentelemetry::Value::I64(14))
+		);
+		assert_eq!(
+			span_value(&attributes, "rpc.status_code"),
+			Some(&opentelemetry::Value::String("UNAVAILABLE".into()))
+		);
+		for present in [
+			"retry.attempt",
+			"agw.retry.attempt",
+			"rpc.system.name",
+			"tls.sni",
+			"server.address",
+			"jwt.sub",
+			"agw.jwt.sub",
+			"trace.id",
+			"duration",
+		] {
+			assert!(
+				span_value(&attributes, present).is_some(),
+				"missing {present}"
+			);
+		}
+		for absent in [
+			"agw.trace.id",
+			"agw.span.id",
+			"agw.duration",
+			"error",
+			"agw.error",
+		] {
+			assert_eq!(span_value(&attributes, absent), None, "unexpected {absent}");
+		}
+	}
+
+	fn export_outbound_span(names: semconv::OtelAttributeNames) -> Vec<KeyValue> {
+		let (tracer, exporter) = test_tracer();
+		let mut request = test_request_log();
+		request.cel.otel_attribute_names = names;
+		request.tracer = Some(tracer.clone());
+		let mut outgoing = trc::TraceParent::new();
+		outgoing.flags = 1;
+		request.outgoing_span = Some(outgoing);
+		{
+			let mut span = request.span_writer().start_outbound(OutboundCallLabels {
+				kind: OutboundCallKind::Policy,
+				subtype: OutboundCallSubtype::ExtAuthz,
+			});
+			span.add_attribute(KeyValue::new("http.method", "POST"));
+			span.add_attribute(KeyValue::new("http.host", "authz.example.com"));
+			span.add_attribute(KeyValue::new("http.path", "/check?debug=1"));
+			span.add_attribute(KeyValue::new("mcp.target", "everything"));
+			span.record_http_client_status(http::StatusCode::OK);
+			span.record_grpc_status(tonic::Code::PermissionDenied);
+		}
+		drop(DropOnLog::from(request));
+		let _ = tracer.provider.force_flush();
+		exporter
+			.finished_spans()
+			.into_iter()
+			.find(|span| span.name.as_ref() == OutboundCallSubtype::ExtAuthz.as_str())
+			.expect("outbound span should be exported")
+			.attributes
+	}
+
+	#[test]
+	fn outbound_span_attribute_names() {
+		let legacy = [
+			("http.method", opentelemetry::Value::from("POST")),
+			("http.host", "authz.example.com".into()),
+			("http.path", "/check?debug=1".into()),
+			("mcp.target", "everything".into()),
+			("http.status", 200_i64.into()),
+			("grpc.status", 7_i64.into()),
+		];
+		let latest = [
+			("http.request.method", opentelemetry::Value::from("POST")),
+			("server.address", "authz.example.com".into()),
+			("url.path", "/check".into()),
+			("url.query", "debug=1".into()),
+			("agw.mcp.target", "everything".into()),
+			("http.response.status_code", 200_i64.into()),
+			("rpc.status_code", "PERMISSION_DENIED".into()),
+			("rpc.system.name", "grpc".into()),
+		];
+		let has = |attributes: &[KeyValue], expected: &[(&str, opentelemetry::Value)]| {
+			expected
+				.iter()
+				.all(|(key, value)| span_value(attributes, key) == Some(value))
+		};
+		let absent = |attributes: &[KeyValue], keys: &[(&str, opentelemetry::Value)]| {
+			keys
+				.iter()
+				.all(|(key, _)| span_value(attributes, key).is_none())
+		};
+
+		let attributes = export_outbound_span(semconv::OtelAttributeNames::Legacy);
+		assert!(
+			has(&attributes, &legacy) && absent(&attributes, &latest),
+			"{attributes:?}"
+		);
+		let attributes = export_outbound_span(semconv::OtelAttributeNames::Duplicate);
+		assert!(
+			has(&attributes, &legacy) && has(&attributes, &latest),
+			"{attributes:?}"
+		);
+		let attributes = export_outbound_span(semconv::OtelAttributeNames::Latest);
+		assert!(
+			has(&attributes, &latest) && absent(&attributes, &legacy),
+			"{attributes:?}"
+		);
+	}
+
+	fn usage_and_a2a_request(log: &mut RequestLog) {
+		let request = llm::LLMRequest {
+			request_model: strng::literal!("gpt"),
+			provider: strng::literal!("openai"),
+			..Default::default()
+		};
+		let response = llm::LLMResponse {
+			reasoning_tokens: Some(5),
+			output_image_tokens: Some(6),
+			input_audio_tokens: Some(3),
+			output_audio_tokens: Some(4),
+			audio_seconds: Some(1.5),
+			..Default::default()
+		};
+		log.llm_request = Some(request.clone());
+		log
+			.llm_response
+			.store(Some(llm::LLMInfo::new(request, response)));
+		log.a2a_method = Some(strng::literal!("message/send"));
+		log.a2a_response = Some(a2a::ResponseInfo {
+			outcome: a2a::ResponseOutcome::Success,
+			error_code: None,
+			result_kind: None,
+			task_state: None,
+			context_id: Some(strng::literal!("ctx-123")),
+		});
+	}
+
+	const USAGE_AND_A2A_NAMES: [(&str, &str); 7] = [
+		(
+			"gen_ai.usage.reasoning_tokens",
+			"gen_ai.usage.reasoning.output_tokens",
+		),
+		(
+			"gen_ai.usage.output_image_tokens",
+			"gen_ai.usage.image.output_tokens",
+		),
+		(
+			"gen_ai.usage.input_audio_tokens",
+			"gen_ai.usage.audio.input_tokens",
+		),
+		(
+			"gen_ai.usage.output_audio_tokens",
+			"gen_ai.usage.audio.output_tokens",
+		),
+		("gen_ai.usage.audio_seconds", "agw.ai.usage.audio_seconds"),
+		("a2a.method", "a2a.method.name"),
+		("a2a.context.id", "gen_ai.conversation.id"),
+	];
+
+	#[test]
+	fn request_span_usage_and_a2a_attribute_names() {
+		let legacy_values = [
+			opentelemetry::Value::I64(5),
+			opentelemetry::Value::I64(6),
+			opentelemetry::Value::I64(3),
+			opentelemetry::Value::I64(4),
+			opentelemetry::Value::F64(1.5),
+			opentelemetry::Value::String("message/send".into()),
+			opentelemetry::Value::String("ctx-123".into()),
+		];
+		let latest_value = |i: usize| match i {
+			5 => opentelemetry::Value::String("SendMessage".into()),
+			_ => legacy_values[i].clone(),
+		};
+		for (names, legacy, latest) in [
+			(semconv::OtelAttributeNames::Legacy, true, false),
+			(semconv::OtelAttributeNames::Duplicate, true, true),
+			(semconv::OtelAttributeNames::Latest, false, true),
+		] {
+			let attributes = export_request_span(names, LoggingFields::default(), usage_and_a2a_request);
+			for (i, (legacy_name, latest_name)) in USAGE_AND_A2A_NAMES.into_iter().enumerate() {
+				assert_eq!(
+					span_value(&attributes, legacy_name),
+					legacy.then_some(&legacy_values[i]),
+					"{legacy_name} {names:?}"
+				);
+				assert_eq!(
+					span_value(&attributes, latest_name).cloned(),
+					latest.then(|| latest_value(i)),
+					"{latest_name} {names:?}"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn field_rules_match_legacy_and_latest_names() {
+		let pairs = [("jwt.sub", "agw.jwt.sub")]
+			.into_iter()
+			.chain(USAGE_AND_A2A_NAMES);
+		for (legacy, latest) in pairs {
+			for rule in [legacy, latest] {
+				let fields = LoggingFields {
+					remove: Arc::new(FzHashSet::new(vec![rule.to_string()])),
+					add: Default::default(),
+				};
+				for names in [
+					semconv::OtelAttributeNames::Legacy,
+					semconv::OtelAttributeNames::Duplicate,
+					semconv::OtelAttributeNames::Latest,
+				] {
+					let attributes = export_request_span(names, fields.clone(), |log| {
+						renamed_request(log);
+						usage_and_a2a_request(log);
+					});
+					assert_eq!(span_value(&attributes, legacy), None, "{rule} {names:?}");
+					assert_eq!(span_value(&attributes, latest), None, "{rule} {names:?}");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn sni_rule_applies_to_renamed_sni() {
+		let fields = LoggingFields {
+			remove: Arc::new(FzHashSet::new(vec!["tls.sni".to_string()])),
+			add: Default::default(),
+		};
+		for names in [
+			semconv::OtelAttributeNames::Legacy,
+			semconv::OtelAttributeNames::Duplicate,
+			semconv::OtelAttributeNames::Latest,
+		] {
+			let attributes = export_request_span(names, fields.clone(), renamed_request);
+			assert_eq!(span_value(&attributes, "tls.sni"), None, "{names:?}");
+			assert_eq!(span_value(&attributes, "server.address"), None, "{names:?}");
+
+			let attributes = export_request_span(names, fields.clone(), |log| {
+				renamed_request(log);
+				log.host = Some("api.example.com".into());
+			});
+			assert_eq!(
+				span_value(&attributes, "server.address"),
+				Some(&opentelemetry::Value::String("api.example.com".into())),
+				"{names:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn field_overrides_use_selected_attribute_names() {
+		let fields = LoggingFields {
+			remove: Default::default(),
+			add: Arc::new(OrderedStringMap::from_iter([(
+				"route",
+				Arc::new(cel::Expression::new_strict("'override'").unwrap()),
+			)])),
+		};
+		let overridden = Some(opentelemetry::Value::String("override".into()));
+		for (names, route, agw_route) in [
+			(semconv::OtelAttributeNames::Legacy, true, false),
+			(semconv::OtelAttributeNames::Duplicate, true, true),
+			(semconv::OtelAttributeNames::Latest, false, true),
+		] {
+			let attributes = export_request_span(names, fields.clone(), |_| {});
+			assert_eq!(
+				span_value(&attributes, "route").cloned(),
+				route.then(|| overridden.clone()).flatten(),
+				"{names:?}"
+			);
+			assert_eq!(
+				span_value(&attributes, "agw.route").cloned(),
+				agw_route.then(|| overridden.clone()).flatten(),
+				"{names:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn otlp_log_record_reads_trace_context() {
+		let trace_id = "0af7651916cd43dd8448eb211c80319c";
+		let span_id = "b7ad6b7169203331";
+		let kv = [
+			("agw.trace.id", Some(ValueBag::from(trace_id))),
+			("agw.span.id", Some(ValueBag::from(span_id))),
+			("agw.duration", Some(ValueBag::from("3ms"))),
+		];
+		let record = otlp_log_record("info", &kv);
+		assert_eq!(
+			record.trace_id,
+			u128::from_str_radix(trace_id, 16).unwrap().to_be_bytes()
+		);
+		assert_eq!(
+			record.span_id,
+			u64::from_str_radix(span_id, 16).unwrap().to_be_bytes()
+		);
+		let keys = record
+			.attributes
+			.iter()
+			.map(|kv| kv.key.as_str())
+			.collect::<Vec<_>>();
+		assert_eq!(keys, ["agw.trace.id", "agw.span.id", "agw.duration"]);
 	}
 }
