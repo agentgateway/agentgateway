@@ -1,6 +1,7 @@
 package standalone
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,7 +29,8 @@ type budget struct {
 		Amount float64 `json:"amount"`
 	} `json:"limit"`
 	Window struct {
-		Rolling string `json:"rolling"`
+		Rolling  string `json:"rolling"`
+		Calendar string `json:"calendar"`
 	} `json:"window"`
 	OnBudgetExceeded string `json:"onBudgetExceeded"`
 }
@@ -63,7 +65,7 @@ func keysCommand(c *client) *cobra.Command {
 				if len(key.Budgets) > 0 {
 					var parts []string
 					for _, b := range key.Budgets {
-						parts = append(parts, formatBudgetAmount(b.Limit.Unit, strconv.FormatFloat(b.Limit.Amount, 'f', -1, 64))+"/"+b.Window.Rolling)
+						parts = append(parts, formatBudgetAmount(b.Limit.Unit, strconv.FormatFloat(b.Limit.Amount, 'f', -1, 64))+"/"+cmp.Or(b.Window.Calendar, b.Window.Rolling))
 					}
 					budgets = strings.Join(parts, ",")
 				}

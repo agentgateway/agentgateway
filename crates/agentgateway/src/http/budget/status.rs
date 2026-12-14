@@ -1,7 +1,7 @@
 use chrono::Utc;
 use rust_decimal::Decimal;
 
-use super::{BudgetPolicy, UNBOUNDED_WINDOW};
+use super::{BudgetPolicy, WindowSchedule};
 
 /// A point-in-time status of budgets.
 #[derive(Debug, serde::Serialize)]
@@ -91,6 +91,7 @@ impl BudgetPolicy {
 					counter.amount
 				};
 				let remaining = (limit - used).max(Decimal::ZERO);
+				let bounded = !matches!(counter.schedule, WindowSchedule::Unbounded);
 				Some(BudgetStatus {
 					api_key_name: definition.api_key.clone(),
 					name: definition.budget.name.clone(),
@@ -105,11 +106,9 @@ impl BudgetPolicy {
 					},
 					window: BudgetStatusWindow {
 						start: counter.window_start.timestamp_millis(),
-						end: (counter.rolling != UNBOUNDED_WINDOW)
-							.then(|| counter.window_end.timestamp_millis()),
-						duration_ms: (counter.rolling != UNBOUNDED_WINDOW).then(|| {
-							i64::try_from(counter.rolling.as_millis()).expect("budget duration was validated")
-						}),
+						end: bounded.then(|| counter.window_end.timestamp_millis()),
+						duration_ms: bounded
+							.then(|| (counter.window_end - counter.window_start).num_milliseconds()),
 						expired,
 					},
 					on_budget_exceeded: definition.budget.on_budget_exceeded.as_str().to_owned(),
