@@ -29,7 +29,12 @@ import (
 func TestLocality(tt *testing.T) {
 	t := New(tt)
 	t.Parallel()
-	t.Apply(localitySetup...)
+	t.Apply(manifest("locality", "namespace.yaml"))
+	t.Apply(
+		manifest("locality", "gateway.yaml"),
+		manifest("locality", "backends.yaml"),
+		manifest("locality", "service-route.yaml"),
+	)
 	workloadEntries := setupLocality(t)
 
 	t.Run("PreferSameZone", func(t base.Test) {

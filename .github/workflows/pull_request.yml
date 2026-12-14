@@ -229,18 +229,10 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - &start-kind
-      name: Start Kind cluster in background
-      run: |
-        (
-          rc=0
-          KIND_ONLY=true ./controller/test/setup/setup-kind-ci.sh >"$RUNNER_TEMP/kind.log" 2>&1 || rc=$?
-          echo "$rc" >"$RUNNER_TEMP/kind.rc"
-        ) </dev/null >/dev/null 2>&1 &
     - name: Set up controller toolchains
       uses: ./.github/actions/controller-build-cache
       with:
-        rust: "true"
+        integration: "true"
         # Only postsubmit rolls the Rust build cache forward.
         save: ${{ github.ref == 'refs/heads/main' }}
     - &setup-kind
@@ -285,11 +277,10 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - *start-kind
     - name: Set up controller toolchains
       uses: ./.github/actions/controller-build-cache
       with:
-        rust: "true"
+        integration: "true"
     - *setup-kind
     - name: Conformance
       run: |
@@ -340,11 +331,10 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - *start-kind
     - name: Set up controller toolchains
       uses: ./.github/actions/controller-build-cache
       with:
-        rust: "true"
+        integration: "true"
     - *setup-kind
     - name: GIE Conformance
       run: |
