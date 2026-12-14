@@ -23,6 +23,8 @@ import (
 	"sigs.k8s.io/controller-tools/pkg/loader"
 	"sigs.k8s.io/controller-tools/pkg/markers"
 	"sigs.k8s.io/yaml"
+
+	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 )
 
 const (
@@ -31,10 +33,6 @@ const (
 	ifThenOnlyFieldsMarker    = "kubebuilder:validation:IfThenOnlyFields"
 	overrideXValidationMarker = "kubebuilder:validation:OverrideXValidation"
 	controllerGenVersion      = "v0.20.0"
-
-	// quantityPattern only matches strings that resource.ParseQuantity accepts, so a stored
-	// quantity can always be decoded by the typed client.
-	quantityPattern = `^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(([KMGTPE]i)|[numkMGTPE]|[eE](\+?0*([0-9]|1[0-8])|-0*[0-9]))?$`
 )
 
 type pathList []string
@@ -158,7 +156,7 @@ func generateCRDs(paths []string, outputDir string, maxDescLen int, crdVersion s
 				{Type: "integer"},
 				{Type: "string"},
 			},
-			Pattern: quantityPattern,
+			Pattern: agentgateway.QuantityPattern,
 		}
 	}
 	boundIntegers(parser, roots)
