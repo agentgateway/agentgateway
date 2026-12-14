@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "generatedAt": "2026-12-11T08:28:39Z"
+    "generatedAt": "2026-12-12T04:36:21Z"
   },
   "providers": {
     "anthropic": {
@@ -5604,9 +5604,7 @@
           "reasoning": {
             "effort": [
               "low",
-              "medium",
               "high",
-              "xhigh",
               "max"
             ]
           }
@@ -11728,9 +11726,7 @@
           "reasoning": {
             "effort": [
               "low",
-              "medium",
               "high",
-              "xhigh",
               "max"
             ]
           }
@@ -12644,48 +12640,6 @@
               "xhigh",
               "max"
             ]
-          }
-        },
-        "claude-sonnet-4-5": {
-          "name": "Claude Sonnet 4.5",
-          "status": "deprecated",
-          "released": "2025-11-18",
-          "rates": {
-            "input": "3",
-            "output": "15",
-            "cacheRead": "0.3",
-            "cacheWrite": "3.75",
-            "cacheWriteDetails": {
-              "1h": "6"
-            }
-          },
-          "tags": [
-            "legacy_thinking"
-          ],
-          "limits": {
-            "context": 200000,
-            "output": 64000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "budgetTokens": {
-              "min": 1024
-            }
           }
         },
         "claude-sonnet-4-6": {
@@ -16042,59 +15996,6 @@
             "reasoning": false,
             "toolCall": false,
             "temperature": false
-          }
-        },
-        "ministral-3b": {
-          "name": "Ministral 3B",
-          "status": "deprecated",
-          "released": "2024-10-22",
-          "rates": {
-            "input": "0.04",
-            "output": "0.04"
-          },
-          "limits": {
-            "context": 128000,
-            "output": 8192
-          },
-          "modalities": {
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
-            "toolCall": true,
-            "temperature": true
-          }
-        },
-        "mistral-medium-2505": {
-          "name": "Mistral Medium 3",
-          "status": "deprecated",
-          "released": "2025-05-07",
-          "rates": {
-            "input": "0.4",
-            "output": "2"
-          },
-          "limits": {
-            "context": 128000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": false,
-            "toolCall": true,
-            "temperature": true
           }
         },
         "mistral-small-2503": {
@@ -19743,9 +19644,9 @@
           "name": "Nemotron 3.5 Lightning",
           "released": "2026-08-11",
           "rates": {
-            "input": "0.07",
-            "output": "0.2",
-            "cacheRead": "0.04"
+            "input": "0.05",
+            "output": "0.16",
+            "cacheRead": "0.01"
           },
           "limits": {
             "context": 262144,
@@ -24424,6 +24325,43 @@
             "temperature": true
           }
         },
+        "Qwen/Qwen4-35B-A3B": {
+          "name": "Qwen4 35B-A3B",
+          "released": "2026-12-04",
+          "rates": {
+            "input": "0.06",
+            "output": "0.36",
+            "cacheRead": "0.003"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "xhigh"
+            ]
+          }
+        },
         "Qwen/Qwen4-Max": {
           "name": "Qwen4 Max",
           "released": "2026-11-16",
@@ -25668,6 +25606,7 @@
         },
         "inclusionAI/LingSante-3.1-air-VL": {
           "name": "LingSante 3.1 Air VL",
+          "status": "deprecated",
           "released": "2026-11-19",
           "rates": {
             "input": "0.12",
@@ -36511,9 +36450,9 @@
           "name": "MiniMax-M3.1-Flash",
           "released": "2026-10-19",
           "rates": {
-            "input": "0.1",
-            "output": "0.4",
-            "cacheRead": "0.01"
+            "input": "0.05",
+            "output": "0.12",
+            "cacheRead": "0.04"
           },
           "limits": {
             "context": 1048576,
@@ -37196,9 +37135,9 @@
           "name": "Qwen3.6 35B-A3B",
           "released": "2026-04-17",
           "rates": {
-            "input": "0.1",
-            "output": "0.89",
-            "cacheRead": "0.035"
+            "input": "0.11",
+            "output": "0.824",
+            "cacheRead": "0.099"
           },
           "limits": {
             "context": 262144,
@@ -37489,9 +37428,9 @@
           "name": "MiMo-V2.6-Flash",
           "released": "2026-09-22",
           "rates": {
-            "input": "0.3",
-            "output": "0.27",
-            "cacheRead": "0.02"
+            "input": "0.14",
+            "output": "0.28",
+            "cacheRead": "0.0028"
           },
           "limits": {
             "context": 1048576,
@@ -37799,8 +37738,8 @@
           "name": "DeepSeek V4 Pro",
           "released": "2026-04-24",
           "rates": {
-            "input": "0.40067",
-            "output": "1.5721",
+            "input": "0.45137",
+            "output": "1.5368",
             "cacheRead": "0.23"
           },
           "limits": {
@@ -38073,9 +38012,9 @@
           "name": "Gemma 4 26B A4B IT",
           "released": "2026-04-02",
           "rates": {
-            "input": "0.0765",
-            "output": "0.2295",
-            "cacheRead": "0.03825"
+            "input": "0.0675",
+            "output": "0.2025",
+            "cacheRead": "0.03375"
           },
           "limits": {
             "context": 262144,
@@ -38874,9 +38813,9 @@
           "name": "Nemotron 3.5 Lightning 30B A3B",
           "released": "2026-08-11",
           "rates": {
-            "input": "0.05",
-            "output": "0.16",
-            "cacheRead": "0.01"
+            "input": "0.025",
+            "output": "0.1",
+            "cacheRead": "0.005"
           },
           "limits": {
             "context": 1048576,
@@ -44421,6 +44360,92 @@
             ]
           }
         },
+        "gpt-6.3-astra": {
+          "name": "GPT-6.3 Astra",
+          "released": "2026-12-11",
+          "rates": {
+            "input": "8",
+            "output": "40",
+            "cacheRead": "0.4",
+            "cacheWrite": "10",
+            "cacheWriteDetails": {
+              "12h": "20"
+            },
+            "inputAudio": "8"
+          },
+          "tiers": [
+            {
+              "contextOver": 272000,
+              "rates": {
+                "input": "16",
+                "output": "60",
+                "cacheRead": "0.8",
+                "cacheWrite": "20",
+                "cacheWriteDetails": {
+                  "12h": "40"
+                }
+              }
+            },
+            {
+              "serviceTier": "priority",
+              "rates": {
+                "input": "16",
+                "output": "80",
+                "cacheRead": "0.8",
+                "cacheWrite": "20",
+                "cacheWriteDetails": {
+                  "12h": "40"
+                },
+                "inputAudio": "16"
+              }
+            },
+            {
+              "contextOver": 272000,
+              "serviceTier": "priority",
+              "rates": {
+                "input": "32",
+                "output": "120",
+                "cacheRead": "1.6",
+                "cacheWrite": "40",
+                "cacheWriteDetails": {
+                  "12h": "80"
+                },
+                "inputAudio": "16"
+              }
+            }
+          ],
+          "limits": {
+            "context": 1050000,
+            "input": 922000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "pdf",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": false
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        },
         "gpt-audio": {
           "name": "GPT-Audio",
           "status": "deprecated",
@@ -46048,8 +46073,6 @@
             "input": [
               "text",
               "image",
-              "video",
-              "audio",
               "pdf"
             ],
             "output": [
@@ -46097,8 +46120,6 @@
             "input": [
               "text",
               "image",
-              "video",
-              "audio",
               "pdf"
             ],
             "output": [
