@@ -1,6 +1,10 @@
 package helm
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -8,13 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"helm.sh/helm/v4/pkg/chart/v2/loader"
-	"helm.sh/helm/v4/pkg/release/common"
-	release "helm.sh/helm/v4/pkg/release/v1"
-	"helm.sh/helm/v4/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/yaml"
 )
 
@@ -32,10 +30,16 @@ func TestCRDChartReleaseFitsInSecret(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, packages, 1)
 
-	rendered, err := helmCommand(t, "template", "agentgateway-crds", packages[0]).Output()
+	raw, err := helmCommand(t, "install", "agentgateway-crds", packages[0], "--dry-run=client", "--namespace=default", "-o", "json").Output()
 	require.NoError(t, err)
+	var release map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &release))
+	require.Contains(t, release, "chart")
+	var rendered string
+	require.NoError(t, json.Unmarshal(release["manifest"], &rendered))
+	require.NotEmpty(t, rendered)
 	var manifest strings.Builder
-	for _, doc := range regexp.MustCompile(`(?m)^---$`).Split(string(rendered), -1) {
+	for _, doc := range regexp.MustCompile(`(?m)^---$`).Split(rendered, -1) {
 		if strings.TrimSpace(doc) == "" {
 			continue
 		}
@@ -45,24 +49,21 @@ func TestCRDChartReleaseFitsInSecret(t *testing.T) {
 		manifest.Write(y)
 	}
 
-	chart, err := loader.LoadFile(packages[0])
+	// Helm stores the complete release as gzipped, base64-encoded JSON.
+	release["manifest"], err = json.Marshal(manifest.String())
 	require.NoError(t, err)
-	const name = "sh.helm.release.v1.agentgateway-crds.v1"
-	secrets := fake.NewClientset().CoreV1().Secrets("default")
-	require.NoError(t, driver.NewSecrets(secrets).Create(name, &release.Release{
-		Name:      "agentgateway-crds",
-		Namespace: "default",
-		Version:   1,
-		Info:      &release.Info{Status: common.StatusDeployed},
-		Chart:     chart,
-		Manifest:  manifest.String(),
-	}))
-	secret, err := secrets.Get(t.Context(), name, metav1.GetOptions{})
+	data, err := json.Marshal(release)
 	require.NoError(t, err)
+	var compressed bytes.Buffer
+	w, err := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
+	require.NoError(t, err)
+	_, err = w.Write(data)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	size := base64.StdEncoding.EncodedLen(compressed.Len())
 
 	// Headroom for what a real install adds to the release, such as user values and post-renderer labels.
 	const headroom = 64 * 1024
-	size := len(secret.Data["release"])
-	t.Logf("release secret is %d bytes (limit %d, headroom %d)", size, corev1.MaxSecretSize, headroom)
+	t.Logf("estimated release secret size is %d bytes (limit %d, headroom %d)", size, corev1.MaxSecretSize, headroom)
 	require.Less(t, size, corev1.MaxSecretSize-headroom)
 }

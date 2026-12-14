@@ -1,41 +1,11 @@
-
-{{/*
-Generate a unique name for the gateway that is RFC1123 label compliant (<64 chars)
-*/}}
-{{- define "kgateway.gateway.safeLabelValue" -}}
-{{- $name := . -}}
-{{- if gt (len $name) 63 -}}
-{{- $hash := $name | sha256sum | trunc 12 -}}
-{{- printf "%s-%s" ($name | trunc 50 | trimSuffix "-") $hash -}}
-{{- else -}}
-{{- $name -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Create a default fully qualified app name.
-Use safeLabelValue because some Kubernetes name fields are limited to 63 chars (by the DNS naming spec).
-*/}}
-{{- define "kgateway.gateway.name" -}}
-{{- include "kgateway.gateway.safeLabelValue" (default .Values.agentgateway.name) }}
-{{- end }}
-
-{{/*
-Create a default fully qualified app name.
-Use safeLabelValue because some Kubernetes name fields are limited to 63 chars (by the DNS naming spec).
-*/}}
-{{- define "kgateway.gateway.fullname" -}}
-{{- include "kgateway.gateway.safeLabelValue" (default .Values.agentgateway.name) }}
-
-{{- end }}
-
 {{/*
 Selector labels
 */}}
 {{- define "kgateway.gateway.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "kgateway.gateway.name" . | quote }}
-app.kubernetes.io/instance: {{ include "kgateway.gateway.fullname" . | quote }}
-gateway.networking.k8s.io/gateway-name: {{ include "kgateway.gateway.fullname" . | quote }}
+{{- $name := safeLabelValue .Values.agentgateway.name -}}
+app.kubernetes.io/name: {{ $name | quote }}
+app.kubernetes.io/instance: {{ $name | quote }}
+gateway.networking.k8s.io/gateway-name: {{ $name | quote }}
 {{- end }}
 
 {{/*
@@ -50,8 +20,8 @@ All labels including selector labels, standard labels, and custom gateway labels
   (include "kgateway.gateway.selectorLabels" . | fromYaml)
   ($gateway.gatewayLabels | default dict)
 -}}
-{{- if .Chart.AppVersion -}}
-{{- $_ := set $labels "app.kubernetes.io/version" .Chart.AppVersion -}}
+{{- with .Version -}}
+{{- $_ := set $labels "app.kubernetes.io/version" . -}}
 {{- end -}}
 {{- $labels | toJson -}}
 {{- end -}}
@@ -83,6 +53,7 @@ Shared Gateway workload pod template
 */}}
 {{- define "kgateway.gateway.podTemplate" -}}
 {{- $gateway := .Values.agentgateway }}
+{{- $name := safeLabelValue $gateway.name }}
 {{- $promAnnotations := (dict
   "prometheus.io/path" "/metrics"
   "prometheus.io/port" "15020"
@@ -91,9 +62,9 @@ Shared Gateway workload pod template
 metadata:
   annotations:
   {{- /* Add managed resource checksums to trigger rollout when config changes */}}
-  {{- $managedChecksums := dict "checksum/config" (include (print $.Template.BasePath "/configmap.yaml") . | sha256sum) }}
+  {{- $managedChecksums := dict "checksum/config" (include "configmap.yaml" . | sha256sum) }}
   {{- if and $gateway.xds.tls $gateway.xds.tls.enabled }}
-  {{- $_ := set $managedChecksums "checksum/xds-ca" (include (print $.Template.BasePath "/xds-ca-configmap.yaml") . | sha256sum) }}
+  {{- $_ := set $managedChecksums "checksum/xds-ca" (include "xds-ca-configmap.yaml" . | sha256sum) }}
   {{- end }}
   {{- toJson (merge
       $managedChecksums
@@ -108,7 +79,7 @@ metadata:
       ((hasKey $gateway "istio") | ternary (dict "istio.io/dataplane-mode" "none" "sidecar.istio.io/inject" "false") (dict))
     ) | nindent 4 }}
 spec:
-  serviceAccountName: {{ include "kgateway.gateway.fullname" . }}
+  serviceAccountName: {{ $name }}
   securityContext:
     seccompProfile:
       type: RuntimeDefault
@@ -229,7 +200,7 @@ spec:
         {{- end }}
         {{- if not (hasKey $userEnvNames "GATEWAY") }}
         - name: GATEWAY
-          value: {{ include "kgateway.gateway.fullname" . | quote }}
+          value: {{ $name | quote }}
         {{- end }}
         {{- if not (hasKey $userEnvNames "CPU_LIMIT") }}
         - name: CPU_LIMIT
@@ -312,7 +283,7 @@ spec:
   volumes:
     - name: config-volume
       configMap:
-        name: {{ include "kgateway.gateway.fullname" . }}
+        name: {{ $name }}
     - name: xds-token
       projected:
         sources:
@@ -325,7 +296,7 @@ spec:
     {{- if and $gateway.xds.tls $gateway.xds.tls.enabled }}
     - name: xds-ca
       configMap:
-        name: {{ include "kgateway.gateway.fullname" . }}-xds-ca
+        name: {{ $name }}-xds-ca
         items:
         - key: ca.crt
           path: ca.crt

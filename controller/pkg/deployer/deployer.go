@@ -8,12 +8,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"text/template"
 
-	"helm.sh/helm/v4/pkg/action"
-	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
-	"helm.sh/helm/v4/pkg/release"
-	"helm.sh/helm/v4/pkg/storage"
-	"helm.sh/helm/v4/pkg/storage/driver"
 	"istio.io/istio/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -35,7 +31,7 @@ import (
 
 var logger = logging.New("deployer")
 
-// allowedRenderedGVKs are the kinds the proxy chart and the AgentgatewayParameters overlays produce.
+// allowedRenderedGVKs are the kinds the proxy templates and the AgentgatewayParameters overlays produce.
 var allowedRenderedGVKs = sets.New(
 	wellknown.DeploymentGVK,
 	wellknown.DaemonSetGVK,
@@ -72,7 +68,7 @@ type Patcher func(client apiclient.Client, fieldManager string, gvr schema.Group
 type Deployer struct {
 	agwControllerName                    string
 	agwGatewayClassName                  string
-	agentgatewayChart                    *chartv2.Chart
+	proxyTemplates                       *template.Template
 	scheme                               *runtime.Scheme
 	client                               apiclient.Client
 	helmValues                           HelmValuesGenerator
@@ -95,12 +91,12 @@ func WithGVKToGVRMapper(m map[schema.GroupVersionKind]schema.GroupVersionResourc
 	}
 }
 
-// NewDeployerWithMultipleCharts creates a new gateway deployer that supports both envoy and agentgateway charts
+// NewDeployerWithMultipleCharts creates a new gateway deployer.
 func NewDeployerWithMultipleCharts(
 	agwControllerName, agwGatewayClassName string,
 	scheme *runtime.Scheme,
 	client apiclient.Client,
-	agentgatewayChart *chartv2.Chart,
+	proxyTemplates *template.Template,
 	hvg HelmValuesGenerator,
 	helmReleaseNameAndNamespaceGenerator func(obj client.Object) (string, string),
 	opts ...Option,
@@ -110,7 +106,7 @@ func NewDeployerWithMultipleCharts(
 		agwGatewayClassName:                  agwGatewayClassName,
 		scheme:                               scheme,
 		client:                               client,
-		agentgatewayChart:                    agentgatewayChart,
+		proxyTemplates:                       proxyTemplates,
 		helmValues:                           hvg,
 		helmReleaseNameAndNamespaceGenerator: helmReleaseNameAndNamespaceGenerator,
 		patcher:                              applyPatch,
@@ -151,9 +147,7 @@ func (d *Deployer) RenderChartToObjects(ns, name string, vals map[string]any) ([
 	return objs, nil
 }
 
-// RenderToObjects relies on a `helm install` to render the Chart with the injected values
-// It returns the list of Objects that are rendered, and an optional error if rendering failed,
-// or converting the rendered manifests to objects failed.
+// RenderToObjects renders the proxy templates and decodes the resulting Kubernetes objects.
 func (d *Deployer) RenderToObjects(ns, name string, vals map[string]any) ([]client.Object, error) {
 	manifest, err := d.RenderManifest(ns, name, vals)
 	if err != nil {
@@ -162,45 +156,16 @@ func (d *Deployer) RenderToObjects(ns, name string, vals map[string]any) ([]clie
 
 	objs, err := ConvertYAMLToObjects(d.scheme, manifest)
 	if err != nil {
-		return nil, fmt.Errorf("failed to convert helm manifest yaml to objects for %s.%s: %w", ns, name, err)
+		return nil, fmt.Errorf("failed to decode proxy manifest for %s.%s: %w", ns, name, err)
 	}
 	return objs, nil
-}
-
-func (d *Deployer) RenderManifest(ns, name string, vals map[string]any) ([]byte, error) {
-	mem := driver.NewMemory()
-	mem.SetNamespace(ns)
-	cfg := &action.Configuration{
-		Releases: storage.Init(mem),
-	}
-	install := action.NewInstall(cfg)
-	install.Namespace = ns
-	install.ReleaseName = name
-
-	// We rely on the Install object in client-side dry-run mode.
-	// This means that there is no i/o (i.e. no reads/writes to k8s) that would need to be cancelled.
-	// This essentially guarantees that this function terminates quickly and doesn't block the rest of the controller.
-	install.DryRunStrategy = action.DryRunClient
-	installCtx := context.Background()
-
-	chartToUse := d.agentgatewayChart
-
-	rel, err := install.RunWithContext(installCtx, chartToUse, vals)
-	if err != nil {
-		return nil, fmt.Errorf("failed to render helm chart for %s.%s: %w", ns, name, err)
-	}
-	accessor, err := release.NewAccessor(rel)
-	if err != nil {
-		return nil, fmt.Errorf("failed to render helm chart for %s.%s: %w", ns, name, err)
-	}
-	return []byte(accessor.Manifest()), nil
 }
 
 // GetObjsToDeploy does the following:
 //
 // * uses HelmValuesGenerator to perform lookup/merging etc to get a final set of helm values
 //
-// * use those helm values to render the helm chart the deployer was instantiated with into k8s objects
+// * render the proxy templates into Kubernetes objects using those values
 //
 // * sets ownerRefs on all generated objects
 //
@@ -241,7 +206,7 @@ func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]cl
 	}
 
 	// The rendered output is built from user-controlled values, so it must stay within the
-	// kinds and names the chart produces and the owner's namespace. Every object is named after
+	// kinds and names the templates produce and the owner's namespace. Every object is named after
 	// the owner, except the xDS CA ConfigMap.
 	name := safeLabelValue(obj.GetName())
 	for _, o := range objs {
@@ -541,26 +506,7 @@ func (d *Deployer) gvkToGVR(gvk schema.GroupVersionKind) (schema.GroupVersionRes
 }
 
 func (d *Deployer) GetGvksToWatch(ctx context.Context, vals map[string]any) ([]schema.GroupVersionKind, error) {
-	// The deployer watches all resources (Deployment, Service, ServiceAccount, and ConfigMap)
-	// that it creates via the deployer helm chart.
-	//
-	// In order to get the GVKs for the resources to watch, we need:
-	// - a placeholder Gateway (only the name and namespace are used, but the actual values don't matter,
-	//   as we only care about the GVKs of the rendered resources)
-	// - the minimal values that render all the proxy resources (HPA is not included because it's not
-	//   fully integrated/working at the moment)
-	//
-	// Note: another option is to hardcode the GVKs here, but rendering the helm chart is a
-	// _slightly_ more dynamic way of getting the GVKs. It isn't a perfect solution since if
-	// we add more resources to the helm chart that are gated by a flag, we may forget to
-	// update the values here to enable them.
-
-	// TODO(Law): these must be set explicitly as we don't have defaults for them
-	// and the internal template isn't robust enough.
-	// This should be empty eventually -- the template must be resilient against nil-pointers
-	// i.e. don't add stuff here!
-
-	// The namespace and name do not matter since we only care about the GVKs of the rendered resources.
+	// Render a representative Gateway to discover which resource kinds to watch.
 	objs, err := d.RenderChartToObjects("default", "default", vals)
 	if err != nil {
 		return nil, err

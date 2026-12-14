@@ -7,10 +7,10 @@ import (
 )
 
 func NewGatewayDeployer(agwControllerName, agwGatewayClassName string, scheme *runtime.Scheme, client apiclient.Client, gwParams *GatewayParameters, opts ...Option) (*Deployer, error) {
-	agentgatewayChart, err := LoadAgentgatewayChart()
+	proxyTemplates, err := LoadAgentgatewayChart()
 	if err != nil {
 		return nil, err
 	}
 	return NewDeployerWithMultipleCharts(
-		agwControllerName, agwGatewayClassName, scheme, client, agentgatewayChart, gwParams, GatewayReleaseNameAndNamespace, opts...), nil
+		agwControllerName, agwGatewayClassName, scheme, client, proxyTemplates, gwParams, GatewayReleaseNameAndNamespace, opts...), nil
 }

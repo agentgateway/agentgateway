@@ -39,7 +39,6 @@ Name|Version|License
 [googleapis/rpc](https://google.golang.org/genproto/googleapis/rpc)|v0.0.0-20261005182115-fad411399dd8|Apache License 2.0
 [google.golang.org/grpc](https://google.golang.org/grpc)|v1.85.0|Apache License 2.0
 [google.golang.org/protobuf](https://google.golang.org/protobuf)|v1.36.12|BSD 3-clause "New" or "Revised" License
-[helm/v4](https://helm.sh/helm/v4)|v4.3.1|Apache License 2.0
 [istio.io/api](https://istio.io/api)|v1.32.0-alpha.0.0.20261130232941-0b6d841b7a80|Apache License 2.0
 [istio.io/client-go](https://istio.io/client-go)|v1.32.0-alpha.0.0.20261130233341-e4c9ab5d963f|Apache License 2.0
 [istio.io/istio](https://istio.io/istio)|v0.0.0-20261203004201-f36614deb086|Apache License 2.0
