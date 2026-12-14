@@ -83,9 +83,9 @@ pub static DEFAULT_CIPHER_SUITES: &[SupportedCipherSuite] = &[
 #[cfg(all(feature = "crypto-aws-lc", not(feature = "fips")))]
 pub static DEFAULT_KEY_EXCHANGE_GROUPS: &[&'static dyn SupportedKxGroup] = &[
 	kx_group::X25519MLKEM768,
+	kx_group::SECP384R1,
 	kx_group::X25519,
 	kx_group::SECP256R1,
-	kx_group::SECP384R1,
 ];
 
 // Bare X25519 is not an approved group; the AWS-LC FIPS module does report
@@ -93,8 +93,8 @@ pub static DEFAULT_KEY_EXCHANGE_GROUPS: &[&'static dyn SupportedKxGroup] = &[
 #[cfg(feature = "fips")]
 pub static DEFAULT_KEY_EXCHANGE_GROUPS: &[&'static dyn SupportedKxGroup] = &[
 	kx_group::X25519MLKEM768,
-	kx_group::SECP256R1,
 	kx_group::SECP384R1,
+	kx_group::SECP256R1,
 ];
 
 // SymCrypt has no MLKEM/PQC group; offer the classical groups only.
