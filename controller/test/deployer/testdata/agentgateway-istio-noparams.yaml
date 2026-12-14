@@ -16,9 +16,6 @@ metadata:
 data:
   mesh: |
     trustDomain: custom.example.com
-    defaultConfig:
-      proxyMetadata:
-        SECRET_TTL: 5m
 ---
 kind: Gateway
 apiVersion: gateway.networking.k8s.io/v1
