@@ -142,12 +142,10 @@ impl LocalClient {
 		self,
 		watch_options: crate::util::WatchFilesOptions,
 	) -> anyhow::Result<()> {
-		let next_state = self.reload_config(PreviousState::default()).await?;
 		if let ConfigSource::File(path) = &self.cfg {
-			self
-				.watch_config_file(path, next_state, watch_options)
-				.await?;
+			self.watch_config_file(path, watch_options).await?;
 		} else {
+			let next_state = self.reload_config(PreviousState::default()).await?;
 			self.watch_resource_changes(next_state);
 		}
 
@@ -157,12 +155,13 @@ impl LocalClient {
 	async fn watch_config_file(
 		&self,
 		path: &Path,
-		mut next_state: PreviousState,
 		watch_options: crate::util::WatchFilesOptions,
 	) -> anyhow::Result<()> {
 		let watch_options = watch_options.close_on_removal(true);
 		let mut watched =
 			crate::util::watch_files_with_options(vec![path.to_path_buf()], watch_options)?;
+		// Load after the watch is armed, so a write that lands meanwhile still triggers a reload.
+		let mut next_state = self.reload_config(PreviousState::default()).await?;
 		info!("Watching config file: {}", path.display());
 
 		let lc: LocalClient = self.to_owned();
