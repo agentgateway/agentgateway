@@ -37,7 +37,7 @@ dependencies = [
  "serde_json",
  "serde_regex",
  "sha1 0.11.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "url",
  "uuid",
  "vector-map",
@@ -343,7 +343,7 @@ dependencies = [
  "protos",
  "quick_cache",
  "rand 0.10.4",
- "rcgen 0.14.10",
+ "rcgen 0.14.12",
  "regex",
  "reqwest 0.12.28",
  "reqwest 0.13.5",
@@ -364,7 +364,7 @@ dependencies = [
  "serde_regex",
  "serde_urlencoded",
  "serde_with",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "shellexpand",
  "socket2",
  "spiffe",
@@ -395,7 +395,7 @@ dependencies = [
  "value-bag",
  "vector-map",
  "websocket-sans-io",
- "which 8.0.6",
+ "which 8.0.7",
  "wiremock",
  "x509-parser",
  "yaml-serde-edit",
@@ -958,7 +958,7 @@ dependencies = [
  "hmac 0.13.0",
  "http",
  "percent-encoding",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "time",
  "tracing",
 ]
@@ -1413,7 +1413,7 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "log",
- "prettyplease 0.3.0",
+ "prettyplease 0.2.37",
  "proc-macro2",
  "quote",
  "regex",
@@ -3104,7 +3104,7 @@ checksum = "558b88954871f5e5b2af0e62e2e176c8bde7a6c2c4ed41b13d138d96da2e2cbd"
 [[package]]
 name = "google-cloud-auth"
 version = "1.20.0"
-source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#ef11b30325a652ac648907acfadc21331d034b60"
+source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#68571d9b335647fc14181db429b2f99663734f86"
 dependencies = [
  "async-trait",
  "base16ct",
@@ -3122,7 +3122,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -3132,7 +3132,7 @@ dependencies = [
 [[package]]
 name = "google-cloud-gax"
 version = "1.16.0"
-source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#ef11b30325a652ac648907acfadc21331d034b60"
+source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#68571d9b335647fc14181db429b2f99663734f86"
 dependencies = [
  "bytes",
  "futures",
@@ -3151,7 +3151,7 @@ dependencies = [
 [[package]]
 name = "google-cloud-rpc"
 version = "1.6.0"
-source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#ef11b30325a652ac648907acfadc21331d034b60"
+source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#68571d9b335647fc14181db429b2f99663734f86"
 dependencies = [
  "bytes",
  "google-cloud-wkt",
@@ -3163,7 +3163,7 @@ dependencies = [
 [[package]]
 name = "google-cloud-wkt"
 version = "1.11.0"
-source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#ef11b30325a652ac648907acfadc21331d034b60"
+source = "git+https://github.com/googleapis/google-cloud-rust?branch=main#68571d9b335647fc14181db429b2f99663734f86"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3521,9 +3521,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.13.0"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -4375,9 +4375,9 @@ checksum = "0695a693e38d35838dd34bc3ab19911395f6837ccf55c7271189cfb12cb8b57f"
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memmap2"
@@ -4919,7 +4919,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5761,14 +5761,14 @@ dependencies = [
 
 [[package]]
 name = "quick_cache"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "403c1a912fec895cafb223201e368234842acb9220aaf08ab042ae89ba5f135c"
+checksum = "61a4aa7efb13601e9a34f75e34003ebd96843e69c7bd0c6c82a2177b67a2eef5"
 dependencies = [
  "equivalent",
  "foldhash 0.2.0",
  "hashbrown 0.17.2",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
 ]
 
 [[package]]
@@ -5988,9 +5988,9 @@ dependencies = [
 
 [[package]]
 name = "rcgen"
-version = "0.14.10"
+version = "0.14.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "aws-lc-rs",
  "pem 4.0.0",
@@ -6284,7 +6284,7 @@ dependencies = [
  "schemars 1.2.1",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sse-stream 0.2.6",
  "thiserror 2.0.21",
  "tokio",
@@ -6906,9 +6906,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -7139,7 +7139,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smallvec",
  "thiserror 2.0.21",
  "tokio",
@@ -7177,7 +7177,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sqlx-core",
  "sqlx-mysql",
  "sqlx-postgres",
@@ -7208,7 +7208,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "sha1 0.11.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sqlx-core",
  "thiserror 2.0.21",
  "tracing",
@@ -7242,7 +7242,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smallvec",
  "sqlx-core",
  "stringprep",
@@ -7525,9 +7525,9 @@ dependencies = [
 
 [[package]]
 name = "sync_wrapper"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
+checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
 dependencies = [
  "futures-core",
 ]
@@ -7588,7 +7588,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.5",
  "windows-sys 0.61.2",
@@ -7667,9 +7667,9 @@ dependencies = [
 
 [[package]]
 name = "tiktoken"
-version = "5.7.2"
+version = "5.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f85eb8b085745bf6fdb4fad0aa0aff05dec3ad06fa35f711d10235508571e336"
+checksum = "4fe7b2025bb2377caab32d96eaf1275453255f44ac78bd60820caca5cf775e8a"
 dependencies = [
  "ruzstd",
  "tiktoken-vocab-openai",
@@ -8613,9 +8613,9 @@ dependencies = [
 
 [[package]]
 name = "which"
-version = "8.0.6"
+version = "8.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bae2f2b2b816647a1cab1acc91f5bd20812d53cb344382635ec2181940c8034f"
+checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
 dependencies = [
  "libc",
 ]
