@@ -2441,7 +2441,7 @@ async fn substrate_egress_presents_selected_client_certificate(
 				actor_jwt: jsonwebtoken::encode(
 					&jsonwebtoken::Header::default(),
 					&claims,
-					&jsonwebtoken::EncodingKey::from_secret(b"substrate egress test signing key"),
+					&jsonwebtoken::EncodingKey::from_secret(b"substrate egress test signing key").unwrap(),
 				)
 				.unwrap(),
 			})
