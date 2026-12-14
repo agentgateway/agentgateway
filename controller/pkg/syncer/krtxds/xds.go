@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 	"istio.io/istio/pilot/pkg/features"
 	istiogrpc "istio.io/istio/pilot/pkg/grpc"
 	"istio.io/istio/pilot/pkg/model"
@@ -148,13 +149,22 @@ func PerGatewayCollection[T IntoProto[TT], TT proto.Message](collection krt.Coll
 			if extract != nil {
 				forGateway = new(extract(i))
 			}
-			resource := protoconv.MessageToAnyDeterministic(i.IntoProto())
+			name := getKey(i)
+			msg := i.IntoProto()
+			b, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+			if err != nil {
+				log.Error("failed to marshal xDS resource; skipping", "type", TypeName[TT](), "resource", name, "error", err)
+				return nil
+			}
 			return &DiscoveryResource{
 				Resource: &discovery.Resource{
-					Name: getKey(i),
+					Name: name,
 					// Content hashes remain stable across controller replicas.
-					Version:      strconv.FormatUint(xxhash.Sum64(resource.Value), 16),
-					Resource:     resource,
+					Version: strconv.FormatUint(xxhash.Sum64(b), 16),
+					Resource: &anypb.Any{
+						TypeUrl: "type.googleapis.com/" + string(msg.ProtoReflect().Descriptor().FullName()),
+						Value:   b,
+					},
 					Ttl:          nil,
 					CacheControl: nil,
 					Metadata:     nil,
