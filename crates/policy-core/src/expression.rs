@@ -96,6 +96,7 @@ flagset::flags! {
 		Jwt,
 		ApiKey,
 		BasicAuth,
+		AAuth,
 
 		Mcp,
 
@@ -248,6 +249,9 @@ pub fn attributes_for(expression: &cel::IdedExpr) -> FlagSet<Attributes> {
 			},
 			["basicAuth", ..] => {
 				attributes |= Attributes::BasicAuth;
+			},
+			["aauth", ..] => {
+				attributes |= Attributes::AAuth;
 			},
 			["mcp", ..] => {
 				attributes |= Attributes::Mcp;

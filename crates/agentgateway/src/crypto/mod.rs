@@ -27,6 +27,7 @@ compile_error!("`fips` currently requires the `crypto-aws-lc` backend");
 
 pub mod aead;
 pub mod digest;
+pub mod ed25519;
 pub mod jwt;
 pub mod rand;
 pub mod tls;

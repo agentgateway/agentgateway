@@ -1202,6 +1202,8 @@ impl RequestLog {
 			delegated_provider_health_policy: None,
 			retry_backoff: None,
 			jwt_sub: None,
+			aauth_scheme: None,
+			aauth_agent: None,
 			retry_attempt: None,
 			error: None,
 			grpc_status: Default::default(),
@@ -1450,6 +1452,10 @@ pub struct RequestLog {
 	pub retry_backoff: Option<Duration>,
 
 	pub jwt_sub: Option<String>,
+	/// AAuth signature-key scheme of a verified request.
+	pub aauth_scheme: Option<String>,
+	/// AAuth agent identifier of a verified request, when the scheme carries one.
+	pub aauth_agent: Option<String>,
 
 	pub retry_attempt: Option<u8>,
 	pub error: Option<String>,
@@ -2025,6 +2031,8 @@ impl Drop for DropOnLog {
 				("trace.id", trace_id.display()),
 				("span.id", span_id.display()),
 				("jwt.sub", log.jwt_sub.untrusted()),
+				("aauth.scheme", log.aauth_scheme.untrusted()),
+				("aauth.agent", log.aauth_agent.untrusted()),
 				("protocol", log.backend_protocol.as_ref().map(debug)),
 				("a2a.method", log.a2a_method.untrusted()),
 				(
