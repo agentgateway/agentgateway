@@ -1663,3 +1663,175 @@ fn reply_without_candidates_or_block_stops() {
 	assert_eq!(r["choices"][0]["finish_reason"], "stop");
 	assert_eq!(r["choices"][0]["message"]["content"], "");
 }
+
+// ---------- Messages ----------
+
+mod messages {
+	use http_body_util::BodyExt;
+	use serde_json::{Value, json};
+
+	use super::gemini_response_bytes;
+	use crate::conversion::vertex_gemini::{from_messages, to_messages};
+	use crate::{LogContentFields, StreamingUsageGuard, types};
+
+	pub(super) fn to_gemini(v: Value) -> Value {
+		let req: types::messages::Request = serde_json::from_value(v).expect("valid messages request");
+		let bytes = from_messages::translate(&req).expect("translate ok");
+		serde_json::from_slice(&bytes).expect("valid json")
+	}
+
+	fn reply(v: Value) -> Value {
+		let out = to_messages::translate_response(&gemini_response_bytes(v)).expect("translate ok");
+		serde_json::from_slice(&out.serialize().expect("serialize")).expect("valid json")
+	}
+
+	/// The stream's events, assembled into the content blocks a client keeps for the next turn.
+	async fn streamed(input: &str) -> (Vec<Value>, Vec<Value>) {
+		let body = to_messages::translate_stream(
+			agent_http::Body::from(input.to_string()),
+			1024 * 1024,
+			agent_core::strng::literal!("gemini-3.8-flash"),
+			StreamingUsageGuard::default(),
+			LogContentFields::default(),
+		);
+		let bytes = body.collect().await.unwrap().to_bytes();
+		let events: Vec<Value> = String::from_utf8(bytes.to_vec())
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.map(|data| serde_json::from_str(data).unwrap())
+			.collect();
+		let mut blocks: Vec<Value> = Vec::new();
+		let mut inputs: Vec<String> = Vec::new();
+		for event in &events {
+			match event["type"].as_str().unwrap() {
+				"content_block_start" => {
+					blocks.push(event["content_block"].clone());
+					inputs.push(String::new());
+				},
+				"content_block_delta" => {
+					let index = event["index"].as_u64().unwrap() as usize;
+					let delta = &event["delta"];
+					let block = &mut blocks[index];
+					match delta["type"].as_str().unwrap() {
+						"text_delta" => {
+							block["text"] = format!(
+								"{}{}",
+								block["text"].as_str().unwrap(),
+								delta["text"].as_str().unwrap()
+							)
+							.into()
+						},
+						"thinking_delta" => {
+							block["thinking"] = format!(
+								"{}{}",
+								block["thinking"].as_str().unwrap(),
+								delta["thinking"].as_str().unwrap()
+							)
+							.into()
+						},
+						"signature_delta" => block["signature"] = delta["signature"].clone(),
+						"input_json_delta" => inputs[index].push_str(delta["partial_json"].as_str().unwrap()),
+						other => panic!("unexpected delta {other}"),
+					}
+				},
+				_ => {},
+			}
+		}
+		for (block, input) in blocks.iter_mut().zip(inputs) {
+			if block["type"] == "tool_use" {
+				block["input"] = serde_json::from_str(&input).unwrap();
+			}
+		}
+		(events, blocks)
+	}
+
+	/// The tool-result turn that answers every call in `content`.
+	fn next_turn(content: &Value) -> Value {
+		let results: Vec<Value> = content
+			.as_array()
+			.unwrap()
+			.iter()
+			.filter(|block| block["type"] == "tool_use")
+			.map(|call| json!({ "type": "tool_result", "tool_use_id": call["id"], "content": "done" }))
+			.collect();
+		to_gemini(json!({
+			"model": "gemini-3.8-flash",
+			"max_tokens": 1024,
+			"messages": [
+				{ "role": "user", "content": "read a and b" },
+				{ "role": "assistant", "content": content },
+				{ "role": "user", "content": results }
+			]
+		}))
+	}
+
+	const SIGNED_CALLS: &str = r#"{"responseId":"r1","modelVersion":"gemini-3.8-flash","candidates":[{"content":{"role":"model","parts":[{"text":"Reading both.","thought":true},{"functionCall":{"name":"Read","args":{"path":"a"}},"thoughtSignature":"c2lnLWE="},{"functionCall":{"name":"Read","args":{"path":"b"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":10,"cachedContentTokenCount":30,"totalTokenCount":50}}"#;
+
+	/// Gemini 3 refuses a tool-result turn whose call comes back without its thought signature.
+	#[test]
+	fn thought_signature_returns_with_its_call() {
+		let content = reply(serde_json::from_str(SIGNED_CALLS).unwrap())["content"].clone();
+		let g = next_turn(&content);
+		let model = &g["contents"][1];
+		assert_eq!(model["role"], "model");
+		assert_eq!(model["parts"][0]["functionCall"]["args"]["path"], "a");
+		assert_eq!(model["parts"][0]["thoughtSignature"], "c2lnLWE=");
+		assert_eq!(model["parts"][1]["functionCall"]["args"]["path"], "b");
+		assert!(model["parts"][1].get("thoughtSignature").is_none());
+		assert_eq!(
+			g["contents"][2]["parts"][0]["functionResponse"]["name"],
+			"Read"
+		);
+		assert_eq!(
+			g["contents"][2]["parts"][1]["functionResponse"]["name"],
+			"Read"
+		);
+	}
+
+	#[tokio::test]
+	async fn streamed_thought_signature_returns_with_its_call() {
+		let (_, blocks) = streamed(&format!("data: {SIGNED_CALLS}\r\n\r\n")).await;
+		let g = next_turn(&Value::Array(blocks));
+		let model = &g["contents"][1];
+		assert_eq!(model["parts"][0]["thoughtSignature"], "c2lnLWE=");
+		assert!(model["parts"][1].get("thoughtSignature").is_none());
+	}
+
+	/// The client's usage counts cached tokens apart from `input_tokens`, as Messages does.
+	#[tokio::test]
+	async fn streamed_usage_counts_cache_reads_apart() {
+		let (events, _) = streamed(&format!("data: {SIGNED_CALLS}\n\n")).await;
+		let delta = events
+			.iter()
+			.find(|event| event["type"] == "message_delta")
+			.expect("message_delta");
+		assert_eq!(delta["delta"]["stop_reason"], "tool_use");
+		assert_eq!(delta["usage"]["input_tokens"], 10);
+		assert_eq!(delta["usage"]["cache_read_input_tokens"], 30);
+		assert_eq!(events.last().unwrap()["type"], "message_stop");
+	}
+
+	/// A stream that closes cleanly without a finish reason still ends the message.
+	#[tokio::test]
+	async fn stream_without_finish_reason_ends_the_message() {
+		let input = r#"data: {"responseId":"r","candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}]}
+
+"#;
+		let (events, blocks) = streamed(input).await;
+		assert_eq!(blocks, [json!({ "type": "text", "text": "hi" })]);
+		let types: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+		assert_eq!(
+			types,
+			[
+				"message_start",
+				"content_block_start",
+				"content_block_delta",
+				"content_block_stop",
+				"message_delta",
+				"message_stop"
+			]
+		);
+		assert_eq!(events[4]["delta"]["stop_reason"], "end_turn");
+	}
+}

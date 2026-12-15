@@ -141,6 +141,8 @@ fn sends_thinking_config(
 #[case::budget_on_levels("gemini-3-pro", json!({"type": "enabled", "budget_tokens": 3000}), json!({"thinkingLevel": "medium", "includeThoughts": true}))]
 #[case::adaptive_budget("gemini-2.5-flash", json!({"type": "adaptive"}), json!({"thinkingBudget": -1, "includeThoughts": true}))]
 #[case::adaptive_levels("gemini-3-pro", json!({"type": "adaptive"}), json!({"includeThoughts": true}))]
+// Gemini 4 on Vertex refuses a budget: "Thinking budget is not supported for this model."
+#[case::budget_on_gemini_4("google/gemini-4-argon", json!({"type": "enabled", "budget_tokens": 31999}), json!({"thinkingLevel": "high", "includeThoughts": true}))]
 fn sends_messages_thinking(#[case] model: &str, #[case] thinking: Value, #[case] expected: Value) {
 	let (request, _) = messages_to_gemini(json!({
 		"model": model,
