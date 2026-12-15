@@ -1176,11 +1176,22 @@ impl LocalLLMModels {
 			.host_override
 			.get_or_insert_with(|| (host, port).into());
 		let path = url.path().trim_end_matches('/');
-		if self.params.path_override.is_none() {
-			self
-				.params
-				.path_prefix
-				.get_or_insert_with(|| strng::new(if path.is_empty() { "/" } else { path }));
+		if self.params.path_override.is_none() && self.params.path_prefix.is_none() {
+			self.params.path_prefix = Some(strng::new(if path.is_empty() { "/" } else { path }));
+			// Resolve user-specified paths before presets expand to custom providers with host-relative paths.
+			if !path.is_empty()
+				&& let LocalModelAIProvider::Builtin(LocalBuiltinModelAIProvider::Custom(provider)) =
+					&mut self.provider
+			{
+				for endpoint in provider.formats.iter_mut().filter_map(|f| f.path.as_mut()) {
+					let endpoint_path = endpoint
+						.split_once('?')
+						.map_or(endpoint.as_str(), |(p, _)| p);
+					if http::route::strip_path_prefix(endpoint_path, path).is_none() {
+						*endpoint = strng::format!("{path}/{}", endpoint.trim_start_matches('/'));
+					}
+				}
+			}
 		}
 		if url.scheme() == "https" && self.backend_tls.is_none() {
 			self.backend_tls = Some(http::backendtls::LocalBackendTLS::default());

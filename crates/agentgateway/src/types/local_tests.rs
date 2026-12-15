@@ -1074,6 +1074,79 @@ llm:
 }
 
 #[tokio::test]
+async fn test_llm_custom_format_paths_use_base_url() {
+	use crate::llm::RouteType;
+
+	let normalized = normalize_test_config(
+		r#"
+llm:
+  providers:
+  - name: upstream
+    params:
+      baseUrl: http://upstream.example/a/b/
+    provider:
+      custom:
+        formats:
+        - type: completions
+          path: /v1/chat/completions
+        - type: rerank
+          path: /v2/rerank
+        - type: speech
+          path: /custom/tts
+        - type: messages
+          path: /a/b/v1/messages
+        - type: responses
+          path: /a/beta/responses
+        - type: embeddings
+  models:
+  - name: local-custom
+    provider:
+      reference: upstream
+"#,
+	)
+	.await
+	.unwrap();
+	let provider = selected_ai_provider(&normalized);
+	for (route, incoming, expected) in [
+		(
+			RouteType::Completions,
+			"/v1/chat/completions",
+			"/a/b/v1/chat/completions",
+		),
+		(RouteType::Rerank, "/v1/rerank", "/a/b/v2/rerank"),
+		(RouteType::Detect, "/v1/audio/speech", "/a/b/custom/tts"),
+		(RouteType::Messages, "/v1/messages", "/a/b/v1/messages"),
+		(
+			RouteType::Responses,
+			"/v1/responses",
+			"/a/b/a/beta/responses",
+		),
+		(RouteType::Embeddings, "/v1/embeddings", "/a/b/embeddings"),
+	] {
+		let mut req = crate::http::tests_common::request(
+			&format!("http://gateway.example{incoming}?trace=1"),
+			http::Method::POST,
+			&[],
+		);
+		provider
+			.provider
+			.setup_request(
+				&mut req,
+				route,
+				None,
+				provider.path_override.as_deref(),
+				provider.path_prefix.as_deref(),
+				provider.host_override.is_some(),
+				None,
+				None,
+			)
+			.unwrap();
+		assert_eq!(req.uri().path(), expected);
+		assert_eq!(req.uri().query(), Some("trace=1"));
+	}
+}
+
+#[tokio::test]
 async fn test_llm_openai_inline_moderation_config() {
 	let normalized = normalize_test_yaml(
 		r#"
