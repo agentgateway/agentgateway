@@ -1,6 +1,6 @@
 import { Input } from 'antd';
 import { Search, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { Tooltip } from '@/components/Primitives';
 import { type Item, ModelActions } from '@/pages/models/ModelActions';
@@ -28,7 +28,23 @@ function policies(item: Item) {
 	);
 }
 
-export function ModelInventory({ items, traffic }: { items: Item[]; traffic: boolean }) {
+type UnassignedProvider = {
+	name: string;
+	badge: ReactNode;
+	source?: string;
+	destination?: string | null;
+	add: ReactNode;
+	remove: ReactNode;
+};
+export function ModelInventory({
+	items,
+	traffic,
+	unassigned
+}: {
+	items: Item[];
+	traffic: boolean;
+	unassigned: UnassignedProvider[];
+}) {
 	const [search, setSearch] = useState('');
 	const query = search.trim().toLowerCase();
 	const groups = new Map<string, Item[]>();
@@ -43,7 +59,8 @@ export function ModelInventory({ items, traffic }: { items: Item[]; traffic: boo
 		if (group) group.push(item);
 		else groups.set(item.group, [item]);
 	}
-	const hybrid = Boolean(items[0]?.source);
+	const available = unassigned.filter(p => p.name.toLowerCase().includes(query));
+	const hybrid = Boolean(items[0]?.source || unassigned[0]?.source);
 	const showPolicy = items.some(item => policies(item) !== '—');
 	return (
 		<>
@@ -56,8 +73,8 @@ export function ModelInventory({ items, traffic }: { items: Item[]; traffic: boo
 				value={search}
 				onChange={event => setSearch(event.target.value)}
 			/>
-			{groups.size === 0 ? (
-				<div className="empty-inline">No matching models.</div>
+			{groups.size === 0 && !available.length ? (
+				<div className="empty-inline">No matching models or providers.</div>
 			) : (
 				<div className="table-wrap model-inventory">
 					<table>
@@ -107,6 +124,21 @@ export function ModelInventory({ items, traffic }: { items: Item[]; traffic: boo
 										</td>
 									</tr>
 								))}
+							</tbody>
+						))}
+						{available.map(provider => (
+							<tbody key={`unused:${provider.name}`}>
+								<tr>
+									<th scope="row">{provider.badge}</th>
+									<td>{provider.add}</td>
+									{hybrid && <td>{provider.source}</td>}
+									<td>{provider.destination || '—'}</td>
+									{showPolicy && <td />}
+									{traffic && <td />}
+									<td>
+										<div className="inventory-actions">{provider.remove}</div>
+									</td>
+								</tr>
 							</tbody>
 						))}
 					</table>

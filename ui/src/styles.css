@@ -4011,16 +4011,6 @@ details summary {
 	font-weight: 400;
 }
 
-.badge-link {
-	color: inherit;
-	text-decoration: none;
-}
-
-.badge-link:hover {
-	border-color: color-mix(in srgb, var(--primary) 36%, var(--line));
-	background: color-mix(in srgb, var(--primary) 8%, var(--surface-2));
-}
-
 .form-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4955,6 +4945,18 @@ textarea {
 .key-expression .source-menu-button.ant-btn {
 	height: 36px;
 	margin: 0;
+}
+
+.provider-connection {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.provider-connection > .field,
+.provider-connection > .form-grid,
+.provider-connection > .form-grid > .field {
+	margin-bottom: 0;
 }
 
 .credential-row {

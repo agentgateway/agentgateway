@@ -154,14 +154,16 @@ export function McpGuardrailsPolicyEditor(props: {
 				if (!drag) return;
 				event.preventDefault();
 				event.dataTransfer.dropEffect = 'move';
-				const cards = event.currentTarget.querySelectorAll<HTMLElement>(
-					':scope > .mcp-processor-card'
+				const headers = event.currentTarget.querySelectorAll<HTMLElement>(
+					':scope > .mcp-processor-card > .guard-row'
 				);
 				let to = 0;
-				cards.forEach((card, index) => {
+				headers.forEach((header, index) => {
 					if (index === drag.from) return;
-					const rect = card.getBoundingClientRect();
-					if (event.clientY > rect.top + rect.height / 2) to++;
+					const rect = header.getBoundingClientRect();
+					// Dropping on another handle moves the processor into that slot in either direction.
+					const threshold = index < drag.from ? rect.bottom : rect.top;
+					if (event.clientY > threshold) to++;
 				});
 				if (to !== drag.to) setDrag({ ...drag, to });
 			}}
@@ -208,7 +210,7 @@ export function McpGuardrailsPolicyEditor(props: {
 									title="Drag to reorder or use the up and down arrow keys"
 									onDragStart={event => {
 										event.dataTransfer.effectAllowed = 'move';
-										event.dataTransfer.setData('text/plain', String(item.id));
+										event.dataTransfer.setData('application/x-mcp-processor', String(item.id));
 										const header = event.currentTarget.parentElement;
 										if (header)
 											event.dataTransfer.setDragImage(header, 16, header.offsetHeight / 2);

@@ -28,7 +28,6 @@ import { McpServersPage } from '@/pages/McpServers';
 import { ModelsPage } from '@/pages/Models';
 import { PlaygroundPage } from '@/pages/Playground';
 import { McpPoliciesPage, PoliciesPage } from '@/pages/Policies';
-import { ProvidersPage } from '@/pages/Providers';
 import { ObservabilitySettingsPage } from '@/pages/settings/ObservabilitySettings';
 import { SettingsLayout, settingsTabs } from '@/pages/settings/Settings';
 import { UiSettingsPage } from '@/pages/settings/UiSettings';
@@ -94,7 +93,19 @@ const llmGetStartedRoute = createRoute({
 const providersRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/llm/providers',
-	component: ProvidersPage
+	beforeLoad: ({ location }) => {
+		const provider = new URLSearchParams(location.searchStr).get('provider');
+		throw redirect({
+			to: '/llm/models',
+			replace: true,
+			hash:
+				provider === 'new'
+					? 'add=provider'
+					: provider
+						? `provider=${encodeURIComponent(provider)}`
+						: ''
+		});
+	}
 });
 
 const logsRoute = createRoute({

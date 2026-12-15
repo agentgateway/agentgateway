@@ -30,7 +30,8 @@
 	vertical-align: top;
 	padding-top: 15px;
 }
-.model-inventory .provider-badge.ant-tag {
+.model-inventory .provider-badge.ant-tag,
+.model-inventory .inventory-provider {
 	max-width: 112px;
 	white-space: normal;
 	overflow-wrap: anywhere;
@@ -45,9 +46,19 @@
 	width: 16px;
 	height: 16px;
 }
-.model-inventory .badge-link::after {
-	content: '↗';
-	color: var(--muted);
+.model-inventory .inventory-provider {
+	max-width: 154px;
+	border: 0;
+	color: var(--primary-strong);
+	text-align: left;
+	font-family: inherit;
+	cursor: pointer;
+}
+.inventory-provider > svg {
+	flex: none;
+}
+.inventory-provider:hover span {
+	text-decoration: underline;
 }
 .model-inventory td {
 	color: var(--muted);
@@ -89,6 +100,16 @@
 	font-weight: 600;
 	overflow-wrap: anywhere;
 }
+.model-inventory .inventory-add-model.ant-btn,
+.model-inventory .inventory-add-model.ant-btn:hover {
+	padding: 3px 0;
+	border: 0;
+	height: auto;
+	gap: 4px;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 600;
+}
 .inventory-name button:hover {
 	color: var(--primary-strong);
 	text-decoration: underline;
@@ -105,4 +126,8 @@
 }
 .model-inventory .model-activity svg {
 	width: 64px;
+}
+
+.model-inventory .inventory-actions {
+	justify-content: flex-end;
 }

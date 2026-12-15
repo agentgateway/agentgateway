@@ -1,9 +1,9 @@
-import { createLink } from '@tanstack/react-router';
 import { Button, Input, InputNumber, Tag } from 'antd';
 import {
 	Activity,
 	ArrowDown,
 	ArrowUp,
+	Boxes,
 	Braces,
 	CornerDownRight,
 	Database,
@@ -11,6 +11,7 @@ import {
 	FilePenLine,
 	FileText,
 	GitBranch,
+	Pencil,
 	Plus,
 	ShieldCheck,
 	Trash2
@@ -41,8 +42,8 @@ import {
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { AdvancedStep, SetupStep } from '@/components/SetupStep';
 import {
-	invalidProviderApiKey,
 	isDatabaseConfigResource,
+	makeEmptyLlmProvider,
 	makeEmptyModel,
 	makeEmptyVirtualModel,
 	modelIdentity,
@@ -90,7 +91,12 @@ import {
 	providerFromUrl,
 	setModelHash
 } from '@/pages/models/modelRouteState';
-import { isPassthroughAuth, ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
+import {
+	connectionErrors,
+	isPassthroughAuth,
+	ProviderConfigEditor
+} from '@/pages/models/ProviderConfigEditor';
+import { ProviderEditor } from '@/pages/models/ProviderEditor';
 import {
 	defaultVirtualTargetModel,
 	failoverTargetGroups,
@@ -109,7 +115,7 @@ import {
 import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
 import { HealthFields } from '@/policies/HealthPolicyEditor';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
-import { cleanEmpty, isRecord, parseYamlText, toYamlText } from '@/policies/policyUtils';
+import { cleanEmpty, parseYamlText, toYamlText } from '@/policies/policyUtils';
 import {
 	buildHeaderModifier,
 	buildTransformation,
@@ -123,8 +129,6 @@ import { canonicalProviderName } from '@/providerName';
 import { randomUuid } from '@/randomUuid';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { LlmModel, LlmProvider, LlmVirtualModel, ProviderName } from '@/types';
-
-const TagLink = createLink(Tag);
 
 type ModelRow =
 	| { kind: 'model'; model: LlmModel; source: 'file' | 'database' }
@@ -207,7 +211,7 @@ function ModelsEditorPage() {
 		model: LlmVirtualModel;
 	} | null>(null);
 	const [deleting, setDeleting] = useState<{
-		kind: 'model' | 'virtual model';
+		kind: 'model' | 'virtual model' | 'provider';
 		id: string;
 		name: string;
 	} | null>(null);
@@ -234,6 +238,18 @@ function ModelsEditorPage() {
 		(modelHash?.kind === 'add' && modelHash.type === 'virtual'
 			? { model: makeEmptyVirtualModel(defaultVirtualTargetModel(models)) }
 			: null);
+	const providerNameToEdit = modelHash?.kind === 'provider' ? modelHash.name : undefined;
+	const activeProvider =
+		modelHash?.kind === 'provider' && !providerQuery.forbidden
+			? providerNameToEdit
+				? providers.find(provider => provider.name === providerNameToEdit)
+				: makeEmptyLlmProvider()
+			: undefined;
+	const providerRow = useLoadedRow(providerResources, 'llm.provider', providerNameToEdit);
+	const referenced = new Set(models.map(model => providerReferenceName(model.provider)));
+	const unusedProviders = (providerResources ?? []).filter(
+		({ value }) => !referenced.has(value.name)
+	);
 	const editingDatabaseModel = Boolean(
 		hybrid &&
 			activeEditing &&
@@ -256,11 +272,13 @@ function ModelsEditorPage() {
 		'llm.virtualModel',
 		activeVirtualEditing?.previousName
 	);
-	const deletingRow = useLoadedRow(
-		deleting?.kind === 'model' ? modelResources : virtualModelResources,
-		deleting?.kind === 'model' ? 'llm.model' : 'llm.virtualModel',
-		deleting?.id
-	);
+	const deleteTarget = {
+		model: { resources: modelResources, kind: 'llm.model' },
+		'virtual model': { resources: virtualModelResources, kind: 'llm.virtualModel' },
+		provider: { resources: providerResources, kind: 'llm.provider' }
+	} as const;
+	const { resources: deleteResources, kind: deleteKind } = deleteTarget[deleting?.kind ?? 'model'];
+	const deletingRow = useLoadedRow(deleteResources, deleteKind, deleting?.id);
 	const activityModels = useMemo(() => [...models, ...virtualModels], [models, virtualModels]);
 	const activity = useModelActivity(activityModels);
 	const modelRows: ModelRow[] = [
@@ -302,6 +320,24 @@ function ModelsEditorPage() {
 		setModelHash({ kind: 'edit', modelId: modelIdentity(model) }, 'push');
 	}
 
+	function openProvider(name?: string) {
+		resetSaves();
+		clearModelSearch();
+		const hash: ModelHash = { kind: 'provider', name };
+		setModelHashState(hash);
+		setModelHash(hash, 'push');
+	}
+	function closeProvider() {
+		resetSaves();
+		setModelHashState(null);
+		setModelHash(null, 'replace');
+	}
+	function saveProvider(provider: LlmProvider, previousId?: string) {
+		upsertResource.mutate(
+			{ kind: 'llm.provider', value: provider, previousId, row: providerRow },
+			{ onSuccess: closeProvider }
+		);
+	}
 	function openNewModel() {
 		resetSaves();
 		clearModelSearch();
@@ -350,15 +386,6 @@ function ModelsEditorPage() {
 		);
 	}
 
-	function deleteModel(id: string) {
-		deleteResource.mutate(
-			{ kind: 'llm.model', id, row: deletingRow },
-			{
-				onSuccess: () => setDeleting(null)
-			}
-		);
-	}
-
 	function saveVirtualModel(model: LlmVirtualModel, previousName?: string) {
 		upsertResource.mutate(
 			{ kind: 'llm.virtualModel', value: model, previousId: previousName, row: editingVirtualRow },
@@ -366,12 +393,28 @@ function ModelsEditorPage() {
 		);
 	}
 
-	function deleteVirtualModel(name: string) {
+	function confirmDelete() {
+		if (!deleting) return;
 		deleteResource.mutate(
-			{ kind: 'llm.virtualModel', id: name, row: deletingRow },
-			{
-				onSuccess: () => setDeleting(null)
-			}
+			{ kind: deleteKind, id: deleting.id, row: deletingRow },
+			{ onSuccess: () => setDeleting(null) }
+		);
+	}
+
+	function providerButton(provider: LlmProvider) {
+		return (
+			<Tooltip content="Edit provider">
+				<button
+					type="button"
+					className="provider-badge inventory-provider"
+					aria-label={`Edit provider ${provider.name}`}
+					onClick={() => openProvider(provider.name)}
+				>
+					<ProviderIcon provider={providerLabel(provider.provider) as ProviderName} />
+					<span>{provider.name}</span>
+					<Pencil size={12} />
+				</button>
+			</Tooltip>
 		);
 	}
 
@@ -382,6 +425,11 @@ function ModelsEditorPage() {
 				description="Configure the models callers can request and the providers that serve them."
 				actions={
 					<div className="button-row">
+						{!providerQuery.forbidden && (
+							<Button icon={<Boxes size={16} />} onClick={() => openProvider()}>
+								Add provider
+							</Button>
+						)}
 						<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
 							Add virtual model
 						</Button>
@@ -392,7 +440,7 @@ function ModelsEditorPage() {
 				}
 			/>
 
-			{saveError && !activeEditing && !activeVirtualEditing ? (
+			{saveError && !activeEditing && !activeVirtualEditing && !activeProvider ? (
 				<StatusBanner state="bad" title="Save failed">
 					{saveError}
 				</StatusBanner>
@@ -406,12 +454,12 @@ function ModelsEditorPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : modelQuery.forbidden && virtualModelQuery.forbidden ? (
+				) : modelQuery.forbidden && virtualModelQuery.forbidden && !unusedProviders.length ? (
 					<EmptyState
 						title="Models are hidden"
 						description="Your access does not include viewing models."
 					/>
-				) : modelRows.length === 0 ? (
+				) : modelRows.length === 0 && !unusedProviders.length ? (
 					<EmptyState
 						title="No models configured"
 						description="Create the first model to make LLM traffic available through the gateway."
@@ -429,6 +477,51 @@ function ModelsEditorPage() {
 				) : (
 					<ModelInventory
 						traffic={Boolean(activity)}
+						unassigned={unusedProviders.map(({ value: provider, source }) => {
+							const fileOwned = hybrid && source === 'file';
+							return {
+								name: provider.name,
+								badge: providerButton(provider),
+								source: hybrid ? (source === 'database' ? 'Database' : 'File') : undefined,
+								destination: provider.params?.model,
+								add: (
+									<Button
+										type="link"
+										className="inventory-add-model"
+										icon={<Plus size={14} />}
+										aria-label={`Add model using provider ${provider.name}`}
+										onClick={() => {
+											resetSaves();
+											setEditing({ model: modelFromProviderReference(provider.name) });
+										}}
+									>
+										Add model
+									</Button>
+								),
+								remove: (
+									<Tooltip
+										content={
+											modelQuery.forbidden
+												? 'Model usage is hidden'
+												: fileOwned
+													? 'File-owned providers cannot be deleted here'
+													: 'Delete provider'
+										}
+									>
+										<Button
+											type="text"
+											danger
+											aria-label={`Delete provider ${provider.name}`}
+											disabled={modelQuery.forbidden || fileOwned || saving}
+											icon={<Trash2 size={15} />}
+											onClick={() =>
+												setDeleting({ kind: 'provider', id: provider.name, name: provider.name })
+											}
+										/>
+									</Tooltip>
+								)
+							};
+						})}
 						items={modelRows.map(row => {
 							const fileOwned = Boolean(hybrid) && row.source === 'file';
 							const option =
@@ -437,6 +530,7 @@ function ModelsEditorPage() {
 									: modelOptionValue(models, models.indexOf(row.model));
 							const shared =
 								row.kind === 'model' ? providerReferenceName(row.model.provider) : null;
+							const sharedProvider = shared ? providers.find(p => p.name === shared) : undefined;
 							const providerName =
 								row.kind === 'virtual'
 									? 'Virtual'
@@ -472,8 +566,12 @@ function ModelsEditorPage() {
 										<Tag className="provider-badge" icon={<GitBranch size={14} />}>
 											Virtual
 										</Tag>
+									) : sharedProvider ? (
+										providerButton(sharedProvider)
+									) : shared ? (
+										<Tag className="provider-badge">{shared}</Tag>
 									) : (
-										<ModelProviderBadge model={row.model} providers={providers} />
+										<ProviderBadge provider={providerLabel(row.model.provider) as ProviderName} />
 									),
 								source: hybrid ? (row.source === 'database' ? 'Database' : 'File') : undefined,
 								destination: strategy ? `${strategy} · ${destination}` : destination,
@@ -500,6 +598,23 @@ function ModelsEditorPage() {
 				)}
 			</Panel>
 
+			{activeProvider && (
+				<ProviderEditor
+					key={providerNameToEdit ?? 'new'}
+					initial={activeProvider}
+					previousName={providerNameToEdit}
+					databaseBacked={
+						hybrid &&
+						(!providerNameToEdit ||
+							isDatabaseConfigResource(providerResources, 'llm.provider', providerNameToEdit))
+					}
+					help={help}
+					saving={saving}
+					saveError={upsertResource.error?.message}
+					onCancel={closeProvider}
+					onSave={saveProvider}
+				/>
+			)}
 			{activeEditing ? (
 				<ModelEditor
 					key={activeEditing.previousId ?? 'new'}
@@ -544,11 +659,7 @@ function ModelsEditorPage() {
 					confirmLabel={`Delete ${deleting.kind}`}
 					confirmDisabled={saving}
 					onCancel={() => setDeleting(null)}
-					onConfirm={() =>
-						deleting.kind === 'virtual model'
-							? deleteVirtualModel(deleting.id)
-							: deleteModel(deleting.id)
-					}
+					onConfirm={confirmDelete}
 				>
 					<p>
 						Delete <strong>{deleting.name}</strong>? This cannot be undone.
@@ -633,22 +744,11 @@ function ModelEditor(props: {
 	const [singleModelName, setSingleModelName] = useState('');
 
 	const [reached, setReached] = useState<ModelStepNumber>(step);
-	const incompleteClientCredentials = incompleteOAuthClientCredentials(model.auth);
-	const missingWorkspace =
-		canonicalProviderName(providerLabel(model.provider)) === 'databricks' &&
-		!model.params?.databricksWorkspace?.trim();
-	const invalidApiKey = invalidProviderApiKey(model.params?.apiKey) || incompleteClientCredentials;
-	const invalidConnection = invalidApiKey || missingWorkspace;
+	const { apiKeyError, workspaceError } = connectionErrors(model);
+	const invalidConnection = !!(apiKeyError || workspaceError);
 	const nameTaken =
 		model.name.trim() !== (props.previousId ? props.initial.name : undefined) &&
 		props.takenNames.includes(model.name.trim());
-	const providerApiKeyError = !saveAttempted
-		? null
-		: incompleteClientCredentials
-			? 'Enter a client ID and client secret.'
-			: invalidApiKey
-				? 'Enter an API key, or choose No API key.'
-				: null;
 	const authorizationErrors = authorization ? validateRules(authorization) : {};
 	const firstRuleError = Object.entries(authorizationErrors)[0];
 	const policyPatch = buildModelPolicyPatch({
@@ -755,8 +855,8 @@ function ModelEditor(props: {
 				auth={model.auth}
 				providers={props.providers}
 				help={props.help}
-				apiKeyError={providerApiKeyError}
-				workspaceError={saveAttempted && missingWorkspace ? 'Enter a Databricks workspace.' : null}
+				apiKeyError={saveAttempted ? apiKeyError : null}
+				workspaceError={saveAttempted ? workspaceError : null}
 				onProviderReselect={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
 				onProviderChange={(provider, params) => {
 					if (section === 'provider') {
@@ -1089,20 +1189,6 @@ function editableAwsSummary(model: LlmModel) {
 	return canonicalProviderName(providerLabel(model.provider)) === 'bedrock'
 		? awsCredentialSummary(model.auth)
 		: null;
-}
-
-function incompleteOAuthClientCredentials(auth: LlmModel['auth']) {
-	if (typeof auth !== 'object' || !auth || !('oauthClientCredentials' in auth)) return false;
-	const cc = auth.oauthClientCredentials;
-	const clientAuth: Record<string, unknown> =
-		isRecord(cc) && isRecord(cc.clientAuth) ? cc.clientAuth : {};
-	const secret =
-		clientAuth.method === 'privateKeyJwt' ? clientAuth.signingKey : clientAuth.clientSecret;
-	return (
-		typeof clientAuth.clientId !== 'string' ||
-		!clientAuth.clientId.trim() ||
-		!(typeof secret === 'string' ? secret.trim() : isRecord(secret) && secret.file)
-	);
 }
 
 function credentialSummary(model: LlmModel) {
@@ -1911,25 +1997,6 @@ function OutgoingModel(props: { model: LlmModel; providers: LlmProvider[] }) {
 		);
 	}
 	return <span className="muted">Same as requested</span>;
-}
-
-function ModelProviderBadge(props: { model: LlmModel; providers: LlmProvider[] }) {
-	const reference = providerReferenceName(props.model.provider);
-	if (reference) {
-		const shared = props.providers.find(provider => provider.name === reference);
-		const provider = shared ? providerLabel(shared.provider) : 'custom';
-		return (
-			<TagLink
-				className="provider-badge badge-link"
-				icon={<ProviderIcon provider={provider as ProviderName} />}
-				to="/llm/providers"
-				search={{ provider: reference }}
-			>
-				{reference}
-			</TagLink>
-		);
-	}
-	return <ProviderBadge provider={providerLabel(props.model.provider) as ProviderName} />;
 }
 
 function parseOptionalYamlMapping(text: string) {

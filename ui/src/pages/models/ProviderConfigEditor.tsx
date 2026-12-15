@@ -5,11 +5,12 @@ import { useEffect, useState } from 'react';
 import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
 import { UnsupportedInForm } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
-import { Dropdown, Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { SecretInput } from '@/components/SecretInput';
 import { SourcedInput, type SourceOption } from '@/components/SourcedInput';
 import {
+	invalidProviderApiKey,
 	providerDisplayName,
 	providerLabel,
 	providerReferenceName,
@@ -40,6 +41,34 @@ import type {
 	SecretFromFile
 } from '@/types';
 
+function incompleteOAuthClientCredentials(auth: LlmModel['auth']) {
+	if (typeof auth !== 'object' || !auth || !('oauthClientCredentials' in auth)) return false;
+	const cc = auth.oauthClientCredentials;
+	const clientAuth: Record<string, unknown> =
+		isRecord(cc) && isRecord(cc.clientAuth) ? cc.clientAuth : {};
+	const secret =
+		clientAuth.method === 'privateKeyJwt' ? clientAuth.signingKey : clientAuth.clientSecret;
+	return (
+		typeof clientAuth.clientId !== 'string' ||
+		!clientAuth.clientId.trim() ||
+		!(typeof secret === 'string' ? secret.trim() : isRecord(secret) && secret.file)
+	);
+}
+
+export function connectionErrors(connection: Pick<LlmModel, 'provider' | 'auth' | 'params'>) {
+	const apiKeyError = incompleteOAuthClientCredentials(connection.auth)
+		? 'Enter a client ID and client secret.'
+		: invalidProviderApiKey(connection.params?.apiKey)
+			? 'Enter an API key, or choose No API key.'
+			: null;
+	const workspaceError =
+		canonicalProviderName(providerLabel(connection.provider)) === 'databricks' &&
+		!connection.params?.databricksWorkspace?.trim()
+			? 'Enter a Databricks workspace.'
+			: null;
+	return { apiKeyError, workspaceError };
+}
+
 export function ProviderConfigEditor(props: {
 	provider: ModelProvider | null;
 	params?: LlmParams;
@@ -49,9 +78,7 @@ export function ProviderConfigEditor(props: {
 	apiKeyError?: string | null;
 	workspaceError?: string | null;
 	// Shows only the provider picker or only its credentials and settings.
-	section?: 'provider' | 'credentials';
-	// Keeps the tile grid after a provider is chosen, instead of collapsing it to a dropdown.
-	tiles?: boolean;
+	section: 'provider' | 'credentials';
 	onProviderReselect?: () => void;
 	onProviderChange: (provider: ModelProvider, params: LlmParams) => void;
 	onParamsChange: (params: LlmParams) => void;
@@ -78,7 +105,7 @@ export function ProviderConfigEditor(props: {
 	const options = [
 		...(props.providers ?? []).map(item => {
 			const itemProvider = providerLabel(item.provider) as ProviderName;
-			const displayName = providerDisplayName(itemProvider);
+
 			return {
 				value: `provider:${item.name}`,
 				label: (
@@ -86,15 +113,13 @@ export function ProviderConfigEditor(props: {
 						{item.name} <small className="muted">configured</small>
 					</>
 				),
-				icon: <ProviderIcon provider={itemProvider} />,
-				searchText: `${item.name} ${displayName}`
+				icon: <ProviderIcon provider={itemProvider} />
 			};
 		}),
 		...providerChoices.map(name => ({
 			value: `builtin:${name}`,
 			label: providerDisplayName(name),
-			icon: <ProviderIcon provider={name} />,
-			searchText: providerDisplayName(name)
+			icon: <ProviderIcon provider={name} />
 		}))
 	];
 
@@ -141,44 +166,32 @@ export function ProviderConfigEditor(props: {
 					path="provider"
 					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
 				>
-					{props.provider && props.section !== 'provider' && !props.tiles ? (
-						<Dropdown
-							ariaLabel="Provider"
-							value={selectedProviderValue}
-							searchable
-							options={options}
-							placeholder="Select provider"
-							allowEmpty
-							onChange={setProviderChoice}
-						/>
-					) : (
-						<div className="provider-tiles">
-							{options.map(option => (
-								<button
-									key={option.value}
-									type="button"
-									className={
-										option.value === selectedProviderValue
-											? 'provider-tile selected'
-											: 'provider-tile'
-									}
-									aria-pressed={option.value === selectedProviderValue}
-									onClick={() => {
-										if (option.value === selectedProviderValue) props.onProviderReselect?.();
-										else setProviderChoice(option.value);
-									}}
-								>
-									{option.icon}
-									<span>{option.label}</span>
-								</button>
-							))}
-						</div>
-					)}
+					<div className="provider-tiles">
+						{options.map(option => (
+							<button
+								key={option.value}
+								type="button"
+								className={
+									option.value === selectedProviderValue
+										? 'provider-tile selected'
+										: 'provider-tile'
+								}
+								aria-pressed={option.value === selectedProviderValue}
+								onClick={() => {
+									if (option.value === selectedProviderValue) props.onProviderReselect?.();
+									else setProviderChoice(option.value);
+								}}
+							>
+								{option.icon}
+								<span>{option.label}</span>
+							</button>
+						))}
+					</div>
 				</FieldGroup>
 			)}
 
 			{props.section !== 'provider' && props.provider && !providerReference ? (
-				<>
+				<div className="provider-connection">
 					{(provider === 'bedrock' || provider === 'vertex') && isPassthroughAuth(props.auth) ? (
 						<UnsupportedInForm supports="ambient or static cloud credentials" />
 					) : provider === 'bedrock' ? (
@@ -408,7 +421,7 @@ export function ProviderConfigEditor(props: {
 							onParamsChange={props.onParamsChange}
 						/>
 					) : null}
-				</>
+				</div>
 			) : null}
 		</>
 	);
