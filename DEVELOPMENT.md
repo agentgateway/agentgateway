@@ -7,7 +7,7 @@
    cargo test --all
 3. If you touched the UI:
    cd ui
-   corepack enable
+   npm install -g "$(node -p 'require("./package.json").packageManager')"
    pnpm install --frozen-lockfile
    pnpm test:e2e
 
@@ -19,16 +19,16 @@ This page contains instructions on how to run everything locally.
 
 Requirements:
 - Rust 1.86+
-- Node 24.22.1 (see `ui/.nvmrc`)
+- Node 26.15.0 (see `ui/.nvmrc`)
 
 The UI is built with [pnpm](https://pnpm.io/). The version is pinned in
-`ui/package.json` under `packageManager`, and Corepack (bundled with Node)
-installs it for you. Run `corepack enable` once per environment.
+`ui/package.json` under `packageManager`. Install it once per environment.
 
 Build the agentgateway UI:
 
 ```bash
 cd ui
+npm install -g "$(node -p 'require("./package.json").packageManager')"
 pnpm install --frozen-lockfile
 pnpm build
 ```

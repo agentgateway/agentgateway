@@ -2570,7 +2570,7 @@ function LogMarkdown(props: { content: string; collapsed: boolean; anchorId?: st
 					ALLOWED_TAGS: LOG_MARKDOWN_TAGS,
 					RETURN_DOM_FRAGMENT: true
 				}
-			)
+			) ?? ''
 		);
 	}, [props.content]);
 	return (

@@ -28,6 +28,7 @@ export function lazyEditor<P extends object>(load: () => Promise<ComponentType<P
 		Editor = lazy(loadModule);
 	};
 	registerPreload(loadModule);
+	// biome-ignore lint/correctness/noComponentHookFactories: Each editor is created once at module scope.
 	return function LazyEditor(props: P) {
 		return <LazyEditorBoundary onRetry={retry} render={() => <Editor {...props} />} />;
 	};

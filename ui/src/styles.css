@@ -5009,7 +5009,7 @@ textarea {
 
 /* No token for active text; dark uses the lighter purple, as #a855f7 fails 4.5:1. */
 .ant-select-dropdown:not(.multi-check-menu)
-.ant-select-item-option-active:not(.ant-select-item-option-selected) {
+	.ant-select-item-option-active:not(.ant-select-item-option-selected) {
 	color: var(--primary);
 }
 
@@ -5068,7 +5068,7 @@ textarea {
 
 /* The checkbox marks selection, so rows only shade grey on hover. */
 .multi-check-menu
-.ant-select-item-option:is(.ant-select-item-option-selected, .ant-select-item-option-active) {
+	.ant-select-item-option:is(.ant-select-item-option-selected, .ant-select-item-option-active) {
 	background: transparent;
 	color: var(--text);
 	font-weight: 400;

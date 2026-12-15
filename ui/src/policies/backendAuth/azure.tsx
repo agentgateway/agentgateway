@@ -8,11 +8,7 @@ import { cleanEmpty, isRecord } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 
 type AzureMode =
-	| 'implicit'
-	| 'clientSecret'
-	| 'managedIdentity'
-	| 'workloadIdentity'
-	| 'developerImplicit';
+	'implicit' | 'clientSecret' | 'managedIdentity' | 'workloadIdentity' | 'developerImplicit';
 type IdentityKind = 'system' | 'clientId' | 'objectId' | 'resourceId';
 
 export type AzureDraft = {

@@ -2,8 +2,7 @@ import { makeEmptyModel } from '@/config';
 import type { LlmModel } from '@/types';
 
 export type ModelHash =
-	| { kind: 'edit'; modelId: string }
-	| { kind: 'add'; type: 'model' | 'virtual' };
+	{ kind: 'edit'; modelId: string } | { kind: 'add'; type: 'model' | 'virtual' };
 
 export function modelHashFromUrl(): ModelHash | null {
 	let raw: string;

@@ -73,7 +73,7 @@ export function resolveRevision(root: string, revision: string) {
 
 export const engine = process.env.DOCKER_BUILDER || 'docker';
 export const renderer =
-	'mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea';
+	'mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe';
 
 export function runStep(
 	name: string,
