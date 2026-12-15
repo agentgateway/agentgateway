@@ -1,0 +1,92 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/operational-settings.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: general_settings.database_connection_pool_limit
+    status: manual
+    message: LiteLLM database pool size was not reused because agentgateway uses its own database; review config.database.maxConnections
+  - sourcePath: general_settings.database_connection_timeout
+    status: unsupported
+    message: "LiteLLM database connection tuning was not emitted; agentgateway's config.database accepts only url and maxConnections"
+  - sourcePath: general_settings.database_extra_connection_params
+    status: manual
+    message: "LiteLLM extra database connection parameters were not reused; if agentgateway uses PostgreSQL, carry over parameters its driver accepts, such as sslmode, in config.database.url. Prisma-only parameters such as pgbouncer are ignored there"
+  - sourcePath: general_settings.database_disable_prepared_statements
+    status: manual
+    message: "LiteLLM prepared-statement setting was not reused; if it is enabled and agentgateway uses PostgreSQL, add statement-cache-capacity=0 to config.database.url so the driver uses unnamed statements instead of named prepared statements, and check that your connection pooler supports this"
+  - sourcePath: general_settings.max_in_flight_requests_per_worker
+    status: manual
+    message: "LiteLLM per-worker admission control was not emitted; review llm.policies.concurrencyLimit or frontendPolicies.http.maxConcurrentRequests, which reject requests over the limit instead of queueing them"
+  - sourcePath: general_settings.max_queued_requests_per_worker
+    status: manual
+    message: "LiteLLM per-worker admission control was not emitted; review llm.policies.concurrencyLimit or frontendPolicies.http.maxConcurrentRequests, which reject requests over the limit instead of queueing them"
+  - sourcePath: general_settings.admission_queue_timeout_seconds
+    status: manual
+    message: "LiteLLM per-worker admission control was not emitted; review llm.policies.concurrencyLimit or frontendPolicies.http.maxConcurrentRequests, which reject requests over the limit instead of queueing them"
+  - sourcePath: general_settings.ui_access_mode
+    status: manual
+    message: "LiteLLM admin UI access mode was not preserved; the generated config attaches the agentgateway UI to the default gateway without an access policy. Add ui.policies that require authentication and allow only the users this mode allows, such as administrators for admin_only, or remove ui"
+  - sourcePath: general_settings.store_model_in_db
+    status: manual
+    message: LiteLLM database-stored configuration settings were not emitted; models and other objects LiteLLM loads from its database when store_model_in_db is enabled are not in this file and were not imported
+  - sourcePath: general_settings.supported_db_objects
+    status: manual
+    message: "LiteLLM database object filter was not emitted; it selects which object types LiteLLM loads from its database, including MCP servers and search tools when store_model_in_db is false. agentgateway does not read LiteLLM's database, so migrate those objects separately"
+  - sourcePath: general_settings.proxy_config_reload_interval_seconds
+    status: manual
+    message: "LiteLLM database reload interval was not emitted; LiteLLM reloads database-stored MCP servers and search tools on this interval even when store_model_in_db is false, and database-stored models when it is enabled, limited to the types in supported_db_objects when that is set. agentgateway does not read LiteLLM's database, so migrate those objects separately"
+  - sourcePath: general_settings.infer_model_from_keys
+    status: manual
+    message: Requires manual review and was not emitted
+  - sourcePath: environment_variables.PORT
+    status: manual
+    message: "LiteLLM takes this server start-up option from the command line or process environment before it applies environment_variables, so this entry does not configure the LiteLLM server; it was not emitted. Set gateways.default.port, gateways.default.bindAddress, and gateways.default.tls to match how LiteLLM is started"
+  - sourcePath: environment_variables.NUM_WORKERS
+    status: manual
+    message: "LiteLLM takes this server start-up option from the command line or process environment before it applies environment_variables, so this entry does not configure the LiteLLM server; agentgateway runs as one process. Review config.workerThreads"
+  - sourcePath: environment_variables.KEEPALIVE_TIMEOUT
+    status: manual
+    message: "LiteLLM takes this server start-up option from the command line or process environment before it applies environment_variables, so this entry does not configure the LiteLLM server; review frontendPolicies.http.http1IdleTimeout, which also limits how long a client may take to send request headers, where LiteLLM's keep-alive timeout applies only between requests"
+  - sourcePath: environment_variables.LIMIT_CONCURRENCY
+    status: manual
+    message: "LiteLLM takes this server start-up option from the command line or process environment before it applies environment_variables, so this entry does not configure the LiteLLM server; review frontendPolicies.http.maxConcurrentRequests, which counts in-flight requests, and frontendPolicies.tcp.maxConnections, which closes connections over its limit; LiteLLM answers 503 once either accepted connections or in-flight requests reach its limit"
+  - sourcePath: environment_variables.MAX_REQUEST_HEADER_SIZE
+    status: unsupported
+    message: "LiteLLM takes this server start-up option from the command line or process environment before it applies environment_variables, so this entry does not configure the LiteLLM server; standalone agentgateway has no setting for this limit, which caps the bytes LiteLLM buffers for an incomplete HTTP/1 request header block when uvicorn uses h11 and is ignored with httptools; frontendPolicies.http.http1MaxHeaders limits the header count and http2MaxHeaderSize applies to HTTP/2 only"
+  - sourcePath: environment_variables.MAX_REQUESTS_BEFORE_RESTART
+    status: unsupported
+    message: "LiteLLM takes this server start-up option from the command line or process environment before it applies environment_variables, so this entry does not configure the LiteLLM server; agentgateway has no worker processes to recycle or health check"
+  - sourcePath: environment_variables.LOG_LEVEL
+    status: manual
+    message: Requires manual review and was not emitted

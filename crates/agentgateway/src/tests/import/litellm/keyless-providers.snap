@@ -1,0 +1,405 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/keyless-providers.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: claude
+        provider: anthropic
+        params:
+          model: claude-3-5-haiku-latest
+          apiKey: $ANTHROPIC_API_KEY
+      - name: gemini
+        provider: gemini
+        params:
+          model: gemini-2.0-flash
+          apiKey: $GOOGLE_API_KEY
+      - name: mistral
+        provider: mistral
+        params:
+          model: mistral-small-latest
+          apiKey: $MISTRAL_API_KEY
+      - name: openrouter
+        provider: openrouter
+        params:
+          model: openai/gpt-4o
+          apiKey: $OPENROUTER_API_KEY
+      - name: cohere
+        provider: cohere
+        params:
+          model: command-r
+          apiKey: $COHERE_API_KEY
+      - name: huggingface
+        provider: huggingface
+        params:
+          model: meta-llama/Llama-3.1-8B-Instruct
+          apiKey: $HF_TOKEN
+      - name: groq
+        provider: groq
+        params:
+          model: llama-3.1-8b-instant
+          apiKey: $GROQ_API_KEY
+      - name: together
+        provider: togetherai
+        params:
+          model: meta-llama/Llama-3-8b-chat-hf
+          apiKey: $TOGETHER_API_KEY
+      - name: xai
+        provider: xai
+        params:
+          model: grok-2
+          apiKey: $XAI_API_KEY
+      - name: deepinfra
+        provider: deepinfra
+        params:
+          model: meta-llama/Llama-3-8b
+          apiKey: $DEEPINFRA_API_KEY
+      - name: deepseek
+        provider: deepseek
+        params:
+          model: deepseek-chat
+          apiKey: $DEEPSEEK_API_KEY
+      - name: fireworks
+        provider: fireworks
+        params:
+          model: accounts/fireworks/models/llama-v3-8b
+          apiKey: $FIREWORKS_API_KEY
+      - name: perplexity
+        provider: perplexity
+        params:
+          model: sonar
+          apiKey: $PERPLEXITYAI_API_KEY
+      - name: nebius
+        provider: nebius
+        params:
+          model: meta-llama/Llama-3.3-70B-Instruct
+          apiKey: $NEBIUS_API_KEY
+      - name: wandb
+        provider: coreweave
+        params:
+          model: meta-llama/Llama-3.1-8B-Instruct
+          apiKey: $WANDB_API_KEY
+      - name: empty-key
+        provider: groq
+        params:
+          model: llama-3.3-70b-versatile
+          apiKey: $GROQ_API_KEY
+      - name: null-key
+        provider: xai
+        params:
+          model: grok-3
+          apiKey: $XAI_API_KEY
+      - name: env-key
+        provider: mistral
+        params:
+          model: mistral-large-latest
+          apiKey: $TEAM_MISTRAL_KEY
+      - name: imported/litellm/shared-endpoint/1
+        visibility: internal
+        provider:
+          reference: imported/litellm/mistral-endpoint
+        params:
+          model: mistral-small-latest
+      - name: imported/litellm/shared-endpoint/2
+        visibility: internal
+        provider:
+          reference: imported/litellm/mistral-endpoint
+        params:
+          model: mistral-medium-latest
+      - name: shared-key
+        provider:
+          reference: imported/litellm/anthropic-key
+        params:
+          model: claude-3-5-sonnet-latest
+    providers:
+      - name: imported/litellm/mistral-endpoint
+        provider: mistral
+        params:
+          baseUrl: "https://mistral.example.com/v1"
+          apiKey: $MISTRAL_API_KEY
+      - name: imported/litellm/anthropic-key
+        provider: anthropic
+        params:
+          apiKey: $TEAM_ANTHROPIC_KEY
+    virtualModels:
+      - name: shared-endpoint
+        routing:
+          weighted:
+            targets:
+              - model: imported/litellm/shared-endpoint/1
+                weight: 1
+              - model: imported/litellm/shared-endpoint/2
+                weight: 1
+findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for claude
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN; apiKey was set to $ANTHROPIC_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"gemini\""
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for gemini
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads GOOGLE_API_KEY, then GEMINI_API_KEY, then PALM_API_KEY; apiKey was set to $GOOGLE_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for mistral
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads MISTRAL_AZURE_API_KEY, then MISTRAL_API_KEY; apiKey was set to $MISTRAL_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openrouter\""
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for openrouter
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads OPENROUTER_API_KEY, then OR_API_KEY; apiKey was set to $OPENROUTER_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"cohere\""
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for cohere
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads COHERE_API_KEY, then CO_API_KEY; apiKey was set to $COHERE_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"huggingface\""
+  - sourcePath: "model_list[5]"
+    status: exact
+    message: Imported model deployment for huggingface
+  - sourcePath: "model_list[5].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads HF_TOKEN, then HUGGINGFACE_API_KEY; apiKey was set to $HF_TOKEN, which must be set when agentgateway starts"
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"groq\""
+  - sourcePath: "model_list[6]"
+    status: exact
+    message: Imported model deployment for groq
+  - sourcePath: "model_list[6].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads GROQ_API_KEY; apiKey was set to $GROQ_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[7].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"togetherai\""
+  - sourcePath: "model_list[7]"
+    status: exact
+    message: Imported model deployment for together
+  - sourcePath: "model_list[7].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads TOGETHER_API_KEY, then TOGETHER_AI_API_KEY, then TOGETHERAI_API_KEY; apiKey was set to $TOGETHER_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[8].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"xai\""
+  - sourcePath: "model_list[8]"
+    status: exact
+    message: Imported model deployment for xai
+  - sourcePath: "model_list[8].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads XAI_API_KEY; apiKey was set to $XAI_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[9].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"deepinfra\""
+  - sourcePath: "model_list[9]"
+    status: exact
+    message: Imported model deployment for deepinfra
+  - sourcePath: "model_list[9].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads DEEPINFRA_API_KEY; apiKey was set to $DEEPINFRA_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[10].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"deepseek\""
+  - sourcePath: "model_list[10]"
+    status: exact
+    message: Imported model deployment for deepseek
+  - sourcePath: "model_list[10].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads DEEPSEEK_API_KEY; apiKey was set to $DEEPSEEK_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[11].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[11].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"fireworks\""
+  - sourcePath: "model_list[11]"
+    status: exact
+    message: Imported model deployment for fireworks
+  - sourcePath: "model_list[11].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads FIREWORKS_API_KEY, then FIREWORKS_AI_API_KEY, then FIREWORKSAI_API_KEY, then FIREWORKS_AI_TOKEN; apiKey was set to $FIREWORKS_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[12].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[12].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"perplexity\""
+  - sourcePath: "model_list[12]"
+    status: exact
+    message: Imported model deployment for perplexity
+  - sourcePath: "model_list[12].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads PERPLEXITYAI_API_KEY, then PERPLEXITY_API_KEY; apiKey was set to $PERPLEXITYAI_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[13].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[13].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"nebius\""
+  - sourcePath: "model_list[13]"
+    status: exact
+    message: Imported model deployment for nebius
+  - sourcePath: "model_list[13].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads NEBIUS_API_KEY; apiKey was set to $NEBIUS_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[14].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[14].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"coreweave\""
+  - sourcePath: "model_list[14]"
+    status: exact
+    message: Imported model deployment for wandb
+  - sourcePath: "model_list[14].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads WANDB_API_KEY; apiKey was set to $WANDB_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[15].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[15].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"groq\""
+  - sourcePath: "model_list[15]"
+    status: exact
+    message: Imported model deployment for empty-key
+  - sourcePath: "model_list[15].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads GROQ_API_KEY; apiKey was set to $GROQ_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[16].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[16].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"xai\""
+  - sourcePath: "model_list[16]"
+    status: exact
+    message: Imported model deployment for null-key
+  - sourcePath: "model_list[16].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads XAI_API_KEY; apiKey was set to $XAI_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[17].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[17].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
+  - sourcePath: "model_list[17].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[17]"
+    status: exact
+    message: Imported model deployment for env-key
+  - sourcePath: "model_list[18].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[18].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
+  - sourcePath: "model_list[18]"
+    status: exact
+    message: Imported model deployment for shared-endpoint
+  - sourcePath: "credential_list[0]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"mistral-endpoint\""
+  - sourcePath: "model_list[18].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"mistral-endpoint\" to reusable agentgateway provider \"imported/litellm/mistral-endpoint\""
+  - sourcePath: "credential_list[0].credential_values.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads MISTRAL_AZURE_API_KEY, then MISTRAL_API_KEY; apiKey was set to $MISTRAL_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[19].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[19].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
+  - sourcePath: "model_list[19]"
+    status: exact
+    message: Imported model deployment for shared-endpoint
+  - sourcePath: "model_list[19].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"mistral-endpoint\" to reusable agentgateway provider \"imported/litellm/mistral-endpoint\""
+  - sourcePath: "model_list[20].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[20].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
+  - sourcePath: "model_list[20]"
+    status: exact
+    message: Imported model deployment for shared-key
+  - sourcePath: "credential_list[1]"
+    status: exact
+    message: "Imported supported values from LiteLLM credential \"anthropic-key\""
+  - sourcePath: "model_list[20].litellm_params.litellm_credential_name"
+    status: exact
+    message: "Mapped LiteLLM credential \"anthropic-key\" to reusable agentgateway provider \"imported/litellm/anthropic-key\""

@@ -1,0 +1,26 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+general_settings:
+  database_connection_pool_limit: 20
+  database_connection_timeout: 30
+  database_extra_connection_params:
+    sslmode: require
+  database_disable_prepared_statements: true
+  max_in_flight_requests_per_worker: 100
+  max_queued_requests_per_worker: 50
+  admission_queue_timeout_seconds: 5
+  ui_access_mode: admin_only
+  store_model_in_db: false
+  supported_db_objects: ["models"]
+  proxy_config_reload_interval_seconds: 30
+  infer_model_from_keys: true
+environment_variables:
+  PORT: "4001"
+  NUM_WORKERS: "4"
+  KEEPALIVE_TIMEOUT: "75"
+  LIMIT_CONCURRENCY: "100"
+  MAX_REQUEST_HEADER_SIZE: "65536"
+  MAX_REQUESTS_BEFORE_RESTART: "10000"
+  LOG_LEVEL: info

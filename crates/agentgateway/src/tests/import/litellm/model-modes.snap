@@ -1,0 +1,484 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/model-modes.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+      - name: chat-unserved
+        provider: perplexity
+        params:
+          model: sonar
+          apiKey: $PERPLEXITYAI_API_KEY
+      - name: embed
+        provider: openAI
+        params:
+          model: text-embedding-3-small
+          apiKey: $OPENAI_API_KEY
+      - name: embed-differs
+        provider: cohere
+        params:
+          model: embed-english-v3.0
+          apiKey: $COHERE_API_KEY
+      - name: embed-unserved
+        provider: groq
+        params:
+          model: nomic-embed-text-v1.5
+          apiKey: $GROQ_API_KEY
+      - name: rerank
+        provider: cohere
+        params:
+          model: rerank-v3.5
+          apiKey: $COHERE_API_KEY
+      - name: instruct
+        provider: openAI
+        params:
+          model: gpt-3.5-turbo-instruct
+          apiKey: $OPENAI_API_KEY
+      - name: images
+        provider: bedrock
+        params:
+          model: "amazon.titan-image-generator-v2:0"
+          awsRegion: us-east-1
+      - name: pinned-responses
+        provider: openAI
+        params:
+          model: gpt-4.1
+          apiKey: $OPENAI_API_KEY
+      - name: moderation
+        provider: openAI
+        params:
+          model: omni-moderation-latest
+          apiKey: $OPENAI_API_KEY
+      - name: not-a-string
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
+      - name: image-edit
+        provider: openAI
+        params:
+          model: gpt-image-1
+          apiKey: $OPENAI_API_KEY
+      - name: chat-as-text-completion
+        provider: openAI
+        params:
+          model: gpt-3.5-turbo-instruct
+          apiKey: $OPENAI_API_KEY
+      - name: responses-translated
+        provider: mistral
+        params:
+          model: mistral-small-latest
+          apiKey: $MISTRAL_API_KEY
+      - name: responses-unserved
+        provider: anthropic
+        params:
+          model: claude-haiku-4
+          apiKey: $ANTHROPIC_API_KEY
+      - name: rerank-response-differs
+        provider: fireworks
+        params:
+          model: fireworks/qwen3-reranker-8b
+          apiKey: $FIREWORKS_API_KEY
+      - name: rerank-unserved
+        provider: azure
+        params:
+          model: my-rerank-deployment
+          azureResourceName: my-resource
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: chat-responses-only
+        provider: openAI
+        params:
+          model: o3-pro
+          apiKey: $OPENAI_API_KEY
+      - name: chat-exact
+        provider: mistral
+        params:
+          model: mistral-small-latest
+          apiKey: $MISTRAL_API_KEY
+      - name: rerank-together
+        provider: togetherai
+        params:
+          model: Salesforce/Llama-Rank-V1
+          apiKey: $TOGETHER_API_KEY
+      - name: decisions
+        provider: gemini
+        params:
+          model: gemini-decision-1
+          apiKey: $GOOGLE_API_KEY
+      - name: evaluation-unserved
+        provider: cohere
+        params:
+          model: command-r
+          apiKey: $COHERE_API_KEY
+findings:
+  - sourcePath: "model_list[0].model_info.mode"
+    status: approximate
+    message: "LiteLLM sends chat requests for provider openAI to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API"
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[1].model_info.mode"
+    status: unsupported
+    message: agentgateway serves provider perplexity only on /v1/responses; LiteLLM chat mode requests to /v1/chat/completions will fail
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"perplexity\""
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for chat-unserved
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads PERPLEXITYAI_API_KEY, then PERPLEXITY_API_KEY; apiKey was set to $PERPLEXITYAI_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[2].model_info.mode"
+    status: exact
+    message: agentgateway serves LiteLLM embedding mode for provider openAI on /v1/embeddings
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for embed
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[3].model_info.mode"
+    status: approximate
+    message: "agentgateway serves LiteLLM embedding mode for provider cohere on /v1/embeddings; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"cohere\""
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for embed-differs
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads COHERE_API_KEY, then CO_API_KEY; apiKey was set to $COHERE_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[4].model_info.mode"
+    status: unsupported
+    message: agentgateway does not serve /v1/embeddings for provider groq; LiteLLM embedding mode requests to this model will fail
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"groq\""
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for embed-unserved
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads GROQ_API_KEY; apiKey was set to $GROQ_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[5].model_info.mode"
+    status: approximate
+    message: "agentgateway serves LiteLLM rerank mode for provider cohere on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"cohere\""
+  - sourcePath: "model_list[5]"
+    status: exact
+    message: Imported model deployment for rerank
+  - sourcePath: "model_list[5].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads COHERE_API_KEY, then CO_API_KEY; apiKey was set to $COHERE_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[6].model_info.mode"
+    status: manual
+    message: "agentgateway forwards LiteLLM completion mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[6]"
+    status: exact
+    message: Imported model deployment for instruct
+  - sourcePath: "model_list[6].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[7].model_info.mode"
+    status: manual
+    message: "agentgateway forwards LiteLLM image_generation mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
+  - sourcePath: "model_list[7].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"bedrock\""
+  - sourcePath: "model_list[7].litellm_params.aws_region_name"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[7]"
+    status: exact
+    message: Imported model deployment for images
+  - sourcePath: "model_list[8].model_info.mode"
+    status: manual
+    message: "LiteLLM responses mode routes chat requests through the Responses API; agentgateway does not pin this per model, so clients must call /v1/responses, which it sends to the upstream Responses API for provider openAI"
+  - sourcePath: "model_list[8].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[8]"
+    status: exact
+    message: Imported model deployment for pinned-responses
+  - sourcePath: "model_list[8].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[9].model_info.mode"
+    status: unsupported
+    message: "LiteLLM mode \"moderation\" has no agentgateway model-serving endpoint"
+  - sourcePath: "model_list[9].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[9]"
+    status: exact
+    message: Imported model deployment for moderation
+  - sourcePath: "model_list[9].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[10].model_info.mode"
+    status: unsupported
+    message: LiteLLM mode must be a string and was not evaluated
+  - sourcePath: "model_list[10].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[10]"
+    status: exact
+    message: Imported model deployment for not-a-string
+  - sourcePath: "model_list[10].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[11].litellm_params.model"
+    status: unsupported
+    message: "LiteLLM provider \"replicate\" is not supported by this importer"
+  - sourcePath: "model_list[11].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[11].model_info.mode"
+    status: manual
+    message: "LiteLLM mode \"embedding\" was not evaluated because the deployment was not emitted"
+  - sourcePath: "model_list[12].model_info.mode"
+    status: manual
+    message: "agentgateway forwards LiteLLM image_edit mode requests in OpenAI format without translation or guardrails, rewriting only the model name and applying request defaults to JSON bodies; confirm the provider accepts them"
+  - sourcePath: "model_list[12].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[12].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[12]"
+    status: exact
+    message: Imported model deployment for image-edit
+  - sourcePath: "model_list[12].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[13].model_info.mode"
+    status: manual
+    message: LiteLLM sends chat requests for text-completion-openai models to the upstream /v1/completions API; agentgateway sends them to /v1/chat/completions
+  - sourcePath: "model_list[13].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[13].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[13]"
+    status: exact
+    message: Imported model deployment for chat-as-text-completion
+  - sourcePath: "model_list[13].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[14].model_info.mode"
+    status: manual
+    message: "LiteLLM responses mode routes chat requests through the Responses API; agentgateway does not pin this per model, and for provider mistral it forwards /v1/responses requests to the upstream Responses API, translates them to another upstream API, or rejects them, depending on the model"
+  - sourcePath: "model_list[14].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[14].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
+  - sourcePath: "model_list[14]"
+    status: exact
+    message: Imported model deployment for responses-translated
+  - sourcePath: "model_list[14].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads MISTRAL_AZURE_API_KEY, then MISTRAL_API_KEY; apiKey was set to $MISTRAL_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[15].model_info.mode"
+    status: unsupported
+    message: agentgateway cannot translate /v1/responses requests for provider anthropic; LiteLLM responses mode translates them to the Messages API
+  - sourcePath: "model_list[15].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[15].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
+  - sourcePath: "model_list[15]"
+    status: exact
+    message: Imported model deployment for responses-unserved
+  - sourcePath: "model_list[15].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN; apiKey was set to $ANTHROPIC_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[16].model_info.mode"
+    status: approximate
+    message: "agentgateway serves LiteLLM rerank mode for provider fireworks on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[16].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[16].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"fireworks\""
+  - sourcePath: "model_list[16]"
+    status: exact
+    message: Imported model deployment for rerank-response-differs
+  - sourcePath: "model_list[16].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads FIREWORKS_API_KEY, then FIREWORKS_AI_API_KEY, then FIREWORKSAI_API_KEY, then FIREWORKS_AI_TOKEN; apiKey was set to $FIREWORKS_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[17].model_info.mode"
+    status: unsupported
+    message: agentgateway does not serve /v1/rerank for provider azure; LiteLLM rerank mode requests to this model will fail
+  - sourcePath: "model_list[17].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[17].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[17]"
+    status: exact
+    message: Imported model deployment for rerank-unserved
+  - sourcePath: "model_list[17].litellm_params.api_version"
+    status: manual
+    message: "LiteLLM api_version is not set, so LiteLLM calls its default dated Azure API while agentgateway calls the v1 API; set azureApiVersion to keep the dated API"
+  - sourcePath: "model_list[17].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"my-resource\""
+  - sourcePath: "model_list[18].litellm_params.model"
+    status: unsupported
+    message: "LiteLLM model wildcard pattern \"openai/gpt-*-*\" must contain at most one wildcard, at the beginning or end; the model was not emitted"
+  - sourcePath: "model_list[18].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[18].model_info.mode"
+    status: manual
+    message: "LiteLLM mode \"embedding\" was not evaluated because the deployment was not emitted"
+  - sourcePath: "model_list[19].model_info.mode"
+    status: approximate
+    message: "LiteLLM sends chat requests for provider openAI to the upstream Responses API for Responses-only models, such as o3-pro, and for some tool or reasoning requests; agentgateway sends them to the provider's chat API"
+  - sourcePath: "model_list[19].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[19].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[19]"
+    status: exact
+    message: Imported model deployment for chat-responses-only
+  - sourcePath: "model_list[19].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[20].model_info.mode"
+    status: exact
+    message: LiteLLM chat mode needs no agentgateway setting
+  - sourcePath: "model_list[20].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[20].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"mistral\""
+  - sourcePath: "model_list[20]"
+    status: exact
+    message: Imported model deployment for chat-exact
+  - sourcePath: "model_list[20].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads MISTRAL_AZURE_API_KEY, then MISTRAL_API_KEY; apiKey was set to $MISTRAL_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[21].model_info.mode"
+    status: approximate
+    message: "agentgateway serves LiteLLM rerank mode for provider togetherai on /v1/rerank; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[21].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[21].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"togetherai\""
+  - sourcePath: "model_list[21]"
+    status: exact
+    message: Imported model deployment for rerank-together
+  - sourcePath: "model_list[21].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads TOGETHER_API_KEY, then TOGETHER_AI_API_KEY, then TOGETHERAI_API_KEY; apiKey was set to $TOGETHER_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[22].model_info.mode"
+    status: approximate
+    message: "agentgateway serves LiteLLM decisions mode for provider gemini on /v1/decisions; the upstream request or the response can differ from LiteLLM's"
+  - sourcePath: "model_list[22].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[22].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"gemini\""
+  - sourcePath: "model_list[22]"
+    status: exact
+    message: Imported model deployment for decisions
+  - sourcePath: "model_list[22].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads GOOGLE_API_KEY, then GEMINI_API_KEY, then PALM_API_KEY; apiKey was set to $GOOGLE_API_KEY, which must be set when agentgateway starts"
+  - sourcePath: "model_list[23].model_info.mode"
+    status: unsupported
+    message: agentgateway does not serve /v1/decisions for provider cohere; LiteLLM evaluation mode requests to this model will fail
+  - sourcePath: "model_list[23].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[23].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"cohere\""
+  - sourcePath: "model_list[23]"
+    status: exact
+    message: Imported model deployment for evaluation-unserved
+  - sourcePath: "model_list[23].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM reads COHERE_API_KEY, then CO_API_KEY; apiKey was set to $COHERE_API_KEY, which must be set when agentgateway starts"

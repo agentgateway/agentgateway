@@ -1,0 +1,186 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/prompt-templates.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: templated
+        provider: ollama
+        params:
+          model: llama2
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: registered
+        provider: ollama
+        params:
+          model: codellama
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+      - name: counted
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $OPENAI_API_KEY
+findings:
+  - sourcePath: router_settings.default_litellm_params.initial_prompt_value
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: router_settings.default_litellm_params.roles
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: router_settings.default_litellm_params.roles.user
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: router_settings.default_litellm_params.roles.user.pre_message
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.initial_prompt_value"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.roles"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.roles.user"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.roles.user.pre_message"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.roles.user.post_message"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.final_prompt_value"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.bos_token"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].litellm_params.eos_token"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"ollama\""
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for templated
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: manual
+    message: "No api_base is set, so LiteLLM uses OLLAMA_API_BASE or http://localhost:11434; agentgateway uses http://localhost:11434/v1, so set params.baseUrl if OLLAMA_API_BASE is set"
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"ollama\""
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for registered
+  - sourcePath: "model_list[1].litellm_params.api_base"
+    status: manual
+    message: "No api_base is set, so LiteLLM uses OLLAMA_API_BASE or http://localhost:11434; agentgateway uses http://localhost:11434/v1, so set params.baseUrl if OLLAMA_API_BASE is set"
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"
+  - sourcePath: "model_list[2].model_info.custom_tokenizer"
+    status: unsupported
+    message: LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model
+  - sourcePath: "model_list[2].model_info.custom_tokenizer.identifier"
+    status: unsupported
+    message: LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model
+  - sourcePath: "model_list[2].model_info.custom_tokenizer.revision"
+    status: unsupported
+    message: LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model
+  - sourcePath: "model_list[2].model_info.custom_tokenizer.auth_token"
+    status: unsupported
+    message: LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model
+  - sourcePath: "model_list[2].model_info.base_model"
+    status: manual
+    message: LiteLLM model metadata requires manual review and was not emitted
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for counted
+  - sourcePath: "model_list[3].litellm_params.initial_prompt_value"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: unsupported
+    message: "LiteLLM provider \"replicate\" is not supported by this importer"
+  - sourcePath: "model_list[3].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: litellm_settings.custom_prompt_dict
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: litellm_settings.custom_prompt_dict.codellama
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: litellm_settings.custom_prompt_dict.codellama.initial_prompt_value
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: litellm_settings.custom_prompt_dict.codellama.roles
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: litellm_settings.custom_prompt_dict.codellama.roles.user
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: litellm_settings.custom_prompt_dict.codellama.roles.user.pre_message
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: litellm_settings.custom_prompt_dict.codellama.roles.user.post_message
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "litellm_settings.custom_prompt_dict[\"llama3.1\"]"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "litellm_settings.custom_prompt_dict[\"llama3.1\"].initial_prompt_value"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "litellm_settings.custom_prompt_dict[\"llama]3\"]"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "litellm_settings.custom_prompt_dict[\"llama]3\"].initial_prompt_value"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "litellm_settings.custom_prompt_dict[\"llama\\n3\"]"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: "litellm_settings.custom_prompt_dict[\"llama\\n3\"].initial_prompt_value"
+    status: unsupported
+    message: LiteLLM custom prompt templates are not supported and this setting was not emitted; agentgateway forwards chat messages without rendering them into a prompt string. Configure the chat template on the upstream model server for any model that relied on it
+  - sourcePath: litellm_settings.disable_hf_tokenizer_download
+    status: manual
+    message: LiteLLM tokenizer download setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not download Hugging Face tokenizers. Review anything that depends on LiteLLM token counts

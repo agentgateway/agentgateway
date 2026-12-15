@@ -1,0 +1,79 @@
+credential_list:
+- credential_name: mistral-endpoint
+  credential_info: {}
+  credential_values:
+    api_base: https://mistral.example.com/v1
+- credential_name: anthropic-key
+  credential_info: {}
+  credential_values:
+    api_key: os.environ/TEAM_ANTHROPIC_KEY
+model_list:
+- model_name: claude
+  litellm_params:
+    model: anthropic/claude-3-5-haiku-latest
+- model_name: gemini
+  litellm_params:
+    model: gemini/gemini-2.0-flash
+- model_name: mistral
+  litellm_params:
+    model: mistral/mistral-small-latest
+- model_name: openrouter
+  litellm_params:
+    model: openrouter/openai/gpt-4o
+- model_name: cohere
+  litellm_params:
+    model: cohere/command-r
+- model_name: huggingface
+  litellm_params:
+    model: huggingface/meta-llama/Llama-3.1-8B-Instruct
+- model_name: groq
+  litellm_params:
+    model: groq/llama-3.1-8b-instant
+- model_name: together
+  litellm_params:
+    model: together_ai/meta-llama/Llama-3-8b-chat-hf
+- model_name: xai
+  litellm_params:
+    model: xai/grok-2
+- model_name: deepinfra
+  litellm_params:
+    model: deepinfra/meta-llama/Llama-3-8b
+- model_name: deepseek
+  litellm_params:
+    model: deepseek/deepseek-chat
+- model_name: fireworks
+  litellm_params:
+    model: fireworks_ai/accounts/fireworks/models/llama-v3-8b
+- model_name: perplexity
+  litellm_params:
+    model: perplexity/sonar
+- model_name: nebius
+  litellm_params:
+    model: nebius/meta-llama/Llama-3.3-70B-Instruct
+- model_name: wandb
+  litellm_params:
+    model: wandb/meta-llama/Llama-3.1-8B-Instruct
+- model_name: empty-key
+  litellm_params:
+    model: groq/llama-3.3-70b-versatile
+    api_key: ""
+- model_name: null-key
+  litellm_params:
+    model: xai/grok-3
+    api_key: null
+- model_name: env-key
+  litellm_params:
+    model: mistral/mistral-large-latest
+    api_key: os.environ/TEAM_MISTRAL_KEY
+- model_name: shared-endpoint
+  litellm_params:
+    model: mistral/mistral-small-latest
+    litellm_credential_name: mistral-endpoint
+- model_name: shared-endpoint
+  litellm_params:
+    model: mistral/mistral-medium-latest
+    litellm_credential_name: mistral-endpoint
+- model_name: shared-key
+  litellm_params:
+    model: anthropic/claude-3-5-sonnet-latest
+    litellm_credential_name: anthropic-key

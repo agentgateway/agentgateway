@@ -1,0 +1,194 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/azure-auth-refresh.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: key-v1
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_EAST_KEY
+          azureApiVersion: v1
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: sp-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+        auth:
+          azure:
+            explicitConfig:
+              clientSecret:
+                tenant_id: 11111111-1111-1111-1111-111111111111
+                client_id: sp-dated-client
+                client_secret: $AZURE_CLIENT_SECRET
+      - name: token-key-v1
+        provider: azure
+        params:
+          model: gpt-4o
+          apiKey: $AZURE_EAST_KEY
+          azureApiVersion: v1
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+      - name: none-dated
+        provider: azure
+        params:
+          model: gpt-4o
+          azureApiVersion: 2024-10-21
+          azureResourceName: east
+          azureResourceType: openAI
+        requestHeaders:
+          set: {}
+          remove:
+            - api-key
+findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[0].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for key-v1
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[1].litellm_params.tenant_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[1].litellm_params.client_id"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[1].litellm_params.client_secret"
+    status: exact
+    message: "Mapped to the model's backend auth"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[1].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for sp-dated
+  - sourcePath: "model_list[1].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[2].litellm_params.azure_ad_token"
+    status: manual
+    message: "LiteLLM does not use this parameter when it authenticates with api_key, and rejects the pair on dated API versions; it was not emitted"
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[2].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[2]"
+    status: exact
+    message: Imported model deployment for token-key-v1
+  - sourcePath: "model_list[2].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[3].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[3]"
+    status: exact
+    message: Imported model deployment for none-dated
+  - sourcePath: "model_list[3].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[4].litellm_params.azure_ad_token"
+    status: manual
+    message: "With enable_azure_ad_token_refresh LiteLLM authenticates with its default Azure credential, requesting azure_scope and not sending azure_ad_token, which the importer does not map; the model was not emitted"
+  - sourcePath: "model_list[4].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[4].litellm_params.api_base"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[4].litellm_params.api_version"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[5].litellm_params.azure_ad_token"
+    status: manual
+    message: "With enable_azure_ad_token_refresh LiteLLM authenticates with its default Azure credential, requesting azure_scope and not sending azure_ad_token, which the importer does not map; the model was not emitted"
+  - sourcePath: "model_list[5].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[5].litellm_params.api_base"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.azure_scope"
+    status: manual
+    message: "With enable_azure_ad_token_refresh LiteLLM authenticates with its default Azure credential, requesting azure_scope and not sending azure_ad_token, which the importer does not map; the model was not emitted"
+  - sourcePath: "model_list[6].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.api_base"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.api_version"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: litellm_settings.enable_azure_ad_token_refresh
+    status: approximate
+    message: "Azure models without a configured credential use agentgateway's implicit Azure credential chain, which can select a different identity than LiteLLM's default Azure credential"

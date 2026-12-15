@@ -118,6 +118,8 @@ config:
         requestHeaders:
           set:
             x-static: "yes"
+          remove:
+            - authorization
     providers:
       - name: imported/litellm/openai-org
         provider: openAI
@@ -129,6 +131,12 @@ config:
               openai-organization: $OPENAI_ORGANIZATION
               x-credential-header: credential
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
@@ -144,6 +152,12 @@ findings:
   - sourcePath: "model_list[0].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"openai-org\" to reusable agentgateway provider \"imported/litellm/openai-org\""
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[1].litellm_params.extra_headers.X-Credential-Header"
     status: exact
     message: "Mapped fixed upstream header \"x-credential-header\""
@@ -156,6 +170,12 @@ findings:
   - sourcePath: "model_list[1].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"openai-org\" to reusable agentgateway provider \"imported/litellm/openai-org\""
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[2].litellm_params.extra_headers"
     status: exact
     message: Consumed empty LiteLLM extra_headers
@@ -165,6 +185,15 @@ findings:
   - sourcePath: "model_list[2].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"openai-org\" to reusable agentgateway provider \"imported/litellm/openai-org\""
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[3].litellm_params.api_base"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[3].litellm_params.extra_headers.X-Inline"
     status: exact
     message: "Mapped fixed upstream header \"x-inline\""
@@ -174,6 +203,15 @@ findings:
   - sourcePath: "model_list[3].litellm_params.litellm_credential_name"
     status: approximate
     message: "Applied LiteLLM credential \"openai-org\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[4].litellm_params.api_base"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[4].litellm_params.extra_headers"
     status: exact
     message: Consumed empty LiteLLM extra_headers
@@ -183,6 +221,12 @@ findings:
   - sourcePath: "model_list[4].litellm_params.litellm_credential_name"
     status: approximate
     message: "Applied LiteLLM credential \"openai-org\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "model_list[5].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[5].litellm_params.organization"
     status: exact
     message: Mapped OpenAI organization to the upstream OpenAI-Organization header
@@ -192,6 +236,15 @@ findings:
   - sourcePath: "model_list[5].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"openai-org\" to reusable agentgateway provider \"imported/litellm/openai-org\""
+  - sourcePath: "model_list[6].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[6].litellm_params.api_base"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[6].litellm_params.organization"
     status: exact
     message: Mapped OpenAI organization to the upstream OpenAI-Organization header
@@ -201,6 +254,12 @@ findings:
   - sourcePath: "model_list[6].litellm_params.litellm_credential_name"
     status: approximate
     message: "Applied LiteLLM credential \"openai-org\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "model_list[7].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[7].litellm_params.extra_headers"
     status: manual
     message: LiteLLM extra_headers must be an object of fixed string values and was not emitted
@@ -210,6 +269,15 @@ findings:
   - sourcePath: "model_list[7].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"openai-org\" to reusable agentgateway provider \"imported/litellm/openai-org\""
+  - sourcePath: "model_list[8].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[8].litellm_params.api_base"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[8].litellm_params.extra_headers"
     status: manual
     message: LiteLLM extra_headers must be an object of fixed string values and was not emitted
@@ -219,6 +287,12 @@ findings:
   - sourcePath: "model_list[8].litellm_params.litellm_credential_name"
     status: approximate
     message: "Applied LiteLLM credential \"openai-org\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "model_list[9].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[9].litellm_params.organization"
     status: manual
     message: LiteLLM organization must be a string and was not emitted
@@ -228,6 +302,15 @@ findings:
   - sourcePath: "model_list[9].litellm_params.litellm_credential_name"
     status: exact
     message: "Mapped LiteLLM credential \"openai-org\" to reusable agentgateway provider \"imported/litellm/openai-org\""
+  - sourcePath: "model_list[10].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[10].litellm_params.api_base"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[10].litellm_params.organization"
     status: manual
     message: Empty LiteLLM organization may resolve from process-level defaults and was not emitted
@@ -237,6 +320,15 @@ findings:
   - sourcePath: "model_list[10].litellm_params.litellm_credential_name"
     status: approximate
     message: "Applied LiteLLM credential \"openai-org\" inline because model-level provider parameters override the shared credential"
+  - sourcePath: "model_list[11].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[11].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"ollama\""
+  - sourcePath: "model_list[11].litellm_params.api_base"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[11].litellm_params.extra_headers.X-Static"
     status: exact
     message: "Mapped fixed upstream header \"x-static\""
@@ -249,3 +341,6 @@ findings:
   - sourcePath: "model_list[11].litellm_params.litellm_credential_name"
     status: manual
     message: "LiteLLM credential \"ollama-org-only\" contains no supported provider values and was not applied"
+  - sourcePath: "model_list[11].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM sends no Authorization header unless OLLAMA_API_KEY is set; the client's Authorization header is removed from upstream requests"

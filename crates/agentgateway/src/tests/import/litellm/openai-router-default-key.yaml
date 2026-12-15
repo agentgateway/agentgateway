@@ -1,0 +1,60 @@
+credential_list:
+- credential_name: keyed
+  credential_info:
+    description: key and base
+  credential_values:
+    api_key: os.environ/VLLM_API_KEY
+    api_base: http://vllm.internal:8000/v1
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+- model_name: local
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://localhost:11434
+- model_name: own-key
+  litellm_params:
+    model: openai/local
+    api_base: http://vllm.internal:8000/v1
+    api_key: os.environ/VLLM_API_KEY
+- model_name: credential-key
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: keyed
+- model_name: claude
+  litellm_params:
+    model: anthropic/claude-sonnet-4-5
+    api_key: os.environ/ANTHROPIC_API_KEY
+  model_info:
+    id: claude-deployment
+    mode: chat
+- model_name: local-with-key
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://localhost:11434
+    api_key: os.environ/OLLAMA_API_KEY
+- model_name: bedrock-keys
+  litellm_params:
+    model: bedrock/anthropic.claude-3-haiku-20240307-v1:0
+    aws_region_name: us-east-1
+    aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+    aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+- model_name: bedrock-ambient
+  litellm_params:
+    model: bedrock/anthropic.claude-3-haiku-20240307-v1:0
+    aws_region_name: us-east-1
+- model_name: azure-token
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_version: "2024-10-21"
+    azure_ad_token: os.environ/AZURE_AD_TOKEN
+- model_name: vertex
+  litellm_params:
+    model: vertex_ai/gemini-2.0-flash
+    vertex_project: example-project
+    vertex_location: us-central1
+router_settings:
+  default_litellm_params:
+    api_key: os.environ/ROUTER_DEFAULT_KEY

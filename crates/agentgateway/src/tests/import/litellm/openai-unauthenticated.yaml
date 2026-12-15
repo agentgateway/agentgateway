@@ -1,0 +1,167 @@
+credential_list:
+- credential_name: local-base
+  credential_info:
+    description: endpoint without a key
+  credential_values:
+    api_base: http://vllm.internal:8000/v1
+- credential_name: ollama-native
+  credential_info:
+    description: native Ollama base
+  credential_values:
+    api_base: http://ollama.internal:11434
+- credential_name: versioned
+  credential_info:
+    description: api_version on an OpenAI key
+  credential_values:
+    api_key: os.environ/OPENAI_API_KEY
+    api_version: "2024-02-01"
+- credential_name: keyed
+  credential_info:
+    description: key and base without api_version
+  credential_values:
+    api_key: os.environ/VLLM_API_KEY
+    api_base: http://vllm.internal:8000/v1
+model_list:
+- model_name: no-key
+  litellm_params:
+    model: openai/gpt-4o
+- model_name: no-key-custom-base
+  litellm_params:
+    model: openai/local
+    api_base: http://vllm.internal:8000/v1
+- model_name: empty-key
+  litellm_params:
+    model: openai/local
+    api_base: http://vllm.internal:8000/v1
+    api_key: ""
+- model_name: null-key
+  litellm_params:
+    model: openai/local
+    api_base: http://vllm.internal:8000/v1
+    api_key: null
+- model_name: placeholder-key
+  litellm_params:
+    model: openai/local
+    api_base: http://vllm.internal:8000/v1
+    api_key: EMPTY
+- model_name: env-key
+  litellm_params:
+    model: openai/local
+    api_base: http://vllm.internal:8000/v1
+    api_key: os.environ/VLLM_API_KEY
+- model_name: text-completion-no-key
+  litellm_params:
+    model: text-completion-openai/gpt-3.5-turbo-instruct
+- model_name: credential-without-key
+  litellm_params:
+    model: openai/shared
+    litellm_credential_name: local-base
+- model_name: credential-without-key-again
+  litellm_params:
+    model: openai/shared-2
+    litellm_credential_name: local-base
+- model_name: ollama-native-base
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://localhost:11434
+- model_name: ollama-default-base
+  litellm_params:
+    model: ollama/llama3
+- model_name: ollama-with-key
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://ollama.internal:11434/
+    api_key: os.environ/OLLAMA_API_KEY
+- model_name: ollama-env-base
+  litellm_params:
+    model: ollama/llama3
+    api_base: os.environ/OLLAMA_API_BASE
+- model_name: openai-api-version
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+    api_version: "2024-02-01"
+- model_name: custom-provider
+  litellm_params:
+    model: meta-llama/Llama-3-8b
+    custom_llm_provider: openai
+    api_base: http://vllm.internal:8000/v1
+    api_key: EMPTY
+- model_name: custom-provider-prefixed
+  litellm_params:
+    model: openai/gpt-4.1
+    custom_llm_provider: openai
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: custom-provider-unsupported
+  litellm_params:
+    model: my-model
+    custom_llm_provider: hosted_vllm
+    api_base: http://vllm.internal:8000/v1
+- model_name: ollama-credential-base
+  litellm_params:
+    model: ollama/llama3
+    litellm_credential_name: ollama-native
+- model_name: credential-api-version
+  litellm_params:
+    model: openai/gpt-4o
+    litellm_credential_name: versioned
+- model_name: custom-provider-empty
+  litellm_params:
+    model: openai/gpt-4o
+    custom_llm_provider: ""
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: credential-model-api-version
+  litellm_params:
+    model: openai/shared
+    litellm_credential_name: keyed
+    api_version: "2024-02-01"
+- model_name: credential-and-model-api-version
+  litellm_params:
+    model: openai/gpt-4o
+    litellm_credential_name: versioned
+    api_version: "2025-01-01"
+- model_name: credential-null-key
+  litellm_params:
+    model: openai/shared
+    litellm_credential_name: keyed
+    api_key: null
+- model_name: ollama-generate-base
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://ollama.internal:11434/team/api/generate
+- model_name: ollama-empty-base
+  litellm_params:
+    model: ollama/llama3
+    api_base: ""
+- model_name: custom-provider-openrouter
+  litellm_params:
+    model: openrouter/auto
+    custom_llm_provider: openrouter
+    api_key: os.environ/OPENROUTER_API_KEY
+- model_name: workload-identity
+  litellm_params:
+    model: openai/gpt-4o
+    openai_identity_provider_id: idp_123
+    openai_service_account_id: sa_123
+    openai_identity_token_file: /var/run/secrets/openai/token
+- model_name: custom-provider-openrouter-nested
+  litellm_params:
+    model: openrouter/anthropic/claude-3.5-sonnet
+    custom_llm_provider: openrouter
+    api_key: os.environ/OPENROUTER_API_KEY
+- model_name: ollama-generate-under-v1
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://ollama.internal:11434/v1/api/generate
+- model_name: custom-provider-azure-ai
+  litellm_params:
+    model: gpt-4o
+    custom_llm_provider: azure_ai
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    api_key: os.environ/AZURE_AI_API_KEY
+- model_name: custom-provider-azure-ai-prefixed
+  litellm_params:
+    model: azure_ai/gpt-4o
+    custom_llm_provider: azure_ai
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    api_key: os.environ/AZURE_AI_API_KEY

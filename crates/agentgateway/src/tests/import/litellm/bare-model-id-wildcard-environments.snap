@@ -1,0 +1,79 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/bare-model-id-wildcard-environments.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: claude-*
+        provider: anthropic
+        params:
+          apiKey: $ANTHROPIC_API_KEY
+findings:
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: manual
+    message: "LiteLLM model \"gpt-4o\" has no provider prefix; LiteLLM infers the provider from its model cost map and rejects unlisted names, so the model was not emitted. Add the intended provider prefix, such as openai/ or anthropic/"
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[0].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].model_info.supported_environments"
+    status: exact
+    message: "LITELLM_ENVIRONMENT is \"production\" in this file, which is not one of the deployment's supported environments; LiteLLM does not load this deployment and it was not emitted"
+  - sourcePath: "model_list[1].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].model_name"
+    status: manual
+    message: "LiteLLM wildcard model \"gpt-*\" was not emitted because agentgateway would also route \"gpt-4o\" to it, while LiteLLM serves that name from a deployment without a provider prefix; add the provider prefix to that deployment and import again"
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: manual
+    message: LiteLLM parameter was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].model_info.supported_environments"
+    status: exact
+    message: "LITELLM_ENVIRONMENT is \"production\" in this file, which is not one of the deployment's supported environments; LiteLLM does not load this deployment and it was not emitted"
+  - sourcePath: "model_list[3].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[4].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for claude-*
+  - sourcePath: environment_variables.LITELLM_ENVIRONMENT
+    status: manual
+    message: Requires manual review and was not emitted

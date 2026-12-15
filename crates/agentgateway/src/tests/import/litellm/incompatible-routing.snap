@@ -20,11 +20,13 @@ config:
         provider: openAI
         params:
           model: gpt-4o
+          apiKey: $OPENAI_API_KEY
       - name: imported/litellm/chat/2
         visibility: internal
         provider: openAI
         params:
           model: gpt-4o-mini
+          apiKey: $OPENAI_API_KEY
     virtualModels:
       - name: chat
         routing:
@@ -35,12 +37,27 @@ config:
               - model: imported/litellm/chat/2
                 weight: 1
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[0].litellm_params.rpm"
     status: manual
     message: RPM capacity was not converted because the routing strategy is not simple-shuffle
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for chat
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[1].litellm_params.tpm"
     status: manual
     message: TPM capacity is not mapped automatically
@@ -50,6 +67,9 @@ findings:
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for chat
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: router_settings.routing_strategy
     status: unsupported
     message: "LiteLLM routing strategy \"least-busy\" is not preserved; generated routes use equal weights or priority failover"

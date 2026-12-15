@@ -17,29 +17,68 @@ config:
     models:
       - name: "*"
         provider: openAI
-        params: {}
+        params:
+          apiKey: $OPENAI_API_KEY
       - name: gpt-*
         provider: openAI
-        params: {}
+        params:
+          apiKey: $OPENAI_API_KEY
       - name: "*-preview"
         provider: openAI
-        params: {}
+        params:
+          apiKey: $OPENAI_API_KEY
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for *
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for gpt-*
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for *-preview
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: approximate
+    message: "No api_key is set, so LiteLLM uses the OPENAI_API_KEY environment variable; apiKey was set to $OPENAI_API_KEY, which must be set and not empty when agentgateway starts"
   - sourcePath: "model_list[3].model_name"
     status: unsupported
     message: "LiteLLM model wildcard pattern \"team*chat\" must contain at most one wildcard, at the beginning or end; the model was not emitted"
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[4].litellm_params.model"
     status: unsupported
     message: "LiteLLM model wildcard pattern \"openai/gpt-*-*\" must contain at most one wildcard, at the beginning or end; the model was not emitted"
+  - sourcePath: "model_list[4].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
   - sourcePath: "model_list[5].litellm_params.model"
     status: unsupported
     message: "LiteLLM upstream wildcard rewrite from public model pattern \"alias-*\" to upstream model pattern \"openai/model-*\" cannot be represented safely and the model was not emitted"
+  - sourcePath: "model_list[5].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported

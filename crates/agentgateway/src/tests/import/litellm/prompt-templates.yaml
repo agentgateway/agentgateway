@@ -1,0 +1,51 @@
+model_list:
+- model_name: templated
+  litellm_params:
+    model: ollama/llama2
+    initial_prompt_value: "<s>"
+    roles:
+      user:
+        pre_message: "[INST] "
+        post_message: " [/INST]"
+    final_prompt_value: "\n"
+    bos_token: "<s>"
+    eos_token: "</s>"
+- model_name: registered
+  litellm_params:
+    model: ollama/codellama
+- model_name: counted
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    base_model: gpt-4o
+    custom_tokenizer:
+      identifier: openai-community/gpt2
+      revision: main
+      auth_token: os.environ/HUGGINGFACE_API_KEY
+- model_name: dropped
+  litellm_params:
+    model: replicate/meta/llama-2-7b-chat
+    api_key: os.environ/REPLICATE_API_KEY
+    initial_prompt_value: "<s>"
+router_settings:
+  default_litellm_params:
+    initial_prompt_value: "<s>"
+    roles:
+      user:
+        pre_message: "[INST] "
+litellm_settings:
+  custom_prompt_dict:
+    codellama:
+      initial_prompt_value: "<s>"
+      roles:
+        user:
+          pre_message: "[INST] "
+          post_message: " [/INST]"
+    llama3.1:
+      initial_prompt_value: "<|begin_of_text|>"
+    "llama]3":
+      initial_prompt_value: "<s>"
+    "llama\n3":
+      initial_prompt_value: "<s>"
+  disable_hf_tokenizer_download: true

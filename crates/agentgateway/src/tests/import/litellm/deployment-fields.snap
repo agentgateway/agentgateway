@@ -1,0 +1,229 @@
+---
+source: crates/agentgateway/src/import.rs
+description: src/tests/import/litellm/deployment-fields.yaml
+---
+source: litellm
+config:
+  config:
+    database:
+      url: "sqlite://data.db"
+  gateways:
+    default:
+      port: 4000
+  ui:
+    gateways: default
+  llm:
+    gateways: default
+    models:
+      - name: chat
+        provider: openAI
+        params:
+          model: gpt-4o
+          baseUrl: $CHAT_API_BASE
+          apiKey: $CHAT_API_KEY
+      - name: templated
+        provider: openAI
+        params:
+          model: gpt-4o-mini
+          baseUrl: "https://llm.example.com/${TEMPLATE_PATH}"
+          apiKey: $CHAT_API_KEY
+      - name: chat-$TENANT
+        provider: openAI
+        params:
+          model: gpt-$SUFFIX
+          apiKey: $CHAT_API_KEY
+      - name: dollar-version
+        provider: openAI
+        params:
+          model: gpt-4o
+          apiKey: $CHAT_API_KEY
+findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[0]"
+    status: exact
+    message: Imported model deployment for chat
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[1].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM uses this value as written, but agentgateway expands `$` in it as an environment reference when loading the config; review the emitted value"
+  - sourcePath: "model_list[1]"
+    status: exact
+    message: Imported model deployment for templated
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: unsupported
+    message: "LiteLLM provider \"oci\" is not supported by this importer"
+  - sourcePath: "model_list[2].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.api_base"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.oci_region"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[2].litellm_params.tags"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].model_name"
+    status: unsupported
+    message: "LiteLLM model wildcard pattern \"team/*/chat\" must contain at most one wildcard, at the beginning or end; the model was not emitted"
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[4].model_name"
+    status: manual
+    message: "LiteLLM uses this value as written, but agentgateway expands `$` in it as an environment reference when loading the config; review the emitted value"
+  - sourcePath: "model_list[4].litellm_params.model"
+    status: manual
+    message: "LiteLLM uses this value as written, but agentgateway expands `$` in it as an environment reference when loading the config; review the emitted value"
+  - sourcePath: "model_list[4].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[4]"
+    status: exact
+    message: Imported model deployment for chat-$TENANT
+  - sourcePath: "model_list[5].litellm_params.base_url"
+    status: manual
+    message: "LiteLLM sends chat completions to base_url but embeddings and responses to api_base, and agentgateway has one base URL per model, so the model was not emitted"
+  - sourcePath: "model_list[5].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[5].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[5].litellm_params.api_base"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[5].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM sends chat completions to base_url but embeddings and responses to api_base, and agentgateway has one base URL per model, so the model was not emitted"
+  - sourcePath: "model_list[6].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[6].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[7].litellm_params.base_url"
+    status: manual
+    message: "LiteLLM sends chat completions to base_url but embeddings and responses to api_base, and agentgateway has one base URL per model, so the model was not emitted"
+  - sourcePath: "model_list[7].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[7].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[7].litellm_params.litellm_credential_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[7].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[8].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM secret reference \"prod/api-base\" is not an environment variable name agentgateway can reference and was not emitted"
+  - sourcePath: "model_list[8].model_info.id"
+    status: manual
+    message: LiteLLM deployment id was not emitted because its deployment was not emitted
+  - sourcePath: "model_list[8]"
+    status: manual
+    message: "LiteLLM model endpoint was not emitted, so the model was not emitted"
+  - sourcePath: "model_list[8].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[8].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[8].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[8].model_info.custom_tokenizer"
+    status: unsupported
+    message: LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model
+  - sourcePath: "model_list[8].model_info.custom_tokenizer.identifier"
+    status: unsupported
+    message: LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model
+  - sourcePath: "model_list[8].model_info.custom_tokenizer.revision"
+    status: unsupported
+    message: LiteLLM custom tokenizers are not supported and this setting was not emitted; agentgateway estimates input tokens with a built-in tokenizer and does not load Hugging Face tokenizers. Review anything that depends on LiteLLM token counts for this model
+  - sourcePath: "model_list[8].model_info.access_groups"
+    status: manual
+    message: "LiteLLM model access groups were not converted; no authorization was emitted, so access to this model is not limited to those groups"
+  - sourcePath: "model_list[8].model_info.base_model"
+    status: manual
+    message: LiteLLM model metadata requires manual review and was not emitted
+  - sourcePath: "model_list[8].extra_field"
+    status: unsupported
+    message: Unrecognized LiteLLM model field was not emitted
+  - sourcePath: "model_list[9].litellm_params.api_base"
+    status: manual
+    message: "LiteLLM secret reference \"prod/api-base\" is not an environment variable name agentgateway can reference and was not emitted"
+  - sourcePath: "model_list[9]"
+    status: manual
+    message: "LiteLLM model endpoint was not emitted, so the model was not emitted"
+  - sourcePath: "model_list[9].model_name"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[9].litellm_params.model"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[9].litellm_params.api_key"
+    status: manual
+    message: LiteLLM field was not emitted because its deployment was not imported
+  - sourcePath: "model_list[9].model_info.id"
+    status: manual
+    message: LiteLLM deployment id cannot be used as an agentgateway model id and was not emitted
+  - sourcePath: "model_list[10].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[10].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[10].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
+  - sourcePath: "model_list[10]"
+    status: exact
+    message: Imported model deployment for dollar-version
+  - sourcePath: "model_list[10].litellm_params.api_version"
+    status: exact
+    message: LiteLLM does not send api_version to OpenAI endpoints and it was not emitted
+  - sourcePath: "credential_list[0]"
+    status: manual
+    message: "LiteLLM credential \"shared-base-url\" is not referenced by an imported model and was not emitted"
+  - sourcePath: "credential_list[1]"
+    status: manual
+    message: "LiteLLM credential \"shared-api-base\" is not referenced by an imported model and was not emitted"

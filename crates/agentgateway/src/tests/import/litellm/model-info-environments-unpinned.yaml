@@ -1,0 +1,36 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments:
+    - production
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments:
+    - staging
+- model_name: open
+  litellm_params:
+    model: openai/gpt-4.1
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments: null
+- model_name: not-a-list
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments: production
+- model_name: rejected
+  litellm_params:
+    model:
+    - openai/gpt-4o
+  model_info:
+    supported_environments:
+    - production
+environment_variables:
+  LITELLM_ENVIRONMENT: os.environ/DEPLOY_ENV

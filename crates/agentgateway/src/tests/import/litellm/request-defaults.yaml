@@ -1,0 +1,60 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+    temperature: 0.2
+    top_p: 0.9
+    max_tokens: 256
+    max_completion_tokens: 512
+    frequency_penalty: 0.1
+    presence_penalty: -0.1
+    seed: 7
+    stop: ["END"]
+- model_name: mistyped
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+    temperature: "0.2"
+    top_p: null
+    max_tokens: -1
+    seed: 1.5
+    stop: [1, 2]
+    frequency_penalty: 1.0e+40
+    presence_penalty: 1.0e-50
+- model_name: scalars
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+    max_tokens: 4294967296
+    seed: -3
+    stop: END
+- model_name: environment
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+    temperature: os.environ/DEFAULT_TEMPERATURE
+    stop: [os.environ/STOP_SEQUENCE, END]
+    seed: os.environ/DEFAULT-SEED
+- model_name: scalar-environment
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+    temperature: os.environ/TÉMPÉRATURE
+    stop: os.environ/STOP_SEQUENCE
+- model_name: dropping
+  litellm_params:
+    model: openai/o1
+    api_key: os.environ/OPENAI_API_KEY
+    stop: "$"
+    top_p: 0.9
+    drop_params: true
+    additional_drop_params: [top_p]
+- model_name: gemini
+  litellm_params:
+    model: gemini/gemini-2.0-flash
+    api_key: os.environ/GEMINI_API_KEY
+    temperature: 0.2
+litellm_settings:
+  drop_params: true
+  modify_params: true

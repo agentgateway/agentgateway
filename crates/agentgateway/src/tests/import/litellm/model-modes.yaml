@@ -1,0 +1,123 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+  model_info:
+    mode: chat
+- model_name: chat-unserved
+  litellm_params:
+    model: perplexity/sonar
+  model_info:
+    mode: chat
+- model_name: embed
+  litellm_params:
+    model: openai/text-embedding-3-small
+  model_info:
+    mode: embedding
+- model_name: embed-differs
+  litellm_params:
+    model: cohere/embed-english-v3.0
+  model_info:
+    mode: embedding
+- model_name: embed-unserved
+  litellm_params:
+    model: groq/nomic-embed-text-v1.5
+  model_info:
+    mode: embedding
+- model_name: rerank
+  litellm_params:
+    model: cohere/rerank-v3.5
+  model_info:
+    mode: rerank
+- model_name: instruct
+  litellm_params:
+    model: openai/gpt-3.5-turbo-instruct
+  model_info:
+    mode: completion
+- model_name: images
+  litellm_params:
+    model: bedrock/amazon.titan-image-generator-v2:0
+    aws_region_name: us-east-1
+  model_info:
+    mode: image_generation
+- model_name: pinned-responses
+  litellm_params:
+    model: openai/gpt-4.1
+  model_info:
+    mode: responses
+- model_name: moderation
+  litellm_params:
+    model: openai/omni-moderation-latest
+  model_info:
+    mode: moderation
+- model_name: not-a-string
+  litellm_params:
+    model: openai/gpt-4o-mini
+  model_info:
+    mode: 1
+- model_name: not-emitted
+  litellm_params:
+    model: replicate/some-embedding-model
+  model_info:
+    mode: embedding
+- model_name: image-edit
+  litellm_params:
+    model: openai/gpt-image-1
+  model_info:
+    mode: image_edit
+- model_name: chat-as-text-completion
+  litellm_params:
+    model: text-completion-openai/gpt-3.5-turbo-instruct
+  model_info:
+    mode: chat
+- model_name: responses-translated
+  litellm_params:
+    model: mistral/mistral-small-latest
+  model_info:
+    mode: responses
+- model_name: responses-unserved
+  litellm_params:
+    model: anthropic/claude-haiku-4
+  model_info:
+    mode: responses
+- model_name: rerank-response-differs
+  litellm_params:
+    model: fireworks_ai/fireworks/qwen3-reranker-8b
+  model_info:
+    mode: rerank
+- model_name: rerank-unserved
+  litellm_params:
+    model: azure/my-rerank-deployment
+    api_base: https://my-resource.openai.azure.com
+  model_info:
+    mode: rerank
+- model_name: wildcard-not-emitted
+  litellm_params:
+    model: openai/gpt-*-*
+  model_info:
+    mode: embedding
+- model_name: chat-responses-only
+  litellm_params:
+    model: openai/o3-pro
+  model_info:
+    mode: chat
+- model_name: chat-exact
+  litellm_params:
+    model: mistral/mistral-small-latest
+  model_info:
+    mode: chat
+- model_name: rerank-together
+  litellm_params:
+    model: together_ai/Salesforce/Llama-Rank-V1
+  model_info:
+    mode: rerank
+- model_name: decisions
+  litellm_params:
+    model: gemini/gemini-decision-1
+  model_info:
+    mode: decisions
+- model_name: evaluation-unserved
+  litellm_params:
+    model: cohere/command-r
+  model_info:
+    mode: evaluation

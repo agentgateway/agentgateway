@@ -1,0 +1,89 @@
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments:
+    - production
+- &staging-deployment
+  model_name: chat
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+  model_info: &staging
+    supported_environments:
+    - staging
+- model_name: inherited
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    <<: *staging
+- model_name: open
+  litellm_params:
+    model: openai/gpt-4.1
+    api_key: os.environ/OPENAI_API_KEY
+- model_name: multi
+  litellm_params:
+    model: openai/gpt-4.1-nano
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments:
+    - development
+    - production
+- model_name: not-a-list
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments: production
+- model_name: unknown-environment
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments:
+    - production
+    - prod
+- model_name: no-environments
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments: []
+- model_name: reference
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments: os.environ/SUPPORTED_ENVIRONMENTS
+- model_name: unrestricted
+  litellm_params:
+    model: openai/gpt-4o
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments: null
+- model_name: overridden
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    <<: *staging
+    supported_environments:
+    - production
+- <<: *staging-deployment
+  model_name: inherited-deployment
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+- <<: *staging-deployment
+  model_name: overridden-deployment
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_key: os.environ/OPENAI_API_KEY
+  model_info:
+    supported_environments:
+    - production
+environment_variables:
+  LITELLM_ENVIRONMENT: production

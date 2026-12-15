@@ -1,3 +1,13 @@
+credential_list:
+- credential_name: west-no-version
+  credential_info: {}
+  credential_values:
+    base_url: https://west.openai.azure.com
+    api_key: os.environ/AZURE_WEST_KEY
+- credential_name: env-version
+  credential_info: {}
+  credential_values:
+    api_version: os.environ/AZURE_API_VERSION
 model_list:
 - model_name: chat
   litellm_params:
@@ -7,3 +17,24 @@ model_list:
     api_version: os.environ/AZURE_API_VERSION
     temperature: os.environ/DEFAULT_TEMPERATURE
     stop: [os.environ/STOP_SEQUENCE]
+- model_name: env-version-model
+  litellm_params:
+    model: azure/gpt-4o
+    api_version: os.environ/AZURE_API_VERSION
+    litellm_credential_name: west-no-version
+- model_name: env-version-credential
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    litellm_credential_name: env-version
+- model_name: v1-key
+  litellm_params:
+    model: azure/gpt-4o
+    api_base: https://east.openai.azure.com
+    api_key: os.environ/AZURE_API_KEY
+    api_version: v1
+- model_name: foundry-key
+  litellm_params:
+    model: azure_ai/gpt-4o
+    api_base: https://hub.services.ai.azure.com/api/projects/chat
+    api_key: os.environ/FOUNDRY_API_KEY

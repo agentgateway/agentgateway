@@ -20,11 +20,21 @@ config:
         provider: azure
         params:
           model: gpt-4o-east
-          baseUrl: "https://east.openai.azure.com"
           azureApiVersion: 2025-01-01
-          apiKey: $AZURE_EAST_KEY
+          azureResourceName: east
+          azureResourceType: openAI
         defaults:
           temperature: 0.2
+        requestHeaders:
+          set: {}
+          remove:
+            - authorization
+        auth:
+          key:
+            value: $AZURE_EAST_KEY
+            location:
+              header:
+                name: api-key
       - name: imported/litellm/fast/2
         visibility: internal
         provider: openAI
@@ -65,21 +75,66 @@ config:
               - model: imported/litellm/backup/2
                 weight: 1
 findings:
+  - sourcePath: "model_list[0].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[0].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"azure\""
+  - sourcePath: "model_list[0].litellm_params.api_version"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[0].litellm_params.rpm"
     status: approximate
     message: Used RPM as the relative weight for generated weighted routes
+  - sourcePath: "model_list[0].litellm_params.temperature"
+    status: exact
+    message: Mapped to a request default
   - sourcePath: "model_list[0]"
     status: exact
     message: Imported model deployment for fast
+  - sourcePath: "model_list[0].litellm_params.api_base"
+    status: exact
+    message: "Mapped Azure endpoint to azureResourceName \"east\""
+  - sourcePath: "model_list[0].litellm_params.api_key"
+    status: exact
+    message: "Mapped api_key to backend auth in the api-key header, where LiteLLM sends it for dated Azure API versions; the caller's Authorization header is removed, as LiteLLM does not forward it"
+  - sourcePath: "model_list[1].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[1].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"openAI\""
+  - sourcePath: "model_list[1].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[1].litellm_params.rpm"
     status: approximate
     message: Used RPM as the relative weight for generated weighted routes
   - sourcePath: "model_list[1]"
     status: exact
     message: Imported model deployment for fast
+  - sourcePath: "model_list[2].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[2].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
+  - sourcePath: "model_list[2].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[2]"
     status: exact
     message: Imported model deployment for backup
+  - sourcePath: "model_list[3].model_name"
+    status: exact
+    message: Mapped to the public agentgateway model name
+  - sourcePath: "model_list[3].litellm_params.model"
+    status: exact
+    message: "Mapped to agentgateway provider \"anthropic\""
+  - sourcePath: "model_list[3].litellm_params.api_key"
+    status: exact
+    message: Mapped to agentgateway model params
   - sourcePath: "model_list[3]"
     status: exact
     message: Imported model deployment for backup

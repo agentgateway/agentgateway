@@ -1,0 +1,44 @@
+credential_list:
+- credential_name: with-base
+  credential_info:
+    description: key and base
+  credential_values:
+    api_key: os.environ/VLLM_API_KEY
+    api_base: http://vllm.internal:8000/v1
+- credential_name: without-base
+  credential_info:
+    description: key only
+  credential_values:
+    api_key: os.environ/TEAM_API_KEY
+model_list:
+- model_name: inherits-base
+  litellm_params:
+    model: openai/local
+- model_name: inherits-base-with-key
+  litellm_params:
+    model: openai/local
+    api_key: os.environ/TEAM_API_KEY
+- model_name: own-base
+  litellm_params:
+    model: openai/local
+    api_base: http://vllm.internal:8000/v1
+    api_key: os.environ/VLLM_API_KEY
+- model_name: credential-base
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: with-base
+- model_name: credential-inherits-base
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: without-base
+- model_name: ollama-own-base
+  litellm_params:
+    model: ollama/llama3
+    api_base: http://ollama.internal:11434
+- model_name: empty-base-over-credential
+  litellm_params:
+    model: openai/local
+    litellm_credential_name: with-base
+    api_base: ""
+litellm_settings:
+  api_base: http://gateway.internal:9000/v1
