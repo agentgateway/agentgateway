@@ -380,6 +380,41 @@ pub struct Candidate {
 	pub rest: serde_json::Value,
 }
 
+/// One entry of a candidate's `groundingMetadata.groundingChunks`. The Chat Completions
+/// translation reads these from `Candidate::rest` on demand, so native Gemini responses pass
+/// through unchanged.
+#[derive(Debug, Deserialize)]
+pub struct GroundingChunk {
+	pub web: Option<GroundingChunkWeb>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GroundingChunkWeb {
+	pub uri: Option<String>,
+	pub title: Option<String>,
+}
+
+/// One entry of `groundingMetadata.groundingSupports`: ties a span of the answer text to the
+/// chunks that support it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundingSupport {
+	pub segment: Option<GroundingSegment>,
+	#[serde(default)]
+	pub grounding_chunk_indices: Vec<usize>,
+}
+
+/// A UTF-8 byte range within the text of the candidate part at `part_index`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundingSegment {
+	#[serde(default)]
+	pub part_index: usize,
+	#[serde(default)]
+	pub start_index: usize,
+	pub end_index: Option<usize>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptFeedback {

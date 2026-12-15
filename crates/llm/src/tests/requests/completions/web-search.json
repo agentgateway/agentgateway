@@ -1,0 +1,7 @@
+{
+  "model": "gemini-2.5-flash",
+  "messages": [
+    { "role": "user", "content": "What is the current policy rate?" }
+  ],
+  "web_search_options": { "search_context_size": "low" }
+}

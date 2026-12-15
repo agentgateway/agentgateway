@@ -150,6 +150,26 @@ pub mod from_completions {
 		typed.seed = None;
 		typed.frequency_penalty = None;
 		typed.presence_penalty = None;
+		// Gemini's equivalent of `web_search_options` is the `googleSearch` tool. Its options
+		// (`search_context_size`, `user_location`) have no Gemini counterpart.
+		let web_search = typed.web_search_options.take();
+		if let Some(options) = &web_search {
+			for (field, present) in [
+				(
+					"web_search_options.search_context_size",
+					options.search_context_size.is_some(),
+				),
+				(
+					"web_search_options.user_location",
+					options.user_location.is_some(),
+				),
+			] {
+				if present {
+					dropped.unsupported(field);
+				}
+			}
+		}
+		let google_search = web_search.is_some();
 		let mut request = typed.into_ir(&mut dropped)?;
 		request.tool_choice = tool_choice.as_ref().and_then(read_tool_choice);
 		request.top_k = req
@@ -160,8 +180,10 @@ pub mod from_completions {
 		let thinking_config = read_thinking_config(req, &mut request, &mut dropped);
 		read_id_signatures(&mut request.history);
 		read_function_results(&mut request.history, req);
-		let request =
-			vg::GenerateContentRequest::from_ir(request, (extras(req, thinking_config), &mut dropped))?;
+		let request = vg::GenerateContentRequest::from_ir(
+			request,
+			(extras(req, thinking_config, google_search), &mut dropped),
+		)?;
 		serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
 	}
 
@@ -308,6 +330,7 @@ pub mod from_completions {
 	fn extras(
 		req: &types::completions::Request,
 		thinking_config: Option<vg::ThinkingConfig>,
+		google_search: bool,
 	) -> ir::gemini::request::Extras {
 		let field = |first: &str, second: &str| req.rest.get(first).or_else(|| req.rest.get(second));
 		ir::gemini::request::Extras {
@@ -339,6 +362,7 @@ pub mod from_completions {
 				.filter(|(_, message)| matches!(message.role.as_str(), "tool" | "function"))
 				.filter_map(|(index, message)| Some((index, message.name.clone()?)))
 				.collect(),
+			google_search,
 		}
 	}
 
@@ -417,6 +441,7 @@ pub mod to_completions {
 	use std::time::Instant;
 
 	use agent_http::Body;
+	use serde::Deserialize;
 	use serde_json::Value;
 
 	use super::*;
@@ -442,13 +467,18 @@ pub mod to_completions {
 		// its own choice. Its call IDs are seeded apart, as every candidate numbers its calls from 0.
 		let mut candidates = std::mem::take(&mut resp.candidates).into_iter();
 		resp.candidates.extend(candidates.next());
+		let grounding = resp.candidates.first().and_then(grounding_extra);
 		let Ok(reply) = resp.into_ir(&mut dropped);
 		let reply_id = reply.id.clone();
 		let mut typed = completions_reply(reply, &mut dropped);
+		if let Some(choice) = typed.choices.first_mut() {
+			choice.message.extra = grounding;
+		}
 		for (index, candidate) in candidates
 			.enumerate()
 			.map(|(index, candidate)| (index + 1, candidate))
 		{
+			let grounding = grounding_extra(&candidate);
 			let candidate = vg::GenerateContentResponse {
 				candidates: vec![candidate],
 				response_id: Some(format!("{reply_id}_{index}")),
@@ -460,6 +490,7 @@ pub mod to_completions {
 				.pop()
 				.expect("a completions reply has one choice");
 			choice.index = u32::try_from(index).unwrap_or(u32::MAX);
+			choice.message.extra = grounding;
 			typed.choices.push(choice);
 		}
 		// The IR derives the total, but Gemini's can count more, such as tool-use prompt tokens.
@@ -492,6 +523,91 @@ pub mod to_completions {
 			}
 		}
 		response
+	}
+
+	/// Maps Gemini `groundingMetadata` to the message fields Vertex's own OpenAI-compatible endpoint
+	/// returns for the same response. The IR reply has no place for it, so it is read here.
+	fn grounding_extra(candidate: &vg::Candidate) -> Option<Value> {
+		let gm = candidate.rest.get("groundingMetadata")?;
+		// Gemini counts offsets within one part; the message content joins the visible text parts,
+		// so note where each part lands in it.
+		let mut content = String::new();
+		let mut spans = Vec::new();
+		for part in candidate.content.iter().flat_map(|content| &content.parts) {
+			spans.push(match part {
+				vg::Part::Text(text) if text.thought != Some(true) => {
+					let span = (content.len(), text.text.len());
+					content.push_str(&text.text);
+					Some(span)
+				},
+				_ => None,
+			});
+		}
+		grounding_fields(gm, &content, &spans)
+	}
+
+	/// The `annotations` and `extra_properties` message fields for `groundingMetadata`, whose
+	/// offsets count within the parts that `spans` place in `content`.
+	fn grounding_fields(
+		gm: &Value,
+		content: &str,
+		spans: &[Option<(usize, usize)>],
+	) -> Option<Value> {
+		let annotations = url_citations(gm, content, spans);
+		(!annotations.is_empty()).then(|| serde_json::json!({ "annotations": annotations }))
+	}
+
+	/// One `url_citation` annotation per (support, chunk) pair.
+	fn url_citations(gm: &Value, content: &str, spans: &[Option<(usize, usize)>]) -> Vec<Value> {
+		// Entries are read one by one, so a malformed entry drops only itself. A chunk keeps its
+		// position, since supports refer to chunks by index.
+		let entries = |field| {
+			gm.get(field)
+				.and_then(Value::as_array)
+				.map(Vec::as_slice)
+				.unwrap_or_default()
+		};
+		let chunks: Vec<_> = entries("groundingChunks")
+			.iter()
+			.map(|chunk| vg::GroundingChunk::deserialize(chunk).ok())
+			.collect();
+		let chunks = &chunks;
+		entries("groundingSupports")
+			.iter()
+			.filter_map(|support| vg::GroundingSupport::deserialize(support).ok())
+			.filter_map(|support| {
+				let segment = support.segment.as_ref()?;
+				// Offsets stay UTF-8 bytes, matching Vertex's OpenAI-compatible endpoint; OpenAI
+				// defines them as character indices.
+				let (offset, len) = (*spans.get(segment.part_index)?)?;
+				let end = segment.end_index?;
+				if segment.start_index >= end || end > len {
+					return None;
+				}
+				let (start, end) = (offset + segment.start_index, offset + end);
+				// Callers slice the content with these, so both must fall on character boundaries.
+				(content.is_char_boundary(start) && content.is_char_boundary(end)).then_some((
+					support.grounding_chunk_indices,
+					start,
+					end,
+				))
+			})
+			.flat_map(|(indices, start, end)| {
+				indices.into_iter().filter_map(move |i| {
+					let web = chunks.get(i)?.as_ref()?.web.as_ref()?;
+					let url = web.uri.as_deref().filter(|u| !u.is_empty())?;
+					Some(serde_json::json!({
+						"type": "url_citation",
+						"url_citation": {
+							"url": url,
+							"title": web.title.as_deref().unwrap_or_default(),
+							"start_index": start,
+							"end_index": end,
+						},
+					}))
+				})
+			})
+			.collect()
 	}
 
 	/// TODO(mk): Joins thoughts split by visible text with nothing between them, as the old
@@ -644,6 +760,13 @@ pub mod to_completions {
 		role_emitted: bool,
 		saw_function_call: bool,
 		tool_index: u32,
+		/// The `index` of the answer this stream follows; Gemini omits a zero index.
+		candidate: Option<u32>,
+		/// Visible text streamed so far; streamed grounding offsets count within all of it.
+		content: String,
+		/// `groundingMetadata` fields received so far, sent with the finish reason as Vertex's
+		/// OpenAI-compatible endpoint does.
+		grounding: serde_json::Map<String, Value>,
 	}
 
 	impl StreamState {
@@ -655,6 +778,9 @@ pub mod to_completions {
 				role_emitted: false,
 				saw_function_call: false,
 				tool_index: 0,
+				candidate: None,
+				content: String::new(),
+				grounding: serde_json::Map::new(),
 			}
 		}
 		pub(super) fn translate(
@@ -684,7 +810,14 @@ pub mod to_completions {
 
 			// Use only the first answer; streaming multiple `candidates` is rare (most models return
 			// one, some reject asking for more) and unsupported here. Non-streaming returns all.
-			let cand = chunk.candidates.first();
+			// Later chunks are matched by index, since they may list the answers in another order.
+			if self.candidate.is_none() {
+				self.candidate = chunk.candidates.first().map(|c| c.index.unwrap_or(0));
+			}
+			let cand = chunk
+				.candidates
+				.iter()
+				.find(|c| Some(c.index.unwrap_or(0)) == self.candidate);
 			let decoded = decode_parts(cand.and_then(|c| c.content.as_ref()));
 
 			let mut tool_calls = Vec::new();
@@ -727,8 +860,40 @@ pub mod to_completions {
 				None => None,
 			};
 
+			if let Some(gm) = cand
+				.and_then(|c| c.rest.get("groundingMetadata"))
+				.and_then(Value::as_object)
+			{
+				// A later chunk may update only some fields; keep the others. Supports refer to
+				// chunks by index, so the two are replaced together.
+				for fields in [
+					&["groundingChunks", "groundingSupports"][..],
+					&["webSearchQueries"],
+				] {
+					let field = |name: &str| gm.get(name).filter(|value| !value.is_null());
+					if fields.iter().any(|name| field(name).is_some()) {
+						for name in fields {
+							match field(name) {
+								Some(value) => self.grounding.insert((*name).into(), value.clone()),
+								None => self.grounding.remove(*name),
+							};
+						}
+					}
+				}
+			}
 			if !decoded.content.is_empty() {
+				self.content.push_str(&decoded.content);
 				delta.content = Some(decoded.content);
+			}
+			if finish.is_some() {
+				let content = std::mem::take(&mut self.content);
+				let grounding = std::mem::take(&mut self.grounding);
+				if !grounding.is_empty() {
+					// Streamed offsets have counted within all the text (part 0) in every stream seen
+					// so far, so a support naming a later part is left out.
+					let spans = [Some((0, content.len()))];
+					delta.extra = grounding_fields(&Value::Object(grounding), &content, &spans);
+				}
 			}
 			if !decoded.reasoning.is_empty() {
 				delta.reasoning_content = Some(decoded.reasoning);
@@ -740,7 +905,8 @@ pub mod to_completions {
 			let has_delta = delta.role.is_some()
 				|| delta.content.is_some()
 				|| delta.reasoning_content.is_some()
-				|| delta.tool_calls.is_some();
+				|| delta.tool_calls.is_some()
+				|| delta.extra.is_some();
 			// Gemini attaches cumulative usageMetadata to interim content chunks too; only surface it
 			// on a terminal chunk (one carrying finish_reason, or a usage-only chunk with no delta) so
 			// the client sees a single OpenAI-style final usage rather than a growing total on every

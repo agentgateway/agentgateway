@@ -132,6 +132,36 @@ impl From<String> for ResponseContent {
 	}
 }
 
+impl ResponseMessage {
+	/// The visible text, when the message carries annotations that point into it.
+	fn annotated_text(&self) -> Option<String> {
+		self.rest.get("annotations")?;
+		Some(
+			self
+				.content
+				.as_ref()
+				.map(ResponseContent::text)
+				.unwrap_or_default(),
+		)
+	}
+
+	/// Offset-based annotations, such as `url_citation`, cannot survive a text rewrite.
+	fn drop_stale_annotations(&mut self, original: Option<String>) {
+		let text = || {
+			self
+				.content
+				.as_ref()
+				.map(ResponseContent::text)
+				.unwrap_or_default()
+		};
+		if original.is_some_and(|original| original != text())
+			&& let Some(rest) = self.rest.as_object_mut()
+		{
+			rest.remove("annotations");
+		}
+	}
+}
+
 impl ResponseContent {
 	/// The visible text: the string itself, or the `text` parts joined.
 	pub fn text(&self) -> String {
@@ -389,10 +419,12 @@ impl ResponseType for Response {
 			anyhow::bail!("webhook response message count mismatch");
 		}
 		for (m, wh) in self.choices.iter_mut().zip(choices) {
+			let original = m.message.annotated_text();
 			m.message
 				.content
 				.get_or_insert_with(|| ResponseContent::Text(String::new()))
 				.set_text(&wh.message.content);
+			m.message.drop_stale_annotations(original);
 		}
 		Ok(())
 	}
@@ -426,9 +458,11 @@ impl ResponseType for Response {
 			visit_reasoning_text(&mut c.message.rest, f);
 			let mut plain = |scope: ContentScope, text: &mut String| f(scope.into(), text);
 			let f = &mut plain;
+			let original = c.message.annotated_text();
 			if let Some(content) = &mut c.message.content {
 				content.visit_text_mut(f);
 			}
+			c.message.drop_stale_annotations(original);
 			super::visit_json_at(&mut c.message.rest, &["refusal"], ContentScope::Messages, f);
 			super::visit_json_at(
 				&mut c.message.rest,
