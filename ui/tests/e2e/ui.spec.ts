@@ -692,8 +692,8 @@ test('dropdown menu stays on screen at the right edge', async ({ page }) => {
 
 test('dropdown menu in a drawer', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
-	await page.goto('/llm/models');
-	await page.getByRole('button', { name: 'Edit model' }).first().click();
+	await page.goto('/llm/providers');
+	await page.getByRole('button', { name: 'Edit provider' }).first().click();
 	const provider = page.getByRole('combobox', { name: 'Provider', exact: true });
 	const menu = page.locator('.custom-select-menu:visible');
 	const trigger = page.locator('.custom-select').filter({ has: provider });

@@ -6709,7 +6709,19 @@ textarea {
 	min-height: 28px;
 }
 
-.model-step-header h3 {
+.model-advanced-toggle {
+	width: 100%;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.model-step-header h3,
+.model-advanced-toggle strong {
 	flex: 1;
 	margin: 0;
 	font-size: 15px;
@@ -6748,6 +6760,10 @@ textarea {
 
 .model-step-body {
 	margin-top: 14px;
+}
+
+.model-step-body > .model-expose-mode {
+	margin-bottom: 14px;
 }
 
 .model-step-actions {

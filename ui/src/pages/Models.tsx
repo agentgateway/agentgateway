@@ -3,6 +3,8 @@ import { Button, Input, InputNumber, Table, Tag } from 'antd';
 import {
 	Activity,
 	Check,
+	ChevronDown,
+	ChevronRight,
 	CornerDownRight,
 	FileText,
 	GitBranch,
@@ -698,13 +700,13 @@ function ModelEditor(props: {
 	} = form;
 	const [policyError, setPolicyError] = useState<string | null>(null);
 	const [saveAttempted, setSaveAttempted] = useState(false);
-	// A new model is set up in steps; an existing one is edited in a single form.
-	const wizard = !props.previousId;
-	const [step, setStep] = useState<ModelStepNumber>(() =>
-		providerReferenceName(props.initial.provider) ? 3 : props.initial.provider ? 2 : 1
-	);
+	const [step, setStep] = useState<ModelStepNumber>(() => {
+		if (!props.initial.provider) return 1;
+		return props.previousId || providerReferenceName(props.initial.provider) ? 3 : 2;
+	});
+	const [singleModelName, setSingleModelName] = useState('');
+	const [advancedOpen, setAdvancedOpen] = useState(false);
 	const [reached, setReached] = useState<ModelStepNumber>(step);
-	const warnings = modelWarnings(model);
 	const incompleteClientCredentials = incompleteOAuthClientCredentials(model.auth);
 	const missingWorkspace =
 		canonicalProviderName(providerLabel(model.provider)) === 'databricks' &&
@@ -761,6 +763,7 @@ function ModelEditor(props: {
 	}
 
 	function setExposeMode(next: ExposeMode) {
+		if (exposeMode === 'single') setSingleModelName(model.name);
 		if (next === 'all') {
 			update({
 				exposeMode: next,
@@ -773,7 +776,7 @@ function ModelEditor(props: {
 				exposeMode: next,
 				autoModelMatch: false,
 				upstreamMode: 'incoming',
-				model: { ...model, name: isWildcardModelName(model.name) ? '' : model.name }
+				model: { ...model, name: isWildcardModelName(model.name) ? singleModelName : model.name }
 			});
 		} else {
 			update({ exposeMode: next });
@@ -804,7 +807,7 @@ function ModelEditor(props: {
 		setSaveAttempted(true);
 		const blocking = blockingStep();
 		if (blocking) {
-			if (wizard) openStep(blocking);
+			openStep(blocking);
 			return;
 		}
 		if (policyPatch.error) {
@@ -819,7 +822,7 @@ function ModelEditor(props: {
 		setSaveAttempted(true);
 		const blocking = blockingStep();
 		if (blocking) {
-			if (wizard) openStep(blocking);
+			openStep(blocking);
 			return false;
 		}
 		if (policyPatch.error) {
@@ -830,7 +833,7 @@ function ModelEditor(props: {
 		return true;
 	}
 
-	function providerEditor(section?: 'provider' | 'credentials') {
+	function providerEditor(section: 'provider' | 'credentials') {
 		return (
 			<ProviderConfigEditor
 				section={section}
@@ -842,7 +845,10 @@ function ModelEditor(props: {
 				apiKeyError={providerApiKeyError}
 				workspaceError={saveAttempted && missingWorkspace ? 'Enter a Databricks workspace.' : null}
 				onProviderChange={(provider, params) => {
-					if (step === 1) setReached(1);
+					if (step === 1) {
+						setReached(1);
+						setSingleModelName('');
+					}
 					setForm(current => {
 						const currentDefault = defaultIncomingModelMatch(current.model.provider);
 						const nextDefault = defaultIncomingModelMatch(provider);
@@ -907,7 +913,11 @@ function ModelEditor(props: {
 					</StatusBanner>
 				</div>
 			) : null}
-			<FieldGroup label="Models" tooltip="Which models clients can request through this entry.">
+			<FieldGroup
+				className="model-expose-mode"
+				label="Models"
+				tooltip="Which models clients can request through this entry."
+			>
 				<SegmentedControl<ExposeMode>
 					ariaLabel="Models"
 					value={exposeMode}
@@ -1032,6 +1042,7 @@ function ModelEditor(props: {
 				schemaPath: ['$defs', 'LocalLLMModels'],
 				value: () => preview ?? model,
 				onChange: value => {
+					setSingleModelName('');
 					setForm(modelFormFrom(value as LlmModel));
 					merged.reset(value);
 					openStep(3);
@@ -1047,7 +1058,7 @@ function ModelEditor(props: {
 					}}
 					diffTitle="Model resource diff"
 					saveLabel="Save model"
-					saveDisabled={wizard && reached < 3}
+					saveDisabled={reached < 3}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={save}
@@ -1059,117 +1070,107 @@ function ModelEditor(props: {
 				<UnsupportedInForm supports="either a fixed upstream model or a model transformation" />
 			) : null}
 			<LostFieldsWarning lost={merged.lost} />
-			{wizard ? (
-				<>
-					<ModelStep
-						number={1}
-						title="Provider"
-						open={step === 1}
-						done={providerSelected && reached > 1}
-						summary={
-							model.provider ? (
-								<>
-									<ProviderIcon provider={providerLabel(model.provider) as ProviderName} />
-									{providerReferenceName(model.provider) ??
-										providerDisplayName(providerLabel(model.provider))}
-								</>
-							) : null
-						}
-						onOpen={() => openStep(1)}
+			<ModelStep
+				number={1}
+				title="Provider"
+				open={step === 1}
+				done={providerSelected && reached > 1}
+				summary={
+					model.provider ? (
+						<>
+							<ProviderIcon provider={providerLabel(model.provider) as ProviderName} />
+							{providerReferenceName(model.provider) ??
+								providerDisplayName(providerLabel(model.provider))}
+						</>
+					) : null
+				}
+				onOpen={() => openStep(1)}
+			>
+				{providerEditor('provider')}
+				<div className="model-step-actions">
+					<Button
+						type="primary"
+						disabled={!providerSelected}
+						onClick={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
 					>
-						{providerEditor('provider')}
-						<div className="model-step-actions">
-							<Button
-								type="primary"
-								disabled={!providerSelected}
-								onClick={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
-							>
-								Continue
-							</Button>
-						</div>
-					</ModelStep>
-					<ModelStep
-						number={2}
-						title="Connect"
-						open={step === 2}
-						done={reached > 2}
-						locked={Boolean(providerReferenceName(model.provider))}
-						summary={credentialSummary(model)}
-						onOpen={() => openStep(2)}
-					>
-						{providerEditor('credentials')}
-						<div className="model-step-actions">
-							<Button type="primary" onClick={continueToModels}>
-								Continue
-							</Button>
-						</div>
-					</ModelStep>
-					<ModelStep
-						number={3}
-						title="Models"
-						open={step === 3}
-						done={reached > 2}
-						summary={<code>{model.name}</code>}
-						onOpen={() => openStep(3)}
-					>
-						{modelFields}
-					</ModelStep>
-				</>
-			) : (
-				<>
-					{providerEditor()}
-					{providerSelected ? modelFields : null}
-				</>
-			)}
-			{providerSelected && (!wizard || reached > 2) ? (
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Advanced"
-					description="Match conditions and model-specific policies"
-				>
-					<div className="policy-editor-stack">
-						<ModelMatchesEditor
-							matches={model.matches ?? []}
-							onChange={matches => update({ model: { ...model, matches } })}
-						/>
-
-						<ModelPoliciesInline
-							model={source}
-							help={props.help}
-							transformation={transformation}
-							finalTransformation={finalTransformation}
-							health={health}
-							defaultsText={defaultsText}
-							overridesText={overridesText}
-							requestHeaders={requestHeaders}
-							responseHeaders={responseHeaders}
-							promptCaching={promptCaching}
-							authorization={authorization}
-							setTransformation={value => update({ transformation: value })}
-							setFinalTransformation={value => update({ finalTransformation: value })}
-							setHealth={value => update({ health: value })}
-							setDefaultsText={value => update({ defaultsText: value })}
-							setOverridesText={value => update({ overridesText: value })}
-							setRequestHeaders={value => update({ requestHeaders: value })}
-							setResponseHeaders={value => update({ responseHeaders: value })}
-							setPromptCaching={value => update({ promptCaching: value })}
-							setAuthorization={value => update({ authorization: value })}
-						/>
-					</div>
-				</CollapsiblePolicySection>
-			) : null}
-
-			{providerSelected && warnings.length && (!wizard || saveAttempted) ? (
-				<div className="model-warning-block">
-					<StatusBanner state="warn" title="Model warnings">
-						<ul>
-							{warnings.map(warning => (
-								<li key={warning}>{warning}</li>
-							))}
-						</ul>
-					</StatusBanner>
+						Continue
+					</Button>
 				</div>
+			</ModelStep>
+			<ModelStep
+				number={2}
+				title="Connect"
+				open={step === 2}
+				done={reached > 2}
+				locked={Boolean(providerReferenceName(model.provider))}
+				summary={credentialSummary(model)}
+				onOpen={() => openStep(2)}
+			>
+				{providerEditor('credentials')}
+				<div className="model-step-actions">
+					<Button type="primary" onClick={continueToModels}>
+						Continue
+					</Button>
+				</div>
+			</ModelStep>
+			<ModelStep
+				number={3}
+				title="Models"
+				open={step === 3}
+				done={reached > 2}
+				summary={<code>{model.name}</code>}
+				onOpen={() => openStep(3)}
+			>
+				{modelFields}
+			</ModelStep>
+			{providerSelected && reached > 2 ? (
+				<section className={advancedOpen ? 'model-step open' : 'model-step'}>
+					<button
+						type="button"
+						className="model-step-header model-advanced-toggle"
+						aria-expanded={advancedOpen}
+						onClick={() => setAdvancedOpen(open => !open)}
+					>
+						<span className="model-step-number">
+							<SlidersHorizontal size={14} />
+						</span>
+						<strong>Advanced</strong>
+						{advancedOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+					</button>
+					{advancedOpen ? (
+						<div className="model-step-body policy-editor-stack">
+							<ModelMatchesEditor
+								matches={model.matches ?? []}
+								onChange={matches => update({ model: { ...model, matches } })}
+							/>
+
+							<ModelPoliciesInline
+								model={source}
+								help={props.help}
+								transformation={transformation}
+								finalTransformation={finalTransformation}
+								health={health}
+								defaultsText={defaultsText}
+								overridesText={overridesText}
+								requestHeaders={requestHeaders}
+								responseHeaders={responseHeaders}
+								promptCaching={promptCaching}
+								authorization={authorization}
+								setTransformation={value => update({ transformation: value })}
+								setFinalTransformation={value => update({ finalTransformation: value })}
+								setHealth={value => update({ health: value })}
+								setDefaultsText={value => update({ defaultsText: value })}
+								setOverridesText={value => update({ overridesText: value })}
+								setRequestHeaders={value => update({ requestHeaders: value })}
+								setResponseHeaders={value => update({ responseHeaders: value })}
+								setPromptCaching={value => update({ promptCaching: value })}
+								setAuthorization={value => update({ authorization: value })}
+							/>
+						</div>
+					) : null}
+				</section>
 			) : null}
+
 			{policyError ? (
 				<StatusBanner state="bad" title="Invalid model policies">
 					{policyError}
