@@ -1013,7 +1013,9 @@ test('region composite describes its focused input and label focuses it', async 
 		.click();
 
 	const region = page.getByRole('combobox', { name: 'Vertex region' });
-	await expect(region).toHaveAccessibleDescription('Optional. If unset, Vertex uses global.');
+	await expect(region).toHaveAccessibleDescription(
+		'Optional. If unset, Vertex uses global. Google Cloud region to use for the Vertex AI provider.'
+	);
 	await page.getByText('Vertex region', { exact: true }).click();
 	await expect(region).toBeFocused();
 });
@@ -1036,7 +1038,7 @@ test('OIDC empty Issuer validation describes the Issuer input', async ({ page })
 	await page.getByText('OIDC', { exact: true }).click();
 	await page.getByRole('button', { name: 'Save policy' }).click();
 	await expect(page.getByRole('textbox', { name: 'Issuer' })).toHaveAccessibleDescription(
-		'Required'
+		'Required Issuer used for discovery and ID token validation.'
 	);
 });
 
@@ -1259,23 +1261,17 @@ test('creates an OpenAPI MCP target', async ({ page }) => {
 
 	await page.getByRole('button', { name: 'Add server' }).first().click();
 	await page.getByLabel('Server name').fill('weather');
-	await page.getByLabel('Server type').click();
+	await page.getByRole('combobox', { name: 'Server type' }).click();
 	await page
 		.locator('.custom-select-menu .ant-select-item-option')
 		.filter({ hasText: 'OpenAPI' })
 		.click();
 	for (const name of ['URL', 'Schema']) {
-		const formControls = await page.evaluate(text => {
-			const span = [...document.querySelectorAll('.field-label')].find(
-				el => el.textContent?.trim() === text
-			);
-			const label = span?.querySelector('label') ?? span?.closest('label');
-			return (
-				label?.querySelectorAll('button, input, meter, output, progress, select, textarea')
-					.length ?? -1
-			);
-		}, name);
-		expect(formControls, `${name} visible label contains no form controls`).toBe(0);
+		const label = page.locator('.field-label > label').filter({ hasText: new RegExp(`^${name}$`) });
+		await expect(label).toBeVisible();
+		await expect(
+			label.locator('button, input, meter, output, progress, select, textarea')
+		).toHaveCount(0);
 	}
 	await page.getByRole('textbox', { name: 'URL', exact: true }).fill('http://localhost:8101/mcp');
 	await page

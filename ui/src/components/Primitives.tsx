@@ -913,6 +913,27 @@ export function EmptyState(props: { title: string; description: string; action?:
 	);
 }
 
+function FieldHelp({ id, text }: { id: string; text: string }) {
+	return (
+		<>
+			<span hidden id={id}>
+				{text}
+			</span>
+			<AntTooltip
+				title={formatTooltipContent(text)}
+				placement="right"
+				arrow={false}
+				trigger="hover"
+				motion={{ motionName: '' }}
+			>
+				<span className="help-icon" aria-hidden="true">
+					<HelpCircle size={13} />
+				</span>
+			</AntTooltip>
+		</>
+	);
+}
+
 export function Field(props: {
 	label: string;
 	children:
@@ -934,18 +955,21 @@ export function Field(props: {
 	const hintId = useId();
 	const field = useFieldError(props.path, props.missing);
 	const hint = field.error ?? props.hint;
-	const describedBy = hint ? hintId : undefined;
+	const helpId = useId();
+	const describedBy =
+		[hint && hintId, props.tooltip && helpId].filter(Boolean).join(' ') || undefined;
 	const id =
 		typeof props.children === 'function' ? generatedId : (props.children.props.id ?? generatedId);
 	const className = ['field', props.className, field.error ? 'invalid' : null]
 		.filter(Boolean)
 		.join(' ');
-	const control = (
-		<div className={props.tooltip ? 'field field-control' : className}>
+	return (
+		<div className={className}>
 			<span className="field-label">
 				<label htmlFor={id} className={field.required ? 'field-required' : undefined}>
 					{props.label}
 				</label>
+				{props.tooltip ? <FieldHelp id={helpId} text={props.tooltip} /> : null}
 			</span>
 			{typeof props.children === 'function'
 				? props.children(id, describedBy, Boolean(field.error))
@@ -958,27 +982,6 @@ export function Field(props: {
 					})}
 			{hint ? <small id={hintId}>{hint}</small> : null}
 		</div>
-	);
-	if (!props.tooltip) return control;
-	return (
-		<div className={`${className} field-with-help`}>
-			<Tooltip content={props.tooltip} side="right">
-				<HelpButton label={props.tooltip} />
-			</Tooltip>
-			{control}
-		</div>
-	);
-}
-
-function HelpButton(props: { label: string }) {
-	return (
-		<Button
-			className="help-icon"
-			type="text"
-			size="small"
-			aria-label={props.label}
-			icon={<HelpCircle size={13} aria-hidden="true" />}
-		/>
 	);
 }
 
@@ -994,23 +997,22 @@ export function FieldGroup(props: {
 }) {
 	const field = useFieldError(props.path, props.missing);
 	const hint = field.error ?? props.hint;
+	const helpId = useId();
 	return (
-		<div
+		<fieldset
+			aria-label={props.label}
+			aria-describedby={props.tooltip ? helpId : undefined}
 			className={['field', props.className, field.error ? 'invalid' : null]
 				.filter(Boolean)
 				.join(' ')}
 		>
 			<span className="field-label">
 				{field.required ? <span className="field-required">{props.label}</span> : props.label}
-				{props.tooltip ? (
-					<Tooltip content={props.tooltip} side="right">
-						<HelpButton label={props.tooltip} />
-					</Tooltip>
-				) : null}
+				{props.tooltip ? <FieldHelp id={helpId} text={props.tooltip} /> : null}
 			</span>
 			{props.children}
 			{hint ? <small>{hint}</small> : null}
-		</div>
+		</fieldset>
 	);
 }
 
