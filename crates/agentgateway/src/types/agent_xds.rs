@@ -1584,9 +1584,10 @@ fn backend_auth_kind_from_proto(
 					kind: "crossAppAccess",
 					reason,
 				},
-				None => BackendAuthKind::CrossAppAccess(Box::new(
-					auth::oauth::CrossAppAccessAuth::from_proto(s, diagnostics)?,
-				)),
+				None => match auth::oauth::CrossAppAccessAuth::from_proto(s, diagnostics) {
+					Ok(auth) => BackendAuthKind::CrossAppAccess(Box::new(auth)),
+					Err(error) => invalid_backend_auth("crossAppAccess", error, diagnostics),
+				},
 			}
 		},
 		Some(proto::agent::backend_auth_policy::Kind::WorkloadAuthorizationGrant(mut s)) => {
@@ -1595,9 +1596,10 @@ fn backend_auth_kind_from_proto(
 					kind: "workloadAuthorizationGrant",
 					reason,
 				},
-				None => BackendAuthKind::WorkloadAuthorizationGrant(Box::new(
-					auth::oauth::WorkloadAuthorizationGrantAuth::from_proto(s, diagnostics)?,
-				)),
+				None => match auth::oauth::WorkloadAuthorizationGrantAuth::from_proto(s, diagnostics) {
+					Ok(auth) => BackendAuthKind::WorkloadAuthorizationGrant(Box::new(auth)),
+					Err(error) => invalid_backend_auth("workloadAuthorizationGrant", error, diagnostics),
+				},
 			}
 		},
 		Some(proto::agent::backend_auth_policy::Kind::JwtSign(jwt_sign)) => {
@@ -1616,6 +1618,20 @@ fn backend_auth_kind_from_proto(
 		},
 		None => return Ok(None),
 	}))
+}
+
+/// Accepts an invalid backend auth policy with a warning instead of rejecting the xDS resource.
+/// Requests using the policy are rejected.
+fn invalid_backend_auth(
+	kind: &'static str,
+	error: ProtoError,
+	diagnostics: &mut Diagnostics,
+) -> BackendAuthKind {
+	let reason = error.to_string();
+	diagnostics.add_warning(format!(
+		"{kind} configuration is invalid; requests using this policy will be rejected: {reason}"
+	));
+	BackendAuthKind::Invalid { kind, reason }
 }
 
 fn listener_protocol_from_proto(
@@ -5401,14 +5417,6 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 			..Default::default()
 		}
 	))]
-	#[case::cross_app_access(proto::agent::backend_auth_policy::Kind::CrossAppAccess(
-		proto::agent::CrossAppAccessAuth::default()
-	))]
-	#[case::workload_authorization_grant(
-		proto::agent::backend_auth_policy::Kind::WorkloadAuthorizationGrant(
-			proto::agent::WorkloadAuthorizationGrantAuth::default()
-		)
-	)]
 	fn backend_auth_proxy_validation_failure_is_rejected(
 		#[case] kind: proto::agent::backend_auth_policy::Kind,
 	) {
@@ -5420,6 +5428,48 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 			&mut Diagnostics::default(),
 		);
 		assert!(result.is_err(), "{result:?}");
+	}
+
+	// Grant chain policies follow the jwtSign approach: an invalid policy is accepted with a
+	// warning and rejects the requests that use it, instead of rejecting the xDS resource.
+	#[rstest::rstest]
+	#[case::cross_app_access(
+		proto::agent::backend_auth_policy::Kind::CrossAppAccess(
+			proto::agent::CrossAppAccessAuth::default()
+		),
+		"crossAppAccess"
+	)]
+	#[case::workload_authorization_grant(
+		proto::agent::backend_auth_policy::Kind::WorkloadAuthorizationGrant(
+			proto::agent::WorkloadAuthorizationGrantAuth::default()
+		),
+		"workloadAuthorizationGrant"
+	)]
+	fn grant_chain_validation_failure_becomes_invalid(
+		#[case] kind: proto::agent::backend_auth_policy::Kind,
+		#[case] variant: &str,
+	) {
+		let mut diagnostics = Diagnostics::default();
+		let kind = backend_auth_kind_from_proto(
+			proto::agent::BackendAuthPolicy {
+				kind: Some(kind),
+				..Default::default()
+			},
+			&mut diagnostics,
+		)
+		.expect("invalid grant chain policy must be accepted")
+		.expect("backend auth kind must be retained");
+
+		assert!(
+			matches!(kind, BackendAuthKind::Invalid { kind, .. } if kind == variant),
+			"{kind:?}"
+		);
+		let warnings = diagnostics.into_warnings();
+		assert_eq!(warnings.len(), 1, "{warnings:?}");
+		assert!(
+			warnings[0].starts_with(&format!("{variant} configuration is invalid")),
+			"{warnings:?}"
+		);
 	}
 
 	fn conditional_traffic_policy(
