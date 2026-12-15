@@ -366,6 +366,7 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		// generateContent) takes it in preference to the compat shim.
 		chat(InputFormat::Completions, ChatFormat::VertexGemini),
 		chat(InputFormat::Completions, ChatFormat::OpenAICompletions),
+		chat(InputFormat::Messages, ChatFormat::VertexGemini),
 		chat(InputFormat::Messages, ChatFormat::AnthropicMessages),
 		// Missing: Bedrock --> Bedrock
 		//
@@ -554,8 +555,9 @@ fn render_vertex_gemini(req: types::ChatRequest) -> Result<Vec<u8>, AIError> {
 		types::ChatRequest::Completions(req) => {
 			conversion::vertex_gemini::from_completions::translate(&req)
 		},
+		types::ChatRequest::Messages(req) => conversion::vertex_gemini::from_messages::translate(&req),
 		_ => Err(AIError::UnsupportedConversion(strng::literal!(
-			"vertex gemini only supports completions or native gemini input"
+			"vertex gemini only supports completions, messages or native gemini input"
 		))),
 	}
 }
@@ -748,6 +750,7 @@ impl ChatTranslation {
 				InputFormat::Completions => {
 					conversion::vertex_gemini::to_completions::translate_response(bytes)
 				},
+				InputFormat::Messages => conversion::vertex_gemini::to_messages::translate_response(bytes),
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
 					self.output,
@@ -886,6 +889,15 @@ impl ChatTranslation {
 						ctx.log_content,
 					)
 				}),
+				InputFormat::Messages => resp.map(|b| {
+					conversion::vertex_gemini::to_messages::translate_stream(
+						b,
+						ctx.buffer_limit,
+						strng::new(&ctx.model),
+						ctx.logger,
+						ctx.log_content,
+					)
+				}),
 				_ => resp,
 			},
 		}
@@ -972,6 +984,9 @@ impl ChatTranslation {
 			ChatFormat::VertexGemini => match format {
 				// Native Gemini clients expect the Google error shape; pass it through unchanged.
 				ChatErrorFormat::Google if self.input == InputFormat::Gemini => Ok(bytes.clone()),
+				ChatErrorFormat::Google if self.input == InputFormat::Messages => {
+					conversion::messages::translate_google_error(bytes)
+				},
 				ChatErrorFormat::Google => conversion::completions::translate_google_error(bytes),
 				_ => unsupported(),
 			},

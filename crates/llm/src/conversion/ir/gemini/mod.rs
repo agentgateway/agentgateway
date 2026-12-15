@@ -1132,7 +1132,7 @@ pub mod reply {
 	}
 
 	/// Gemini does not say which stop sequence matched.
-	fn stop_reason(reason: Option<&str>) -> StopReason {
+	pub fn stop_reason(reason: Option<&str>) -> StopReason {
 		match reason {
 			Some("MAX_TOKENS") => StopReason::Length,
 			Some(

@@ -939,3 +939,426 @@ pub mod to_completions {
 		}
 	}
 }
+
+pub mod from_messages {
+	use super::*;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+
+	pub fn translate(req: &types::messages::Request) -> Result<Vec<u8>, AIError> {
+		let mut dropped = ir::Drops::logged("messages request fields not sent to vertex gemini");
+		let request = req.into_ir(&mut dropped)?;
+		let request = vg::GenerateContentRequest::from_ir(
+			request,
+			(ir::gemini::request::Extras::default(), &mut dropped),
+		)?;
+		serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
+	}
+}
+
+pub mod to_messages {
+	use std::time::Instant;
+
+	use agent_http::Body;
+
+	use super::*;
+	use crate::conversion::ir::{self, ReadIntoIr, StopReason, WriteFromIr};
+	use crate::conversion::{
+		GeminiThoughtSignature, ProviderResponse, ProviderUsage, ToolCallSource,
+	};
+	use crate::types::messages::typed as messages;
+	use crate::{StreamingUsageGuard, parse};
+
+	type Events = Vec<(&'static str, messages::MessagesStreamEvent)>;
+
+	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
+		let resp: vg::GenerateContentResponse =
+			serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
+		let id = resp.response_id.as_deref().map(strng::new);
+		let finish_reasons = resp.finish_reasons();
+		// Messages counts cached tokens apart from `input_tokens`; the log keeps Gemini's count, which
+		// includes them.
+		let usage = resp.usage_metadata.as_ref().map(provider_usage);
+		let mut dropped = ir::Drops::logged("vertex gemini reply fields not sent to messages");
+		let Ok(reply) = resp.into_ir(&mut dropped);
+		let options = ir::messages::reply::ReplyOptions {
+			keep_unparsed_tool_input: false,
+		};
+		let Ok(response) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));
+		Ok(Box::new(ProviderResponse {
+			response,
+			usage,
+			id,
+			finish_reasons,
+			tool_calls: ToolCallSource::ClientResponse,
+		}))
+	}
+
+	fn provider_usage(metadata: &vg::UsageMetadata) -> ProviderUsage {
+		let (input_tokens, _, total_tokens) = metadata.counts();
+		ProviderUsage {
+			input_tokens,
+			total_tokens,
+			reasoning_tokens: metadata.thoughts_token_count,
+			..Default::default()
+		}
+	}
+
+	/// The kind of the content block open in the stream. Messages has one block open at a time.
+	#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+	enum BlockKind {
+		Text,
+		Thinking,
+	}
+
+	struct StreamState {
+		id: Option<String>,
+		model: String,
+		message_started: bool,
+		message_stopped: bool,
+		next_block: usize,
+		open_block: Option<(BlockKind, usize)>,
+		calls: u32,
+		saw_token: bool,
+		last_token_at: Option<Instant>,
+		stop_reason: Option<StopReason>,
+		usage: messages::Usage,
+		/// The stop reason sent in `message_delta`, logged again at stream close.
+		sent_stop_reason: Option<Strng>,
+		/// Each is `None` when the matching log_content flag is off.
+		logged_calls: Option<Vec<crate::OutputMessagePart>>,
+		logged_completion: Option<String>,
+	}
+
+	impl StreamState {
+		fn new(model: Strng, log_content: crate::LogContentFields) -> Self {
+			Self {
+				id: None,
+				model: model.to_string(),
+				message_started: false,
+				message_stopped: false,
+				next_block: 0,
+				open_block: None,
+				calls: 0,
+				saw_token: false,
+				last_token_at: None,
+				stop_reason: None,
+				usage: messages::Usage::default(),
+				sent_stop_reason: None,
+				logged_calls: log_content.tool_calls.then(Vec::new),
+				logged_completion: log_content.completion.then(String::new),
+			}
+		}
+
+		fn record_token(&mut self, log: &StreamingUsageGuard) {
+			let now = Instant::now();
+			if !self.saw_token {
+				self.saw_token = true;
+				self.last_token_at = Some(now);
+				log.update(|r| r.response.first_token = Some(now));
+			} else if let Some(prev) = self.last_token_at.replace(now) {
+				let gap = now.duration_since(prev);
+				log.update(|r| r.response.inter_chunk_latencies.record(gap));
+			}
+		}
+
+		/// Returns the index of an open block of `kind`, opening one if needed.
+		fn open(&mut self, kind: BlockKind, out: &mut Events) -> usize {
+			if let Some((open, index)) = self.open_block
+				&& open == kind
+			{
+				return index;
+			}
+			self.close(out);
+			let index = self.next_block;
+			self.next_block += 1;
+			let content_block = match kind {
+				BlockKind::Text => messages::ContentBlock::text(String::new()),
+				BlockKind::Thinking => messages::ContentBlock::Thinking {
+					thinking: String::new(),
+					signature: String::new(),
+				},
+			};
+			out.push(
+				messages::MessagesStreamEvent::ContentBlockStart {
+					index,
+					content_block,
+				}
+				.into_sse_tuple(),
+			);
+			self.open_block = Some((kind, index));
+			index
+		}
+
+		fn close(&mut self, out: &mut Events) {
+			if let Some((_, index)) = self.open_block.take() {
+				out.push(messages::MessagesStreamEvent::ContentBlockStop { index }.into_sse_tuple());
+			}
+		}
+
+		/// A block that opens and closes in one go, such as a tool call.
+		fn whole_block(
+			&mut self,
+			content_block: messages::ContentBlock,
+			delta: messages::ContentBlockDelta,
+			out: &mut Events,
+		) {
+			self.close(out);
+			let index = self.next_block;
+			self.next_block += 1;
+			out.push(
+				messages::MessagesStreamEvent::ContentBlockStart {
+					index,
+					content_block,
+				}
+				.into_sse_tuple(),
+			);
+			out.push(messages::MessagesStreamEvent::ContentBlockDelta { index, delta }.into_sse_tuple());
+			out.push(messages::MessagesStreamEvent::ContentBlockStop { index }.into_sse_tuple());
+		}
+
+		fn log_content(&self, log: &StreamingUsageGuard) {
+			if self.logged_calls.is_none() && self.logged_completion.is_none() {
+				return;
+			}
+			let calls = self.logged_calls.clone();
+			let completion = self.logged_completion.clone();
+			let finish_reason = self.sent_stop_reason.clone();
+			let mut pending = Some((calls, completion, finish_reason));
+			log.update(|r| {
+				let Some((calls, completion, finish_reason)) = pending.take() else {
+					return;
+				};
+				crate::conversion::completions::build_output_messages(
+					&mut r.response,
+					calls,
+					finish_reason,
+				);
+				if let Some(completion) = completion {
+					r.response.completion = Some(vec![completion]);
+				}
+			});
+		}
+
+		/// Sends `message_delta` and `message_stop` once. Without a finish reason from Gemini, only a
+		/// clean close (`force`) ends the message, as `end_turn`.
+		fn finish(&mut self, force: bool, out: &mut Events, log: &StreamingUsageGuard) {
+			if self.message_stopped || !self.message_started {
+				return;
+			}
+			let reason = match self.stop_reason.take() {
+				Some(reason) => reason,
+				None if force => StopReason::Completed,
+				None => return,
+			};
+			self.close(out);
+			let stop_reason = ir::messages::reply::write_stop_reason(&reason, self.calls > 0, false);
+			self.sent_stop_reason = crate::types::serialize_str(&stop_reason);
+			self.log_content(log);
+			let usage = &self.usage;
+			out.push(
+				messages::MessagesStreamEvent::MessageDelta {
+					delta: messages::MessageDelta {
+						stop_reason: Some(stop_reason),
+						stop_sequence: None,
+					},
+					usage: messages::MessageDeltaUsage {
+						input_tokens: Some(usage.input_tokens),
+						output_tokens: Some(usage.output_tokens),
+						cache_creation_input_tokens: None,
+						cache_read_input_tokens: usage.cache_read_input_tokens,
+						cache_creation: None,
+						iterations: Vec::new(),
+					},
+				}
+				.into_sse_tuple(),
+			);
+			out.push(messages::MessagesStreamEvent::MessageStop.into_sse_tuple());
+			self.message_stopped = true;
+		}
+
+		fn translate(
+			&mut self,
+			chunk: vg::GenerateContentResponse,
+			log: &StreamingUsageGuard,
+		) -> Events {
+			let mut out = Vec::new();
+			record_provider_chunk(log, &chunk);
+			if let Some(model) = &chunk.model_version {
+				if !self.message_started {
+					self.model.clone_from(model);
+				}
+				log.update(|r| {
+					if r.response.provider_model.is_none() {
+						r.response.provider_model = Some(strng::new(model));
+					}
+				});
+			}
+			if let Some(metadata) = &chunk.usage_metadata {
+				// The log keeps Gemini's counts, as the native stream does; the client gets Messages
+				// usage, which counts cached tokens apart from `input_tokens`.
+				let (input, output, total) = metadata.counts();
+				log.update(|r| {
+					r.response.input_tokens = Some(input);
+					r.response.output_tokens = Some(output);
+					r.response.total_tokens = Some(total);
+					r.response.cached_input_tokens = metadata.cached_content_token_count;
+					r.response.reasoning_tokens = metadata.thoughts_token_count;
+				});
+				self.usage = messages::Usage::from(ir::Usage::from(metadata));
+			}
+			let id = self
+				.id
+				.get_or_insert_with(|| {
+					chunk
+						.response_id
+						.clone()
+						.unwrap_or_else(|| format!("vertex-gemini-{}", chrono::Utc::now().timestamp_millis()))
+				})
+				.clone();
+			if !self.message_started {
+				self.message_started = true;
+				out.push(
+					messages::MessagesStreamEvent::MessageStart {
+						message: messages::MessagesResponse::start(id.clone(), self.model.clone()),
+					}
+					.into_sse_tuple(),
+				);
+			}
+
+			let candidate = chunk.candidates.into_iter().next();
+			let finish_reason = candidate.as_ref().and_then(|c| c.finish_reason.clone());
+			let parts = candidate.and_then(|c| c.content).map(|c| c.parts);
+			for part in parts.into_iter().flatten() {
+				match part {
+					vg::Part::Text(vg::TextPart { text, .. }) if text.is_empty() => {},
+					vg::Part::Text(vg::TextPart {
+						text,
+						thought: Some(true),
+						..
+					}) => {
+						self.record_token(log);
+						let index = self.open(BlockKind::Thinking, &mut out);
+						out.push(
+							messages::MessagesStreamEvent::ContentBlockDelta {
+								index,
+								delta: messages::ContentBlockDelta::ThinkingDelta { thinking: text },
+							}
+							.into_sse_tuple(),
+						);
+					},
+					vg::Part::Text(vg::TextPart { text, .. }) => {
+						self.record_token(log);
+						let index = self.open(BlockKind::Text, &mut out);
+						if let Some(completion) = self.logged_completion.as_mut() {
+							completion.push_str(&text);
+						}
+						out.push(
+							messages::MessagesStreamEvent::ContentBlockDelta {
+								index,
+								delta: messages::ContentBlockDelta::TextDelta { text },
+							}
+							.into_sse_tuple(),
+						);
+					},
+					vg::Part::FunctionCall(vg::FunctionCallPart {
+						function_call: call,
+						thought_signature,
+						..
+					}) => {
+						self.record_token(log);
+						// Numbered as the buffered reader numbers them.
+						let call_id = call
+							.id
+							.unwrap_or_else(|| format!("call_{id}_{}", self.calls));
+						self.calls += 1;
+						// The signature rides in a thinking block ahead of its call, as in a buffered
+						// reply, and comes back on the next turn's call.
+						if let Some(signature) = thought_signature.filter(|s| !s.is_empty()) {
+							self.whole_block(
+								messages::ContentBlock::Thinking {
+									thinking: String::new(),
+									signature: String::new(),
+								},
+								messages::ContentBlockDelta::SignatureDelta {
+									signature: GeminiThoughtSignature::encode(&call_id, &signature),
+								},
+								&mut out,
+							);
+						}
+						let args = match call.args {
+							serde_json::Value::Null => serde_json::Value::Object(Default::default()),
+							args => args,
+						};
+						if let Some(calls) = self.logged_calls.as_mut() {
+							calls.push(crate::OutputMessagePart::ToolCall {
+								id: strng::new(&call_id),
+								name: strng::new(&call.name),
+								arguments: args.clone(),
+							});
+						}
+						self.whole_block(
+							messages::ContentBlock::ToolUse {
+								id: call_id,
+								name: call.name,
+								input: serde_json::Value::Object(Default::default()),
+								cache_control: None,
+							},
+							messages::ContentBlockDelta::InputJsonDelta {
+								partial_json: args.to_string(),
+							},
+							&mut out,
+						);
+					},
+					_ => {},
+				}
+			}
+
+			if finish_reason.is_some() {
+				self.stop_reason = Some(ir::gemini::reply::stop_reason(finish_reason.as_deref()));
+			} else if chunk
+				.prompt_feedback
+				.is_some_and(|feedback| feedback.block_reason.is_some())
+			{
+				self.stop_reason = Some(StopReason::ContentFilter);
+			}
+			// Gemini reports usage on the chunk with the finish reason, so the message can end here.
+			self.finish(false, &mut out, log);
+			out
+		}
+
+		fn on_done(&mut self, log: &StreamingUsageGuard) -> Events {
+			let mut out = Vec::new();
+			self.finish(true, &mut out, log);
+			// Content can arrive after the finish reason; log it too.
+			self.log_content(log);
+			out
+		}
+	}
+
+	/// Translates a native Gemini `:streamGenerateContent?alt=sse` stream into Messages events.
+	pub fn translate_stream(
+		b: Body,
+		buffer_limit: usize,
+		model: Strng,
+		log: StreamingUsageGuard,
+		log_content: crate::LogContentFields,
+	) -> Body {
+		let mut state = StreamState::new(model, log_content);
+		// Gemini sends no [DONE]; one appended on a clean close ends the message.
+		let b = parse::sse::append_done_on_success(b);
+		parse::sse::json_transform_multi::<vg::GenerateContentResponse, messages::MessagesStreamEvent, _>(
+			b,
+			buffer_limit,
+			move |ev| match ev {
+				parse::sse::SseJsonEvent::Data(Ok(chunk)) => state.translate(chunk, &log),
+				parse::sse::SseJsonEvent::Data(Err(e)) => {
+					tracing::debug!("failed to parse gemini stream chunk: {e}");
+					vec![]
+				},
+				parse::sse::SseJsonEvent::Done | parse::sse::SseJsonEvent::Eof => state.on_done(&log),
+				// A failed stream is not ended as if it were complete.
+				parse::sse::SseJsonEvent::Error => vec![],
+			},
+		)
+	}
+}

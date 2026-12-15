@@ -187,15 +187,36 @@ mod requests {
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
 			"basic",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"system_message",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"tools",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"server_tools",
@@ -203,7 +224,14 @@ mod requests {
 		),
 		(
 			"reasoning",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"metadata",
@@ -508,6 +536,9 @@ mod requests {
 					}),
 					RESPONSES => test_request(RESPONSES, &path, |i| {
 						conversion::responses::from_messages::translate(i)
+					}),
+					VERTEX_GEMINI => test_request(VERTEX_GEMINI, &path, |i| {
+						conversion::vertex_gemini::from_messages::translate(i)
 					}),
 					other => panic!("unsupported provider in MESSAGES_REQUESTS: {other}"),
 				}
@@ -1124,6 +1155,7 @@ mod responses {
 	const RESPONSES_TO_DETECT: &str = "responses-detect";
 	const RESPONSES_TO_MESSAGES: &str = "responses-messages";
 	const VERTEX_GEMINI_TO_COMPLETIONS: &str = "vertex-gemini-completions";
+	const VERTEX_GEMINI_TO_MESSAGES: &str = "vertex-gemini-messages";
 
 	const ALL_BEDROCK: &[&str] = &[
 		BEDROCK_TO_COMPLETIONS,
@@ -1623,6 +1655,9 @@ mod responses {
 			let path = format!("response/vertex-gemini/{name}.json");
 			test_response(VERTEX_GEMINI_TO_COMPLETIONS, &path, |i| {
 				conversion::vertex_gemini::to_completions::translate_response(&i)
+			});
+			test_response(VERTEX_GEMINI_TO_MESSAGES, &path, |i| {
+				conversion::vertex_gemini::to_messages::translate_response(&i)
 			});
 			// The same responses served to a native Gemini client: body untouched, usage extracted.
 			test_response(GEMINI_NATIVE, &path, |i| {
@@ -2219,10 +2254,9 @@ mod responses {
 			);
 		}
 		for name in VERTEX_GEMINI_STREAM_RESPONSES {
-			cases.push((
-				VERTEX_GEMINI_TO_COMPLETIONS,
-				format!("response/vertex-gemini/{name}.json"),
-			));
+			for route in [VERTEX_GEMINI_TO_COMPLETIONS, VERTEX_GEMINI_TO_MESSAGES] {
+				cases.push((route, format!("response/vertex-gemini/{name}.json")));
+			}
 		}
 		for (name, routes) in RESPONSES_STREAM_RESPONSES {
 			cases.extend(
@@ -2318,6 +2352,15 @@ mod responses {
 			}),
 			VERTEX_GEMINI_TO_COMPLETIONS => response.map(|body| {
 				conversion::vertex_gemini::to_completions::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					strng::literal!("input-model"),
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
+			VERTEX_GEMINI_TO_MESSAGES => response.map(|body| {
+				conversion::vertex_gemini::to_messages::translate_stream(
 					body,
 					BUFFER_LIMIT,
 					strng::literal!("input-model"),

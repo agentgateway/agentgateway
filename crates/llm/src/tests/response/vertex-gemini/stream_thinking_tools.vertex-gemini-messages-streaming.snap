@@ -1,0 +1,102 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/stream_thinking_tools.json
+---
+event: message_start
+data: {"type":"message_start","message":{"id":"gemini-stream-thoughts","type":"message","role":"assistant","content":[],"model":"gemini-2.5-flash","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Comparing the cities by hemisphere and season."}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Lima is in summer, so it is the "}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"warmest — café weather, 日本語 too 🚀. "}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":1}
+
+event: content_block_start
+data: {"type":"content_block_start","index":2,"content_block":{"type":"thinking","thinking":"","signature":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"signature_delta","signature":"agentgateway.gemini.thought-signature.v1:{\"call_id\":\"call_gemini-stream-thoughts_0\",\"signature\":\"c2lnLWNhbGwtMQ==\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":2}
+
+event: content_block_start
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"call_gemini-stream-thoughts_0","name":"get_weather","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"location\":\"Lima\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":3}
+
+event: content_block_start
+data: {"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"call_gemini-stream-thoughts_1","name":"get_time","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":4,"delta":{"type":"input_json_delta","partial_json":"{\"location\":\"Lima\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":4}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":30,"output_tokens":49,"cache_read_input_tokens":12}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+
+
+{
+  "input_tokens": 42,
+  "output_tokens": 49,
+  "total_tokens": 91,
+  "reasoning_tokens": 18,
+  "cached_input_tokens": 12,
+  "provider_model": "gemini-2.5-flash",
+  "response_id": "gemini-stream-thoughts",
+  "finish_reasons": [
+    "STOP"
+  ],
+  "completion": [
+    "Lima is in summer, so it is the warmest — café weather, 日本語 too 🚀. "
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "call_gemini-stream-thoughts_0",
+          "name": "get_weather",
+          "arguments": {
+            "location": "Lima"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "call_gemini-stream-thoughts_1",
+          "name": "get_time",
+          "arguments": {
+            "location": "Lima"
+          }
+        }
+      ],
+      "finish_reason": "tool_use"
+    }
+  ]
+}

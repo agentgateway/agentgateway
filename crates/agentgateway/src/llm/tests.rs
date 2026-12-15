@@ -85,22 +85,22 @@ fn vertex_gemini_uses_native_completions_and_compat_fallbacks() {
 	});
 	let model = "google/gemini-2.5-flash-lite";
 
-	assert_eq!(
-		provider
-			.chat_translation(InputFormat::Completions, model, None)
-			.unwrap()
-			.output,
-		ChatFormat::VertexGemini
-	);
-	for input in [InputFormat::Messages, InputFormat::Responses] {
+	for input in [InputFormat::Completions, InputFormat::Messages] {
 		assert_eq!(
 			provider
 				.chat_translation(input, model, None)
 				.unwrap()
 				.output,
-			ChatFormat::OpenAICompletions
+			ChatFormat::VertexGemini
 		);
 	}
+	assert_eq!(
+		provider
+			.chat_translation(InputFormat::Responses, model, None)
+			.unwrap()
+			.output,
+		ChatFormat::OpenAICompletions
+	);
 }
 
 #[test]
@@ -318,17 +318,22 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 			.output,
 		ChatFormat::VertexGemini
 	);
-	// Messages and Responses clients still ride the compat shim: there is no conversion from
-	// those formats to native Gemini.
-	for input in [InputFormat::Messages, InputFormat::Responses] {
-		assert_eq!(
-			gemini
-				.chat_translation(input, "gemini-2.5-flash", None)
-				.unwrap()
-				.output,
-			ChatFormat::OpenAICompletions
-		);
-	}
+	assert_eq!(
+		gemini
+			.chat_translation(InputFormat::Messages, "gemini-2.5-flash", None)
+			.unwrap()
+			.output,
+		ChatFormat::VertexGemini
+	);
+	// Responses clients still ride the compat shim: there is no conversion from Responses to
+	// native Gemini.
+	assert_eq!(
+		gemini
+			.chat_translation(InputFormat::Responses, "gemini-2.5-flash", None)
+			.unwrap()
+			.output,
+		ChatFormat::OpenAICompletions
+	);
 }
 
 #[rstest::rstest]
