@@ -457,8 +457,45 @@ async fn test_apply_to_response_records_error_call_telemetry() {
 
 	assert_eq!(info.outcome, ResponseOutcome::Error);
 	assert_eq!(info.error_code, Some(-32602));
+	assert_eq!(info.error_reason, None);
+	assert_eq!(info.error_message.as_deref(), Some("Invalid params"));
 	assert_eq!(info.result_kind, None);
 	assert_eq!(info.task_state, None);
+}
+
+#[test]
+fn test_response_info_reads_a2a_error_reason() {
+	let info = ResponseInfo::from_json(&json!({
+		"jsonrpc": "2.0",
+		"id": 2,
+		"error": {
+			"code": -32001,
+			"message": "Task not found",
+			"data": [
+				{
+					"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+					"reason": "OTHER_DOMAIN",
+					"domain": "example.com"
+				},
+				{
+					"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+					"reason": "TASK_NOT_FOUND",
+					"domain": "a2a-protocol.org",
+					"metadata": {"taskId": "nonexistent-task-id"}
+				}
+			]
+		}
+	}));
+	assert_eq!(info.outcome, ResponseOutcome::Error);
+	assert_eq!(info.error_code, Some(-32001));
+	assert_eq!(info.error_reason.as_deref(), Some("TASK_NOT_FOUND"));
+	assert_eq!(info.error_message.as_deref(), Some("Task not found"));
+
+	let info = ResponseInfo::from_json(&json!({
+		"error": {"code": -32001, "data": {"reason": "TASK_NOT_FOUND"}}
+	}));
+	assert_eq!(info.error_reason, None);
+	assert_eq!(info.error_message, None);
 }
 
 #[tokio::test]

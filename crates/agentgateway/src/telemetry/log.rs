@@ -536,12 +536,14 @@ impl LoggingFields {
 fn rename_otel_log_attributes<'a>(
 	names: semconv::OtelAttributeNames,
 	duration: Duration,
+	mcp_status_code: Option<&'a str>,
 	attributes: &mut Vec<(&'a str, Option<ValueBag<'a>>)>,
 ) {
 	if names == semconv::OtelAttributeNames::Legacy {
 		return;
 	}
 	semconv::apply_otel_attributes(names, attributes);
+	semconv::apply_mcp_status_code(attributes, mcp_status_code);
 	for (key, value) in attributes {
 		if *key == semconv::attribute::AGW_DURATION && value.is_some() {
 			*value = Some(duration.as_secs_f64().into());
@@ -1552,9 +1554,7 @@ fn mcp_outcome(request: &RequestLog, mcp: &MCPInfo) -> super::metrics::MCPOutcom
 	}
 	if mcp.method_name.as_deref() == Some("tools/call") {
 		return match mcp.tool.as_ref().and_then(|tool| tool.result.as_ref()) {
-			Some(result) if result.get("isError").and_then(serde_json::Value::as_bool) == Some(true) => {
-				MCPOutcome::tool_error
-			},
+			Some(_) if mcp.is_tool_error() => MCPOutcome::tool_error,
 			Some(_) => MCPOutcome::success,
 			None => MCPOutcome::unknown,
 		};
@@ -2351,6 +2351,10 @@ impl Drop for DropOnLog {
 
 			let needs_otel = trace_needs_otel || passes_otlp_filter || use_otel_stdout;
 			let otel_names = log.cel.otel_attribute_names;
+			let mcp_status_code = mcp
+				.as_ref()
+				.and_then(|mcp| mcp.error.as_ref())
+				.map(|error| error.code.to_string());
 			let http_semconv = (needs_otel && !is_tcp).then(|| HttpSemconvAttributes::new(&log));
 
 			let mut otel_kv = needs_otel.then(|| {
@@ -2380,6 +2384,7 @@ impl Drop for DropOnLog {
 					&end_time,
 					&cel_exec,
 					protocol_span_name.as_deref(),
+					mcp.as_ref(),
 					otel_kv.as_slice(),
 				);
 				otel_kv.truncate(base_len);
@@ -2411,7 +2416,12 @@ impl Drop for DropOnLog {
 						*v = None;
 					}
 				}
-				rename_otel_log_attributes(otel_names, duration, &mut otlp_kv);
+				rename_otel_log_attributes(
+					otel_names,
+					duration,
+					mcp_status_code.as_deref(),
+					&mut otlp_kv,
+				);
 				let otlp_raws = cel_exec.eval_otlp_additions();
 				let mut additions = otlp_raws
 					.iter()
@@ -2454,7 +2464,12 @@ impl Drop for DropOnLog {
 								*v = None;
 							}
 						}
-						rename_otel_log_attributes(otel_names, duration, &mut stdout_kv);
+						rename_otel_log_attributes(
+							otel_names,
+							duration,
+							mcp_status_code.as_deref(),
+							&mut stdout_kv,
+						);
 
 						let mut additions = raws
 							.iter()
@@ -2976,7 +2991,7 @@ impl SpanWriteOnDrop {
 
 	pub fn record_grpc_error(&mut self, status: &tonic::Status) {
 		self.record_grpc_status(status.code());
-		self.set_error(format!("{:?}", status.code()), status.to_string());
+		self.set_error(semconv::grpc_status_code(status.code()), status.to_string());
 	}
 }
 impl Drop for SpanWriteOnDrop {
@@ -4284,6 +4299,8 @@ mod tests {
 		log.a2a_response = Some(a2a::ResponseInfo {
 			outcome: a2a::ResponseOutcome::Error,
 			error_code: Some(-32602),
+			error_reason: None,
+			error_message: None,
 			result_kind: Some(strng::literal!("task")),
 			task_state: Some(strng::literal!("failed")),
 			context_id: Some(strng::literal!("ctx-123")),
@@ -4314,6 +4331,14 @@ mod tests {
 		fields: LoggingFields,
 		setup: impl FnOnce(&mut RequestLog),
 	) -> Vec<KeyValue> {
+		export_request_span_data(names, fields, setup).attributes
+	}
+
+	fn export_request_span_data(
+		names: semconv::OtelAttributeNames,
+		fields: LoggingFields,
+		setup: impl FnOnce(&mut RequestLog),
+	) -> SpanData {
 		let (tracer, exporter) = test_tracer_with_fields(fields);
 		let mut log = test_request_log();
 		log.cel.otel_attribute_names = names;
@@ -4329,9 +4354,8 @@ mod tests {
 		exporter
 			.finished_spans()
 			.into_iter()
-			.find(|span| span.name.as_ref() == "unknown")
+			.find(|span| span.span_kind == SpanKind::Server)
 			.expect("request span should be exported")
-			.attributes
 	}
 
 	fn span_value<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a opentelemetry::Value> {
@@ -4573,6 +4597,8 @@ mod tests {
 		log.a2a_response = Some(a2a::ResponseInfo {
 			outcome: a2a::ResponseOutcome::Success,
 			error_code: None,
+			error_reason: None,
+			error_message: None,
 			result_kind: None,
 			task_state: None,
 			context_id: Some(strng::literal!("ctx-123")),
@@ -4717,6 +4743,202 @@ mod tests {
 				agw_route.then(|| overridden.clone()).flatten(),
 				"{names:?}"
 			);
+		}
+	}
+
+	const ALL_NAMES: [semconv::OtelAttributeNames; 3] = [
+		semconv::OtelAttributeNames::Legacy,
+		semconv::OtelAttributeNames::Duplicate,
+		semconv::OtelAttributeNames::Latest,
+	];
+
+	fn assert_protocol_error(
+		setup: impl Fn(&mut RequestLog),
+		status: opentelemetry::trace::Status,
+		error_type: &str,
+		legacy: &[(&str, opentelemetry::Value)],
+		latest: &[(&str, opentelemetry::Value)],
+	) {
+		for names in ALL_NAMES {
+			let span = export_request_span_data(names, LoggingFields::default(), &setup);
+			assert_eq!(span.status, status, "{names:?}");
+			assert_eq!(
+				span_value(&span.attributes, "error.type"),
+				Some(&opentelemetry::Value::String(error_type.to_string().into())),
+				"{names:?}"
+			);
+			let (has_legacy, has_latest) = match names {
+				semconv::OtelAttributeNames::Legacy => (true, false),
+				semconv::OtelAttributeNames::Duplicate => (true, true),
+				semconv::OtelAttributeNames::Latest => (false, true),
+			};
+			for (key, value) in legacy {
+				assert_eq!(
+					span_value(&span.attributes, key),
+					has_legacy.then_some(value),
+					"{key} {names:?}"
+				);
+			}
+			for (key, value) in latest {
+				assert_eq!(
+					span_value(&span.attributes, key),
+					has_latest.then_some(value),
+					"{key} {names:?}"
+				);
+			}
+		}
+	}
+
+	fn grpc_error_request(log: &mut RequestLog) {
+		log.status = Some(http::StatusCode::OK);
+		log.grpc_status.store(Some(tonic::Code::Unavailable as u8));
+	}
+
+	fn mcp_error_request(log: &mut RequestLog) {
+		log.status = Some(http::StatusCode::OK);
+		log.backend_protocol = Some(cel::BackendProtocol::mcp);
+		let mut mcp = MCPInfo {
+			method_name: Some("tools/call".into()),
+			..Default::default()
+		};
+		mcp.capture_error(&rmcp::ErrorData::internal_error("tool failed", None));
+		log.mcp_status.store(Some(mcp));
+	}
+
+	fn a2a_error_request(log: &mut RequestLog) {
+		log.status = Some(http::StatusCode::OK);
+		log.backend_protocol = Some(cel::BackendProtocol::a2a);
+		log.a2a_method = Some(strng::literal!("tasks/get"));
+		log.a2a_response = Some(a2a::ResponseInfo {
+			outcome: a2a::ResponseOutcome::Error,
+			error_code: Some(-32001),
+			error_reason: Some(strng::literal!("TASK_NOT_FOUND")),
+			error_message: Some("Task not found".to_string()),
+			result_kind: None,
+			task_state: None,
+			context_id: None,
+		});
+	}
+
+	#[test]
+	fn grpc_error_sets_span_status_in_every_mode() {
+		use opentelemetry::Value;
+		assert_protocol_error(
+			grpc_error_request,
+			opentelemetry::trace::Status::error(""),
+			"UNAVAILABLE",
+			&[("grpc.status", Value::I64(14))],
+			&[
+				("rpc.status_code", Value::String("UNAVAILABLE".into())),
+				("rpc.system.name", Value::String("grpc".into())),
+			],
+		);
+	}
+
+	#[test]
+	fn mcp_error_sets_span_status_in_every_mode() {
+		use opentelemetry::Value;
+		assert_protocol_error(
+			mcp_error_request,
+			opentelemetry::trace::Status::error("tool failed"),
+			"-32603",
+			&[
+				("mcp.error.code", Value::I64(-32603)),
+				("mcp.error.message", Value::String("tool failed".into())),
+			],
+			&[
+				("rpc.status_code", Value::String("-32603".into())),
+				("agw.mcp.error.message", Value::String("tool failed".into())),
+			],
+		);
+		for names in ALL_NAMES {
+			let attributes = export_request_span(names, LoggingFields::default(), mcp_error_request);
+			for absent in ["agw.mcp.error.code", "rpc.system.name"] {
+				assert_eq!(span_value(&attributes, absent), None, "{absent} {names:?}");
+			}
+		}
+	}
+
+	#[test]
+	fn mcp_error_rules_apply_to_status() {
+		for (rule, description) in [
+			("mcp.error.message", ""),
+			("agw.mcp.error.message", ""),
+			("mcp.error.code", "tool failed"),
+			("rpc.status_code", "tool failed"),
+		] {
+			let fields = LoggingFields {
+				remove: Arc::new(FzHashSet::new(vec![rule.to_string()])),
+				add: Default::default(),
+			};
+			for names in ALL_NAMES {
+				let span = export_request_span_data(names, fields.clone(), mcp_error_request);
+				assert_eq!(
+					span.status,
+					opentelemetry::trace::Status::error(description),
+					"{rule} {names:?}"
+				);
+				if rule.ends_with("code") {
+					for key in ["mcp.error.code", "rpc.status_code"] {
+						assert_eq!(
+							span_value(&span.attributes, key),
+							None,
+							"{rule} {key} {names:?}"
+						);
+					}
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn a2a_error_sets_span_status_in_every_mode() {
+		use opentelemetry::Value;
+		assert_protocol_error(
+			a2a_error_request,
+			opentelemetry::trace::Status::error("Task not found"),
+			"TASK_NOT_FOUND",
+			&[
+				("a2a.response.error_code", Value::I64(-32001)),
+				("a2a.response.outcome", Value::String("error".into())),
+			],
+			&[
+				("agw.a2a.response.error_code", Value::I64(-32001)),
+				("agw.a2a.response.outcome", Value::String("error".into())),
+			],
+		);
+	}
+
+	#[test]
+	fn otel_log_attributes_render_mcp_status_code_as_text() {
+		let code = Some(ValueBag::from(-32603_i64));
+		for (names, expected) in [
+			(
+				semconv::OtelAttributeNames::Legacy,
+				vec![("mcp.error.code", Some(-32603), None)],
+			),
+			(
+				semconv::OtelAttributeNames::Duplicate,
+				vec![
+					("mcp.error.code", Some(-32603), None),
+					("rpc.status_code", None, Some("-32603")),
+				],
+			),
+			(
+				semconv::OtelAttributeNames::Latest,
+				vec![("rpc.status_code", None, Some("-32603"))],
+			),
+		] {
+			let mut kv = vec![("mcp.error.code", code.clone())];
+			rename_otel_log_attributes(names, Duration::ZERO, Some("-32603"), &mut kv);
+			let actual = kv
+				.iter()
+				.map(|(key, value)| {
+					let value = value.as_ref().unwrap();
+					(*key, value.to_i64(), value.to_borrowed_str())
+				})
+				.collect::<Vec<_>>();
+			assert_eq!(actual, expected, "{names:?}");
 		}
 	}
 
