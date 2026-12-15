@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 
 import { InputSuggestions } from '@/components/InputSuggestions';
-import { Field, FieldGroup } from '@/components/Primitives';
+import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { isRecord } from '@/policies/policyUtils';
 import type { TargetDraft } from '@/policies/types';
@@ -22,11 +22,12 @@ export function hasUnsupportedTarget(value: unknown) {
 	return targetMode(value) !== 'host';
 }
 
-export function TargetEditor(props: {
+type TargetProps = {
 	value: TargetDraft;
 	tooltip?: string;
 	onChange: (value: TargetDraft) => void;
-}) {
+};
+export function TargetEditor(props: TargetProps) {
 	return (
 		<div className="policy-form-section">
 			<div className="policy-form-section-header">
@@ -39,21 +40,50 @@ export function TargetEditor(props: {
 				</div>
 			</div>
 			<div className="policy-form-section-body">
-				<Field label="Host" tooltip={props.tooltip} path="host">
-					<Input
-						value={props.value.host}
-						onChange={event => props.onChange({ ...props.value, host: event.target.value })}
-						placeholder="host:port or unix:/path/to/socket"
-					/>
-				</Field>
-				<TrafficPolicySection
-					title="Backend policies"
-					schemaRoot="SimpleLocalBackendPolicies"
-					policies={props.value.policies as Record<string, unknown> | null | undefined}
-					onChange={policies => props.onChange({ ...props.value, policies: policies ?? undefined })}
-				/>
+				<TargetFields {...props} />
 			</div>
 		</div>
+	);
+}
+
+export function TargetFields(props: TargetProps & { children?: ReactNode }) {
+	return (
+		<>
+			<Field label="Host" tooltip={props.tooltip} path="host">
+				<Input
+					value={props.value.host}
+					onChange={event => props.onChange({ ...props.value, host: event.target.value })}
+					placeholder="host:port or unix:/path/to/socket"
+				/>
+			</Field>
+			{props.children}
+			<TrafficPolicySection
+				title="Backend policies"
+				schemaRoot="SimpleLocalBackendPolicies"
+				policies={props.value.policies as Record<string, unknown> | null | undefined}
+				onChange={policies => props.onChange({ ...props.value, policies: policies ?? undefined })}
+			/>
+		</>
+	);
+}
+
+export function FailureModeField(props: {
+	value: 'failOpen' | 'failClosed';
+	onChange: (value: 'failOpen' | 'failClosed') => void;
+	tooltip?: string;
+}) {
+	return (
+		<FieldGroup label="Failure mode" path="failureMode" tooltip={props.tooltip}>
+			<SegmentedControl
+				ariaLabel="Failure mode"
+				value={props.value}
+				options={[
+					{ value: 'failClosed', label: 'Fail closed' },
+					{ value: 'failOpen', label: 'Fail open' }
+				]}
+				onChange={props.onChange}
+			/>
+		</FieldGroup>
 	);
 }
 

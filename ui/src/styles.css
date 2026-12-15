@@ -1986,67 +1986,32 @@ details summary {
 	gap: 8px;
 }
 
-.remote-descriptor-list {
-	display: grid;
-	gap: 14px;
+.descriptor-tabs .ant-tabs-nav {
+	margin-bottom: 0;
 }
 
-.remote-descriptor-card {
-	display: grid;
-	gap: 14px;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface-2);
-	padding: 12px;
+.descriptor-tabs .ant-tabs-tab-btn {
+	max-width: 200px;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
-.remote-descriptor-card.invalid {
-	border-color: color-mix(in srgb, var(--bad) 62%, var(--line));
-}
-
-.remote-descriptor-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-}
-
-.remote-descriptor-header div {
-	display: flex;
-	min-width: 0;
-	flex-direction: column;
-	gap: 2px;
-}
-
-.remote-descriptor-header strong {
-	font-size: 13px;
-}
-
-.remote-descriptor-header small {
+.descriptor-options .ant-btn-text {
 	color: var(--muted);
-	font-size: 12px;
+	padding-inline: 0;
 }
 
-.remote-entry-list {
-	display: grid;
+.descriptor-actions .ant-btn-link {
+	padding-inline: 0;
+}
+
+.descriptor-actions {
+	display: flex;
+	justify-content: space-between;
 	gap: 8px;
-}
-
-.remote-entry-row {
-	display: grid;
-	grid-template-columns: minmax(120px, 0.42fr) minmax(0, 1fr) 36px;
-	gap: 8px;
-	align-items: stretch;
-}
-
-.editor-wrap.mini.remote-entry-expression {
-	height: 48px;
-	margin-top: 0;
-}
-
-.editor-wrap.mini.mini-monaco-short {
-	height: 82px;
-	margin-top: 0;
+	flex-wrap: wrap;
+	border-top: 1px solid var(--line);
+	padding-top: 12px;
 }
 
 .config-option-row {
@@ -4252,11 +4217,6 @@ fieldset.field {
 	resize: vertical;
 }
 
-.remote-entry-row .mono-input.compact {
-	min-height: 48px;
-	resize: none;
-}
-
 .failover-group-list {
 	display: grid;
 	gap: 12px;
@@ -5865,11 +5825,6 @@ textarea {
 }
 
 /* Let the shortest editor grow so a wrapped error row isn't clipped. */
-.editor-wrap.mini.remote-entry-expression:has(> .editor-load-error) {
-	height: auto;
-	min-height: 48px;
-}
-
 .editor-wrap.short {
 	height: 130px;
 }
@@ -6754,12 +6709,12 @@ textarea {
 	gap: 8px;
 }
 
-.auth-steps .model-step:last-child,
-.auth-steps .field {
+.policy-steps .model-step:last-child,
+.policy-steps .field {
 	margin-bottom: 0;
 }
 
-.auth-steps .model-step-summary {
+.policy-steps .model-step-summary {
 	display: block;
 	max-width: 50%;
 	overflow: hidden;

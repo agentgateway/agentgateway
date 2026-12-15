@@ -2,9 +2,8 @@ import { Button, Input } from 'antd';
 import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
-import { InputSuggestions } from '@/components/InputSuggestions';
 import { Field, FieldGroup } from '@/components/Primitives';
-import { InlineRows } from '@/policies/InlineRows';
+import { HeaderNameList, uniqueNames } from '@/policies/InlineRows';
 import { OptionCheckbox } from '@/policies/PolicyFormControls';
 import { cleanEmpty, toggleStringSet } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -62,7 +61,7 @@ export function CorsPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<CorsList
+			<HeaderNameList
 				label="Allowed origins"
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'allowOrigins')}
 				values={origins}
@@ -114,7 +113,7 @@ export function CorsPolicyEditor(props: {
 				/>
 			</FieldGroup>
 			{!allHeaders ? (
-				<CorsList
+				<HeaderNameList
 					label="Header allowlist"
 					values={headers}
 					placeholder="authorization"
@@ -122,7 +121,7 @@ export function CorsPolicyEditor(props: {
 					onChange={setHeaders}
 				/>
 			) : null}
-			<CorsList
+			<HeaderNameList
 				label="Expose headers"
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'exposeHeaders')}
 				values={exposeHeaders}
@@ -158,76 +157,6 @@ export function CorsPolicyEditor(props: {
 	);
 }
 
-function CorsList(props: {
-	label: string;
-	tooltip?: string;
-	values: string[];
-	placeholder: string;
-	onChange: (values: string[]) => void;
-	suggestions?: string[];
-	origin?: boolean;
-}) {
-	const noun = props.origin ? 'origin' : 'header';
-	const existing = new Set(props.values.map(value => value.trim().toLowerCase()));
-	function insert(value: string) {
-		if (existing.has(value.toLowerCase())) return;
-		const next = [...props.values];
-		const blank = next.findIndex(item => !item.trim());
-		next[blank < 0 ? next.length : blank] = value;
-		props.onChange(next);
-	}
-	return (
-		<FieldGroup label={props.label} tooltip={props.tooltip}>
-			<InlineRows<string>
-				value={props.values}
-				empty=""
-				addLabel={`Add ${noun}`}
-				deleteLabel={`Remove ${noun}`}
-				rowClass={() => 'policy-field-row single'}
-				onChange={props.onChange}
-				actions={
-					props.origin ? (
-						<Button
-							type="link"
-							size="small"
-							disabled={existing.has(window.location.origin.toLowerCase())}
-							onClick={() => insert(window.location.origin)}
-						>
-							Add current origin
-						</Button>
-					) : props.suggestions ? (
-						<InputSuggestions
-							inline
-							label={`${props.label} suggestions`}
-							suggestions={props.suggestions.filter(value => !existing.has(value.toLowerCase()))}
-							onPick={insert}
-						/>
-					) : null
-				}
-			>
-				{(value, update) => (
-					<Input
-						aria-label={props.origin ? 'Origin' : 'Header name'}
-						value={value}
-						placeholder={props.placeholder}
-						onChange={event => update(event.target.value)}
-						onPressEnter={event => event.preventDefault()}
-					/>
-				)}
-			</InlineRows>
-		</FieldGroup>
-	);
-}
-
-function corsValues(values: string[]) {
-	const unique = new Map<string, string>();
-	for (const entry of values) {
-		const value = entry.trim();
-		if (value) unique.set(value.toLowerCase(), value);
-	}
-	return [...unique.values()];
-}
-
 function buildCorsPolicy(args: {
 	origins: string[];
 	allMethods: boolean;
@@ -239,10 +168,10 @@ function buildCorsPolicy(args: {
 	maxAge: string;
 }): CorsPolicy {
 	return cleanEmpty({
-		allowOrigins: corsValues(args.origins),
-		allowHeaders: args.allHeaders ? ['*'] : corsValues(args.headers),
+		allowOrigins: uniqueNames(args.origins),
+		allowHeaders: args.allHeaders ? ['*'] : uniqueNames(args.headers),
 		allowMethods: args.allMethods ? ['*'] : Array.from(args.methods),
-		exposeHeaders: corsValues(args.exposeHeaders),
+		exposeHeaders: uniqueNames(args.exposeHeaders),
 		allowCredentials: args.allowCredentials ? true : undefined,
 		maxAge: args.maxAge.trim() || undefined
 	}) as CorsPolicy;

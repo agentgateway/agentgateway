@@ -7,13 +7,14 @@ import { InputSuggestions } from '@/components/InputSuggestions';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import type { LocalOidcConfig } from '@/gateway-config';
-import { AuthSteps, IssuerField } from '@/policies/AuthenticationFields';
+import { IssuerField } from '@/policies/AuthenticationFields';
 import {
 	PrivateKeyJwtFields,
 	privateKeyJwtFrom,
 	privateKeyJwtToValue
 } from '@/policies/backendAuth/oauth';
 import { InlineRows } from '@/policies/InlineRows';
+import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
 import type { OidcDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -137,7 +138,7 @@ export function OidcPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<AuthSteps
+			<PolicySteps
 				active={step}
 				onChange={setStep}
 				steps={[

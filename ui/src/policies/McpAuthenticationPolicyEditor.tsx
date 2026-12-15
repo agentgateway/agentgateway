@@ -7,12 +7,12 @@ import { Field, FieldGroup, StatusBanner } from '@/components/Primitives';
 import type { LocalMcpAuthentication } from '@/gateway-config';
 import {
 	Audiences,
-	AuthSteps,
 	audienceValues,
 	IssuerField,
 	useSigningKeys,
 	ValidationMode
 } from '@/policies/AuthenticationFields';
+import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty, isRecord, parseYamlText, toYamlMappingText } from '@/policies/policyUtils';
 import type { McpAuthenticationDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -95,7 +95,7 @@ export function McpAuthenticationPolicyEditor(props: {
 				onChange={setMode}
 				tooltip={props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'mode')}
 			/>
-			<AuthSteps
+			<PolicySteps
 				active={step}
 				onChange={setStep}
 				steps={[

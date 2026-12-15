@@ -1,6 +1,5 @@
 import { Input } from 'antd';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 
 import { InputSuggestions } from '@/components/InputSuggestions';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
@@ -116,42 +115,6 @@ export function Audiences(props: {
 				)}
 			</InlineRows>
 		</FieldGroup>
-	);
-}
-
-export function AuthSteps(props: {
-	active: number | null;
-	onChange: (index: number | null) => void;
-	steps: { title: string; summary: string; content: ReactNode }[];
-}) {
-	return (
-		<div className="auth-steps">
-			{props.steps.map(({ title, summary, content }, index) => {
-				const open = props.active === index;
-				return (
-					<section
-						key={title}
-						aria-label={title}
-						className={open ? 'model-step open' : 'model-step'}
-					>
-						<button
-							type="button"
-							className="model-step-header model-advanced-toggle"
-							aria-expanded={open}
-							onClick={() => props.onChange(open ? null : index)}
-						>
-							<span className="model-step-number" aria-hidden="true">
-								{index + 1}
-							</span>
-							<strong>{title}</strong>
-							{!open && <span className="model-step-summary">{summary}</span>}
-							{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-						</button>
-						{open && <div className="model-step-body policy-form-section-body">{content}</div>}
-					</section>
-				);
-			})}
-		</div>
 	);
 }
 

@@ -9,8 +9,9 @@ export type TransformationRow = [field: string, expression: string];
 
 export function buildTransformation(
 	rows: TransformationRow[],
-	stage: 'transformation' | 'final transformation' | 'request metadata' | 'response metadata',
-	errors: string[]
+	stage: string,
+	errors: string[],
+	plain = false
 ) {
 	const fields = new Map<string, string>();
 	for (const [name, expression] of rows) {
@@ -20,9 +21,10 @@ export function buildTransformation(
 		if (!field) errors.push(`Enter a field name for the ${stage}.`);
 		else if (stage === 'transformation' && field === 'model') {
 			errors.push('Use Models → Custom → Outgoing model to change the model expression.');
-		} else if (!cel) errors.push(`Enter a CEL expression for "${field}" in the ${stage}.`);
+		} else if (!cel && !plain)
+			errors.push(`Enter a CEL expression for "${field}" in the ${stage}.`);
 		else if (fields.has(field)) errors.push(`Duplicate field "${field}" in the ${stage}.`);
-		if (field && cel) fields.set(field, cel);
+		if (field && (cel || plain)) fields.set(field, plain ? expression : cel);
 	}
 	return fields.size ? Object.fromEntries(fields) : null;
 }
@@ -84,7 +86,7 @@ const operations: SourceOption<HeaderRow['operation']>[] = [
 	{ value: 'remove', label: 'Remove', description: 'Remove', icon: <Minus size={14} /> }
 ];
 
-const celInput = {
+export const celInput = {
 	className: 'mono-input',
 	'aria-label': 'CEL expression',
 	placeholder: 'CEL expression',
@@ -95,15 +97,19 @@ const celInput = {
 export function ExpressionFields(props: {
 	value: TransformationRow[];
 	metadata?: boolean;
+	noun?: string;
+	plain?: boolean;
+	keyPlaceholder?: string;
 	onChange: (value: TransformationRow[]) => void;
 }) {
-	const label = props.metadata ? 'Metadata key' : 'Field name';
+	const noun = props.noun ?? (props.metadata ? 'metadata' : 'field');
+	const label = props.keyPlaceholder ?? (props.metadata ? 'Metadata key' : 'Field name');
 	return (
 		<InlineRows<TransformationRow>
 			value={props.value}
 			empty={['', '']}
-			addLabel={props.metadata ? 'Add metadata' : 'Add field'}
-			deleteLabel={props.metadata ? 'Delete metadata' : 'Delete field'}
+			addLabel={`Add ${noun}`}
+			deleteLabel={`Delete ${noun}`}
 			onChange={props.onChange}
 		>
 			{([field, expression], update) => (
@@ -114,11 +120,20 @@ export function ExpressionFields(props: {
 						value={field}
 						onChange={event => update([event.target.value, expression])}
 					/>
-					<Input.TextArea
-						{...celInput}
-						value={expression}
-						onChange={event => update([field, event.target.value])}
-					/>
+					{props.plain ? (
+						<Input
+							aria-label="Value"
+							placeholder="Value"
+							value={expression}
+							onChange={event => update([field, event.target.value])}
+						/>
+					) : (
+						<Input.TextArea
+							{...celInput}
+							value={expression}
+							onChange={event => update([field, event.target.value])}
+						/>
+					)}
 				</>
 			)}
 		</InlineRows>

@@ -1,9 +1,10 @@
-import { Button } from 'antd';
+import { Button, Input } from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { useRowKeys } from '@/components/EditorContracts';
-import { Tooltip } from '@/components/Primitives';
+import { InputSuggestions } from '@/components/InputSuggestions';
+import { FieldGroup, Tooltip } from '@/components/Primitives';
 
 export function InlineRows<T>(props: {
 	value: T[];
@@ -52,4 +53,75 @@ export function InlineRows<T>(props: {
 			</div>
 		</div>
 	);
+}
+
+export function HeaderNameList(props: {
+	label: string;
+	tooltip?: string;
+	hint?: string;
+	values: string[];
+	placeholder: string;
+	onChange: (values: string[]) => void;
+	suggestions?: string[];
+	origin?: boolean;
+}) {
+	const noun = props.origin ? 'origin' : 'header';
+	const existing = new Set(props.values.map(value => value.trim().toLowerCase()));
+	function insert(value: string) {
+		if (existing.has(value.toLowerCase())) return;
+		const next = [...props.values];
+		const blank = next.findIndex(item => !item.trim());
+		next[blank < 0 ? next.length : blank] = value;
+		props.onChange(next);
+	}
+	return (
+		<FieldGroup label={props.label} tooltip={props.tooltip} hint={props.hint}>
+			<InlineRows<string>
+				value={props.values}
+				empty=""
+				addLabel={`Add ${noun}`}
+				deleteLabel={`Remove ${noun}`}
+				rowClass={() => 'policy-field-row single'}
+				onChange={props.onChange}
+				actions={
+					props.origin ? (
+						<Button
+							type="link"
+							size="small"
+							disabled={existing.has(window.location.origin.toLowerCase())}
+							onClick={() => insert(window.location.origin)}
+						>
+							Add current origin
+						</Button>
+					) : props.suggestions ? (
+						<InputSuggestions
+							inline
+							label={`${props.label} suggestions`}
+							suggestions={props.suggestions.filter(value => !existing.has(value.toLowerCase()))}
+							onPick={insert}
+						/>
+					) : null
+				}
+			>
+				{(value, update) => (
+					<Input
+						aria-label={props.origin ? 'Origin' : 'Header name'}
+						value={value}
+						placeholder={props.placeholder}
+						onChange={event => update(event.target.value)}
+						onPressEnter={event => event.preventDefault()}
+					/>
+				)}
+			</InlineRows>
+		</FieldGroup>
+	);
+}
+
+export function uniqueNames(values: string[]) {
+	const unique = new Map<string, string>();
+	for (const entry of values) {
+		const value = entry.trim();
+		if (value) unique.set(value.toLowerCase(), value);
+	}
+	return [...unique.values()];
 }

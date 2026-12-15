@@ -6,7 +6,6 @@ import { FieldGroup } from '@/components/Primitives';
 import type { JWTValidationOptions, LocalJwtConfig } from '@/gateway-config';
 import {
 	Audiences,
-	AuthSteps,
 	audienceValues,
 	IssuerField,
 	useSigningKeys,
@@ -17,6 +16,7 @@ import {
 	authorizationLocationToValue,
 	CredentialLocationSetting
 } from '@/policies/AuthorizationLocation';
+import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty } from '@/policies/policyUtils';
 import type { JwtPolicy } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -94,7 +94,7 @@ export function JwtPolicyEditor(props: {
 				onChange={setMode}
 				tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'mode')}
 			/>
-			<AuthSteps
+			<PolicySteps
 				active={step}
 				onChange={setStep}
 				steps={[
