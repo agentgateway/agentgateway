@@ -91,8 +91,8 @@ const flowKey = 'agentgateway.flow';
 const finishedKey = 'agentgateway.goals.finished';
 const suggestionsKey = 'agentgateway.suggestions';
 const listeners = new Set<() => void>();
-// A finished goal stays on screen until its last page is reached and then left.
-let finished: { id: string; path: string; seen: boolean } | null = null;
+// A finished goal stays on its last page until the user leaves it, or goes anywhere else first.
+let finished: { id: string; path: string; from: string; seen: boolean } | null = null;
 let panelOpen = false;
 // The button that opened the panel gets focus back when it closes.
 let panelOpener: HTMLElement | null = null;
@@ -385,7 +385,7 @@ export function useFlow(loadConfig = false) {
 	// Opening the next step's page marks it done when the config can't tell; the last step ends the goal.
 	useEffect(() => {
 		if (finished?.path === pathname) finished.seen = true;
-		else if (finished?.seen) finished = null;
+		else if (finished && (finished.seen || pathname !== finished.from)) finished = null;
 		const active = flows.find(item => item.id === stored?.id);
 		if (!stored || !active || !config) return;
 		const step = active.steps[flowProgress(active, config, stored.visited).next];
@@ -397,7 +397,7 @@ export function useFlow(loadConfig = false) {
 				? [...stored.visited, pathname]
 				: stored.visited;
 		if (flowProgress(active, config, visited).next === -1) {
-			finished = { id: active.id, path: pathname, seen: true };
+			finished = { id: active.id, path: pathname, from: pathname, seen: true };
 			markFinished(active.id);
 			saveFlow(null);
 		} else if (visited !== stored.visited) {
@@ -416,7 +416,7 @@ export function useFlow(loadConfig = false) {
 		if (!(await ensureSurface(next.surface))) return;
 		// Saved before the page opens, so a cancelled unsaved-changes prompt leaves the goal chosen.
 		if (first === -1) {
-			finished = { id: next.id, path: target.to, seen: false };
+			finished = { id: next.id, path: target.to, from: pathname, seen: false };
 			markFinished(next.id);
 			// A done goal leaves another active goal as it was.
 			if (stored?.id === next.id) saveFlow(null);
