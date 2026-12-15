@@ -2072,7 +2072,9 @@ impl AIProvider {
 		let streaming = req.uri().path().ends_with(":streamGenerateContent");
 		let json_stream = streaming && !query_requests_sse(req.uri());
 		let (parts, managed_body, mut req) = self
-			.read_body_and_default_model::<types::generate_content::Request>(policies, req, log)
+			.read_body_and_default_model::<types::generate_content::RequestWithContext>(
+				policies, req, log,
+			)
 			.await?;
 		req.streaming = streaming;
 		req.json_stream = json_stream;

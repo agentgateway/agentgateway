@@ -38,7 +38,7 @@ use crate::{
 /// multi-word fields carry `alias`es; re-serialization normalizes them to camelCase.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GenerateContentRequest {
+pub struct Request {
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub contents: Vec<typed::Content>,
 	#[serde(
@@ -90,7 +90,7 @@ pub struct GenerationConfig {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Request {
+pub struct RequestWithContext {
 	/// Filled from the URI by the caller; never serialized into the wire body.
 	pub model: Option<String>,
 	/// Filled from the URI by the caller (`:streamGenerateContent`); there is no body flag.
@@ -98,10 +98,10 @@ pub struct Request {
 	/// Filled from the URI by the caller: a streaming request without `?alt=sse`, answered with a
 	/// JSON array of responses rather than SSE.
 	pub json_stream: bool,
-	pub inner: GenerateContentRequest,
+	pub inner: Request,
 }
 
-impl<'de> Deserialize<'de> for Request {
+impl<'de> Deserialize<'de> for RequestWithContext {
 	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
 		// `read_body_and_default_model` injects the resolved model into the body JSON — the
 		// URI's, the backend pin, or whatever the operator's body mutations made of it — so keep
@@ -113,8 +113,8 @@ impl<'de> Deserialize<'de> for Request {
 			Some(serde_json::Value::String(model)) => Some(model),
 			_ => None,
 		};
-		let inner = GenerateContentRequest::deserialize(body).map_err(serde::de::Error::custom)?;
-		Ok(Request {
+		let inner = Request::deserialize(body).map_err(serde::de::Error::custom)?;
+		Ok(RequestWithContext {
 			model,
 			streaming: false,
 			json_stream: false,
@@ -233,7 +233,7 @@ fn visit_part_text(part: &mut typed::Part, f: &mut dyn FnMut(ContentScope, &mut 
 	}
 }
 
-impl RequestType for Request {
+impl RequestType for RequestWithContext {
 	fn input_format() -> crate::InputFormat {
 		crate::InputFormat::GenerateContent
 	}
@@ -838,7 +838,7 @@ mod tests {
 
 	use super::*;
 
-	fn request(body: serde_json::Value) -> Request {
+	fn request(body: serde_json::Value) -> RequestWithContext {
 		serde_json::from_value(body).expect("valid request")
 	}
 

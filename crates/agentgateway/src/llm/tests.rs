@@ -678,7 +678,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		}],
 		"modelArmorConfig": { "promptTemplateName": "projects/p/locations/l/templates/t" }
 	});
-	let inner: types::generate_content::GenerateContentRequest =
+	let inner: types::generate_content::Request =
 		serde_json::from_value(raw.clone()).expect("valid request");
 	let rendered = translation
 		.render_request(

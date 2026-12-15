@@ -923,7 +923,7 @@ mod requests {
 			test_request(
 				GEMINI_NATIVE,
 				&path,
-				|i: &mut types::generate_content::Request| {
+				|i: &mut types::generate_content::RequestWithContext| {
 					serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
 				},
 			);
@@ -932,7 +932,7 @@ mod requests {
 		test_request(
 			GEMINI_NATIVE,
 			"requests/policies/gemini_with_system.json",
-			|i: &mut types::generate_content::Request| {
+			|i: &mut types::generate_content::RequestWithContext| {
 				apply_test_prompts_to(i);
 				serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
 			},
@@ -949,13 +949,13 @@ mod requests {
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");
 
-			let parsed: types::generate_content::Request =
+			let parsed: types::generate_content::RequestWithContext =
 				serde_json::from_str(&input).expect("failed to parse");
 			let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
 			let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 			assert_eq!(round_tripped, expected, "{name}: passthrough lost content");
 
-			let reparsed: types::generate_content::Request =
+			let reparsed: types::generate_content::RequestWithContext =
 				serde_json::from_slice(&rendered).expect("failed to re-parse");
 			let rerendered = serde_json::to_vec(&reparsed.inner).expect("failed to re-render");
 			assert_eq!(
@@ -970,7 +970,7 @@ mod requests {
 	/// integer-valued JSON number comes back as a float. Both forms are valid proto3 JSON.
 	#[test]
 	fn gemini_request_normalizes_integer_valued_floats() {
-		let parsed: types::generate_content::Request =
+		let parsed: types::generate_content::RequestWithContext =
 			serde_json::from_value(json!({ "generationConfig": { "temperature": 1, "topK": 40 } }))
 				.expect("failed to parse");
 		let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
@@ -1020,11 +1020,11 @@ mod requests {
 			"requests/responses/assistant-history.json",
 			"get-messages-responses",
 		);
-		extract::<types::generate_content::Request>(
+		extract::<types::generate_content::RequestWithContext>(
 			"requests/gemini/tools.json",
 			"get-messages-gemini",
 		);
-		extract::<types::generate_content::Request>(
+		extract::<types::generate_content::RequestWithContext>(
 			"requests/gemini/image-inline.json",
 			"get-messages-gemini",
 		);
@@ -1066,7 +1066,7 @@ mod requests {
 			"requests/responses/empty-message.json",
 			"get-messages-v2-responses",
 		);
-		extract::<types::generate_content::Request>(
+		extract::<types::generate_content::RequestWithContext>(
 			"requests/gemini/tools.json",
 			"get-messages-v2-gemini",
 		);
@@ -3069,6 +3069,6 @@ mod request_text {
 		check::<types::completions::Request>("requests/completions");
 		check::<types::messages::Request>("requests/messages");
 		check::<types::responses::Request>("requests/responses");
-		check::<types::generate_content::Request>("requests/gemini");
+		check::<types::generate_content::RequestWithContext>("requests/gemini");
 	}
 }
