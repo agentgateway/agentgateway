@@ -1,8 +1,7 @@
 use std::collections::HashSet;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{token_count, write_citations};
 use crate::conversion::ir::{self, Drops, ReplyPart, StopReason, WriteFromIr};
 use crate::conversion::{self, GeminiThoughtSignature};
 use crate::types::messages::typed as messages;
@@ -174,4 +173,56 @@ impl Writer<'_> {
 		};
 		Some(block)
 	}
+}
+
+/// Messages counts cache reads and writes apart from `input_tokens`. Audio counts are not part
+/// of Messages usage; the reply writer reports them beside it.
+impl From<ir::Usage> for messages::Usage {
+	fn from(usage: ir::Usage) -> Self {
+		let ir::Usage {
+			input_tokens,
+			output_tokens,
+			cache_read_tokens,
+			cache_write_tokens,
+			reasoning_tokens: _,
+			input_audio_tokens: _,
+			output_audio_tokens: _,
+		} = usage;
+		Self {
+			input_tokens: token_count(
+				input_tokens
+					.saturating_sub(cache_write_tokens.unwrap_or_default())
+					.saturating_sub(cache_read_tokens.unwrap_or_default()),
+			),
+			output_tokens: token_count(output_tokens),
+			cache_creation_input_tokens: cache_write_tokens.map(token_count),
+			cache_read_input_tokens: cache_read_tokens.map(token_count),
+			..Default::default()
+		}
+	}
+}
+
+fn write_citations(citations: Vec<ir::Citation>) -> Option<Value> {
+	if citations.is_empty() {
+		return None;
+	}
+	// A URL citation has no cited text or replay index; leave them empty rather than invent them.
+	let citations = citations
+		.into_iter()
+		.map(|ir::Citation { url, title }| {
+			json!({
+				"type": "web_search_result_location",
+				"url": url,
+				"title": title,
+				"cited_text": "",
+				"encrypted_index": "",
+			})
+		})
+		.collect();
+	Some(Value::Array(citations))
+}
+
+/// Messages counts tokens as `usize`; a count past its range saturates.
+fn token_count(tokens: u64) -> usize {
+	usize::try_from(tokens).unwrap_or(usize::MAX)
 }

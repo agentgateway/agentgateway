@@ -475,3 +475,93 @@ fn take_field(
 		_ => Err(missing),
 	}
 }
+
+impl From<messages::Tool> for ir::Tool {
+	fn from(tool: messages::Tool) -> Self {
+		match tool {
+			messages::Tool::Custom(messages::CustomTool {
+				name,
+				description,
+				input_schema,
+				strict,
+				cache_control,
+			}) => Self::Function {
+				name,
+				description,
+				parameters: Some(input_schema),
+				strict,
+				cache: cache_control.map(ir::CacheMark::from),
+			},
+			messages::Tool::Server(messages::ServerTool {
+				tool_type,
+				name,
+				cache_control,
+				extra,
+			}) => Self::Server {
+				kind: tool_type,
+				name,
+				cache: cache_control.map(ir::CacheMark::from),
+				config: extra,
+			},
+		}
+	}
+}
+
+impl From<messages::ContentTextBlock> for ir::TextPart {
+	fn from(text: messages::ContentTextBlock) -> Self {
+		let messages::ContentTextBlock {
+			text,
+			citations,
+			cache_control,
+		} = text;
+		Self {
+			text,
+			citations,
+			cache: cache_control.map(ir::CacheMark::from),
+		}
+	}
+}
+
+impl From<messages::SystemPrompt> for ir::Instructions {
+	fn from(system: messages::SystemPrompt) -> Self {
+		match system {
+			messages::SystemPrompt::Text(text) => Self::Text(text),
+			messages::SystemPrompt::Blocks(blocks) => Self::Parts(
+				blocks
+					.into_iter()
+					.map(|block| match block {
+						messages::SystemContentBlock::Text {
+							text,
+							cache_control,
+						} => ir::TextPart {
+							text,
+							citations: None,
+							cache: cache_control.map(ir::CacheMark::from),
+						},
+					})
+					.collect(),
+			),
+		}
+	}
+}
+
+impl From<messages::OutputFormat> for ir::OutputFormat {
+	fn from(format: messages::OutputFormat) -> Self {
+		match format {
+			messages::OutputFormat::JsonSchema { schema } => Self::JsonSchema {
+				name: None,
+				description: None,
+				schema,
+				strict: None,
+			},
+		}
+	}
+}
+
+impl From<messages::CacheControlEphemeral> for ir::CacheMark {
+	fn from(cache: messages::CacheControlEphemeral) -> Self {
+		match cache {
+			messages::CacheControlEphemeral::Ephemeral { ttl } => Self { ttl },
+		}
+	}
+}

@@ -775,3 +775,14 @@ fn source_value<const N: usize>(kind: &str, fields: [(&str, String); N]) -> Valu
 	}
 	Value::Object(source)
 }
+
+/// Messages takes only a schema; any JSON object is a schema that allows any properties.
+impl From<ir::OutputFormat> for messages::OutputFormat {
+	fn from(format: ir::OutputFormat) -> Self {
+		let schema = match format {
+			ir::OutputFormat::JsonObject => json!({"type": "object", "additionalProperties": true}),
+			ir::OutputFormat::JsonSchema { schema, .. } => schema,
+		};
+		Self::JsonSchema { schema }
+	}
+}
