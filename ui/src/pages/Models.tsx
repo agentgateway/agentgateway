@@ -1,5 +1,5 @@
 import { createLink } from '@tanstack/react-router';
-import { Button, Input, InputNumber, Table, Tag } from 'antd';
+import { Button, Input, InputNumber, Tag } from 'antd';
 import {
 	Activity,
 	ArrowDown,
@@ -14,8 +14,6 @@ import {
 	FilePenLine,
 	FileText,
 	GitBranch,
-	Pencil,
-	Play,
 	Plus,
 	ShieldCheck,
 	SlidersHorizontal,
@@ -34,7 +32,6 @@ import {
 } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import {
-	ButtonLink,
 	ConfirmDialog,
 	Drawer,
 	EmptyState,
@@ -77,7 +74,8 @@ import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
-import { ModelActivity, useModelActivity } from '@/pages/models/ModelActivity';
+import { useModelActivity } from '@/pages/models/ModelActivity';
+import { ModelInventory } from '@/pages/models/ModelInventory';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
 	headerModifierSummary,
@@ -433,163 +431,76 @@ function ModelsEditorPage() {
 						}
 					/>
 				) : (
-					<div className="table-wrap">
-						<Table<ModelRow>
-							size="middle"
-							rowKey={row =>
+					<ModelInventory
+						traffic={Boolean(activity)}
+						items={modelRows.map(row => {
+							const fileOwned = Boolean(hybrid) && row.source === 'file';
+							const option =
 								row.kind === 'virtual'
-									? `virtual:${row.model.name}`
-									: `model:${row.model.id ?? modelOptionValue(models, models.indexOf(row.model))}`
-							}
-							dataSource={modelRows}
-							pagination={false}
-							columns={[
-								{
-									title: 'Name',
-									key: 'name',
-									className: 'strong',
-									render: (_, row) => {
-										if (row.kind === 'virtual') return row.model.name;
-										const subtitle = modelSubtitle(row.model);
-										return (
-											<>
-												{modelLabel(row.model)}
-												{subtitle ? <div className="model-name-pattern">{subtitle}</div> : null}
-											</>
-										);
-									}
-								},
-								...(hybrid
-									? [
-											{
-												title: 'Source',
-												key: 'source',
-												render: (_: unknown, row: ModelRow) => (
-													<Tag>{row.source === 'database' ? 'Database' : 'File'}</Tag>
-												)
-											}
-										]
-									: []),
-								{
-									title: 'Provider',
-									key: 'provider',
-									render: (_, row) =>
-										row.kind === 'virtual' ? (
-											<Tag className="provider-badge" icon={<GitBranch size={14} />}>
-												Virtual
-											</Tag>
-										) : (
-											<ModelProviderBadge model={row.model} providers={providers} />
-										)
-								},
-								{
-									title: 'Outgoing model',
-									key: 'outgoing',
-									render: (_, row) =>
-										row.kind === 'virtual' ? (
-											virtualModelSummary(row.model)
-										) : (
-											<OutgoingModel model={row.model} providers={providers} />
-										)
-								},
-								{
-									title: 'Policy state',
-									key: 'policy',
-									render: (_, row) =>
-										row.kind === 'virtual' ? (
-											<Tag color="success">{virtualModelStrategy(row.model)}</Tag>
-										) : (
-											<ModelPolicyState
-												model={row.model}
-												warnings={modelWarnings(row.model).length}
-											/>
-										)
-								},
-								...(activity
-									? [
-											{
-												title: 'Last 24h',
-												key: 'activity',
-												render: (_: unknown, row: ModelRow) => (
-													<ModelActivity
-														name={row.model.name}
-														data={activity.get(row.model.name)}
-													/>
-												)
-											}
-										]
-									: []),
-								{
-									key: 'actions',
-									align: 'right',
-									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
-									render: (_, row) => {
-										const fileOwned = hybrid && row.source === 'file';
-										return (
-											<div className="row-actions">
-												<Tooltip content="Open in playground">
-													<ButtonLink
-														color="default"
-														variant="outlined"
-														aria-label="Open in playground"
-														icon={<Play size={16} />}
-														to="/llm/playground"
-														search={{
-															model:
-																row.kind === 'virtual'
-																	? row.model.name
-																	: modelOptionValue(models, models.indexOf(row.model))
-														}}
-													/>
-												</Tooltip>
-												<Tooltip content="Edit model">
-													<Button
-														aria-label="Edit model"
-														icon={<Pencil size={16} />}
-														onClick={() =>
-															row.kind === 'virtual'
-																? setEditingVirtual({
-																		previousName: row.model.name,
-																		model: structuredClone(row.model)
-																	})
-																: openModelEditor(row.model)
-														}
-													/>
-												</Tooltip>
-												<Tooltip
-													content={
-														fileOwned ? 'File-owned models cannot be deleted here' : 'Delete model'
-													}
-												>
-													<Button
-														danger
-														aria-label="Delete model"
-														icon={<Trash2 size={16} />}
-														disabled={saving || fileOwned}
-														onClick={() =>
-															setDeleting(
-																row.kind === 'virtual'
-																	? {
-																			kind: 'virtual model',
-																			id: row.model.name,
-																			name: row.model.name
-																		}
-																	: {
-																			kind: 'model',
-																			id: modelIdentity(row.model),
-																			name: row.model.name
-																		}
-															)
-														}
-													/>
-												</Tooltip>
-											</div>
-										);
-									}
-								}
-							]}
-						/>
-					</div>
+									? row.model.name
+									: modelOptionValue(models, models.indexOf(row.model));
+							const shared =
+								row.kind === 'model' ? providerReferenceName(row.model.provider) : null;
+							const providerName =
+								row.kind === 'virtual'
+									? 'Virtual'
+									: (shared ?? providerDisplayName(providerLabel(row.model.provider)));
+							const upstream = row.kind === 'model' ? routingUpstream(row.model, providers) : null;
+							const routing = row.kind === 'virtual' ? row.model.routing : null;
+							const targets = (
+								routing?.weighted ??
+								routing?.conditional ??
+								routing?.failover
+							)?.targets?.map(target => target.model);
+							const destination =
+								row.kind === 'virtual' ? (
+									targets?.join(' · ') || virtualModelSummary(row.model)
+								) : upstream?.kind === 'strip' ? (
+									`Strip ${upstream.prefix}`
+								) : (
+									<OutgoingModel key={option} model={row.model} providers={providers} />
+								);
+							const strategy = row.kind === 'virtual' ? virtualModelStrategy(row.model) : undefined;
+							return {
+								key:
+									row.kind === 'virtual' ? `virtual:${option}` : `model:${row.model.id ?? option}`,
+								name: row.kind === 'virtual' ? row.model.name : modelLabel(row.model),
+								subtitle: row.kind === 'model' ? modelSubtitle(row.model) : '',
+								group: shared ? `reference:${shared}` : `${row.kind}:${providerName}`,
+								providerName,
+								match: row.model.name,
+								model: row.kind === 'model' ? row.model : undefined,
+								warnings: row.kind === 'model' ? modelWarnings(row.model) : [],
+								provider:
+									row.kind === 'virtual' ? (
+										<Tag className="provider-badge" icon={<GitBranch size={14} />}>
+											Virtual
+										</Tag>
+									) : (
+										<ModelProviderBadge model={row.model} providers={providers} />
+									),
+								source: hybrid ? (row.source === 'database' ? 'Database' : 'File') : undefined,
+								destination: strategy ? `${strategy} · ${destination}` : destination,
+								option,
+								stats: activity?.get(row.model.name),
+								onEdit: () =>
+									row.kind === 'virtual'
+										? setEditingVirtual({
+												previousName: row.model.name,
+												model: structuredClone(row.model)
+											})
+										: openModelEditor(row.model),
+								onDelete: () =>
+									setDeleting(
+										row.kind === 'virtual'
+											? { kind: 'virtual model', id: row.model.name, name: row.model.name }
+											: { kind: 'model', id: modelIdentity(row.model), name: row.model.name }
+									),
+								fileOwned,
+								saving
+							};
+						})}
+					/>
 				)}
 			</Panel>
 
@@ -2061,39 +1972,11 @@ function ModelProviderBadge(props: { model: LlmModel; providers: LlmProvider[] }
 				to="/llm/providers"
 				search={{ provider: reference }}
 			>
-				{reference} <span className="muted">reference</span>
+				{reference}
 			</TagLink>
 		);
 	}
 	return <ProviderBadge provider={providerLabel(props.model.provider) as ProviderName} />;
-}
-
-function ModelPolicyState(props: { model: LlmModel; warnings: number }) {
-	const policies = [
-		props.model.defaults && Object.keys(props.model.defaults).length ? 'defaults' : null,
-		props.model.overrides && Object.keys(props.model.overrides).length ? 'overrides' : null,
-		props.model.transformation && Object.keys(props.model.transformation).length
-			? 'transformation'
-			: null,
-		props.model.finalTransformation && Object.keys(props.model.finalTransformation).length
-			? 'finalTransformation'
-			: null,
-		props.model.requestHeaders ? 'requestHeaders' : null,
-		props.model.responseHeaders ? 'responseHeaders' : null,
-		props.model.health ? 'health' : null,
-		props.model.authorization ? 'authorization' : null,
-		props.model.promptCaching ? 'promptCaching' : null
-	].filter(Boolean);
-	if (props.warnings > 0) return <Tag color="warning">{props.warnings} warnings</Tag>;
-	if (props.model.auth && !editableAwsSummary(props.model) && !isPassthroughAuth(props.model.auth))
-		return <Tag>Custom auth detected</Tag>;
-	if (policies.length > 0)
-		return (
-			<Tag color="success">
-				{policies.length} {policies.length === 1 ? 'policy' : 'policies'}
-			</Tag>
-		);
-	return <Tag>none</Tag>;
 }
 
 function parseOptionalYamlMapping(text: string) {

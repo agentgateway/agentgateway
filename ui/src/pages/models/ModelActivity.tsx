@@ -10,7 +10,7 @@ import { formatUsd } from '@/pages/analytics/formatUsd';
 
 const originalModelKey = 'agw.ai.original_model';
 
-type Activity = {
+export type Activity = {
 	requestModels: Set<string>;
 	hours: number[];
 	requests: number;
