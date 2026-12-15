@@ -36,31 +36,6 @@ fn choice_stop_sequence(rest: &Value) -> Option<String> {
 		.map(str::to_owned)
 }
 
-impl From<completions::RequestMessageContentPartText> for ir::TextPart {
-	fn from(text: completions::RequestMessageContentPartText) -> Self {
-		let completions::RequestMessageContentPartText {
-			text,
-			prompt_cache_breakpoint,
-		} = text;
-		Self {
-			text,
-			citations: None,
-			cache: prompt_cache_breakpoint.map(ir::CacheMark::from),
-		}
-	}
-}
-
-impl From<completions::PromptCacheBreakpointParam> for ir::CacheMark {
-	fn from(breakpoint: completions::PromptCacheBreakpointParam) -> Self {
-		Self {
-			ttl: breakpoint.ttl.map(|ttl| match serde_json::to_value(ttl) {
-				Ok(Value::String(ttl)) => ttl,
-				other => unreachable!("cache TTLs serialize as strings: {other:?}"),
-			}),
-		}
-	}
-}
-
 impl From<async_openai::types::chat::ImageDetail> for ir::ImageDetail {
 	fn from(detail: async_openai::types::chat::ImageDetail) -> Self {
 		use async_openai::types::chat::ImageDetail;
@@ -69,17 +44,6 @@ impl From<async_openai::types::chat::ImageDetail> for ir::ImageDetail {
 			ImageDetail::Low => Self::Low,
 			ImageDetail::High => Self::High,
 			ImageDetail::Original => Self::Original,
-		}
-	}
-}
-
-impl From<ir::ImageDetail> for async_openai::types::chat::ImageDetail {
-	fn from(detail: ir::ImageDetail) -> Self {
-		match detail {
-			ir::ImageDetail::Auto => Self::Auto,
-			ir::ImageDetail::Low => Self::Low,
-			ir::ImageDetail::High => Self::High,
-			ir::ImageDetail::Original => Self::Original,
 		}
 	}
 }
@@ -94,55 +58,6 @@ impl From<completions::ReasoningEffort> for ir::Effort {
 			completions::ReasoningEffort::High => Self::High,
 			completions::ReasoningEffort::Xhigh => Self::Xhigh,
 			completions::ReasoningEffort::Max => Self::Max,
-		}
-	}
-}
-
-impl From<ir::OutputFormat> for completions::ResponseFormat {
-	fn from(value: ir::OutputFormat) -> Self {
-		match value {
-			ir::OutputFormat::JsonObject => Self::JsonObject,
-			ir::OutputFormat::JsonSchema {
-				name,
-				description,
-				schema,
-				strict,
-			} => Self::JsonSchema {
-				json_schema: completions::ResponseFormatJsonSchema {
-					description,
-					name: name.unwrap_or_else(|| "structured_output".to_string()),
-					schema,
-					strict,
-				},
-			},
-		}
-	}
-}
-
-impl From<ir::ToolChoice> for completions::ToolChoiceOption {
-	fn from(choice: ir::ToolChoice) -> Self {
-		match choice {
-			ir::ToolChoice::Auto => Self::Mode(completions::ToolChoiceOptions::Auto),
-			ir::ToolChoice::Required => Self::Mode(completions::ToolChoiceOptions::Required),
-			ir::ToolChoice::None => Self::Mode(completions::ToolChoiceOptions::None),
-			ir::ToolChoice::Tool(name) => Self::Function(completions::NamedToolChoice {
-				function: completions::FunctionName { name },
-			}),
-			ir::ToolChoice::Custom(_) => unreachable!("the writer refuses a custom tool choice"),
-		}
-	}
-}
-
-impl From<ir::Effort> for completions::ReasoningEffort {
-	fn from(effort: ir::Effort) -> Self {
-		match effort {
-			ir::Effort::None => Self::None,
-			ir::Effort::Minimal => Self::Minimal,
-			ir::Effort::Low => Self::Low,
-			ir::Effort::Medium => Self::Medium,
-			ir::Effort::High => Self::High,
-			ir::Effort::Xhigh => Self::Xhigh,
-			ir::Effort::Max => Self::Max,
 		}
 	}
 }

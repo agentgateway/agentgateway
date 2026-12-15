@@ -4,6 +4,7 @@ use async_openai::types::chat::{
 	ChatCompletionNamedToolChoiceCustom, ChatCompletionRequestMessageContentPartRefusal, CustomName,
 	CustomToolChatCompletions, CustomToolProperties,
 };
+use serde_json::Value;
 
 use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{
@@ -590,4 +591,29 @@ fn read_tool(tool: completions::Tool) -> Result<Tool, AIError> {
 			format: serde_json::to_value(format).map_err(AIError::RequestMarshal)?,
 		},
 	})
+}
+
+impl From<completions::RequestMessageContentPartText> for ir::TextPart {
+	fn from(text: completions::RequestMessageContentPartText) -> Self {
+		let completions::RequestMessageContentPartText {
+			text,
+			prompt_cache_breakpoint,
+		} = text;
+		Self {
+			text,
+			citations: None,
+			cache: prompt_cache_breakpoint.map(ir::CacheMark::from),
+		}
+	}
+}
+
+impl From<completions::PromptCacheBreakpointParam> for ir::CacheMark {
+	fn from(breakpoint: completions::PromptCacheBreakpointParam) -> Self {
+		Self {
+			ttl: breakpoint.ttl.map(|ttl| match serde_json::to_value(ttl) {
+				Ok(Value::String(ttl)) => ttl,
+				other => unreachable!("cache TTLs serialize as strings: {other:?}"),
+			}),
+		}
+	}
 }
