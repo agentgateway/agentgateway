@@ -24,7 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
-	ctrl "sigs.k8s.io/controller-runtime"
+	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -68,7 +68,7 @@ type Options struct {
 	HelmValuesGeneratorOverride func(inputs *deployer.Inputs) deployer.HelmValuesGenerator
 	XDSListener                 net.Listener
 	RestConfig                  *rest.Config
-	CtrlMgrOptions              func(context.Context) *ctrl.Options
+	CtrlMgrOptions              func(context.Context) *manager.Options
 	ExtraManagerConfig          []func(mgr manager.Manager) error
 	ExtraRunnables              []func(ctx context.Context, agw *agwplugins.AgwCollections, s *apisettings.Settings) (bool, manager.Runnable)
 	KrtDebugger                 *krt.DebugHandler
@@ -132,7 +132,7 @@ func New(opts Options) (*setup, error) {
 
 	if s.RestConfig == nil {
 		var err error
-		s.RestConfig, err = ctrl.GetConfig()
+		s.RestConfig, err = kubeutils.GetRestConfig("")
 		if err != nil {
 			return nil, fmt.Errorf("failed to load Kubernetes config: %w", err)
 		}
@@ -152,8 +152,8 @@ func New(opts Options) (*setup, error) {
 	// If both are enabled, use the default ID (single controller handling both)
 
 	if s.CtrlMgrOptions == nil {
-		s.CtrlMgrOptions = func(ctx context.Context) *ctrl.Options {
-			return &ctrl.Options{
+		s.CtrlMgrOptions = func(ctx context.Context) *manager.Options {
+			return &manager.Options{
 				BaseContext:      func() context.Context { return ctx },
 				Scheme:           kube.IstioScheme,
 				PprofBindAddress: "",
@@ -194,7 +194,7 @@ func (s *setup) Start(ctx context.Context) error {
 	metrics.RegisterRESTClientMetrics()
 	metrics.SetActive(!(mgrOpts.Metrics.BindAddress == "" || mgrOpts.Metrics.BindAddress == "0"))
 
-	mgr, err := ctrl.NewManager(s.RestConfig, *mgrOpts)
+	mgr, err := manager.New(s.RestConfig, *mgrOpts)
 	if err != nil {
 		return err
 	}
@@ -433,7 +433,7 @@ func SetupLogging(levelStr string) error {
 	// set controller-runtime logger only once to avoid data races with concurrent readers
 	setLoggerOnce.Do(func() {
 		controllerLogger := logr.FromSlogHandler(logging.New("controller-runtime").Handler())
-		ctrl.SetLogger(controllerLogger)
+		crlog.SetLogger(controllerLogger)
 	})
 	if verbosity := strings.TrimSpace(os.Getenv(klogVerbosityEnv)); verbosity != "" {
 		v, err := strconv.Atoi(verbosity)

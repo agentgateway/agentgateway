@@ -1,8 +1,8 @@
 package common
 
-import "sigs.k8s.io/controller-runtime/pkg/manager"
+import "context"
 
 type NamedRunnable interface {
-	manager.Runnable
+	Start(context.Context) error
 	RunnableName() string
 }

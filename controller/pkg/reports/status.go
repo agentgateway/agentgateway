@@ -11,10 +11,10 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/reporter"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
@@ -283,7 +283,7 @@ func handleInvalidAddresses(report *GatewayReport, g *gwv1.Gateway) {
 // Supported route types are: HTTPRoute, TCPRoute, TLSRoute, UDPRoute, GRPCRoute
 func (r *ReportMap) BuildRouteStatus(
 	ctx context.Context,
-	obj client.Object,
+	obj common.KubeObject,
 	controller string,
 ) *gwv1.RouteStatus {
 	return r.BuildRouteStatusWithParentRefDefaulting(ctx, obj, controller, false)
@@ -291,7 +291,7 @@ func (r *ReportMap) BuildRouteStatus(
 
 func (r *ReportMap) BuildRouteStatusWithParentRefDefaulting(
 	ctx context.Context,
-	obj client.Object,
+	obj common.KubeObject,
 	controller string,
 	defaultParentRef bool,
 ) *gwv1.RouteStatus {

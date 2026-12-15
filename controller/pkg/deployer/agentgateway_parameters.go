@@ -18,12 +18,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer/strategicpatch"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -250,7 +250,7 @@ func UsesManagedSessionKey(envs []corev1.EnvVar) bool {
 // This is called after rendering the helm chart.
 // It returns the (potentially modified) slice of objects, as new objects may be added
 // (e.g., PodDisruptionBudget, HorizontalPodAutoscaler).
-func (a *AgentgatewayParametersApplier) ApplyOverlaysToObjects(objs []client.Object) ([]client.Object, error) {
+func (a *AgentgatewayParametersApplier) ApplyOverlaysToObjects(objs []common.KubeObject) ([]common.KubeObject, error) {
 	if a.params == nil {
 		return objs, nil
 	}
@@ -284,7 +284,7 @@ func newAgentgatewayParametersHelmValuesGenerator(cli apiclient.Client, inputs *
 }
 
 // GetValues returns helm values derived from AgentgatewayParameters.
-func (g *agentgatewayParametersHelmValuesGenerator) GetValues(ctx context.Context, obj client.Object) (map[string]any, error) {
+func (g *agentgatewayParametersHelmValuesGenerator) GetValues(ctx context.Context, obj common.KubeObject) (map[string]any, error) {
 	gw, ok := obj.(*gwv1.Gateway)
 	if !ok {
 		return nil, fmt.Errorf("expected a Gateway resource, got %s", obj.GetObjectKind().GroupVersionKind().String())
