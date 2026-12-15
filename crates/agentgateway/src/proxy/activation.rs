@@ -316,9 +316,10 @@ enum Readiness {
 }
 
 fn classify(svc: &Service, port: u16) -> Readiness {
-	if !svc.ports.contains_key(&port) {
-		Readiness::MissingPort
-	} else if !svc.endpoints.is_empty() {
+	let Some(&target_port) = svc.ports.get(&port) else {
+		return Readiness::MissingPort;
+	};
+	if svc.endpoints.has_endpoint_for_port(port, target_port) {
 		Readiness::Ready
 	} else {
 		Readiness::Cold

@@ -211,8 +211,8 @@ pub struct EndpointSet<T> {
 	// Updates to `buckets` are atomically swapped to make reads fast, but every writer does
 	// load→modify→store, which races when two writers touch the same bucket concurrently.
 	// action_mutex serializes all mutators: XDS add/delete, rebucket, and the eviction worker.
-	// Readers don't take it — they just load_full the ArcSwap. The one exception is `is_empty`,
-	// which takes it to confirm an empty scan.
+	// Readers don't take it — they just load_full the ArcSwap. The one exception is `has_matching`
+	// (and `is_empty`), which takes it to confirm an empty scan.
 	action_mutex: Arc<Mutex<()>>,
 }
 fn contains_target_port(ep: &Endpoint, wanted_target: u16) -> bool {
@@ -277,6 +277,13 @@ impl EndpointSet<Endpoint> {
 			.endpoints
 			.start_request(c.endpoint.workload_uid.clone(), &c.info);
 		Some((c.endpoint, handle, c.workload))
+	}
+
+	/// Returns true when the set contains at least one endpoint eligible to serve `svc_port`
+	/// under `viable`'s port rules: numeric `target_port` accepts any endpoint, while named
+	/// `target_port == 0` requires an explicit per-endpoint mapping for `svc_port`.
+	pub fn has_endpoint_for_port(&self, svc_port: u16, target_port: u16) -> bool {
+		self.has_matching(|ep| endpoint_supports_port(ep, svc_port, target_port))
 	}
 
 	/// Explicit destination bypasses bucketing and health — search every endpoint
@@ -346,6 +353,10 @@ fn weighted_rendezvous_score(affinity_key: u64, endpoint_hash: u64, weight: u32)
 	f64::from(weight) / -uniform.ln()
 }
 
+fn endpoint_supports_port(ep: &Endpoint, svc_port: u16, target_port: u16) -> bool {
+	target_port != 0 || ep.port.contains_key(&svc_port)
+}
+
 fn viable<'a>(
 	workloads: &'a store::WorkloadStore,
 	target_port: u16,
@@ -356,7 +367,7 @@ fn viable<'a>(
 		debug!("failed to fetch workload for {}", endpoint.workload_uid);
 		return None;
 	};
-	if target_port == 0 && !endpoint.port.contains_key(&svc_port) {
+	if !endpoint_supports_port(endpoint, svc_port, target_port) {
 		trace!(
 			"filter endpoint {}, no service port {}",
 			endpoint.workload_uid, svc_port
@@ -623,13 +634,23 @@ impl<T: Clone + Sync + Send + 'static> EndpointSet<T> {
 	/// A non-empty scan returns without locking. An empty scan is confirmed under the mutation
 	/// lock, because `rebucket` can briefly leave every bucket empty while moving an endpoint.
 	pub fn is_empty(&self) -> bool {
-		!self.any(|_| true) && self.confirm_empty()
+		!self.has_matching(|_| true)
+	}
+
+	/// Returns true when any bucket holds an endpoint matching `predicate`. Ejected endpoints
+	/// count, because `select` falls back to them.
+	///
+	/// A matching scan returns without locking. A non-matching scan is confirmed under the
+	/// mutation lock, because `rebucket` can briefly leave buckets without the endpoint while
+	/// moving it between buckets.
+	pub fn has_matching(&self, mut predicate: impl FnMut(&T) -> bool) -> bool {
+		self.any(&mut predicate) || self.confirm_matching(predicate)
 	}
 
 	/// Rescans under the mutation lock, so an in-flight `rebucket` move has completed.
-	fn confirm_empty(&self) -> bool {
+	fn confirm_matching(&self, predicate: impl FnMut(&T) -> bool) -> bool {
 		let _mu = self.action_mutex.lock();
-		!self.any(|_| true)
+		self.any(predicate)
 	}
 
 	pub fn any<F>(&self, mut f: F) -> bool
@@ -1703,7 +1724,7 @@ mod tests {
 		std::thread::scope(|s| {
 			let confirm_reader = s.spawn(|| {
 				started.wait();
-				eps.confirm_empty()
+				!eps.confirm_matching(|_| true)
 			});
 			let public_reader = s.spawn(|| {
 				started.wait();
@@ -1715,11 +1736,11 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(20));
 			assert!(
 				!confirm_reader.is_finished(),
-				"confirm_empty must wait for the lock"
+				"confirm_matching must wait for the lock"
 			);
 			assert!(
 				!public_reader.is_finished(),
-				"is_empty must wait for confirm_empty while buckets are moving"
+				"is_empty must wait for confirm_matching while buckets are moving"
 			);
 			eps.buckets[1].store(moved);
 			drop(mu);
@@ -1727,6 +1748,54 @@ mod tests {
 			assert!(!public_reader.join().unwrap());
 		});
 		assert!(!eps.is_empty());
+	}
+
+	#[test]
+	fn endpoint_set_has_endpoint_for_port_respects_named_ports_and_rebucket() {
+		let eps = EndpointSet::<Endpoint>::new_empty(2);
+		let ep_port_80 = Endpoint {
+			workload_uid: "ep-80".into(),
+			port: HashMap::from([(80, 8080)]),
+			status: crate::types::discovery::HealthStatus::Healthy,
+		};
+		eps.insert_key(strng::new("ep-80"), ep_port_80, 0);
+
+		// Named target port (0) requires an explicit per-endpoint mapping for the requested port.
+		assert!(eps.has_endpoint_for_port(80, 0));
+		assert!(!eps.has_endpoint_for_port(90, 0));
+		// Numeric target port accepts any endpoint in the set.
+		assert!(eps.has_endpoint_for_port(90, 9090));
+
+		// Replay rebucket moving the port-80 endpoint from bucket 0 to bucket 1, paused mid-move.
+		let moved = eps.buckets[0].load_full();
+		let mu = eps.action_mutex.lock();
+		eps.buckets[0].store(Arc::new(EndpointGroup::default()));
+		assert!(!eps.any(|ep| ep.port.contains_key(&80)));
+		let started = std::sync::Barrier::new(2);
+		std::thread::scope(|s| {
+			let reader = s.spawn(|| {
+				started.wait();
+				eps.has_endpoint_for_port(80, 0)
+			});
+			started.wait();
+			std::thread::sleep(Duration::from_millis(20));
+			assert!(
+				!reader.is_finished(),
+				"has_endpoint_for_port must wait for the lock while buckets are moving"
+			);
+			eps.buckets[1].store(moved);
+			drop(mu);
+			assert!(reader.join().unwrap());
+		});
+
+		// Adding an endpoint with a mapping for port 90 makes named port 90 ready too.
+		let ep_port_90 = Endpoint {
+			workload_uid: "ep-90".into(),
+			port: HashMap::from([(90, 9090)]),
+			status: crate::types::discovery::HealthStatus::Healthy,
+		};
+		eps.insert_key(strng::new("ep-90"), ep_port_90, 1);
+		assert!(eps.has_endpoint_for_port(90, 0));
 	}
 
 	async fn yield_until(mut f: impl FnMut() -> bool) -> Result<(), ()> {
