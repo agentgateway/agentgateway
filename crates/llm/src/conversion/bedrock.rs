@@ -621,7 +621,7 @@ pub mod from_completions {
 		let mut tool_names = super::BedrockToolNameMap::default();
 		let mut converse = bedrock::ConverseRequest::from_ir(
 			request,
-			ir::bedrock::request::RequestContext {
+			ir::bedrock::render::RequestContext {
 				provider,
 				headers,
 				catalog,
@@ -645,7 +645,7 @@ pub mod from_completions {
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
 		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to completions");
-		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+		let reply = resp.into_ir(ir::bedrock::decode::ReplyContext {
 			id: format!("bedrock-{}", chrono::Utc::now().timestamp_millis()),
 			model,
 			tool_names: tool_name_map,
@@ -998,7 +998,7 @@ pub mod from_messages {
 		let mut tool_names = super::BedrockToolNameMap::default();
 		let converse = bedrock::ConverseRequest::from_ir(
 			request,
-			ir::bedrock::request::RequestContext {
+			ir::bedrock::render::RequestContext {
 				provider,
 				headers,
 				catalog,
@@ -1021,7 +1021,7 @@ pub mod from_messages {
 		// The IR keeps no cache write lifetimes, so they come straight from the Bedrock usage.
 		let cache_creation = resp.usage.as_ref().and_then(helpers::cache_creation);
 		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to messages");
-		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+		let reply = resp.into_ir(ir::bedrock::decode::ReplyContext {
 			id: helpers::generate_anthropic_message_id(),
 			model,
 			tool_names: tool_name_map,
@@ -1547,7 +1547,7 @@ pub mod from_responses {
 		let mut tool_names = super::BedrockToolNameMap::default();
 		let mut converse = bedrock::ConverseRequest::from_ir(
 			request,
-			ir::bedrock::request::RequestContext {
+			ir::bedrock::render::RequestContext {
 				provider,
 				headers,
 				catalog,
@@ -1579,7 +1579,7 @@ pub mod from_responses {
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
 		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to responses");
-		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+		let reply = resp.into_ir(ir::bedrock::decode::ReplyContext {
 			id: format!("resp_{:016x}", rand::rng().random::<u64>()),
 			model,
 			tool_names: tool_name_map,
@@ -2330,7 +2330,7 @@ pub(super) mod helpers {
 		};
 		let capabilities = crate::model_catalog::anthropic_thinking_capabilities(model, catalog);
 		let adaptive = capabilities.adaptive && !capabilities.legacy;
-		if !adaptive && !ir::bedrock::request::reasons_by_effort(model) {
+		if !adaptive && !ir::bedrock::render::reasons_by_effort(model) {
 			request.reasoning.effort = None;
 		}
 	}

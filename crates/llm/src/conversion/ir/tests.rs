@@ -269,7 +269,7 @@ fn records_messages_to_bedrock_request_drops() {
 	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
 	types::bedrock::ConverseRequest::from_ir(
 		request,
-		ir::bedrock::request::RequestContext {
+		ir::bedrock::render::RequestContext {
 			provider: &provider,
 			headers: None,
 			catalog: None,
@@ -938,7 +938,7 @@ fn completions_to_bedrock(request: Value) -> (Value, Vec<Dropped>) {
 	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
 	let request = types::bedrock::ConverseRequest::from_ir(
 		request,
-		ir::bedrock::request::RequestContext {
+		ir::bedrock::render::RequestContext {
 			provider: &provider,
 			headers: None,
 			catalog: None,

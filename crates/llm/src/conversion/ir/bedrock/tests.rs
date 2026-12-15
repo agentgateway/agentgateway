@@ -1,7 +1,7 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::reply::ReplyContext;
+use super::decode::ReplyContext;
 use crate::conversion::ir::{DropReason, Drops, ReadIntoIr, Reply, ReplyPart, StopReason, Usage};
 use crate::types::bedrock;
 
