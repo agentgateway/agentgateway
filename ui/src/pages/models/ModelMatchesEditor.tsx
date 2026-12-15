@@ -1,8 +1,10 @@
-import { Button, Checkbox, Input } from 'antd';
-import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Button, Divider, Input } from 'antd';
+import { Equal, ListFilter, Plus, Regex, Trash2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { useRowKeys } from '@/components/EditorContracts';
 import { Tooltip } from '@/components/Primitives';
+import { SourceMenu } from '@/components/SourcedInput';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import type { LlmModel } from '@/types';
 
@@ -26,38 +28,38 @@ export function ModelMatchesEditor(props: {
 		props.onChange(matches.filter((_, itemIndex) => itemIndex !== index));
 	}
 
+	const addGroup = (
+		<Button
+			type="link"
+			size="small"
+			icon={<Plus size={14} />}
+			onClick={() =>
+				props.onChange([...matches, { headers: [{ name: '', value: { exact: '' } }] }])
+			}
+		>
+			{matches.length ? 'Add group' : 'Add header'}
+		</Button>
+	);
+
 	return (
 		<CollapsiblePolicySection
-			icon={<SlidersHorizontal size={17} />}
+			icon={<ListFilter size={17} />}
 			title="Matches"
-			description="At least one match group must match. Within a group, every header condition must match."
+			description="Requests must match every header in at least one group."
 			defaultOpen={matches.length > 0}
+			bodyClassName="model-matches"
 		>
-			{matches.length ? (
-				<div className="policy-editor-stack compact">
-					{matches.map((match, index) => (
-						<MatchCard
+			{matches.length
+				? matches.map((match, index) => (
+						<MatchGroup
 							key={rows.keys[index]}
-							index={index}
 							match={match}
 							onChange={next => updateMatch(index, next)}
 							onRemove={() => removeMatch(index)}
+							addGroup={index === matches.length - 1 ? addGroup : null}
 						/>
-					))}
-				</div>
-			) : (
-				<div className="empty-inline">No additional match conditions.</div>
-			)}
-			<div className="button-row">
-				<Button
-					icon={<Plus size={16} />}
-					onClick={() =>
-						props.onChange([...matches, { headers: [{ name: '', value: { exact: '' } }] }])
-					}
-				>
-					Add match
-				</Button>
-			</div>
+					))
+				: addGroup}
 		</CollapsiblePolicySection>
 	);
 }
@@ -72,8 +74,8 @@ export function normalizeMatches(matches: LlmModel['matches'] | null | undefined
 	return next.length ? next : undefined;
 }
 
-function MatchCard(props: {
-	index: number;
+function MatchGroup(props: {
+	addGroup: ReactNode;
 	match: ModelMatch;
 	onChange: (match: ModelMatch) => void;
 	onRemove: () => void;
@@ -89,6 +91,10 @@ function MatchCard(props: {
 	}
 
 	function removeHeader(index: number) {
+		if (headers.length === 1) {
+			props.onRemove();
+			return;
+		}
 		rows.remove(index);
 		props.onChange({
 			...props.match,
@@ -97,36 +103,20 @@ function MatchCard(props: {
 	}
 
 	return (
-		<section className="match-card">
-			<div className="match-card-header">
-				<span />
-				<Tooltip content="Remove match">
-					<Button
-						danger
-						aria-label={`Remove match ${props.index + 1}`}
-						icon={<Trash2 size={15} />}
-						onClick={props.onRemove}
-					/>
-				</Tooltip>
-			</div>
-			<div className="match-card-body">
-				{headers.length ? (
-					<div className="match-header-list">
-						{headers.map((header, index) => (
-							<HeaderMatchRow
-								key={rows.keys[index]}
-								header={header}
-								onChange={next => updateHeader(index, next)}
-								onRemove={() => removeHeader(index)}
-							/>
-						))}
-					</div>
-				) : (
-					<div className="empty-inline">No header conditions.</div>
-				)}
+		<>
+			{headers.map((header, index) => (
+				<HeaderMatchRow
+					key={rows.keys[index]}
+					header={header}
+					onChange={next => updateHeader(index, next)}
+					onRemove={() => removeHeader(index)}
+				/>
+			))}
+			<div className="button-row">
 				<Button
+					type="link"
 					size="small"
-					icon={<Plus size={16} />}
+					icon={<Plus size={14} />}
 					onClick={() =>
 						props.onChange({
 							...props.match,
@@ -136,8 +126,15 @@ function MatchCard(props: {
 				>
 					Add header
 				</Button>
+				{!headers.length ? (
+					<Button type="text" size="small" onClick={props.onRemove}>
+						Remove group
+					</Button>
+				) : null}
+				{props.addGroup}
 			</div>
-		</section>
+			{!props.addGroup ? <Divider plain>or</Divider> : null}
+		</>
 	);
 }
 
@@ -147,28 +144,12 @@ function HeaderMatchRow(props: {
 	onRemove: () => void;
 }) {
 	const value = props.header.value;
-	const mode = value && typeof value === 'object' && 'regex' in value ? 'regex' : 'exact';
-	const text =
-		value && typeof value === 'object'
-			? 'regex' in value
-				? value.regex
-				: 'exact' in value
-					? value.exact
-					: ''
-			: '';
-	const setMode = (regex: boolean) =>
-		props.onChange({
-			...props.header,
-			value: regex ? { regex: text } : { exact: text }
-		});
-	const setText = (next: string) =>
-		props.onChange({
-			...props.header,
-			value: mode === 'regex' ? { regex: next } : { exact: next }
-		});
+	const pattern = value && typeof value === 'object' ? value : { exact: '' };
+	const mode = 'regex' in pattern ? 'regex' : 'exact';
+	const text = 'regex' in pattern ? pattern.regex : pattern.exact;
 
 	return (
-		<div className="header-match-row">
+		<div className="model-match-row">
 			<Input
 				aria-label="Header name"
 				value={props.header.name}
@@ -177,15 +158,35 @@ function HeaderMatchRow(props: {
 			/>
 			<Input
 				aria-label="Header value"
+				prefix={
+					<SourceMenu<'exact' | 'regex'>
+						ariaLabel="Match type"
+						value={mode}
+						options={[
+							{ value: 'exact', label: 'Exact', description: 'Exact', icon: <Equal size={14} /> },
+							{ value: 'regex', label: 'Regex', description: 'Regex', icon: <Regex size={14} /> }
+						]}
+						onChange={next =>
+							props.onChange({
+								...props.header,
+								value: next === 'regex' ? { regex: text } : { exact: text }
+							})
+						}
+					/>
+				}
 				value={text}
-				onChange={event => setText(event.target.value)}
-				placeholder={mode === 'regex' ? 'Regex value' : 'Exact value'}
+				onChange={event => {
+					const next = event.target.value;
+					props.onChange({
+						...props.header,
+						value: mode === 'regex' ? { regex: next } : { exact: next }
+					});
+				}}
+				placeholder={mode === 'regex' ? 'Pattern' : 'Header value'}
 			/>
-			<Checkbox checked={mode === 'regex'} onChange={event => setMode(event.target.checked)}>
-				Regex
-			</Checkbox>
 			<Tooltip content="Remove header condition">
 				<Button
+					type="text"
 					danger
 					aria-label="Remove header condition"
 					icon={<Trash2 size={15} />}

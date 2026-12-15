@@ -4509,33 +4509,40 @@ textarea {
 	background: var(--accent-soft);
 }
 
-.match-card {
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface-2);
-	padding: 12px;
+.policy-form-section-body.model-matches {
+	container-type: inline-size;
+	gap: 8px;
+	align-items: flex-start;
 }
 
-.match-card-header {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	gap: 12px;
-	align-items: start;
-	margin-bottom: 12px;
-}
-
-.match-card-header h4 {
-	margin: 0 0 3px;
-	font-size: 14px;
-}
-
-.match-card-header p {
+.model-matches .ant-divider {
 	margin: 0;
 	color: var(--muted);
-	font-size: 12px;
 }
 
-.match-card-body,
+.model-matches .ant-btn-link {
+	padding-inline: 0;
+}
+
+.model-match-row {
+	display: grid;
+	width: 100%;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+	align-items: center;
+	gap: 8px;
+}
+
+@container (max-width: 440px) {
+	.model-match-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.model-match-row > :last-child {
+		grid-column: 2;
+		grid-row: 1 / 3;
+	}
+}
+
 .match-header-list {
 	display: flex;
 	flex-direction: column;
