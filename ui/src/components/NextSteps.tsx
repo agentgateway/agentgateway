@@ -17,6 +17,7 @@ import {
 	ShieldCheck,
 	X
 } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import {
 	FlowStartError,
@@ -102,6 +103,54 @@ export function NextSteps(props: {
 	const finishedGoal = flow && progress?.next === -1;
 	// Two goals to try next; the goals panel lists the rest.
 	const nextGoals = finishedGoal ? suggested(flow.id).slice(0, 2) : [];
+	const here = nextStep?.to === pathname;
+	const hintOnly =
+		nextStep && here && !(nextStep.hash || nextStep.search) && nextStep.hint ? nextStep : null;
+	const firstGoal = nextGoals[0];
+	// The one path forward, at the row's end: the next step, or the first goal after a done one.
+	let primary: ReactNode = null;
+	if (nextStep && here && (nextStep.hash || nextStep.search)) {
+		primary = (
+			<Button
+				className="next-steps-primary"
+				size="small"
+				color="primary"
+				variant="solid"
+				icon={<StepIcon to={nextStep.to} />}
+				onClick={() => void go(stepTarget(nextStep))}
+			>
+				Next: {nextStep.label}
+			</Button>
+		);
+	} else if (nextStep && !here) {
+		primary = (
+			<ButtonLink
+				className="next-steps-primary"
+				size="small"
+				color="primary"
+				variant="solid"
+				icon={<StepIcon to={nextStep.to} />}
+				{...stepTarget(nextStep)}
+			>
+				Next: {nextStep.label}
+			</ButtonLink>
+		);
+	} else if (firstGoal) {
+		const Icon = flowIcons[firstGoal.id];
+		primary = (
+			<Button
+				className="next-steps-primary"
+				size="small"
+				color="primary"
+				variant="solid"
+				icon={<Icon size={14} />}
+				disabled={enable.isPending || !config}
+				onClick={() => void start(firstGoal)}
+			>
+				Next: {firstGoal.title}
+			</Button>
+		);
+	}
 
 	return (
 		<StatusBanner
@@ -139,46 +188,26 @@ export function NextSteps(props: {
 		>
 			<FlowStartError error={enable.error} />
 			<div className="next-steps">
-				{nextStep || nextGoals.length || others.length ? (
+				{!primary && (hintOnly || others.length) ? (
 					<span className="next-steps-label">Next</span>
 				) : null}
-				{nextStep?.to === pathname && !(nextStep.hash || nextStep.search) ? (
+				{hintOnly ? (
 					// Nothing to open on this page, so the hint says what to do.
-					nextStep.hint ? (
-						<span className="next-steps-hint">
-							<strong>{nextStep.label}</strong> {nextStep.hint}
-						</span>
-					) : null
-				) : nextStep?.to === pathname ? (
-					<Button
-						size="small"
-						color="primary"
-						variant="solid"
-						icon={<StepIcon to={nextStep.to} />}
-						onClick={() => void go(stepTarget(nextStep))}
-					>
-						{nextStep.label}
-					</Button>
-				) : nextStep ? (
-					<ButtonLink
-						size="small"
-						color="primary"
-						variant="solid"
-						icon={<StepIcon to={nextStep.to} />}
-						{...stepTarget(nextStep)}
-					>
-						{nextStep.label}
-					</ButtonLink>
+					<span className="next-steps-hint">
+						<strong>{hintOnly.label}</strong> {hintOnly.hint}
+					</span>
 				) : null}
 				{nextStep?.to === pathname && nextStep.hint && (nextStep.hash || nextStep.search) ? (
 					<span className="next-steps-hint">{nextStep.hint}</span>
 				) : null}
-				{nextGoals.map(item => {
+				{/* With a primary next step, the other options are quiet text buttons. */}
+				{nextGoals.slice(1).map(item => {
 					const Icon = flowIcons[item.id];
 					return (
 						<Button
 							key={item.id}
 							size="small"
+							type="text"
 							icon={<Icon size={14} />}
 							disabled={enable.isPending || !config}
 							onClick={() => void start(item)}
@@ -190,7 +219,15 @@ export function NextSteps(props: {
 				{others.map(step => {
 					const { to, label, icon: Icon, hash } = destinations[step];
 					return (
-						<ButtonLink key={step} size="small" icon={<Icon size={14} />} to={to} hash={hash}>
+						<ButtonLink
+							key={step}
+							size="small"
+							color="default"
+							variant={primary ? 'text' : 'outlined'}
+							icon={<Icon size={14} />}
+							to={to}
+							hash={hash}
+						>
 							{label}
 						</ButtonLink>
 					);
@@ -209,6 +246,7 @@ export function NextSteps(props: {
 						</Button>
 					) : null}
 					{available ? <ViewGoalsButton /> : null}
+					{primary}
 				</span>
 			</div>
 		</StatusBanner>

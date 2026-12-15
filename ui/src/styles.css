@@ -631,13 +631,48 @@ td.row-actions > * + * {
 .next-steps-end {
 	display: inline-flex;
 	align-items: center;
-	gap: 2px;
+	gap: 6px;
 	margin-left: auto;
 }
 
-.view-goals-button.ant-btn,
-.next-steps-end .ant-btn {
+/* Secondary options are quiet text buttons; hover is half the pressed shade. */
+.next-steps .ant-btn.ant-btn-variant-text {
 	color: var(--muted);
+}
+
+.next-steps .ant-btn.ant-btn.ant-btn-variant-text:not(:disabled, .ant-btn-disabled):hover {
+	background: color-mix(in srgb, var(--text) 5%, transparent);
+	color: var(--text);
+}
+
+.next-steps .ant-btn.ant-btn.ant-btn-variant-text:not(:disabled, .ant-btn-disabled):active {
+	background: color-mix(in srgb, var(--text) 10%, transparent);
+	color: var(--text);
+}
+
+/* The next step leads; hover and press darken it, which keeps white text readable. */
+.next-steps-primary.ant-btn.ant-btn.ant-btn-variant-solid:not(:disabled, .ant-btn-disabled):hover {
+	border-color: color-mix(in srgb, var(--ant-color-primary) 90%, #000);
+	background: color-mix(in srgb, var(--ant-color-primary) 90%, #000);
+}
+
+.next-steps-primary.ant-btn.ant-btn.ant-btn-variant-solid:not(:disabled, .ant-btn-disabled):active {
+	border-color: color-mix(in srgb, var(--ant-color-primary) 80%, #000);
+	background: color-mix(in srgb, var(--ant-color-primary) 80%, #000);
+}
+
+.view-goals-button.ant-btn.ant-btn.ant-btn-variant-outlined:not(
+	:disabled,
+	.ant-btn-disabled
+):hover {
+	background: color-mix(in srgb, var(--text) 5%, var(--surface));
+}
+
+.view-goals-button.ant-btn.ant-btn.ant-btn-variant-outlined:not(
+	:disabled,
+	.ant-btn-disabled
+):active {
+	background: color-mix(in srgb, var(--text) 10%, var(--surface));
 }
 
 .view-goals-button.ant-btn svg {

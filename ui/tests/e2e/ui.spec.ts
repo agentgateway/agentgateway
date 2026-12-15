@@ -807,7 +807,7 @@ test('walks the Connect a model goal from Home to Logs', async ({ page }) => {
 
 	await expect(page.locator('.next-steps-goal')).toHaveText('Step 2 of 3 · Connect a model');
 	const primary = page.locator('.next-steps .ant-btn-variant-solid');
-	await expect(primary).toHaveText('LLM Playground');
+	await expect(primary).toHaveText('Next: LLM Playground');
 	await primary.click();
 
 	await expect(page.getByRole('heading', { name: 'LLM Playground' })).toBeVisible();

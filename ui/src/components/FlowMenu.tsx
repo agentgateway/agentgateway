@@ -566,7 +566,6 @@ export function ViewGoalsButton() {
 			ref={ref}
 			className="view-goals-button"
 			size="small"
-			type="text"
 			aria-expanded={open}
 			aria-controls={open ? 'goals-panel' : undefined}
 			icon={<GoalsIcon size={14} />}
