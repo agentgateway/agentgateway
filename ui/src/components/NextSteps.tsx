@@ -230,7 +230,7 @@ export function FlowBanner(props: { saved?: string }) {
 	// Hidden while the next step's form is open on this page; the form is the guide.
 	const hidden = here?.to === pathname && formOpen(here, search, hash);
 	if (!showSuggestions || !flow || !progress || hidden) {
-		return props.saved ? <StatusBanner state="ok" title={props.saved} /> : null;
+		return props.saved ? <StatusBanner role="status" state="ok" title={props.saved} /> : null;
 	}
 	return (
 		<NextSteps

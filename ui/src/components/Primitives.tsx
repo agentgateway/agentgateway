@@ -895,7 +895,7 @@ export function StatusBanner(props: {
 			title={props.title}
 			description={props.children}
 			action={props.action}
-			role={props.role}
+			role={props.role ?? 'alert'}
 		/>
 	);
 }

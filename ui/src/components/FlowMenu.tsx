@@ -91,8 +91,8 @@ const flowKey = 'agentgateway.flow';
 const finishedKey = 'agentgateway.goals.finished';
 const suggestionsKey = 'agentgateway.suggestions';
 const listeners = new Set<() => void>();
-// A finished goal stays on screen until its last page is left.
-let finished: { id: string; path: string } | null = null;
+// A finished goal stays on screen until its last page is reached and then left.
+let finished: { id: string; path: string; seen: boolean } | null = null;
 let panelOpen = false;
 // The button that opened the panel gets focus back when it closes.
 let panelOpener: HTMLElement | null = null;
@@ -314,8 +314,8 @@ function useOpenPage() {
 		}
 	}
 
-	/** Opens the page; false when a blocker kept the user where they were. */
-	async function go(target: PageTarget) {
+	/** Opens the page; a page's unsaved-changes prompt may keep the user where they are. */
+	function go(target: PageTarget) {
 		if (router.state.location.pathname === target.to) {
 			// Some pages change the hash behind the router, so a same-page open rewrites the URL in place.
 			// The popstate makes the router and the page's form re-read it.
@@ -330,14 +330,14 @@ function useOpenPage() {
 				History.prototype.replaceState.call(window.history, window.history.state, '', url);
 			}
 			window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
-			return true;
+			return;
 		}
-		await navigate(target);
-		return router.state.location.pathname === target.to;
+		// Not awaited: a cancelled prompt never settles the router's promise.
+		void navigate(target);
 	}
 
 	async function open(surface: Flow['surface'], target: PageTarget) {
-		if (await ensureSurface(surface)) await go(target);
+		if (await ensureSurface(surface)) go(target);
 	}
 
 	return { enable, ensureSurface, go, open };
@@ -384,7 +384,8 @@ export function useFlow(loadConfig = false) {
 
 	// Opening the next step's page marks it done when the config can't tell; the last step ends the goal.
 	useEffect(() => {
-		if (finished && finished.path !== pathname) finished = null;
+		if (finished?.path === pathname) finished.seen = true;
+		else if (finished?.seen) finished = null;
 		const active = flows.find(item => item.id === stored?.id);
 		if (!stored || !active || !config) return;
 		const step = active.steps[flowProgress(active, config, stored.visited).next];
@@ -396,7 +397,7 @@ export function useFlow(loadConfig = false) {
 				? [...stored.visited, pathname]
 				: stored.visited;
 		if (flowProgress(active, config, visited).next === -1) {
-			finished = { id: active.id, path: pathname };
+			finished = { id: active.id, path: pathname, seen: true };
 			markFinished(active.id);
 			saveFlow(null);
 		} else if (visited !== stored.visited) {
@@ -412,17 +413,19 @@ export function useFlow(loadConfig = false) {
 			stored?.id !== next.id && complete(next) ? -1 : flowProgress(next, config, visited).next;
 		// A goal that is already done shows as done on its first page, with no form open.
 		const target = first === -1 ? { to: next.steps[0].to } : stepTarget(next.steps[first]);
-		if (!(await ensureSurface(next.surface)) || !(await go(target))) return;
+		if (!(await ensureSurface(next.surface))) return;
+		// Saved before the page opens, so a cancelled unsaved-changes prompt leaves the goal chosen.
 		if (first === -1) {
-			finished = { id: next.id, path: target.to };
+			finished = { id: next.id, path: target.to, seen: false };
 			markFinished(next.id);
 			// A done goal leaves another active goal as it was.
 			if (stored?.id === next.id) saveFlow(null);
 			else notify();
-			return;
+		} else {
+			finished = null;
+			saveFlow({ id: next.id, visited });
 		}
-		finished = null;
-		saveFlow({ id: next.id, visited });
+		go(target);
 	}
 
 	/** Dismisses the banner's goal: a finished one on this page, else the active one. */
@@ -554,7 +557,10 @@ function FlowSteps(props: { id?: string; flow: Flow; done: boolean[] }) {
 export function ViewGoalsButton() {
 	const ref = useRef<HTMLButtonElement>(null);
 	// Expanded only when this button opened the panel.
-	const open = useSyncExternalStore(subscribe, () => panelOpen && panelOpener === ref.current);
+	const open = useSyncExternalStore(
+		subscribe,
+		() => panelOpen && panelOpener !== null && panelOpener === ref.current
+	);
 	return (
 		<Button
 			ref={ref}
