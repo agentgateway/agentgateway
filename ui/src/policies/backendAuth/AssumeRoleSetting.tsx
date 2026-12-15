@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import type { AwsAssumeRole } from '@/gateway-config';
+import { AuthPairs } from '@/policies/backendAuth/AuthFields';
 import {
 	type AssumeRoleDraft,
 	assumeRoleDraftFrom,
@@ -13,7 +14,6 @@ import {
 	roleArnPattern,
 	type SessionNameMode
 } from '@/policies/backendAuth/awsAssumeRole';
-import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { AdvancedSettingPanel, AdvancedSettingRow } from '@/policies/PolicyLayout';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -37,7 +37,7 @@ export function AssumeRoleSetting(props: {
 			<AdvancedSettingRow
 				icon={<UserCog size={17} />}
 				title="Assume another IAM role"
-				description="Optional. Off: requests are signed with the ambient credentials."
+				description="Requests currently use ambient credentials."
 				action={
 					<Button
 						className="compact-action"
@@ -53,7 +53,9 @@ export function AssumeRoleSetting(props: {
 
 	const patch = (next: Partial<AssumeRoleDraft>) => update({ ...draft, ...next });
 	const roleArn = draft.roleArn.trim();
-	const duplicateTags = Object.keys(draft.staticTags).filter(key => key in draft.celTags);
+	const duplicateTags = draft.staticTags
+		.map(([key]) => key.trim())
+		.filter(key => key && draft.celTags.some(([other]) => key === other.trim()));
 
 	return (
 		<AdvancedSettingPanel
@@ -91,7 +93,6 @@ export function AssumeRoleSetting(props: {
 						<Input
 							value={draft.externalId}
 							onChange={event => patch({ externalId: event.target.value })}
-							placeholder="Optional"
 						/>
 					</Field>
 				</div>
@@ -128,20 +129,21 @@ export function AssumeRoleSetting(props: {
 						) : null}
 					</div>
 				</FieldGroup>
-				<KeyValueEditor
+				<AuthPairs
+					noun="tag"
+					keyPlaceholder="Tag key"
 					label="Static tags"
 					tooltip={props.help.field<AwsAssumeRole>('AwsAssumeRole', 'tags')}
-					values={draft.staticTags}
-					keyPlaceholder="tag key"
+					plain
+					value={draft.staticTags}
 					onChange={staticTags => patch({ staticTags })}
 				/>
-				<KeyValueEditor
+				<AuthPairs
+					noun="tag"
+					keyPlaceholder="Tag key"
 					label="Per-request tags"
 					tooltip="Tag values computed per request from a CEL expression."
-					values={draft.celTags}
-					keyPlaceholder="tag key"
-					valueKind="cel"
-					valuePlaceholder="jwt.sub"
+					value={draft.celTags}
 					onChange={celTags => patch({ celTags })}
 				/>
 				{duplicateTags.length ? (

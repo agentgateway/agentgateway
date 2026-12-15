@@ -1,11 +1,13 @@
-import { Input, InputNumber, Select } from 'antd';
+import { Button, Input, InputNumber, Select } from 'antd';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
-import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
+import { FreeformCombobox } from '@/components/FreeformCombobox';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { RetryPolicy } from '@/gateway-config';
 import { cleanEmpty } from '@/policies/policyUtils';
+import { celInput } from '@/policies/TransformationFields';
 import type { SchemaHelp } from '@/schemaHelp';
 
 const retryableCodes = [
@@ -28,6 +30,7 @@ export function RetryPolicyEditor(props: {
 	const [codes, setCodes] = useState((props.retry?.codes ?? []).map(String));
 	const [condition, setCondition] = useState(props.retry?.condition ?? '');
 	const [precondition, setPrecondition] = useState(props.retry?.precondition ?? '');
+	const [showConditions, setShowConditions] = useState(Boolean(condition || precondition));
 	const merged = useMergedEdits(
 		props.retry,
 		cleanEmpty({
@@ -49,9 +52,9 @@ export function RetryPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<div className="form-grid">
+			<div className="form-grid retry-settings">
 				<Field
-					label="Attempts"
+					label="Max retries"
 					path="attempts"
 					tooltip={props.help.field<RetryPolicy>('RetryPolicy', 'attempts')}
 				>
@@ -62,9 +65,11 @@ export function RetryPolicyEditor(props: {
 					path="backoff"
 					tooltip={props.help.field<RetryPolicy>('RetryPolicy', 'backoff')}
 				>
-					<Input
+					<FreeformCombobox
+						ariaLabel="Backoff"
+						options={['50ms', '100ms', '250ms', '500ms', '1s', '2s']}
 						value={backoff}
-						onChange={event => setBackoff(event.target.value)}
+						onChange={setBackoff}
 						placeholder="250ms"
 					/>
 				</Field>
@@ -88,34 +93,49 @@ export function RetryPolicyEditor(props: {
 					labelRender={({ value }) => String(value)}
 				/>
 			</FieldGroup>
-			<FieldGroup
-				label="Retry condition"
-				path="condition"
-				tooltip={props.help.field<RetryPolicy>('RetryPolicy', 'condition')}
-				hint="Also retry when this is true for a response."
-			>
-				<MiniMonacoEditor
-					className="micro"
-					language="cel"
-					value={condition}
-					onChange={setCondition}
-					placeholder="response.code >= 500"
-				/>
-			</FieldGroup>
-			<FieldGroup
-				label="Precondition"
-				path="precondition"
-				tooltip={props.help.field<RetryPolicy>('RetryPolicy', 'precondition')}
-				hint="When false for a request, it is never retried and its body is not buffered."
-			>
-				<MiniMonacoEditor
-					className="micro"
-					language="cel"
-					value={precondition}
-					onChange={setPrecondition}
-					placeholder='request.method == "GET"'
-				/>
-			</FieldGroup>
+			<div className="retry-conditions">
+				<Button
+					type="text"
+					size="small"
+					aria-expanded={showConditions}
+					icon={showConditions ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+					onClick={() => setShowConditions(!showConditions)}
+				>
+					Retry conditions
+				</Button>
+				{showConditions && (
+					<>
+						<Field
+							label="Request precondition"
+							path="precondition"
+							tooltip={props.help.field<RetryPolicy>('RetryPolicy', 'precondition')}
+							hint="Only requests that match can be retried."
+						>
+							<Input.TextArea
+								{...celInput}
+								aria-label="Request precondition"
+								value={precondition}
+								onChange={event => setPrecondition(event.target.value)}
+								placeholder='request.method == "GET"'
+							/>
+						</Field>
+						<Field
+							label="Response condition"
+							path="condition"
+							tooltip={props.help.field<RetryPolicy>('RetryPolicy', 'condition')}
+							hint="Retry matching responses even if their status code isn’t selected."
+						>
+							<Input.TextArea
+								{...celInput}
+								aria-label="Response condition"
+								value={condition}
+								onChange={event => setCondition(event.target.value)}
+								placeholder="response.code >= 500"
+							/>
+						</Field>
+					</>
+				)}
+			</div>
 		</form>
 	);
 }

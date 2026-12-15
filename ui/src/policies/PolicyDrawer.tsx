@@ -10,6 +10,7 @@ import type {
 	Compression,
 	DelayPolicy,
 	DirectResponse,
+	HeaderModifier,
 	HTTP,
 	LocalBackendTLS,
 	LocalBasicAuth,
@@ -53,7 +54,10 @@ import { RetryPolicyEditor } from '@/policies/RetryPolicyEditor';
 import { SessionAffinityPolicyEditor } from '@/policies/SessionAffinityPolicyEditor';
 import { TimeoutPolicyEditor } from '@/policies/TimeoutPolicyEditor';
 import { TracingPolicyEditor } from '@/policies/TracingPolicyEditor';
-import { TransformationsPolicyEditor } from '@/policies/TransformationsPolicyEditor';
+import {
+	HeaderPolicyEditor,
+	TransformationsPolicyEditor
+} from '@/policies/TransformationsPolicyEditor';
 import type {
 	AuthorizationDraft,
 	ExtAuthzDraft,
@@ -87,6 +91,7 @@ export type PolicyEditorKind =
 	| 'directResponse'
 	| 'extAuthz'
 	| 'extProc'
+	| 'headerModifier'
 	| 'health'
 	| 'jwtAuth'
 	| 'localRateLimit'
@@ -279,7 +284,6 @@ function CustomPolicyEditor(
 					<AuthorizationPolicyEditor
 						formId={props.formId}
 						authorization={props.policyValue as AuthorizationDraft | null | undefined}
-						saving={props.saving}
 						onSave={props.onSave}
 					/>
 				) : props.customEditor === 'backendAuth' ? (
@@ -375,7 +379,6 @@ function CustomPolicyEditor(
 						formId={props.formId}
 						authorization={props.policyValue as AuthorizationDraft | null | undefined}
 						newRuleExpression={'mcp.tool.name == "get_weather"'}
-						saving={props.saving}
 						onSave={props.onSave}
 					/>
 				) : props.customEditor === 'mcpGuardrails' ? (
@@ -466,6 +469,13 @@ function CustomPolicyEditor(
 						sessionAffinity={props.policyValue as SessionAffinityPolicy | null | undefined}
 						help={props.help}
 						saving={props.saving}
+						onSave={props.onSave}
+					/>
+				) : props.customEditor === 'headerModifier' ? (
+					<HeaderPolicyEditor
+						formId={props.formId}
+						direction={props.policyKey === 'requestHeaderModifier' ? 'request' : 'response'}
+						headers={props.policyValue as HeaderModifier | null | undefined}
 						onSave={props.onSave}
 					/>
 				) : props.customEditor === 'timeout' ? (

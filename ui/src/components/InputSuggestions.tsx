@@ -6,18 +6,24 @@ export function InputSuggestions(props: {
 	suggestions: readonly (string | { label: string; value: string })[];
 	onPick: (value: string) => void;
 	shape?: 'round';
+	inline?: boolean;
 }) {
 	const [active, setActive] = useState(0);
 	const count = props.suggestions.length;
 	if (!count) return null;
 	return (
-		<div className="suggestion-row" role="toolbar" aria-label={props.label}>
+		<div
+			className={props.inline ? 'suggestion-row inline' : 'suggestion-row'}
+			role="toolbar"
+			aria-label={props.label}
+		>
 			{props.suggestions.map((item, index) => {
 				const { label, value } = typeof item === 'string' ? { label: item, value: item } : item;
 				return (
 					<Button
 						key={value}
-						className={props.shape ? undefined : 'table-action'}
+						type={props.inline ? 'link' : 'default'}
+						className={props.shape || props.inline ? undefined : 'table-action'}
 						shape={props.shape}
 						size="small"
 						tabIndex={index === Math.min(active, count - 1) ? 0 : -1}

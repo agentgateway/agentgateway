@@ -1,5 +1,5 @@
 import { Button, Tag } from 'antd';
-import { Braces, Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { Braces, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
@@ -13,7 +13,7 @@ const AuthorizationRuleMonaco = lazyEditor(() =>
 );
 
 type RuleEffect = 'allow' | 'deny' | 'require';
-type AuthzRule = {
+export type AuthzRule = {
 	effect: RuleEffect;
 	expression: string;
 };
@@ -40,77 +40,12 @@ export function AuthorizationPolicyEditor(props: {
 	formId?: string;
 	authorization: AuthorizationDraft | null | undefined;
 	newRuleExpression?: string;
-	saving: boolean;
 	onSave: (authorization: AuthorizationDraft) => void;
 }) {
 	const [rules, setRules] = useState<AuthzRule[]>(() => initialRules(props.authorization));
-	const [editingIndex, setEditingIndex] = useState<number | null>(() => (rules.length ? 0 : null));
-	const [errors, setErrors] = useState<Record<number, string>>({});
-	const [summaryError, setSummaryError] = useState<string | null>(null);
+	const [submitted, setSubmitted] = useState(false);
+	const errors = validateRules(rules);
 	const merged = useMergedEdits(props.authorization, buildAuthorization(rules));
-	const rows = useRowKeys(rules.length);
-
-	function addRule() {
-		setRules(current => [
-			...current,
-			{
-				effect: 'allow',
-				expression: props.newRuleExpression ?? defaultNewRule
-			}
-		]);
-		setEditingIndex(rules.length);
-		setSummaryError(null);
-	}
-
-	function updateRule(index: number, value: string) {
-		setRules(current =>
-			current.map((rule, ruleIndex) =>
-				ruleIndex === index ? { ...rule, expression: value } : rule
-			)
-		);
-		clearRuleError(index);
-	}
-
-	function updateEffect(index: number, effect: RuleEffect) {
-		setRules(current =>
-			current.map((rule, ruleIndex) => (ruleIndex === index ? { ...rule, effect } : rule))
-		);
-		clearRuleError(index);
-	}
-
-	function clearRuleError(index: number) {
-		setErrors(current => {
-			if (!current[index]) return current;
-			const next = { ...current };
-			delete next[index];
-			return next;
-		});
-		setSummaryError(null);
-	}
-
-	function removeRule(index: number) {
-		rows.remove(index);
-		setRules(current => current.filter((_, ruleIndex) => ruleIndex !== index));
-		setErrors(current => remapErrorsAfterDelete(current, index));
-		setEditingIndex(current => {
-			if (current === null) return null;
-			if (current === index) return null;
-			return current > index ? current - 1 : current;
-		});
-		setSummaryError(null);
-	}
-
-	function save() {
-		const validationErrors = validateRules(rules);
-		setErrors(validationErrors);
-		if (Object.keys(validationErrors).length) {
-			setEditingIndex(Number(Object.keys(validationErrors)[0]));
-			setSummaryError('Fix the highlighted authorization rules before saving.');
-			return;
-		}
-		setSummaryError(null);
-		props.onSave(merged.value);
-	}
 
 	return (
 		<form
@@ -118,10 +53,69 @@ export function AuthorizationPolicyEditor(props: {
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
-				save();
+				setSubmitted(true);
+				if (!Object.keys(errors).length) props.onSave(merged.value);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
+			<AuthorizationRules
+				rules={rules}
+				errors={submitted ? errors : {}}
+				newRuleExpression={props.newRuleExpression ?? defaultNewRule}
+				onChange={setRules}
+			/>
+			{submitted && Object.keys(errors).length ? (
+				<StatusBanner state="bad" title="Invalid authorization policy">
+					{rules.length ? 'Fix the highlighted authorization rules before saving.' : errors[0]}
+				</StatusBanner>
+			) : null}
+		</form>
+	);
+}
+
+export function AuthorizationRules(props: {
+	rules: AuthzRule[];
+	errors: Record<number, string>;
+	newRuleExpression?: string;
+	onChange: (rules: AuthzRule[]) => void;
+}) {
+	const { rules, errors } = props;
+	const [editingIndex, setEditingIndex] = useState<number | null>(() => (rules.length ? 0 : null));
+	const rows = useRowKeys(rules.length);
+
+	function addRule() {
+		props.onChange([...rules, { effect: 'allow', expression: props.newRuleExpression ?? '' }]);
+		setEditingIndex(rules.length);
+	}
+
+	function updateRule(index: number, patch: Partial<AuthzRule>) {
+		props.onChange(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
+	}
+
+	function removeRule(index: number) {
+		rows.remove(index);
+		props.onChange(rules.filter((_, i) => i !== index));
+		setEditingIndex(current => {
+			if (current === null || current === index) return null;
+			return current > index ? current - 1 : current;
+		});
+	}
+
+	if (rules.length === 0) {
+		return (
+			<EmptyState
+				title="No authorization rules"
+				description="Add a CEL expression to start authorizing requests."
+				action={
+					<Button type="primary" icon={<Plus size={16} />} onClick={addRule}>
+						Add rule
+					</Button>
+				}
+			/>
+		);
+	}
+	return (
+		<>
 			<div className="authz-rule-toolbar">
 				<div>
 					<strong>
@@ -134,102 +128,76 @@ export function AuthorizationPolicyEditor(props: {
 				</Button>
 			</div>
 
-			{rules.length === 0 ? (
-				<EmptyState
-					title="No authorization rules"
-					description="Add a CEL expression to start authorizing requests."
-					action={
-						<Button type="primary" icon={<Plus size={16} />} onClick={addRule}>
-							Add rule
-						</Button>
-					}
-				/>
-			) : (
-				<div className="authz-rule-list">
-					{rules.map((rule, index) => {
-						const editing = editingIndex === index;
-						return (
-							<section
-								className={errors[index] ? 'authz-rule-card invalid' : 'authz-rule-card'}
-								key={rows.keys[index]}
-							>
-								<div className="authz-rule-header">
-									<div>
-										<div className="authz-rule-title">
-											<strong>Rule {index + 1}</strong>
-											<Tag
-												className={`authz-effect ${rule.effect}`}
-												color={effectColor[rule.effect]}
-											>
-												{rule.effect}
-											</Tag>
-										</div>
-										{!editing ? <code>{rule.expression.trim() || 'Empty rule'}</code> : null}
+			<div className="authz-rule-list">
+				{rules.map((rule, index) => {
+					const editing = editingIndex === index;
+					return (
+						<section
+							className={errors[index] ? 'authz-rule-card invalid' : 'authz-rule-card'}
+							key={rows.keys[index]}
+						>
+							<div className="authz-rule-header">
+								<div>
+									<div className="authz-rule-title">
+										<strong>Rule {index + 1}</strong>
+										<Tag className={`authz-effect ${rule.effect}`} color={effectColor[rule.effect]}>
+											{rule.effect}
+										</Tag>
 									</div>
-									<div className="row-actions">
-										<div className="authz-effect-select">
-											<EnumSelector
-												ariaLabel={`Rule ${index + 1} effect`}
-												value={rule.effect}
-												options={effectOptions}
-												onChange={value => updateEffect(index, value)}
-											/>
-										</div>
-										<Button
-											className="table-action"
-											size="small"
-											icon={<Pencil size={14} />}
-											onClick={() => setEditingIndex(editing ? null : index)}
-										>
-											{editing ? 'Done' : 'Edit'}
-										</Button>
-										<ButtonLink
-											className="table-action"
-											size="small"
-											icon={<Braces size={14} />}
-											to="/cel"
-											onClick={() =>
-												localStorage.setItem(celPlaygroundExpressionKey, rule.expression)
-											}
-										>
-											Playground
-										</ButtonLink>
-										<Button
-											className="table-action danger"
-											size="small"
-											icon={<Trash2 size={14} />}
-											onClick={() => removeRule(index)}
-										>
-											Delete
-										</Button>
-									</div>
+									{!editing ? <code>{rule.expression.trim() || 'Empty rule'}</code> : null}
 								</div>
-								{editing ? (
-									<div className={errors[index] ? 'editor-wrap mini invalid' : 'editor-wrap mini'}>
-										<AuthorizationRuleEditor
-											value={rule.expression}
-											onChange={value => updateRule(index, value)}
+								<div className="row-actions">
+									<div className="authz-effect-select">
+										<EnumSelector
+											ariaLabel={`Rule ${index + 1} effect`}
+											value={rule.effect}
+											options={effectOptions}
+											onChange={value => updateRule(index, { effect: value })}
 										/>
 									</div>
-								) : null}
-								{errors[index] ? <small className="field-error">{errors[index]}</small> : null}
-							</section>
-						);
-					})}
-				</div>
-			)}
-
-			{summaryError ? (
-				<StatusBanner state="bad" title="Invalid authorization policy">
-					{summaryError}
-				</StatusBanner>
-			) : null}
-			{!props.formId ? (
-				<Button type="primary" htmlType="submit" icon={<Save size={16} />} disabled={props.saving}>
-					Apply authorization
-				</Button>
-			) : null}
-		</form>
+									<Button
+										className="table-action"
+										size="small"
+										icon={<Pencil size={14} />}
+										onClick={() => setEditingIndex(editing ? null : index)}
+									>
+										{editing ? 'Done' : 'Edit'}
+									</Button>
+									<ButtonLink
+										className="table-action"
+										size="small"
+										icon={<Braces size={14} />}
+										to="/cel"
+										onClick={() =>
+											localStorage.setItem(celPlaygroundExpressionKey, rule.expression)
+										}
+									>
+										Playground
+									</ButtonLink>
+									<Button
+										className="table-action danger"
+										size="small"
+										icon={<Trash2 size={14} />}
+										onClick={() => removeRule(index)}
+									>
+										Delete
+									</Button>
+								</div>
+							</div>
+							{editing ? (
+								<div className={errors[index] ? 'editor-wrap mini invalid' : 'editor-wrap mini'}>
+									<AuthorizationRuleEditor
+										value={rule.expression}
+										onChange={value => updateRule(index, { expression: value })}
+									/>
+								</div>
+							) : null}
+							{errors[index] ? <small className="field-error">{errors[index]}</small> : null}
+						</section>
+					);
+				})}
+			</div>
+		</>
 	);
 }
 
@@ -244,7 +212,7 @@ function AuthorizationRuleEditor(props: { value: string; onChange: (value: strin
 	return <AuthorizationRuleMonaco {...props} focusedOnRequest={focusedOnRequest} />;
 }
 
-function initialRules(authorization: AuthorizationDraft | null | undefined): AuthzRule[] {
+export function initialRules(authorization: AuthorizationDraft | null | undefined): AuthzRule[] {
 	if (!authorization || typeof authorization !== 'object') return [];
 	const loose = authorization as {
 		rules?:
@@ -276,7 +244,7 @@ function initialRules(authorization: AuthorizationDraft | null | undefined): Aut
 	];
 }
 
-function buildAuthorization(rules: AuthzRule[]): AuthorizationDraft {
+export function buildAuthorization(rules: AuthzRule[]) {
 	return {
 		rules: rules
 			.map(rule => ({
@@ -284,11 +252,17 @@ function buildAuthorization(rules: AuthzRule[]): AuthorizationDraft {
 				expression: rule.expression.trim()
 			}))
 			.filter(rule => rule.expression)
-			.map(rule => ({ [rule.effect]: rule.expression }))
+			.map(rule =>
+				rule.effect === 'allow'
+					? { allow: rule.expression }
+					: rule.effect === 'deny'
+						? { deny: rule.expression }
+						: { require: rule.expression }
+			)
 	};
 }
 
-function validateRules(rules: AuthzRule[]) {
+export function validateRules(rules: AuthzRule[]) {
 	const errors: Record<number, string> = {};
 	if (rules.length === 0) {
 		errors[0] = 'At least one authorization rule is required.';
@@ -308,14 +282,4 @@ function validateRules(rules: AuthzRule[]) {
 		seen.add(trimmed);
 	});
 	return errors;
-}
-
-function remapErrorsAfterDelete(errors: Record<number, string>, deletedIndex: number) {
-	const next: Record<number, string> = {};
-	Object.entries(errors).forEach(([key, value]) => {
-		const index = Number(key);
-		if (index < deletedIndex) next[index] = value;
-		if (index > deletedIndex) next[index - 1] = value;
-	});
-	return next;
 }

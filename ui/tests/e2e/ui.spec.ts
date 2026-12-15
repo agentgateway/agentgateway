@@ -16,7 +16,6 @@ import {
 const pages = [
 	['/', 'Gateway Overview'],
 	['/llm/models', 'LLM Models'],
-	['/llm/providers', 'LLM Providers'],
 	['/llm/policies', 'LLM Policies'],
 	['/llm/guardrails', 'LLM Guardrails'],
 	['/llm/logs', 'Logs'],
@@ -692,28 +691,28 @@ test('dropdown menu stays on screen at the right edge', async ({ page }) => {
 
 test('dropdown menu in a drawer', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
-	await page.goto('/llm/models');
-	await page.getByRole('button', { name: 'Edit model' }).first().click();
-	const provider = page.getByRole('combobox', { name: 'Provider', exact: true });
+	await page.goto('/mcp/servers');
+	await page.getByRole('button', { name: 'Add server' }).first().click();
+	const serverType = page.getByRole('combobox', { name: 'Server type', exact: true });
 	const menu = page.locator('.custom-select-menu:visible');
-	const trigger = page.locator('.custom-select').filter({ has: provider });
+	const trigger = page.locator('.custom-select').filter({ has: serverType });
 	const drawerBody = page.locator('.drawer-body');
 
 	// A full-width form dropdown keeps a menu matching its trigger.
-	await provider.click();
+	await serverType.click();
 	await expect(menu).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
 	await expect(menu).not.toHaveClass(/ant-slide-up-appear/);
 	expect((await menu.boundingBox())?.width).toBe((await trigger.boundingBox())?.width);
-	await provider.press('Escape');
+	await serverType.press('Escape');
 	await expect(menu).toHaveCount(0);
 
 	// A compact one at the drawer's right edge stays inside without adding a horizontal scrollbar.
 	await page.addStyleTag({
 		content:
-			'.drawer-body .custom-select:has(input[aria-label="Provider"]) { width: 64px; margin-left: auto; }'
+			'.drawer-body .custom-select:has(input[aria-label="Server type"]) { width: 64px; margin-left: auto; }'
 	});
-	await provider.click();
+	await serverType.click();
 	await expect(menu).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
 	await expect(menu).not.toHaveClass(/ant-slide-up-appear/);
@@ -733,7 +732,6 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 
 	await page.getByRole('button', { name: 'Add model' }).first().click();
 	await page.locator('.provider-tile', { hasText: 'openai-shared' }).click();
-	await page.getByRole('button', { name: 'Continue' }).click();
 	await page
 		.locator('label')
 		.filter({ has: page.getByRole('radio', { name: 'Custom', exact: true }) })
@@ -1006,7 +1004,7 @@ test('region composite describes its focused input and label focuses it', async 
 		}
 	];
 	await mockGateway(page, config);
-	await page.goto('/llm/providers');
+	await page.goto('/llm/models');
 	await page
 		.getByRole('row', { name: /vertex-native/ })
 		.getByRole('button', { name: 'Edit provider' })
@@ -1962,7 +1960,7 @@ test('MCP playground without servers keeps the endpoint URL field', async ({ pag
 });
 
 test('edits top-level MCP policies', async ({ page }) => {
-	const gateway = await mockGateway(page, emptyConfig());
+	const gateway = await mockGateway(page, { ...emptyConfig(), mcp: { targets: [], policies: {} } });
 	await page.goto('/mcp/policies');
 
 	await page.getByRole('button', { name: /CORS/ }).click();

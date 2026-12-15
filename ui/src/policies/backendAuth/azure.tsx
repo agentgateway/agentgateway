@@ -3,7 +3,7 @@ import { Input } from 'antd';
 import { EnumSelector } from '@/components/EnumSelector';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import { SecretInput } from '@/components/SecretInput';
-import { ListEditor } from '@/policies/ListEditor';
+import { AuthList, authListValues } from '@/policies/AuthenticationFields';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -82,7 +82,7 @@ export function azureDraftToValue(draft: AzureDraft): unknown {
 				};
 		}
 	})();
-	return cleanEmpty({ ...credentials, scopes: draft.scopes });
+	return cleanEmpty({ ...credentials, scopes: authListValues(draft.scopes) });
 }
 
 export function AzureFields(props: {
@@ -148,17 +148,52 @@ export function AzureFields(props: {
 					onChange={mode => patch({ mode })}
 				/>
 			</FieldGroup>
+			<AzureIdentityFields {...props} />
+			<AuthList
+				label="Scopes"
+				noun="scope"
+				tooltip={props.help.field('AzureAuth', 'scopes')}
+				values={draft.scopes}
+				placeholder="https://cognitiveservices.azure.com/.default"
+				hint={
+					draft.scopes.some(scope => scope.trim())
+						? undefined
+						: 'Inferred from the backend hostname.'
+				}
+				onChange={scopes => patch({ scopes })}
+			/>
+		</>
+	);
+}
+
+export function AzureIdentityFields(props: {
+	value: AzureDraft;
+	help: SchemaHelp;
+	onChange: (next: AzureDraft) => void;
+}) {
+	const draft = props.value;
+	const patch = (next: Partial<AzureDraft>) => props.onChange({ ...draft, ...next });
+	return (
+		<>
 			{draft.mode === 'clientSecret' ? (
 				<>
 					<div className="form-grid">
-						<Field label="Tenant ID" path="azure.explicitConfig.clientSecret.tenant_id">
+						<Field
+							label="Tenant ID"
+							missing={!draft.tenantId.trim()}
+							path="azure.explicitConfig.clientSecret.tenant_id"
+						>
 							<Input
 								value={draft.tenantId}
 								onChange={event => patch({ tenantId: event.target.value })}
 								placeholder="00000000-0000-0000-0000-000000000000"
 							/>
 						</Field>
-						<Field label="Client ID" path="azure.explicitConfig.clientSecret.client_id">
+						<Field
+							label="Client ID"
+							missing={!draft.clientId.trim()}
+							path="azure.explicitConfig.clientSecret.client_id"
+						>
 							<Input
 								value={draft.clientId}
 								onChange={event => patch({ clientId: event.target.value })}
@@ -166,7 +201,11 @@ export function AzureFields(props: {
 							/>
 						</Field>
 					</div>
-					<Field label="Client secret" path="azure.explicitConfig.clientSecret.client_secret">
+					<Field
+						label="Client secret"
+						missing={!draft.clientSecret.trim()}
+						path="azure.explicitConfig.clientSecret.client_secret"
+					>
 						<SecretInput
 							value={draft.clientSecret}
 							onChange={event => patch({ clientSecret: event.target.value })}
@@ -177,6 +216,7 @@ export function AzureFields(props: {
 			{draft.mode === 'managedIdentity' ? (
 				<FieldGroup
 					label="Identity"
+					missing={draft.identityKind === 'system' ? undefined : !draft.identity.trim()}
 					tooltip={props.help.field(
 						'AzureAuth',
 						'explicitConfig.managedIdentity.userAssignedIdentity'
@@ -209,14 +249,6 @@ export function AzureFields(props: {
 					</div>
 				</FieldGroup>
 			) : null}
-			<ListEditor
-				label="Scopes"
-				tooltip={props.help.field('AzureAuth', 'scopes')}
-				values={draft.scopes}
-				placeholder="https://cognitiveservices.azure.com/.default"
-				emptyText="Inferred from the backend hostname."
-				onChange={scopes => patch({ scopes })}
-			/>
 		</>
 	);
 }

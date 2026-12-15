@@ -43,7 +43,7 @@ export function GcpFields(props: {
 	const patch = (next: Partial<GcpDraft>) => props.onChange({ ...props.value, ...next });
 	return (
 		<>
-			<FieldGroup label="Token" hint={props.help.variant('GcpAuth', props.value.type)}>
+			<FieldGroup label="Token" tooltip={props.help.variant('GcpAuth', props.value.type)}>
 				<SegmentedControl<GcpDraft['type']>
 					ariaLabel="Token"
 					value={props.value.type}
@@ -71,7 +71,7 @@ export function GcpFields(props: {
 				label="Credential"
 				path="gcp.credential"
 				tooltip={props.help.field('BackendAuth', 'gcp.credential')}
-				defaultLabel="Application default credentials"
+				defaultLabel="Application Default Credentials"
 				value={props.value.credential}
 				onChange={credential => patch({ credential })}
 				placeholder={'{\n  "type": "service_account",\n  ...\n}'}
