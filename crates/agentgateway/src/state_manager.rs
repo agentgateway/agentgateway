@@ -191,9 +191,6 @@ impl LocalClient {
 							}
 						}
 					}
-					_ = lc.config.config_reload_status.reload_requested() => {
-						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
-					}
 					changed = resource_changes.changed() => {
 						if changed.is_err() {
 							break;
@@ -236,9 +233,6 @@ impl LocalClient {
 			let mut retry_at = None;
 			loop {
 				tokio::select! {
-					_ = lc.config.config_reload_status.reload_requested() => {
-						next_state = lc.reload_config_after_change(next_state, &mut retry_at).await;
-					}
 					changed = resource_changes.changed() => {
 						if changed.is_err() {
 							break;
@@ -340,7 +334,7 @@ impl LocalClient {
 		debug!("Config dependency changed, reloading...");
 		// Only acknowledge writes that completed before we start reading the config.
 		let status = &self.config.config_reload_status;
-		let waiters = std::mem::take(&mut *status.waiters.lock().unwrap());
+		let waiters = std::mem::take(&mut *status.waiters.lock().await);
 		let result = self.reload_config(prev.clone()).await;
 		*retry_at = match &result {
 			Err(e) if e.chain().any(|c| c.is::<sqlx::Error>()) => {
@@ -781,28 +775,20 @@ frontendPolicies:
 			local_client.resource_manager.clone(),
 			&crate::ui::EMPTY_ASSETS_DIR,
 		);
-		local_client
-			.run_with_watch_options(
-				crate::util::WatchFilesOptions::default().debounce(Duration::from_secs(60)),
-			)
-			.await
-			.unwrap();
+		local_client.run().await.unwrap();
 		assert!(config.config_reload_status.last_error().is_none());
 
-		// A rejected reload records its error alongside the config_synchronized metric.
 		let invalid = local_config("invalid").replace("'\"invalid\"'", "'('");
 		fs_err::tokio::write(&path, invalid).await.unwrap();
-		let error = tokio::time::timeout(
-			Duration::from_secs(5),
-			config.config_reload_status.request_reload(),
-		)
+		tokio::time::timeout(Duration::from_secs(5), async {
+			while config.config_reload_status.last_error().is_none() {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
 		.await
-		.unwrap()
-		.unwrap_err();
-		assert!(!error.is_empty());
-		assert_eq!(config.config_reload_status.last_error(), Some(error));
+		.unwrap();
 
-		// The write should recover the live config before the file watcher fires.
+		// A successful response must wait until the watcher clears the error.
 		use tower::ServiceExt;
 		let request = axum::extract::Request::post("/api/config/raw?waitForReload=true")
 			.header("content-type", "application/yaml")

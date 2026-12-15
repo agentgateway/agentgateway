@@ -840,41 +840,18 @@ pub struct StorageConfig {
 	pub mode: ConfigStoreMode,
 }
 
-/// Outcome of standalone configuration reloads. `Config` carries this so the
-/// admin API (`/api/runtime`) can report whether the on-disk configuration
-/// was rejected during a reload, mirroring the `config_synchronized` metric.
+type ReloadWaiters = Vec<tokio::sync::oneshot::Sender<Result<(), String>>>;
+
+/// Tracks the latest standalone reload outcome for `/api/runtime` and the
+/// config writes waiting for the next local reload to complete.
 #[derive(Debug, Default)]
 pub struct ConfigReloadStatus {
-	requested: tokio::sync::Notify,
-	waiters: std::sync::Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), String>>>>,
+	waiters: tokio::sync::Mutex<ReloadWaiters>,
 	/// Error of the most recent failed reload, if any.
 	last_error: std::sync::RwLock<Option<String>>,
 }
 
 impl ConfigReloadStatus {
-	/// Request a reload after persistence. Concurrent writers can share the same reload.
-	async fn request_reload(&self) -> Result<(), String> {
-		let (tx, rx) = tokio::sync::oneshot::channel();
-		{
-			let mut waiters = self.waiters.lock().unwrap();
-			waiters.retain(|waiter| !waiter.is_closed());
-			waiters.push(tx);
-		}
-		self.requested.notify_one();
-		rx.await
-			.unwrap_or_else(|_| Err("reload interrupted".into()))
-	}
-
-	async fn reload_requested(&self) {
-		loop {
-			self.requested.notified().await;
-			// A regular watcher event may already have picked up the request.
-			if !self.waiters.lock().unwrap().is_empty() {
-				return;
-			}
-		}
-	}
-
 	/// Error of the most recent failed reload, if any.
 	pub fn last_error(&self) -> Option<String> {
 		self.last_error.read().unwrap().clone()

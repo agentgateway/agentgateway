@@ -106,10 +106,7 @@ pub fn router(
 			"/api/config/resources/{kind}/{id}",
 			put(update_config_resource).delete(delete_config_resource),
 		)
-		.route_layer(axum::middleware::from_fn_with_state(
-			cfg.config_reload_status.clone(),
-			wait_for_reload,
-		))
+		.route_layer(axum::middleware::from_fn(wait_for_reload))
 		// OIDC intercepts this path to start login; without OIDC, return to the UI.
 		.route(
 			"/api/auth/login",
@@ -163,9 +160,35 @@ struct ConfigWriteOptions {
 	wait_for_reload: bool,
 }
 
+tokio::task_local! {
+	// Scoped to one opted-in request. Unchanged writes leave the receiver empty.
+	static RELOAD_WAITER: std::cell::Cell<Option<tokio::sync::oneshot::Receiver<Result<(), String>>>>;
+}
+
+struct PendingWrite<'a>(Option<tokio::sync::MutexGuard<'a, crate::ReloadWaiters>>);
+
+impl PendingWrite<'_> {
+	// Prevent the watcher from draining waiters between persistence and registration.
+	async fn begin(app: &App) -> PendingWrite<'_> {
+		PendingWrite(if RELOAD_WAITER.try_with(|_| ()).is_ok() {
+			Some(app.state.config_reload_status.waiters.lock().await)
+		} else {
+			None
+		})
+	}
+
+	fn committed(self) {
+		if let Some(mut waiters) = self.0 {
+			let (tx, rx) = tokio::sync::oneshot::channel();
+			waiters.retain(|w| !w.is_closed());
+			waiters.push(tx);
+			RELOAD_WAITER.with(|slot| slot.set(Some(rx)));
+		}
+	}
+}
+
 /// Config writes return after persistence unless the caller opts into ?waitForReload=true.
 async fn wait_for_reload(
-	State(status): State<Arc<crate::ConfigReloadStatus>>,
 	request: axum::extract::Request,
 	next: axum::middleware::Next,
 ) -> Result<Response, ErrorResponse> {
@@ -179,24 +202,45 @@ async fn wait_for_reload(
 	}
 	let Query(options) = Query::<ConfigWriteOptions>::try_from_uri(request.uri())
 		.map_err(|e| ErrorResponse::Status(StatusCode::BAD_REQUEST, e.to_string()))?;
-	let response = next.run(request).await;
-	if options.wait_for_reload && response.status().is_success() {
-		match tokio::time::timeout(Duration::from_secs(30), status.request_reload()).await {
-			Ok(Ok(())) => (),
-			Ok(Err(error)) => {
-				return Err(ErrorResponse::String(format!(
-					"Configuration saved, but reload failed: {error}"
-				)));
-			},
-			Err(_) => {
-				return Err(ErrorResponse::Status(
-					StatusCode::GATEWAY_TIMEOUT,
-					"Configuration saved, but timed out waiting for reload".into(),
-				));
-			},
-		}
+	if !options.wait_for_reload {
+		return Ok(next.run(request).await);
 	}
-	Ok(response)
+	let (response, waiter) = RELOAD_WAITER
+		.scope(std::cell::Cell::new(None), async {
+			let response = next.run(request).await;
+			(response, RELOAD_WAITER.with(std::cell::Cell::take))
+		})
+		.await;
+	let Some(rx) = waiter.filter(|_| response.status().is_success()) else {
+		return Ok(response);
+	};
+	let outcome = async {
+		rx.await
+			.unwrap_or_else(|_| Err("reload interrupted".into()))
+	};
+	let (status, error) = match tokio::time::timeout(Duration::from_secs(30), outcome).await {
+		Ok(Ok(())) => return Ok(response),
+		Ok(Err(error)) => (
+			StatusCode::INTERNAL_SERVER_ERROR,
+			format!("Configuration saved, but reload failed: {error}"),
+		),
+		Err(_) => (
+			StatusCode::GATEWAY_TIMEOUT,
+			"Configuration saved, but timed out waiting for reload".into(),
+		),
+	};
+	// The original JSON may contain a generated API key that can only be returned once.
+	let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+		.await
+		.map_err(anyhow::Error::from)?;
+	let saved: Value = serde_json::from_slice(&body).map_err(anyhow::Error::from)?;
+	Ok(
+		(
+			status,
+			Json(serde_json::json!({"error": error, "response": saved})),
+		)
+			.into_response(),
+	)
 }
 
 #[derive(Clone, Default)]
@@ -740,9 +784,11 @@ async fn write_validated_config(
 		return Err(ErrorResponse::String(e.to_string()));
 	}
 
+	let pending = PendingWrite::begin(app).await;
 	fs_err::tokio::write(file_path, yaml_file_content)
 		.await
 		.map_err(|e| ErrorResponse::Anyhow(e.into()))?;
+	pending.committed();
 	Ok(())
 }
 
@@ -877,10 +923,14 @@ async fn upsert_config_resources(
 		let candidate = crate::config_store::apply_prepared_upsert(snapshot.resources, &prepared)
 			.map_err(resource_api_error)?;
 		validate_materialized_config(app, &candidate).await?;
+		let pending = PendingWrite::begin(app).await;
 		let response = store
 			.upsert_prepared(prepared, Some(snapshot.generation))
 			.await
 			.map_err(resource_api_error)?;
+		if response.changed() {
+			pending.committed();
+		}
 		Ok(response.into())
 	})
 	.await
@@ -1024,6 +1074,7 @@ async fn update_config_resource(
 			crate::config_store::apply_prepared_upsert(candidate, std::slice::from_ref(&prepared))
 				.map_err(resource_api_error)?;
 		validate_materialized_config(&app, &candidate).await?;
+		let pending = PendingWrite::begin(&app).await;
 		let response = if renamed {
 			store
 				.rename_prepared(kind, &id, prepared, Some(snapshot.generation))
@@ -1035,6 +1086,9 @@ async fn update_config_resource(
 				.await
 				.map_err(resource_api_error)?
 		};
+		if response.changed() {
+			pending.committed();
+		}
 		Ok(response.into())
 	})
 	.await
@@ -1181,10 +1235,13 @@ async fn delete_config_resource(
 		ensure_revision(if_match, kind, &id, Some(old))?;
 		let candidate = crate::config_store::apply_delete(snapshot.resources, kind, &id);
 		validate_materialized_config(&app, &candidate).await?;
-		store
+		let pending = PendingWrite::begin(&app).await;
+		let generation = store
 			.delete(kind, &id, Some(snapshot.generation))
 			.await
-			.map_err(resource_api_error)
+			.map_err(resource_api_error)?;
+		pending.committed();
+		Ok(generation)
 	})
 	.await?;
 	Ok(Json(serde_json::json!({
@@ -1644,6 +1701,58 @@ mod tests {
 		}
 	}
 
+	#[tokio::test(start_paused = true)]
+	async fn saved_api_key_survives_reload_errors() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		let mut app = test_app(false);
+		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path.clone()));
+		for status in [
+			StatusCode::INTERNAL_SERVER_ERROR,
+			StatusCode::GATEWAY_TIMEOUT,
+		] {
+			fs_err::write(&path, "{}").unwrap();
+			let router = router(
+				app.state.clone(),
+				app.model_catalog.clone(),
+				None,
+				app.resource_manager.clone(),
+				&EMPTY_ASSETS_DIR,
+			);
+			let request =
+				axum::extract::Request::put("/api/config/resources/llm.apiKey?waitForReload=true")
+					.header("content-type", "application/json")
+					.body(axum::body::Body::from(
+						r#"{"resources":[{"value":{"metadata":{"name":"test"}}}]}"#,
+					))
+					.unwrap();
+			let write = tokio::spawn(router.oneshot(request));
+			if status == StatusCode::INTERNAL_SERVER_ERROR {
+				while !write.is_finished() {
+					if let Some(waiter) = app.state.config_reload_status.waiters.lock().await.pop() {
+						waiter.send(Err("reload failed".into())).unwrap();
+						break;
+					}
+					tokio::task::yield_now().await;
+				}
+			}
+			let response = write.await.unwrap().unwrap();
+			assert_eq!(response.status(), status);
+			let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+				.await
+				.unwrap();
+			let body: Value = serde_json::from_slice(&bytes).unwrap();
+			assert!(body["error"].is_string(), "{body}");
+			let resource = &body["response"]["resources"][0];
+			assert!(resource["id"].is_string());
+			assert!(
+				resource["value"]["key"]
+					.as_str()
+					.is_some_and(|key| !key.is_empty())
+			);
+		}
+	}
+
 	#[tokio::test]
 	async fn config_resource_api_does_not_require_client_generations() {
 		let dir = tempfile::tempdir().unwrap();
@@ -1677,7 +1786,7 @@ mod tests {
 			),
 			(
 				"PUT",
-				"/api/config/resources/modelCatalog/default",
+				"/api/config/resources/modelCatalog/default?waitForReload=true",
 				r#"{"value":{"custom":{}}}"#,
 			),
 			("GET", "/api/config/resources", ""),
