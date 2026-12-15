@@ -5,12 +5,13 @@ pub mod decisions;
 pub mod detect;
 pub mod embeddings;
 pub mod gemini;
+pub mod generate_content;
+pub mod interactions;
 pub mod messages;
 pub mod rerank;
 pub mod responses;
 pub mod systemone;
 pub mod vertex;
-pub mod vertex_gemini;
 
 use agent_core::prelude::Strng;
 use agent_core::strng;
@@ -23,7 +24,7 @@ pub enum ChatRequest {
 	Messages(messages::Request),
 	Responses(responses::Request),
 	/// Native Gemini generateContent/streamGenerateContent body
-	Gemini(gemini::GenerateContentRequest),
+	GenerateContent(generate_content::GenerateContentRequest),
 }
 
 pub(crate) fn thinking_budget_for_anthropic_effort(effort: messages::typed::ThinkingEffort) -> u64 {

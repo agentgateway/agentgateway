@@ -1,5 +1,5 @@
-//! Wire DTOs for the Vertex native Gemini API (`:generateContent` /
-//! `:streamGenerateContent` / `:embedContent`).
+//! Complete wire DTOs for Google's `generateContent`, `streamGenerateContent` and `embedContent`,
+//! as the Gemini API and Vertex AI both serve them. Conversions build these.
 //!
 //! References:
 //! - <https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/inference>
@@ -73,11 +73,11 @@ impl Part {
 		let rest = match self {
 			Self::Text(p) => {
 				return p.thought_signature.as_ref().is_some_and(|s| !s.is_empty())
-					|| super::has_signature(&p.rest);
+					|| crate::types::has_signature(&p.rest);
 			},
 			Self::FunctionCall(p) => {
 				return p.thought_signature.as_ref().is_some_and(|s| !s.is_empty())
-					|| super::has_signature(&p.rest);
+					|| crate::types::has_signature(&p.rest);
 			},
 			Self::FunctionResponse(p) => &p.rest,
 			Self::InlineData(p) => &p.rest,
@@ -88,7 +88,7 @@ impl Part {
 			Self::ToolResponse(p) => &p.rest,
 			Self::Unknown(value) => value,
 		};
-		super::has_signature(rest)
+		crate::types::has_signature(rest)
 	}
 }
 
@@ -363,7 +363,7 @@ pub struct GenerateContentResponse {
 
 impl GenerateContentResponse {
 	pub fn finish_reasons(&self) -> Option<Vec<agent_core::strng::Strng>> {
-		super::finish_reasons(self.candidates.iter().map(|c| c.finish_reason.as_deref()))
+		crate::types::finish_reasons(self.candidates.iter().map(|c| c.finish_reason.as_deref()))
 	}
 }
 

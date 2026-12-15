@@ -5141,6 +5141,7 @@ async fn convert_llm_config(
 			LocalModelAIProvider::Builtin(LocalBuiltinModelAIProvider::Gemini) => {
 				AIProvider::Gemini(crate::llm::gemini::Provider {
 					model_override: model,
+					api: Default::default(),
 				})
 			},
 			LocalModelAIProvider::Builtin(LocalBuiltinModelAIProvider::Custom(custom_provider)) => {

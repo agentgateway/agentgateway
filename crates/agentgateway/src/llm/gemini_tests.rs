@@ -25,19 +25,22 @@ fn vertex_provider(region: Option<&str>, model: Option<&str>) -> AIProvider {
 fn gemini_provider(model: Option<&str>) -> AIProvider {
 	AIProvider::Gemini(gemini::Provider {
 		model_override: model.map(strng::new),
+		api: Default::default(),
 	})
 }
 
 /// What `process_gemini_request` hands to `setup_request` for a chat route: the upstream route
 /// type is `GenerateContent` (the provider format the native translation renders into) and the
-/// native render is signalled by `ProviderState::VertexGemini`.
+/// native render is signalled by `ProviderState::GeminiGenerateContent`.
 fn native_chat_request(model: &str, streaming: bool) -> LLMRequest {
 	LLMRequest {
-		input_format: InputFormat::Gemini,
+		input_format: InputFormat::GenerateContent,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: model.into(),
 		streaming,
-		provider_state: Some(ProviderState::VertexGemini),
+		provider_state: Some(ProviderState::GeminiGenerateContent {
+			namespaces: Default::default(),
+		}),
 		..Default::default()
 	}
 }
@@ -505,10 +508,10 @@ async fn generate_content_keeps_its_route_type_upstream() {
 			panic!("expected a forwarded request");
 		};
 		assert_eq!(upstream_route_type, RouteType::GenerateContent);
-		assert_eq!(llm_request.input_format, InputFormat::Gemini);
+		assert_eq!(llm_request.input_format, InputFormat::GenerateContent);
 		assert!(matches!(
 			llm_request.provider_state,
-			Some(ProviderState::VertexGemini)
+			Some(ProviderState::GeminiGenerateContent { .. })
 		));
 	}
 }
@@ -546,7 +549,7 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 	assert_eq!(upstream_route_type, RouteType::GenerateContent);
 	assert!(matches!(
 		llm_request.provider_state,
-		Some(ProviderState::VertexGemini)
+		Some(ProviderState::GeminiGenerateContent { .. })
 	));
 
 	provider
@@ -580,8 +583,8 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 
 #[test]
 fn gemini_input_formats_gate_the_policy_stack() {
-	assert!(InputFormat::Gemini.is_chat());
-	assert!(InputFormat::Gemini.supports_prompt_guard());
+	assert!(InputFormat::GenerateContent.is_chat());
+	assert!(InputFormat::GenerateContent.supports_prompt_guard());
 	// countTokens generates no tokens and has no prompt to rewrite, matching the Anthropic
 	// token-count route.
 	assert!(!InputFormat::GeminiCountTokens.is_chat());
@@ -972,7 +975,12 @@ fn a_client_alt_query_is_stripped_from_count_tokens() {
 
 fn native_translation() -> &'static crate::llm::ChatTranslation {
 	vertex_provider(None, None)
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(
+			InputFormat::GenerateContent,
+			"gemini-2.5-flash",
+			false,
+			None,
+		)
 		.expect("gemini inbound on a gemini upstream")
 }
 
@@ -988,6 +996,7 @@ fn non_streaming_response_is_forwarded_and_usage_extracted() {
 				model: "gemini-2.5-flash",
 				tool_name_map: None,
 				namespaces: None,
+				answered_calls: None,
 			},
 		)
 		.expect("response should parse");
@@ -1114,7 +1123,10 @@ async fn gemini_inbound_requires_a_gemini_upstream() {
 			.expect_err("Gemini inbound must not reach a non-Gemini upstream");
 		assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
 		let msg = err.to_string();
-		assert!(msg.contains("Gemini") && msg.contains(expected), "{msg}");
+		assert!(
+			msg.contains("GenerateContent") && msg.contains(expected),
+			"{msg}"
+		);
 	}
 }
 
@@ -1257,4 +1269,281 @@ async fn gemini_decisions_converts_both_client_formats() {
 			);
 		}
 	}
+}
+
+/// Streamed replies have no native translation yet, so streamed requests use the compat shim.
+#[rstest::rstest]
+#[case::messages(
+	InputFormat::Messages,
+	false,
+	r#"{"model":"gemini-3-flash","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}"#,
+	"/v1beta/models/gemini-3-flash:generateContent"
+)]
+#[case::responses(
+	InputFormat::Responses,
+	false,
+	r#"{"model":"gemini-3-flash","input":"hello"}"#,
+	"/v1beta/models/gemini-3-flash:generateContent"
+)]
+#[case::streamed_messages(
+	InputFormat::Messages,
+	true,
+	r#"{"model":"gemini-3-flash","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hello"}]}"#,
+	"/v1beta/openai/chat/completions"
+)]
+#[case::streamed_responses(
+	InputFormat::Responses,
+	true,
+	r#"{"model":"gemini-3-flash","stream":true,"input":"hello"}"#,
+	"/v1beta/openai/chat/completions"
+)]
+#[tokio::test]
+async fn buffered_chat_requests_use_native_gemini(
+	#[case] input: InputFormat,
+	#[case] streaming: bool,
+	#[case] body: &str,
+	#[case] path: &str,
+) {
+	let provider = AIProvider::Gemini(gemini::Provider {
+		model_override: None,
+		api: Default::default(),
+	});
+	let backend = backend_info(gemini::DEFAULT_HOST_STR);
+	let req = gemini_request("https://example.com/v1/chat", body);
+	let result = match input {
+		InputFormat::Messages => {
+			provider
+				.process_messages_request(&backend, None, req, false, &mut None, None)
+				.await
+		},
+		InputFormat::Responses => {
+			provider
+				.process_responses_request(&backend, None, req, false, &mut None, None)
+				.await
+		},
+		_ => unreachable!("only Messages and Responses are cases"),
+	};
+	let RequestResult::Success {
+		request: mut forwarded,
+		llm_request,
+		upstream_route_type,
+	} = result.expect("chat request should process")
+	else {
+		panic!("expected a forwarded request");
+	};
+	assert_eq!(
+		matches!(
+			llm_request.provider_state,
+			Some(ProviderState::GeminiGenerateContent { .. })
+		),
+		!streaming
+	);
+
+	provider
+		.setup_request(
+			&mut forwarded,
+			upstream_route_type,
+			Some(&llm_request),
+			None,
+			None,
+			false,
+			None,
+			None,
+		)
+		.expect("setup_request should succeed");
+	assert_eq!(forwarded.uri().path(), path);
+	if !streaming {
+		let body = forwarded.into_body().collect().await.unwrap().to_bytes();
+		let json: Value = serde_json::from_slice(&body).expect("forwarded body should be JSON");
+		assert_eq!(
+			json["contents"],
+			serde_json::json!([{"role": "user", "parts": [{"text": "hello"}]}])
+		);
+	}
+}
+
+// ── Interactions API ────────────────────────────────────────────────────────
+
+fn interactions_provider() -> AIProvider {
+	AIProvider::Gemini(gemini::Provider {
+		model_override: None,
+		api: gemini::GeminiApi::Interactions,
+	})
+}
+
+#[rstest::rstest]
+#[case::completions(
+	InputFormat::Completions,
+	r#"{"model":"gemini-3-flash","messages":[{"role":"user","content":"hello"}]}"#
+)]
+#[case::messages(
+	InputFormat::Messages,
+	r#"{"model":"gemini-3-flash","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}"#
+)]
+#[case::responses(
+	InputFormat::Responses,
+	r#"{"model":"gemini-3-flash","input":"hello"}"#
+)]
+#[tokio::test]
+async fn interactions_api_translates_chat_requests(#[case] input: InputFormat, #[case] body: &str) {
+	let provider = interactions_provider();
+	let backend = backend_info(gemini::DEFAULT_HOST_STR);
+	let req = gemini_request("https://example.com/v1/chat", body);
+	let result = match input {
+		InputFormat::Completions => {
+			provider
+				.process_completions_request(&backend, None, req, false, &mut None, None)
+				.await
+		},
+		InputFormat::Messages => {
+			provider
+				.process_messages_request(&backend, None, req, false, &mut None, None)
+				.await
+		},
+		InputFormat::Responses => {
+			provider
+				.process_responses_request(&backend, None, req, false, &mut None, None)
+				.await
+		},
+		_ => unreachable!("only chat formats are cases"),
+	};
+	let RequestResult::Success {
+		request: mut forwarded,
+		llm_request,
+		upstream_route_type,
+	} = result.expect("chat request should process")
+	else {
+		panic!("expected a forwarded request");
+	};
+	assert!(matches!(
+		llm_request.provider_state,
+		Some(ProviderState::GeminiInteractions { .. })
+	));
+
+	let mut auth = crate::http::tests_common::request(
+		"https://example.com/v1/chat",
+		::http::Method::POST,
+		&[("authorization", "Bearer AIzaTestKey123")],
+	);
+	provider
+		.set_required_fields(&mut auth, upstream_route_type, Some(&llm_request), None)
+		.unwrap();
+	assert_eq!(
+		auth.headers().get("x-goog-api-key").unwrap(),
+		"AIzaTestKey123"
+	);
+
+	provider
+		.setup_request(
+			&mut forwarded,
+			upstream_route_type,
+			Some(&llm_request),
+			None,
+			None,
+			false,
+			None,
+			None,
+		)
+		.expect("setup_request should succeed");
+	assert_eq!(forwarded.uri().path(), "/v1beta/interactions");
+	let body = forwarded.into_body().collect().await.unwrap().to_bytes();
+	let json: Value = serde_json::from_slice(&body).expect("forwarded body should be JSON");
+	assert_eq!(json["model"], "gemini-3-flash");
+	assert_eq!(
+		json["input"],
+		serde_json::json!([{"type": "user_input", "content": [{"type": "text", "text": "hello"}]}])
+	);
+	assert_eq!(json["store"], false);
+}
+
+#[tokio::test]
+async fn interactions_api_refuses_streamed_requests() {
+	let req = gemini_request(
+		"https://example.com/v1/chat/completions",
+		r#"{"model":"gemini-3-flash","stream":true,"messages":[{"role":"user","content":"hello"}]}"#,
+	);
+	let err = interactions_provider()
+		.process_completions_request(
+			&backend_info(gemini::DEFAULT_HOST_STR),
+			None,
+			req,
+			false,
+			&mut None,
+			None,
+		)
+		.await
+		.expect_err("a streamed request is refused");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err:?}");
+}
+
+#[test]
+fn interactions_api_keeps_native_gemini_passthrough() {
+	let translation = interactions_provider()
+		.chat_translation(InputFormat::GenerateContent, "gemini-3-flash", false, None)
+		.expect("native gemini still passes through");
+	assert_eq!(
+		translation.output,
+		crate::llm::ChatFormat::GeminiGenerateContent
+	);
+}
+
+#[rstest::rstest]
+#[case::completions(
+	InputFormat::Completions,
+	serde_json::json!({"content": "/choices/0/message/content", "finish": "/choices/0/finish_reason"}),
+	"stop"
+)]
+#[case::messages(
+	InputFormat::Messages,
+	serde_json::json!({"content": "/content/0/text", "finish": "/stop_reason"}),
+	"end_turn"
+)]
+#[case::responses(
+	InputFormat::Responses,
+	serde_json::json!({"content": "/output/0/content/0/text", "finish": "/status"}),
+	"completed"
+)]
+fn interactions_api_translates_buffered_replies(
+	#[case] input: InputFormat,
+	#[case] pointers: Value,
+	#[case] finish: &str,
+) {
+	let body = bytes::Bytes::from_static(
+		br#"{"id":"v1_abc","object":"interaction","status":"completed","model":"gemini-3-flash","steps":[{"type":"model_output","content":[{"type":"text","text":"hi"}]}],"usage":{"total_input_tokens":7,"total_output_tokens":23,"total_thought_tokens":49,"total_tokens":79}}"#,
+	);
+	let translation = interactions_provider()
+		.chat_translation(input, "gemini-3-flash", false, None)
+		.expect("chat formats translate to interactions");
+	assert_eq!(
+		translation.output,
+		crate::llm::ChatFormat::GeminiInteractions
+	);
+	let resp = translation
+		.render_response(
+			&body,
+			&crate::llm::ChatResponseContext {
+				model: "gemini-3-flash",
+				tool_name_map: None,
+				namespaces: None,
+				answered_calls: Some(&Default::default()),
+			},
+		)
+		.expect("reply should translate");
+
+	let llm = resp.to_llm_response(Default::default());
+	assert_eq!(llm.input_tokens, Some(7));
+	assert_eq!(llm.output_tokens, Some(72));
+	assert_eq!(llm.reasoning_tokens, Some(49));
+	assert_eq!(llm.response_id.as_deref(), Some("v1_abc"));
+	assert_eq!(llm.finish_reasons, Some(vec![strng::literal!("completed")]));
+
+	let out: Value = serde_json::from_slice(&resp.serialize().expect("serialize")).expect("JSON");
+	assert_eq!(
+		out.pointer(pointers["content"].as_str().unwrap()),
+		Some(&Value::from("hi"))
+	);
+	assert_eq!(
+		out.pointer(pointers["finish"].as_str().unwrap()),
+		Some(&Value::from(finish))
+	);
 }

@@ -23,7 +23,10 @@ pub mod tags {
 	/// Accepts OpenAI's Responses request format.
 	pub const OPENAI_RESPONSES: &str = "openai_responses";
 	/// Accepts Google's native Gemini request format.
-	pub const VERTEX_GEMINI: &str = "vertex_gemini";
+	/// The value is older than the name and catalog data matches on it.
+	pub const GEMINI_GENERATE_CONTENT: &str = "vertex_gemini";
+	/// Accepts Google's Gemini Interactions request format.
+	pub const GEMINI_INTERACTIONS: &str = "gemini_interactions";
 
 	// Anthropic thinking capabilities.
 

@@ -187,134 +187,264 @@ mod requests {
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
 			"basic",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"system_message",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"tools",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"server_tools",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"reasoning",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"metadata",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"structured-output",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, VERTEX, RESPONSES],
+			&[
+				ANTHROPIC,
+				COMPLETIONS,
+				BEDROCK,
+				VERTEX,
+				RESPONSES,
+				VERTEX_GEMINI,
+			],
 		),
 		(
 			"cache_control",
-			&[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES],
+			&[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES, VERTEX_GEMINI],
 		),
-		("speed-fast", &[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES]),
+		(
+			"speed-fast",
+			&[ANTHROPIC, COMPLETIONS, BEDROCK, RESPONSES, VERTEX_GEMINI],
+		),
 		(
 			"cache_control_dropped_blocks",
-			&[BEDROCK, COMPLETIONS, RESPONSES],
+			&[BEDROCK, COMPLETIONS, RESPONSES, VERTEX_GEMINI],
 		),
 		(
 			"cache_control_reasoning_prefix",
-			&[BEDROCK, COMPLETIONS, RESPONSES],
+			&[BEDROCK, COMPLETIONS, RESPONSES, VERTEX_GEMINI],
 		),
 		(
 			"cache_control_responses",
-			&[RESPONSES, BEDROCK, COMPLETIONS],
+			&[RESPONSES, BEDROCK, COMPLETIONS, VERTEX_GEMINI],
 		),
 		(
 			"cache_control_unsupported",
-			&[COMPLETIONS, RESPONSES, BEDROCK],
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
 		),
 		(
 			"cache_control_dropped_server_tools",
-			&[BEDROCK, COMPLETIONS, RESPONSES],
+			&[BEDROCK, COMPLETIONS, RESPONSES, VERTEX_GEMINI],
 		),
 		(
 			"system_message_mid_conversation",
-			&[BEDROCK, COMPLETIONS, RESPONSES],
+			&[BEDROCK, COMPLETIONS, RESPONSES, VERTEX_GEMINI],
 		),
 		(
 			"system_message_single_block",
-			&[COMPLETIONS, BEDROCK, RESPONSES],
+			&[COMPLETIONS, BEDROCK, RESPONSES, VERTEX_GEMINI],
 		),
-		("document_inline", &[BEDROCK, COMPLETIONS, RESPONSES]),
+		(
+			"document_inline",
+			&[BEDROCK, COMPLETIONS, RESPONSES, VERTEX_GEMINI],
+		),
 		(
 			"gpt_adaptive_thinking_with_tools",
-			&[COMPLETIONS, BEDROCK, RESPONSES],
+			&[COMPLETIONS, BEDROCK, RESPONSES, VERTEX_GEMINI],
 		),
 		(
 			"reasoning_unsupported_model",
-			&[COMPLETIONS, RESPONSES, BEDROCK],
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
 		),
-		("reasoning_replay", &[BEDROCK, COMPLETIONS, RESPONSES]),
+		(
+			"reasoning_replay",
+			&[BEDROCK, COMPLETIONS, RESPONSES, VERTEX_GEMINI],
+		),
 		(
 			"tool_history_without_tools",
-			&[BEDROCK, COMPLETIONS, RESPONSES],
+			&[BEDROCK, COMPLETIONS, RESPONSES, VERTEX_GEMINI],
 		),
-		("tool_reference", &[COMPLETIONS, BEDROCK, RESPONSES]),
+		(
+			"tool_reference",
+			&[COMPLETIONS, BEDROCK, RESPONSES, VERTEX_GEMINI],
+		),
 		(
 			"tool_result_unknown_part",
-			&[COMPLETIONS, BEDROCK, RESPONSES],
+			&[COMPLETIONS, BEDROCK, RESPONSES, VERTEX_GEMINI],
 		),
-		("responses_agent_subset", &[COMPLETIONS, RESPONSES, BEDROCK]),
+		(
+			"responses_agent_subset",
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
+		),
 		(
 			"tool_result_error",
-			&[COMPLETIONS, RESPONSES, BEDROCK_PROMPT_CACHING, BEDROCK],
+			&[
+				COMPLETIONS,
+				RESPONSES,
+				BEDROCK_PROMPT_CACHING,
+				BEDROCK,
+				VERTEX_GEMINI,
+			],
 		),
-		("citations", &[COMPLETIONS, RESPONSES, BEDROCK]),
-		("unknown_content", &[COMPLETIONS, RESPONSES, BEDROCK]),
-		("reasoning_enabled", &[COMPLETIONS, RESPONSES, BEDROCK]),
-		("stop_sequences", &[COMPLETIONS, RESPONSES, BEDROCK]),
-		("tool_result_empty", &[COMPLETIONS, RESPONSES, BEDROCK]),
-		("tool_result_image", &[COMPLETIONS, RESPONSES, BEDROCK]),
-		("document", &[ANTHROPIC, RESPONSES, BEDROCK, COMPLETIONS]),
+		(
+			"citations",
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"unknown_content",
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"reasoning_enabled",
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"stop_sequences",
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"tool_result_empty",
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"tool_result_image",
+			&[COMPLETIONS, RESPONSES, BEDROCK, VERTEX_GEMINI],
+		),
+		(
+			"document",
+			&[ANTHROPIC, RESPONSES, BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
 		(
 			"document_unsupported_source",
-			&[RESPONSES, BEDROCK, COMPLETIONS],
+			&[RESPONSES, BEDROCK, COMPLETIONS, VERTEX_GEMINI],
 		),
-		("history-edge-cases", &[BEDROCK]),
-		("async_tools", &[ANTHROPIC, RESPONSES, COMPLETIONS, BEDROCK]),
+		("history-edge-cases", &[BEDROCK, VERTEX_GEMINI]),
+		(
+			"async_tools",
+			&[ANTHROPIC, RESPONSES, COMPLETIONS, BEDROCK, VERTEX_GEMINI],
+		),
 	];
 	const RESPONSES_REQUESTS: &[(&str, &[&str])] = &[
-		("namespace-tools", &[ANTHROPIC, BEDROCK, GEMINI]),
-		("namespace-tools-long", &[BEDROCK, COMPLETIONS]),
-		("basic", &[ANTHROPIC, BEDROCK, GEMINI]),
-		("instructions", &[ANTHROPIC, BEDROCK, GEMINI]),
-		("input-list", &[ANTHROPIC, BEDROCK, GEMINI]),
-		("codex-assistant-history", &[ANTHROPIC, BEDROCK, GEMINI]),
-		("parallel-tool-call", &[ANTHROPIC, BEDROCK, GEMINI]),
-		("structured-output", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
-		("structured-output-json-object", &[BEDROCK, COMPLETIONS]),
-		("input-media", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
-		("input-images", &[COMPLETIONS]),
-		("cache_control", &[BEDROCK, GEMINI]),
+		(
+			"namespace-tools",
+			&[ANTHROPIC, BEDROCK, GEMINI, VERTEX_GEMINI],
+		),
+		(
+			"namespace-tools-long",
+			&[BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
+		("basic", &[ANTHROPIC, BEDROCK, GEMINI, VERTEX_GEMINI]),
+		("instructions", &[ANTHROPIC, BEDROCK, GEMINI, VERTEX_GEMINI]),
+		("input-list", &[ANTHROPIC, BEDROCK, GEMINI, VERTEX_GEMINI]),
+		(
+			"codex-assistant-history",
+			&[ANTHROPIC, BEDROCK, GEMINI, VERTEX_GEMINI],
+		),
+		(
+			"parallel-tool-call",
+			&[ANTHROPIC, BEDROCK, GEMINI, VERTEX_GEMINI],
+		),
+		(
+			"structured-output",
+			&[ANTHROPIC, BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
+		(
+			"structured-output-json-object",
+			&[BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
+		(
+			"input-media",
+			&[ANTHROPIC, BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
+		("input-images", &[COMPLETIONS, VERTEX_GEMINI]),
+		("cache_control", &[BEDROCK, GEMINI, VERTEX_GEMINI]),
 		(
 			"cache_control_tool_outputs",
 			&[ANTHROPIC, BEDROCK, COMPLETIONS],
 		),
-		("assistant-text-then-call", &[COMPLETIONS]),
-		("custom-tool-history", &[COMPLETIONS, BEDROCK]),
+		("assistant-text-then-call", &[COMPLETIONS, VERTEX_GEMINI]),
+		(
+			"custom-tool-history",
+			&[COMPLETIONS, BEDROCK, VERTEX_GEMINI],
+		),
 		(
 			"reasoning-effort-minimal",
-			&[ANTHROPIC, BEDROCK, COMPLETIONS],
+			&[ANTHROPIC, BEDROCK, COMPLETIONS, VERTEX_GEMINI],
 		),
-		("reasoning-effort-none", &[BEDROCK, COMPLETIONS]),
-		("system-roles", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
-		("tool-choice-dropped-tool", &[BEDROCK, COMPLETIONS]),
-		("history-edge-cases", &[BEDROCK]),
+		(
+			"reasoning-effort-none",
+			&[BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
+		(
+			"system-roles",
+			&[ANTHROPIC, BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
+		(
+			"tool-choice-dropped-tool",
+			&[BEDROCK, COMPLETIONS, VERTEX_GEMINI],
+		),
+		("history-edge-cases", &[BEDROCK, VERTEX_GEMINI]),
 		// Messages rejects the stored item reference and inline Office files in `history-edge-cases`.
 		("history-edge-cases-stateless", &[ANTHROPIC]),
-		("empty-tools", &[COMPLETIONS]),
-		("async_tools", &[BEDROCK, COMPLETIONS, GEMINI]),
+		("empty-tools", &[COMPLETIONS, VERTEX_GEMINI]),
+		(
+			"async_tools",
+			&[BEDROCK, COMPLETIONS, GEMINI, VERTEX_GEMINI],
+		),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, VERTEX]),
@@ -400,7 +530,7 @@ mod requests {
 						|i: &mut types::completions::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_completions::translate(&resolved)
+							conversion::generate_content::from_completions::translate(&resolved)
 						},
 					),
 					other => panic!("unsupported provider in COMPLETION_REQUESTS: {other}"),
@@ -509,6 +639,13 @@ mod requests {
 					RESPONSES => test_request(RESPONSES, &path, |i| {
 						conversion::responses::from_messages::translate(i)
 					}),
+					VERTEX_GEMINI => {
+						test_request(VERTEX_GEMINI, &path, |i: &mut types::messages::Request| {
+							let mut resolved = i.clone();
+							resolved.model = Some("gemini-2.5-pro".into());
+							conversion::generate_content::from_messages::translate(&resolved)
+						})
+					},
 					other => panic!("unsupported provider in MESSAGES_REQUESTS: {other}"),
 				}
 			}
@@ -541,6 +678,14 @@ mod requests {
 					provider @ (COMPLETIONS | GEMINI) => test_request(provider, &path, |i| {
 						conversion::openai_compat::from_responses::translate(i)
 					}),
+					VERTEX_GEMINI => {
+						test_request(VERTEX_GEMINI, &path, |i: &mut types::responses::Request| {
+							let mut resolved = i.clone();
+							resolved.model = Some("gemini-2.5-pro".into());
+							conversion::generate_content::from_responses::translate(&resolved)
+								.map(|(body, _)| body)
+						})
+					},
 					other => panic!("unsupported provider in RESPONSES_REQUESTS: {other}"),
 				}
 			}
@@ -769,15 +914,19 @@ mod requests {
 		// asserts the fidelity property itself.
 		for name in GEMINI_REQUESTS {
 			let path = format!("requests/gemini/{name}.json");
-			test_request(GEMINI_NATIVE, &path, |i: &mut types::gemini::Request| {
-				serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
-			});
+			test_request(
+				GEMINI_NATIVE,
+				&path,
+				|i: &mut types::generate_content::Request| {
+					serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
+				},
+			);
 		}
 
 		test_request(
 			GEMINI_NATIVE,
 			"requests/policies/gemini_with_system.json",
-			|i: &mut types::gemini::Request| {
+			|i: &mut types::generate_content::Request| {
 				apply_test_prompts_to(i);
 				serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
 			},
@@ -794,12 +943,13 @@ mod requests {
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");
 
-			let parsed: types::gemini::Request = serde_json::from_str(&input).expect("failed to parse");
+			let parsed: types::generate_content::Request =
+				serde_json::from_str(&input).expect("failed to parse");
 			let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
 			let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 			assert_eq!(round_tripped, expected, "{name}: passthrough lost content");
 
-			let reparsed: types::gemini::Request =
+			let reparsed: types::generate_content::Request =
 				serde_json::from_slice(&rendered).expect("failed to re-parse");
 			let rerendered = serde_json::to_vec(&reparsed.inner).expect("failed to re-render");
 			assert_eq!(
@@ -814,7 +964,7 @@ mod requests {
 	/// integer-valued JSON number comes back as a float. Both forms are valid proto3 JSON.
 	#[test]
 	fn gemini_request_normalizes_integer_valued_floats() {
-		let parsed: types::gemini::Request =
+		let parsed: types::generate_content::Request =
 			serde_json::from_value(json!({ "generationConfig": { "temperature": 1, "topK": 40 } }))
 				.expect("failed to parse");
 		let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
@@ -864,8 +1014,14 @@ mod requests {
 			"requests/responses/assistant-history.json",
 			"get-messages-responses",
 		);
-		extract::<types::gemini::Request>("requests/gemini/tools.json", "get-messages-gemini");
-		extract::<types::gemini::Request>("requests/gemini/image-inline.json", "get-messages-gemini");
+		extract::<types::generate_content::Request>(
+			"requests/gemini/tools.json",
+			"get-messages-gemini",
+		);
+		extract::<types::generate_content::Request>(
+			"requests/gemini/image-inline.json",
+			"get-messages-gemini",
+		);
 	}
 
 	#[test]
@@ -904,7 +1060,10 @@ mod requests {
 			"requests/responses/empty-message.json",
 			"get-messages-v2-responses",
 		);
-		extract::<types::gemini::Request>("requests/gemini/tools.json", "get-messages-v2-gemini");
+		extract::<types::generate_content::Request>(
+			"requests/gemini/tools.json",
+			"get-messages-v2-gemini",
+		);
 	}
 }
 
@@ -1124,6 +1283,8 @@ mod responses {
 	const RESPONSES_TO_DETECT: &str = "responses-detect";
 	const RESPONSES_TO_MESSAGES: &str = "responses-messages";
 	const VERTEX_GEMINI_TO_COMPLETIONS: &str = "vertex-gemini-completions";
+	const VERTEX_GEMINI_TO_MESSAGES: &str = "vertex-gemini-messages";
+	const VERTEX_GEMINI_TO_RESPONSES: &str = "vertex-gemini-responses";
 
 	const ALL_BEDROCK: &[&str] = &[
 		BEDROCK_TO_COMPLETIONS,
@@ -1622,11 +1783,17 @@ mod responses {
 		for name in VERTEX_GEMINI_RESPONSES {
 			let path = format!("response/vertex-gemini/{name}.json");
 			test_response(VERTEX_GEMINI_TO_COMPLETIONS, &path, |i| {
-				conversion::vertex_gemini::to_completions::translate_response(&i)
+				conversion::generate_content::to_completions::translate_response(&i)
+			});
+			test_response(VERTEX_GEMINI_TO_MESSAGES, &path, |i| {
+				conversion::generate_content::to_messages::translate_response(&i)
+			});
+			test_response(VERTEX_GEMINI_TO_RESPONSES, &path, |i| {
+				conversion::generate_content::to_responses::translate_response(&i, None)
 			});
 			// The same responses served to a native Gemini client: body untouched, usage extracted.
 			test_response(GEMINI_NATIVE, &path, |i| {
-				serde_json::from_slice::<types::gemini::Response>(&i)
+				serde_json::from_slice::<types::generate_content::Response>(&i)
 					.map(|e| Box::new(e) as Box<dyn ResponseType>)
 					.map_err(AIError::ResponseParsing)
 			});
@@ -1643,7 +1810,8 @@ mod responses {
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");
 
-			let parsed: types::gemini::Response = serde_json::from_str(&input).expect("failed to parse");
+			let parsed: types::generate_content::Response =
+				serde_json::from_str(&input).expect("failed to parse");
 			let rendered = ResponseType::serialize(&parsed).expect("failed to render");
 			let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 			assert_eq!(round_tripped, expected, "{name}: passthrough lost content");
@@ -1664,7 +1832,8 @@ mod responses {
 			.expect("object")
 			.shift_remove("candidates");
 
-		let parsed: types::gemini::Response = serde_json::from_str(&input).expect("failed to parse");
+		let parsed: types::generate_content::Response =
+			serde_json::from_str(&input).expect("failed to parse");
 		let rendered = ResponseType::serialize(&parsed).expect("failed to render");
 		let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 		assert_eq!(round_tripped, expected);
@@ -2317,7 +2486,7 @@ mod responses {
 				)
 			}),
 			VERTEX_GEMINI_TO_COMPLETIONS => response.map(|body| {
-				conversion::vertex_gemini::to_completions::translate_stream(
+				conversion::generate_content::to_completions::translate_stream(
 					body,
 					BUFFER_LIMIT,
 					strng::literal!("input-model"),
@@ -2832,7 +3001,7 @@ mod response_guardrails {
 	fn response_scopes() {
 		test_scopes::<types::completions::Response>("response/completions/guardrails.json");
 		test_scopes::<types::messages::Response>("response/anthropic/guardrails.json");
-		test_scopes::<types::gemini::Response>("response/vertex-gemini/guardrails.json");
+		test_scopes::<types::generate_content::Response>("response/vertex-gemini/guardrails.json");
 		test_scopes::<types::responses::Response>("response/responses/guardrails.json");
 	}
 }
@@ -2894,6 +3063,6 @@ mod request_text {
 		check::<types::completions::Request>("requests/completions");
 		check::<types::messages::Request>("requests/messages");
 		check::<types::responses::Request>("requests/responses");
-		check::<types::gemini::Request>("requests/gemini");
+		check::<types::generate_content::Request>("requests/gemini");
 	}
 }

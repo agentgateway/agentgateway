@@ -2164,6 +2164,7 @@ fn ai_provider_from_proto(
 		},
 		Some(provider::Provider::Gemini(gemini)) => AIProvider::Gemini(llm::gemini::Provider {
 			model_override: gemini.model.as_deref().map(strng::new),
+			api: Default::default(),
 		}),
 		Some(provider::Provider::Vertex(vertex)) => AIProvider::Vertex(llm::vertex::Provider {
 			model_override: vertex.model.as_deref().map(strng::new),
