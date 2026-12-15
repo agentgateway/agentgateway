@@ -238,7 +238,9 @@ info:
             "type": "tool_use",
             "id": "call_c",
             "name": "run_sql",
-            "input": "select 1"
+            "input": {
+              "input": "select 1"
+            }
           }
         ]
       },

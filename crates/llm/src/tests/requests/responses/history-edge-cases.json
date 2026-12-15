@@ -8,7 +8,8 @@
       "type": "function",
       "name": "lookup",
       "parameters": { "type": "object", "properties": { "q": { "type": "string" } } }
-    }
+    },
+    { "type": "function", "name": "get_time" }
   ],
   "input": [
     { "role": "system", "content": "case: system easy message" },

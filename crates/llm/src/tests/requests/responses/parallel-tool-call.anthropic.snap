@@ -67,7 +67,7 @@ info:
             "type": "tool_use",
             "id": "call_3",
             "name": "get_weather",
-            "input": "{\"location\":\"Bos"
+            "input": {}
           }
         ]
       },
@@ -109,6 +109,11 @@ info:
         "role": "user",
         "content": "How is the weather in Columbus and New York?"
       }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "input[3].arguments"
     ]
   }
 }
