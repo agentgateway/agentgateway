@@ -720,3 +720,35 @@ fn push_output_message(content: Vec<Value>, out: &mut Vec<RawInputItem>) {
 	item.insert("status".to_string(), Value::String("completed".to_string()));
 	out.push(RawInputItem::from_value(Value::Object(item)));
 }
+
+impl From<ir::OutputFormat> for responses::TextResponseFormatConfiguration {
+	fn from(value: ir::OutputFormat) -> Self {
+		match value {
+			ir::OutputFormat::JsonObject => Self::JsonObject,
+			ir::OutputFormat::JsonSchema {
+				name,
+				description,
+				schema,
+				strict,
+			} => Self::JsonSchema(responses::ResponseFormatJsonSchema {
+				description,
+				name: name.unwrap_or_else(|| "structured_output".to_string()),
+				schema,
+				// Responses defaults to strict schemas, which reject optional properties.
+				strict: Some(strict.unwrap_or(false)),
+			}),
+		}
+	}
+}
+
+impl From<ir::ToolChoice> for responses::ToolChoiceParam {
+	fn from(choice: ir::ToolChoice) -> Self {
+		match choice {
+			ir::ToolChoice::Auto => Self::Option(responses::ToolChoiceOptions::Auto),
+			ir::ToolChoice::Required => Self::Option(responses::ToolChoiceOptions::Required),
+			ir::ToolChoice::None => Self::Option(responses::ToolChoiceOptions::None),
+			ir::ToolChoice::Tool(name) => Self::Function(responses::ToolChoiceFunction { name }),
+			ir::ToolChoice::Custom(name) => Self::Custom(responses::ToolChoiceCustom { name }),
+		}
+	}
+}

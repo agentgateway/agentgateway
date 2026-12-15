@@ -142,7 +142,7 @@ impl ReadIntoIr<ir::Request> for responses::CreateResponse {
 			parallel_tool_calls,
 			cache: None,
 			speed: service_tier.as_ref().and_then(super::read_speed),
-			service_tier: service_tier.as_ref().map(super::enum_name),
+			service_tier: service_tier.as_ref().map(enum_name),
 		})
 	}
 }
@@ -691,5 +691,24 @@ fn read_output_format(format: responses::TextResponseFormatConfiguration) -> Opt
 			schema,
 			strict,
 		}),
+	}
+}
+
+fn enum_name(value: &impl serde::Serialize) -> String {
+	match serde_json::to_value(value) {
+		Ok(serde_json::Value::String(name)) => name,
+		Ok(serde_json::Value::Object(mut object)) => match object.remove("type") {
+			Some(serde_json::Value::String(name)) => name,
+			other => unreachable!("tagged enum without a type: {other:?}"),
+		},
+		other => unreachable!("not a named enum value: {other:?}"),
+	}
+}
+
+impl From<responses::PromptCacheBreakpointConfig> for ir::CacheMark {
+	fn from(breakpoint: responses::PromptCacheBreakpointConfig) -> Self {
+		Self {
+			ttl: breakpoint.ttl.map(|ttl| enum_name(&ttl)),
+		}
 	}
 }

@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use super::unsupported;
 use crate::conversion::ir::{
-	Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, ToolArguments, Usage,
+	self, Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, ToolArguments, Usage,
 };
 use crate::types::responses::typed as responses;
 use crate::{AIError, types};
@@ -160,5 +160,26 @@ pub fn read_incomplete_reason(reason: &str) -> Result<StopReason, AIError> {
 		Err(AIError::UnsupportedConversion(strng::format!(
 			"responses incomplete reason {reason:?} cannot be represented by messages"
 		)))
+	}
+}
+
+/// Token usage, with cached tokens still counted in `input_tokens`. Responses always sends a
+/// cached count, so zero says nothing and reads as unreported.
+impl From<&responses::ResponseUsage> for ir::Usage {
+	fn from(usage: &responses::ResponseUsage) -> Self {
+		let reported = |tokens: u64| (tokens > 0).then_some(tokens);
+		Self {
+			input_tokens: u64::from(usage.input_tokens),
+			output_tokens: u64::from(usage.output_tokens),
+			cache_read_tokens: reported(u64::from(usage.input_tokens_details.cached_tokens)),
+			cache_write_tokens: usage
+				.input_tokens_details
+				.cache_write_tokens
+				.and_then(|tokens| u64::try_from(tokens).ok())
+				.and_then(reported),
+			reasoning_tokens: reported(u64::from(usage.output_tokens_details.reasoning_tokens)),
+			input_audio_tokens: None,
+			output_audio_tokens: None,
+		}
 	}
 }
