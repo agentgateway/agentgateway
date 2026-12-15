@@ -1184,12 +1184,7 @@ impl LocalLLMModels {
 					&mut self.provider
 			{
 				for endpoint in provider.formats.iter_mut().filter_map(|f| f.path.as_mut()) {
-					let endpoint_path = endpoint
-						.split_once('?')
-						.map_or(endpoint.as_str(), |(p, _)| p);
-					if http::route::strip_path_prefix(endpoint_path, path).is_none() {
-						*endpoint = strng::format!("{path}/{}", endpoint.trim_start_matches('/'));
-					}
+					*endpoint = strng::format!("{path}/{}", endpoint.trim_start_matches('/'));
 				}
 			}
 		}

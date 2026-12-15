@@ -1115,7 +1115,7 @@ llm:
 		),
 		(RouteType::Rerank, "/v1/rerank", "/a/b/v2/rerank"),
 		(RouteType::Detect, "/v1/audio/speech", "/a/b/custom/tts"),
-		(RouteType::Messages, "/v1/messages", "/a/b/v1/messages"),
+		(RouteType::Messages, "/v1/messages", "/a/b/a/b/v1/messages"),
 		(
 			RouteType::Responses,
 			"/v1/responses",
