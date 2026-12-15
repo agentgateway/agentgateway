@@ -116,6 +116,7 @@ fn cross_app_access_endpoint(endpoint: Arc<SimpleBackendReference>) -> CrossAppA
 				client_secret: None,
 			},
 		},
+		additional_params: BTreeMap::new(),
 	}
 }
 
@@ -1862,6 +1863,85 @@ fn cross_app_access_from_proto_derives_oauth_chain(
 	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
 	assert_eq!(grant_redemption.scopes, ["read"]);
 	assert!(grant_redemption.resources.is_empty());
+}
+
+#[rstest]
+#[case::identity_provider("identityProvider")]
+#[case::resource_authorization_server("resourceAuthorizationServer")]
+fn cross_app_access_rejects_reserved_additional_param(#[case] endpoint: &str) {
+	let mut config = json!({
+		"identityProvider": {
+			"host": "idp.example.com:443",
+			"clientAuth": { "clientId": "gateway-at-idp", "method": "clientSecretPost" }
+		},
+		"resourceAuthorizationServer": {
+			"host": "chat.example.com:443",
+			"clientAuth": { "clientId": "gateway-at-chat", "method": "clientSecretPost" }
+		},
+		"audience": "https://chat.example.com/"
+	});
+	config[endpoint]["additionalParams"] = json!({ "assertion": "'x'" });
+	let auth: CrossAppAccessAuth = serde_json::from_value(config).unwrap();
+	let err = auth.validate_load().unwrap_err();
+	assert!(err.contains("reserved"), "got: {err}");
+}
+
+#[tokio::test]
+async fn cross_app_access_sends_additional_params_on_each_leg() {
+	let idp = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "id-jag-assertion",
+		"token_type": "N_A",
+		"issued_token_type": TOKEN_TYPE_ID_JAG,
+	})))
+	.await;
+	let resource_as = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "resource-access-token",
+		"token_type": "Bearer",
+	})))
+	.await;
+	let auth: CrossAppAccessAuth = serde_json::from_value(json!({
+		"identityProvider": {
+			"host": format!("http://{}/token", idp.address()),
+			"clientAuth": { "clientId": "gateway-at-idp", "method": "clientSecretPost" },
+			"additionalParams": { "tenant": "request.headers['x-tenant']" }
+		},
+		"resourceAuthorizationServer": {
+			"host": format!("http://{}/token", resource_as.address()),
+			"clientAuth": { "clientId": "gateway-at-resource", "method": "clientSecretPost" },
+			"additionalParams": { "workload": "request.headers['x-workload']" }
+		},
+		"audience": "https://resource-as.example"
+	}))
+	.unwrap();
+	auth.validate_load().unwrap();
+
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::CrossAppAccess(Box::new(auth)),
+	);
+	assert_eq!(backend_auth.cel_expressions().count(), 2);
+
+	let mut req = ::http::Request::builder()
+		.method(::http::Method::GET)
+		.uri("http://upstream/")
+		.header(::http::header::AUTHORIZATION, "Bearer id-token")
+		.header("x-tenant", "acme")
+		.header("x-workload", "ticket-bot")
+		.body(Body::empty())
+		.unwrap();
+	crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap();
+	assert_eq!(
+		req.headers()[::http::header::AUTHORIZATION],
+		"Bearer resource-access-token"
+	);
+
+	let idp_pairs = sent_form_params(&idp).await;
+	assert_eq!(idp_pairs["tenant"], "acme");
+	assert!(!idp_pairs.contains_key("workload"));
+	let resource_pairs = sent_form_params(&resource_as).await;
+	assert_eq!(resource_pairs["workload"], "ticket-bot");
+	assert!(!resource_pairs.contains_key("tenant"));
 }
 
 #[rstest]

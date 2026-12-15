@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use tracing::warn;
 
 #[cfg(feature = "schema")]
@@ -13,7 +16,7 @@ use crate::http::oauth::TOKEN_TYPE_ACCESS;
 use crate::types::agent::SimpleBackendReferenceWithPoliciesAndPath;
 use crate::types::agent_xds::{Diagnostics, authorization_location};
 use crate::types::proto::{ProtoError, agent};
-use crate::{apply, schema, schema_enum};
+use crate::{apply, cel, schema, schema_enum};
 
 const POLICY: GrantPolicy = GrantPolicy {
 	name: "crossAppAccess",
@@ -306,6 +309,10 @@ pub(super) struct CrossAppAccessEndpoint {
 	pub(super) path: String,
 	/// Client authentication used when calling the token endpoint.
 	pub(super) client_auth: OAuthClientAuth,
+	/// Extra form parameters appended to this endpoint's token request.
+	/// Values are CEL expressions evaluated against the incoming request.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub(super) additional_params: BTreeMap<String, Arc<cel::Expression>>,
 }
 
 impl CrossAppAccessEndpoint {
@@ -332,6 +339,7 @@ impl CrossAppAccessEndpoint {
 			target,
 			path,
 			client_auth,
+			additional_params,
 		} = endpoint;
 		let client_auth =
 			client_auth.ok_or_else(|| format!("cross app access {name} must have client auth"))?;
@@ -339,6 +347,7 @@ impl CrossAppAccessEndpoint {
 			target,
 			path,
 			client_auth,
+			additional_params,
 		})
 	}
 }
@@ -349,6 +358,7 @@ impl From<CrossAppAccessEndpoint> for GrantEndpoint {
 			target: endpoint.target,
 			path: endpoint.path,
 			client_auth: Some(endpoint.client_auth),
+			additional_params: endpoint.additional_params,
 		}
 	}
 }

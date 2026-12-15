@@ -13,6 +13,7 @@ use super::{
 	GrantRedemption, OAuthClientAuth, OAuthGrantType, OAuthTokenExchangeAuth, OAuthTokenType,
 	TokenSpec,
 };
+use crate::cel;
 use crate::http::auth::AuthorizationLocation;
 use crate::types::agent::{
 	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
@@ -94,6 +95,9 @@ pub(super) struct GrantEndpoint {
 	pub(super) target: SimpleBackendReferenceWithPoliciesAndPath,
 	pub(super) path: String,
 	pub(super) client_auth: Option<OAuthClientAuth>,
+	/// Extra form parameters for this endpoint's token request, as CEL expressions evaluated
+	/// against the incoming request.
+	pub(super) additional_params: BTreeMap<String, Arc<cel::Expression>>,
 }
 
 impl GrantEndpoint {
@@ -117,6 +121,8 @@ impl GrantEndpoint {
 			},
 			path: token_endpoint_path.unwrap_or_default(),
 			client_auth,
+			// Not carried over xDS yet.
+			additional_params: BTreeMap::new(),
 		})
 	}
 }
@@ -182,7 +188,7 @@ impl GrantChain {
 			resources: grant_resources,
 			requested_token_type: profile.requested_token_type(),
 			client_auth: issuer.client_auth,
-			additional_params: BTreeMap::new(),
+			additional_params: issuer.additional_params,
 			grant_redemption: Some(GrantRedemption {
 				profile,
 				target: redeemer.target,
@@ -191,7 +197,7 @@ impl GrantChain {
 				audiences: Vec::new(),
 				scopes: redemption_scopes,
 				resources: redemption_resources,
-				additional_params: BTreeMap::new(),
+				additional_params: redeemer.additional_params,
 			}),
 			authorization_location: AuthorizationLocation::default(),
 			cache,
@@ -221,11 +227,13 @@ impl GrantChain {
 				target: oauth.target.clone(),
 				path: oauth.path.clone(),
 				client_auth: oauth.client_auth.clone(),
+				additional_params: oauth.additional_params.clone(),
 			},
 			redeemer: GrantEndpoint {
 				target: redemption.target.clone(),
 				path: redemption.path.clone(),
 				client_auth: redemption.client_auth.clone(),
+				additional_params: redemption.additional_params.clone(),
 			},
 			audience,
 			resources: if profile.resources_on_redemption() {

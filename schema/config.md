@@ -7972,6 +7972,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth.assertionAudience`|string||
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
 |`<BackendAuth>.crossAppAccess.identityProvider.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
+|`<BackendAuth>.crossAppAccess.identityProvider.additionalParams`|object|Extra form parameters appended to this endpoint's token request.<br>Values are CEL expressions evaluated against the incoming request.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer`|object|Authorization server that redeems the grant for an access token.<br>Exactly one of service, host, or backend may be set.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.service`|object|Service reference. Service must be defined in the top level services list.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -7996,6 +7997,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth.assertionAudience`|string||
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
 |`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
+|`<BackendAuth>.crossAppAccess.resourceAuthorizationServer.additionalParams`|object|Extra form parameters appended to this endpoint's token request.<br>Values are CEL expressions evaluated against the incoming request.|
 |`<BackendAuth>.crossAppAccess.audience`|string|Grant audience, set to the resource authorization server's identifier.|
 |`<BackendAuth>.crossAppAccess.profile`|enum|Grant profile for the first exchange. Defaults to `idJag`.<br>Possible values: `idJag`, `identityChaining`.|
 |`<BackendAuth>.crossAppAccess.resources`|[]string|`resource` parameters naming the protected resource APIs. Sent to the identity provider for<br>`idJag`, and when redeeming the grant for `identityChaining`.|

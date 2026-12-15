@@ -5132,6 +5132,13 @@
         "clientAuth": {
           "description": "Client authentication used when calling the token endpoint.",
           "$ref": "#/$defs/OAuthClientAuth"
+        },
+        "additionalParams": {
+          "description": "Extra form parameters appended to this endpoint's token request.\nValues are CEL expressions evaluated against the incoming request.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          }
         }
       },
       "unevaluatedProperties": false,

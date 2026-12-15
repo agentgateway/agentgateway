@@ -391,6 +391,12 @@ impl OAuthTokenExchangeAuth {
 					.and_then(|actor| actor.source.expression()),
 			)
 			.chain(self.additional_params.values().map(Arc::as_ref))
+			.chain(
+				self
+					.grant_redemption
+					.iter()
+					.flat_map(|redemption| redemption.additional_params.values().map(Arc::as_ref)),
+			)
 	}
 
 	/// Evaluate the configured `additional_params` CEL expressions against the
