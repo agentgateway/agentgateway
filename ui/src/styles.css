@@ -1680,6 +1680,16 @@ details summary {
 	margin-bottom: 14px;
 }
 
+.oidc-discovery {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	color: var(--muted);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
 .oidc-source {
 	display: flex;
 	flex-direction: column;
@@ -4509,6 +4519,12 @@ textarea {
 	background: var(--accent-soft);
 }
 
+.cors-credentials .config-option-row {
+	align-items: center;
+	min-height: 37px;
+	padding-block: 6px;
+}
+
 .policy-field-list {
 	display: flex;
 	flex-direction: column;
@@ -4522,6 +4538,16 @@ textarea {
 	color: var(--muted);
 }
 
+.policy-field-actions,
+.suggestion-row.inline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 14px;
+	font-size: 12px;
+}
+
+.suggestion-row.inline .ant-btn-link,
 .policy-field-list .ant-btn-link {
 	padding-inline: 0;
 }
@@ -4540,7 +4566,7 @@ textarea {
 	}
 }
 
-.policy-field-row.remove {
+.policy-field-row.single {
 	grid-template-columns: minmax(0, 1fr) auto;
 }
 
@@ -4549,7 +4575,7 @@ textarea {
 		grid-template-columns: minmax(0, 1fr) auto;
 	}
 
-	.policy-field-row:not(.remove) > :last-child {
+	.policy-field-row:not(.single) > :last-child {
 		grid-column: 2;
 		grid-row: 1 / 3;
 	}
@@ -6529,6 +6555,19 @@ textarea {
 	padding: 0 16px 16px;
 }
 
+.advanced-signing {
+	margin-bottom: 8px;
+}
+
+.advanced-signing .policy-form-section-header h4 {
+	margin-bottom: 0;
+	font-weight: 400;
+}
+
+.advanced-signing > .policy-form-section-body {
+	padding-top: 10px;
+}
+
 .guardrail-summary-card .ant-collapse {
 	margin-top: 8px;
 }
@@ -6708,6 +6747,24 @@ textarea {
 	color: var(--text);
 	font-family: var(--mono);
 	font-size: 12px;
+}
+
+.multiline-secret {
+	display: grid;
+	gap: 8px;
+}
+
+.auth-steps .model-step:last-child,
+.auth-steps .field {
+	margin-bottom: 0;
+}
+
+.auth-steps .model-step-summary {
+	display: block;
+	max-width: 50%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .model-step {

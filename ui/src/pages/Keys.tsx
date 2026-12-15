@@ -23,7 +23,6 @@ import type { BudgetStatus, BudgetStatusResponse } from '@/api/budgetsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
-import { EnumSelector } from '@/components/EnumSelector';
 import {
 	ConfirmDialog,
 	Drawer,
@@ -54,6 +53,7 @@ import {
 	useUpsertConfigResource,
 	useUpsertPolicyResource
 } from '@/hooks';
+import { ValidationMode } from '@/policies/AuthenticationFields';
 import {
 	authorizationLocationFrom,
 	authorizationLocationToValue,
@@ -612,22 +612,11 @@ function PolicyControls(props: {
 }) {
 	return (
 		<div className="policy-controls api-key-policy-controls">
-			<FieldGroup
-				label="Validation mode"
-				tooltip={props.help.field<LlmApiKeyPolicy>(
-					'LocalAPIKeys',
-					'mode',
-					'Controls whether incoming requests must present a configured virtual API key.'
-				)}
-			>
-				<EnumSelector
-					ariaLabel="Validation mode"
-					value={props.mode}
-					schema={props.help.fieldNode<LlmApiKeyPolicy>('LocalAPIKeys', 'mode')}
-					labels={{ strict: 'Strict', optional: 'Optional', permissive: 'Permissive' }}
-					onChange={value => props.onModeChange(value as 'strict' | 'optional' | 'permissive')}
-				/>
-			</FieldGroup>
+			<ValidationMode
+				value={props.mode}
+				onChange={props.onModeChange}
+				tooltip={props.help.field<LlmApiKeyPolicy>('LocalAPIKeys', 'mode')}
+			/>
 			<CredentialLocationSetting
 				help={props.help}
 				value={props.location}

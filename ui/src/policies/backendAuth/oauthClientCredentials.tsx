@@ -1,5 +1,6 @@
 import { KeyRound, Send, Server } from 'lucide-react';
 
+import { Audiences, audienceValues } from '@/policies/AuthenticationFields';
 import {
 	type AuthorizationLocationDraft,
 	authorizationLocationFrom,
@@ -65,7 +66,7 @@ export function oauthClientCredentialsDraftToValue(draft: OAuthClientCredentials
 		cleanEmpty({
 			...endpointDraftToValue(draft.endpoint),
 			clientAuth: clientAuthDraftToValue(draft.clientAuth),
-			audiences: draft.audiences,
+			audiences: audienceValues(draft.audiences),
 			scopes: draft.scopes,
 			resources: draft.resources,
 			additionalParams: Object.keys(draft.additionalParams).length
@@ -121,8 +122,7 @@ export function OAuthClientCredentialsFields(props: {
 					placeholder="read:data"
 					onChange={scopes => patch({ scopes })}
 				/>
-				<ListEditor
-					label="Audiences"
+				<Audiences
 					tooltip={tip('audiences')}
 					values={draft.audiences}
 					placeholder="https://api.example.com"

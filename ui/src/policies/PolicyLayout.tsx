@@ -30,16 +30,15 @@ export function CollapsiblePolicySection(props: {
 	children: ReactNode;
 	defaultOpen?: boolean;
 	summary?: ReactNode;
+	className?: string;
 	bodyClassName?: string;
 }) {
 	const [open, setOpen] = useState(Boolean(props.defaultOpen));
 	return (
 		<section
-			className={
-				open
-					? 'policy-form-section transform-section open'
-					: 'policy-form-section transform-section'
-			}
+			className={['policy-form-section transform-section', open && 'open', props.className]
+				.filter(Boolean)
+				.join(' ')}
 		>
 			<Button
 				className="policy-form-section-header transform-section-toggle"

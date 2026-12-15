@@ -1,4 +1,5 @@
 import { Input, InputNumber } from 'antd';
+import { SlidersHorizontal } from 'lucide-react';
 
 import { EnumSelector } from '@/components/EnumSelector';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
@@ -15,6 +16,7 @@ import {
 	secretFrom,
 	secretToValue
 } from '@/policies/backendAuth/common';
+import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { isRecord } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -94,10 +96,13 @@ export function EndpointFields(props: {
 type ClientAuthMethod = 'none' | 'clientSecretBasic' | 'clientSecretPost' | 'privateKeyJwt';
 const signingAlgs = ['RS256', 'RS384', 'RS512', 'PS256', 'ES256', 'ES384'] as const;
 
-export type ClientAuthDraft = {
+export type ClientAuthDraft = PrivateKeyJwtDraft & {
 	method: ClientAuthMethod;
 	clientId: string;
 	clientSecret: SecretDraft;
+};
+
+export type PrivateKeyJwtDraft = {
 	signingKey: SecretDraft;
 	alg: (typeof signingAlgs)[number];
 	kid: string;
@@ -121,6 +126,13 @@ export function clientAuthDraftFrom(
 		method,
 		clientId: str(auth?.clientId),
 		clientSecret: secretFrom(auth?.clientSecret),
+		...privateKeyJwtFrom(auth)
+	};
+}
+
+export function privateKeyJwtFrom(value: unknown): PrivateKeyJwtDraft {
+	const auth = isRecord(value) ? value : undefined;
+	return {
 		signingKey: secretFrom(auth?.signingKey),
 		alg: signingAlgs.find(alg => alg === auth?.alg) ?? 'RS256',
 		kid: str(auth?.kid),
@@ -137,19 +149,21 @@ export function clientAuthDraftToValue(draft: ClientAuthDraft) {
 	if (draft.method === 'none') return undefined;
 	const clientId = draft.clientId.trim();
 	if (draft.method === 'privateKeyJwt') {
-		const certificate = secretToValue(draft.certificate);
-		return {
-			method: draft.method,
-			clientId,
-			signingKey: secretToValue(draft.signingKey),
-			alg: draft.alg,
-			kid: draft.kid.trim(),
-			assertionAudience: draft.assertionAudience.trim(),
-			certificate,
-			certificateHeader: certificate ? draft.certificateHeader : undefined
-		};
+		return { method: draft.method, clientId, ...privateKeyJwtToValue(draft) };
 	}
 	return { method: draft.method, clientId, clientSecret: secretToValue(draft.clientSecret) };
+}
+
+export function privateKeyJwtToValue(draft: PrivateKeyJwtDraft) {
+	const certificate = secretToValue(draft.certificate);
+	return {
+		signingKey: secretToValue(draft.signingKey),
+		alg: draft.alg,
+		kid: draft.kid.trim(),
+		assertionAudience: draft.assertionAudience.trim(),
+		certificate,
+		certificateHeader: certificate ? draft.certificateHeader : undefined
+	};
 }
 
 export function ClientAuthFields(props: {
@@ -231,62 +245,87 @@ export function ClientAuthFields(props: {
 				/>
 			) : null}
 			{draft.method === 'privateKeyJwt' ? (
-				<>
-					<SecretField
-						label="Signing key"
-						path={`${at}.signingKey`}
-						value={draft.signingKey}
-						onChange={signingKey => patch({ signingKey })}
-						placeholder={'-----BEGIN PRIVATE KEY-----\n...'}
-						filePlaceholder="/etc/agentgateway/client-key.pem"
-						multiline
-						missing={!secretToValue(draft.signingKey)}
-					/>
-					<div className="form-grid">
-						<Field label="Algorithm">
-							<EnumSelector
-								ariaLabel="Client assertion algorithm"
-								value={draft.alg}
-								options={signingAlgs.map(alg => ({ value: alg, label: alg }))}
-								onChange={alg => patch({ alg })}
-							/>
-						</Field>
-						<Field label="Key ID" path={`${at}.kid`}>
-							<Input value={draft.kid} onChange={event => patch({ kid: event.target.value })} />
-						</Field>
-					</div>
-					<Field label="Assertion audience" path={`${at}.assertionAudience`}>
-						<Input
-							value={draft.assertionAudience}
-							onChange={event => patch({ assertionAudience: event.target.value })}
-							placeholder="https://idp.example.com/oauth2/token"
+				<PrivateKeyJwtFields value={draft} at={at} onChange={patch} />
+			) : null}
+		</>
+	);
+}
+
+export function PrivateKeyJwtFields(props: {
+	value: PrivateKeyJwtDraft;
+	at: string;
+	onChange: (value: PrivateKeyJwtDraft) => void;
+}) {
+	const { value: draft, at } = props;
+	const patch = (next: Partial<PrivateKeyJwtDraft>) => props.onChange({ ...draft, ...next });
+	return (
+		<>
+			<SecretField
+				label="Signing key"
+				path={`${at}.signingKey`}
+				value={draft.signingKey}
+				onChange={signingKey => patch({ signingKey })}
+				placeholder={'-----BEGIN PRIVATE KEY-----\n...'}
+				filePlaceholder="/etc/agentgateway/client-key.pem"
+				multiline
+				missing={!secretToValue(draft.signingKey)}
+			/>
+			<CollapsiblePolicySection
+				icon={<SlidersHorizontal size={17} />}
+				className="advanced-signing"
+				title="Advanced signing settings"
+				summary={draft.alg}
+				defaultOpen={Boolean(
+					draft.alg !== 'RS256' ||
+						draft.kid ||
+						draft.assertionAudience ||
+						secretToValue(draft.certificate)
+				)}
+			>
+				<div className="form-grid">
+					<Field label="Algorithm">
+						<EnumSelector
+							ariaLabel="Client assertion algorithm"
+							value={draft.alg}
+							options={signingAlgs.map(alg => ({ value: alg, label: alg }))}
+							onChange={alg => patch({ alg })}
 						/>
 					</Field>
-					<SecretField
-						label="Certificate"
-						path={`${at}.certificate`}
-						hint="Optional PEM chain, leaf first, for endpoints that verify it."
-						value={draft.certificate}
-						onChange={certificate => patch({ certificate })}
-						placeholder={'-----BEGIN CERTIFICATE-----\n...'}
-						filePlaceholder="/etc/agentgateway/client-cert.pem"
-						multiline
+					<Field label="Key ID" path={`${at}.kid`}>
+						<Input value={draft.kid} onChange={event => patch({ kid: event.target.value })} />
+					</Field>
+				</div>
+				<Field label="Assertion audience" path={`${at}.assertionAudience`}>
+					<Input
+						value={draft.assertionAudience}
+						onChange={event => patch({ assertionAudience: event.target.value })}
+						placeholder="https://idp.example.com/oauth2/token"
 					/>
-					{secretToValue(draft.certificate) ? (
-						<FieldGroup label="Certificate header">
-							<SegmentedControl<ClientAuthDraft['certificateHeader']>
-								ariaLabel="Certificate header"
-								value={draft.certificateHeader}
-								options={[
-									{ value: 'x5c', label: 'x5c', description: 'Certificate chain' },
-									{ value: 'x5t#S256', label: 'x5t#S256', description: 'Thumbprint' }
-								]}
-								onChange={certificateHeader => patch({ certificateHeader })}
-							/>
-						</FieldGroup>
-					) : null}
-				</>
-			) : null}
+				</Field>
+				<SecretField
+					label="Certificate"
+					path={`${at}.certificate`}
+					hint="PEM certificate chain, leaf first."
+					value={draft.certificate}
+					onChange={certificate => patch({ certificate })}
+					placeholder={'-----BEGIN CERTIFICATE-----\n...'}
+					filePlaceholder="/etc/agentgateway/client-cert.pem"
+					multiline
+				/>
+				{secretToValue(draft.certificate) ? (
+					<FieldGroup label="Certificate header">
+						<SegmentedControl<PrivateKeyJwtDraft['certificateHeader']>
+							ariaLabel="Certificate header"
+							value={draft.certificateHeader}
+							options={[
+								{ value: 'x5c', label: 'x5c', description: 'Certificate chain' },
+								{ value: 'x5t#S256', label: 'x5t#S256', description: 'Thumbprint' }
+							]}
+							onChange={certificateHeader => patch({ certificateHeader })}
+						/>
+					</FieldGroup>
+				) : null}
+			</CollapsiblePolicySection>
 		</>
 	);
 }

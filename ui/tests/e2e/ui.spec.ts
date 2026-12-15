@@ -1961,7 +1961,7 @@ test('MCP playground without servers keeps the endpoint URL field', async ({ pag
 });
 
 test('edits top-level MCP policies', async ({ page }) => {
-	const gateway = await mockGateway(page, emptyConfig());
+	const gateway = await mockGateway(page, { ...emptyConfig(), mcp: { targets: [], policies: {} } });
 	await page.goto('/mcp/policies');
 
 	await page.getByRole('button', { name: /CORS/ }).click();

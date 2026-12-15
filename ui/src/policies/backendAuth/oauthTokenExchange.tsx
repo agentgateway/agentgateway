@@ -2,6 +2,7 @@ import { Input } from 'antd';
 import { KeyRound, Send, Server } from 'lucide-react';
 
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { Audiences, audienceValues } from '@/policies/AuthenticationFields';
 import {
 	type AuthorizationLocationDraft,
 	authorizationLocationFrom,
@@ -99,7 +100,7 @@ export function oauthTokenExchangeDraftToValue(draft: OAuthTokenExchangeDraft): 
 							enforceMayAct: draft.enforceMayAct || undefined
 						}
 					: undefined,
-			audiences: draft.audiences,
+			audiences: audienceValues(draft.audiences),
 			scopes: draft.scopes,
 			resources: draft.resources,
 			requestedTokenType: exchange ? draft.requestedTokenType.trim() : undefined,
@@ -200,8 +201,7 @@ export function OAuthTokenExchangeFields(props: {
 						/>
 					</>
 				) : null}
-				<ListEditor
-					label="Audiences"
+				<Audiences
 					tooltip={tip('audiences')}
 					values={draft.audiences}
 					placeholder="https://api.example.com"

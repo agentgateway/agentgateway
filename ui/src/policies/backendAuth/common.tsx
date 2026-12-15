@@ -1,8 +1,9 @@
 import { Input } from 'antd';
 import { Cloud, FileText, KeyRound } from 'lucide-react';
+import { useRef } from 'react';
 
-import { FieldGroup } from '@/components/Primitives';
-import { SourcedInput, SourceMenu, type SourceOption } from '@/components/SourcedInput';
+import { FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { SourcedInput, type SourceOption } from '@/components/SourcedInput';
 import type { FileOrInline } from '@/gateway-config';
 import { isRecord } from '@/policies/policyUtils';
 
@@ -37,7 +38,11 @@ export function SecretField(props: {
 	defaultLabel?: string;
 }) {
 	const set = (value: string) => props.onChange({ ...props.value, value });
-	const setMode = (mode: SecretDraft['mode']) => props.onChange({ ...props.value, mode });
+	const drafts = useRef({ inline: '', file: '', default: '' });
+	const setMode = (mode: SecretDraft['mode']) => {
+		drafts.current[props.value.mode] = props.value.value;
+		props.onChange({ mode, value: drafts.current[mode] });
+	};
 	const options: SourceOption<SecretDraft['mode']>[] = [
 		...(props.defaultLabel
 			? [
@@ -53,7 +58,7 @@ export function SecretField(props: {
 			: []),
 		{
 			value: 'inline',
-			label: 'Value',
+			label: props.multiline ? 'Inline' : 'Value',
 			description: 'Enter the value',
 			icon: <KeyRound size={14} />,
 			placeholder: props.placeholder,
@@ -71,26 +76,37 @@ export function SecretField(props: {
 		<FieldGroup
 			label={props.label}
 			tooltip={props.tooltip}
-			hint={props.hint}
+			hint={props.multiline && props.value.mode !== 'inline' ? undefined : props.hint}
 			path={props.path}
 			missing={props.missing}
 		>
-			{props.multiline && props.value.mode === 'inline' ? (
-				<div className="policy-editor-stack compact">
-					<SourceMenu
+			{props.multiline ? (
+				<div className="multiline-secret">
+					<SegmentedControl<SecretDraft['mode']>
 						ariaLabel={`${props.label} source`}
 						value={props.value.mode}
-						options={options}
+						options={options.map(({ value, label }) => ({ value, label }))}
 						onChange={setMode}
 					/>
-					<Input.TextArea
-						aria-label={props.label}
-						className="mono-input"
-						autoSize={{ minRows: 3, maxRows: 10 }}
-						value={props.value.value}
-						onChange={event => set(event.target.value)}
-						placeholder={props.placeholder}
-					/>
+					{props.value.mode === 'default' ? (
+						<span>{props.defaultLabel}</span>
+					) : props.value.mode === 'file' ? (
+						<Input
+							aria-label={props.label}
+							value={props.value.value}
+							onChange={event => set(event.target.value)}
+							placeholder={props.filePlaceholder ?? '/etc/agentgateway/secret'}
+						/>
+					) : (
+						<Input.TextArea
+							aria-label={props.label}
+							className="mono-input"
+							autoSize={{ minRows: 3, maxRows: 10 }}
+							value={props.value.value}
+							onChange={event => set(event.target.value)}
+							placeholder={props.placeholder}
+						/>
+					)}
 				</div>
 			) : (
 				<SourcedInput
