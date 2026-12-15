@@ -279,7 +279,6 @@ function CustomPolicyEditor(
 					<AuthorizationPolicyEditor
 						formId={props.formId}
 						authorization={props.policyValue as AuthorizationDraft | null | undefined}
-						saving={props.saving}
 						onSave={props.onSave}
 					/>
 				) : props.customEditor === 'backendAuth' ? (
@@ -375,7 +374,6 @@ function CustomPolicyEditor(
 						formId={props.formId}
 						authorization={props.policyValue as AuthorizationDraft | null | undefined}
 						newRuleExpression={'mcp.tool.name == "get_weather"'}
-						saving={props.saving}
 						onSave={props.onSave}
 					/>
 				) : props.customEditor === 'mcpGuardrails' ? (

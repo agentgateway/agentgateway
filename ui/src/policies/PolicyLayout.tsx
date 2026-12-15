@@ -26,7 +26,7 @@ export function PolicySection(props: {
 export function CollapsiblePolicySection(props: {
 	icon: ReactNode;
 	title: string;
-	description: string;
+	description?: string;
 	children: ReactNode;
 	defaultOpen?: boolean;
 	summary?: ReactNode;
@@ -50,7 +50,7 @@ export function CollapsiblePolicySection(props: {
 				<span className="policy-form-section-icon">{props.icon}</span>
 				<div>
 					<h4>{props.title}</h4>
-					<p>{props.description}</p>
+					{props.description ? <p>{props.description}</p> : null}
 				</div>
 				{props.summary != null ? (
 					<span className="policy-form-section-summary">{props.summary}</span>

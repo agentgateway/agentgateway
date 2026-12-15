@@ -2,9 +2,8 @@ import { Checkbox, InputNumber } from 'antd';
 
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
-import type { HeaderModifier, PromptCachingConfig } from '@/gateway-config';
-import { ListEditor } from '@/policies/ListEditor';
-import { KeyValueEditor } from '@/policies/PolicyFormControls';
+import type { PromptCachingConfig } from '@/gateway-config';
+import type { HeaderRow } from '@/policies/TransformationFields';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { LlmModel } from '@/types';
 
@@ -24,41 +23,6 @@ export function YamlMappingEditor(props: {
 				placeholder={props.placeholder}
 			/>
 		</FieldGroup>
-	);
-}
-
-export function HeaderModifierEditor(props: {
-	value: LlmModel['requestHeaders'] | LlmModel['responseHeaders'] | null | undefined;
-	help: SchemaHelp;
-	onChange: (value: LlmModel['requestHeaders'] | null) => void;
-}) {
-	const value = props.value ?? {};
-	return (
-		<div className="policy-editor-stack compact">
-			<KeyValueEditor
-				label="Add headers"
-				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'add')}
-				values={value.add ?? {}}
-				keyPlaceholder="x-header"
-				valuePlaceholder="value"
-				onChange={add => props.onChange({ ...value, add })}
-			/>
-			<KeyValueEditor
-				label="Set headers"
-				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'set')}
-				values={value.set ?? {}}
-				keyPlaceholder="x-header"
-				valuePlaceholder="value"
-				onChange={set => props.onChange({ ...value, set })}
-			/>
-			<ListEditor
-				label="Remove headers"
-				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'remove')}
-				values={value.remove ?? []}
-				placeholder="x-header"
-				onChange={remove => props.onChange({ ...value, remove })}
-			/>
-		</div>
 	);
 }
 
@@ -124,7 +88,7 @@ export function PromptCachingEditor(props: {
 }
 
 export function healthSummary(health: LlmModel['health'] | null | undefined) {
-	if (!health) return 'No health policy configured';
+	if (!health) return;
 	const parts = [
 		health.unhealthyExpression ? 'custom expression' : null,
 		health.eviction?.duration ? `evict ${health.eviction.duration}` : null,
@@ -133,20 +97,14 @@ export function healthSummary(health: LlmModel['health'] | null | undefined) {
 	return parts.join(', ') || 'Default unhealthy detection configured';
 }
 
-export function headerModifierSummary(
-	value: LlmModel['requestHeaders'] | LlmModel['responseHeaders'] | null | undefined,
-	label: 'request' | 'response'
-) {
-	const count =
-		Object.keys(value?.add ?? {}).length +
-		Object.keys(value?.set ?? {}).length +
-		(value?.remove?.length ?? 0);
-	if (count === 0) return `No ${label} header changes configured`;
+export function headerModifierSummary(rows: HeaderRow[]) {
+	const count = rows.filter(row => row.name.trim()).length;
+	if (!count) return;
 	return `${count} ${count === 1 ? 'header change' : 'header changes'} configured`;
 }
 
 export function promptCachingSummary(value: LlmModel['promptCaching'] | null | undefined) {
-	if (!value) return 'No prompt caching configured';
+	if (!value) return;
 	const scopes = [
 		value.cacheSystem ? 'system' : null,
 		value.cacheMessages ? 'messages' : null,

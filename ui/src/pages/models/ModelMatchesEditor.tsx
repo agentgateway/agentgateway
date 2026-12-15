@@ -16,7 +16,9 @@ export function ModelMatchesEditor(props: {
 	matches: ModelMatches;
 	onChange: (matches: ModelMatches) => void;
 }) {
-	const matches = props.matches;
+	const matches: ModelMatches = props.matches.length
+		? props.matches
+		: [{ headers: [{ name: '', value: { exact: '' } }] }];
 	const rows = useRowKeys(matches.length);
 
 	function updateMatch(index: number, match: ModelMatch) {
@@ -37,7 +39,7 @@ export function ModelMatchesEditor(props: {
 				props.onChange([...matches, { headers: [{ name: '', value: { exact: '' } }] }])
 			}
 		>
-			{matches.length ? 'Add group' : 'Add header'}
+			Add group
 		</Button>
 	);
 
@@ -46,20 +48,19 @@ export function ModelMatchesEditor(props: {
 			icon={<ListFilter size={17} />}
 			title="Matches"
 			description="Requests must match every header in at least one group."
-			defaultOpen={matches.length > 0}
-			bodyClassName="model-matches"
+			defaultOpen={props.matches.length > 0}
+			bodyClassName="policy-field-list"
 		>
-			{matches.length
-				? matches.map((match, index) => (
-						<MatchGroup
-							key={rows.keys[index]}
-							match={match}
-							onChange={next => updateMatch(index, next)}
-							onRemove={() => removeMatch(index)}
-							addGroup={index === matches.length - 1 ? addGroup : null}
-						/>
-					))
-				: addGroup}
+			{matches.map((match, index) => (
+				<MatchGroup
+					key={rows.keys[index]}
+					match={match}
+					placeholder={!props.matches.length}
+					onChange={next => updateMatch(index, next)}
+					onRemove={() => removeMatch(index)}
+					addGroup={index === matches.length - 1 ? addGroup : null}
+				/>
+			))}
 		</CollapsiblePolicySection>
 	);
 }
@@ -75,6 +76,7 @@ export function normalizeMatches(matches: LlmModel['matches'] | null | undefined
 }
 
 function MatchGroup(props: {
+	placeholder: boolean;
 	addGroup: ReactNode;
 	match: ModelMatch;
 	onChange: (match: ModelMatch) => void;
@@ -108,6 +110,7 @@ function MatchGroup(props: {
 				<HeaderMatchRow
 					key={rows.keys[index]}
 					header={header}
+					placeholder={props.placeholder}
 					onChange={next => updateHeader(index, next)}
 					onRemove={() => removeHeader(index)}
 				/>
@@ -139,6 +142,7 @@ function MatchGroup(props: {
 }
 
 function HeaderMatchRow(props: {
+	placeholder: boolean;
 	header: HeaderMatch;
 	onChange: (header: HeaderMatch) => void;
 	onRemove: () => void;
@@ -149,7 +153,7 @@ function HeaderMatchRow(props: {
 	const text = 'regex' in pattern ? pattern.regex : pattern.exact;
 
 	return (
-		<div className="model-match-row">
+		<div className="policy-field-row">
 			<Input
 				aria-label="Header name"
 				value={props.header.name}
@@ -188,6 +192,7 @@ function HeaderMatchRow(props: {
 				<Button
 					type="text"
 					danger
+					disabled={props.placeholder}
 					aria-label="Remove header condition"
 					icon={<Trash2 size={15} />}
 					onClick={props.onRemove}

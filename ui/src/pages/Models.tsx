@@ -2,10 +2,16 @@ import { createLink } from '@tanstack/react-router';
 import { Button, Input, InputNumber, Table, Tag } from 'antd';
 import {
 	Activity,
+	ArrowDown,
+	ArrowUp,
+	Braces,
 	Check,
 	ChevronDown,
 	ChevronRight,
 	CornerDownRight,
+	Database,
+	FileOutput,
+	FilePenLine,
 	FileText,
 	GitBranch,
 	Pencil,
@@ -74,7 +80,6 @@ import { DumpModelsView } from '@/pages/models/DumpModelsView';
 import { ModelActivity, useModelActivity } from '@/pages/models/ModelActivity';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
-	HeaderModifierEditor,
 	headerModifierSummary,
 	healthSummary,
 	PromptCachingEditor,
@@ -100,13 +105,26 @@ import {
 	virtualModelSummary
 } from '@/pages/models/virtualModelUtils';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
-import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import {
+	AuthorizationRules,
+	type AuthzRule,
+	buildAuthorization,
+	initialRules,
+	validateRules
+} from '@/policies/AuthorizationPolicyEditor';
 import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
 import { HealthFields } from '@/policies/HealthPolicyEditor';
-import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { cleanEmpty, isRecord, parseYamlText, toYamlText } from '@/policies/policyUtils';
-import type { AuthorizationDraft } from '@/policies/types';
+import {
+	buildHeaderModifier,
+	buildTransformation,
+	ExpressionFields,
+	HeaderModifierEditor,
+	type HeaderRow,
+	headerRows,
+	type TransformationRow
+} from '@/policies/TransformationFields';
 import { canonicalProviderName } from '@/providerName';
 import { randomUuid } from '@/randomUuid';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
@@ -653,15 +671,17 @@ function modelFormFrom(model: LlmModel) {
 		upstreamMode,
 		explicitModel: model.params?.model ?? '',
 		customModelExpression: model.transformation?.model ?? 'llmRequest.model',
-		transformation: expressionMap(model.transformation),
-		finalTransformation: expressionMap(model.finalTransformation),
+		transformation: Object.entries(model.transformation ?? {}).filter(
+			([field]) => field !== 'model'
+		),
+		finalTransformation: Object.entries(model.finalTransformation ?? {}),
 		health: model.health ?? null,
 		defaultsText: optionalMappingYamlText(model.defaults),
 		overridesText: optionalMappingYamlText(model.overrides),
-		requestHeaders: model.requestHeaders ?? null,
-		responseHeaders: model.responseHeaders ?? null,
+		requestHeaders: headerRows(model.requestHeaders),
+		responseHeaders: headerRows(model.responseHeaders),
 		promptCaching: model.promptCaching ?? null,
-		authorization: (model.authorization as AuthorizationDraft | null) ?? null
+		authorization: model.authorization ? initialRules(model.authorization) : null
 	};
 }
 
@@ -698,7 +718,6 @@ function ModelEditor(props: {
 		promptCaching,
 		authorization
 	} = form;
-	const [policyError, setPolicyError] = useState<string | null>(null);
 	const [saveAttempted, setSaveAttempted] = useState(false);
 	const [step, setStep] = useState<ModelStepNumber>(() => {
 		if (!props.initial.provider) return 1;
@@ -723,6 +742,8 @@ function ModelEditor(props: {
 			: invalidApiKey
 				? 'Enter an API key, or choose No API key.'
 				: null;
+	const authorizationErrors = authorization ? validateRules(authorization) : {};
+	const firstRuleError = Object.entries(authorizationErrors)[0];
 	const policyPatch = buildModelPolicyPatch({
 		transformation,
 		finalTransformation,
@@ -732,7 +753,11 @@ function ModelEditor(props: {
 		requestHeaders,
 		responseHeaders,
 		promptCaching,
-		authorization
+		authorization: firstRuleError
+			? source.authorization
+			: authorization
+				? buildAuthorization(authorization)
+				: null
 	});
 	// The gateway applies the transformation to a fixed model, which the form's
 	// single upstream model choice cannot show.
@@ -803,34 +828,15 @@ function ModelEditor(props: {
 		return null;
 	}
 
-	function save() {
+	function validateModel() {
 		setSaveAttempted(true);
 		const blocking = blockingStep();
-		if (blocking) {
-			openStep(blocking);
-			return;
-		}
-		if (policyPatch.error) {
-			setPolicyError(policyPatch.error);
-			return;
-		}
-		setPolicyError(null);
-		props.onSave(preview ?? model, props.previousId);
+		if (blocking) openStep(blocking);
+		return !blocking && !policyPatch.error && !firstRuleError;
 	}
 
-	function validateBeforeDiff() {
-		setSaveAttempted(true);
-		const blocking = blockingStep();
-		if (blocking) {
-			openStep(blocking);
-			return false;
-		}
-		if (policyPatch.error) {
-			setPolicyError(policyPatch.error);
-			return false;
-		}
-		setPolicyError(null);
-		return true;
+	function save() {
+		if (validateModel()) props.onSave(preview ?? model, props.previousId);
 	}
 
 	function providerEditor(section: 'provider' | 'credentials') {
@@ -1062,7 +1068,7 @@ function ModelEditor(props: {
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={save}
-					beforeDiff={validateBeforeDiff}
+					beforeDiff={validateModel}
 				/>
 			)}
 		>
@@ -1138,7 +1144,7 @@ function ModelEditor(props: {
 						{advancedOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
 					</button>
 					{advancedOpen ? (
-						<div className="model-step-body policy-editor-stack">
+						<div className="model-step-body model-advanced-sections">
 							<ModelMatchesEditor
 								matches={model.matches ?? []}
 								onChange={matches => update({ model: { ...model, matches } })}
@@ -1156,6 +1162,7 @@ function ModelEditor(props: {
 								responseHeaders={responseHeaders}
 								promptCaching={promptCaching}
 								authorization={authorization}
+								authorizationErrors={saveAttempted ? authorizationErrors : {}}
 								setTransformation={value => update({ transformation: value })}
 								setFinalTransformation={value => update({ finalTransformation: value })}
 								setHealth={value => update({ health: value })}
@@ -1171,9 +1178,16 @@ function ModelEditor(props: {
 				</section>
 			) : null}
 
-			{policyError ? (
+			{saveAttempted && firstRuleError ? (
+				<StatusBanner state="bad" title="Invalid authorization">
+					{authorization?.length
+						? `Rule ${Number(firstRuleError[0]) + 1}: ${firstRuleError[1]}`
+						: 'Add a rule or clear authorization.'}
+				</StatusBanner>
+			) : null}
+			{saveAttempted && policyPatch.error ? (
 				<StatusBanner state="bad" title="Invalid model policies">
-					{policyError}
+					{policyPatch.error}
 				</StatusBanner>
 			) : null}
 		</Drawer>
@@ -1319,225 +1333,172 @@ function UpstreamModelFields(props: {
 function ModelPoliciesInline(props: {
 	model: LlmModel;
 	help: SchemaHelp;
-	transformation: Record<string, string>;
-	finalTransformation: Record<string, string>;
+	transformation: TransformationRow[];
+	finalTransformation: TransformationRow[];
 	health: LlmModel['health'];
 	defaultsText: string;
 	overridesText: string;
-	requestHeaders: LlmModel['requestHeaders'];
-	responseHeaders: LlmModel['responseHeaders'];
+	requestHeaders: HeaderRow[];
+	responseHeaders: HeaderRow[];
 	promptCaching: LlmModel['promptCaching'];
-	authorization: AuthorizationDraft | null;
-	setTransformation: (value: Record<string, string>) => void;
-	setFinalTransformation: (value: Record<string, string>) => void;
+	authorization: AuthzRule[] | null;
+	authorizationErrors: Record<number, string>;
+	setTransformation: (value: TransformationRow[]) => void;
+	setFinalTransformation: (value: TransformationRow[]) => void;
 	setHealth: (value: LlmModel['health'] | null) => void;
 	setDefaultsText: (value: string) => void;
 	setOverridesText: (value: string) => void;
-	setRequestHeaders: (value: LlmModel['requestHeaders'] | null) => void;
-	setResponseHeaders: (value: LlmModel['responseHeaders'] | null) => void;
+	setRequestHeaders: (value: HeaderRow[]) => void;
+	setResponseHeaders: (value: HeaderRow[]) => void;
 	setPromptCaching: (value: LlmModel['promptCaching'] | null) => void;
-	setAuthorization: (value: AuthorizationDraft | null) => void;
+	setAuthorization: (value: AuthzRule[] | null) => void;
 }) {
-	const patch = buildModelPolicyPatch(props);
-	const transformationEnabled = Object.keys(expressionMap(props.model.transformation)).length > 0;
-	const finalTransformationEnabled =
-		Object.keys(expressionMap(props.model.finalTransformation)).length > 0;
 	const defaultsEnabled = Boolean(props.model.defaults && Object.keys(props.model.defaults).length);
 	const overridesEnabled = Boolean(
 		props.model.overrides && Object.keys(props.model.overrides).length
 	);
 	return (
-		<CollapsiblePolicySection
-			icon={<SlidersHorizontal size={17} />}
-			title="Model policies"
-			description={modelPolicySummary({ ...props.model, ...patch.value })}
-		>
-			<div className="policy-editor-stack">
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Transformation"
-					description={
-						Object.keys(props.transformation).length
-							? `${Object.keys(props.transformation).length} fields configured`
-							: 'No fields configured'
-					}
-					defaultOpen={transformationEnabled}
-				>
-					<KeyValueEditor
-						label="LLM request fields"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'transformation')}
-						values={props.transformation}
-						keyPlaceholder="field name"
-						valuePlaceholder="CEL expression"
-						valueKind="cel"
-						onChange={props.setTransformation}
+		<>
+			<CollapsiblePolicySection
+				icon={<Braces size={17} />}
+				title="Transformation"
+				description="LLM request fields before provider conversion"
+				defaultOpen={props.transformation.length > 0}
+			>
+				<ExpressionFields value={props.transformation} onChange={props.setTransformation} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<FileOutput size={17} />}
+				title="Final transformation"
+				description="Provider request fields after conversion"
+				defaultOpen={props.finalTransformation.length > 0}
+			>
+				<ExpressionFields
+					value={props.finalTransformation}
+					onChange={props.setFinalTransformation}
+				/>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<FileText size={17} />}
+				title="Default request values"
+				description={props.defaultsText.trim() ? 'Defaults configured' : undefined}
+				defaultOpen={defaultsEnabled}
+			>
+				<YamlMappingEditor
+					label="Defaults YAML"
+					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'defaults')}
+					value={props.defaultsText}
+					onChange={props.setDefaultsText}
+					placeholder="temperature: 0.2"
+				/>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<FilePenLine size={17} />}
+				title="Override request values"
+				description={props.overridesText.trim() ? 'Overrides configured' : undefined}
+				defaultOpen={overridesEnabled}
+			>
+				<YamlMappingEditor
+					label="Overrides YAML"
+					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'overrides')}
+					value={props.overridesText}
+					onChange={props.setOverridesText}
+					placeholder="stream: false"
+				/>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<ArrowUp size={17} />}
+				title="Request headers"
+				description={headerModifierSummary(props.requestHeaders)}
+				defaultOpen={props.requestHeaders.length > 0}
+			>
+				<HeaderModifierEditor value={props.requestHeaders} onChange={props.setRequestHeaders} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<ArrowDown size={17} />}
+				title="Response headers"
+				description={headerModifierSummary(props.responseHeaders)}
+				defaultOpen={props.responseHeaders.length > 0}
+			>
+				<HeaderModifierEditor value={props.responseHeaders} onChange={props.setResponseHeaders} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<Activity size={17} />}
+				title="Health"
+				description={healthSummary(props.health)}
+				defaultOpen={Boolean(props.model.health)}
+			>
+				<HealthFields health={props.health} help={props.help} onChange={props.setHealth} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<ShieldCheck size={17} />}
+				title="Authorization"
+				description={authorizationSummary(props.authorization)}
+				defaultOpen={Boolean(props.authorization)}
+			>
+				<div className="policy-editor-stack compact">
+					<AuthorizationRules
+						rules={props.authorization ?? []}
+						errors={props.authorizationErrors}
+						onChange={rules =>
+							props.setAuthorization(rules.length || props.model.authorization ? rules : null)
+						}
 					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Final transformation"
-					description={
-						Object.keys(props.finalTransformation).length
-							? `${Object.keys(props.finalTransformation).length} fields configured`
-							: 'No fields configured'
-					}
-					defaultOpen={finalTransformationEnabled}
-				>
-					<KeyValueEditor
-						label="Provider request fields"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'finalTransformation')}
-						values={props.finalTransformation}
-						keyPlaceholder="field name"
-						valuePlaceholder="CEL expression"
-						valueKind="cel"
-						onChange={props.setFinalTransformation}
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<FileText size={17} />}
-					title="Default request values"
-					description={props.defaultsText.trim() ? 'Defaults configured' : 'No defaults configured'}
-					defaultOpen={defaultsEnabled}
-				>
-					<YamlMappingEditor
-						label="Defaults YAML"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'defaults')}
-						value={props.defaultsText}
-						onChange={props.setDefaultsText}
-						placeholder="temperature: 0.2"
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<FileText size={17} />}
-					title="Override request values"
-					description={
-						props.overridesText.trim() ? 'Overrides configured' : 'No overrides configured'
-					}
-					defaultOpen={overridesEnabled}
-				>
-					<YamlMappingEditor
-						label="Overrides YAML"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'overrides')}
-						value={props.overridesText}
-						onChange={props.setOverridesText}
-						placeholder="stream: false"
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Request headers"
-					description={headerModifierSummary(props.requestHeaders, 'request')}
-					defaultOpen={Boolean(props.model.requestHeaders)}
-				>
-					<HeaderModifierEditor
-						value={props.requestHeaders}
-						help={props.help}
-						onChange={props.setRequestHeaders}
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Response headers"
-					description={headerModifierSummary(props.responseHeaders, 'response')}
-					defaultOpen={Boolean(props.model.responseHeaders)}
-				>
-					<HeaderModifierEditor
-						value={props.responseHeaders}
-						help={props.help}
-						onChange={props.setResponseHeaders}
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<Activity size={17} />}
-					title="Health"
-					description={healthSummary(props.health)}
-					defaultOpen={Boolean(props.model.health)}
-				>
-					<HealthFields health={props.health} help={props.help} onChange={props.setHealth} />
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<ShieldCheck size={17} />}
-					title="Authorization"
-					description={authorizationSummary(props.authorization)}
-					defaultOpen={Boolean(props.model.authorization)}
-				>
-					<div className="policy-editor-stack compact">
-						<AuthorizationPolicyEditor
-							key={JSON.stringify(props.authorization ?? null)}
-							authorization={props.authorization}
-							saving={false}
-							onSave={props.setAuthorization}
-						/>
-						{props.authorization ? (
-							<Button onClick={() => props.setAuthorization(null)}>Clear authorization</Button>
-						) : null}
-					</div>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Prompt caching"
-					description={promptCachingSummary(props.promptCaching)}
-					defaultOpen={Boolean(props.model.promptCaching)}
-				>
-					<PromptCachingEditor
-						value={props.promptCaching}
-						help={props.help}
-						onChange={props.setPromptCaching}
-					/>
-				</CollapsiblePolicySection>
-			</div>
-		</CollapsiblePolicySection>
+					{props.authorization ? (
+						<Button onClick={() => props.setAuthorization(null)}>Clear authorization</Button>
+					) : null}
+				</div>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<Database size={17} />}
+				title="Prompt caching"
+				description={promptCachingSummary(props.promptCaching)}
+				defaultOpen={Boolean(props.model.promptCaching)}
+			>
+				<PromptCachingEditor
+					value={props.promptCaching}
+					help={props.help}
+					onChange={props.setPromptCaching}
+				/>
+			</CollapsiblePolicySection>
+		</>
 	);
 }
 
 function buildModelPolicyPatch(args: {
-	transformation: Record<string, string>;
-	finalTransformation: Record<string, string>;
+	transformation: TransformationRow[];
+	finalTransformation: TransformationRow[];
 	health: LlmModel['health'];
 	defaultsText: string;
 	overridesText: string;
-	requestHeaders: LlmModel['requestHeaders'];
-	responseHeaders: LlmModel['responseHeaders'];
+	requestHeaders: HeaderRow[];
+	responseHeaders: HeaderRow[];
 	promptCaching: LlmModel['promptCaching'];
-	authorization: AuthorizationDraft | null;
+	authorization: LlmModel['authorization'];
 }) {
 	try {
+		const errors: string[] = [];
 		const defaults = parseOptionalYamlMapping(args.defaultsText);
 		const overrides = parseOptionalYamlMapping(args.overridesText);
-		const transformation = cleanEmpty(args.transformation) as
-			| LlmModel['transformation']
-			| undefined;
-		const finalTransformation = cleanEmpty(args.finalTransformation) as
-			| LlmModel['finalTransformation']
-			| undefined;
 		const health = cleanEmpty(args.health) as LlmModel['health'] | undefined;
-		const requestHeaders = cleanEmpty(args.requestHeaders) as
-			| LlmModel['requestHeaders']
-			| undefined;
-		const responseHeaders = cleanEmpty(args.responseHeaders) as
-			| LlmModel['responseHeaders']
-			| undefined;
 		const promptCaching = cleanEmpty(args.promptCaching) as LlmModel['promptCaching'] | undefined;
-		const authorization = cleanEmpty(args.authorization) as LlmModel['authorization'] | undefined;
 		return {
 			value: {
 				defaults,
 				overrides,
-				transformation:
-					transformation && Object.keys(transformation).length ? transformation : null,
-				finalTransformation:
-					finalTransformation && Object.keys(finalTransformation).length
-						? finalTransformation
-						: null,
-				requestHeaders:
-					requestHeaders && Object.keys(requestHeaders).length ? requestHeaders : null,
-				responseHeaders:
-					responseHeaders && Object.keys(responseHeaders).length ? responseHeaders : null,
+				transformation: buildTransformation(args.transformation, 'transformation', errors),
+				finalTransformation: buildTransformation(
+					args.finalTransformation,
+					'final transformation',
+					errors
+				),
+				requestHeaders: buildHeaderModifier(args.requestHeaders, 'request', errors),
+				responseHeaders: buildHeaderModifier(args.responseHeaders, 'response', errors),
 				health: health && Object.keys(health).length ? health : null,
 				promptCaching: promptCaching && Object.keys(promptCaching).length ? promptCaching : null,
-				authorization: authorization && Object.keys(authorization).length ? authorization : null
+				authorization: args.authorization
 			} satisfies Partial<LlmModel>,
-			error: null
+			error: errors[0] ?? null
 		};
 	} catch (error) {
 		return {
@@ -1545,23 +1506,6 @@ function buildModelPolicyPatch(args: {
 			error: error instanceof Error ? error.message : 'Invalid policy configuration'
 		};
 	}
-}
-
-function modelPolicySummary(model: Partial<LlmModel>) {
-	const policies = [
-		model.defaults && Object.keys(model.defaults).length ? 'defaults' : null,
-		model.overrides && Object.keys(model.overrides).length ? 'overrides' : null,
-		model.transformation && Object.keys(model.transformation).length ? 'transformation' : null,
-		model.finalTransformation && Object.keys(model.finalTransformation).length
-			? 'final transformation'
-			: null,
-		model.requestHeaders ? 'request headers' : null,
-		model.responseHeaders ? 'response headers' : null,
-		model.health ? 'health' : null,
-		model.authorization ? 'authorization' : null,
-		model.promptCaching ? 'prompt caching' : null
-	].filter(Boolean);
-	return policies.length ? `${policies.length} configured` : 'No model policies configured';
 }
 
 function VirtualModelEditor(props: {
@@ -2259,15 +2203,7 @@ function applyUpstreamMode(
 	return next;
 }
 
-function expressionMap(value: LlmModel['transformation']): Record<string, string> {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-	return Object.fromEntries(
-		Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-	);
-}
-
-function authorizationSummary(value: AuthorizationDraft | null | undefined) {
-	const rules = Array.isArray(value?.rules) ? value.rules : [];
-	if (!rules.length) return 'No authorization rules configured';
+function authorizationSummary(rules: AuthzRule[] | null) {
+	if (!rules?.length) return rules ? 'No authorization rules configured' : undefined;
 	return `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'} configured`;
 }
