@@ -339,10 +339,6 @@ func SetRegistry(useBuiltinRegistry bool, r RegistererGatherer) {
 func RegisterRESTClientMetrics() {
 	metrics.RegisterRESTClientMetrics(
 		metrics.MetricRequestLatency,
-		metrics.MetricDNSResolutionLatency,
-		metrics.MetricRequestSize,
-		metrics.MetricResponseSize,
-		metrics.MetricRateLimiterLatency,
 		metrics.MetricRequestRetry,
 	)
 }
