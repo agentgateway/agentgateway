@@ -2,7 +2,7 @@ import { Button } from 'antd';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 
-import { StepFields } from '@/components/Primitives';
+import { RevealFields, StepFields } from '@/components/Primitives';
 
 export function PolicySection(props: {
 	icon: ReactNode;
@@ -68,7 +68,7 @@ export function CollapsiblePolicySection(props: {
 							: 'policy-form-section-body'
 					}
 				>
-					{props.children}
+					<RevealFields onReveal={() => setOpen(true)}>{props.children}</RevealFields>
 				</div>
 			) : null}
 		</section>
@@ -77,7 +77,7 @@ export function CollapsiblePolicySection(props: {
 
 export function AdvancedSettingRow(props: {
 	icon: ReactNode;
-	title: string;
+	title: ReactNode;
 	description: string;
 	action: ReactNode;
 	className?: string;
@@ -100,7 +100,7 @@ export function AdvancedSettingRow(props: {
 
 export function AdvancedSettingPanel(props: {
 	icon: ReactNode;
-	title: string;
+	title: ReactNode;
 	description: string;
 	action: ReactNode;
 	children: ReactNode;
@@ -176,16 +176,22 @@ export function PolicySteps(props: {
 						</button>
 						{(open || props.keepMounted) && (
 							<div hidden={!open} className="model-step-body policy-form-section-body">
-								{props.guided ? (
-									<StepFields
-										last={index === props.steps.length - 1}
-										onComplete={() => advance(index)}
-									>
-										{content}
-									</StepFields>
-								) : (
-									content
-								)}
+								<RevealFields
+									onReveal={() => {
+										if (!open) props.onChange(index);
+									}}
+								>
+									{props.guided ? (
+										<StepFields
+											last={index === props.steps.length - 1}
+											onComplete={() => advance(index)}
+										>
+											{content}
+										</StepFields>
+									) : (
+										content
+									)}
+								</RevealFields>
 							</div>
 						)}
 					</section>

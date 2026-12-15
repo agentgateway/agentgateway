@@ -131,6 +131,7 @@ export function AssumeRoleSetting(props: {
 				</FieldGroup>
 				<AuthPairs
 					noun="tag"
+					keyPlaceholder="Tag key"
 					label="Static tags"
 					tooltip={props.help.field<AwsAssumeRole>('AwsAssumeRole', 'tags')}
 					plain
@@ -139,6 +140,7 @@ export function AssumeRoleSetting(props: {
 				/>
 				<AuthPairs
 					noun="tag"
+					keyPlaceholder="Tag key"
 					label="Per-request tags"
 					tooltip="Tag values computed per request from a CEL expression."
 					value={draft.celTags}

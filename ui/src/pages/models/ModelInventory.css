@@ -30,9 +30,11 @@
 	vertical-align: top;
 	padding-top: 15px;
 }
+.model-inventory .provider-badge.ant-tag {
+	max-width: 112px;
+}
 .model-inventory .provider-badge.ant-tag,
 .model-inventory .inventory-provider {
-	max-width: 112px;
 	white-space: normal;
 	overflow-wrap: anywhere;
 	width: max-content;

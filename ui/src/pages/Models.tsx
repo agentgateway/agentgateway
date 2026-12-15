@@ -248,8 +248,12 @@ function ModelsEditorPage() {
 				: makeEmptyLlmProvider()
 			: undefined;
 	const providerRow = useLoadedRow(providerResources, 'llm.provider', providerNameToEdit);
-	const referenced = new Set(models.map(model => providerReferenceName(model.provider)));
-	const unusedProviders = (providerResources ?? []).filter(
+	const referenced = new Map<string, number>();
+	for (const model of models) {
+		const name = providerReferenceName(model.provider);
+		if (name) referenced.set(name, (referenced.get(name) ?? 0) + 1);
+	}
+	const standaloneProviders = (providerResources ?? []).filter(
 		({ value }) => !referenced.has(value.name)
 	);
 	const editingDatabaseModel = Boolean(
@@ -404,8 +408,17 @@ function ModelsEditorPage() {
 	}
 
 	function providerButton(provider: LlmProvider) {
+		const count = referenced.get(provider.name) ?? 0;
+		const details = ['Edit provider'];
+		if (hybrid)
+			details.push(
+				isDatabaseConfigResource(providerResources, 'llm.provider', provider.name)
+					? 'Database'
+					: 'File'
+			);
+		if (!modelQuery.forbidden) details.push(count === 1 ? '1 model' : `${count} models`);
 		return (
-			<Tooltip content="Edit provider">
+			<Tooltip content={details.join(' · ')}>
 				<button
 					type="button"
 					className="provider-badge inventory-provider"
@@ -432,12 +445,16 @@ function ModelsEditorPage() {
 								Add provider
 							</Button>
 						)}
-						<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
-							Add virtual model
-						</Button>
-						<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
-							Add model
-						</Button>
+						{!virtualModelQuery.forbidden && (
+							<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
+								Add virtual model
+							</Button>
+						)}
+						{!modelQuery.forbidden && (
+							<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
+								Add model
+							</Button>
+						)}
 					</div>
 				}
 			/>
@@ -456,37 +473,43 @@ function ModelsEditorPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : modelQuery.forbidden && virtualModelQuery.forbidden && !unusedProviders.length ? (
+				) : modelQuery.forbidden && virtualModelQuery.forbidden && !standaloneProviders.length ? (
 					<EmptyState
 						title="Models are hidden"
 						description="Your access does not include viewing models."
 					/>
-				) : modelRows.length === 0 && !unusedProviders.length ? (
+				) : modelRows.length === 0 && !standaloneProviders.length ? (
 					<EmptyState
 						title="No models configured"
 						description="Create the first model to make LLM traffic available through the gateway."
 						action={
 							<div className="button-row">
-								<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
-									Add model
-								</Button>
-								<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
-									Add virtual model
-								</Button>
+								{!modelQuery.forbidden && (
+									<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
+										Add model
+									</Button>
+								)}
+								{!virtualModelQuery.forbidden && (
+									<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
+										Add virtual model
+									</Button>
+								)}
 							</div>
 						}
 					/>
 				) : (
 					<ModelInventory
 						traffic={Boolean(activity)}
-						unassigned={unusedProviders.map(({ value: provider, source }) => {
+						unassigned={standaloneProviders.map(({ value: provider, source }) => {
 							const fileOwned = hybrid && source === 'file';
 							return {
 								name: provider.name,
 								badge: providerButton(provider),
 								source: hybrid ? (source === 'database' ? 'Database' : 'File') : undefined,
 								destination: provider.params?.model,
-								add: (
+								add: modelQuery.forbidden ? (
+									'Model usage hidden'
+								) : (
 									<Button
 										type="link"
 										className="inventory-add-model"

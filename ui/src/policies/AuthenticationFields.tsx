@@ -151,7 +151,7 @@ export function useSigningKeys(initial: unknown) {
 				? { file: trimmed }
 				: text;
 	function validate() {
-		if (mode === 'inline') {
+		if (mode === 'inline' && trimmed) {
 			try {
 				JSON.parse(text);
 			} catch {

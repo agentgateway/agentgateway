@@ -1,4 +1,4 @@
-import { Button, Checkbox, Input, type InputRef, Radio } from 'antd';
+import { Button, Checkbox, Input, type InputRef } from 'antd';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 
@@ -209,27 +209,5 @@ export function OptionCheckbox(props: {
 			<strong>{props.title}</strong>
 			{props.description ? <small>{props.description}</small> : null}
 		</Checkbox>
-	);
-}
-
-// A radio group drawn as cards, each with a title and description.
-export function OptionCards<T extends string>(props: {
-	value: T;
-	options: Array<{ value: T; label: string; description: string }>;
-	onChange: (value: T) => void;
-}) {
-	return (
-		<Radio.Group
-			className="option-card-grid"
-			value={props.value}
-			onChange={event => props.onChange(event.target.value as T)}
-		>
-			{props.options.map(option => (
-				<Radio className="option-card" value={option.value} key={option.value}>
-					<strong>{option.label}</strong>
-					<small>{option.description}</small>
-				</Radio>
-			))}
-		</Radio.Group>
 	);
 }

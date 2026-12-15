@@ -1556,7 +1556,7 @@ details summary {
 	gap: 10px;
 }
 
-.guard-picker .ant-btn[aria-pressed="true"] {
+.guard-picker .ant-btn[aria-pressed='true'] {
 	color: var(--primary);
 	border-color: var(--primary);
 }
@@ -1630,29 +1630,6 @@ details summary {
 
 .policy-form-section.compact .policy-form-section-body {
 	align-items: flex-end;
-}
-
-.option-card-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-	gap: 10px;
-}
-
-.option-card {
-	display: flex;
-	min-height: 86px;
-	flex-direction: column;
-	gap: 6px;
-	border: 1px solid var(--line-strong);
-	border-radius: 8px;
-	background: var(--surface);
-	color: var(--text);
-	padding: 12px;
-	text-align: left;
-}
-
-.option-card strong {
-	font-size: 13px;
 }
 
 .location-override-panel {
@@ -6524,54 +6501,6 @@ textarea {
 
 .policy-tile-header .ant-tag {
 	margin: 0;
-}
-
-.option-card-grid.ant-radio-group {
-	display: grid;
-}
-
-/* Radio sits on the title's row, with the description under the title. */
-.option-card.ant-radio-wrapper {
-	flex-direction: row;
-	align-items: flex-start;
-	gap: 8px;
-	margin: 0;
-	min-height: 0;
-	padding: 10px 12px;
-	cursor: pointer;
-}
-
-.option-card.ant-radio-wrapper::after {
-	display: none;
-}
-
-.option-card.ant-radio-wrapper .ant-radio {
-	align-self: flex-start;
-	margin-top: 2px;
-}
-
-.option-card .ant-radio-label {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	color: var(--text);
-	font-size: 13px;
-	line-height: normal;
-}
-
-.option-card .ant-radio-label small {
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 1.35;
-}
-
-.option-card.ant-radio-wrapper:hover {
-	border-color: color-mix(in srgb, var(--primary) 45%, var(--line-strong));
-}
-
-.option-card.ant-radio-wrapper-checked {
-	border-color: var(--primary);
-	background: color-mix(in srgb, var(--primary) 9%, var(--surface));
 }
 
 .config-option-row .ant-checkbox-label {

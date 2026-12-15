@@ -12,7 +12,7 @@ import { useRef, useState } from 'react';
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
-import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { Field, FieldGroup, RevealFields, SegmentedControl } from '@/components/Primitives';
 import type { Phase, Processor } from '@/gateway-config';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { AuthPairs, authPairs } from '@/policies/backendAuth/AuthFields';
@@ -263,15 +263,17 @@ export function McpGuardrailsPolicyEditor(props: {
 							</div>
 						)}
 						<div hidden={!open} className="mcp-processor-fields">
-							<ProcessorFields
-								item={item}
-								help={props.help}
-								onChange={patch =>
-									setItems(current =>
-										current.map(row => (row.id === item.id ? { ...row, ...patch } : row))
-									)
-								}
-							/>
+							<RevealFields onReveal={() => setActive(item.id)}>
+								<ProcessorFields
+									item={item}
+									help={props.help}
+									onChange={patch =>
+										setItems(current =>
+											current.map(row => (row.id === item.id ? { ...row, ...patch } : row))
+										)
+									}
+								/>
+							</RevealFields>{' '}
 						</div>
 					</section>
 				);

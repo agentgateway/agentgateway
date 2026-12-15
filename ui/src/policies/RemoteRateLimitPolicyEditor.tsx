@@ -126,6 +126,7 @@ export function RemoteRateLimitPolicyEditor(props: {
 		>
 			<LostFieldsWarning lost={merged.lost} />
 			<PolicySteps
+				keepMounted
 				active={step}
 				onChange={setStep}
 				steps={[
@@ -159,7 +160,7 @@ export function RemoteRateLimitPolicyEditor(props: {
 					},
 					{
 						title: 'Descriptors',
-						summary: labels.filter(Boolean).join(', '),
+						summary: labels.filter(Boolean).join(', ') || 'Add a key and CEL expression',
 						content: (
 							<>
 								{descriptors.length > 1 && (

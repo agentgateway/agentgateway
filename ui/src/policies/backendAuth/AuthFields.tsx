@@ -31,6 +31,7 @@ export function authPairs(rows: TransformationRow[]) {
 export function AuthPairs(props: {
 	label: string;
 	noun: string;
+	keyPlaceholder?: string;
 	tooltip?: string;
 	value: TransformationRow[];
 	onChange: (rows: TransformationRow[]) => void;
@@ -54,7 +55,7 @@ export function AuthPairs(props: {
 				value={props.value}
 				onChange={props.onChange}
 				plain={props.plain}
-				keyPlaceholder={props.noun === 'tag' ? 'Tag key' : 'Name'}
+				keyPlaceholder={props.keyPlaceholder ?? 'Name'}
 				noun={props.noun}
 				actions={
 					props.suggestions && (

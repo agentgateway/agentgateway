@@ -44,7 +44,6 @@ export function SigningKeyFields(props: {
 	const { value: draft, at, onChange: patch } = props;
 	return (
 		<>
-			{' '}
 			<SecretField
 				label="Signing key"
 				tooltip={props.tip?.('signingKey')}

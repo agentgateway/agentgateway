@@ -155,7 +155,6 @@ const requestGuardKinds: Array<{ value: GuardKind; label: string; icon: ReactNod
 	{
 		value: 'builtin',
 		label: 'Built-in detectors',
-
 		icon: <ListChecks size={16} />
 	},
 	{
@@ -207,6 +206,7 @@ export function GuardrailsPage() {
 	const remove = useDeleteConfigResource();
 	const saving = upsert.isPending || remove.isPending;
 	const saveError = upsert.error?.message ?? remove.error?.message;
+	const lastGuard = (policy.request?.length ?? 0) + (policy.response?.length ?? 0) === 1;
 	const rowKeys = {
 		request: useRowKeys(policy.request?.length ?? 0),
 		response: useRowKeys(policy.response?.length ?? 0)
@@ -231,7 +231,7 @@ export function GuardrailsPage() {
 		);
 	}
 	function confirmRemove() {
-		if (!deleting) return;
+		if (!deleting || (fileOwned && lastGuard)) return;
 
 		const next = {
 			...policy,
@@ -307,7 +307,7 @@ export function GuardrailsPage() {
 												<Button
 													type="text"
 													danger
-													disabled={saving || fileOwned}
+													disabled={saving || (fileOwned && lastGuard)}
 													aria-label={`Remove ${label} ${side} guard ${i + 1}`}
 													icon={<Trash2 size={15} />}
 													onClick={() => setDeleting({ phase: side, index: i })}

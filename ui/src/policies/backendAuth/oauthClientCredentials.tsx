@@ -112,9 +112,7 @@ export function OAuthClientCredentialsFields(props: {
 				{
 					title: 'Token request',
 					summary: authListValues(draft.scopes).join(', '),
-					content: (
-						<TokenRequestFields value={draft} tip={tip} onChange={patch}></TokenRequestFields>
-					)
+					content: <TokenRequestFields value={draft} tip={tip} onChange={patch} />
 				},
 				{
 					title: 'Backend token',

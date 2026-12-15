@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { EnumSelector } from '@/components/EnumSelector';
 import { InputSuggestions } from '@/components/InputSuggestions';
-import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { Field, FieldGroup, SegmentedControl, Tooltip } from '@/components/Primitives';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { AuthList } from '@/policies/AuthenticationFields';
 import {
@@ -341,14 +341,16 @@ export function TokenSourceFields(props: {
 	return (
 		<>
 			<CredentialLocationSetting
-				title={props.label}
+				title={
+					props.tooltip ? <Tooltip content={props.tooltip}>{props.label}</Tooltip> : props.label
+				}
 				value={props.value.source}
 				help={props.help}
 				defaultDescription={props.defaultDescription}
 				description="Override where the token is read from."
 				onChange={source => patch({ source })}
 			/>
-			<Field label={`${props.label} type`} tooltip={props.tokenTypeTooltip ?? props.tooltip}>
+			<Field label={`${props.label} type`} tooltip={props.tokenTypeTooltip}>
 				{(id, describedBy, invalid) => (
 					<>
 						<Input

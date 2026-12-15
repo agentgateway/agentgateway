@@ -173,16 +173,53 @@ export function DrawerSaveButton(props: {
 	);
 }
 
-// Schema errors for a drawer's form, which Field and FieldGroup show for their
-// `path`.
+type FormField = {
+	element: HTMLElement;
+	path?: string;
+	missing?: boolean;
+	reveal: () => void;
+};
+
+const RevealContext = createContext(() => {});
+
+export function RevealFields(props: { onReveal: () => void; children: ReactNode }) {
+	const revealParent = useContext(RevealContext);
+	return (
+		<RevealContext.Provider
+			value={() => {
+				revealParent();
+				props.onReveal();
+			}}
+		>
+			{props.children}
+		</RevealContext.Provider>
+	);
+}
+
+function revealFirst(fields: Set<FormField>, errors: ConfigValueError[] = []) {
+	let first: FormField | undefined;
+	for (const field of fields) {
+		const path = field.path;
+		if (!field.missing && !(path && errors.some(error => pathsOverlap(error.path, path)))) continue;
+		if (
+			!first ||
+			first.element.compareDocumentPosition(field.element) & Node.DOCUMENT_POSITION_PRECEDING
+		)
+			first = field;
+	}
+	if (!first) return false;
+	first.reveal();
+	const element = first.element;
+	requestAnimationFrame(() => element.scrollIntoView({ block: 'nearest' }));
+	return true;
+}
+
 const FieldErrorsContext = createContext<{
 	schemaPath: string[];
 	// Errors for the current value once a save was attempted; null before.
 	errors: () => ConfigValueError[] | null;
 	reset: () => void;
-	register: (path: string) => () => void;
-	// Fields the form needs that are empty (see Field's `missing`).
-	missing: Set<symbol>;
+	fields: Set<FormField>;
 } | null>(null);
 
 export function useResetDrawerValidation() {
@@ -215,7 +252,7 @@ function pathsOverlap(error: string, field: string) {
 
 // Check just the current step without triggering errors elsewhere in the drawer.
 type StepValidation = {
-	missing: Set<symbol>;
+	missing: Set<FormField>;
 	checked: boolean;
 	reset: () => void;
 	parent: StepValidation | null;
@@ -230,7 +267,7 @@ export function StepFields(props: {
 	actionLabel?: string;
 }) {
 	const parent = useContext(StepFieldsContext);
-	const [missing] = useState(() => new Set<symbol>());
+	const [missing] = useState(() => new Set<FormField>());
 	const [checked, setChecked] = useState(false);
 	return (
 		<StepFieldsContext.Provider
@@ -247,7 +284,7 @@ export function StepFields(props: {
 					type="primary"
 					htmlType="button"
 					onClick={() => {
-						if (missing.size) {
+						if (revealFirst(missing)) {
 							setChecked(true);
 							return;
 						}
@@ -262,23 +299,28 @@ export function StepFields(props: {
 	);
 }
 
-function useFieldError(path: string | undefined, missing: boolean | undefined) {
+function useFieldError<T extends HTMLElement>(
+	path: string | undefined,
+	missing: boolean | undefined
+) {
 	const context = useContext(FieldErrorsContext);
 	const step = useContext(StepFieldsContext);
-	const [id] = useState(() => Symbol('field'));
-	useLayoutEffect(() => (path && context ? context.register(path) : undefined), [context, path]);
+	const ref = useRef<T>(null);
+	const reveal = useContext(RevealContext);
 	useLayoutEffect(() => {
-		if (!context || !missing) return;
-		context.missing.add(id);
-		for (let scope = step; scope; scope = scope.parent) scope.missing.add(id);
+		if (!context || !ref.current || (!missing && !path)) return;
+		const field = { element: ref.current, missing, path, reveal };
+		context.fields.add(field);
+		if (missing) for (let scope = step; scope; scope = scope.parent) scope.missing.add(field);
 		return () => {
-			context.missing.delete(id);
-			for (let scope = step; scope; scope = scope.parent) scope.missing.delete(id);
+			context.fields.delete(field);
+			for (let scope = step; scope; scope = scope.parent) scope.missing.delete(field);
 		};
-	}, [context, step, missing, id]);
-	if (!context) return { required: false, error: undefined };
+	}, [context, step, missing, path, reveal]);
+	if (!context) return { ref, required: false, error: undefined };
 	const errors = context.errors();
 	return {
+		ref,
 		required: missing !== undefined || (path ? schemaRequires(context.schemaPath, path) : false),
 		error:
 			(path ? errors?.find(error => pathsOverlap(error.path, path))?.message : undefined) ??
@@ -587,8 +629,15 @@ export function Drawer(props: {
 
 	// Form fields that show errors for a path, which also pick the shape errors
 	// are reported against (see configValueErrors).
-	const fieldPaths = useRef(new Map<string, number>());
-	const missingFields = useRef(new Set<symbol>());
+	const fields = useRef(new Set<FormField>());
+	const fieldPaths = useCallback(
+		() => [
+			...new Set(
+				Array.from(fields.current, field => field.path).filter((path): path is string => !!path)
+			)
+		],
+		[]
+	);
 	const lastErrors = useRef<{ value: unknown; errors: ConfigValueError[] } | null>(null);
 	const [checked, setChecked] = useState(false);
 	const formErrors = useCallback(() => {
@@ -603,12 +652,12 @@ export function Drawer(props: {
 				errors: configValueErrors(
 					raw.schemaPath,
 					withoutEmptyStrings(raw.validationValue?.(value) ?? value),
-					[...fieldPaths.current.keys()]
+					fieldPaths()
 				)
 			};
 		}
 		return lastErrors.current.errors;
-	}, []);
+	}, [fieldPaths]);
 	const schemaPathKey = props.raw?.schemaPath.join('/');
 	const fieldErrors = useMemo(
 		() =>
@@ -617,15 +666,7 @@ export function Drawer(props: {
 						schemaPath: rawRef.current.schemaPath,
 						errors: () => (checked ? formErrors() : null),
 						reset: () => setChecked(false),
-						register(path: string) {
-							fieldPaths.current.set(path, (fieldPaths.current.get(path) ?? 0) + 1);
-							return () => {
-								const count = (fieldPaths.current.get(path) ?? 1) - 1;
-								if (count) fieldPaths.current.set(path, count);
-								else fieldPaths.current.delete(path);
-							};
-						},
-						missing: missingFields.current
+						fields: fields.current
 					}
 				: null,
 		[checked, formErrors, schemaPathKey]
@@ -634,16 +675,15 @@ export function Drawer(props: {
 		// Raw text is validated as it is edited.
 		if (rawText !== null) return true;
 		lastErrors.current = null;
-		const valid = !formErrors().length && !missingFields.current.size;
-		// A successful preview shouldn't flag fields added on subsequent edits.
+		const errors = formErrors();
+		const invalidField = revealFirst(fields.current, errors);
+		const valid = !errors.length && !invalidField;
 		setChecked(!valid);
 		return valid;
 	}
 	const unshownErrors =
 		checked && rawText === null
-			? formErrors().filter(
-					error => ![...fieldPaths.current.keys()].some(path => pathsOverlap(error.path, path))
-				)
+			? formErrors().filter(error => !fieldPaths().some(path => pathsOverlap(error.path, path)))
 			: [];
 
 	// Derived from the text, so the value raw mode opens with is checked too.
@@ -1018,7 +1058,7 @@ export function Field(props: {
 }) {
 	const generatedId = useId();
 	const hintId = useId();
-	const field = useFieldError(props.path, props.missing);
+	const field = useFieldError<HTMLDivElement>(props.path, props.missing);
 	const hint = field.error ?? props.hint;
 	const helpId = useId();
 	const describedBy =
@@ -1029,7 +1069,7 @@ export function Field(props: {
 		.filter(Boolean)
 		.join(' ');
 	return (
-		<div className={className}>
+		<div ref={field.ref} className={className}>
 			<span className="field-label">
 				<label htmlFor={id} className={field.required ? 'field-required' : undefined}>
 					{props.label}
@@ -1060,11 +1100,12 @@ export function FieldGroup(props: {
 	path?: string;
 	missing?: boolean;
 }) {
-	const field = useFieldError(props.path, props.missing);
+	const field = useFieldError<HTMLFieldSetElement>(props.path, props.missing);
 	const hint = field.error ?? props.hint;
 	const helpId = useId();
 	return (
 		<fieldset
+			ref={field.ref}
 			aria-label={props.label}
 			aria-describedby={props.tooltip ? helpId : undefined}
 			className={['field', props.className, field.error ? 'invalid' : null]

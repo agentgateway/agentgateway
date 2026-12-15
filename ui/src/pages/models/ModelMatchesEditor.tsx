@@ -36,7 +36,7 @@ export function ModelMatchesEditor(props: {
 			size="small"
 			icon={<Plus size={14} />}
 			onClick={() =>
-				props.onChange([...matches, { headers: [{ name: '', value: { exact: '' } }] }])
+				props.onChange([...props.matches, { headers: [{ name: '', value: { exact: '' } }] }])
 			}
 		>
 			Add group
@@ -123,7 +123,7 @@ function MatchGroup(props: {
 					onClick={() =>
 						props.onChange({
 							...props.match,
-							headers: [...headers, { name: '', value: { exact: '' } }]
+							headers: [...(props.placeholder ? [] : headers), { name: '', value: { exact: '' } }]
 						})
 					}
 				>

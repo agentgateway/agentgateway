@@ -231,6 +231,7 @@ export function OidcPolicyEditor(props: {
 
 										<SourceEditor
 											label="JWKS"
+											urlPlaceholder="https://issuer.example.com/.well-known/jwks.json"
 											tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'jwks')}
 											value={jwks}
 											missing={missingKeys}
@@ -395,10 +396,7 @@ function SourceEditor(props: {
 		activeMode === 'file'
 			? './manifests/oidc/provider.json'
 			: activeMode === 'url'
-				? props.urlPlaceholder ||
-					(props.label === 'JWKS'
-						? 'https://issuer.example.com/.well-known/jwks.json'
-						: 'https://issuer.example.com/.well-known/openid-configuration')
+				? props.urlPlaceholder || 'https://issuer.example.com/.well-known/openid-configuration'
 				: '{\n  "keys": []\n}';
 
 	return (

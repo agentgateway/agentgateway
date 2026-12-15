@@ -45,7 +45,7 @@ export function InlineRows<T>(props: {
 					type="link"
 					size="small"
 					icon={<Plus size={14} />}
-					onClick={() => props.onChange([...rows, props.empty])}
+					onClick={() => props.onChange([...props.value, props.empty])}
 				>
 					{props.addLabel}
 				</Button>

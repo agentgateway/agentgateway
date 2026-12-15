@@ -14,8 +14,7 @@ import type {
 	RemoteRateLimitPolicy,
 	SimpleLocalRateLimitPolicy,
 	TrafficRoutePolicy,
-	TransformationPolicy,
-	TransformPolicy
+	TransformationPolicy
 } from '@/types';
 
 export type PolicyKey = (
@@ -38,7 +37,6 @@ export type AuthorizationDraft = {
 export type TargetDraft = { host: string; policies: unknown };
 
 export type TransformationDraft = TransformationPolicy;
-export type TransformDraft = TransformPolicy;
 export type ExtAuthzDraft = ExtAuthzPolicy;
 export type ExtProcDraft = ExtProcPolicy;
 export type OidcDraft = OidcPolicy;

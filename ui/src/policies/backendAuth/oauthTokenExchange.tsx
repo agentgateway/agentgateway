@@ -149,7 +149,10 @@ export function OAuthTokenExchangeFields(props: {
 					summary: exchange ? 'Token exchange' : 'JWT bearer',
 					content: (
 						<>
-							<FieldGroup label="Grant type" tooltip={tip('grantType')}>
+							<FieldGroup
+								label="Grant type"
+								tooltip="Token exchange (RFC 8693) sends the incoming token as subject_token and supports an actor token. JWT bearer (RFC 7523) sends a signed JWT as assertion."
+							>
 								<SegmentedControl<OAuthTokenExchangeDraft['grantType']>
 									ariaLabel="Grant type"
 									value={draft.grantType}

@@ -1,5 +1,6 @@
 import { Button, Input } from 'antd';
 import { KeyRound, SlidersHorizontal, X } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
@@ -91,7 +92,7 @@ export function authorizationLocationToValue(
 }
 
 export function CredentialLocationSetting(props: {
-	title?: string;
+	title?: ReactNode;
 	value: AuthorizationLocationDraft;
 	onChange: (value: AuthorizationLocationDraft) => void;
 	help: SchemaHelp;

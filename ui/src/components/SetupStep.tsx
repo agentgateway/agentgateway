@@ -2,6 +2,8 @@ import { Button } from 'antd';
 import { Check, ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
+import { RevealFields } from '@/components/Primitives';
+
 export function SetupStep(props: {
 	number: number;
 	keepMounted?: boolean;
@@ -30,7 +32,13 @@ export function SetupStep(props: {
 			</div>
 			{props.open || props.keepMounted ? (
 				<div hidden={!props.open} className="model-step-body">
-					{props.children}
+					<RevealFields
+						onReveal={() => {
+							if (!props.open) props.onOpen();
+						}}
+					>
+						{props.children}
+					</RevealFields>
 				</div>
 			) : null}
 		</section>
