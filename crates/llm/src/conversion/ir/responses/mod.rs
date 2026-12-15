@@ -35,8 +35,7 @@ pub mod request {
 		type Context<'a> = &'a mut Drops;
 		type Error = AIError;
 
-		/// Callers flatten tool namespaces and keep the reply name map. Routes that reject
-		/// stored conversation state must check it before this reader records it as dropped.
+		/// Callers flatten tool namespaces and keep the reply name map.
 		fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Request, Self::Error> {
 			let mut reader = Reader { dropped };
 			#[expect(
@@ -76,13 +75,29 @@ pub mod request {
 				moderation,
 				access_programs,
 			} = self;
+			// Only OpenAI can resolve state it stored, and without it the model answers out of context.
+			for (present, refused) in [
+				(
+					previous_response_id.is_some(),
+					"responses previous_response_id refers to a response stored by OpenAI; send the full history in input",
+				),
+				(
+					conversation.is_some(),
+					"responses conversation refers to a conversation stored by OpenAI; send the full history in input",
+				),
+				(
+					prompt.is_some(),
+					"responses prompt refers to a template stored by OpenAI; render it into instructions and input",
+				),
+			] {
+				if present {
+					return Err(AIError::UnsupportedConversion(strng::new(refused)));
+				}
+			}
 			for (field, present) in [
 				("background", background.is_some()),
-				("conversation", conversation.is_some()),
 				("include", include.is_some()),
 				("max_tool_calls", max_tool_calls.is_some()),
-				("previous_response_id", previous_response_id.is_some()),
-				("prompt", prompt.is_some()),
 				("prompt_cache_key", prompt_cache_key.is_some()),
 				("prompt_cache_retention", prompt_cache_retention.is_some()),
 				("store", store.is_some()),
@@ -262,8 +277,13 @@ pub mod request {
 					return Ok(Some(kind));
 				},
 				responses::InputItem::Item(item) => item,
-				responses::InputItem::ItemReference(_)
-				| responses::InputItem::Program(_)
+				responses::InputItem::ItemReference(_) => {
+					// An untyped item with an id also reads as a reference, whatever else it carries.
+					return Err(AIError::UnsupportedConversion(strng::literal!(
+						"responses item_reference refers to an item stored by OpenAI; send the item itself, with its type, in input"
+					)));
+				},
+				responses::InputItem::Program(_)
 				| responses::InputItem::ProgramOutput(_)
 				| responses::InputItem::CompactionTrigger(_) => {
 					self.dropped.unread(|| location.to_string());

@@ -127,11 +127,9 @@ fn records_responses_request_reads() {
 		"model": "gpt-5",
 		"store": false,
 		"metadata": {"team": "a"},
-		"previous_response_id": "resp_1",
 		"reasoning": {"effort": "low", "summary": "auto"},
 		"tools": [{"type": "web_search"}],
 		"input": [
-			{"type": "item_reference", "id": "msg_1"},
 			{"type": "function_call_output", "output": "orphan"},
 			{
 				"type": "message",
@@ -159,13 +157,49 @@ fn records_responses_request_reads() {
 	assert_eq!(
 		dropped,
 		vec![
-			unread("previous_response_id"),
 			unread("store"),
-			unread("input[0]"),
-			unread("input[2].content[0].annotations"),
-			unread("input[3]"),
+			unread("input[1].content[0].annotations"),
+			unread("input[2]"),
 			unread("reasoning.summary"),
 		]
+	);
+}
+
+#[rstest::rstest]
+#[case::previous_response(
+	json!({"previous_response_id": "resp_1"}),
+	"responses previous_response_id refers to a response stored by OpenAI; send the full history in input"
+)]
+#[case::conversation(
+	json!({"conversation": "conv_1"}),
+	"responses conversation refers to a conversation stored by OpenAI; send the full history in input"
+)]
+#[case::prompt(
+	json!({"prompt": {"id": "pmpt_1"}}),
+	"responses prompt refers to a template stored by OpenAI; render it into instructions and input"
+)]
+#[case::item_reference(
+	json!({"input": [{"type": "item_reference", "id": "msg_previous"}]}),
+	"responses item_reference refers to an item stored by OpenAI; send the item itself, with its type, in input"
+)]
+#[case::untyped_message_with_id(
+	json!({"input": [{"id": "msg_1", "role": "user", "content": "hi"}]}),
+	"responses item_reference refers to an item stored by OpenAI; send the item itself, with its type, in input"
+)]
+fn responses_request_refuses_stored_state(#[case] fields: Value, #[case] refused: &str) {
+	let mut request = json!({"model": "gpt-5", "input": "Continue."});
+	request
+		.as_object_mut()
+		.expect("object")
+		.extend(fields.as_object().expect("object").clone());
+	let request: types::responses::typed::CreateResponse =
+		serde_json::from_value(request).expect("valid responses request");
+	let error = request
+		.into_ir(&mut ir::Drops::new(true))
+		.expect_err("stored state is refused");
+	assert_eq!(
+		error.to_string(),
+		format!("unsupported conversion: {refused}")
 	);
 }
 
@@ -173,12 +207,10 @@ fn records_responses_request_reads() {
 fn records_responses_to_completions_request_drops() {
 	let request: responses::CreateResponse = serde_json::from_value(json!({
 		"model": "gpt-5.6-luna",
-		"previous_response_id": "resp_previous",
 		"store": true,
 		"text": {"format": {"type": "text"}, "verbosity": "low"},
 		"tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": []},
 		"input": [
-			{"type": "item_reference", "id": "msg_earlier"},
 			{
 				"type": "message",
 				"id": "msg_1",
@@ -215,12 +247,10 @@ fn records_responses_to_completions_request_drops() {
 			.map(|dropped| (dropped.path.as_str(), dropped.reason))
 			.collect::<Vec<_>>(),
 		vec![
-			("previous_response_id", DropReason::Unread),
 			("store", DropReason::Unread),
-			("input[0]", DropReason::Unread),
 			("text.verbosity", DropReason::Unread),
 			("tool_choice", DropReason::Unread),
-			("input[4].content[1]", DropReason::Unsupported),
+			("input[3].content[1]", DropReason::Unsupported),
 		]
 	);
 }

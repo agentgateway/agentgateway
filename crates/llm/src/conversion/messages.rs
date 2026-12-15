@@ -243,18 +243,6 @@ mod tests {
 	}
 
 	#[rstest::rstest]
-	#[case::previous_response(
-		serde_json::json!({"previous_response_id": "resp_1"}),
-		"responses previous_response_id cannot be represented by messages"
-	)]
-	#[case::conversation(
-		serde_json::json!({"conversation": "conv_1"}),
-		"responses conversation cannot be represented by messages"
-	)]
-	#[case::prompt(
-		serde_json::json!({"prompt": {"id": "pmpt_1"}}),
-		"responses prompt template cannot be represented by messages"
-	)]
 	#[case::background(
 		serde_json::json!({"background": true}),
 		"responses background cannot be represented by messages"
@@ -308,13 +296,6 @@ mod tests {
 			{"type": "custom_tool_call_output", "id": "ctco_1", "call_id": "call_1", "output": "Done."}
 		]}),
 		"responses custom tool call history cannot be represented by messages"
-	)]
-	#[case::item_reference(
-		serde_json::json!({"input": [
-			{"type": "item_reference", "id": "msg_previous"},
-			{"role": "user", "content": "Summarize."}
-		]}),
-		"responses item_reference cannot be represented by messages"
 	)]
 	#[case::required_built_in_tool(
 		serde_json::json!({"tools": [{"type": "web_search"}], "tool_choice": "required"}),
@@ -1180,23 +1161,10 @@ pub mod from_responses {
 	}
 
 	fn refuse_what_messages_cannot_honor(req: &responses::CreateResponse) -> Result<(), AIError> {
-		// Messages cannot resolve OpenAI-managed state.
-		let refused = if req.previous_response_id.is_some() {
-			"responses previous_response_id cannot be represented by messages"
-		} else if req.conversation.is_some() {
-			"responses conversation cannot be represented by messages"
-		} else if req.prompt.is_some() {
-			"responses prompt template cannot be represented by messages"
-		} else if req.background == Some(true) {
+		let refused = if req.background == Some(true) {
 			"responses background cannot be represented by messages"
 		} else if req.moderation.is_some() {
 			"responses moderation cannot be represented by messages"
-		} else if let responses::InputParam::Items(items) = &req.input
-			&& items
-				.iter()
-				.any(|item| matches!(item, responses::InputItem::ItemReference(_)))
-		{
-			"responses item_reference cannot be represented by messages"
 		} else if let responses::InputParam::Items(items) = &req.input
 			&& items.iter().any(|item| {
 				matches!(
