@@ -635,19 +635,31 @@ td.row-actions > * + * {
 	margin-left: auto;
 }
 
-/* Secondary options are quiet text buttons; hover is half the pressed shade. */
-.next-steps .ant-btn.ant-btn-variant-text {
-	color: var(--muted);
+/* Secondary options are links: underline on hover, a darker shade when pressed. */
+.next-steps {
+	--next-link: var(--primary);
 }
 
-.next-steps .ant-btn.ant-btn.ant-btn-variant-text:not(:disabled, .ant-btn-disabled):hover {
-	background: color-mix(in srgb, var(--text) 5%, transparent);
-	color: var(--text);
+/* Lighter in dark mode so links stay AA on the green banner. */
+[data-theme='dark'] .next-steps {
+	--next-link: color-mix(in srgb, var(--primary) 70%, #fff);
 }
 
-.next-steps .ant-btn.ant-btn.ant-btn-variant-text:not(:disabled, .ant-btn-disabled):active {
-	background: color-mix(in srgb, var(--text) 10%, transparent);
-	color: var(--text);
+.next-steps .ant-btn.ant-btn-variant-link {
+	padding-inline: 2px;
+	color: var(--next-link);
+}
+
+.next-steps .ant-btn.ant-btn.ant-btn-variant-link:not(:disabled, .ant-btn-disabled):hover {
+	color: var(--next-link);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.next-steps .ant-btn.ant-btn.ant-btn-variant-link:not(:disabled, .ant-btn-disabled):active {
+	color: color-mix(in srgb, var(--next-link) 75%, var(--text));
+	text-decoration: underline;
+	text-underline-offset: 3px;
 }
 
 /* The next step leads; hover and press darken it, which keeps white text readable. */

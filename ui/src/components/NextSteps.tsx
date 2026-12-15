@@ -200,14 +200,14 @@ export function NextSteps(props: {
 				{nextStep?.to === pathname && nextStep.hint && (nextStep.hash || nextStep.search) ? (
 					<span className="next-steps-hint">{nextStep.hint}</span>
 				) : null}
-				{/* With a primary next step, the other options are quiet text buttons. */}
+				{/* With a primary next step, the other options are links. */}
 				{nextGoals.slice(1).map(item => {
 					const Icon = flowIcons[item.id];
 					return (
 						<Button
 							key={item.id}
 							size="small"
-							type="text"
+							type="link"
 							icon={<Icon size={14} />}
 							disabled={enable.isPending || !config}
 							onClick={() => void start(item)}
@@ -222,8 +222,8 @@ export function NextSteps(props: {
 						<ButtonLink
 							key={step}
 							size="small"
-							color="default"
-							variant={primary ? 'text' : 'outlined'}
+							color={primary ? 'primary' : 'default'}
+							variant={primary ? 'link' : 'outlined'}
 							icon={<Icon size={14} />}
 							to={to}
 							hash={hash}
@@ -236,7 +236,7 @@ export function NextSteps(props: {
 					{props.docs ? (
 						<Button
 							size="small"
-							type="text"
+							type="link"
 							icon={<BookOpen size={14} />}
 							href={`https://agentgateway.dev/docs/standalone/latest/${props.docs}`}
 							target="_blank"
