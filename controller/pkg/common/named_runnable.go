@@ -1,8 +1,6 @@
 package common
 
-import "context"
-
 type NamedRunnable interface {
-	Start(context.Context) error
+	Runnable
 	RunnableName() string
 }

@@ -243,7 +243,7 @@ func (r *persistedKeysetReader) LoadPersistedKeysets(ctx context.Context) ([]Key
 		requestKey, ok := entry.RequestKey()
 		if !ok {
 			err := fmt.Errorf("error deserializing jwks ConfigMap %s: %s", entry.NamespacedName.String(), entry.ParseError)
-			logger.ErrorContext(ctx, "error deserializing jwks ConfigMap", "ConfigMap", entry.NamespacedName.String(), "error", err)
+			logger.ErrorContext(ctx, "error deserializing jwks ConfigMap", "config_map", entry.NamespacedName.String(), "error", err)
 			errs = append(errs, err)
 			continue
 		}
