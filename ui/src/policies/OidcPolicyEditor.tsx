@@ -1,9 +1,10 @@
-import { Button, Input } from 'antd';
+import { Input } from 'antd';
 import { Fingerprint, Globe2, KeyRound } from 'lucide-react';
 import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
+import { InputSuggestions } from '@/components/InputSuggestions';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
 import type { LocalOidcConfig } from '@/gateway-config';
@@ -157,18 +158,11 @@ export function OidcPolicyEditor(props: {
 								onChange={event => setIssuer(event.target.value)}
 								placeholder="https://issuer.example.com"
 							/>
-							<div className="suggestion-row">
-								{issuerSuggestions.map(suggestion => (
-									<Button
-										className="table-action"
-										size="small"
-										key={suggestion.label}
-										onClick={() => setIssuer(suggestion.value)}
-									>
-										{suggestion.label}
-									</Button>
-								))}
-							</div>
+							<InputSuggestions
+								label="Issuer presets"
+								suggestions={issuerSuggestions}
+								onPick={setIssuer}
+							/>
 						</>
 					)}
 				</Field>

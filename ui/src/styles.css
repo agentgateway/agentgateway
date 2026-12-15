@@ -748,19 +748,20 @@ h4.field-label {
 	background: color-mix(in srgb, var(--bad-bg) 48%, var(--surface));
 }
 
-.field.invalid > small,
-.field.invalid > .field-control > small {
+.field.invalid > small {
 	color: var(--bad);
 	font-weight: 600;
 }
 
 /* The negative margin keeps the 18px hit area without making the label row taller. */
-.help-icon.ant-btn {
-	width: 18px;
+.help-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	min-width: 18px;
 	height: 18px;
 	margin-block: -2.5px;
-	color: inherit;
+	cursor: default;
 }
 
 .two-column {
@@ -1906,12 +1907,6 @@ details summary {
 .kv-list {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
-}
-
-.kv-quick-row {
-	display: flex;
-	flex-wrap: wrap;
 	gap: 8px;
 }
 
@@ -3984,6 +3979,13 @@ details summary {
 	margin: 4px 0 22px;
 }
 
+fieldset.field {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
 .field {
 	display: flex;
 	flex-direction: column;
@@ -4026,31 +4028,6 @@ details summary {
 
 .analytics-controls-right .field {
 	margin-bottom: 0;
-}
-
-.field-with-help {
-	display: grid;
-	grid-template-columns: minmax(0, max-content) minmax(13px, 1fr);
-	column-gap: 5px;
-}
-
-.field-control {
-	display: contents;
-}
-
-.field-control > .field-label {
-	grid-column: 1;
-	grid-row: 1;
-}
-
-.field-control > :not(.field-label) {
-	grid-column: 1 / -1;
-}
-
-.field-with-help > .tooltip-wrap {
-	grid-column: 2;
-	grid-row: 1;
-	place-self: center start;
 }
 
 .target-list {

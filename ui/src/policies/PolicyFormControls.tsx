@@ -2,6 +2,7 @@ import { Button, Checkbox, Input, type InputRef, Radio } from 'antd';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 
+import { InputSuggestions } from '@/components/InputSuggestions';
 import { Field, FieldGroup } from '@/components/Primitives';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { isRecord } from '@/policies/policyUtils';
@@ -70,7 +71,6 @@ export function KeyValueEditor(props: {
 	const [valueDraft, setValueDraft] = useState('');
 	const valueRef = useRef<InputRef>(null);
 	const entries = Object.entries(props.values);
-	const quickKeys = (props.quickKeys ?? []).filter(key => !(key in props.values));
 	// Examples only while the list is empty, so they are not mistaken for an entry.
 	const keyPlaceholder = entries.length ? 'name' : (props.keyPlaceholder ?? 'name');
 	const valuePlaceholder =
@@ -113,23 +113,15 @@ export function KeyValueEditor(props: {
 			) : (
 				<div className="empty-inline">No values configured.</div>
 			)}
-			{quickKeys.length ? (
-				<div className="kv-quick-row">
-					{quickKeys.map(key => (
-						<Button
-							size="small"
-							shape="round"
-							key={key}
-							onClick={() => {
-								setKeyDraft(key);
-								window.requestAnimationFrame(() => valueRef.current?.focus());
-							}}
-						>
-							{key}
-						</Button>
-					))}
-				</div>
-			) : null}
+			<InputSuggestions
+				label={`${props.label ?? 'Key'} suggestions`}
+				shape="round"
+				suggestions={props.quickKeys?.filter(key => !(key in props.values)) ?? []}
+				onPick={key => {
+					setKeyDraft(key);
+					window.requestAnimationFrame(() => valueRef.current?.focus());
+				}}
+			/>
 			<div className="kv-add-row">
 				<Input
 					value={keyDraft}
