@@ -1,15 +1,13 @@
 use crate::conversion::GeminiThoughtSignature;
-use crate::conversion::ir::{
-	self, Drops, ReadIntoIr, Reply, ReplyPart, StopReason, ToolArguments, Usage,
-};
+use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, StopReason, ToolArguments, Usage};
 use crate::types::generate_content::typed as generate_content;
 
-impl ReadIntoIr<Reply> for generate_content::GenerateContentResponse {
+impl ReadIntoIr<ir::Reply> for generate_content::GenerateContentResponse {
 	type Context<'a> = &'a mut Drops;
 	type Error = std::convert::Infallible;
 
 	/// Reads the first candidate of a buffered reply; the IR has room for only one.
-	fn into_ir(self, dropped: Self::Context<'_>) -> Result<Reply, Self::Error> {
+	fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Reply, Self::Error> {
 		let mut reader = Reader { dropped };
 		let Self {
 			candidates,
@@ -39,7 +37,7 @@ impl ReadIntoIr<Reply> for generate_content::GenerateContentResponse {
 			None => (Vec::new(), StopReason::Completed),
 		};
 
-		Ok(Reply {
+		Ok(ir::Reply {
 			id,
 			model: model_version.unwrap_or_default(),
 			parts,

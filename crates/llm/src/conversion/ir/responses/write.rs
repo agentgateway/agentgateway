@@ -2,22 +2,22 @@ use rand::RngExt;
 
 use super::ReasoningCarrier;
 use crate::conversion::GeminiThoughtSignature;
-use crate::conversion::ir::{Drops, Reply, ReplyPart, Speed, StopReason, Usage, WriteFromIr};
+use crate::conversion::ir::{self, Drops, ReplyPart, Speed, StopReason, Usage, WriteFromIr};
 use crate::types;
 use crate::types::responses::typed as responses;
 
-impl WriteFromIr<Reply> for responses::Response {
+impl WriteFromIr<ir::Reply> for responses::Response {
 	type Context<'a> = &'a mut Drops;
 	type Error = std::convert::Infallible;
 
 	/// An early stop marks only the final output item incomplete.
-	fn from_ir(reply: Reply, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
+	fn from_ir(reply: ir::Reply, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
 		let mut writer = Writer {
 			dropped,
 			output: Vec::new(),
 			message: Vec::new(),
 		};
-		let Reply {
+		let ir::Reply {
 			id,
 			model,
 			parts,

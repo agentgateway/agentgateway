@@ -3,17 +3,17 @@ use serde::Deserialize;
 
 use super::unsupported;
 use crate::conversion::ir::{
-	self, Citation, Drops, ReadIntoIr, Reply, ReplyPart, Speed, StopReason, ToolArguments, Usage,
+	self, Citation, Drops, ReadIntoIr, ReplyPart, Speed, StopReason, ToolArguments, Usage,
 };
 use crate::types::responses::typed as responses;
 use crate::{AIError, types};
 
-impl ReadIntoIr<Reply> for responses::Response {
+impl ReadIntoIr<ir::Reply> for responses::Response {
 	type Context<'a> = &'a mut Drops;
 	type Error = AIError;
 
 	/// Refuses a failed or unfinished reply.
-	fn into_ir(self, dropped: Self::Context<'_>) -> Result<Reply, Self::Error> {
+	fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Reply, Self::Error> {
 		let mut reader = Reader { dropped };
 		let (speed, service_tier) = read_service_tier(self.service_tier.as_ref());
 		if self.error.is_some() {
@@ -35,7 +35,7 @@ impl ReadIntoIr<Reply> for responses::Response {
 
 		let parts = reader.read_parts(self.output)?;
 
-		Ok(Reply {
+		Ok(ir::Reply {
 			id: self.id,
 			model: self.model,
 			parts,

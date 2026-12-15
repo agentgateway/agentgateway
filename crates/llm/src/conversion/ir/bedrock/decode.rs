@@ -1,6 +1,6 @@
 use crate::AIError;
 use crate::conversion::bedrock::BedrockToolNameMap;
-use crate::conversion::ir::{self, Drops, ReadIntoIr, Reply, ReplyPart, ToolArguments, Usage};
+use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, ToolArguments, Usage};
 use crate::types::bedrock;
 
 /// What a Converse reply does not carry itself.
@@ -14,12 +14,12 @@ pub struct ReplyContext<'a> {
 	pub dropped: &'a mut Drops,
 }
 
-impl ReadIntoIr<Reply> for bedrock::ConverseResponse {
+impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 	type Context<'a> = ReplyContext<'a>;
 	type Error = AIError;
 
 	/// Refuses a reply without a message.
-	fn into_ir(self, ctx: Self::Context<'_>) -> Result<Reply, Self::Error> {
+	fn into_ir(self, ctx: Self::Context<'_>) -> Result<ir::Reply, Self::Error> {
 		let ReplyContext {
 			id,
 			model,
@@ -89,7 +89,7 @@ impl ReadIntoIr<Reply> for bedrock::ConverseResponse {
 			});
 		}
 
-		Ok(Reply {
+		Ok(ir::Reply {
 			id,
 			model: model.to_string(),
 			parts,
