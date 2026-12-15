@@ -256,7 +256,7 @@ pub enum ChatFormat {
 	OpenAIResponses,
 	AnthropicMessages,
 	BedrockConverse,
-	VertexGemini,
+	GeminiGenerateContent,
 }
 
 impl ChatFormat {
@@ -267,7 +267,7 @@ impl ChatFormat {
 			ChatFormat::OpenAIResponses => tags::OPENAI_RESPONSES,
 			ChatFormat::AnthropicMessages => tags::ANTHROPIC_MESSAGES,
 			ChatFormat::BedrockConverse => tags::BEDROCK_CONVERSE,
-			ChatFormat::VertexGemini => tags::VERTEX_GEMINI,
+			ChatFormat::GeminiGenerateContent => tags::GEMINI_GENERATE_CONTENT,
 		}
 	}
 }
@@ -308,7 +308,7 @@ pub enum ProviderState {
 	AnthropicMessages {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
-	VertexGemini {
+	GeminiGenerateContent {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
 	VertexBatchEmbedContents,

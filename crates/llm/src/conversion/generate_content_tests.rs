@@ -1271,7 +1271,7 @@ fn reply_keeps_reported_total_tokens() {
 /// Feed one Gemini stream chunk through the per-stream translator and return the
 /// emitted OpenAI chunk as JSON (`None` when the chunk produces nothing).
 fn stream_chunk(state: &mut to_completions::StreamState, v: Value) -> Option<Value> {
-	let chunk: vg::GenerateContentResponse =
+	let chunk: generate_content::GenerateContentResponse =
 		serde_json::from_value(v).expect("valid gemini stream chunk");
 	state
 		.translate(&chunk)

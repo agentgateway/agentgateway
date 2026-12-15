@@ -4,6 +4,7 @@ pub mod bedrock;
 pub mod completions;
 pub mod copilot;
 pub mod gemini;
+pub mod generate_content;
 pub(crate) mod ir;
 pub mod messages;
 pub mod namespace_tools;
@@ -11,7 +12,6 @@ pub mod openai_compat;
 pub mod responses;
 pub mod systemone;
 pub mod vertex;
-pub mod vertex_gemini;
 
 /// Rough token estimate (words x 1.3) used for the promptCaching policy's minTokens.
 pub(crate) fn estimate_tokens<'a>(texts: impl IntoIterator<Item = &'a str>) -> usize {

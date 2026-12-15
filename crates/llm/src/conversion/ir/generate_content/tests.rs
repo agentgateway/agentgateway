@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use super::request::Extras;
 use crate::conversion::ir::{self, DropReason, Dropped, ReadIntoIr, ToolArguments, WriteFromIr};
 use crate::types::completions::typed as completions;
+use crate::types::generate_content::typed as generate_content;
 use crate::types::messages::typed as messages;
-use crate::types::vertex_gemini as gemini;
 
 #[test]
 fn sends_completions_tool_history() {
@@ -183,8 +183,9 @@ fn refuses_media_vertex_cannot_read(#[case] part: Value, #[case] reason: &str) {
 	}));
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped).expect("reads");
-	let err = gemini::GenerateContentRequest::from_ir(request, (Extras::default(), &mut dropped))
-		.unwrap_err();
+	let err =
+		generate_content::GenerateContentRequest::from_ir(request, (Extras::default(), &mut dropped))
+			.unwrap_err();
 	assert!(err.to_string().contains(reason), "{err}");
 }
 
@@ -202,8 +203,9 @@ fn refuses_custom_tool_choice() {
 	}));
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped).expect("reads");
-	let err = gemini::GenerateContentRequest::from_ir(request, (Extras::default(), &mut dropped))
-		.unwrap_err();
+	let err =
+		generate_content::GenerateContentRequest::from_ir(request, (Extras::default(), &mut dropped))
+			.unwrap_err();
 	assert!(
 		err
 			.to_string()
@@ -373,8 +375,8 @@ fn completions_to_gemini_with(
 	let request = completions_request(request);
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped).expect("reads");
-	let request =
-		gemini::GenerateContentRequest::from_ir(request, (extras, &mut dropped)).expect("writes");
+	let request = generate_content::GenerateContentRequest::from_ir(request, (extras, &mut dropped))
+		.expect("writes");
 	(
 		serde_json::to_value(request).expect("gemini request serializes"),
 		paths(dropped.list),
@@ -386,8 +388,9 @@ fn messages_to_gemini(request: Value) -> (Value, Vec<(String, DropReason)>) {
 		serde_json::from_value(request).expect("failed to parse request");
 	let mut dropped = ir::Drops::new(true);
 	let request = request.into_ir(&mut dropped).expect("reads");
-	let request = gemini::GenerateContentRequest::from_ir(request, (Extras::default(), &mut dropped))
-		.expect("writes");
+	let request =
+		generate_content::GenerateContentRequest::from_ir(request, (Extras::default(), &mut dropped))
+			.expect("writes");
 	(
 		serde_json::to_value(request).expect("gemini request serializes"),
 		paths(dropped.list),
@@ -395,7 +398,7 @@ fn messages_to_gemini(request: Value) -> (Value, Vec<(String, DropReason)>) {
 }
 
 fn read_reply(reply: Value) -> (ir::Reply, Vec<(String, DropReason)>) {
-	let reply: gemini::GenerateContentResponse =
+	let reply: generate_content::GenerateContentResponse =
 		serde_json::from_value(reply).expect("failed to parse reply");
 	let mut dropped = ir::Drops::new(true);
 	let Ok(reply) = reply.into_ir(&mut dropped);

@@ -30,14 +30,14 @@ fn gemini_provider(model: Option<&str>) -> AIProvider {
 
 /// What `process_gemini_request` hands to `setup_request` for a chat route: the upstream route
 /// type is `GenerateContent` (the provider format the native translation renders into) and the
-/// native render is signalled by `ProviderState::VertexGemini`.
+/// native render is signalled by `ProviderState::GeminiGenerateContent`.
 fn native_chat_request(model: &str, streaming: bool) -> LLMRequest {
 	LLMRequest {
 		input_format: InputFormat::Gemini,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: model.into(),
 		streaming,
-		provider_state: Some(ProviderState::VertexGemini {
+		provider_state: Some(ProviderState::GeminiGenerateContent {
 			namespaces: Default::default(),
 		}),
 		..Default::default()
@@ -510,7 +510,7 @@ async fn generate_content_keeps_its_route_type_upstream() {
 		assert_eq!(llm_request.input_format, InputFormat::Gemini);
 		assert!(matches!(
 			llm_request.provider_state,
-			Some(ProviderState::VertexGemini { .. })
+			Some(ProviderState::GeminiGenerateContent { .. })
 		));
 	}
 }
@@ -548,7 +548,7 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 	assert_eq!(upstream_route_type, RouteType::GenerateContent);
 	assert!(matches!(
 		llm_request.provider_state,
-		Some(ProviderState::VertexGemini { .. })
+		Some(ProviderState::GeminiGenerateContent { .. })
 	));
 
 	provider
@@ -1323,7 +1323,7 @@ async fn buffered_chat_requests_use_native_gemini(
 	assert_eq!(
 		matches!(
 			llm_request.provider_state,
-			Some(ProviderState::VertexGemini { .. })
+			Some(ProviderState::GeminiGenerateContent { .. })
 		),
 		!streaming
 	);

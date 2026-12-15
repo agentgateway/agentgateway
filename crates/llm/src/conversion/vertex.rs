@@ -81,7 +81,7 @@ pub mod from_embeddings {
 
 	use super::*;
 	use crate::json;
-	use crate::types::vertex_gemini as vg;
+	use crate::types::generate_content::typed as generate_content;
 
 	/// Vertex embedding knobs, shared by the prediction and embedding endpoints. Everything except
 	/// `output_dimensionality` has no OpenAI equivalent and arrives via the passthrough `rest`.
@@ -192,7 +192,7 @@ pub mod from_embeddings {
 			|| output_dimensionality.is_some()
 			|| auto_truncate.is_some()
 		{
-			Some(vg::EmbedContentConfig {
+			Some(generate_content::EmbedContentConfig {
 				task_type,
 				title,
 				output_dimensionality,
@@ -202,24 +202,26 @@ pub mod from_embeddings {
 			None
 		};
 
-		let mut requests = inputs.into_iter().map(|text| vg::EmbedContentRequest {
-			content: vg::Content {
-				role: None,
-				parts: vec![vg::Part::Text(vg::TextPart {
-					text,
-					thought: None,
-					thought_signature: None,
+		let mut requests = inputs
+			.into_iter()
+			.map(|text| generate_content::EmbedContentRequest {
+				content: generate_content::Content {
+					role: None,
+					parts: vec![generate_content::Part::Text(generate_content::TextPart {
+						text,
+						thought: None,
+						thought_signature: None,
+						rest: Value::Null,
+					})],
 					rest: Value::Null,
-				})],
-				rest: Value::Null,
-			},
-			embed_content_config: embed_content_config.clone(),
-		});
+				},
+				embed_content_config: embed_content_config.clone(),
+			});
 		let (body, state) = if requests.len() == 1 {
 			(serde_json::to_vec(&requests.next().unwrap()), None)
 		} else {
 			(
-				serde_json::to_vec(&vg::BatchEmbedContentsRequest {
+				serde_json::to_vec(&generate_content::BatchEmbedContentsRequest {
 					requests: requests.collect(),
 				}),
 				Some(crate::ProviderState::VertexBatchEmbedContents),
@@ -282,7 +284,7 @@ pub mod from_embeddings {
 	fn translate_embed_content_response(
 		bytes: &[u8],
 	) -> Result<(Vec<types::embeddings::typed::Embedding>, u64), AIError> {
-		let resp: vg::EmbedContentResponse =
+		let resp: generate_content::EmbedContentResponse =
 			serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
 
 		let prompt_tokens = resp
