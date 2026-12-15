@@ -104,26 +104,17 @@ impl McpActivation {
 		sync_service_endpoints(&self.t.pi, &mut self.prev, service, endpoints);
 	}
 
-	/// Syncs the Service with a single hostname-backed workload (`workload_ips: []`).
-	fn sync_hostname_endpoint(&mut self, uid: &str, hostname: &str, target_port: u16) {
-		use std::collections::HashMap;
-
-		use crate::store::LocalWorkload;
-		use crate::types::discovery::Workload;
-
-		let service = test_service("mcp", Self::NAMESPACE, Self::HOSTNAME, Self::PORT);
-		let wl = LocalWorkload {
-			workload: Workload {
-				uid: uid.into(),
-				name: uid.into(),
-				namespace: Self::NAMESPACE.into(),
-				workload_ips: vec![],
-				hostname: hostname.into(),
-				..Default::default()
-			},
-			services: HashMap::from([(
+	fn sync_workload(
+		&mut self,
+		service: crate::types::discovery::Service,
+		workload: crate::types::discovery::Workload,
+		ports: std::collections::HashMap<u16, u16>,
+	) {
+		let wl = crate::store::LocalWorkload {
+			workload,
+			services: std::collections::HashMap::from([(
 				format!("{}/{}", Self::NAMESPACE, Self::HOSTNAME),
-				HashMap::from([(Self::PORT, target_port)]),
+				ports,
 			)]),
 		};
 		let old = std::mem::take(&mut self.prev);
@@ -134,6 +125,24 @@ impl McpActivation {
 			.discovery
 			.sync_local(vec![service], vec![wl], old)
 			.unwrap();
+	}
+
+	/// Syncs the Service with a single hostname-backed workload (`workload_ips: []`).
+	fn sync_hostname_endpoint(&mut self, uid: &str, hostname: &str, target_port: u16) {
+		let service = test_service("mcp", Self::NAMESPACE, Self::HOSTNAME, Self::PORT);
+		let workload = crate::types::discovery::Workload {
+			uid: uid.into(),
+			name: uid.into(),
+			namespace: Self::NAMESPACE.into(),
+			workload_ips: vec![],
+			hostname: hostname.into(),
+			..Default::default()
+		};
+		self.sync_workload(
+			service,
+			workload,
+			std::collections::HashMap::from([(Self::PORT, target_port)]),
+		);
 	}
 
 	fn policy(&mut self, key: &str, target: PolicyTarget, policy: BackendTrafficPolicy) {
@@ -778,4 +787,106 @@ async fn mcp_stateless_deferred_transport_does_not_pin_unspecified_placeholder()
 		.expect("follow-up call on same McpHttpClient must not 503");
 	assert_eq!(resp2.status(), ::http::StatusCode::OK);
 	assert_eq!(mcp_client.pinned_backend(), None);
+}
+
+/// Stateless MCP against a direct-IP discovery Service whose numeric target port comes from
+/// `Service.ports` (with an empty per-endpoint `Endpoint.port` map) must pin the resolved
+/// endpoint and re-validate it via `select_override` on follow-up calls without returning 503.
+#[tokio::test]
+async fn mcp_stateless_numeric_service_target_port_fallback_pins_and_succeeds() {
+	use crate::mcp::upstream::McpHttpClient;
+	use crate::store::BackendPolicies;
+	use crate::types::agent::{SimpleBackend, SimpleBackendReference};
+
+	let mock = mock_streamable_http_server(true).await;
+	let mut m = McpActivation::with_targets(
+		"mcp-numeric-port",
+		vec![streamable_target(
+			"mcp",
+			SimpleBackendReference::Service {
+				name: McpActivation::key(),
+				port: McpActivation::PORT,
+			},
+			None,
+		)],
+		false,
+	);
+	let mut service = test_service(
+		"mcp",
+		McpActivation::NAMESPACE,
+		McpActivation::HOSTNAME,
+		McpActivation::PORT,
+	);
+	service.ports.insert(McpActivation::PORT, mock.addr.port());
+	m.sync_workload(
+		service,
+		crate::types::discovery::Workload {
+			uid: "mcp-numeric-0".into(),
+			name: "mcp-numeric-0".into(),
+			namespace: McpActivation::NAMESPACE.into(),
+			workload_ips: vec![mock.addr.ip()],
+			..Default::default()
+		},
+		std::collections::HashMap::new(),
+	);
+
+	// Confirm the synced Service endpoint genuinely has an empty per-endpoint port map.
+	let svc = m
+		.t
+		.pi
+		.stores
+		.read_discovery()
+		.services
+		.get_by_namespaced_host(&McpActivation::key())
+		.unwrap();
+	assert_eq!(svc.ports.get(&McpActivation::PORT), Some(&mock.addr.port()));
+	assert!(
+		svc.endpoints.any(|ep| ep.port.is_empty()),
+		"fixture must produce an endpoint with empty ep.port to exercise Service numeric fallback"
+	);
+
+	// Direct McpHttpClient check: first request pins the direct-IP endpoint and follow-up
+	// re-validates that pinned SocketAddr through `select_override`.
+	let mcp_client = McpHttpClient::new(
+		PolicyClient::new(m.t.pi.clone()),
+		SimpleBackend::Service(svc, McpActivation::PORT),
+		BackendPolicies::default(),
+		false,
+		"mcp".to_string(),
+	);
+	let init_body = mcp_initialize_body();
+	for call in 0..2 {
+		let req = ::http::Request::builder()
+			.method(::http::Method::POST)
+			.uri(format!("http://{}/mcp", mock.addr))
+			.header(::http::header::CONTENT_TYPE, "application/json")
+			.header(
+				::http::header::ACCEPT,
+				"application/json, text/event-stream",
+			)
+			.body(crate::http::Body::from(init_body.to_string()))
+			.unwrap();
+		let resp = mcp_client
+			.call(req)
+			.await
+			.unwrap_or_else(|e| panic!("McpHttpClient call {call} failed: {e}"));
+		assert_eq!(resp.status(), ::http::StatusCode::OK);
+		assert_eq!(
+			mcp_client.pinned_backend(),
+			Some(mock.addr),
+			"direct-IP Service call {call} must pin and retain the resolved backend SocketAddr"
+		);
+	}
+
+	// End-to-end stateless MCP `tools/list` through the listener exercises the full synthetic
+	// handshake (`initialize -> notifications/initialized -> tools/list -> DELETE`).
+	let io = m.t.serve_real_listener(BIND_KEY).await;
+	let client = reqwest::Client::new();
+	let body = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}});
+	let resp = mcp_json_post(&client, &format!("http://{io}/mcp-numeric-port"), &body)
+		.header("mcp-protocol-version", "2025-06-18")
+		.send()
+		.await
+		.unwrap();
+	assert_tools_listed(resp).await;
 }
