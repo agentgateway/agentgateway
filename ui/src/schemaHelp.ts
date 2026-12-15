@@ -5,14 +5,7 @@ import configSchema from '@/generated/schema.json';
 type JsonObject = { [key: string]: unknown };
 const schema = configSchema as JsonObject;
 type Primitive =
-	| string
-	| number
-	| boolean
-	| bigint
-	| symbol
-	| null
-	| undefined
-	| ((...args: never[]) => unknown);
+	string | number | boolean | bigint | symbol | null | undefined | ((...args: never[]) => unknown);
 type DotPrefix<T extends string> = T extends '' ? '' : `.${T}`;
 type KnownStringKeys<T> = {
 	[K in keyof T]: K extends string ? (string extends K ? never : K) : never;
