@@ -808,6 +808,12 @@ function ModelEditor(props: {
 					customModelExpression
 				)
 			) as LlmModel | undefined);
+	// Literal headers can intentionally carry empty strings.
+	if (built && !fixedAndTransformed) {
+		if (policyPatch.value.requestHeaders) built.requestHeaders = policyPatch.value.requestHeaders;
+		if (policyPatch.value.responseHeaders)
+			built.responseHeaders = policyPatch.value.responseHeaders;
+	}
 	const merged = useMergedEdits(props.previousId ? props.initial : undefined, built, [
 		'$defs',
 		'LocalLLMModels'
@@ -1478,8 +1484,8 @@ function buildModelPolicyPatch(args: {
 					'final transformation',
 					errors
 				),
-				requestHeaders: buildHeaderModifier(args.requestHeaders, 'request', errors),
-				responseHeaders: buildHeaderModifier(args.responseHeaders, 'response', errors),
+				requestHeaders: buildHeaderModifier(args.requestHeaders, 'request', errors, 'literal'),
+				responseHeaders: buildHeaderModifier(args.responseHeaders, 'response', errors, 'literal'),
 				health: health && Object.keys(health).length ? health : null,
 				promptCaching: promptCaching && Object.keys(promptCaching).length ? promptCaching : null,
 				authorization: args.authorization

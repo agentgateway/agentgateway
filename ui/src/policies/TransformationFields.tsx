@@ -55,7 +55,8 @@ export function headerRows(headers: HeaderModifier | null | undefined): HeaderRo
 export function buildHeaderModifier(
 	rows: HeaderRow[],
 	direction: 'request' | 'response',
-	errors: string[]
+	errors: string[],
+	valueType: 'literal' | 'cel'
 ) {
 	const headers: HeaderModifier = {};
 	const seen = new Set<string>();
@@ -72,7 +73,8 @@ export function buildHeaderModifier(
 			headers.remove.push(name);
 			continue;
 		}
-		if (!value) errors.push(`Enter a value for the ${direction} header "${name}".`);
+		if (valueType === 'cel' && !value.trim())
+			errors.push(`Enter a CEL expression for the ${direction} header "${name}".`);
 		const key = `${operation}:${name.toLowerCase()}`;
 		if (seen.has(key)) errors.push(`Duplicate ${direction} header "${name}" for ${operation}.`);
 		seen.add(key);

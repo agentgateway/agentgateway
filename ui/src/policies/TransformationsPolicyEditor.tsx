@@ -25,7 +25,7 @@ export function HeaderPolicyEditor(props: {
 	const [rows, setRows] = useState(() => headerRows(props.headers));
 	const [submitted, setSubmitted] = useState(false);
 	const errors: string[] = [];
-	const headers = buildHeaderModifier(rows, props.direction, errors);
+	const headers = buildHeaderModifier(rows, props.direction, errors, 'literal');
 	const merged = useMergedEdits(props.headers, headers);
 	return (
 		<form
@@ -74,7 +74,7 @@ export function TransformationsPolicyEditor(props: {
 	for (const direction of directions) {
 		const { headers, body, metadata } = form[direction];
 		const fields = buildTransformation(metadata, `${direction} metadata`, errors);
-		const transform: LocalTransform = { ...buildHeaderModifier(headers, direction, errors) };
+		const transform: LocalTransform = { ...buildHeaderModifier(headers, direction, errors, 'cel') };
 		if (body) transform.body = body;
 		if (fields) transform.metadata = fields;
 		const replace = props.transformations?.[direction]?.replace;

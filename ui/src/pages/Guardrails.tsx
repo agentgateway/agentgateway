@@ -195,24 +195,31 @@ export function GuardrailsPage() {
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const query = useConfigResourcesByKind('llm.policy');
-	const resource = query.data?.resources.find(item => item.id === 'guardrails');
+	const current = query.data?.resources.find(item => item.id === 'guardrails');
+	const [drawer, setDrawer] = useStickyQueryParam('guard');
+	const [deleting, setDeleting] = useState<{ phase: GuardPhase; index: number } | null>(null);
+	// Guard indices and the write revision belong to the same policy snapshot.
+	const action = query.data && (drawer ?? deleting);
+	const [snapshot, setSnapshot] = useState({ action, resource: current });
+	if (snapshot.action !== action) setSnapshot({ action, resource: current });
+	const resource = action && snapshot.action === action ? snapshot.resource : current;
+	const stale = !deepEqual(resource, current);
 	const policy = (resource?.value ?? {}) as LlmGuardrail;
 	const fileOwned = hybrid && resource?.source === 'file';
 	const loading = runtime.isLoading || query.isLoading;
 	const error = runtime.error ?? query.error;
-	const config = useRawGatewayConfig({ enabled: !loading && (!hybrid || fileOwned) });
+	const config = useRawGatewayConfig({ enabled: !loading && !hybrid });
 	const upsert = useUpsertPolicyResource();
 
 	const remove = useDeleteConfigResource();
 	const saving = upsert.isPending || remove.isPending;
-	const saveError = upsert.error?.message ?? remove.error?.message;
-	const lastGuard = (policy.request?.length ?? 0) + (policy.response?.length ?? 0) === 1;
+	const saveError = stale
+		? 'Guardrails changed. Reopen to load the latest policy before making changes.'
+		: (upsert.error?.message ?? remove.error?.message);
 	const rowKeys = {
 		request: useRowKeys(policy.request?.length ?? 0),
 		response: useRowKeys(policy.response?.length ?? 0)
 	};
-	const [drawer, setDrawer] = useStickyQueryParam('guard');
-	const [deleting, setDeleting] = useState<{ phase: GuardPhase; index: number } | null>(null);
 	const phase = drawer?.startsWith('response:') ? 'response' : 'request';
 	const guards = (policy[phase] ?? []) as GuardObject[];
 	const index = guardDrawerIndex(drawer, phase, guards.length);
@@ -225,13 +232,14 @@ export function GuardrailsPage() {
 		remove.reset();
 	}
 	function save(next: LlmGuardrail) {
+		if (fileOwned || stale) return;
 		upsert.mutate(
 			{ kind: 'llm.policy', id: 'guardrails', value: next, row: resource },
 			{ onSuccess: close }
 		);
 	}
 	function confirmRemove() {
-		if (!deleting || (fileOwned && lastGuard)) return;
+		if (!deleting || fileOwned || stale) return;
 
 		const next = {
 			...policy,
@@ -260,6 +268,11 @@ export function GuardrailsPage() {
 				</StatusBanner>
 			) : (
 				<>
+					{fileOwned && (
+						<StatusBanner state="warn" title="Guardrails are managed in the configuration file">
+							Edit the file to change these guards.
+						</StatusBanner>
+					)}
 					{(['request', 'response'] as const).map(side => {
 						const items = (policy[side] ?? []) as GuardObject[];
 						return (
@@ -276,7 +289,7 @@ export function GuardrailsPage() {
 										</div>
 										<Button
 											icon={<Plus size={15} />}
-											disabled={saving}
+											disabled={saving || fileOwned}
 											onClick={() => setDrawer(`${side}:new`)}
 										>
 											Add {side} guard
@@ -290,7 +303,7 @@ export function GuardrailsPage() {
 												<button
 													type="button"
 													className="guard-edit"
-													disabled={saving}
+													disabled={saving || fileOwned}
 													onClick={() => setDrawer(`${side}:${i}`)}
 													aria-label={`Edit ${label} ${side} guard ${i + 1}`}
 												>
@@ -302,12 +315,12 @@ export function GuardrailsPage() {
 													{guard.kind !== 'unsupported' && (
 														<span className="guard-action">{capitalize(guard.action)}</span>
 													)}
-													<Pencil size={15} />
+													{!fileOwned && <Pencil size={15} />}
 												</button>
 												<Button
 													type="text"
 													danger
-													disabled={saving || (fileOwned && lastGuard)}
+													disabled={saving || fileOwned}
 													aria-label={`Remove ${label} ${side} guard ${i + 1}`}
 													icon={<Trash2 size={15} />}
 													onClick={() => setDeleting({ phase: side, index: i })}
@@ -319,14 +332,15 @@ export function GuardrailsPage() {
 							</Panel>
 						);
 					})}
-					{editing && (
+					{editing && !fileOwned && (
 						<GuardDrawer
 							key={drawer}
 							phase={phase}
 							index={index}
 							policy={policy}
 							config={config.data}
-							databaseBacked={hybrid && !fileOwned}
+							databaseBacked={hybrid}
+							stale={stale}
 							saving={saving}
 							error={saveError}
 							onSave={save}
@@ -338,7 +352,7 @@ export function GuardrailsPage() {
 							destructive
 							title="Remove guard?"
 							confirmLabel="Remove guard"
-							confirmDisabled={saving}
+							confirmDisabled={saving || stale || fileOwned}
 							onCancel={close}
 							onConfirm={confirmRemove}
 						>
@@ -364,6 +378,7 @@ function GuardDrawer(props: {
 	policy: LlmGuardrail;
 	config?: GatewayConfig | null;
 	databaseBacked: boolean;
+	stale: boolean;
 	saving: boolean;
 	error?: string;
 	onSave: (next: LlmGuardrail) => void;
@@ -481,7 +496,7 @@ function GuardDrawer(props: {
 						diffTitle="Guardrails config diff"
 						saveLabel="Save guard"
 						saving={props.saving}
-						saveDisabled={!value}
+						saveDisabled={!value || props.stale}
 						diffDisabled={!dirty}
 						onCancel={requestClose}
 						onSave={() => {

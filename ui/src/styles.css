@@ -1539,8 +1539,12 @@ details summary {
 	flex: none;
 }
 
-.guard-edit:hover strong,
-.guard-edit:hover svg {
+.guard-edit:disabled {
+	cursor: default;
+}
+
+.guard-edit:enabled:hover strong,
+.guard-edit:enabled:hover svg {
 	color: var(--primary);
 }
 
