@@ -315,6 +315,7 @@ mod requests {
 		("history-edge-cases-stateless", &[ANTHROPIC]),
 		("empty-tools", &[COMPLETIONS]),
 		("async_tools", &[BEDROCK, COMPLETIONS, GEMINI]),
+		("tool-output-media", &[COMPLETIONS]),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, VERTEX]),

@@ -25,6 +25,7 @@ pub mod from_responses {
 		let mut typed = json::convert::<_, responses::CreateResponse>(req)
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Responses, err))?;
 		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
+		move_tool_output_media(&mut typed);
 		let mut dropped = ir::Drops::logged("responses request fields not sent to completions");
 		let mut request = typed.into_ir(&mut dropped)?;
 		require_media_in_user_messages(&request)?;
@@ -87,6 +88,64 @@ pub mod from_responses {
 			request: completions::Request::from_ir(request, (options, &mut dropped))?,
 			namespaces,
 		})
+	}
+
+	/// Chat Completions tool messages carry only text, so images and files from tool outputs move
+	/// to a user message after the consecutive tool outputs.
+	fn move_tool_output_media(req: &mut responses::CreateResponse) {
+		use responses::{CustomToolCallOutputOutput, FunctionCallOutput, InputItem, InputParam, Item};
+
+		let InputParam::Items(items) = &mut req.input else {
+			return;
+		};
+		let mut out = Vec::with_capacity(items.len());
+		let mut media = Vec::new();
+		for mut item in std::mem::take(items) {
+			match &mut item {
+				InputItem::Item(Item::FunctionCallOutput(output)) => {
+					if let FunctionCallOutput::Content(parts) = &mut output.output
+						&& take_media(parts, &mut media)
+					{
+						output.output = FunctionCallOutput::Text(String::new());
+					}
+				},
+				InputItem::Item(Item::CustomToolCallOutput(output)) => {
+					if let CustomToolCallOutputOutput::List(parts) = &mut output.output
+						&& take_media(parts, &mut media)
+					{
+						output.output = CustomToolCallOutputOutput::Text(String::new());
+					}
+				},
+				_ => flush_media(&mut out, &mut media),
+			}
+			out.push(item);
+		}
+		flush_media(&mut out, &mut media);
+		*items = out;
+	}
+
+	/// Moves all but the text parts to `media` and reports whether that left no parts.
+	fn take_media(
+		parts: &mut Vec<responses::InputContent>,
+		media: &mut Vec<responses::InputContent>,
+	) -> bool {
+		let (text, other): (Vec<_>, Vec<_>) = std::mem::take(parts)
+			.into_iter()
+			.partition(|part| matches!(part, responses::InputContent::InputText(_)));
+		let moved = !other.is_empty();
+		*parts = text;
+		media.extend(other);
+		moved && parts.is_empty()
+	}
+
+	fn flush_media(out: &mut Vec<responses::InputItem>, media: &mut Vec<responses::InputContent>) {
+		if !media.is_empty() {
+			out.push(responses::InputItem::from(responses::InputMessage {
+				content: std::mem::take(media),
+				role: responses::InputRole::User,
+				status: None,
+			}));
+		}
 	}
 
 	/// The Responses API itself rejects images and files outside user messages.

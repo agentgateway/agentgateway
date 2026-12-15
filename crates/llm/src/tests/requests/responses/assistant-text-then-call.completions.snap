@@ -93,6 +93,18 @@ info:
           }
         ],
         "tool_call_id": "call_1"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "image_url",
+            "image_url": {
+              "url": "https://example.com/radar.png",
+              "detail": "auto"
+            }
+          }
+        ]
       }
     ],
     "model": "gpt-4o",
@@ -139,9 +151,6 @@ info:
     ]
   },
   "translation": {
-    "unsupported": [
-      "input[3].content[1]"
-    ],
     "unread": [
       "input[4]"
     ]
