@@ -235,7 +235,7 @@ fn visit_part_text(part: &mut typed::Part, f: &mut dyn FnMut(ContentScope, &mut 
 
 impl RequestType for Request {
 	fn input_format() -> crate::InputFormat {
-		crate::InputFormat::Gemini
+		crate::InputFormat::GenerateContent
 	}
 	fn body_is_json(&self) -> bool {
 		true
@@ -281,7 +281,7 @@ impl RequestType for Request {
 		let gc = self.inner.generation_config.as_ref();
 		Ok(LLMRequest {
 			input_tokens,
-			input_format: InputFormat::Gemini,
+			input_format: InputFormat::GenerateContent,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: model,
 			provider,
@@ -1342,7 +1342,7 @@ mod tests {
 		let llm = req
 			.to_llm_request(strng::literal!("vertex"), false)
 			.expect("llm request");
-		assert_eq!(llm.input_format, InputFormat::Gemini);
+		assert_eq!(llm.input_format, InputFormat::GenerateContent);
 		assert_eq!(llm.request_model, "gemini-2.5-flash");
 		assert!(llm.streaming);
 		assert_eq!(llm.params.temperature, Some(0.5f32 as f64));

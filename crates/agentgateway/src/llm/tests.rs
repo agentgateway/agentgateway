@@ -310,7 +310,12 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
 		ChatFormat::GeminiGenerateContent
@@ -318,7 +323,12 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	// Vertex with a non-Gemini model has no Gemini-input translation.
 	assert!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", false, None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"claude-sonnet-4-5",
+				false,
+				None
+			)
 			.is_err()
 	);
 
@@ -327,7 +337,12 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		gemini
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
 		ChatFormat::GeminiGenerateContent
@@ -457,25 +472,36 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 	let anthropic = AIProvider::Anthropic(anthropic::Provider {
 		model_override: None,
 	});
-	let Err(err) = anthropic.chat_translation(InputFormat::Gemini, "claude-opus-4", false, None)
+	let Err(err) =
+		anthropic.chat_translation(InputFormat::GenerateContent, "claude-opus-4", false, None)
 	else {
 		panic!("expected unsupported conversion");
 	};
 	assert!(matches!(err, AIError::UnsupportedConversion(_)));
 	let msg = err.to_string();
-	assert!(msg.contains("Gemini") && msg.contains("anthropic"), "{msg}");
+	assert!(
+		msg.contains("GenerateContent") && msg.contains("anthropic"),
+		"{msg}"
+	);
 
 	let vertex = AIProvider::Vertex(vertex::Provider {
 		project_id: strng::new("test-project"),
 		model_override: None,
 		region: None,
 	});
-	let Err(err) = vertex.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", false, None)
-	else {
+	let Err(err) = vertex.chat_translation(
+		InputFormat::GenerateContent,
+		"claude-sonnet-4-5",
+		false,
+		None,
+	) else {
 		panic!("expected unsupported conversion");
 	};
 	let msg = err.to_string();
-	assert!(msg.contains("Gemini") && msg.contains("vertex"), "{msg}");
+	assert!(
+		msg.contains("GenerateContent") && msg.contains("vertex"),
+		"{msg}"
+	);
 }
 
 #[test]
@@ -485,7 +511,12 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	// Native Gemini input takes the direct passthrough.
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
 		ChatFormat::GeminiGenerateContent
@@ -504,7 +535,12 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	let undeclared = custom_provider(custom::ProviderFormat::Completions);
 	assert!(
 		undeclared
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.is_err()
 	);
 }
@@ -603,7 +639,12 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
+		.chat_translation(
+			InputFormat::GenerateContent,
+			"gemini-2.5-flash",
+			false,
+			None,
+		)
 		.unwrap();
 
 	let raw = json!({
@@ -641,7 +682,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		serde_json::from_value(raw.clone()).expect("valid request");
 	let rendered = translation
 		.render_request(
-			types::ChatRequest::Gemini(inner),
+			types::ChatRequest::GenerateContent(inner),
 			&ChatRequestContext {
 				catalog: None,
 				provider: &provider,
@@ -669,7 +710,12 @@ fn gemini_error_passes_google_shape_through() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
+		.chat_translation(
+			InputFormat::GenerateContent,
+			"gemini-2.5-flash",
+			false,
+			None,
+		)
 		.unwrap();
 	assert!(matches!(
 		provider.chat_error_format(translation, "gemini-2.5-flash"),
@@ -3603,7 +3649,7 @@ fn setup_request_custom_generate_content_defaults_to_the_native_path() {
 		),
 	] {
 		let llm_request = LLMRequest {
-			input_format: InputFormat::Gemini,
+			input_format: InputFormat::GenerateContent,
 			cache_convention: CacheTokenConvention::pending(),
 			request_model: "gemini-2.5-flash".into(),
 			streaming,
@@ -3714,7 +3760,7 @@ fn assert_prefixed_host_override_path(
 
 fn native_gemini_llm_request(request_model: &str, streaming: bool) -> LLMRequest {
 	LLMRequest {
-		input_format: InputFormat::Gemini,
+		input_format: InputFormat::GenerateContent,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: request_model.into(),
 		streaming,

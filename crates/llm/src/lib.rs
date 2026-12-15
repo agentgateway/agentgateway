@@ -200,7 +200,7 @@ pub enum InputFormat {
 	Decisions,
 	SystemOne,
 	/// Native Gemini generateContent body
-	Gemini,
+	GenerateContent,
 	/// Native Gemini countTokens body
 	GeminiCountTokens,
 }
@@ -212,7 +212,7 @@ impl InputFormat {
 			InputFormat::Completions
 				| InputFormat::Messages
 				| InputFormat::Responses
-				| InputFormat::Gemini
+				| InputFormat::GenerateContent
 		)
 	}
 
@@ -223,7 +223,7 @@ impl InputFormat {
 			InputFormat::Responses => true,
 			InputFormat::Decisions => false,
 			InputFormat::SystemOne => false,
-			InputFormat::Gemini => true,
+			InputFormat::GenerateContent => true,
 			InputFormat::Realtime => false,
 			InputFormat::Embeddings => false,
 			InputFormat::CountTokens => false,

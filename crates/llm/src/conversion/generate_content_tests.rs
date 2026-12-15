@@ -1463,7 +1463,7 @@ mod passthrough {
 	fn captured_info() -> Arc<Mutex<LLMInfo>> {
 		Arc::new(Mutex::new(LLMInfo {
 			request: LLMRequest {
-				input_format: InputFormat::Gemini,
+				input_format: InputFormat::GenerateContent,
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: "gemini-2.5-flash".into(),
 				provider: "gcp.vertex_ai".into(),

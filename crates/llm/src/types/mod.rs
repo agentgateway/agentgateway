@@ -23,7 +23,7 @@ pub enum ChatRequest {
 	Messages(messages::Request),
 	Responses(responses::Request),
 	/// Native Gemini generateContent/streamGenerateContent body
-	Gemini(generate_content::GenerateContentRequest),
+	GenerateContent(generate_content::GenerateContentRequest),
 }
 
 pub(crate) fn thinking_budget_for_anthropic_effort(effort: messages::typed::ThinkingEffort) -> u64 {
