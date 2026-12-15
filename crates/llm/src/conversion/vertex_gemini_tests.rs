@@ -1260,6 +1260,10 @@ fn response_grounding_becomes_url_citations() {
 		]),
 		"one citation per (support, chunk); chunks without `web` are skipped"
 	);
+	assert_eq!(
+		r["choices"][0]["message"]["extra_properties"]["google"]["web_search_queries"],
+		json!(["policy rate"])
+	);
 }
 
 #[test]
@@ -1361,11 +1365,30 @@ fn response_grounding_skips_offsets_inside_a_character() {
 }
 
 #[test]
+fn malformed_search_queries_keep_citations() {
+	let r = resp(json!({
+		"candidates": [{
+			"content": { "role": "model", "parts": [{ "text": "The policy rate is 2.5%." }] },
+			"finishReason": "STOP",
+			"groundingMetadata": {
+				"webSearchQueries": null,
+				"groundingChunks": [{ "web": { "uri": "https://a.example", "title": "a.example" } }],
+				"groundingSupports": [{ "segment": { "endIndex": 24 }, "groundingChunkIndices": [0] }]
+			}
+		}]
+	}));
+	let message = &r["choices"][0]["message"];
+	assert_eq!(message["annotations"].as_array().unwrap().len(), 1);
+	assert!(message.get("extra_properties").is_none());
+}
+
+#[test]
 fn response_without_grounding_has_no_annotations() {
 	let r = resp(json!({
 		"candidates": [{ "content": { "role": "model", "parts": [{ "text": "hi" }] }, "finishReason": "STOP" }]
 	}));
 	assert!(r["choices"][0]["message"].get("annotations").is_none());
+	assert!(r["choices"][0]["message"].get("extra_properties").is_none());
 }
 
 fn grounded_candidate(url: &str, query: &str) -> Value {
@@ -1386,9 +1409,16 @@ fn response_grounding_per_candidate() {
 		grounded_candidate("https://a.example", "first"),
 		grounded_candidate("https://b.example", "second")
 	]}));
-	for (choice, url) in [(0, "https://a.example"), (1, "https://b.example")] {
+	for (choice, url, query) in [
+		(0, "https://a.example", "first"),
+		(1, "https://b.example", "second"),
+	] {
 		let message = &r["choices"][choice]["message"];
 		assert_eq!(message["annotations"][0]["url_citation"]["url"], url);
+		assert_eq!(
+			message["extra_properties"]["google"]["web_search_queries"],
+			json!([query])
+		);
 	}
 }
 
@@ -1433,6 +1463,10 @@ fn rewritten_text_drops_citation_offsets() {
 	let mut masked = grounded();
 	masked.visit_text_mut(&mut |_, text| *text = "x".into());
 	assert!(message(masked.as_ref()).get("annotations").is_none());
+	assert_eq!(
+		message(masked.as_ref())["extra_properties"]["google"]["web_search_queries"],
+		json!(["q"])
+	);
 
 	let mut replaced = grounded();
 	let mut choices = replaced.to_webhook_choices();
@@ -1986,6 +2020,10 @@ fn streaming_grounding_arrives_with_finish_reason() {
 			"url": "https://a.example", "title": "a", "start_index": 7, "end_index": 31
 		}}])
 	);
+	assert_eq!(
+		delta["extra_properties"]["google"]["web_search_queries"],
+		json!(["policy rate"])
+	);
 	assert_eq!(last["choices"][0]["finish_reason"], "stop");
 }
 
@@ -2059,5 +2097,9 @@ fn streaming_partial_grounding_keeps_earlier_fields() {
 		.unwrap();
 		let delta = &last["choices"][0]["delta"];
 		assert_eq!(delta["annotations"].as_array().unwrap().len(), 1, "{later}");
+		assert_eq!(
+			delta["extra_properties"]["google"]["web_search_queries"],
+			json!([queries])
+		);
 	}
 }

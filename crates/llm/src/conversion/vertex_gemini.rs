@@ -553,8 +553,24 @@ pub mod to_completions {
 		content: &str,
 		spans: &[Option<(usize, usize)>],
 	) -> Option<Value> {
+		let mut extra = serde_json::Map::new();
 		let annotations = url_citations(gm, content, spans);
-		(!annotations.is_empty()).then(|| serde_json::json!({ "annotations": annotations }))
+		if !annotations.is_empty() {
+			extra.insert("annotations".into(), Value::from(annotations));
+		}
+		// Chat Completions has no field for the queries the model ran; use the one Vertex's
+		// OpenAI-compatible endpoint uses. Read on its own so a malformed list drops only itself.
+		let queries = gm
+			.get("webSearchQueries")
+			.and_then(|queries| Vec::<String>::deserialize(queries).ok())
+			.filter(|queries| !queries.is_empty());
+		if let Some(queries) = queries {
+			extra.insert(
+				"extra_properties".into(),
+				serde_json::json!({ "google": { "web_search_queries": queries } }),
+			);
+		}
+		(!extra.is_empty()).then_some(Value::Object(extra))
 	}
 
 	/// One `url_citation` annotation per (support, chunk) pair.

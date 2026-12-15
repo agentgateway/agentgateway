@@ -87,7 +87,15 @@ info:
                 "end_index": 45
               }
             }
-          ]
+          ],
+          "extra_properties": {
+            "google": {
+              "web_search_queries": [
+                "current policy rate",
+                "next policy meeting"
+              ]
+            }
+          }
         },
         "index": 0,
         "finish_reason": "stop"
