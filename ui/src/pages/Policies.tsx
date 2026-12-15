@@ -25,6 +25,10 @@ import type { PolicyKey } from '@/policies/types';
 import { useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig } from '@/types';
 
+const trafficShaping = {
+	title: 'Traffic Shaping',
+	keys: ['localRateLimit', 'remoteRateLimit', 'concurrencyLimit', 'retry', 'timeout'] as PolicyKey[]
+};
 const llmPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	{
 		title: 'Access',
@@ -39,10 +43,7 @@ const llmPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 		] as PolicyKey[]
 	},
 	{ title: 'Safety', keys: ['guardrails'] as PolicyKey[] },
-	{
-		title: 'Traffic Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit'] as PolicyKey[]
-	},
+	trafficShaping,
 	{ title: 'Mutation', keys: ['transformations', 'extProc'] as PolicyKey[] }
 ];
 
@@ -77,10 +78,7 @@ const mcpPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 		title: 'Access',
 		keys: ['authorization', 'cors', 'extAuthz', 'jwtAuth'] as PolicyKey[]
 	},
-	{
-		title: 'Traffic Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit'] as PolicyKey[]
-	},
+	trafficShaping,
 	{ title: 'Mutation', keys: ['transformations', 'extProc'] as PolicyKey[] }
 ];
 

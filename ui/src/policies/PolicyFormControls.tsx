@@ -68,12 +68,13 @@ export function TargetFields(props: TargetProps & { children?: ReactNode }) {
 }
 
 export function FailureModeField(props: {
+	path?: string;
 	value: 'failOpen' | 'failClosed';
 	onChange: (value: 'failOpen' | 'failClosed') => void;
 	tooltip?: string;
 }) {
 	return (
-		<FieldGroup label="Failure mode" path="failureMode" tooltip={props.tooltip}>
+		<FieldGroup label="Failure mode" path={props.path ?? 'failureMode'} tooltip={props.tooltip}>
 			<SegmentedControl
 				ariaLabel="Failure mode"
 				value={props.value}

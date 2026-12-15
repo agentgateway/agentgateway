@@ -1208,6 +1208,7 @@ function UpstreamModelFields(props: {
 			{mode === 'explicit' ? (
 				<Field
 					label="Explicit outgoing model"
+					className="model-explicit-outgoing"
 					tooltip={props.help.field<LocalLLMParams>('LocalLLMParams', 'model')}
 				>
 					<CatalogModelSelector

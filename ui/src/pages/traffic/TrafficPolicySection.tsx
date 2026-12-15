@@ -81,7 +81,15 @@ const trafficPolicySections: Array<{ title: string; keys: string[] }> = [
 	},
 	{
 		title: 'Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit', 'requestMirror', 'retry', 'timeout', 'buffer']
+		keys: [
+			'localRateLimit',
+			'remoteRateLimit',
+			'concurrencyLimit',
+			'requestMirror',
+			'retry',
+			'timeout',
+			'buffer'
+		]
 	},
 	{
 		title: 'AI',

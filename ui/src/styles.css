@@ -1473,48 +1473,108 @@ details summary {
 	gap: 16px;
 }
 
-.guardrails-editor {
+.guard-section > header,
+.guard-row,
+.guard-edit {
 	display: flex;
-	flex-direction: column;
-	gap: 18px;
-}
-
-.guardrail-summary-card,
-.guardrail-rule-card {
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface);
-	padding: 14px;
-}
-
-.guardrail-summary-card h3 {
-	margin: 0 0 10px;
-	font-size: 14px;
-}
-
-.guardrail-rule-card {
-	display: flex;
-	flex-direction: column;
+	align-items: center;
 	gap: 14px;
 }
 
-.guardrail-rule-header {
-	display: flex;
-	align-items: center;
+.guard-section > header {
 	justify-content: space-between;
-	gap: 12px;
+	flex-wrap: wrap;
 }
 
-.guardrail-rule-title {
-	display: inline-flex;
-	align-items: center;
-	min-width: 0;
+.guard-section h3 {
+	margin: 0 0 4px;
+	font-size: 16px;
+}
+
+.guard-section p,
+.guard-edit small {
+	margin: 0;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.guard-row {
+	border-top: 1px solid var(--line);
 	gap: 8px;
 }
 
-.guardrail-rule-title > svg {
+.guard-section > header + .guard-row {
+	margin-top: 18px;
+}
+
+.guard-edit {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	background: transparent;
+	padding: 16px 6px 16px 0;
+	text-align: left;
+	font: inherit;
+	color: var(--text);
+	cursor: pointer;
+}
+
+.guard-edit > span:first-of-type {
+	display: grid;
+	gap: 4px;
+	min-width: 0;
+	flex: 1;
+}
+
+.guard-edit small {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.guard-edit svg,
+.guard-action {
 	color: var(--muted);
-	flex: 0 0 16px;
+	font-size: 13px;
+	flex: none;
+}
+
+.guard-edit:hover strong,
+.guard-edit:hover svg {
+	color: var(--primary);
+}
+
+.guard-picker {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+	gap: 10px;
+}
+
+.guard-picker .ant-btn {
+	height: 48px;
+	justify-content: flex-start;
+	gap: 10px;
+}
+
+.guard-picker .ant-btn[aria-pressed="true"] {
+	color: var(--primary);
+	border-color: var(--primary);
+}
+
+.guard-settings-toggle.ant-btn {
+	align-self: flex-start;
+	color: var(--muted);
+	padding-inline: 0;
+}
+
+.policy-steps .form-grid {
+	margin-bottom: 0;
+}
+
+@media (min-width: 650px) {
+	.guard-rejection {
+		grid-template-columns: 160px 1fr;
+	}
 }
 
 .provider-option-icon {
@@ -1523,25 +1583,6 @@ details summary {
 	object-fit: contain;
 	display: block;
 	flex: 0 0 16px;
-}
-
-.guardrail-builtins,
-.guardrail-pattern-list {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-}
-
-.guardrail-pattern-row {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) 34px;
-	align-items: center;
-	gap: 8px;
-}
-
-.guardrail-pattern-remove {
-	align-self: stretch;
-	min-height: 36px;
 }
 
 .transform-section-toggle {
@@ -1986,6 +2027,76 @@ details summary {
 	gap: 8px;
 }
 
+.policy-editor-stack.concurrency-limits {
+	gap: 12px;
+}
+
+.limit-rules,
+.limit-rule,
+.retry-conditions {
+	display: grid;
+	gap: 16px;
+	min-width: 0;
+}
+
+.limit-rules,
+.timeout-policy {
+	container-type: inline-size;
+}
+
+.limit-rule + .limit-rule {
+	padding-top: 16px;
+	border-top: 1px solid var(--line);
+}
+
+.limit-rule-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	grid-column: 1 / -1;
+}
+
+.limit-rules > .ant-btn,
+.retry-conditions > .ant-btn {
+	justify-self: start;
+	padding-inline: 0;
+}
+
+.retry-conditions > .ant-btn {
+	color: var(--muted);
+}
+
+.limit-rule .field,
+.limit-rule .form-grid,
+.retry-settings .field,
+.retry-conditions .field {
+	margin-bottom: 0;
+}
+
+@container (min-width: 500px) {
+	.concurrency-limits .limit-rule {
+		grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+	}
+
+	.timeout-policy > .field {
+		display: grid;
+		grid-template-columns: 1fr minmax(145px, 26%);
+		gap: 4px 18px;
+	}
+
+	.timeout-policy .freeform-combobox {
+		grid-column: 2;
+		grid-row: 1 / 3;
+		align-self: center;
+	}
+}
+
+@container (max-width: 499px) {
+	.limit-rule .form-grid.three {
+		grid-template-columns: 1fr;
+	}
+}
+
 .descriptor-tabs .ant-tabs-nav {
 	margin-bottom: 0;
 }
@@ -2243,10 +2354,6 @@ details summary {
 	font-size: 13px;
 	line-height: 1.6;
 	margin: 14px 0 0;
-}
-
-.guardrail-summary-card .muted-copy {
-	margin: 8px 0 0;
 }
 
 /* Home, playgrounds, raw config (antd) */
@@ -6523,10 +6630,6 @@ textarea {
 	padding-top: 10px;
 }
 
-.guardrail-summary-card .ant-collapse {
-	margin-top: 8px;
-}
-
 /* Pixel parity with the pre-antd controls. */
 .ant-tag:not(.authz-effect, .mcp-phase, .log-status-pill, .log-op-chip, .config-chip) {
 	min-height: 20px;
@@ -6822,6 +6925,10 @@ textarea {
 
 .model-step-body {
 	margin-top: 14px;
+}
+
+.model-explicit-outgoing {
+	margin-block: 14px;
 }
 
 .model-step-body > .model-expose-mode {
