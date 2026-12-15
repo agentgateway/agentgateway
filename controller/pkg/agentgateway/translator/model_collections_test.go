@@ -4,10 +4,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/krt"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/api"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -247,6 +253,60 @@ func TestModelProviderInlinePolicies(t *testing.T) {
 	}
 	if provider.InlinePolicies[5].GetResponseHeaderModifier() == nil {
 		t.Errorf("response header policy = %#v, want response header modifier", provider.InlinePolicies[5])
+	}
+}
+
+func TestModelSourcePolicies(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "test.example", Version: "v1", Kind: "TestModel"}
+	concrete := &agentgateway.AgentgatewayModel{Name: "primary", Namespace: "default"}
+	concrete.SetGroupVersionKind(gvk)
+	concrete.Spec.Provider = new(agentgateway.ModelProviderOpenAI)
+	concrete.Spec.Policies = &agentgateway.ModelPolicies{
+		TLS: &agentgateway.BackendTLS{InsecureSkipVerify: new(agentgateway.InsecureTLSModeAll)},
+	}
+	virtual := &agentgateway.AgentgatewayModel{Name: "virtual", Namespace: "default"}
+	virtual.SetGroupVersionKind(gvk)
+	target := agentgateway.FailoverModelTarget{}
+	target.ModelRef.Name = "primary"
+	virtual.Spec.VirtualModel = &agentgateway.VirtualModel{
+		Failover: &agentgateway.FailoverModelRouting{Targets: []agentgateway.FailoverModelTarget{target}},
+	}
+
+	extra := &api.BackendPolicySpec{Kind: &api.BackendPolicySpec_RequestHeaderModifier{RequestHeaderModifier: &api.HeaderModifier{}}}
+	source := plugins.ModelSource{
+		GVK:    gvk,
+		Models: krt.NewStaticCollection(nil, []*agentgateway.AgentgatewayModel{concrete, virtual}),
+		Policies: func(ctx plugins.PolicyCtx, model *agentgateway.AgentgatewayModel) ([]*api.BackendPolicySpec, error) {
+			require.Equal(t, gvk, ctx.SourceGVK)
+			require.Equal(t, concrete.Name, model.Name)
+			return []*api.BackendPolicySpec{extra}, nil
+		},
+		BackendReferences: func(_ krt.HandlerContext, model *agentgateway.AgentgatewayModel, add func(gwv1.BackendObjectReference)) {
+			require.Equal(t, concrete.Name, model.Name)
+			add(gwv1.BackendObjectReference{Name: "guard"})
+		},
+	}
+	parent := RouteParentReference{ParentGateway: types.NamespacedName{Namespace: "default", Name: "gw"}}
+	ctx := RouteContextInputs{
+		Collections: &plugins.AgwCollections{ModelSources: map[schema.GroupKind]plugins.ModelSource{gvk.GroupKind(): source}},
+	}.WithCtx(krt.TestingDummyContext{})
+
+	direct, err := modelConcreteBackend(ctx, concrete, parent, nil)
+	require.NoError(t, err)
+	failover, err := modelFailoverBackend(ctx, virtual, parent)
+	require.NoError(t, err)
+	for model, backend := range map[*agentgateway.AgentgatewayModel]*api.Backend{concrete: direct, virtual: failover} {
+		policies := backend.GetAi().GetProviderGroups()[0].GetProviders()[0].GetInlinePolicies()
+		require.Len(t, policies, 2)
+		require.NotNil(t, policies[0].GetBackendTls())
+		require.Same(t, extra, policies[1])
+
+		route := utils.TypedNamespacedName{Kind: gvk.Kind, Namespace: model.Namespace, Name: model.Name}
+		ctx.ParentRefs = krt.NewStaticCollection(nil, []RouteParentRefs{{Route: route, Refs: []RouteParentReference{parent}}})
+		refs := extractModelAncestorBackends(ctx, model)
+		require.Len(t, refs, 1)
+		require.Equal(t, route, refs[0].Source)
+		require.Equal(t, utils.TypedNamespacedName{Kind: "Service", Namespace: "default", Name: "guard"}, refs[0].Backend)
 	}
 }
 
