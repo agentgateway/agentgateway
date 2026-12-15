@@ -8,7 +8,6 @@ localhost:5000/agentgateway-controller:*
 localhost:5000/agentgateway:*
 registry.k8s.io/coredns/coredns:v1.14.6
 registry.k8s.io/etcd:3.7.0-0
-registry.k8s.io/gateway-api-inference-extension/lwepp:v1.6.2
 registry.k8s.io/gateway-api/echo-advanced:v1.5.1
 registry.k8s.io/gateway-api/echo-basic:v1.5.1
 registry.k8s.io/gateway-api/echo-basic:v1.6.0-dev.2
@@ -22,3 +21,4 @@ registry.k8s.io/kube-proxy:v1.37.0
 registry.k8s.io/kube-scheduler-amd64:v1.37.0
 registry.k8s.io/kube-scheduler:v1.37.0
 registry.k8s.io/pause:3.10
+us-central1-docker.pkg.dev/k8s-staging-images/gateway-api-inference-extension/lwepp:main
