@@ -1070,7 +1070,7 @@ fn drops_completions_legacy_function_call() {
 	let reply = reply.into_ir(&mut dropped).expect("reads");
 	let Ok(response) = MessagesResponse::from_ir(
 		reply,
-		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+		(ir::messages::write::ReplyOptions::default(), &mut dropped),
 	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
@@ -1125,7 +1125,7 @@ fn reads_tool_arguments(
 	let reply = reply.into_ir(&mut dropped).expect("reads");
 	let Ok(response) = MessagesResponse::from_ir(
 		reply,
-		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+		(ir::messages::write::ReplyOptions::default(), &mut dropped),
 	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	let dropped = dropped
@@ -1165,7 +1165,7 @@ fn drops_gemini_signature_with_its_tool_call() {
 	let reply = reply.into_ir(&mut dropped).expect("reads");
 	let Ok(response) = MessagesResponse::from_ir(
 		reply,
-		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+		(ir::messages::write::ReplyOptions::default(), &mut dropped),
 	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
@@ -1232,7 +1232,7 @@ fn skips_empty_completions_text_and_refusal() {
 	let reply = reply.into_ir(&mut dropped).expect("reads");
 	let Ok(response) = MessagesResponse::from_ir(
 		reply,
-		(ir::messages::reply::ReplyOptions::default(), &mut dropped),
+		(ir::messages::write::ReplyOptions::default(), &mut dropped),
 	);
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
@@ -1271,7 +1271,7 @@ fn splits_cache_from_input() {
 fn responses_reply_to_messages(reply: responses::Response) -> (MessagesResponse, Vec<Dropped>) {
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let options = ir::messages::reply::ReplyOptions {
+	let options = ir::messages::write::ReplyOptions {
 		keep_unparsed_tool_input: true,
 	};
 	let Ok(response) = MessagesResponse::from_ir(reply, (options, &mut dropped));

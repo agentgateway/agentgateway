@@ -1028,7 +1028,7 @@ pub mod from_messages {
 			dropped: &mut dropped,
 		})?;
 		// Bedrock tool input is already JSON, so it goes to the client as sent.
-		let options = ir::messages::reply::ReplyOptions {
+		let options = ir::messages::write::ReplyOptions {
 			keep_unparsed_tool_input: true,
 		};
 		let Ok(mut anthropic) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));

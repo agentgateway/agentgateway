@@ -229,7 +229,7 @@ pub mod from_messages {
 		let finish_reasons = types::responses::typed_finish_reason(&resp).map(|r| vec![r]);
 		let mut dropped = ir::Drops::logged("responses reply fields not sent to messages");
 		let reply = resp.into_ir(&mut dropped)?;
-		let options = ir::messages::reply::ReplyOptions {
+		let options = ir::messages::write::ReplyOptions {
 			keep_unparsed_tool_input: true,
 		};
 		let Ok(response) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));
@@ -875,7 +875,7 @@ pub mod from_messages {
 								ir::responses::reply::read_incomplete_reason(&details.reason).ok()
 							})
 							// Calls and refusals matter only for a completed turn, and this one is incomplete.
-							.map(|reason| ir::messages::reply::write_stop_reason(&reason, false, false));
+							.map(|reason| ir::messages::write::write_stop_reason(&reason, false, false));
 						flush_message_end(
 							&mut state,
 							&mut events,
