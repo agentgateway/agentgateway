@@ -235,7 +235,7 @@ fn records_responses_to_completions_request_drops() {
 	types::completions::typed::Request::from_ir(
 		request,
 		(
-			ir::completions::request::RequestOptions::default(),
+			ir::completions::render::RequestOptions::default(),
 			&mut dropped,
 		),
 	)
@@ -972,7 +972,7 @@ fn messages_to_completions(
 	let request = types::completions::typed::Request::from_ir(
 		request,
 		(
-			ir::completions::request::RequestOptions::default(),
+			ir::completions::render::RequestOptions::default(),
 			&mut dropped,
 		),
 	)?;

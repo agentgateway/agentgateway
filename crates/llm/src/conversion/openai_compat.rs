@@ -78,7 +78,7 @@ pub mod from_responses {
 		if speed.is_some() || service_tier.is_some() {
 			dropped.unread("service_tier");
 		}
-		let options = ir::completions::request::RequestOptions {
+		let options = ir::completions::render::RequestOptions {
 			keep_cache_breakpoints: true,
 			separate_assistant_messages: true,
 			keep_reasoning_effort: true,
