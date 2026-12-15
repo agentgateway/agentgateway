@@ -215,8 +215,14 @@ pub struct EndpointSet<T> {
 	// (and `is_empty`), which takes it to confirm an empty scan.
 	action_mutex: Arc<Mutex<()>>,
 }
-fn contains_target_port(ep: &Endpoint, wanted_target: u16) -> bool {
+fn contains_target_port(
+	ep: &Endpoint,
+	svc_port: u16,
+	target_port: u16,
+	wanted_target: u16,
+) -> bool {
 	ep.port.values().any(|tp| *tp == wanted_target)
+		|| (!ep.port.contains_key(&svc_port) && target_port > 0 && target_port == wanted_target)
 }
 struct Candidate {
 	endpoint: Arc<Endpoint>,
@@ -259,7 +265,7 @@ impl EndpointSet<Endpoint> {
 		};
 
 		let c = match override_dest {
-			Some(o) => self.select_override(workloads, o)?,
+			Some(o) => self.select_override(workloads, svc_port, target_port, o)?,
 			None => {
 				let (endpoint, info, workload) = self.select(affinity_key, |ewi, _| {
 					let workload = viable(workloads, target_port, svc_port, &ewi.endpoint)?;
@@ -288,9 +294,15 @@ impl EndpointSet<Endpoint> {
 
 	/// Explicit destination bypasses bucketing and health — search every endpoint
 	/// (active + rejected) so an evicted-but-explicitly-targeted backend is still reachable.
-	fn select_override(&self, workloads: &store::WorkloadStore, o: SocketAddr) -> Option<Candidate> {
+	fn select_override(
+		&self,
+		workloads: &store::WorkloadStore,
+		svc_port: u16,
+		target_port: u16,
+		o: SocketAddr,
+	) -> Option<Candidate> {
 		self.find_endpoint(|ep, info| {
-			if !contains_target_port(ep, o.port()) {
+			if !contains_target_port(ep, svc_port, target_port, o.port()) {
 				return None;
 			}
 			let Some(wl) = workloads.find_uid(&ep.workload_uid) else {
@@ -1796,6 +1808,98 @@ mod tests {
 		};
 		eps.insert_key(strng::new("ep-90"), ep_port_90, 1);
 		assert!(eps.has_endpoint_for_port(90, 0));
+	}
+
+	#[test]
+	fn select_endpoint_override_honors_numeric_service_target_port_fallback() {
+		let ip: std::net::IpAddr = "10.0.0.1".parse().unwrap();
+		let mut discovery = store::DiscoveryStore::new();
+		let wl = Arc::new(Workload {
+			uid: "ep-1".into(),
+			name: "ep-1".into(),
+			workload_ips: vec![ip],
+			..Default::default()
+		});
+		discovery.workloads.insert(wl.clone());
+		let workloads = &discovery.workloads;
+
+		let build_svc = |svc_target_port: u16, ep_ports: HashMap<u16, u16>| {
+			let svc = Service {
+				name: "svc".into(),
+				namespace: "ns".into(),
+				hostname: "svc.ns.svc.cluster.local".into(),
+				ports: HashMap::from([(80, svc_target_port)]),
+				..Default::default()
+			};
+			let ep = Endpoint {
+				workload_uid: wl.uid.clone(),
+				port: ep_ports,
+				status: crate::types::discovery::HealthStatus::Healthy,
+			};
+			svc.endpoints.insert_key(wl.uid.clone(), ep, 0);
+			svc
+		};
+
+		// Empty per-endpoint port map falls back to numeric Service target_port.
+		let svc_numeric = build_svc(8080, HashMap::new());
+		let selected = svc_numeric.endpoints.select_endpoint(
+			workloads,
+			&svc_numeric,
+			80,
+			Some(SocketAddr::new(ip, 8080)),
+		);
+		assert_eq!(
+			selected.map(|(ep, _, _)| ep.workload_uid.clone()),
+			Some(wl.uid.clone())
+		);
+
+		// Empty per-endpoint port map rejects a mismatched port.
+		assert!(
+			svc_numeric
+				.endpoints
+				.select_endpoint(workloads, &svc_numeric, 80, Some(SocketAddr::new(ip, 9999)))
+				.is_none()
+		);
+
+		// Explicit per-endpoint override for svc_port suppresses the Service fallback port,
+		// while still accepting the explicit override port.
+		let svc_override = build_svc(8080, HashMap::from([(80, 9090)]));
+		assert!(
+			svc_override
+				.endpoints
+				.select_endpoint(
+					workloads,
+					&svc_override,
+					80,
+					Some(SocketAddr::new(ip, 8080))
+				)
+				.is_none()
+		);
+		let selected = svc_override.endpoints.select_endpoint(
+			workloads,
+			&svc_override,
+			80,
+			Some(SocketAddr::new(ip, 9090)),
+		);
+		assert_eq!(
+			selected.map(|(ep, _, _)| ep.workload_uid.clone()),
+			Some(wl.uid.clone())
+		);
+
+		// Named Service target_port (0) never matches when the endpoint has no port mapping.
+		let svc_named = build_svc(0, HashMap::new());
+		assert!(
+			svc_named
+				.endpoints
+				.select_endpoint(workloads, &svc_named, 80, Some(SocketAddr::new(ip, 80)))
+				.is_none()
+		);
+		assert!(
+			svc_named
+				.endpoints
+				.select_endpoint(workloads, &svc_named, 80, Some(SocketAddr::new(ip, 0)))
+				.is_none()
+		);
 	}
 
 	async fn yield_until(mut f: impl FnMut() -> bool) -> Result<(), ()> {
