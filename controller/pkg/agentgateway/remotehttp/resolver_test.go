@@ -174,7 +174,7 @@ func TestResolve(t *testing.T) {
 							Kind:  gwv1.Kind("Service"),
 							Name:  gwv1.ObjectName("oauth2-discovery"),
 						}},
-						Backend: &agentgateway.BackendFull{
+						Backend: &agentgateway.BackendPolicy{
 							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("whole.example.com"))},
 						},
 					},
@@ -190,7 +190,7 @@ func TestResolve(t *testing.T) {
 							Name:        gwv1.ObjectName("oauth2-discovery"),
 							SectionName: new(gwv1.SectionName("8443")),
 						}},
-						Backend: &agentgateway.BackendFull{
+						Backend: &agentgateway.BackendPolicy{
 							HTTP: &agentgateway.BackendHTTP{},
 						},
 					},
