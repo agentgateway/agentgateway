@@ -432,7 +432,9 @@ async fn apply_backend_auth_kind(
 				.insert(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::CrossAppAccess(auth) => {
-			let explicit = oauth::apply_identity_assertion(&backend_info.inputs, auth, req).await?;
+			let explicit =
+				oauth::apply_authorization_grant(&backend_info.inputs, auth.oauth_token_exchange(), req)
+					.await?;
 			req
 				.extensions_mut()
 				.insert(AppliedBackendAuthLocation { explicit });

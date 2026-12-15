@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use secrecy::{ExposeSecret, SecretString};
 
-use super::transport::TokenEndpointResponse;
+use super::transport::BackendAccessToken;
 use super::{ExchangeRequest, decode_unverified_jwt_claims};
 use crate::crypto::digest::Sha256;
 use crate::http::expiring_cache::ExpiringCache;
@@ -36,13 +36,13 @@ impl InMemoryTokenCache {
 	) -> Result<SecretString, E>
 	where
 		F: FnOnce() -> Fut,
-		Fut: Future<Output = Result<TokenEndpointResponse, E>>,
+		Fut: Future<Output = Result<BackendAccessToken, E>>,
 		E: fmt::Display,
 	{
 		self
 			.entries
 			.get_or_fetch(TokenCacheKey::from(req), || async {
-				let TokenEndpointResponse {
+				let BackendAccessToken {
 					access_token,
 					expires_in,
 				} = fetch().await?;
@@ -86,7 +86,7 @@ impl From<&ExchangeRequest> for TokenCacheKey {
 			subject_token_type,
 			actor,
 			extra_params,
-			chained_extra_params,
+			grant_redemption_params,
 			cache_context,
 		} = req;
 
@@ -97,7 +97,7 @@ impl From<&ExchangeRequest> for TokenCacheKey {
 			digest.field(token_type.as_str());
 		});
 		digest.params(extra_params);
-		digest.params(chained_extra_params);
+		digest.params(grant_redemption_params);
 		digest.fields(cache_context);
 
 		digest.finish()
