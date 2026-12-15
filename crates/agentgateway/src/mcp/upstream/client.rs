@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use crate::client::ResolvedDestination;
+use crate::client::{PinnedServiceEndpoint, ResolvedDestination};
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::store::BackendPolicies;
@@ -96,16 +96,17 @@ impl McpHttpClient {
 			(e, _) => e,
 		})?;
 
-		// Capture resolved destination on first request so follow-up calls on this client
-		// instance (stateful session or stateless synthetic handshake + request + cleanup)
-		// reach the same Service replica.
+		// Capture a directly-addressed Service endpoint on first request so follow-up calls on
+		// this client instance (stateful session or stateless synthetic handshake + request +
+		// cleanup) reach the same Service replica. Hostname-backed workloads and deferred
+		// waypoint/double-HBONE targets do not emit `PinnedServiceEndpoint`, because
+		// `EndpointSet::select_override` validates against `workload_ips` and would reject DNS
+		// resolutions or deferred placeholders.
 		if self.pinned_dest.lock().unwrap().is_none()
-			// Only pin to services. Pinning to a specific IP for DNS resolution is not appropriate.
-			// With Service, we know there are replicas of the pod and we can pin to that.
 			&& let SimpleBackend::Service(_, _) = &*self.backend
-			&& let Some(resolved) = resp.extensions().get::<ResolvedDestination>()
+			&& let Some(pinned) = resp.extensions().get::<PinnedServiceEndpoint>()
 		{
-			self.pin_backend(*resolved);
+			self.pin_backend(ResolvedDestination(pinned.0));
 		}
 
 		Ok(resp)

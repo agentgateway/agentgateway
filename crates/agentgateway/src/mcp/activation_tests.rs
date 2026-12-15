@@ -104,6 +104,38 @@ impl McpActivation {
 		sync_service_endpoints(&self.t.pi, &mut self.prev, service, endpoints);
 	}
 
+	/// Syncs the Service with a single hostname-backed workload (`workload_ips: []`).
+	fn sync_hostname_endpoint(&mut self, uid: &str, hostname: &str, target_port: u16) {
+		use std::collections::HashMap;
+
+		use crate::store::LocalWorkload;
+		use crate::types::discovery::Workload;
+
+		let service = test_service("mcp", Self::NAMESPACE, Self::HOSTNAME, Self::PORT);
+		let wl = LocalWorkload {
+			workload: Workload {
+				uid: uid.into(),
+				name: uid.into(),
+				namespace: Self::NAMESPACE.into(),
+				workload_ips: vec![],
+				hostname: hostname.into(),
+				..Default::default()
+			},
+			services: HashMap::from([(
+				format!("{}/{}", Self::NAMESPACE, Self::HOSTNAME),
+				HashMap::from([(Self::PORT, target_port)]),
+			)]),
+		};
+		let old = std::mem::take(&mut self.prev);
+		self.prev = self
+			.t
+			.pi
+			.stores
+			.discovery
+			.sync_local(vec![service], vec![wl], old)
+			.unwrap();
+	}
+
 	fn policy(&mut self, key: &str, target: PolicyTarget, policy: BackendTrafficPolicy) {
 		self.t.with_policy(TargetedPolicy {
 			key: key.into(),
@@ -622,4 +654,128 @@ async fn route_activation_keeps_list_cache_for_non_service_targets() {
 	assert_eq!(opaque_lists.load(Ordering::SeqCst), 2);
 	assert_eq!(svc_lists.load(Ordering::SeqCst), 4);
 	client.cancel().await.unwrap();
+}
+
+/// Stateless MCP against a hostname-backed discovery Service (`workload_ips: []`) must not pin
+/// the DNS-resolved IP: `EndpointSet::select_override` validates against `workload_ips`, so
+/// pinning a DNS-resolved IP would make the follow-up `notifications/initialized` / `tools/list`
+/// call fail with 503 even when activation is disabled.
+#[tokio::test]
+async fn mcp_stateless_hostname_backed_service_does_not_pin_dns_ip() {
+	use crate::types::agent::SimpleBackendReference;
+
+	let mock = mock_streamable_http_server(true).await;
+	let mut m = McpActivation::with_targets(
+		"mcp-hostname",
+		vec![streamable_target(
+			"mcp",
+			SimpleBackendReference::Service {
+				name: McpActivation::key(),
+				port: McpActivation::PORT,
+			},
+			None,
+		)],
+		false,
+	);
+
+	// Sync a discovery Service whose workload is hostname-backed (`workload_ips` empty,
+	// `hostname: "localhost"`). No activation policy is attached.
+	m.sync_hostname_endpoint("mcp-hostname-0", "localhost", mock.addr.port());
+
+	let io = m.t.serve_real_listener(BIND_KEY).await;
+	let client = reqwest::Client::new();
+
+	// Stateless tools/list runs `initialize -> notifications/initialized -> tools/list -> DELETE`
+	// through a single `McpHttpClient` instance. All calls must succeed without 503.
+	for i in 0..3 {
+		let body = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}});
+		let resp = mcp_json_post(&client, &format!("http://{io}/mcp"), &body)
+			.header("mcp-protocol-version", "2025-06-18")
+			.send()
+			.await
+			.unwrap();
+		assert_eq!(
+			resp.status(),
+			reqwest::StatusCode::OK,
+			"stateless call {i} against hostname-backed Service failed"
+		);
+		assert_tools_listed(resp).await;
+	}
+}
+
+/// Stateless MCP over a deferred-resolution transport (such as an HTTP tunnel, ingress waypoint,
+/// or double HBONE) must never capture `0.0.0.0:0` as a pinned destination; follow-up calls in
+/// the synthetic MCP handshake must succeed without failing `select_override`.
+#[tokio::test]
+async fn mcp_stateless_deferred_transport_does_not_pin_unspecified_placeholder() {
+	use crate::mcp::upstream::McpHttpClient;
+	use crate::store::BackendPolicies;
+	use crate::types::agent::{SimpleBackend, SimpleBackendReference};
+	use crate::types::backend::{Tunnel, TunnelMode};
+
+	let mock = wiremock::MockServer::start().await;
+	wiremock::Mock::given(wiremock::matchers::any())
+		.respond_with(wiremock::ResponseTemplate::new(200).set_body_string("ok"))
+		.mount(&mock)
+		.await;
+
+	let mut m = McpActivation::with_targets("mcp-deferred", vec![], false);
+	// Hostname-backed workload routed via `Transport::Tunnel` triggers `Target::Hostname` +
+	// `skip_dns_resolution() == true` -> `TargetResolution::Deferred` (`0.0.0.0:0`).
+	m.sync_hostname_endpoint("mcp-deferred-0", "mcp-deferred.example.internal", 8080);
+
+	let svc = m
+		.t
+		.pi
+		.stores
+		.read_discovery()
+		.services
+		.get_by_namespaced_host(&McpActivation::key())
+		.unwrap();
+	let policies = BackendPolicies {
+		tunnel: Some(Tunnel {
+			proxy: Arc::new(SimpleBackendReference::InlineBackend(
+				crate::types::agent::Target::Address(*mock.address()),
+			)),
+			policies: vec![],
+			mode: TunnelMode::Auto,
+		}),
+		..Default::default()
+	};
+	let mcp_client = McpHttpClient::new(
+		PolicyClient::new(m.t.pi.clone()),
+		SimpleBackend::Service(svc, McpActivation::PORT),
+		policies,
+		false,
+		"mcp".to_string(),
+	);
+
+	// First call completes over the deferred tunnel transport and must not pin 0.0.0.0:0.
+	let req1 = ::http::Request::builder()
+		.uri("http://mcp.apps.svc.cluster.local/mcp")
+		.body(crate::http::Body::empty())
+		.unwrap();
+	let resp1 = mcp_client
+		.call(req1)
+		.await
+		.expect("first call must succeed");
+	assert_eq!(resp1.status(), ::http::StatusCode::OK);
+	assert_eq!(
+		mcp_client.pinned_backend(),
+		None,
+		"deferred transport must not pin 0.0.0.0:0 or any placeholder address"
+	);
+
+	// Second call on the same McpHttpClient instance (modeling notifications/initialized or
+	// tools/list after initialize) must also succeed without 503.
+	let req2 = ::http::Request::builder()
+		.uri("http://mcp.apps.svc.cluster.local/mcp")
+		.body(crate::http::Body::empty())
+		.unwrap();
+	let resp2 = mcp_client
+		.call(req2)
+		.await
+		.expect("follow-up call on same McpHttpClient must not 503");
+	assert_eq!(resp2.status(), ::http::StatusCode::OK);
+	assert_eq!(mcp_client.pinned_backend(), None);
 }

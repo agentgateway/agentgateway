@@ -3586,6 +3586,10 @@ async fn send_backend_call(
 	dtrace::snapshot!(Request, "final request", &req);
 	let request_body_limit = crate::http::buffer_limit(&req);
 	let req = req.map(|b| dtrace::TracingBody::maybe_wrap("final request", b, request_body_limit));
+	let pinned_service_endpoint = match (backend, &backend_call.target) {
+		(Backend::Service(_, _), Target::Address(addr)) => Some(client::PinnedServiceEndpoint(*addr)),
+		_ => None,
+	};
 	let mut call = client::Call {
 		req,
 		target: backend_call.target,
@@ -3692,6 +3696,9 @@ async fn send_backend_call(
 	// or replaces its body. CONNECT tunnels take a separate path above.
 	let mut resp =
 		http::timeout::apply_response_idle_timeout(resp?, response_policies.timeout.as_ref());
+	if let Some(pinned) = pinned_service_endpoint {
+		resp.extensions_mut().insert(pinned);
+	}
 	if let Some(log) = log.as_ref() {
 		resp
 			.extensions_mut()

@@ -550,3 +550,122 @@ async fn mcp_passthrough_portless_inference_routing_skips_activation() {
 	assert_eq!(h.pending(), 0);
 	h.assert_no_outcomes();
 }
+
+/// For a multi-port Service with named target ports (`svc.ports = {80: 0, 90: 0}`), an endpoint
+/// that only exposes port 80 must NOT prematurely wake requests targeting port 90: port 90 stays
+/// cold, publishes pending demand, and dispatches cleanly once an endpoint mapping port 90 arrives.
+#[tokio::test]
+async fn multi_port_named_target_port_holds_until_requested_port_endpoint_arrives() {
+	let port_a = 80u16;
+	let port_b = 90u16;
+	let mock_a = simple_mock().await;
+	let mock_b = simple_mock().await;
+	let mut h = Harness::with_policy(targeted_activation_policy(
+		"activation",
+		service_target(None),
+		policy(Duration::from_secs(30), 4),
+	))
+	.await;
+
+	let multi_port_service = || Service {
+		ports: HashMap::from([(port_a, 0), (port_b, 0)]),
+		..service()
+	};
+	let wl_a = LocalWorkload {
+		workload: Workload {
+			uid: "checkout-a".into(),
+			name: "checkout-a".into(),
+			namespace: NAMESPACE.into(),
+			workload_ips: vec![mock_a.address().ip()],
+			..Default::default()
+		},
+		services: HashMap::from([(
+			format!("{NAMESPACE}/{HOSTNAME}"),
+			HashMap::from([(port_a, mock_a.address().port())]),
+		)]),
+	};
+	let wl_b = LocalWorkload {
+		workload: Workload {
+			uid: "checkout-b".into(),
+			name: "checkout-b".into(),
+			namespace: NAMESPACE.into(),
+			workload_ips: vec![mock_b.address().ip()],
+			..Default::default()
+		},
+		services: HashMap::from([(
+			format!("{NAMESPACE}/{HOSTNAME}"),
+			HashMap::from([(port_b, mock_b.address().port())]),
+		)]),
+	};
+
+	// Sync the multi-port Service with an endpoint mapping ONLY port A (port B has no mapping).
+	let old = std::mem::take(&mut h.prev);
+	h.prev = h
+		.inputs()
+		.stores
+		.discovery
+		.sync_local(vec![multi_port_service()], vec![wl_a.clone()], old)
+		.unwrap();
+
+	let inputs = h.inputs();
+	let svc = h.service();
+	let pol = policy(Duration::from_secs(30), 4);
+	let backend_b = format!("{HOSTNAME}:{port_b}");
+
+	// Port A is already warm and resolves immediately without holding.
+	let (warm_svc, warm_guard) = hold_for_endpoints(&inputs, &pol, &svc, port_a, None)
+		.await
+		.expect("port A has a mapped endpoint and must be ready");
+	assert!(!warm_svc.endpoints.is_empty());
+	drop(warm_guard);
+	assert_eq!(h.outcomes(ActivationOutcome::Dispatched), 0);
+
+	// Port B has no eligible endpoint yet, so it must hold (NOT dispatch and 503) and publish
+	// pending demand for `hostname:90`.
+	let client = crate::proxy::httpproxy::PolicyClient::new(inputs.clone()).with_outbound(
+		crate::telemetry::metrics::OutboundCallKind::Primary,
+		crate::telemetry::metrics::OutboundCallSubtype::Http,
+	);
+	let backend = crate::types::agent::SimpleBackend::Service(svc.clone(), port_b);
+	let call_policies = BackendPolicies {
+		activation: Some(pol),
+		..Default::default()
+	};
+	let held = tokio::spawn(async move {
+		client
+			.call_with_explicit_policies_untraced(checkout_request(), &backend, call_policies)
+			.await
+	});
+	h.wait_for("port B pending demand", |h| {
+		pending_count(&h.inputs(), &backend_b) == 1
+	})
+	.await;
+	assert!(
+		!held.is_finished(),
+		"request for named port B must stay held while only port A has an endpoint"
+	);
+
+	// Publishing an endpoint with a port B mapping wakes the held request and succeeds 200 OK.
+	let old = std::mem::take(&mut h.prev);
+	h.prev = h
+		.inputs()
+		.stores
+		.discovery
+		.sync_local(vec![multi_port_service()], vec![wl_a, wl_b], old)
+		.unwrap();
+
+	let resp = tokio::time::timeout(Duration::from_secs(5), held)
+		.await
+		.expect("port B waiter must dispatch once an endpoint maps port B")
+		.unwrap()
+		.expect("port B call must succeed instead of returning 503");
+	assert_eq!(resp.status(), StatusCode::OK);
+	drop(resp);
+	assert_eq!(pending_count(&inputs, &backend_b), 0);
+	assert_eq!(
+		outcome_count(&inputs, &backend_b, ActivationOutcome::Dispatched),
+		1
+	);
+	assert_eq!(mock_b.received_requests().await.unwrap().len(), 1);
+	assert_eq!(mock_a.received_requests().await.unwrap().len(), 0);
+}

@@ -310,6 +310,13 @@ impl agent_pool::pool::Key for PoolKey {
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedDestination(pub SocketAddr);
 
+/// Direct IP endpoint selected for a discovery `Service` call (`Target::Address`), which
+/// `EndpointSet::select_override` can re-validate on subsequent pinned requests.
+/// Absent for hostname-backed workloads and deferred transports (waypoint / double HBONE), where
+/// `ResolvedDestination` either reflects DNS resolution outside `workload_ips` or is omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PinnedServiceEndpoint(pub SocketAddr);
+
 impl Transport {
 	pub fn scheme(&self) -> Scheme {
 		match *self.application() {
@@ -1008,7 +1015,9 @@ impl Client {
 			resp
 				.extensions_mut()
 				.insert(transport::BufferLimit::new(buffer_limit));
-			resp.extensions_mut().insert(ResolvedDestination(dest));
+			if let TargetResolution::Resolved(resolved) = resolution {
+				resp.extensions_mut().insert(ResolvedDestination(resolved));
+			}
 			// For HTTP 101 upgrades, the empty response body finishes immediately while the
 			// upgraded socket stays open in `handle_upgrade`, so hand off the demand guard via
 			// extensions instead of tying it to the response body.
@@ -1207,6 +1216,69 @@ mod tests {
 		assert!(
 			(ms - ms.round()).abs() > 1e-9,
 			"connect duration {ms}ms is quantized to whole milliseconds"
+		);
+	}
+
+	/// Deferred transports (`Transport::Tunnel`, `Transport::HboneWaypoint`,
+	/// `Transport::DoubleHbone`) resolve to `TargetResolution::Deferred` and must NOT attach a
+	/// placeholder `ResolvedDestination(0.0.0.0:0)`.
+	#[tokio::test]
+	async fn deferred_resolution_omits_resolved_destination() {
+		let mock = wiremock::MockServer::start().await;
+		wiremock::Mock::given(wiremock::matchers::any())
+			.respond_with(wiremock::ResponseTemplate::new(200).set_body_string("ok"))
+			.mount(&mock)
+			.await;
+
+		let client = Client::new(
+			&Config {
+				resolver_cfg: hickory_resolver::config::ResolverConfig::default(),
+				resolver_opts: hickory_resolver::config::ResolverOpts::default(),
+				max_ttl: None,
+			},
+			None,
+			crate::BackendConfig::default(),
+			None,
+		);
+		let transport = Transport::Tunnel(
+			ApplicationTransport::Plaintext,
+			TunnelConfig {
+				target: Target::Address(*mock.address()),
+				connection: Box::new(ConnectionConfig {
+					transport: Transport::Plain(ApplicationTransport::Plaintext),
+					tcp: None,
+					max_connection_duration: None,
+					backend: None,
+				}),
+				token: None,
+				connect_headers: vec![],
+				connect: false,
+				dynamic_backend: false,
+			},
+		);
+		let req = ::http::Request::builder()
+			.uri("http://deferred.apps.svc.cluster.local/")
+			.body(http::Body::empty())
+			.unwrap();
+		let resp = client
+			.call(Call {
+				req,
+				target: Target::Hostname("deferred.apps.svc.cluster.local".into(), 80),
+				connection: ConnectionConfig {
+					transport,
+					tcp: None,
+					max_connection_duration: None,
+					backend: None,
+				},
+				dynamic_backend: false,
+				pending_demand: None,
+			})
+			.await
+			.expect("deferred tunnel call should succeed");
+		assert_eq!(resp.status(), ::http::StatusCode::OK);
+		assert!(
+			resp.extensions().get::<ResolvedDestination>().is_none(),
+			"deferred target resolution must not attach a 0.0.0.0:0 ResolvedDestination"
 		);
 	}
 }
