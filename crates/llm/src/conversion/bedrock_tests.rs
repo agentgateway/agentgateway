@@ -2044,6 +2044,177 @@ fn test_prompt_caching_message_offset() {
 }
 
 #[test]
+fn test_prompt_caching_ttl_enforcement() {
+	let provider = Provider {
+		model_override: None,
+		region: strng::new("us-west-2"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	};
+	let model = "anthropic.claude-opus-4-5-20251101-v1:0";
+	let catalog = crate::model_catalog::TestCatalog::new([])
+		.with_cache_ttls([(model, &["1h"][..]), ("anthropic.claude-v2", &["1h"][..])]);
+	let caching_1h = crate::PromptCachingConfig {
+		cache_tools: true,
+		min_tokens: None,
+		ttl: Some("1h".into()),
+		..Default::default()
+	};
+	let caching_none = crate::PromptCachingConfig {
+		cache_tools: true,
+		min_tokens: None,
+		..Default::default()
+	};
+
+	// Client cache points without ttl -> rewritten to 1h; no extra cache points added.
+	let req_client_no_ttl: types::messages::Request = serde_json::from_value(json!({
+		"model": model,
+		"max_tokens": 100,
+		"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}],
+		"messages": [
+			{"role": "user", "content": [{"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}]},
+			{"role": "assistant", "content": "hello"},
+			{"role": "user", "content": "next"}
+		],
+		"tools": [{"name": "get_weather", "input_schema": {"type": "object"}, "cache_control": {"type": "ephemeral"}}]
+	}))
+	.unwrap();
+	let out: serde_json::Value = serde_json::from_slice(
+		&from_messages::translate(
+			&req_client_no_ttl,
+			&provider,
+			None,
+			Some(&caching_1h),
+			Some(&catalog),
+		)
+		.unwrap()
+		.body,
+	)
+	.unwrap();
+	assert_eq!(out["system"][1]["cachePoint"]["ttl"], "1h");
+	assert_eq!(out["messages"][0]["content"][1]["cachePoint"]["ttl"], "1h");
+	assert!(
+		out["messages"][1]["content"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.all(|b| b.get("cachePoint").is_none())
+	);
+	assert_eq!(out["toolConfig"]["tools"][1]["cachePoint"]["ttl"], "1h");
+
+	// Client cache point with 5m -> rewritten to 1h.
+	let req_client_5m: types::messages::Request = serde_json::from_value(json!({
+		"model": model,
+		"max_tokens": 100,
+		"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+		"messages": [{"role": "user", "content": "hi"}]
+	}))
+	.unwrap();
+	let out: serde_json::Value = serde_json::from_slice(
+		&from_messages::translate(
+			&req_client_5m,
+			&provider,
+			None,
+			Some(&caching_1h),
+			Some(&catalog),
+		)
+		.unwrap()
+		.body,
+	)
+	.unwrap();
+	assert_eq!(out["system"][1]["cachePoint"]["ttl"], "1h");
+
+	// Policy-added cache points -> carry 1h.
+	let req_unmarked: types::messages::Request = serde_json::from_value(json!({
+		"model": model,
+		"max_tokens": 100,
+		"system": "You are helpful.",
+		"messages": [
+			{"role": "user", "content": "hi"},
+			{"role": "assistant", "content": "hello"},
+			{"role": "user", "content": "next"}
+		],
+		"tools": [{"name": "get_weather", "input_schema": {"type": "object"}}]
+	}))
+	.unwrap();
+	let out: serde_json::Value = serde_json::from_slice(
+		&from_messages::translate(
+			&req_unmarked,
+			&provider,
+			None,
+			Some(&caching_1h),
+			Some(&catalog),
+		)
+		.unwrap()
+		.body,
+	)
+	.unwrap();
+	assert_eq!(out["system"][1]["cachePoint"]["ttl"], "1h");
+	assert_eq!(out["messages"][1]["content"][1]["cachePoint"]["ttl"], "1h");
+	assert_eq!(out["toolConfig"]["tools"][1]["cachePoint"]["ttl"], "1h");
+
+	// Uncatalogued model -> client 5m cache point unchanged.
+	let req_uncatalogued: types::messages::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+		"max_tokens": 100,
+		"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+		"messages": [{"role": "user", "content": "hi"}]
+	}))
+	.unwrap();
+	let out: serde_json::Value = serde_json::from_slice(
+		&from_messages::translate(
+			&req_uncatalogued,
+			&provider,
+			None,
+			Some(&caching_1h),
+			Some(&catalog),
+		)
+		.unwrap()
+		.body,
+	)
+	.unwrap();
+	assert_eq!(out["system"][1]["cachePoint"]["ttl"], "5m");
+
+	// ttl unset -> client 5m cache point unchanged even when catalog prices 1h.
+	let out: serde_json::Value = serde_json::from_slice(
+		&from_messages::translate(
+			&req_client_5m,
+			&provider,
+			None,
+			Some(&caching_none),
+			Some(&catalog),
+		)
+		.unwrap()
+		.body,
+	)
+	.unwrap();
+	assert_eq!(out["system"][1]["cachePoint"]["ttl"], "5m");
+
+	// CachingSupport::None -> unchanged even if catalog prices 1h.
+	let req_unsupported: types::messages::Request = serde_json::from_value(json!({
+		"model": "anthropic.claude-v2",
+		"max_tokens": 100,
+		"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+		"messages": [{"role": "user", "content": "hi"}]
+	}))
+	.unwrap();
+	let out: serde_json::Value = serde_json::from_slice(
+		&from_messages::translate(
+			&req_unsupported,
+			&provider,
+			None,
+			Some(&caching_1h),
+			Some(&catalog),
+		)
+		.unwrap()
+		.body,
+	)
+	.unwrap();
+	assert_eq!(out["system"][1]["cachePoint"]["ttl"], "5m");
+}
+
+#[test]
 fn test_bedrock_tool_name_sanitizes_long_mcp_names() {
 	let long_name = "mcp__plugin_atlassian_atlassian__createCompassComponentRelationship";
 	assert!(long_name.len() > super::BEDROCK_TOOL_NAME_MAX_LEN);
