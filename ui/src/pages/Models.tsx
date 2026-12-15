@@ -850,9 +850,13 @@ function ModelEditor(props: {
 				help={props.help}
 				apiKeyError={providerApiKeyError}
 				workspaceError={saveAttempted && missingWorkspace ? 'Enter a Databricks workspace.' : null}
+				onProviderReselect={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
 				onProviderChange={(provider, params) => {
-					if (step === 1) {
-						setReached(1);
+					if (section === 'provider') {
+						const next = providerReferenceName(provider) ? 3 : 2;
+						setStep(next);
+						setReached(next);
+						setSaveAttempted(false);
 						setSingleModelName('');
 					}
 					setForm(current => {
@@ -1093,15 +1097,6 @@ function ModelEditor(props: {
 				onOpen={() => openStep(1)}
 			>
 				{providerEditor('provider')}
-				<div className="model-step-actions">
-					<Button
-						type="primary"
-						disabled={!providerSelected}
-						onClick={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
-					>
-						Continue
-					</Button>
-				</div>
 			</ModelStep>
 			<ModelStep
 				number={2}

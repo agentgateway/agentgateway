@@ -52,6 +52,7 @@ export function ProviderConfigEditor(props: {
 	section?: 'provider' | 'credentials';
 	// Keeps the tile grid after a provider is chosen, instead of collapsing it to a dropdown.
 	tiles?: boolean;
+	onProviderReselect?: () => void;
 	onProviderChange: (provider: ModelProvider, params: LlmParams) => void;
 	onParamsChange: (params: LlmParams) => void;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
@@ -163,7 +164,8 @@ export function ProviderConfigEditor(props: {
 									}
 									aria-pressed={option.value === selectedProviderValue}
 									onClick={() => {
-										if (option.value !== selectedProviderValue) setProviderChoice(option.value);
+										if (option.value === selectedProviderValue) props.onProviderReselect?.();
+										else setProviderChoice(option.value);
 									}}
 								>
 									{option.icon}

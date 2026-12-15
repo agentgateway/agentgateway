@@ -733,7 +733,6 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 
 	await page.getByRole('button', { name: 'Add model' }).first().click();
 	await page.locator('.provider-tile', { hasText: 'openai-shared' }).click();
-	await page.getByRole('button', { name: 'Continue' }).click();
 	await page
 		.locator('label')
 		.filter({ has: page.getByRole('radio', { name: 'Custom', exact: true }) })
