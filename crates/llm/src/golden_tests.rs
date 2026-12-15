@@ -288,7 +288,10 @@ mod requests {
 			"tool_history_without_tools",
 			&[BEDROCK, COMPLETIONS, RESPONSES],
 		),
-		("tool_reference", &[COMPLETIONS, BEDROCK, RESPONSES]),
+		(
+			"tool_reference",
+			&[COMPLETIONS, BEDROCK, RESPONSES, VERTEX_GEMINI],
+		),
 		(
 			"tool_result_unknown_part",
 			&[COMPLETIONS, BEDROCK, RESPONSES],
