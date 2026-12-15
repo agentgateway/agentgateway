@@ -71,7 +71,7 @@ export function GcpFields(props: {
 				label="Credential"
 				path="gcp.credential"
 				tooltip={props.help.field('BackendAuth', 'gcp.credential')}
-				defaultLabel="Application default credentials"
+				defaultLabel="Application Default Credentials"
 				value={props.value.credential}
 				onChange={credential => patch({ credential })}
 				placeholder={'{\n  "type": "service_account",\n  ...\n}'}

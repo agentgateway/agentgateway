@@ -2,6 +2,7 @@ import { Input } from 'antd';
 import { Cloud, FileText, KeyRound } from 'lucide-react';
 import { useRef } from 'react';
 
+import { EnumSelector } from '@/components/EnumSelector';
 import { FieldGroup, SegmentedControl } from '@/components/Primitives';
 import { SourcedInput, type SourceOption } from '@/components/SourcedInput';
 import type { FileOrInline } from '@/gateway-config';
@@ -82,22 +83,33 @@ export function SecretField(props: {
 		>
 			{props.multiline ? (
 				<div className="multiline-secret">
-					<SegmentedControl<SecretDraft['mode']>
-						ariaLabel={`${props.label} source`}
-						value={props.value.mode}
-						options={options.map(({ value, label }) => ({ value, label }))}
-						onChange={setMode}
-					/>
-					{props.value.mode === 'default' ? (
-						<span>{props.defaultLabel}</span>
-					) : props.value.mode === 'file' ? (
+					{props.defaultLabel ? (
+						<EnumSelector<SecretDraft['mode']>
+							ariaLabel={props.label}
+							value={props.value.mode}
+							options={options.map(({ value, label, icon }) => ({
+								value,
+								icon,
+								label: value === 'default' ? props.defaultLabel : label
+							}))}
+							onChange={setMode}
+						/>
+					) : (
+						<SegmentedControl<SecretDraft['mode']>
+							ariaLabel={`${props.label} source`}
+							value={props.value.mode}
+							options={options.map(({ value, label }) => ({ value, label }))}
+							onChange={setMode}
+						/>
+					)}
+					{props.value.mode === 'file' ? (
 						<Input
 							aria-label={props.label}
 							value={props.value.value}
 							onChange={event => set(event.target.value)}
 							placeholder={props.filePlaceholder ?? '/etc/agentgateway/secret'}
 						/>
-					) : (
+					) : props.value.mode === 'inline' ? (
 						<Input.TextArea
 							aria-label={props.label}
 							className="mono-input"
@@ -106,7 +118,7 @@ export function SecretField(props: {
 							onChange={event => set(event.target.value)}
 							placeholder={props.placeholder}
 						/>
-					)}
+					) : null}
 				</div>
 			) : (
 				<SourcedInput
