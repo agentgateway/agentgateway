@@ -142,6 +142,7 @@ export function ProviderEditor(props: {
 			<SetupStep
 				number={2}
 				title="Connect"
+				keepMounted={Boolean(provider.provider)}
 				open={step === 2}
 				done={!!provider.provider}
 				summary={provider.name}

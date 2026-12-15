@@ -186,7 +186,12 @@ const FieldErrorsContext = createContext<{
 } | null>(null);
 
 export function useResetDrawerValidation() {
-	return useContext(FieldErrorsContext)?.reset;
+	const drawer = useContext(FieldErrorsContext);
+	const step = useContext(StepFieldsContext);
+	return () => {
+		drawer?.reset();
+		for (let scope = step; scope; scope = scope.parent) scope.reset();
+	};
 }
 
 // Forms hold unset text fields as '' (or whitespace), which the schema would
@@ -209,15 +214,35 @@ function pathsOverlap(error: string, field: string) {
 }
 
 // Check just the current step without triggering errors elsewhere in the drawer.
-const StepFieldsContext = createContext<{ missing: Set<symbol>; checked: boolean } | null>(null);
+type StepValidation = {
+	missing: Set<symbol>;
+	checked: boolean;
+	reset: () => void;
+	parent: StepValidation | null;
+};
+const StepFieldsContext = createContext<StepValidation | null>(null);
 
-export function StepFields(props: { children: ReactNode; last: boolean; onComplete: () => void }) {
+export function StepFields(props: {
+	children: ReactNode;
+	last?: boolean;
+	onComplete: () => void;
+	actionClassName?: string;
+	actionLabel?: string;
+}) {
+	const parent = useContext(StepFieldsContext);
 	const [missing] = useState(() => new Set<symbol>());
 	const [checked, setChecked] = useState(false);
 	return (
-		<StepFieldsContext.Provider value={{ missing, checked }}>
+		<StepFieldsContext.Provider
+			value={{
+				missing,
+				checked: checked || !!parent?.checked,
+				reset: () => setChecked(false),
+				parent
+			}}
+		>
 			{props.children}
-			<div>
+			<div className={props.actionClassName}>
 				<Button
 					type="primary"
 					htmlType="button"
@@ -230,7 +255,7 @@ export function StepFields(props: { children: ReactNode; last: boolean; onComple
 						props.onComplete();
 					}}
 				>
-					{props.last ? 'Done' : 'Continue'}
+					{props.actionLabel ?? (props.last ? 'Done' : 'Continue')}
 				</Button>
 			</div>
 		</StepFieldsContext.Provider>
@@ -245,12 +270,12 @@ function useFieldError(path: string | undefined, missing: boolean | undefined) {
 	useLayoutEffect(() => {
 		if (!context || !missing) return;
 		context.missing.add(id);
-		step?.missing.add(id);
+		for (let scope = step; scope; scope = scope.parent) scope.missing.add(id);
 		return () => {
 			context.missing.delete(id);
-			step?.missing.delete(id);
+			for (let scope = step; scope; scope = scope.parent) scope.missing.delete(id);
 		};
-	}, [context, step?.missing, missing, id]);
+	}, [context, step, missing, id]);
 	if (!context) return { required: false, error: undefined };
 	const errors = context.errors();
 	return {

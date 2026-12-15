@@ -137,7 +137,7 @@ const fits: Partial<Record<Method, (value: unknown) => boolean>> = {
 export type AuthKind = Method | 'raw' | 'none';
 type Drafts = { [M in Method]: ReturnType<(typeof methods)[M]['from']> };
 
-const kindOptions: Array<
+export const backendAuthOptions: Array<
 	Omit<EnumSelectorOption<AuthKind>, 'description'> & { description?: string }
 > = [
 	{
@@ -207,7 +207,7 @@ const noneOption: Omit<EnumSelectorOption<AuthKind>, 'description'> & { descript
 };
 
 export function backendAuthLabel(kind: AuthKind) {
-	return kindOptions.find(option => option.value === kind)?.label ?? noneOption.label;
+	return backendAuthOptions.find(option => option.value === kind)?.label ?? noneOption.label;
 }
 
 export function BackendAuthPolicyEditor(props: {
@@ -273,7 +273,7 @@ export type BackendAuthDraft = { kind: AuthKind; drafts: Drafts; yamlText: strin
 // With `optional`, an unset value opens on "None" rather than passthrough.
 export function backendAuthDraft(value: unknown, optional?: boolean): BackendAuthDraft {
 	return {
-		kind: optional && (value === null || value === undefined) ? 'none' : kindOf(value),
+		kind: optional && (value === null || value === undefined) ? 'none' : backendAuthKind(value),
 		drafts: draftsFrom(value),
 		yamlText: initialYamlText(value)
 	};
@@ -292,6 +292,7 @@ export function BackendAuthFields(props: {
 	draft: BackendAuthDraft;
 	help: SchemaHelp;
 	methods?: AuthKind[];
+	standardLabel?: string;
 	error?: string | null;
 	onSaveRaw?: () => void;
 	onChange: (draft: BackendAuthDraft) => void;
@@ -301,12 +302,22 @@ export function BackendAuthFields(props: {
 	// Validates against the canonical BackendAuth schema, which flags the legacy
 	// `key: <string|{file}>` shorthand the gateway still accepts.
 	const schema = props.help.node(['$defs', 'BackendAuth']);
-	const all = [noneOption, ...kindOptions];
+	const all = [
+		props.standardLabel
+			? {
+					...noneOption,
+					label: props.standardLabel,
+					icon: undefined,
+					description: 'Use the provider’s usual credentials.'
+				}
+			: noneOption,
+		...backendAuthOptions
+	];
 	const offered = props.methods
 		? props.methods
 				.concat(props.methods.includes(kind) ? [] : [kind])
 				.flatMap(method => all.filter(option => option.value === method))
-		: kindOptions;
+		: backendAuthOptions;
 	const options = offered.map(option => ({
 		...option,
 		description:
@@ -338,7 +349,7 @@ export function BackendAuthFields(props: {
 					value={kind}
 					options={options}
 					onChange={next => {
-						if (next !== kind) resetValidation?.();
+						if (next !== kind) resetValidation();
 						props.onChange({ ...props.draft, kind: next });
 					}}
 				/>
@@ -398,7 +409,7 @@ function methodOf(value: unknown): string | undefined {
 }
 
 // A new policy opens on passthrough; a method without a form opens as raw YAML.
-function kindOf(value: unknown): AuthKind {
+export function backendAuthKind(value: unknown): AuthKind {
 	if (value === null || value === undefined) return 'passthrough';
 	const method = methodOf(value);
 	if (!method || !(method in methods)) return 'raw';

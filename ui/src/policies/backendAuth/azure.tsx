@@ -148,6 +148,33 @@ export function AzureFields(props: {
 					onChange={mode => patch({ mode })}
 				/>
 			</FieldGroup>
+			<AzureIdentityFields {...props} />
+			<AuthList
+				label="Scopes"
+				noun="scope"
+				tooltip={props.help.field('AzureAuth', 'scopes')}
+				values={draft.scopes}
+				placeholder="https://cognitiveservices.azure.com/.default"
+				hint={
+					draft.scopes.some(scope => scope.trim())
+						? undefined
+						: 'Inferred from the backend hostname.'
+				}
+				onChange={scopes => patch({ scopes })}
+			/>
+		</>
+	);
+}
+
+export function AzureIdentityFields(props: {
+	value: AzureDraft;
+	help: SchemaHelp;
+	onChange: (next: AzureDraft) => void;
+}) {
+	const draft = props.value;
+	const patch = (next: Partial<AzureDraft>) => props.onChange({ ...draft, ...next });
+	return (
+		<>
 			{draft.mode === 'clientSecret' ? (
 				<>
 					<div className="form-grid">
@@ -189,6 +216,7 @@ export function AzureFields(props: {
 			{draft.mode === 'managedIdentity' ? (
 				<FieldGroup
 					label="Identity"
+					missing={draft.identityKind === 'system' ? undefined : !draft.identity.trim()}
 					tooltip={props.help.field(
 						'AzureAuth',
 						'explicitConfig.managedIdentity.userAssignedIdentity'
@@ -221,19 +249,6 @@ export function AzureFields(props: {
 					</div>
 				</FieldGroup>
 			) : null}
-			<AuthList
-				label="Scopes"
-				noun="scope"
-				tooltip={props.help.field('AzureAuth', 'scopes')}
-				values={draft.scopes}
-				placeholder="https://cognitiveservices.azure.com/.default"
-				hint={
-					draft.scopes.some(scope => scope.trim())
-						? undefined
-						: 'Inferred from the backend hostname.'
-				}
-				onChange={scopes => patch({ scopes })}
-			/>
 		</>
 	);
 }

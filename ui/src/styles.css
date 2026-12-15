@@ -4947,16 +4947,26 @@ textarea {
 	margin: 0;
 }
 
+.provider-auth,
 .provider-connection {
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
 }
 
+.provider-auth > .field,
+.provider-auth > .form-grid,
+.provider-auth > .form-grid > .field,
 .provider-connection > .field,
 .provider-connection > .form-grid,
 .provider-connection > .form-grid > .field {
 	margin-bottom: 0;
+}
+
+.provider-auth .provider-auth-toggle.ant-btn {
+	align-self: flex-start;
+	margin-top: -10px;
+	padding-inline: 0;
 }
 
 .credential-row {

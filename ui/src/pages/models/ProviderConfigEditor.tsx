@@ -1,11 +1,16 @@
-import { Button, Input } from 'antd';
+import { Button, Dropdown, Input } from 'antd';
 import { ExternalLink, FileText, KeyRound, Variable } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
 import { UnsupportedInForm } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
-import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import {
+	Field,
+	FieldGroup,
+	SegmentedControl,
+	useResetDrawerValidation
+} from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { SecretInput } from '@/components/SecretInput';
 import { SourcedInput, type SourceOption } from '@/components/SourcedInput';
@@ -18,7 +23,22 @@ import {
 } from '@/config';
 import type { AwsAssumeRole } from '@/gateway-config';
 import { CustomFormats } from '@/pages/models/CustomFormats';
+import {
+	type AuthKind,
+	type BackendAuthDraft,
+	BackendAuthFields,
+	backendAuthDraft,
+	backendAuthDraftValue,
+	backendAuthKind,
+	backendAuthOptions
+} from '@/policies/backendAuth';
 import { AssumeRoleSetting } from '@/policies/backendAuth/AssumeRoleSetting';
+import {
+	type AzureDraft,
+	AzureIdentityFields,
+	azureDraftFrom,
+	azureDraftToValue
+} from '@/policies/backendAuth/azure';
 import { SecretField, secretFrom, secretToValue } from '@/policies/backendAuth/common';
 import { endpointFits } from '@/policies/backendAuth/oauth';
 import {
@@ -82,7 +102,7 @@ export function ProviderConfigEditor(props: {
 	onProviderReselect?: () => void;
 	onProviderChange: (provider: ModelProvider, params: LlmParams) => void;
 	onParamsChange: (params: LlmParams) => void;
-	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
+	onAuthChange?: (auth: ProviderAuth | null) => void;
 }) {
 	const providerReference = providerReferenceName(props.provider);
 	// Canonical, so `openAI` in the config selects the OpenAI option.
@@ -140,10 +160,14 @@ export function ProviderConfigEditor(props: {
 	}
 
 	useEffect(() => {
-		if (provider === 'azure' && !props.params?.azureResourceType) {
+		if (
+			props.section === 'credentials' &&
+			provider === 'azure' &&
+			!props.params?.azureResourceType
+		) {
 			props.onParamsChange({ ...(props.params ?? {}), azureResourceType: 'openAI' });
 		}
-	}, [props.onParamsChange, props.params, provider]);
+	}, [props.onParamsChange, props.params, provider, props.section]);
 
 	function setProviderChoice(value: string) {
 		if (value.startsWith('provider:')) {
@@ -192,43 +216,54 @@ export function ProviderConfigEditor(props: {
 
 			{props.section !== 'provider' && props.provider && !providerReference ? (
 				<div className="provider-connection">
-					{(provider === 'bedrock' || provider === 'vertex') && isPassthroughAuth(props.auth) ? (
-						<UnsupportedInForm supports="ambient or static cloud credentials" />
-					) : provider === 'bedrock' ? (
-						<AwsCredentials value={props.auth} help={props.help} onChange={props.onAuthChange} />
-					) : provider === 'vertex' ? (
-						<GcpCredentials value={props.auth} onChange={props.onAuthChange} />
-					) : provider === 'databricks' ? (
-						<DatabricksCredentials
-							auth={props.auth}
-							workspace={props.params?.databricksWorkspace ?? ''}
-							apiKey={props.params?.apiKey}
-							apiKeyError={props.apiKeyError}
-							help={props.help}
-							onAuthChange={props.onAuthChange}
-							onApiKeyChange={apiKey => patchParams({ apiKey })}
-						/>
-					) : provider === 'azure' ? (
-						<AzureCredentials
-							auth={props.auth}
-							help={props.help}
-							apiKey={props.params?.apiKey}
-							onAuthChange={props.onAuthChange}
-							onApiKeyChange={apiKey => patchParams({ apiKey })}
-						/>
-					) : (
-						<KeyOrPassthroughCredentials
-							key={provider}
-							providerAllowsPassthrough={providersWithPassthrough.has(provider)}
-							auth={props.auth}
-							apiKey={props.params?.apiKey}
-							apiKeyError={props.apiKeyError}
-							help={props.help}
-							onAuthChange={props.onAuthChange}
-							onApiKeyChange={apiKey => patchParams({ apiKey })}
-						/>
-					)}
-
+					<ProviderAuthentication
+						workspace={props.params?.databricksWorkspace ?? undefined}
+						key={provider}
+						provider={provider}
+						auth={props.auth}
+						apiKey={props.params?.apiKey}
+						help={props.help}
+						onChange={(auth, apiKey) => {
+							patchParams({ apiKey });
+							props.onAuthChange?.(auth);
+						}}
+					>
+						{provider === 'bedrock' ? (
+							<AwsCredentials value={props.auth} help={props.help} onChange={props.onAuthChange} />
+						) : provider === 'vertex' ? (
+							<GcpCredentials value={props.auth} onChange={props.onAuthChange} />
+						) : provider === 'databricks' ? (
+							<DatabricksCredentials
+								auth={props.auth}
+								workspace={props.params?.databricksWorkspace ?? ''}
+								apiKey={props.params?.apiKey}
+								apiKeyError={props.apiKeyError}
+								help={props.help}
+								onAuthChange={props.onAuthChange}
+								onApiKeyChange={apiKey => patchParams({ apiKey })}
+							/>
+						) : provider === 'azure' ? (
+							<AzureCredentials
+								auth={props.auth}
+								help={props.help}
+								apiKey={props.params?.apiKey}
+								apiKeyError={props.apiKeyError}
+								onAuthChange={props.onAuthChange}
+								onApiKeyChange={apiKey => patchParams({ apiKey })}
+							/>
+						) : (
+							<KeyOrPassthroughCredentials
+								key={provider}
+								provider={provider}
+								auth={props.auth}
+								apiKey={props.params?.apiKey}
+								apiKeyError={props.apiKeyError}
+								help={props.help}
+								onAuthChange={props.onAuthChange}
+								onApiKeyChange={apiKey => patchParams({ apiKey })}
+							/>
+						)}
+					</ProviderAuthentication>
 					{provider === 'vertex' ? (
 						<div className="form-grid">
 							<Field
@@ -337,7 +372,12 @@ export function ProviderConfigEditor(props: {
 									const workspace = event.target.value;
 									patchParams({ databricksWorkspace: workspace || null });
 									const auth = canonicalAuth(props.auth, 'oauthClientCredentials');
-									if (auth && databricksFormFits(auth.oauthClientCredentials)) {
+									if (
+										auth &&
+										databricksFormFits(auth.oauthClientCredentials) &&
+										auth.oauthClientCredentials.host ===
+											databricksTokenUrl(props.params?.databricksWorkspace ?? '')
+									) {
 										props.onAuthChange?.(databricksAuth(auth, workspace));
 									}
 								}}
@@ -492,6 +532,7 @@ function CustomProviderSettings(props: {
 
 // Providers whose credentials come from cloud auth or that commonly run without a key.
 const providersWithoutApiKey = new Set<ProviderName>([
+	'copilot',
 	'bedrock',
 	'vertex',
 	'azure',
@@ -499,11 +540,128 @@ const providersWithoutApiKey = new Set<ProviderName>([
 	'custom'
 ]);
 
-const providersWithPassthrough = new Set<ProviderName>(['azure', 'custom', 'ollama']);
+const providersWithPassthrough = new Set<ProviderName>(['azure', 'databricks', 'custom', 'ollama']);
+
+function standardAuth(
+	provider: ProviderName,
+	auth: ProviderAuth | null | undefined,
+	workspace?: string
+) {
+	if (auth == null) return true;
+	switch (backendAuthKind(auth)) {
+		case 'aws':
+			return provider === 'bedrock';
+		case 'azure':
+			return provider === 'azure';
+		case 'gcp':
+			return provider === 'vertex';
+		case 'copilot':
+			return provider === 'copilot';
+		case 'passthrough':
+			return providersWithPassthrough.has(provider);
+		case 'oauthClientCredentials': {
+			const cc = canonicalAuth(auth, 'oauthClientCredentials')?.oauthClientCredentials;
+			return (
+				provider === 'databricks' &&
+				cc &&
+				databricksFormFits(cc) &&
+				cc.host === databricksTokenUrl(workspace ?? '')
+			);
+		}
+		default:
+			return false;
+	}
+}
+
+function ProviderAuthentication(props: {
+	workspace?: string;
+	provider: ProviderName;
+	auth?: ProviderAuth | null;
+	apiKey?: LlmParams['apiKey'];
+	help: SchemaHelp;
+	children: ReactNode;
+	onChange: (auth: ProviderAuth | null, apiKey: LlmParams['apiKey']) => void;
+}) {
+	const { provider, auth, apiKey } = props;
+	const [draft, setDraft] = useState(() =>
+		backendAuthDraft(standardAuth(provider, auth, props.workspace) ? null : auth, true)
+	);
+
+	const [standard, setStandard] = useState<{
+		auth?: ProviderAuth | null;
+		apiKey?: LlmParams['apiKey'];
+	}>({ auth: null, apiKey: providersWithoutApiKey.has(provider) ? null : '' });
+	const reset = useResetDrawerValidation();
+	if (draft.kind === 'raw')
+		return <UnsupportedInForm supports="a single authentication method with a host target" />;
+	const methods: AuthKind[] = [
+		'none',
+		'oauthTokenExchange',
+		'oauthClientCredentials',
+		'crossAppAccess',
+		'jwtSign',
+		'key'
+	];
+	if (!providersWithPassthrough.has(provider)) methods.push('passthrough');
+	if (provider !== 'bedrock') methods.push('aws');
+	if (provider !== 'vertex') methods.push('gcp');
+	if (provider !== 'azure') methods.push('azure');
+	if (provider === 'custom') methods.push('copilot');
+	function change(next: BackendAuthDraft) {
+		if (draft.kind === 'none') reset();
+		setDraft(next);
+		if (next.kind === 'none') {
+			props.onChange(standard.auth ?? null, standard.apiKey);
+			return;
+		}
+		if (draft.kind === 'none') setStandard({ auth, apiKey });
+		const value = backendAuthDraftValue(next);
+		props.onChange(value as CanonicalProviderAuth, null);
+	}
+	return (
+		<div className="provider-auth">
+			{draft.kind !== 'none' ? (
+				<BackendAuthFields
+					draft={draft}
+					standardLabel="Standard authentication"
+					methods={methods}
+					help={props.help}
+					onChange={change}
+				/>
+			) : (
+				<>
+					{props.children}
+					<Dropdown
+						trigger={['click']}
+						menu={{
+							items: methods.flatMap(method => {
+								const option = backendAuthOptions.find(option => option.value === method);
+								return option
+									? [
+											{
+												key: method,
+												icon: option.icon,
+												label: option.label,
+												onClick: () => change({ ...draft, kind: method })
+											}
+										]
+									: [];
+							})
+						}}
+					>
+						<Button type="link" size="small" className="provider-auth-toggle">
+							Advanced authentication
+						</Button>
+					</Dropdown>
+				</>
+			)}
+		</div>
+	);
+}
 
 type AwsCredentialMode = 'ambient' | 'static';
-type GcpCredentialMode = 'ambient' | 'file';
-type AzureCredentialMode = 'default' | 'managedIdentity' | 'apiKey' | 'passthrough';
+
+type AzureCredentialMode = AzureDraft['mode'] | 'apiKey' | 'passthrough';
 
 type ProviderAuthKey = 'aws' | 'gcp' | 'azure' | 'oauthClientCredentials';
 type ProviderAuthVariant<K extends ProviderAuthKey> = Extract<
@@ -639,63 +797,31 @@ function GcpCredentials(props: {
 	onChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const gcp = canonicalAuth(props.value, 'gcp')?.gcp ?? null;
-	const file =
-		gcp &&
-		'credential' in gcp &&
-		typeof gcp.credential === 'object' &&
-		gcp.credential &&
-		'file' in gcp.credential
-			? gcp.credential.file
-			: '';
-	const [mode, setMode] = useState<GcpCredentialMode>(file ? 'file' : 'ambient');
-	if (gcp?.credential && !file) {
-		return <UnsupportedInForm supports="Google credentials from ADC or a file" />;
-	}
-
-	// Keeps the token type and audience, which the form does not show.
-	function setCredential(credential: { file: string } | null) {
-		const next = cleanEmpty({ ...gcp, credential });
-		props.onChange?.(
-			isRecord(next) && Object.keys(next).length ? ({ gcp: next } as CanonicalProviderAuth) : null
-		);
-	}
-
-	function setFile(path: string) {
-		setCredential(path.trim() ? { file: path } : null);
-	}
-
+	const [credential, setCredential] = useState(() => secretFrom(gcp?.credential, 'default'));
 	return (
-		<FieldGroup
+		<SecretField
 			label="Google credentials"
-			tooltip="Use Application Default Credentials or a service account JSON file for Vertex."
-		>
-			<div className="credential-row">
-				<SegmentedControl<GcpCredentialMode>
-					ariaLabel="Google credentials"
-					value={mode}
-					options={[
-						{ value: 'ambient', label: 'ADC' },
-						{ value: 'file', label: 'File' }
-					]}
-					onChange={next => {
-						setMode(next);
-						if (next === 'ambient') setCredential(null);
-						else setFile(file);
-					}}
-				/>
-				{mode === 'file' ? (
-					<Input
-						value={file}
-						onChange={event => setFile(event.target.value)}
-						placeholder="$HOME/.secrets/gcp-sa.json"
-					/>
-				) : null}
-			</div>
-		</FieldGroup>
+			defaultLabel="Application Default Credentials"
+			multiline
+			value={credential}
+			placeholder={'{\n  "type": "service_account",\n  ...\n}'}
+			filePlaceholder="$HOME/.secrets/gcp-sa.json"
+			missing={credential.mode === 'default' ? undefined : !credential.value.trim()}
+			onChange={next => {
+				setCredential(next);
+				const config = cleanEmpty({ ...gcp, credential: secretToValue(next) });
+				props.onChange?.(
+					isRecord(config) && Object.keys(config).length
+						? ({ gcp: config } as CanonicalProviderAuth)
+						: null
+				);
+			}}
+		/>
 	);
 }
 
 function AzureCredentials(props: {
+	apiKeyError?: string | null;
 	auth?: ProviderAuth | null;
 	help: SchemaHelp;
 	apiKey?: SecretFromFile | string | null;
@@ -703,109 +829,65 @@ function AzureCredentials(props: {
 	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
 }) {
 	const azure = canonicalAuth(props.auth, 'azure')?.azure ?? null;
-	const managed =
-		azure &&
-		'explicitConfig' in azure &&
-		typeof azure.explicitConfig === 'object' &&
-		azure.explicitConfig !== null &&
-		'managedIdentity' in azure.explicitConfig
-			? azure.explicitConfig.managedIdentity
-			: null;
+	const [draft, setDraft] = useState(() => azureDraftFrom(azure));
+	const [key, setKey] = useState(props.apiKey ?? '');
+	const [forward, setForward] = useState(isPassthroughAuth(props.auth) ? props.auth : null);
 	const [mode, setMode] = useState<AzureCredentialMode>(
-		isPassthroughAuth(props.auth)
-			? 'passthrough'
-			: props.apiKey
-				? 'apiKey'
-				: managed
-					? 'managedIdentity'
-					: 'default'
+		isPassthroughAuth(props.auth) ? 'passthrough' : props.apiKey != null ? 'apiKey' : draft.mode
 	);
-	const [clientId, setClientId] = useState(azureManagedIdentityClientId(managed));
-	if (azure && ('developerImplicit' in azure || ('explicitConfig' in azure && !managed))) {
-		return (
-			<UnsupportedInForm supports="default, managed identity, and API key Azure credentials" />
+	function update(next: AzureDraft) {
+		setDraft(next);
+		props.onAuthChange?.(
+			next.mode === 'implicit' && !next.scopes.length
+				? null
+				: ({ azure: azureDraftToValue(next) } as CanonicalProviderAuth)
 		);
 	}
-
-	function setDefault() {
-		setMode('default');
-		props.onApiKeyChange(null);
-		props.onAuthChange?.(null);
+	const resetValidation = useResetDrawerValidation();
+	function choose(next: AzureCredentialMode) {
+		resetValidation();
+		if (mode === 'apiKey') setKey(props.apiKey ?? '');
+		if (mode === 'passthrough') setForward(isPassthroughAuth(props.auth) ? props.auth : null);
+		setMode(next);
+		props.onApiKeyChange(next === 'apiKey' ? key : null);
+		if (next === 'apiKey') props.onAuthChange?.(null);
+		else if (next === 'passthrough') props.onAuthChange?.(forward ?? { passthrough: {} });
+		else update({ ...draft, mode: next });
 	}
-
-	function setManaged(nextClientId = clientId) {
-		setMode('managedIdentity');
-		setClientId(nextClientId);
-		props.onApiKeyChange(null);
-		props.onAuthChange?.({
-			azure: {
-				explicitConfig: {
-					managedIdentity: {
-						userAssignedIdentity: nextClientId.trim() ? { clientId: nextClientId.trim() } : null
-					}
-				}
-			}
-		});
-	}
-
-	function setApiKeyMode() {
-		setMode('apiKey');
-		props.onAuthChange?.(null);
-		if (!props.apiKey) props.onApiKeyChange('');
-	}
-
-	function setPassthrough() {
-		setMode('passthrough');
-		props.onApiKeyChange(null);
-		props.onAuthChange?.({ passthrough: {} });
-	}
-
 	return (
-		<FieldGroup
-			label="Azure credentials"
-			tooltip={
-				mode === 'passthrough'
-					? passthroughHelp
-					: 'Use Azure default credentials, managed identity, or an Azure API key.'
-			}
-		>
-			<div className="credential-row">
-				<SegmentedControl<AzureCredentialMode>
+		<>
+			<FieldGroup
+				label="Azure credentials"
+				className={props.apiKeyError ? 'invalid' : undefined}
+				hint={props.apiKeyError ?? undefined}
+			>
+				<EnumSelector<AzureCredentialMode>
 					ariaLabel="Azure credentials"
 					value={mode}
 					options={[
-						{ value: 'default', label: 'Default' },
-						{ value: 'managedIdentity', label: 'Managed' },
+						{ value: 'implicit', label: 'Default' },
+						{ value: 'managedIdentity', label: 'Managed identity' },
 						{ value: 'apiKey', label: 'API key' },
-						{ value: 'passthrough', label: 'Forward JWT' }
+						{ value: 'passthrough', label: 'Forward JWT', description: passthroughHelp },
+						{ value: 'clientSecret', label: 'Service principal' },
+						{ value: 'workloadIdentity', label: 'Workload identity' },
+						{ value: 'developerImplicit', label: 'Developer tools' }
 					]}
-					onChange={next =>
-						next === 'default'
-							? setDefault()
-							: next === 'apiKey'
-								? setApiKeyMode()
-								: next === 'passthrough'
-									? setPassthrough()
-									: setManaged()
-					}
+					onChange={choose}
 				/>
-				{mode === 'managedIdentity' ? (
-					<Input
-						value={clientId}
-						onChange={event => setManaged(event.target.value)}
-						placeholder="Client ID (optional)"
-					/>
-				) : mode === 'apiKey' ? (
-					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
-				) : mode === 'passthrough' ? (
-					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
-				) : null}
-			</div>
-		</FieldGroup>
+			</FieldGroup>
+			{mode === 'apiKey' ? (
+				<ApiKeyInput allowUnset={false} value={props.apiKey} onChange={props.onApiKeyChange} />
+			) : mode === 'passthrough' ? (
+				<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
+			) : (
+				<AzureIdentityFields value={draft} help={props.help} onChange={update} />
+			)}
+		</>
 	);
 }
 
-type DatabricksCredentialMode = 'token' | 'servicePrincipal';
+type DatabricksCredentialMode = 'token' | 'servicePrincipal' | 'passthrough';
 
 // Databricks OAuth M2M: a service principal's client ID and secret, exchanged at the workspace.
 function databricksTokenUrl(workspace: string) {
@@ -855,10 +937,12 @@ function DatabricksCredentials(props: {
 	const clientAuth: Record<string, unknown> = isRecord(cc?.clientAuth) ? cc.clientAuth : {};
 	const clientId = typeof clientAuth.clientId === 'string' ? clientAuth.clientId : '';
 	const [clientSecret, setClientSecret] = useState(() => secretFrom(clientAuth.clientSecret));
-	const [mode, setMode] = useState<DatabricksCredentialMode>(cc ? 'servicePrincipal' : 'token');
-	if ((props.auth && !cc) || (cc && !databricksFormFits(cc))) {
-		return <UnsupportedInForm supports="personal access token and service principal credentials" />;
-	}
+	const [mode, setMode] = useState<DatabricksCredentialMode>(
+		isPassthroughAuth(props.auth) ? 'passthrough' : cc ? 'servicePrincipal' : 'token'
+	);
+	const [token, setToken] = useState(props.apiKey ?? '');
+	const [principal, setPrincipal] = useState(auth);
+	const [forward, setForward] = useState(isPassthroughAuth(props.auth) ? props.auth : null);
 
 	function setServicePrincipal(next: { clientId?: string; clientSecret?: typeof clientSecret }) {
 		const secret = next.clientSecret ?? clientSecret;
@@ -874,21 +958,34 @@ function DatabricksCredentials(props: {
 		);
 	}
 
+	const resetValidation = useResetDrawerValidation();
 	function choose(next: DatabricksCredentialMode) {
+		resetValidation();
 		if (next === mode) return;
-		if (next === 'servicePrincipal') {
-			setServicePrincipal({});
+		if (mode === 'token') setToken(props.apiKey ?? '');
+		if (mode === 'servicePrincipal') setPrincipal(auth);
+		if (mode === 'passthrough') setForward(isPassthroughAuth(props.auth) ? props.auth : null);
+		if (next === 'passthrough') {
+			setMode(next);
+			props.onApiKeyChange(null);
+			props.onAuthChange?.(forward ?? { passthrough: {} });
+		} else if (next === 'servicePrincipal') {
+			if (principal) {
+				setMode(next);
+				props.onApiKeyChange(null);
+				props.onAuthChange?.(databricksAuth(principal, props.workspace));
+			} else setServicePrincipal({});
 		} else {
 			setMode('token');
 			props.onAuthChange?.(null);
-			props.onApiKeyChange('');
+			props.onApiKeyChange(token);
 		}
 	}
 
 	return (
 		<FieldGroup
 			label="Databricks credentials"
-			tooltip="Use a personal access token, or a service principal's OAuth client ID and secret."
+			tooltip="Use a personal access token, a service principal, or the caller’s validated JWT."
 			className={props.apiKeyError ? 'invalid' : undefined}
 			hint={props.apiKeyError ?? undefined}
 		>
@@ -899,12 +996,15 @@ function DatabricksCredentials(props: {
 						value={mode}
 						options={[
 							{ value: 'token', label: 'Access token' },
-							{ value: 'servicePrincipal', label: 'Service principal' }
+							{ value: 'servicePrincipal', label: 'Service principal' },
+							{ value: 'passthrough', label: 'Forward JWT' }
 						]}
 						onChange={choose}
 					/>
 				) : null}
-				{mode === 'token' ? (
+				{mode === 'passthrough' ? (
+					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
+				) : mode === 'token' ? (
 					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
 				) : (
 					<div className="policy-editor-stack compact">
@@ -949,13 +1049,13 @@ function DatabricksCredentials(props: {
 	);
 }
 
-type KeyCredentialMode = 'apiKey' | 'passthrough';
+type KeyCredentialMode = 'apiKey' | 'passthrough' | 'none' | 'copilot';
 
 const passthroughHelp =
 	"When a JWT policy validates the client's JWT at the Gateway, passes that JWT on to the provider instead of removing it.";
 
 function KeyOrPassthroughCredentials(props: {
-	providerAllowsPassthrough: boolean;
+	provider: ProviderName;
 	auth?: ProviderAuth | null;
 	apiKey?: SecretFromFile | string | null;
 	apiKeyError?: string | null;
@@ -963,21 +1063,36 @@ function KeyOrPassthroughCredentials(props: {
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
 }) {
-	const mode: KeyCredentialMode = isPassthroughAuth(props.auth) ? 'passthrough' : 'apiKey';
-	const [loadedWithPassthrough] = useState(() => isPassthroughAuth(props.auth));
-	const allowPassthrough = props.providerAllowsPassthrough || loadedWithPassthrough;
-
+	const copilot = props.provider === 'copilot';
+	const ollama = props.provider === 'ollama';
+	const [mode, setMode] = useState<KeyCredentialMode>(() =>
+		isPassthroughAuth(props.auth)
+			? 'passthrough'
+			: props.apiKey != null
+				? 'apiKey'
+				: copilot
+					? 'copilot'
+					: ollama
+						? 'none'
+						: 'apiKey'
+	);
+	const [key, setKey] = useState(props.apiKey ?? '');
+	const [forward, setForward] = useState(isPassthroughAuth(props.auth) ? props.auth : null);
+	const options: Array<{ value: KeyCredentialMode; label: string }> = [];
+	if (ollama) options.push({ value: 'none', label: 'No authentication' });
+	if (copilot) options.push({ value: 'copilot', label: 'Built-in Copilot' });
+	options.push({ value: 'apiKey', label: 'API key' });
+	if (providersWithPassthrough.has(props.provider))
+		options.push({ value: 'passthrough', label: 'Forward JWT' });
+	const resetValidation = useResetDrawerValidation();
 	function choose(next: KeyCredentialMode) {
-		if (next === mode) return;
-		if (next === 'passthrough') {
-			props.onApiKeyChange(null);
-			props.onAuthChange?.({ passthrough: {} });
-		} else {
-			props.onAuthChange?.(null);
-			props.onApiKeyChange(null);
-		}
+		resetValidation();
+		if (mode === 'apiKey') setKey(props.apiKey ?? '');
+		if (mode === 'passthrough') setForward(isPassthroughAuth(props.auth) ? props.auth : null);
+		setMode(next);
+		props.onApiKeyChange(next === 'apiKey' ? key : null);
+		props.onAuthChange?.(next === 'passthrough' ? (forward ?? { passthrough: {} }) : null);
 	}
-
 	return (
 		<FieldGroup
 			label="Credentials"
@@ -990,22 +1105,23 @@ function KeyOrPassthroughCredentials(props: {
 			hint={props.apiKeyError ?? undefined}
 		>
 			<div className="credential-row">
-				{props.onAuthChange && allowPassthrough ? (
+				{props.onAuthChange && options.length > 1 ? (
 					<SegmentedControl<KeyCredentialMode>
 						ariaLabel="Credentials"
 						value={mode}
-						options={[
-							{ value: 'apiKey', label: 'API key' },
-							{ value: 'passthrough', label: 'Forward JWT' }
-						]}
+						options={options}
 						onChange={choose}
 					/>
 				) : null}
 				{mode === 'passthrough' ? (
 					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
-				) : (
-					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
-				)}
+				) : mode === 'apiKey' ? (
+					<ApiKeyInput
+						allowUnset={!ollama && !copilot}
+						value={props.apiKey}
+						onChange={props.onApiKeyChange}
+					/>
+				) : null}
 			</div>
 		</FieldGroup>
 	);
@@ -1078,6 +1194,7 @@ const apiKeySources: SourceOption<Exclude<ApiKeyMode, 'unset'>>[] = [
 ];
 
 function ApiKeyInput(props: {
+	allowUnset?: boolean;
 	value: string | SecretFromFile | null | undefined;
 	onChange: (value: string | SecretFromFile | null) => void;
 }) {
@@ -1113,20 +1230,15 @@ function ApiKeyInput(props: {
 				onSourceChange={choose}
 				onChange={value => props.onChange(apiKeyFromInput(value, mode))}
 			/>
-			<div className="api-key-links">
-				<Button type="link" size="small" onClick={() => choose('unset')}>
-					No API key
-				</Button>
-			</div>
+			{props.allowUnset !== false && (
+				<div className="api-key-links">
+					<Button type="link" size="small" onClick={() => choose('unset')}>
+						No API key
+					</Button>
+				</div>
+			)}
 		</div>
 	);
-}
-
-function azureManagedIdentityClientId(value: unknown) {
-	if (!value || typeof value !== 'object' || !('userAssignedIdentity' in value)) return '';
-	const identity = value.userAssignedIdentity;
-	if (!identity || typeof identity !== 'object' || !('clientId' in identity)) return '';
-	return typeof identity.clientId === 'string' ? identity.clientId : '';
 }
 
 function apiKeyMode(value: string | SecretFromFile | null | undefined): ApiKeyMode {

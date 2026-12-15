@@ -37,6 +37,7 @@ import {
 	Panel,
 	SegmentedControl,
 	StatusBanner,
+	StepFields,
 	Tooltip
 } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
@@ -112,6 +113,7 @@ import {
 	initialRules,
 	validateRules
 } from '@/policies/AuthorizationPolicyEditor';
+import { backendAuthKind, backendAuthLabel } from '@/policies/backendAuth';
 import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
 import { HealthFields } from '@/policies/HealthPolicyEditor';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
@@ -1108,18 +1110,24 @@ function ModelEditor(props: {
 			<SetupStep
 				number={2}
 				title="Connect"
+				keepMounted={reached > 1}
 				open={step === 2}
 				done={reached > 2}
 				locked={Boolean(providerReferenceName(model.provider))}
 				summary={credentialSummary(model)}
 				onOpen={() => openStep(2)}
 			>
-				{providerEditor('credentials')}
-				<div className="model-step-actions">
-					<Button type="primary" onClick={continueToModels}>
-						Continue
-					</Button>
-				</div>
+				<StepFields
+					actionLabel={
+						model.auth && backendAuthKind(model.auth) === 'oauthTokenExchange'
+							? 'Continue to models'
+							: undefined
+					}
+					actionClassName="model-step-actions"
+					onComplete={continueToModels}
+				>
+					{providerEditor('credentials')}
+				</StepFields>
 			</SetupStep>
 			<SetupStep
 				number={3}
@@ -1199,13 +1207,23 @@ function credentialSummary(model: LlmModel) {
 	if (key && typeof key === 'object' && 'file' in key) return `File ${key.file}`;
 	const aws = editableAwsSummary(model);
 	if (aws) return aws;
-	if (isPassthroughAuth(model.auth)) return 'Passthrough';
+	if (isPassthroughAuth(model.auth)) return 'Forward JWT';
 	if (typeof model.auth === 'object' && model.auth && 'oauthClientCredentials' in model.auth) {
 		return canonicalProviderName(providerLabel(model.provider)) === 'databricks'
 			? 'Service principal'
 			: 'OAuth client credentials';
 	}
-	if (model.auth) return 'Custom credentials';
+	if (model.auth) return backendAuthLabel(backendAuthKind(model.auth));
+	switch (providerLabel(model.provider)) {
+		case 'copilot':
+			return 'Built-in Copilot';
+		case 'vertex':
+			return 'Application Default Credentials';
+		case 'azure':
+			return 'Default Azure credentials';
+		case 'ollama':
+			return 'No authentication';
+	}
 	return 'No API key';
 }
 type ExposeMode = 'all' | 'single' | 'custom';
