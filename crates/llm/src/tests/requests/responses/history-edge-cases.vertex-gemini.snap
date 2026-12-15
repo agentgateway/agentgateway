@@ -60,8 +60,6 @@ info:
     - type: function_call_output
       call_id: ""
       output: "case: output without a call id"
-    - type: item_reference
-      id: msg_previous
     - role: user
       content: Summarize.
 ---
@@ -207,9 +205,6 @@ info:
   "translation": {
     "unsupported": [
       "input[4].content[1]"
-    ],
-    "unread": [
-      "input[6]"
     ]
   }
 }

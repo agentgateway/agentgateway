@@ -4,7 +4,6 @@ description: src/tests/requests/responses/system-roles.json
 info:
   model: gpt-4o
   max_output_tokens: 128
-  previous_response_id: resp_previous
   instructions: Top-level instructions.
   input:
     - role: system
@@ -21,8 +20,6 @@ info:
       content:
         - type: input_text
           text: Typed developer message.
-    - type: item_reference
-      id: msg_earlier
     - role: user
       content: Hello.
 ---
@@ -93,12 +90,6 @@ info:
         "role": "user",
         "content": "Hello."
       }
-    ]
-  },
-  "translation": {
-    "unread": [
-      "previous_response_id",
-      "input[4]"
     ]
   }
 }

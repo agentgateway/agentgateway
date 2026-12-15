@@ -440,8 +440,12 @@ mod requests {
 		),
 		("history-edge-cases", &[BEDROCK, VERTEX_GEMINI]),
 		("developer-between-tool-results", &[BEDROCK]),
-		// Messages rejects the stored item reference and inline Office files in `history-edge-cases`.
+		// Messages rejects the inline Office files in `history-edge-cases`.
 		("history-edge-cases-stateless", &[ANTHROPIC]),
+		(
+			"previous-response-id",
+			&[ANTHROPIC, BEDROCK, COMPLETIONS, GEMINI, VERTEX_GEMINI],
+		),
 		("empty-tools", &[COMPLETIONS, VERTEX_GEMINI]),
 		(
 			"async_tools",
