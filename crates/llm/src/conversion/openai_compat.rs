@@ -4,11 +4,10 @@ mod tests;
 
 pub mod from_responses {
 	use types::completions::typed as completions;
-	use types::responses::typed as responses;
 
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::conversion::namespace_tools::NamespaceToolMap;
-	use crate::{AIError, json, types};
+	use crate::{AIError, types};
 
 	pub struct TranslatedRequest {
 		pub request: completions::Request,
@@ -22,8 +21,7 @@ pub mod from_responses {
 	}
 
 	pub fn translate_request(req: &types::responses::Request) -> Result<TranslatedRequest, AIError> {
-		let mut typed = json::convert::<_, responses::CreateResponse>(req)
-			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Responses, err))?;
+		let mut typed = super::super::typed_responses_request(req)?;
 		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
 		let mut dropped = ir::Drops::logged("responses request fields not sent to completions");
 		let mut request = typed.into_ir(&mut dropped)?;

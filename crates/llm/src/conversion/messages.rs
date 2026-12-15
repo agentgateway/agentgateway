@@ -1126,7 +1126,7 @@ pub mod from_responses {
 	use crate::types::ResponseType;
 	use crate::types::messages::typed as messages;
 	use crate::types::responses::typed as responses;
-	use crate::{AIError, InputFormat, json, types};
+	use crate::{AIError, json, types};
 
 	pub struct TranslatedRequest {
 		pub request: messages::Request,
@@ -1144,8 +1144,7 @@ pub mod from_responses {
 				"streaming responses to messages"
 			)));
 		}
-		let mut typed = json::convert::<_, responses::CreateResponse>(req)
-			.map_err(|err| AIError::RequestParsing(InputFormat::Responses, err))?;
+		let mut typed = super::super::typed_responses_request(req)?;
 		refuse_what_messages_cannot_honor(&typed)?;
 		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
 		let mut dropped = ir::Drops::logged("responses request fields not sent to messages");

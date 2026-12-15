@@ -291,6 +291,7 @@ mod requests {
 		("instructions", &[ANTHROPIC, BEDROCK, GEMINI]),
 		("input-list", &[ANTHROPIC, BEDROCK, GEMINI]),
 		("codex-assistant-history", &[ANTHROPIC, BEDROCK, GEMINI]),
+		("codex-sub-agent", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
 		("parallel-tool-call", &[ANTHROPIC, BEDROCK, GEMINI]),
 		("structured-output", &[ANTHROPIC, BEDROCK, COMPLETIONS]),
 		("structured-output-json-object", &[BEDROCK, COMPLETIONS]),
