@@ -31,6 +31,7 @@ export function CollapsiblePolicySection(props: {
 	description?: string;
 	children: ReactNode;
 	defaultOpen?: boolean;
+	keepMounted?: boolean;
 	summary?: ReactNode;
 	className?: string;
 	bodyClassName?: string;
@@ -58,8 +59,9 @@ export function CollapsiblePolicySection(props: {
 				) : null}
 				{open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
 			</Button>
-			{open ? (
+			{open || props.keepMounted ? (
 				<div
+					hidden={!open}
 					className={
 						props.bodyClassName
 							? `policy-form-section-body ${props.bodyClassName}`

@@ -1833,112 +1833,95 @@ details summary {
 	color: #c084fc;
 }
 
-.ant-tag.mcp-phase {
-	margin: 0;
-	padding: 0 8px;
-	font-size: 11px;
-	line-height: 21px;
-	text-transform: uppercase;
-}
-
-.ant-tag.mcp-phase.request {
-	background: color-mix(in srgb, var(--primary) 9%, var(--surface));
-	color: var(--primary);
-}
-
-:root[data-theme='dark'] .ant-tag.mcp-phase.request {
-	color: #c084fc;
-}
-
 .mcp-processor-list {
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 12px;
 }
 
+.mcp-processor-list > .ant-btn {
+	justify-self: start;
+}
+
 .mcp-processor-card {
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
+	position: relative;
 	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface);
-	padding: 14px;
+	border-radius: 10px;
+	padding-inline: 16px;
 }
 
-.mcp-processor-card.invalid {
-	border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
-}
-
-.mcp-processor-header {
+.processor-handle {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto auto;
-	align-items: center;
-	gap: 10px;
-	min-width: 0;
-}
-
-.mcp-processor-title {
-	display: flex;
-	min-width: 0;
-	flex-direction: column;
-	gap: 3px;
-}
-
-.mcp-processor-title strong {
-	font-size: 14px;
-}
-
-.mcp-processor-title code {
-	overflow: hidden;
+	place-items: center;
+	padding: 8px 4px;
+	margin-left: -4px;
+	border: none;
+	background: transparent;
 	color: var(--muted);
-	font-size: 12px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	cursor: grab;
 }
 
-.mcp-processor-controls {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(180px, 220px);
-	gap: 10px;
-	align-items: end;
-	border-top: 1px solid var(--line);
-	padding-top: 12px;
+.processor-handle:hover {
+	color: var(--primary);
 }
 
-.mcp-method-editor {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
+.processor-handle:active {
+	cursor: grabbing;
 }
 
-.mcp-method-list {
-	display: grid;
-	gap: 6px;
+.mcp-processor-card[data-dragging] {
+	opacity: 0.5;
 }
 
-.mcp-method-row {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto auto;
-	align-items: center;
-	gap: 8px;
-	border: 1px solid var(--line);
-	border-radius: 7px;
-	background: var(--surface-2);
-	padding: 7px 8px;
+.mcp-processor-card[data-drop]::before {
+	content: '';
+	position: absolute;
+	inset-inline: 0;
+	height: 3px;
+	border-radius: 2px;
+	background: var(--primary);
+	pointer-events: none;
 }
 
-.mcp-method-row code {
-	min-width: 0;
+.mcp-processor-card[data-drop='before']::before {
+	top: -8px;
+}
+
+.mcp-processor-card[data-drop='after']::before {
+	bottom: -8px;
+}
+
+.mcp-processor-card > .guard-row {
+	border: 0;
+}
+
+.mcp-processor-card .guard-edit strong {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.mcp-method-add-row {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(150px, 190px) auto;
-	gap: 8px;
+.mcp-processor-card:has(.invalid),
+.transform-section:has(> .policy-form-section-body[hidden] .invalid) {
+	border-color: var(--bad);
+}
+
+.mcp-processor-fields:not([hidden]) {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.mcp-processor-card > .mcp-processor-fields {
+	padding-bottom: 16px;
+}
+
+.mcp-processor-fields > .advanced-settings {
+	margin-bottom: 0;
+}
+
+.mcp-processor-fields .field {
+	margin-bottom: 0;
 }
 
 .field-error {
@@ -6629,21 +6612,21 @@ textarea {
 	padding: 0 16px 16px;
 }
 
-.advanced-signing {
+.advanced-settings {
 	margin-bottom: 8px;
 }
 
-.advanced-signing .policy-form-section-header h4 {
+.advanced-settings .policy-form-section-header h4 {
 	margin-bottom: 0;
 	font-weight: 400;
 }
 
-.advanced-signing > .policy-form-section-body {
+.advanced-settings > .policy-form-section-body {
 	padding-top: 10px;
 }
 
 /* Pixel parity with the pre-antd controls. */
-.ant-tag:not(.authz-effect, .mcp-phase, .log-status-pill, .log-op-chip, .config-chip) {
+.ant-tag:not(.authz-effect, .log-status-pill, .log-op-chip, .config-chip) {
 	min-height: 20px;
 	border-width: 0;
 	padding: 2px 7px;
@@ -6824,6 +6807,7 @@ textarea {
 	gap: 8px;
 }
 
+.policy-form-section-body[hidden],
 .policy-steps .model-step-body[hidden] {
 	display: none;
 }

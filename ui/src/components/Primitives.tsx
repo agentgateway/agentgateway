@@ -179,10 +179,15 @@ const FieldErrorsContext = createContext<{
 	schemaPath: string[];
 	// Errors for the current value once a save was attempted; null before.
 	errors: () => ConfigValueError[] | null;
+	reset: () => void;
 	register: (path: string) => () => void;
 	// Fields the form needs that are empty (see Field's `missing`).
 	missing: Set<symbol>;
 } | null>(null);
+
+export function useResetDrawerValidation() {
+	return useContext(FieldErrorsContext)?.reset;
+}
 
 // Forms hold unset text fields as '' (or whitespace), which the schema would
 // accept as set. Only the check sees this; the saved value is unchanged.
@@ -586,6 +591,7 @@ export function Drawer(props: {
 				? {
 						schemaPath: rawRef.current.schemaPath,
 						errors: () => (checked ? formErrors() : null),
+						reset: () => setChecked(false),
 						register(path: string) {
 							fieldPaths.current.set(path, (fieldPaths.current.get(path) ?? 0) + 1);
 							return () => {
@@ -603,8 +609,10 @@ export function Drawer(props: {
 		// Raw text is validated as it is edited.
 		if (rawText !== null) return true;
 		lastErrors.current = null;
-		setChecked(true);
-		return !formErrors().length && !missingFields.current.size;
+		const valid = !formErrors().length && !missingFields.current.size;
+		// A successful preview shouldn't flag fields added on subsequent edits.
+		setChecked(!valid);
+		return valid;
 	}
 	const unshownErrors =
 		checked && rawText === null

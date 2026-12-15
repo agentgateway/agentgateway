@@ -16,7 +16,7 @@ import copilotIcon from '@/assets/providers/copilot.svg';
 import googleCloudIcon from '@/assets/providers/googlecloud.svg';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
-import { FieldGroup, StatusBanner } from '@/components/Primitives';
+import { FieldGroup, StatusBanner, useResetDrawerValidation } from '@/components/Primitives';
 import { ProviderOptionIcon } from '@/components/ProviderIcon';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
@@ -297,6 +297,7 @@ export function BackendAuthFields(props: {
 	onChange: (draft: BackendAuthDraft) => void;
 }) {
 	const { kind, drafts, yamlText } = props.draft;
+	const resetValidation = useResetDrawerValidation();
 	// Validates against the canonical BackendAuth schema, which flags the legacy
 	// `key: <string|{file}>` shorthand the gateway still accepts.
 	const schema = props.help.node(['$defs', 'BackendAuth']);
@@ -336,7 +337,10 @@ export function BackendAuthFields(props: {
 					ariaLabel="Auth method"
 					value={kind}
 					options={options}
-					onChange={next => props.onChange({ ...props.draft, kind: next })}
+					onChange={next => {
+						if (next !== kind) resetValidation?.();
+						props.onChange({ ...props.draft, kind: next });
+					}}
 				/>
 			</FieldGroup>
 

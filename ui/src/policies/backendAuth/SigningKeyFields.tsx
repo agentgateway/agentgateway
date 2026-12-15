@@ -58,7 +58,7 @@ export function SigningKeyFields(props: {
 			/>
 			<CollapsiblePolicySection
 				icon={<SlidersHorizontal size={17} />}
-				className="advanced-signing"
+				className="advanced-settings"
 				title="Advanced signing settings"
 				summary={draft.alg}
 				defaultOpen={Boolean(draft.alg !== 'RS256' || draft.kid || props.showAdvanced)}
