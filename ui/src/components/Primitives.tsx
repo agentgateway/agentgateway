@@ -433,7 +433,7 @@ export function Tooltip(props: {
 			placement={props.side ?? 'top'}
 			arrow={false}
 			trigger={['hover']}
-			open={hovered || focused}
+			open={(hovered || focused) && props.content != null}
 			onOpenChange={open => {
 				setHovered(open);
 				if (!open) setFocused(false);
@@ -877,20 +877,25 @@ const bannerTypes = {
 
 export function StatusBanner(props: {
 	state: 'ok' | 'warn' | 'bad' | 'loading' | 'info';
-	title: string;
+	title: ReactNode;
 	children?: ReactNode;
 	action?: ReactNode;
+	/** `row` puts the title and body on one line; the body wraps below as a block. */
+	layout?: 'row';
+	// `status` for banners that come back on each page, so screen readers don't interrupt.
+	role?: 'alert' | 'status';
 }) {
 	const [type, Icon] = bannerTypes[props.state];
 	return (
 		<Alert
-			className={`status-banner ${props.state}`}
+			className={`status-banner ${props.state}${props.layout === 'row' ? ' row-layout' : ''}`}
 			type={type}
 			showIcon
 			icon={<Icon size={18} className={props.state === 'loading' ? 'spin' : undefined} />}
 			title={props.title}
 			description={props.children}
 			action={props.action}
+			role={props.role ?? 'alert'}
 		/>
 	);
 }

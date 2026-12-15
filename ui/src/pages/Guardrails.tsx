@@ -11,6 +11,7 @@ import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { UnsupportedInForm, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
+import { FlowBanner, NextSteps } from '@/components/NextSteps';
 import {
 	ConfirmDialog,
 	Drawer,
@@ -218,7 +219,10 @@ export function GuardrailsPage() {
 		deleteResource.mutate(
 			{ kind: 'llm.policy', id: 'guardrails' },
 			{
-				onSuccess: () => setRemoveAllOpen(false)
+				onSuccess: () => {
+					setRemoveAllOpen(false);
+					upsertPolicy.reset();
+				}
 			}
 		);
 	}
@@ -247,6 +251,15 @@ export function GuardrailsPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
+			{upsertPolicy.isSuccess ? (
+				<NextSteps
+					title="Guardrails saved"
+					steps={['playground']}
+					docs="documentation/llm/prompt-guards/"
+				/>
+			) : (
+				<FlowBanner />
+			)}
 
 			<Panel>
 				{isLoading ? (
