@@ -197,6 +197,74 @@ pub struct CostCatalogLookupLabels {
 }
 
 #[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct OAuthTokenCacheLookupLabels {
+	pub grant: OAuthGrant,
+	pub result: OAuthTokenCacheLookup,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct OAuthTokenCacheSkipLabels {
+	pub grant: OAuthGrant,
+	pub reason: OAuthTokenCacheSkipReason,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct OAuthTokenFetchLabels {
+	pub grant: OAuthGrant,
+	pub result: OAuthTokenFetchResult,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct OAuthGrantLabels {
+	pub grant: OAuthGrant,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum OAuthGrant {
+	client_credentials,
+	token_exchange,
+	jwt_bearer,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum OAuthTokenCacheLookup {
+	hit,
+	/// A stored endpoint rejection was returned without calling the endpoint.
+	negative_hit,
+	miss,
+	/// This caller was elected to fetch a replacement for a token near expiry.
+	refresh,
+	/// The policy has no token cache.
+	disabled,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum OAuthTokenCacheSkipReason {
+	/// The token endpoint returned a token with no lifetime left.
+	token_expired,
+	/// The incoming credential the token was issued for expires too soon.
+	subject_near_expiry,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum OAuthTokenFetchResult {
+	success,
+	error,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct MCPCall {
 	pub method: DefaultedUnknown<RichStrng>,
 	pub outcome: MCPOutcome,
@@ -405,6 +473,11 @@ pub struct Metrics {
 	pub guardrail_checks: Family<GuardrailLabels, counter::Counter>,
 
 	pub cost_catalog_lookups: Family<CostCatalogLookupLabels, counter::Counter>,
+
+	pub oauth_token_cache_lookups: Family<OAuthTokenCacheLookupLabels, counter::Counter>,
+	pub oauth_token_cache_skips: Family<OAuthTokenCacheSkipLabels, counter::Counter>,
+	pub oauth_token_fetches: Family<OAuthTokenFetchLabels, counter::Counter>,
+	pub oauth_token_fetch_duration: Histogram<OAuthGrantLabels>,
 
 	// metrics for request retries
 	pub retries: Counter,
@@ -686,6 +759,43 @@ impl Metrics {
 				registry.register(
 					"cost_catalog_lookups",
 					"Total number of model cost catalog lookups by resolution status",
+					m.clone(),
+				);
+				m
+			},
+			oauth_token_cache_lookups: {
+				let m = Family::<OAuthTokenCacheLookupLabels, _>::default();
+				registry.register(
+					"oauth_token_cache_lookups",
+					"Total number of OAuth token cache lookups by grant and result",
+					m.clone(),
+				);
+				m
+			},
+			oauth_token_cache_skips: {
+				let m = Family::<OAuthTokenCacheSkipLabels, _>::default();
+				registry.register(
+					"oauth_token_cache_skips",
+					"Total number of issued OAuth tokens returned without being cached, by reason",
+					m.clone(),
+				);
+				m
+			},
+			oauth_token_fetches: {
+				let m = Family::<OAuthTokenFetchLabels, _>::default();
+				registry.register(
+					"oauth_token_fetches",
+					"Total number of OAuth token endpoint calls by grant and result",
+					m.clone(),
+				);
+				m
+			},
+			oauth_token_fetch_duration: {
+				let m = histogram_family(histogram_mode, &HTTP_REQUEST_DURATION_BUCKET);
+				registry.register_with_unit(
+					"oauth_token_fetch_duration",
+					"Duration of OAuth token endpoint calls (seconds)",
+					Unit::Seconds,
 					m.clone(),
 				);
 				m

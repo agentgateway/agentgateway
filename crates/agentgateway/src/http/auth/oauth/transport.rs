@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::future::Future;
+use std::time::{Duration, Instant};
 
 use ::http::StatusCode;
 use ::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
@@ -9,11 +10,12 @@ use tracing::{debug, warn};
 use url::form_urlencoded;
 
 use super::{
-	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthGrantType,
-	OAuthTokenExchangeAuth, OAuthTokenType,
+	ChainedExchange, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthTokenExchangeAuth,
+	OAuthTokenType, TokenGrantInput, TokenRequestInput,
 };
 use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
+use crate::http::auth::token_cache::{CachedRejection, TokenCacheKeyDigest};
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
 	GRANT_TYPE_CLIENT_CREDENTIALS, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
@@ -23,7 +25,10 @@ use crate::http::{self, Body};
 use crate::json;
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
-use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
+use crate::telemetry::metrics::{
+	OAuthGrantLabels, OAuthTokenFetchLabels, OAuthTokenFetchResult, OutboundCallKind,
+	OutboundCallSubtype,
+};
 use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference};
 
 /// Default token-endpoint timeout, overridable by backend request-timeout policy
@@ -89,6 +94,36 @@ impl FetchError {
 				token_endpoint_backend_error(status, source).into()
 			},
 			err => err,
+		}
+	}
+}
+
+/// A token endpoint rejection of the gateway's client credentials. Retrying does not help
+/// until the credentials or the authorization server's client registration change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TokenRejection {
+	/// HTTP 400 or 401 with OAuth error `invalid_client`.
+	InvalidClient { status: StatusCode },
+}
+
+impl CachedRejection<FetchError> for TokenRejection {
+	fn classify(error: &FetchError) -> Option<Self> {
+		match error {
+			FetchError::Response {
+				status: status @ (StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED),
+				oauth_error: Some(code),
+				..
+			} if code == "invalid_client" => Some(Self::InvalidClient { status: *status }),
+			_ => None,
+		}
+	}
+
+	fn into_error(self) -> FetchError {
+		let Self::InvalidClient { status } = self;
+		FetchError::Response {
+			status,
+			oauth_error: Some("invalid_client".into()),
+			source: anyhow!("token endpoint returned status {status}: invalid_client (cached)"),
 		}
 	}
 }
@@ -208,29 +243,16 @@ impl TokenResponse {
 	}
 }
 
-enum RequestGrantType {
-	TokenExchange,
-	JwtBearer,
-	ClientCredentials,
-}
-
-impl From<OAuthGrantType> for RequestGrantType {
-	fn from(grant_type: OAuthGrantType) -> Self {
-		match grant_type {
-			OAuthGrantType::TokenExchange => Self::TokenExchange,
-			OAuthGrantType::JwtBearer => Self::JwtBearer,
-		}
-	}
-}
-
+/// The static shape of a token request. The grant comes from the per-request input.
 pub(super) struct TokenRequestSpec<'a> {
 	uri: &'a str,
-	grant_type: RequestGrantType,
 	client_auth: Option<&'a OAuthClientAuth>,
 	audiences: &'a [String],
 	scopes: &'a [String],
 	resources: &'a [String],
+	/// Token exchange only.
 	requested_token_type: Option<OAuthTokenType>,
+	/// Token exchange only.
 	expected_issued_token_type: Option<OAuthTokenType>,
 	require_token_type: bool,
 }
@@ -257,7 +279,6 @@ impl<'a> From<&'a OAuthTokenExchangeAuth> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: auth.grant_type.into(),
 				client_auth: auth.client_auth.as_ref(),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
@@ -286,7 +307,6 @@ impl<'a> From<&'a ChainedExchange> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: RequestGrantType::JwtBearer,
 				client_auth: auth.client_auth.as_ref(),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
@@ -315,7 +335,6 @@ impl<'a> From<&'a OAuthClientCredentialsAuth> for ConfiguredTokenEndpoint<'a> {
 					},
 					|path| path.as_str(),
 				),
-				grant_type: RequestGrantType::ClientCredentials,
 				client_auth: Some(&auth.client_auth),
 				audiences: &auth.audiences,
 				scopes: &auth.scopes,
@@ -338,7 +357,6 @@ impl<'a> TokenRequestSpec<'a> {
 	) -> Self {
 		Self {
 			uri,
-			grant_type: RequestGrantType::TokenExchange,
 			client_auth: None,
 			audiences,
 			scopes,
@@ -350,40 +368,104 @@ impl<'a> TokenRequestSpec<'a> {
 	}
 }
 
+impl TokenRequestSpec<'_> {
+	/// Writes every field that shapes the request or decides whether its response is
+	/// accepted, for caches shared across specs.
+	#[deny(unused_variables)]
+	pub(super) fn write_cache_key(&self, digest: &mut TokenCacheKeyDigest) {
+		let Self {
+			uri,
+			client_auth,
+			audiences,
+			scopes,
+			resources,
+			requested_token_type,
+			expected_issued_token_type,
+			require_token_type,
+		} = self;
+		// A client ID alone doesn't establish that two client configurations may share a token.
+		assert!(
+			client_auth.is_none(),
+			"shared token caches do not isolate client credentials"
+		);
+		digest.field(uri);
+		digest.fields(audiences);
+		digest.fields(scopes);
+		digest.fields(resources);
+		digest.optional(requested_token_type.as_ref(), |digest, token_type| {
+			digest.field(token_type.as_str())
+		});
+		digest.optional(expected_issued_token_type.as_ref(), |digest, token_type| {
+			digest.field(token_type.as_str())
+		});
+		digest.field([u8::from(*require_token_type)]);
+	}
+}
+
 pub(super) async fn request_token_via_backend(
 	client: &PolicyClient,
 	spec: &ConfiguredTokenEndpoint<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 ) -> Result<TokenEndpointResponse, FetchError> {
-	let mut req = build_token_request(&spec.request, req)?;
+	let mut req = build_token_request(&spec.request, input)?;
 	// Default timeout, overridable by backend request-timeout policy
 	req
 		.extensions_mut()
 		.insert(BackendRequestTimeout(DEFAULT_TOKEN_ENDPOINT_TIMEOUT));
 
-	let resp = client
-		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
-		.call_reference_with_policies(req, spec.target, spec.policies)
-		.await
-		.map_err(classify_token_endpoint_call_error)?;
-	decode_token_response(resp, &spec.request).await
+	record_fetch(client, input, async {
+		let resp = client
+			.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
+			.call_reference_with_policies(req, spec.target, spec.policies)
+			.await
+			.map_err(classify_token_endpoint_call_error)?;
+		decode_token_response(resp, &spec.request).await
+	})
+	.await
 }
 
 pub(super) async fn request_token_at_uri(
 	client: &PolicyClient,
 	spec: &TokenRequestSpec<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 	timeout: Duration,
 	response_limit: usize,
 ) -> Result<TokenEndpointResponse, FetchError> {
-	let mut req = build_token_request(spec, req)?;
+	let mut req = build_token_request(spec, input)?;
 	req.extensions_mut().insert(BackendRequestTimeout(timeout));
 	req.extensions_mut().insert(DynamicBackendAddressValidation);
-	let resp = client
-		.simple_call(req)
-		.await
-		.map_err(classify_token_endpoint_call_error)?;
-	decode_token_response_with_limit(resp, spec, response_limit).await
+	record_fetch(client, input, async {
+		let resp = client
+			.simple_call(req)
+			.await
+			.map_err(classify_token_endpoint_call_error)?;
+		decode_token_response_with_limit(resp, spec, response_limit).await
+	})
+	.await
+}
+
+async fn record_fetch(
+	client: &PolicyClient,
+	input: &TokenRequestInput,
+	call: impl Future<Output = Result<TokenEndpointResponse, FetchError>>,
+) -> Result<TokenEndpointResponse, FetchError> {
+	let start = Instant::now();
+	let response = call.await;
+	let metrics = &client.inputs.metrics;
+	let grant = input.grant.metric_label();
+	metrics
+		.oauth_token_fetch_duration
+		.get_or_create(&OAuthGrantLabels { grant })
+		.observe(start.elapsed().as_secs_f64());
+	let result = match response {
+		Ok(_) => OAuthTokenFetchResult::success,
+		Err(_) => OAuthTokenFetchResult::error,
+	};
+	metrics
+		.oauth_token_fetches
+		.get_or_create(&OAuthTokenFetchLabels { grant, result })
+		.inc();
+	response
 }
 
 async fn decode_token_response(
@@ -459,9 +541,9 @@ fn classify_token_endpoint_error(status: StatusCode, body: &[u8]) -> FetchError 
 
 fn build_token_request(
 	spec: &TokenRequestSpec<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 ) -> Result<::http::Request<Body>, FetchError> {
-	let form = build_token_request_form(spec, req)?;
+	let form = build_token_request_form(spec, input)?;
 
 	let builder = ::http::Request::builder()
 		.method(::http::Method::POST)
@@ -488,34 +570,38 @@ struct TokenRequestForm {
 
 fn build_token_request_form(
 	spec: &TokenRequestSpec<'_>,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 ) -> Result<TokenRequestForm, FetchError> {
+	debug_assert!(
+		matches!(input.grant, TokenGrantInput::TokenExchange { .. })
+			|| (spec.requested_token_type.is_none() && spec.expected_issued_token_type.is_none()),
+		"requested and issued token types apply only to token exchange"
+	);
 	let mut basic_auth = None;
 	let mut ser = form_urlencoded::Serializer::new(String::new());
-	let subject_token = req.subject_token.expose_secret();
-	match spec.grant_type {
-		RequestGrantType::TokenExchange => {
+	match &input.grant {
+		TokenGrantInput::TokenExchange { subject, actor, .. } => {
 			// RFC 8693 sends the incoming credential as subject_token
 			ser
 				.append_pair("grant_type", GRANT_TYPE_TOKEN_EXCHANGE)
-				.append_pair("subject_token", subject_token)
-				.append_pair("subject_token_type", req.subject_token_type.as_str());
-			if let Some((actor_token, actor_token_type)) = &req.actor {
+				.append_pair("subject_token", subject.token.expose_secret())
+				.append_pair("subject_token_type", subject.token_type.as_str());
+			if let Some(actor) = actor {
 				ser
-					.append_pair("actor_token", actor_token.expose_secret())
-					.append_pair("actor_token_type", actor_token_type.as_str());
+					.append_pair("actor_token", actor.token.expose_secret())
+					.append_pair("actor_token_type", actor.token_type.as_str());
 			}
 			if let Some(rtt) = &spec.requested_token_type {
 				ser.append_pair("requested_token_type", rtt.as_str());
 			}
 		},
-		RequestGrantType::JwtBearer => {
+		TokenGrantInput::JwtBearer { assertion } => {
 			// RFC 7523 sends the incoming credential as assertion
 			ser
 				.append_pair("grant_type", GRANT_TYPE_JWT_BEARER)
-				.append_pair("assertion", subject_token);
+				.append_pair("assertion", assertion.expose_secret());
 		},
-		RequestGrantType::ClientCredentials => {
+		TokenGrantInput::ClientCredentials => {
 			ser.append_pair("grant_type", GRANT_TYPE_CLIENT_CREDENTIALS);
 		},
 	}
@@ -528,7 +614,7 @@ fn build_token_request_form(
 	for resource in spec.resources {
 		ser.append_pair("resource", resource);
 	}
-	for (key, value) in &req.extra_params {
+	for (key, value) in &input.extra_params {
 		ser.append_pair(key, value);
 	}
 	if let Some(client_auth) = spec.client_auth {

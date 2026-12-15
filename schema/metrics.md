@@ -58,6 +58,10 @@
 | `agentgateway_atenet_router_route_duration_seconds` | Histogram | seconds | Time from receiving a Substrate request to resolving its worker endpoint. |
 | `agentgateway_build_info` | Info | — | Agentgateway build information. |
 | `agentgateway_config_synchronized` | Gauge | — | Whether the last configuration load/reload was successful or not, being synchronized with the on-disk configuration. |
+| `agentgateway_oauth_token_cache_lookups_total` | Counter | — | Total number of OAuth token cache lookups by grant and result. |
+| `agentgateway_oauth_token_cache_skips_total` | Counter | — | Total number of issued OAuth tokens returned without being cached, by reason. |
+| `agentgateway_oauth_token_fetch_duration_seconds` | Histogram | seconds | Duration of OAuth token endpoint calls (seconds). |
+| `agentgateway_oauth_token_fetches_total` | Counter | — | Total number of OAuth token endpoint calls by grant and result. |
 | `agentgateway_substrate_request_parking_active` | Gauge | — | Number of requests waiting for a Substrate actor to become routable. |
 | `agentgateway_telemetry_export_records_total` | Counter | — | Total number of OTLP log and span records by export outcome. |
 | `agentgateway_telemetry_export_requests_total` | Counter | — | Total number of OTLP export requests by result. |

@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
+use secrecy::ExposeSecret;
 
 use super::jws::{JwtSigningAlg, SigningKey};
+use super::token_cache::{
+	CachedToken, TokenCache, TokenCacheKey, TokenCacheKeyDigest, reuse_margin,
+};
 use super::{AuthorizationLocation, jwt_claim_times, unix_timestamp_now};
 use crate::resource_manager::ResourceFetcher;
 use crate::serdes::{FileOrInline, load_file_or_inline};
@@ -23,6 +27,9 @@ const ISSUED_AT_BACKDATE: Duration = Duration::from_secs(10);
 /// emitted (validators treat `iat` as the issue time and a static `nbf` makes
 /// no sense for per-request tokens) but stays reserved.
 const RESERVED_CLAIMS: &[&str] = &["iat", "exp", "nbf"];
+
+/// Signed tokens kept per configuration when reuse is enabled.
+const REUSE_CACHE_CAPACITY: usize = 1024;
 
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(untagged)]
@@ -60,6 +67,10 @@ struct JwtSignConfig {
 	ttl: Option<Duration>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(super) location: Option<AuthorizationLocation>,
+	/// Signed tokens keyed by their per-request claims. Owned by this configuration, so a new
+	/// signing key starts with no tokens.
+	#[serde(skip)]
+	reuse: Option<TokenCache>,
 }
 
 /// Signs a short-lived JWT with a private key on each request and sends it to
@@ -200,12 +211,52 @@ impl JwtSignAuth {
 			required_claims,
 			ttl,
 			location,
+			reuse: None,
 		})))
 	}
 
-	pub(super) fn sign(&self, req: &crate::http::Request) -> anyhow::Result<String> {
-		let config = match &self.0 {
-			JwtSignState::Valid(config) => config,
+	/// Reuses a signed token for requests with the same claims until shortly before it
+	/// expires, instead of signing per request. Only for backends that accept the same JWT
+	/// more than once.
+	pub fn with_token_reuse(mut self) -> Self {
+		if let JwtSignState::Valid(config) = &mut self.0 {
+			config.reuse = Some(TokenCache::new(REUSE_CACHE_CAPACITY, None));
+		}
+		self
+	}
+
+	/// Evaluates the request's claims before returning, so the future does not hold the
+	/// request.
+	pub(super) fn sign(
+		&self,
+		req: &crate::http::Request,
+	) -> impl Future<Output = anyhow::Result<String>> + use<'_> {
+		let claims = self.config().and_then(|config| {
+			let request_claims = config.evaluate_claim_expressions(req)?;
+			Ok((config, request_claims))
+		});
+		async move {
+			let (config, request_claims) = claims?;
+			let Some(reuse) = &config.reuse else {
+				return Ok(config.sign_claims(request_claims)?.token);
+			};
+			let token = reuse
+				.get_or_insert_with(reuse_key(&request_claims), |_| async {
+					let SignedToken { token, expires_at } = config.sign_claims(request_claims)?;
+					let ttl = config.ttl.unwrap_or(DEFAULT_TTL);
+					Ok::<_, anyhow::Error>(CachedToken {
+						token: token.into(),
+						reuse_until: expires_at.checked_sub(reuse_margin(ttl)),
+					})
+				})
+				.await?;
+			Ok(token.expose_secret().to_owned())
+		}
+	}
+
+	fn config(&self) -> anyhow::Result<&JwtSignConfig> {
+		match &self.0 {
+			JwtSignState::Valid(config) => Ok(config),
 			JwtSignState::Invalid { reason } => {
 				tracing::debug!(
 						error = %reason,
@@ -213,46 +264,7 @@ impl JwtSignAuth {
 				);
 				anyhow::bail!("jwtSign configuration is invalid");
 			},
-		};
-		let now = unix_timestamp_now()?;
-		let ttl = config.ttl.unwrap_or(DEFAULT_TTL);
-		let times = jwt_claim_times(now, ttl, ISSUED_AT_BACKDATE)?;
-
-		let mut claims = serde_json::Map::with_capacity(
-			config.claims.len() + config.claim_expressions.len() + RESERVED_CLAIMS.len(),
-		);
-		for (key, value) in &config.claims {
-			claims.insert(key.clone(), value.clone());
 		}
-		if !config.claim_expressions.is_empty() {
-			let exec = crate::cel::Executor::new_request(req);
-			for (name, expression) in &config.claim_expressions {
-				let value = exec.eval(expression).ok().and_then(|v| v.json().ok());
-				match value {
-					Some(value) if !value.is_null() => {
-						claims.insert(name.clone(), value);
-					},
-					_ => {
-						if config.required_claims.contains(name) {
-							anyhow::bail!("jwtSign required claim {:?} could not be evaluated", name);
-						}
-						tracing::debug!(
-							claim = name,
-							expression = expression.original_expression,
-							"jwtSign claim expression produced no value; skipping claim"
-						);
-					},
-				}
-			}
-		}
-		claims.insert("iat".to_string(), times.issued_at.into());
-		claims.insert("exp".to_string(), times.expires_at.into());
-
-		let header = config.alg.header(config.kid.clone());
-		config
-			.signing_key
-			.encode(&header, &serde_json::Value::Object(claims))
-			.context("failed to sign backend JWT")
 	}
 
 	pub(crate) fn cel_expressions(&self) -> impl Iterator<Item = &crate::cel::Expression> {
@@ -269,4 +281,83 @@ impl JwtSignAuth {
 			JwtSignState::Invalid { .. } => None,
 		}
 	}
+}
+
+struct SignedToken {
+	token: String,
+	expires_at: SystemTime,
+}
+
+impl JwtSignConfig {
+	/// Claims from `claim_expressions`, in name order. Fails when a required claim has no value.
+	fn evaluate_claim_expressions(
+		&self,
+		req: &crate::http::Request,
+	) -> anyhow::Result<Vec<(&str, serde_json::Value)>> {
+		if self.claim_expressions.is_empty() {
+			return Ok(vec![]);
+		}
+		let exec = crate::cel::Executor::new_request(req);
+		let mut claims = Vec::with_capacity(self.claim_expressions.len());
+		for (name, expression) in &self.claim_expressions {
+			let value = exec.eval(expression).ok().and_then(|v| v.json().ok());
+			match value {
+				Some(value) if !value.is_null() => claims.push((name.as_str(), value)),
+				_ => {
+					if self.required_claims.contains(name) {
+						anyhow::bail!("jwtSign required claim {:?} could not be evaluated", name);
+					}
+					tracing::debug!(
+						claim = name,
+						expression = expression.original_expression,
+						"jwtSign claim expression produced no value; skipping claim"
+					);
+				},
+			}
+		}
+		Ok(claims)
+	}
+
+	fn sign_claims(
+		&self,
+		request_claims: Vec<(&str, serde_json::Value)>,
+	) -> anyhow::Result<SignedToken> {
+		let now = unix_timestamp_now()?;
+		let ttl = self.ttl.unwrap_or(DEFAULT_TTL);
+		let times = jwt_claim_times(now, ttl, ISSUED_AT_BACKDATE)?;
+
+		let mut claims = serde_json::Map::with_capacity(
+			self.claims.len() + request_claims.len() + RESERVED_CLAIMS.len(),
+		);
+		for (key, value) in &self.claims {
+			claims.insert(key.clone(), value.clone());
+		}
+		for (name, value) in request_claims {
+			claims.insert(name.to_owned(), value);
+		}
+		claims.insert("iat".to_string(), times.issued_at.into());
+		claims.insert("exp".to_string(), times.expires_at.into());
+
+		let header = self.alg.header(self.kid.clone());
+		let token = self
+			.signing_key
+			.encode(&header, &serde_json::Value::Object(claims))
+			.context("failed to sign backend JWT")?;
+		Ok(SignedToken {
+			token,
+			expires_at: UNIX_EPOCH + Duration::from_secs(times.expires_at),
+		})
+	}
+}
+
+/// Static claims are fixed by the configuration that owns the cache, so only the
+/// per-request claims select a token.
+fn reuse_key(request_claims: &[(&str, serde_json::Value)]) -> TokenCacheKey {
+	let mut digest = TokenCacheKeyDigest::new();
+	digest.field((request_claims.len() as u64).to_le_bytes());
+	for (name, value) in request_claims {
+		digest.field(name);
+		digest.field(serde_json::to_vec(value).expect("JSON values always serialize"));
+	}
+	digest.finish()
 }

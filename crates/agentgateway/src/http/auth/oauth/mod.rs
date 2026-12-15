@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
@@ -16,6 +16,7 @@ use crate::mcp::auth::McpResourceChallenge;
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::serdes::schema;
+use crate::telemetry::metrics::{OAuthGrant, OAuthTokenCacheLookup};
 use crate::types::agent::{
 	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
 };
@@ -379,7 +380,7 @@ impl OAuthTokenExchangeAuth {
 		evaluate_additional_params(&self.additional_params, req)
 	}
 
-	fn build_exchange_request(&self, req: &Request) -> Result<ExchangeRequest, ProxyError> {
+	fn build_token_request_input(&self, req: &Request) -> Result<TokenRequestInput, ProxyError> {
 		// Extract everything up front so a bad request fails before we touch it.
 		let subject_token =
 			extract_subject_token(&self.subject_token.source, req).ok_or_else(|| {
@@ -389,14 +390,8 @@ impl OAuthTokenExchangeAuth {
 		// The subject token need not pass through a JWT policy. Decode JWT-shaped tokens directly so
 		// an expired credential still produces the 401 clients use to refresh. This is only a local
 		// expiry check, not a trust decision; the authorization server still validates the token.
-		#[derive(serde::Deserialize)]
-		struct ExpClaim {
-			exp: Option<f64>,
-		}
-		let expired = decode_unverified_jwt_claims::<ExpClaim>(&subject_token)
-			.and_then(|claims| claims.exp)
-			.is_some_and(|exp| exp <= jsonwebtoken::get_current_timestamp() as f64);
-		if expired {
+		let not_after = unverified_jwt_expiry(&subject_token);
+		if not_after.is_some_and(|exp| exp <= SystemTime::now()) {
 			let err = ProxyError::JwtAuthenticationFailure(jwt::TokenError::Invalid(
 				jsonwebtoken::errors::ErrorKind::ExpiredSignature.into(),
 			));
@@ -422,13 +417,29 @@ impl OAuthTokenExchangeAuth {
 			})?
 			.unwrap_or_default();
 
-		Ok(ExchangeRequest {
-			subject_token: subject_token.into(),
-			subject_token_type: self.subject_token.token_type.clone(),
-			actor,
+		let grant = match self.grant_type {
+			OAuthGrantType::TokenExchange => TokenGrantInput::TokenExchange {
+				subject: TypedToken {
+					token: subject_token.into(),
+					token_type: self.subject_token.token_type.clone(),
+				},
+				actor,
+				chained_extra_params,
+			},
+			OAuthGrantType::JwtBearer => {
+				debug_assert!(
+					actor.is_none() && self.chained_exchange.is_none(),
+					"validate_load rejects actor tokens and chained exchanges for jwt-bearer"
+				);
+				TokenGrantInput::JwtBearer {
+					assertion: subject_token.into(),
+				}
+			},
+		};
+		Ok(TokenRequestInput {
+			grant,
 			extra_params,
-			chained_extra_params,
-			cache_context: vec![],
+			not_after,
 		})
 	}
 
@@ -588,7 +599,7 @@ struct TokenCacheConfig {
 }
 
 impl TokenCacheConfig {
-	fn into_cache(self) -> Option<InMemoryTokenCache> {
+	fn into_cache<N: Clone>(self) -> Option<InMemoryTokenCache<N>> {
 		let max_entries = match self.max_entries {
 			Some(0) => return None,
 			Some(max_entries) => max_entries,
@@ -598,15 +609,21 @@ impl TokenCacheConfig {
 			.default_ttl
 			.filter(|d| !d.is_zero())
 			.unwrap_or(cache::DEFAULT_CACHE_TTL);
-		Some(InMemoryTokenCache::new(max_entries, default_ttl))
+		Some(InMemoryTokenCache::with_rejections(
+			max_entries,
+			default_ttl,
+			None,
+		))
 	}
 }
 
-fn default_token_cache() -> Option<InMemoryTokenCache> {
+fn default_token_cache<N: Clone>() -> Option<InMemoryTokenCache<N>> {
 	Some(InMemoryTokenCache::default())
 }
 
-fn deserialize_token_cache<'de, D>(deserializer: D) -> Result<Option<InMemoryTokenCache>, D::Error>
+fn deserialize_token_cache<'de, D, N: Clone>(
+	deserializer: D,
+) -> Result<Option<InMemoryTokenCache<N>>, D::Error>
 where
 	D: serde::Deserializer<'de>,
 {
@@ -633,9 +650,9 @@ fn token_cache_config_from_proto(
 	})
 }
 
-fn token_cache_from_proto(
+fn token_cache_from_proto<N: Clone>(
 	cache: Option<proto::o_auth_token_exchange::TokenCache>,
-) -> Result<Option<InMemoryTokenCache>, ProtoError> {
+) -> Result<Option<InMemoryTokenCache<N>>, ProtoError> {
 	Ok(token_cache_config_from_proto(cache)?.into_cache())
 }
 
@@ -760,27 +777,45 @@ fn evaluate_additional_params(
 		.collect()
 }
 
-/// Per-request inputs to a token exchange, assembled by the dispatch layer so the
-/// exchange itself stays request-free.
-#[derive(Clone, Default)]
-struct ExchangeRequest {
-	subject_token: SecretString,
-	subject_token_type: OAuthTokenType,
-	/// RFC 8693 delegation actor token and its token type, when configured.
-	actor: Option<(SecretString, OAuthTokenType)>,
+/// Per-request inputs to a token request, assembled by the dispatch layer so the
+/// request itself stays request-free.
+#[derive(Clone)]
+struct TokenRequestInput {
+	grant: TokenGrantInput,
 	extra_params: Vec<(String, String)>,
-	chained_extra_params: Vec<(String, String)>,
-	cache_context: Vec<String>,
+	/// Unverified `exp` of the incoming credential, which bounds reuse of the issued token.
+	not_after: Option<SystemTime>,
 }
 
-impl ExchangeRequest {
-	fn jwt_bearer_assertion(assertion: SecretString, extra_params: Vec<(String, String)>) -> Self {
-		Self {
-			subject_token: assertion,
-			extra_params,
-			..Default::default()
+#[derive(Clone)]
+enum TokenGrantInput {
+	ClientCredentials,
+	TokenExchange {
+		subject: TypedToken,
+		/// RFC 8693 delegation actor token, when configured.
+		actor: Option<TypedToken>,
+		/// Parameters for the chained jwt-bearer request, when configured.
+		chained_extra_params: Vec<(String, String)>,
+	},
+	JwtBearer {
+		assertion: SecretString,
+	},
+}
+
+impl TokenGrantInput {
+	fn metric_label(&self) -> OAuthGrant {
+		match self {
+			Self::ClientCredentials => OAuthGrant::client_credentials,
+			Self::TokenExchange { .. } => OAuthGrant::token_exchange,
+			Self::JwtBearer { .. } => OAuthGrant::jwt_bearer,
 		}
 	}
+}
+
+#[derive(Clone, Debug)]
+struct TypedToken {
+	token: SecretString,
+	token_type: OAuthTokenType,
 }
 
 #[derive(Clone, Debug)]
@@ -830,22 +865,17 @@ impl TokenExchangeClient {
 				})
 			})
 			.transpose()?;
-		let cache_context = std::iter::once(request.endpoint.to_owned())
-			.chain(audiences.iter().map(|value| format!("audience:{value}")))
-			.chain(scopes.iter().map(|value| format!("scope:{value}")))
-			.chain(resources.iter().map(|value| format!("resource:{value}")))
-			.chain(
-				requested_token_type
-					.iter()
-					.map(|value| format!("requested_token_type:{}", value.as_str())),
-			)
-			.collect();
-		let exchange = ExchangeRequest {
-			subject_token: request.subject_token,
-			subject_token_type: OAuthTokenType::Jwt,
+		let input = TokenRequestInput {
+			not_after: unverified_jwt_expiry(request.subject_token.expose_secret()),
+			grant: TokenGrantInput::TokenExchange {
+				subject: TypedToken {
+					token: request.subject_token,
+					token_type: OAuthTokenType::Jwt,
+				},
+				actor: None,
+				chained_extra_params: vec![],
+			},
 			extra_params: request.additional_parameters.to_vec(),
-			cache_context,
-			..Default::default()
 		};
 		let spec = transport::TokenRequestSpec::at_uri(
 			request.endpoint,
@@ -856,8 +886,8 @@ impl TokenExchangeClient {
 		);
 		self
 			.cache
-			.get_or_insert_with(&exchange, || {
-				transport::request_token_at_uri(client, &spec, &exchange, self.timeout, self.response_limit)
+			.get_or_insert_with_spec(&input, &spec, &client.inputs.metrics, || {
+				transport::request_token_at_uri(client, &spec, &input, self.timeout, self.response_limit)
 			})
 			.await
 	}
@@ -870,7 +900,7 @@ pub(super) async fn apply_token_exchange(
 ) -> Result<bool, ProxyError> {
 	let client = PolicyClient::new(inputs.clone()).with_parent(req);
 
-	let access_token = fetch_token(&client, auth, auth.build_exchange_request(req)?)
+	let access_token = fetch_token(&client, auth, auth.build_token_request_input(req)?)
 		.await
 		.map_err(FetchError::into_proxy_error)?;
 
@@ -888,7 +918,7 @@ pub(super) async fn apply_identity_assertion(
 	let client = PolicyClient::new(inputs.clone()).with_parent(req);
 
 	trace!(audience = %auth.audience(), "performing ID-JAG identity assertion exchange");
-	let access_token = fetch_token(&client, oauth, oauth.build_exchange_request(req)?)
+	let access_token = fetch_token(&client, oauth, oauth.build_token_request_input(req)?)
 		.await
 		.map_err(FetchError::into_proxy_error)?;
 
@@ -911,7 +941,7 @@ fn actor_token_from_request(
 	spec: &ActorTokenSpec,
 	req: &Request,
 	subject_token: &str,
-) -> Result<(SecretString, OAuthTokenType), ProxyError> {
+) -> Result<TypedToken, ProxyError> {
 	let token = spec
 		.source
 		.extract(req)
@@ -924,7 +954,10 @@ fn actor_token_from_request(
 		debug!("oauth token exchange actor is not authorized by the subject's may_act claim");
 		return Err(ProxyError::AuthorizationFailed);
 	}
-	Ok((SecretString::from(token), spec.token_type.clone()))
+	Ok(TypedToken {
+		token: token.into(),
+		token_type: spec.token_type.clone(),
+	})
 }
 
 fn may_act_authorizes(req: &Request, subject_token: &str, actor_token: &str) -> bool {
@@ -981,6 +1014,20 @@ fn decode_unverified_jwt_claims<T: DeserializeOwned>(token: &str) -> Option<T> {
 		.map(|decoded| decoded.claims)
 }
 
+/// `exp` of a JWT-shaped token, decoded without signature or expiry validation. Opaque tokens,
+/// a missing or non-numeric `exp`, and times too far ahead to represent give `None`. Callers
+/// use it only to reject a credential or shorten reuse, never to extend trust.
+fn unverified_jwt_expiry(token: &str) -> Option<SystemTime> {
+	#[derive(serde::Deserialize)]
+	struct ExpClaim {
+		exp: Option<f64>,
+	}
+	let exp = decode_unverified_jwt_claims::<ExpClaim>(token)?.exp?;
+	// NumericDate allows fractional seconds; times before the epoch are long expired.
+	let since_epoch = Duration::try_from_secs_f64(exp.max(0.0)).ok()?;
+	UNIX_EPOCH.checked_add(since_epoch)
+}
+
 fn claim_satisfies(actor_value: Option<&Value>, expected: &Value) -> bool {
 	match expected {
 		Value::Array(allowed) => actor_value.is_some_and(|v| allowed.contains(v)),
@@ -1001,38 +1048,61 @@ fn proto_requested_token_type(field: &str, token_type: &str) -> Result<OAuthToke
 async fn fetch_token(
 	client: &PolicyClient,
 	auth: &OAuthTokenExchangeAuth,
-	req: ExchangeRequest,
+	input: TokenRequestInput,
 ) -> Result<SecretString, FetchError> {
-	// TODO: export metrics
 	match auth.cache.as_ref() {
 		Some(cache) => {
 			cache
-				.get_or_insert_with(&req, || {
+				.get_or_insert_with(&input, &client.inputs.metrics, || {
 					trace!("token exchange cache miss");
-					fetch_token_uncached(client, auth, &req)
+					fetch_token_uncached(client, auth, &input)
 				})
 				.await
 		},
-		None => Ok(fetch_token_uncached(client, auth, &req).await?.access_token),
+		None => {
+			cache::record_lookup(
+				&client.inputs.metrics,
+				input.grant.metric_label(),
+				OAuthTokenCacheLookup::disabled,
+			);
+			Ok(
+				fetch_token_uncached(client, auth, &input)
+					.await?
+					.access_token,
+			)
+		},
 	}
 }
 
 async fn fetch_token_uncached(
 	client: &PolicyClient,
 	auth: &OAuthTokenExchangeAuth,
-	req: &ExchangeRequest,
+	input: &TokenRequestInput,
 ) -> Result<transport::TokenEndpointResponse, FetchError> {
 	let first = transport::request_token_via_backend(
 		client,
 		&transport::ConfiguredTokenEndpoint::from(auth),
-		req,
+		input,
 	)
 	.await?;
 	let Some(chained_exchange) = &auth.chained_exchange else {
 		return Ok(first);
 	};
-	let chained_req =
-		ExchangeRequest::jwt_bearer_assertion(first.access_token, req.chained_extra_params.clone());
+	let TokenGrantInput::TokenExchange {
+		chained_extra_params,
+		..
+	} = &input.grant
+	else {
+		unreachable!("validate_load requires the token-exchange grant for a chained exchange");
+	};
+	// The chained request is never cached on its own, so its reuse bound is unused.
+	let chained_req = TokenRequestInput {
+		grant: TokenGrantInput::JwtBearer {
+			assertion: first.access_token,
+		},
+		extra_params: chained_extra_params.clone(),
+		not_after: None,
+	};
 	transport::request_token_via_backend(
 		client,
 		&transport::ConfiguredTokenEndpoint::from(chained_exchange),

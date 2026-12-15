@@ -5,6 +5,7 @@ pub mod gcp;
 pub(crate) mod jws;
 pub mod jwt_sign;
 pub mod oauth;
+mod token_cache;
 
 use std::borrow::Cow;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -411,7 +412,7 @@ async fn apply_backend_auth_kind(
 				.map_err(BackendAuthError::local)?;
 		},
 		BackendAuthKind::JwtSign(cfg) => {
-			let token = cfg.sign(req).map_err(BackendAuthError::local)?;
+			let token = cfg.sign(req).await.map_err(BackendAuthError::local)?;
 			let explicit = cfg.location().is_some();
 			let resolved = cfg.location().unwrap_or(&DEFAULT_AUTHORIZATION_LOCATION);
 			insert_local_auth(resolved, req, &token)?;
