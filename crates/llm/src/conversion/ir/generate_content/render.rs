@@ -1019,3 +1019,23 @@ pub fn extension_media_type(extension: &str) -> Option<&'static str> {
 		_ => return None,
 	})
 }
+
+impl From<ir::ToolChoice> for generate_content::ToolConfig {
+	fn from(choice: ir::ToolChoice) -> Self {
+		let (mode, allowed_function_names) = match choice {
+			ir::ToolChoice::Auto => ("AUTO", Vec::new()),
+			ir::ToolChoice::Required => ("ANY", Vec::new()),
+			ir::ToolChoice::None => ("NONE", Vec::new()),
+			ir::ToolChoice::Tool(name) => ("ANY", vec![name]),
+			ir::ToolChoice::Custom(_) => unreachable!("the writer refuses a custom tool choice"),
+		};
+		Self {
+			function_calling_config: Some(generate_content::FunctionCallingConfig {
+				mode: Some(mode.to_string()),
+				allowed_function_names,
+				rest: serde_json::Value::default(),
+			}),
+			rest: serde_json::Value::default(),
+		}
+	}
+}
