@@ -28,12 +28,12 @@ pub struct BedrockRequest {
 #[derive(Debug, Clone, Default)]
 pub struct BedrockToolNameMap {
 	forward: HashMap<String, String>,
-	reverse: HashMap<String, String>,
+	reply: crate::conversion::ir::ReplyPlan,
 }
 
 impl BedrockToolNameMap {
 	pub fn is_empty(&self) -> bool {
-		self.reverse.is_empty()
+		self.reply.tool_names.is_empty()
 	}
 
 	/// Return the Bedrock-safe name for `original`, registering a reverse mapping when sanitized.
@@ -56,18 +56,14 @@ impl BedrockToolNameMap {
 		let sanitized = make_valid_bedrock_tool_name(&original, self.forward.values());
 		self.forward.insert(original.clone(), sanitized.clone());
 		if sanitized != original {
-			self.reverse.insert(sanitized.clone(), original);
+			self.reply.tool_names.insert(sanitized.clone(), original);
 		}
 		sanitized
 	}
 
 	/// Restore the client-facing tool name from a Bedrock response.
 	pub fn restore(&self, sanitized: &str) -> String {
-		self
-			.reverse
-			.get(sanitized)
-			.cloned()
-			.unwrap_or_else(|| sanitized.to_string())
+		self.reply.restore_tool_name(sanitized).to_owned()
 	}
 }
 
@@ -648,7 +644,7 @@ pub mod from_completions {
 		let reply = resp.into_ir(ir::bedrock::decode::ReplyContext {
 			id: format!("bedrock-{}", chrono::Utc::now().timestamp_millis()),
 			model,
-			tool_names: tool_name_map,
+			plan: tool_name_map.map(|map| &map.reply),
 			dropped: &mut dropped,
 		})?;
 		let Ok(mut openai) = completions::Response::from_ir(reply, &mut dropped);
@@ -1024,7 +1020,7 @@ pub mod from_messages {
 		let reply = resp.into_ir(ir::bedrock::decode::ReplyContext {
 			id: helpers::generate_anthropic_message_id(),
 			model,
-			tool_names: tool_name_map,
+			plan: tool_name_map.map(|map| &map.reply),
 			dropped: &mut dropped,
 		})?;
 		// Bedrock tool input is already JSON, so it goes to the client as sent.
@@ -1582,7 +1578,7 @@ pub mod from_responses {
 		let reply = resp.into_ir(ir::bedrock::decode::ReplyContext {
 			id: format!("resp_{:016x}", rand::rng().random::<u64>()),
 			model,
-			tool_names: tool_name_map,
+			plan: tool_name_map.map(|map| &map.reply),
 			dropped: &mut dropped,
 		})?;
 		let stop_reason = reply.stop_reason.clone();

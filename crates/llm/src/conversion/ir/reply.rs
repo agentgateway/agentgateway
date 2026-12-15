@@ -1,6 +1,21 @@
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::Speed;
+
+/// Information from request rendering needed to interpret the provider's reply.
+#[derive(Clone, Debug, Default)]
+pub struct ReplyPlan {
+	/// Provider tool name to client tool name. Unchanged names need no entry.
+	pub tool_names: HashMap<String, String>,
+}
+
+impl ReplyPlan {
+	pub fn restore_tool_name<'a>(&'a self, name: &'a str) -> &'a str {
+		self.tool_names.get(name).map_or(name, String::as_str)
+	}
+}
 
 /// A finished, non-streamed model reply.
 #[derive(Debug, Clone, PartialEq, Eq)]

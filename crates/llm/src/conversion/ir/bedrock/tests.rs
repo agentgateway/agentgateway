@@ -101,7 +101,7 @@ fn records_blocks_without_a_reply_part() {
 		.into_ir(ReplyContext {
 			id: "id".to_string(),
 			model: "model",
-			tool_names: None,
+			plan: None,
 			dropped: &mut dropped,
 		})
 		.expect("reads");
@@ -122,7 +122,7 @@ fn read(response: Value) -> Reply {
 		.into_ir(ReplyContext {
 			id: "id".to_string(),
 			model: "model",
-			tool_names: None,
+			plan: None,
 			dropped: &mut Drops::new(false),
 		})
 		.expect("reads")

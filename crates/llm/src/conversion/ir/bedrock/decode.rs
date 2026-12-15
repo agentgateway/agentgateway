@@ -1,6 +1,5 @@
 use crate::AIError;
-use crate::conversion::bedrock::BedrockToolNameMap;
-use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, ToolArguments, Usage};
+use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, ReplyPlan, ToolArguments, Usage};
 use crate::types::bedrock;
 
 /// What a Converse reply does not carry itself.
@@ -10,7 +9,7 @@ pub struct ReplyContext<'a> {
 	/// Converse does not echo the model.
 	pub model: &'a str,
 	/// Restores the client's tool names where the request had to rename them.
-	pub tool_names: Option<&'a BedrockToolNameMap>,
+	pub plan: Option<&'a ReplyPlan>,
 	pub dropped: &'a mut Drops,
 }
 
@@ -23,7 +22,7 @@ impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 		let ReplyContext {
 			id,
 			model,
-			tool_names,
+			plan,
 			dropped,
 		} = ctx;
 		let Self {
@@ -70,8 +69,8 @@ impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 					input,
 				}) => ReplyPart::ToolCall {
 					id: tool_use_id,
-					name: match tool_names {
-						Some(tool_names) => tool_names.restore(&name),
+					name: match plan {
+						Some(plan) => plan.restore_tool_name(&name).to_owned(),
 						None => name,
 					},
 					arguments: ToolArguments(input.to_string()),
