@@ -89,7 +89,6 @@ info:
   "translation": {
     "unsupported": [
       "input[0].content[0].cache_control",
-      "input[0].content[1].detail",
       "input[0].content[1].cache_control",
       "input[0].content[2].cache_control",
       "input[1].content[0].cache_control",

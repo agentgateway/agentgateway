@@ -33,12 +33,18 @@ info:
             "fileData": {
               "mimeType": "image/png",
               "fileUri": "https://example.com/image.png"
+            },
+            "mediaResolution": {
+              "level": "MEDIA_RESOLUTION_HIGH"
             }
           },
           {
             "inlineData": {
               "mimeType": "image/png",
               "data": "iVBORw0KGgo="
+            },
+            "mediaResolution": {
+              "level": "MEDIA_RESOLUTION_HIGH"
             }
           },
           {
@@ -64,12 +70,6 @@ info:
         "role": "user",
         "content": "Now compare it to this one."
       }
-    ]
-  },
-  "translation": {
-    "unsupported": [
-      "input[0].content[1].detail",
-      "input[1].content[0].detail"
     ]
   }
 }

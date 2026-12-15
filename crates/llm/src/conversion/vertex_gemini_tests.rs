@@ -1820,3 +1820,41 @@ fn responses_signed_call_round_trips() {
 	assert_eq!(call["functionCall"]["name"], "lookup");
 	assert_eq!(call["thoughtSignature"], "c2lnbmVk");
 }
+
+#[rstest::rstest]
+#[case::call_and_output(json!([
+	{ "role": "user", "content": "Rename foo to bar." },
+	{ "type": "custom_tool_call", "id": "ctc_1", "call_id": "call_1", "name": "apply_patch", "input": "*** Begin Patch" },
+	{ "type": "custom_tool_call_output", "call_id": "call_1", "output": "Done." }
+]))]
+#[case::output_without_call(json!([
+	{ "role": "user", "content": "Rename foo to bar." },
+	{ "type": "custom_tool_call_output", "call_id": "call_1", "output": "Done." }
+]))]
+fn responses_custom_tool_history_is_refused(#[case] input: Value) {
+	let request: types::responses::Request =
+		serde_json::from_value(json!({ "model": "gemini-3-pro", "input": input }))
+			.expect("valid responses request");
+	match from_responses::translate(&request) {
+		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
+			reason.as_str(),
+			"responses custom tool call history cannot be represented by gemini generateContent"
+		),
+		Err(other) => panic!("expected a refusal, got {other:?}"),
+		Ok(_) => panic!("expected a refusal"),
+	}
+}
+
+#[rstest::rstest]
+#[case::auto("auto", Value::Null)]
+#[case::low("low", json!({ "level": "MEDIA_RESOLUTION_LOW" }))]
+#[case::high("high", json!({ "level": "MEDIA_RESOLUTION_HIGH" }))]
+fn image_detail_sets_part_media_resolution(#[case] detail: &str, #[case] expected: Value) {
+	let out = to_gemini(json!({
+		"model": "gemini-3-pro",
+		"messages": [{ "role": "user", "content": [
+			{ "type": "image_url", "image_url": { "url": "https://example.com/cat.png", "detail": detail } }
+		] }]
+	}));
+	assert_eq!(out["contents"][0]["parts"][0]["mediaResolution"], expected);
+}

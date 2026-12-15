@@ -977,7 +977,8 @@ pub mod from_responses {
 	}
 
 	/// A custom tool call carries free-form text, but a Gemini function call takes only object
-	/// arguments, so replaying one would show the model a call with the input missing.
+	/// arguments, so replaying one would show the model a call with the input missing. With the
+	/// call refused, its output would reach Gemini as a function response with no name.
 	fn refuse_custom_tool_history(req: &responses::CreateResponse) -> Result<(), AIError> {
 		let responses::InputParam::Items(items) = &req.input else {
 			return Ok(());
@@ -985,7 +986,9 @@ pub mod from_responses {
 		if items.iter().any(|item| {
 			matches!(
 				item,
-				responses::InputItem::Item(responses::Item::CustomToolCall(_))
+				responses::InputItem::Item(
+					responses::Item::CustomToolCall(_) | responses::Item::CustomToolCallOutput(_)
+				)
 			)
 		}) {
 			return Err(AIError::UnsupportedConversion(strng::literal!(

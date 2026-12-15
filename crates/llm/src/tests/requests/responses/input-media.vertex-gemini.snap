@@ -94,10 +94,5 @@ info:
         "content": "Compare these documents and image."
       }
     ]
-  },
-  "translation": {
-    "unsupported": [
-      "input[0].content[1].detail"
-    ]
   }
 }

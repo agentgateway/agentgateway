@@ -201,6 +201,21 @@ pub struct FunctionCall {
 	pub rest: serde_json::Value,
 }
 
+/// Written into a data part's `mediaResolution` for outbound requests; a native request keeps the
+/// field as it came. Gemini 3 and later only: earlier models refuse the whole request when a part
+/// sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PartMediaResolution {
+	pub level: MediaResolutionLevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MediaResolutionLevel {
+	MediaResolutionLow,
+	MediaResolutionHigh,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FunctionResponse {
 	pub name: String,
@@ -525,6 +540,21 @@ mod tests {
 		}))
 		.unwrap();
 		assert!(matches!(p, Part::FunctionResponse(_)));
+	}
+
+	#[rstest::rstest]
+	#[case::known_level(json!({ "level": "MEDIA_RESOLUTION_HIGH" }))]
+	#[case::unknown_level(json!({ "level": "MEDIA_RESOLUTION_NEWER" }))]
+	#[case::extra_field(json!({ "level": "MEDIA_RESOLUTION_HIGH", "extra": 1 }))]
+	#[case::no_level(json!({}))]
+	fn part_media_resolution_passes_through(#[case] resolution: serde_json::Value) {
+		let part = json!({
+			"inlineData": { "mimeType": "image/png", "data": "aGk=" },
+			"mediaResolution": resolution
+		});
+		let parsed: Part = serde_json::from_value(part.clone()).unwrap();
+		assert!(matches!(parsed, Part::InlineData(_)), "got {parsed:?}");
+		assert_eq!(serde_json::to_value(&parsed).unwrap(), part);
 	}
 
 	#[test]
