@@ -2082,9 +2082,10 @@ function OutgoingModel(props: { model: LlmModel; providers: LlmProvider[] }) {
 	const outgoing = outgoingModel(props.model, props.providers);
 	if (outgoing?.kind === 'fixed') return <>{outgoing.value}</>;
 	if (outgoing?.kind === 'expression') {
+		const prefix = strippedModelPrefix(outgoing.value);
 		return (
 			<Tooltip content={outgoing.value}>
-				<span className="muted">CEL expression</span>
+				<span className="muted">{prefix ? `Strip ${prefix}` : 'CEL expression'}</span>
 				<span className="visually-hidden">: {outgoing.value}</span>
 			</Tooltip>
 		);
@@ -2181,12 +2182,16 @@ function routingUpstream(model: LlmModel, providers: LlmProvider[]): RoutingUpst
 	const source = model.provider ? outgoingModel(model, providers) : null;
 	if (source?.kind === 'fixed') return { kind: 'fixed', model: source.value };
 	if (source?.kind === 'expression') {
-		const prefix = stripPrefixCandidate(model.name);
-		return prefix && source.value === stripPrefixExpression(prefix)
-			? { kind: 'strip', prefix }
-			: { kind: 'expression' };
+		const prefix = strippedModelPrefix(source.value);
+		return prefix ? { kind: 'strip', prefix } : { kind: 'expression' };
 	}
 	return { kind: 'same' };
+}
+
+function strippedModelPrefix(expression: string) {
+	return /^llmRequest\.model\.stripPrefix\(\s*(["'])([^"'\\]+)\1\s*\)$/.exec(
+		expression.trim()
+	)?.[2];
 }
 
 function stripPrefixCandidate(name: string) {
