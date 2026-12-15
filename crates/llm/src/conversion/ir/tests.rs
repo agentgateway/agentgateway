@@ -513,10 +513,12 @@ fn drops_reasoning_with_tools(#[case] mut fields: Value, #[case] expected_paths:
 #[rstest]
 #[case::gpt_5("gpt-5", "low")]
 #[case::gpt_5_mini("gpt-5-mini", "low")]
+#[case::gpt_5_chat("gpt-5-chat", "low")]
 #[case::gpt_5_2("gpt-5.2", "low")]
 #[case::gpt_5_3("gpt-5.3-codex", "none")]
 #[case::gpt_5_6("gpt-5.6-terra", "none")]
-#[case::gpt_6("gpt-6", "low")]
+#[case::gpt_6("gpt-6", "none")]
+#[case::gpt_6_1_terra("gpt-6.1-terra", "none")]
 #[case::not_gpt("o3", "low")]
 fn reasoning_effort_with_tools_by_model(#[case] model: &str, #[case] expected: &str) {
 	let fields = json!({
