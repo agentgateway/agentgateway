@@ -790,6 +790,7 @@ test('walks the Connect a model goal from Home to Logs', async ({ page }) => {
 	await expect(page).toHaveURL(/\/llm\/models#add=model/);
 	// The banner waits while the form is open, and its step button reopens a closed form.
 	await expect(page.locator('.next-steps-goal')).toHaveCount(0);
+	await expect(page.getByRole('dialog')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(page.locator('.next-steps-goal')).toHaveText('Step 1 of 3 · Connect a model');
 	await page.locator('.next-steps .ant-btn-variant-solid', { hasText: 'Models' }).click();

@@ -708,6 +708,11 @@ td.row-actions > * + * {
 	white-space: normal;
 }
 
+.flow-card.ant-btn:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
 .flow-card.ant-btn.ant-btn-variant-outlined:not(:disabled):hover {
 	border-color: color-mix(in srgb, var(--primary) 50%, var(--line));
 	background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));

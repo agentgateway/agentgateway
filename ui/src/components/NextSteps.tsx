@@ -85,11 +85,14 @@ export function NextSteps(props: {
 	steps: NextStep[];
 	docs?: string;
 }) {
-	const { flow, progress, config, available, enable, go, start, end, suggested } = useFlow();
+	const { flow, progress, config, active, available, enable, go, start, end, suggested } =
+		useFlow();
 	const [showSuggestions] = useSuggestions();
 	const pathname = useRouterState({ select: state => state.location.pathname });
 	const noModels = useNoModels(showSuggestions && props.steps.includes('playground'));
-	if (!showSuggestions) return <StatusBanner state={props.state ?? 'ok'} title={props.title} />;
+	if (!showSuggestions) {
+		return <StatusBanner role="status" state={props.state ?? 'ok'} title={props.title} />;
+	}
 
 	const nextStep = flow && progress && progress.next >= 0 ? flow.steps[progress.next] : undefined;
 	const others = props.steps
@@ -103,6 +106,7 @@ export function NextSteps(props: {
 	return (
 		<StatusBanner
 			layout="row"
+			role="status"
 			state={props.state ?? 'ok'}
 			title={
 				<>
@@ -112,7 +116,9 @@ export function NextSteps(props: {
 							{progress.next < 0
 								? nextGoals.length
 									? 'Pick another goal'
-									: 'All goals done'
+									: active
+										? 'Another goal is in progress'
+										: 'All goals done'
 								: `Step ${progress.next + 1} of ${flow.steps.length} · ${flow.title}`}
 						</span>
 					) : null}
@@ -133,7 +139,9 @@ export function NextSteps(props: {
 		>
 			<FlowStartError error={enable.error} />
 			<div className="next-steps">
-				<span className="next-steps-label">Next</span>
+				{nextStep || nextGoals.length || others.length ? (
+					<span className="next-steps-label">Next</span>
+				) : null}
 				{nextStep?.to === pathname && !(nextStep.hash || nextStep.search) ? (
 					// Nothing to open on this page, so the hint says what to do.
 					nextStep.hint ? (

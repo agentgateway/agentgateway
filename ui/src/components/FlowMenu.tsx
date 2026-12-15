@@ -467,8 +467,6 @@ export function FlowMenu(props: { compact: boolean; flow: ReturnType<typeof useF
 	if (props.compact) {
 		// Goals wait for the config, so done ones never flash in; the row keeps its height.
 		const next = config ? suggested().slice(0, 3) : [];
-		// With every goal done, the header still lists them.
-		if (config && !next.length) return null;
 		return (
 			<section className="flow-menu compact" aria-label="Up next">
 				<strong>
@@ -566,7 +564,11 @@ export function ViewGoalsButton() {
 			aria-expanded={open}
 			aria-controls={open ? 'goals-panel' : undefined}
 			icon={<GoalsIcon size={14} />}
-			onClick={event => openGoals(event.currentTarget)}
+			// The panel's outside-click close would run first, so this button toggles it itself.
+			onPointerDown={event => {
+				if (open) event.stopPropagation();
+			}}
+			onClick={event => (open ? setGoalsOpen(false) : openGoals(event.currentTarget))}
 		>
 			View goals
 		</Button>
@@ -598,11 +600,20 @@ export function GoalsButton() {
 	const [showSuggestions, setShowSuggestions] = useSuggestions();
 	const switchId = useId();
 
-	// Leaving the page closes the panel, as it does for a goal started from it.
+	// Leaving the page closes the panel and clears a failed start, as a started goal does.
 	const pathname = useRouterState({ select: state => state.location.pathname });
+	const resetEnable = enable.reset;
 	useEffect(() => {
-		if (pathname) setGoalsOpen(false);
-	}, [pathname]);
+		if (!pathname) return;
+		setGoalsOpen(false);
+		resetEnable();
+	}, [pathname, resetEnable]);
+	// Opened from a page banner, focus moves into the panel so keyboard users can pick a goal.
+	useEffect(() => {
+		if (open && panelOpener) {
+			ref.current?.querySelector<HTMLElement>('.goal-row:not(:disabled)')?.focus();
+		}
+	}, [open, ref]);
 
 	return (
 		<div className="goals-menu" ref={ref}>

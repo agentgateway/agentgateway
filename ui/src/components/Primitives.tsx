@@ -882,6 +882,8 @@ export function StatusBanner(props: {
 	action?: ReactNode;
 	/** `row` puts the title and body on one line; the body wraps below as a block. */
 	layout?: 'row';
+	// `status` for banners that come back on each page, so screen readers don't interrupt.
+	role?: 'alert' | 'status';
 }) {
 	const [type, Icon] = bannerTypes[props.state];
 	return (
@@ -893,6 +895,7 @@ export function StatusBanner(props: {
 			title={props.title}
 			description={props.children}
 			action={props.action}
+			role={props.role}
 		/>
 	);
 }
