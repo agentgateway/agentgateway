@@ -2168,6 +2168,7 @@ fn cross_app_access_from_proto_derives_oauth_chain(
 					..Default::default()
 				}),
 				inline_policies: vec![],
+				additional_params: HashMap::from([("tenant".into(), "jwt.tenant_id".into())]),
 			}),
 			resource_authorization_server: Some(proto::cross_app_access_auth::Endpoint {
 				token_endpoint: Some(proto::BackendReference {
@@ -2183,6 +2184,7 @@ fn cross_app_access_from_proto_derives_oauth_chain(
 					..Default::default()
 				}),
 				inline_policies: vec![],
+				additional_params: HashMap::from([("workload".into(), "jwt.sub".into())]),
 			}),
 			audience: "https://resource.example.com".to_string(),
 			resources: vec!["https://api.example.com".to_string()],
@@ -2198,6 +2200,7 @@ fn cross_app_access_from_proto_derives_oauth_chain(
 			}),
 			cache: None,
 			translation_error: None,
+			profile: proto::cross_app_access_auth::Profile::Unspecified as i32,
 		},
 		&mut Diagnostics::default(),
 	)
@@ -2216,6 +2219,21 @@ fn cross_app_access_from_proto_derives_oauth_chain(
 	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
 	assert_eq!(grant_redemption.scopes, ["read"]);
 	assert!(grant_redemption.resources.is_empty());
+	// Each endpoint's additionalParams stay on its own leg.
+	let original = |params: &BTreeMap<String, Arc<cel::Expression>>| {
+		params
+			.iter()
+			.map(|(k, v)| (k.clone(), v.original_expression.clone()))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(
+		original(&oauth.additional_params),
+		[("tenant".to_string(), "jwt.tenant_id".to_string())]
+	);
+	assert_eq!(
+		original(&grant_redemption.additional_params),
+		[("workload".to_string(), "jwt.sub".to_string())]
+	);
 }
 
 #[rstest]
@@ -2363,6 +2381,107 @@ fn cross_app_access_from_proto_resolves_access_token_scopes(
 	);
 }
 
+fn cross_app_access_proto_endpoint(
+	backend: &str,
+	client_id: &str,
+) -> proto::cross_app_access_auth::Endpoint {
+	proto::cross_app_access_auth::Endpoint {
+		token_endpoint: Some(proto::BackendReference {
+			kind: Some(proto::backend_reference::Kind::Backend(backend.into())),
+			..Default::default()
+		}),
+		client_auth: Some(proto::OAuthClientAuth {
+			client_id: client_id.into(),
+			method: proto::o_auth_client_auth::Method::ClientSecretPost as i32,
+			..Default::default()
+		}),
+		..Default::default()
+	}
+}
+
+#[rstest]
+#[case::unspecified(
+	proto::cross_app_access_auth::Profile::Unspecified,
+	CrossAppAccessProfile::IdJag
+)]
+#[case::id_jag(
+	proto::cross_app_access_auth::Profile::IdJag,
+	CrossAppAccessProfile::IdJag
+)]
+#[case::identity_chaining(
+	proto::cross_app_access_auth::Profile::IdentityChaining,
+	CrossAppAccessProfile::IdentityChaining
+)]
+fn cross_app_access_from_proto_carries_profile(
+	#[case] profile: proto::cross_app_access_auth::Profile,
+	#[case] expected: CrossAppAccessProfile,
+) {
+	let auth = CrossAppAccessAuth::from_proto(
+		proto::CrossAppAccessAuth {
+			identity_provider: Some(cross_app_access_proto_endpoint(
+				"default/idp",
+				"gateway-at-idp",
+			)),
+			resource_authorization_server: Some(cross_app_access_proto_endpoint(
+				"default/resource-as",
+				"gateway-at-resource",
+			)),
+			audience: "https://resource.example.com".into(),
+			resources: vec!["https://api.example.com".into()],
+			subject_token: Some(proto::cross_app_access_auth::SubjectToken {
+				token_type: TOKEN_TYPE_ACCESS.into(),
+				..Default::default()
+			}),
+			profile: profile as i32,
+			..Default::default()
+		},
+		&mut Diagnostics::default(),
+	)
+	.unwrap();
+
+	assert_eq!(auth.profile(), expected);
+	let oauth = auth.oauth_token_exchange();
+	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
+	match expected {
+		CrossAppAccessProfile::IdJag => {
+			assert_eq!(oauth.requested_token_type, Some(OAuthTokenType::IdJag));
+			assert_eq!(oauth.resources, ["https://api.example.com"]);
+			assert!(grant_redemption.resources.is_empty());
+		},
+		CrossAppAccessProfile::IdentityChaining => {
+			assert_eq!(oauth.requested_token_type, None);
+			assert!(oauth.resources.is_empty());
+			assert_eq!(grant_redemption.resources, ["https://api.example.com"]);
+		},
+	}
+}
+
+#[test]
+fn cross_app_access_from_proto_rejects_unknown_profile() {
+	let err = CrossAppAccessAuth::from_proto(
+		proto::CrossAppAccessAuth {
+			identity_provider: Some(cross_app_access_proto_endpoint(
+				"default/idp",
+				"gateway-at-idp",
+			)),
+			resource_authorization_server: Some(cross_app_access_proto_endpoint(
+				"default/resource-as",
+				"gateway-at-resource",
+			)),
+			audience: "https://resource.example.com".into(),
+			profile: 99,
+			..Default::default()
+		},
+		&mut Diagnostics::default(),
+	)
+	.unwrap_err();
+
+	assert!(
+		err.to_string().contains("unknown crossAppAccess profile"),
+		"got: {err}"
+	);
+}
+
 #[test]
 fn cross_app_access_from_proto_rejects_malformed_subject_token_type() {
 	let err = CrossAppAccessAuth::from_proto(
@@ -2419,6 +2538,92 @@ fn cross_app_access_from_proto_requires_token_endpoint() {
 	assert!(matches!(err, ProtoError::MissingRequiredField));
 }
 
+fn wag_proto_endpoint(
+	backend: &str,
+	client_auth: Option<proto::OAuthClientAuth>,
+) -> proto::workload_authorization_grant_auth::Endpoint {
+	proto::workload_authorization_grant_auth::Endpoint {
+		token_endpoint: Some(proto::BackendReference {
+			kind: Some(proto::backend_reference::Kind::Backend(backend.into())),
+			..Default::default()
+		}),
+		client_auth,
+		..Default::default()
+	}
+}
+
+#[rstest]
+#[case::default("", OAuthTokenType::Jwt)]
+#[case::access_token(TOKEN_TYPE_ACCESS, OAuthTokenType::AccessToken)]
+fn workload_authorization_grant_from_proto_derives_oauth_chain(
+	#[case] token_type: &str,
+	#[case] expected_token_type: OAuthTokenType,
+) {
+	let auth = WorkloadAuthorizationGrantAuth::from_proto(
+		proto::WorkloadAuthorizationGrantAuth {
+			workload_identity_provider: Some(proto::workload_authorization_grant_auth::Endpoint {
+				token_endpoint_path: Some("/wip/token".into()),
+				additional_params: HashMap::from([("tenant".into(), "jwt.tenant_id".into())]),
+				..wag_proto_endpoint(
+					"default/wip",
+					Some(proto::OAuthClientAuth {
+						client_id: "gateway-at-wip".into(),
+						method: proto::o_auth_client_auth::Method::ClientSecretPost as i32,
+						..Default::default()
+					}),
+				)
+			}),
+			authorization_server: Some(proto::workload_authorization_grant_auth::Endpoint {
+				token_endpoint_path: Some("/as/token".into()),
+				additional_params: HashMap::from([("workload".into(), "jwt.sub".into())]),
+				..wag_proto_endpoint("default/as", None)
+			}),
+			audience: "https://as.example.com".into(),
+			resources: vec!["https://api.example.com".into()],
+			scopes: vec!["read".into()],
+			subject_token: Some(proto::workload_authorization_grant_auth::SubjectToken {
+				source: Some(proto::AuthorizationLocation {
+					kind: Some(proto::authorization_location::Kind::Expression(
+						"request.headers[\"x-workload-token\"]".into(),
+					)),
+				}),
+				token_type: token_type.into(),
+			}),
+			..Default::default()
+		},
+		&mut Diagnostics::default(),
+	)
+	.unwrap();
+
+	let oauth = auth.oauth_token_exchange();
+	assert_eq!(oauth.requested_token_type, Some(OAuthTokenType::Wag));
+	assert_eq!(oauth.subject_token.token_type, expected_token_type);
+	assert!(matches!(
+		&oauth.subject_token.source,
+		AuthorizationLocation::Expression(expression)
+			if expression.original_expression == "request.headers[\"x-workload-token\"]"
+	));
+	assert_eq!(oauth.path, "/wip/token");
+	assert!(oauth.client_auth.is_some());
+	assert_eq!(oauth.audiences, ["https://as.example.com"]);
+	assert!(oauth.resources.is_empty());
+	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
+	assert_eq!(grant_redemption.path, "/as/token");
+	assert!(grant_redemption.client_auth.is_none());
+	assert_eq!(grant_redemption.scopes, ["read"]);
+	assert_eq!(grant_redemption.resources, ["https://api.example.com"]);
+	assert_eq!(
+		oauth.additional_params["tenant"].original_expression,
+		"jwt.tenant_id"
+	);
+	assert!(!oauth.additional_params.contains_key("workload"));
+	assert_eq!(
+		grant_redemption.additional_params["workload"].original_expression,
+		"jwt.sub"
+	);
+	assert!(!grant_redemption.additional_params.contains_key("tenant"));
+}
+
 #[test]
 fn workload_authorization_grant_registers_cel_expressions() {
 	let auth: WorkloadAuthorizationGrantAuth = serde_json::from_value(json!({
@@ -2441,6 +2646,102 @@ fn workload_authorization_grant_registers_cel_expressions() {
 	);
 	// The subject token source and each endpoint's additionalParams.
 	assert_eq!(backend_auth.cel_expressions().count(), 3);
+}
+
+#[rstest]
+#[case::absent(None, &["read"])]
+#[case::empty(
+	Some(proto::workload_authorization_grant_auth::ScopeOverride { values: vec![] }),
+	&[]
+)]
+#[case::override_scopes(
+	Some(proto::workload_authorization_grant_auth::ScopeOverride {
+		values: vec!["backend.read".into()],
+	}),
+	&["backend.read"]
+)]
+fn workload_authorization_grant_from_proto_resolves_access_token_scopes(
+	#[case] access_token_scopes: Option<proto::workload_authorization_grant_auth::ScopeOverride>,
+	#[case] expected: &[&str],
+) {
+	let auth = WorkloadAuthorizationGrantAuth::from_proto(
+		proto::WorkloadAuthorizationGrantAuth {
+			workload_identity_provider: Some(wag_proto_endpoint("default/wip", None)),
+			authorization_server: Some(wag_proto_endpoint("default/as", None)),
+			audience: "https://as.example.com".into(),
+			scopes: vec!["read".into()],
+			access_token_scopes,
+			..Default::default()
+		},
+		&mut Diagnostics::default(),
+	)
+	.unwrap();
+
+	assert_eq!(
+		auth
+			.oauth_token_exchange()
+			.grant_redemption
+			.as_ref()
+			.expect("grant redemption")
+			.scopes,
+		expected
+	);
+}
+
+#[rstest]
+#[case::malformed_subject_token_type(
+	"https://",
+	"workloadAuthorizationGrant.subjectToken.tokenType"
+)]
+#[case::wag_subject_token_type(
+	TOKEN_TYPE_WAG,
+	"workloadAuthorizationGrant subjectToken tokenType wag is not supported"
+)]
+fn workload_authorization_grant_from_proto_rejects_subject_token_type(
+	#[case] token_type: &str,
+	#[case] expected: &str,
+) {
+	let err = WorkloadAuthorizationGrantAuth::from_proto(
+		proto::WorkloadAuthorizationGrantAuth {
+			workload_identity_provider: Some(wag_proto_endpoint("default/wip", None)),
+			authorization_server: Some(wag_proto_endpoint("default/as", None)),
+			audience: "https://as.example.com".into(),
+			subject_token: Some(proto::workload_authorization_grant_auth::SubjectToken {
+				token_type: token_type.into(),
+				..Default::default()
+			}),
+			..Default::default()
+		},
+		&mut Diagnostics::default(),
+	)
+	.unwrap_err();
+
+	assert!(err.to_string().contains(expected), "{err}");
+}
+
+#[rstest]
+#[case::workload_identity_provider(None, Some(wag_proto_endpoint("default/as", None)))]
+#[case::authorization_server(Some(wag_proto_endpoint("default/wip", None)), None)]
+#[case::token_endpoint(
+	Some(wag_proto_endpoint("default/wip", None)),
+	Some(proto::workload_authorization_grant_auth::Endpoint::default())
+)]
+fn workload_authorization_grant_from_proto_requires_endpoints(
+	#[case] workload_identity_provider: Option<proto::workload_authorization_grant_auth::Endpoint>,
+	#[case] authorization_server: Option<proto::workload_authorization_grant_auth::Endpoint>,
+) {
+	let err = WorkloadAuthorizationGrantAuth::from_proto(
+		proto::WorkloadAuthorizationGrantAuth {
+			workload_identity_provider,
+			authorization_server,
+			audience: "https://as.example.com".into(),
+			..Default::default()
+		},
+		&mut Diagnostics::default(),
+	)
+	.unwrap_err();
+
+	assert!(matches!(err, ProtoError::MissingRequiredField));
 }
 
 #[rstest]

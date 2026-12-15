@@ -1753,8 +1753,8 @@ const (
 	HostnameRewriteModeNone HostnameRewriteMode = "None"
 )
 
-// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;oauthClientCredentials;crossAppAccess;jwtSign
-// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.oauthClientCredentials) || has(self.crossAppAccess) || has(self.jwtSign)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials/crossAppAccess/jwtSign (credentials may be combined with a primary auth kind)"
+// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;oauthClientCredentials;crossAppAccess;workloadAuthorizationGrant;jwtSign
+// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.oauthClientCredentials) || has(self.crossAppAccess) || has(self.workloadAuthorizationGrant) || has(self.jwtSign)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials/crossAppAccess/workloadAuthorizationGrant/jwtSign (credentials may be combined with a primary auth kind)"
 // +kubebuilder:validation:XValidation:rule="has(self.location) ? has(self.key) || has(self.secretRef) || has(self.passthrough) : true",message="location may only be set for key, secretRef, or passthrough auth"
 type BackendAuth struct {
 	// Inline key to use as the value of the
@@ -1808,6 +1808,13 @@ type BackendAuth struct {
 	// If this configuration is invalid, requests using it are rejected.
 	// +optional
 	CrossAppAccess *CrossAppAccessAuth `json:"crossAppAccess,omitempty"`
+
+	// Workload Authorization Grant (WAG) authentication: exchanges the workload's
+	// own credential for a WAG at the platform's Workload Identity Provider, then
+	// exchanges the WAG for an access token at the authorization server.
+	// If this configuration is invalid, requests using it are rejected.
+	// +optional
+	WorkloadAuthorizationGrant *WorkloadAuthorizationGrantAuth `json:"workloadAuthorizationGrant,omitempty"`
 
 	// Signs a short-lived JWT with a private key on each request and sends it
 	// to the backend, for upstreams that require per-request keypair JWTs
@@ -2019,6 +2026,12 @@ type CrossAppAccessAuth struct {
 	// +required
 	Audience ShortString `json:"audience"`
 
+	// Grant requested from the identity provider. Defaults to IdJag.
+	// With IdentityChaining, Resources are sent when redeeming the grant at the
+	// resource authorization server instead of to the identity provider.
+	// +optional
+	Profile *CrossAppAccessProfile `json:"profile,omitempty"`
+
 	// Resources sent to the token endpoint.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
@@ -2047,6 +2060,16 @@ type CrossAppAccessAuth struct {
 	Cache *OAuthTokenCache `json:"cache,omitempty"`
 }
 
+// +k8s:enum
+type CrossAppAccessProfile string
+
+const (
+	// Identity Assertion JWT Authorization Grant (ID-JAG).
+	CrossAppAccessProfileIdJag CrossAppAccessProfile = "IdJag"
+	// OAuth Identity and Authorization Chaining Across Domains, with a JWT authorization grant.
+	CrossAppAccessProfileIdentityChaining CrossAppAccessProfile = "IdentityChaining"
+)
+
 // +kubebuilder:validation:XValidation:rule="!has(self.tokenType) || (self.tokenType != 'IdJag' && self.tokenType != 'urn:ietf:params:oauth:token-type:id-jag')",message="tokenType IdJag is not supported by crossAppAccess"
 type CrossAppAccessSubjectToken struct {
 	// Where to read the subject token. Defaults to the Authorization Bearer header.
@@ -2073,6 +2096,94 @@ type CrossAppAccessEndpoint struct {
 	// Client authentication for the token endpoint.
 	// +required
 	ClientAuth OAuthClientAuth `json:"clientAuth"`
+
+	// Extra form params for this endpoint's token request; values are CEL expressions over the incoming request.
+	// Parameters set by the gateway itself (for example `scope`, `audience`, or `client_id`) may not be overridden.
+	// +kubebuilder:validation:MaxProperties=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k.lowerAscii() in ['grant_type', 'subject_token', 'subject_token_type', 'actor_token', 'actor_token_type', 'assertion', 'audience', 'resource', 'scope', 'requested_token_type', 'client_id', 'client_secret', 'client_assertion', 'client_assertion_type']))",message="additionalParams may not override a reserved OAuth parameter"
+	// +optional
+	AdditionalParams map[string]CELExpression `json:"additionalParams,omitempty"`
+}
+
+// Workload Authorization Grant (WAG) settings for backend authentication.
+type WorkloadAuthorizationGrantAuth struct {
+	// The platform's Workload Identity Provider, used for the RFC 8693 exchange
+	// that turns the workload's credential into a WAG.
+	// +required
+	WorkloadIdentityProvider WorkloadAuthorizationGrantEndpoint `json:"workloadIdentityProvider"`
+
+	// The authorization server, used for the RFC 7523 jwt-bearer exchange of the WAG.
+	// +required
+	AuthorizationServer WorkloadAuthorizationGrantEndpoint `json:"authorizationServer"`
+
+	// Issuer identifier of the authorization server. The issued WAG is bound to this audience.
+	// +required
+	Audience ShortString `json:"audience"`
+
+	// Resources sent to the authorization server.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Resources []string `json:"resources,omitempty"`
+
+	// Scopes requested when obtaining the WAG from the Workload Identity Provider.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Scopes []string `json:"scopes,omitempty"`
+
+	// Scopes requested when exchanging the WAG for an access token.
+	// When omitted, defaults to Scopes. Set to an empty list to omit scope.
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	AccessTokenScopes *[]string `json:"accessTokenScopes,omitempty"`
+
+	// Subject token sent to the Workload Identity Provider: the workload's own
+	// credential, such as a Kubernetes service account token or a SPIFFE JWT-SVID.
+	// Defaults to a JWT read from the Authorization Bearer header.
+	// +optional
+	SubjectToken *WorkloadAuthorizationGrantSubjectToken `json:"subjectToken,omitempty"`
+
+	// Response cache configuration.
+	// +optional
+	Cache *OAuthTokenCache `json:"cache,omitempty"`
+}
+
+// +kubebuilder:validation:XValidation:rule="!has(self.tokenType) || self.tokenType != 'urn:ietf:params:oauth:token-type:wag'",message="tokenType wag is not supported by workloadAuthorizationGrant"
+type WorkloadAuthorizationGrantSubjectToken struct {
+	// Where to read the subject token. Defaults to the Authorization Bearer header.
+	// +optional
+	Source *AuthorizationExtractionLocation `json:"source,omitempty"`
+
+	// OAuth RFC 8693 subject token type. Defaults to Jwt
+	// +optional
+	TokenType *OAuthTokenType `json:"tokenType,omitempty"`
+}
+
+// +kubebuilder:validation:ExactlyOneOf=backendRef;url
+// +kubebuilder:validation:XValidation:rule="has(self.url) ? !has(self.path) : true",message="path may not be set when url is set"
+type WorkloadAuthorizationGrantEndpoint struct {
+	// Token endpoint backend.
+	// +optional
+	PolicyBackendEndpoint `json:",inline"`
+
+	// Token endpoint path; defaults to "/". Must start with "/".
+	// +kubebuilder:validation:Pattern=`^/`
+	// +optional
+	Path *string `json:"path,omitempty"`
+
+	// Client authentication for the token endpoint. When unset, none is sent.
+	// A WAG authorization server identifies the workload from the WAG and must
+	// not require a client registration per workload.
+	// +optional
+	ClientAuth *OAuthClientAuth `json:"clientAuth,omitempty"`
+
+	// Extra form params for this endpoint's token request; values are CEL expressions over the incoming request.
+	// Parameters set by the gateway itself (for example `scope`, `audience`, or `client_id`) may not be overridden.
+	// +kubebuilder:validation:MaxProperties=64
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k.lowerAscii() in ['grant_type', 'subject_token', 'subject_token_type', 'actor_token', 'actor_token_type', 'assertion', 'audience', 'resource', 'scope', 'requested_token_type', 'client_id', 'client_secret', 'client_assertion', 'client_assertion_type']))",message="additionalParams may not override a reserved OAuth parameter"
+	// +optional
+	AdditionalParams map[string]CELExpression `json:"additionalParams,omitempty"`
 }
 
 // OAuth token exchange settings for backend authentication.

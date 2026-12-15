@@ -1589,6 +1589,17 @@ fn backend_auth_kind_from_proto(
 				)),
 			}
 		},
+		Some(proto::agent::backend_auth_policy::Kind::WorkloadAuthorizationGrant(mut s)) => {
+			match s.translation_error.take() {
+				Some(reason) => BackendAuthKind::Invalid {
+					kind: "workloadAuthorizationGrant",
+					reason,
+				},
+				None => BackendAuthKind::WorkloadAuthorizationGrant(Box::new(
+					auth::oauth::WorkloadAuthorizationGrantAuth::from_proto(s, diagnostics)?,
+				)),
+			}
+		},
 		Some(proto::agent::backend_auth_policy::Kind::JwtSign(jwt_sign)) => {
 			let jwt_sign = match jwt_sign_from_proto(jwt_sign, diagnostics) {
 				Ok(jwt_sign) => jwt_sign,
@@ -5350,6 +5361,16 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 		"crossAppAccess",
 		"secret default/idp-signing-key not found"
 	)]
+	#[case::workload_authorization_grant(
+		proto::agent::backend_auth_policy::Kind::WorkloadAuthorizationGrant(
+			proto::agent::WorkloadAuthorizationGrantAuth {
+				translation_error: Some("missing Secret default/wip-client".to_string()),
+				..Default::default()
+			}
+		),
+		"workloadAuthorizationGrant",
+		"missing Secret default/wip-client"
+	)]
 	fn backend_auth_translation_error_becomes_invalid(
 		#[case] kind: proto::agent::backend_auth_policy::Kind,
 		#[case] variant: &str,
@@ -5383,6 +5404,11 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 	#[case::cross_app_access(proto::agent::backend_auth_policy::Kind::CrossAppAccess(
 		proto::agent::CrossAppAccessAuth::default()
 	))]
+	#[case::workload_authorization_grant(
+		proto::agent::backend_auth_policy::Kind::WorkloadAuthorizationGrant(
+			proto::agent::WorkloadAuthorizationGrantAuth::default()
+		)
+	)]
 	fn backend_auth_proxy_validation_failure_is_rejected(
 		#[case] kind: proto::agent::backend_auth_policy::Kind,
 	) {

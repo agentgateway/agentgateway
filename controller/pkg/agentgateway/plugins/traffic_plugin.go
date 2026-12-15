@@ -2807,6 +2807,10 @@ func BackendReferencesFromBackendPolicy(s *agentgateway.BackendFull, app func(re
 			appP(cross.IdentityProvider.BackendRef)
 			appP(cross.ResourceAuthorizationServer.BackendRef)
 		}
+		if wag := auth.WorkloadAuthorizationGrant; wag != nil {
+			appP(wag.WorkloadIdentityProvider.BackendRef)
+			appP(wag.AuthorizationServer.BackendRef)
+		}
 	}
 	if mcp := s.MCP; mcp != nil {
 		if mcp.Authentication != nil {
