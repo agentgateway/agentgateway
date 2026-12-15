@@ -439,7 +439,8 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 
 #[apply(schema_de!)]
 pub struct LocalAPIKeys {
-	/// API keys that are accepted by this policy.
+	/// API keys that are accepted by this policy, in addition to the top-level `apiKeys`.
+	#[serde(default)]
 	pub keys: Vec<LocalAPIKey>,
 
 	/// Controls whether requests must include a valid API key.
@@ -584,10 +585,17 @@ impl LocalAPIKey {
 
 impl LocalAPIKeys {
 	pub fn compile(self) -> anyhow::Result<APIKeyAuthentication> {
+		self.compile_with_globals(&[])
+	}
+
+	pub(crate) fn compile_with_globals(
+		self,
+		globals: &[LocalAPIKey],
+	) -> anyhow::Result<APIKeyAuthentication> {
 		// Budget usage is stored under the key id, so two budgeted keys sharing an id would silently
 		// share their budgets.
 		let mut budget_key_ids = HashSet::new();
-		for key in &self.keys {
+		for key in globals.iter().chain(&self.keys) {
 			let (LocalAPIKey::Key {
 				metadata, budgets, ..
 			}
@@ -608,14 +616,21 @@ impl LocalAPIKeys {
 				crate::config_store::API_KEY_ID_METADATA,
 			);
 		}
+		let mut users = HashMap::with_capacity(globals.len() + self.keys.len());
+		// Later entries win, with policy keys taking precedence over global keys.
+		for (index, key) in globals.iter().cloned().chain(self.keys).enumerate() {
+			let (hash, policy) = key.into_parts()?;
+			if users.insert(hash, policy).is_some() {
+				let (list, index) = if index < globals.len() {
+					("apiKeys", index)
+				} else {
+					("apiKey.keys", index - globals.len())
+				};
+				tracing::warn!("duplicate API key: {list}[{index}] overrides an earlier entry");
+			}
+		}
 		Ok(APIKeyAuthentication {
-			users: Arc::new(
-				self
-					.keys
-					.into_iter()
-					.map(LocalAPIKey::into_parts)
-					.collect::<anyhow::Result<_>>()?,
-			),
+			users: Arc::new(users),
 			mode: self.mode,
 			location: self.location,
 		})

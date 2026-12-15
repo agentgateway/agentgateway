@@ -248,6 +248,7 @@ export function getApiKeyPolicy(config: GatewayConfig): LlmApiKeyPolicy {
 
 export function upsertVirtualKey(config: GatewayConfig, key: VirtualApiKey, previousKey?: string) {
 	const policy = getApiKeyPolicy(config);
+	policy.keys ??= [];
 	const index = policy.keys.findIndex(item => keyValue(item) === (previousKey ?? keyValue(key)));
 	if (index >= 0) {
 		policy.keys[index] = key;

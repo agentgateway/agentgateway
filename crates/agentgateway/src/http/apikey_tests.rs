@@ -21,6 +21,25 @@ fn test_apikey_equality() {
 }
 
 #[test]
+fn policy_keys_override_globals_and_last_duplicate_wins() {
+	let hash = APIKeyHash::from_raw_key("test-api-key");
+	let globals: Vec<LocalAPIKey> = serde_json::from_value(serde_json::json!([
+		{"keyHash": hash, "metadata": {"name": "global"}}
+	]))
+	.unwrap();
+	let local: LocalAPIKeys = serde_json::from_value(serde_json::json!({
+		"keys": [
+			{"keyHash": hash, "metadata": {"name": "first"}},
+			{"key": "test-api-key", "metadata": {"name": "last"}}
+		]
+	}))
+	.unwrap();
+	let auth = local.compile_with_globals(&globals).unwrap();
+	assert_eq!(auth.users.len(), 1);
+	assert_eq!(auth.users[&hash].metadata["name"], "last");
+}
+
+#[test]
 fn test_allowed_models_matching() {
 	let cases: &[(&str, Option<&[&str]>, &str, bool)] = &[
 		("omitted allows all", None, "gpt-4o", true),

@@ -108,6 +108,13 @@
         }
       ]
     },
+    "apiKeys": {
+      "description": "apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.\nWithout an `apiKey` policy they are not checked anywhere.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LocalAPIKey"
+      }
+    },
     "ui": {
       "description": "ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`\nand optionally applying policies to UI traffic.\nIt is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.",
       "anyOf": [
@@ -8228,7 +8235,7 @@
       "type": "object",
       "properties": {
         "keys": {
-          "description": "API keys that are accepted by this policy.",
+          "description": "API keys that are accepted by this policy, in addition to the top-level `apiKeys`.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/LocalAPIKey"
@@ -8250,10 +8257,7 @@
           }
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "keys"
-      ]
+      "additionalProperties": false
     },
     "LocalAPIKey": {
       "anyOf": [
@@ -15520,7 +15524,6 @@
             }
           },
           "additionalProperties": false,
-          "required": [],
           "description": "Manage keys through llm.apiKey resources.",
           "title": "apiKey"
         },
@@ -15960,6 +15963,10 @@
         "name"
       ],
       "description": "`gateways.<id>` with a required `name` field. ID: `name`."
+    },
+    "identity.apiKey": {
+      "$ref": "#/$defs/LocalAPIKey",
+      "description": "An item of the top-level `apiKeys[]`, accepted by every `apiKey` policy. Metadata prefixed with `agentgateway.dev/` is managed by agentgateway. ID: Generated, and stored in `metadata` under `agentgateway.dev/id`."
     },
     "traffic.route": {
       "type": "object",

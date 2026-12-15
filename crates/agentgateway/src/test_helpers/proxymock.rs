@@ -996,14 +996,26 @@ impl TestBind {
 			.write()
 			.insert_backend(bps.backend.name(), bps)
 	}
+	fn conversion_context(&self) -> local::ConversionContext<'_> {
+		local::ConversionContext {
+			config: &self.pi.cfg,
+			global_api_keys: &[],
+		}
+	}
+
 	pub async fn attach_route(&mut self, p: serde_json::Value) {
 		let pol: local::LocalRoute = serde_json::from_value(p).unwrap();
 		self.routes += 1;
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let (route, backends) =
-			local::convert_route(&resources, &self.pi.cfg, pol, self.routes, LISTENER_KEY)
-				.await
-				.unwrap();
+		let (route, backends) = local::convert_route(
+			&resources,
+			self.conversion_context(),
+			pol,
+			self.routes,
+			LISTENER_KEY,
+		)
+		.await
+		.unwrap();
 		for b in backends {
 			self
 				.pi
@@ -1023,9 +1035,13 @@ impl TestBind {
 		let oidc_key = strng::format!("oidc/{}", self.policies + 1);
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies(&resources, pol, self.pi.cfg.as_policy_context(oidc_key))
-			.await
-			.unwrap();
+		let pols = local::split_policies(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(oidc_key),
+		)
+		.await
+		.unwrap();
 		assert!(pols.backend_policies.is_empty());
 		for v in pols.route_policies {
 			self.policies += 1;
@@ -1050,9 +1066,13 @@ impl TestBind {
 		let oidc_key = strng::format!("pol/{}", self.policies + 1);
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies(&resources, pol, self.pi.cfg.as_policy_context(&oidc_key))
-			.await
-			.unwrap();
+		let pols = local::split_policies(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(&oidc_key),
+		)
+		.await
+		.unwrap();
 		assert!(pols.backend_policies.is_empty());
 		for v in pols.route_policies {
 			self.policies += 1;
@@ -1076,9 +1096,13 @@ impl TestBind {
 		let oidc_key = strng::format!("oidc/{}", self.policies + 1);
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies(&resources, pol, self.pi.cfg.as_policy_context(oidc_key))
-			.await
-			.unwrap();
+		let pols = local::split_policies(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(oidc_key),
+		)
+		.await
+		.unwrap();
 		assert!(pols.backend_policies.is_empty());
 		for v in pols.route_policies {
 			self.policies += 1;
@@ -1138,9 +1162,14 @@ impl TestBind {
 	pub async fn attached_backend_policy(&mut self, addr: &SocketAddr, p: serde_json::Value) {
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies_for_target(&resources, pol, None, true)
-			.await
-			.unwrap();
+		let pols = local::split_policies_for_target(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(addr),
+			true,
+		)
+		.await
+		.unwrap();
 		for v in pols.backend_policies.into_iter() {
 			self.policies += 1;
 			self.with_policy(TargetedPolicy {

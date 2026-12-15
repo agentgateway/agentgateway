@@ -346,7 +346,7 @@ function resourceKey(resource: ConfigResource) {
 }
 
 function redactedResourceValue(resource: ConfigResource) {
-	if (resource.kind !== 'llm.apiKey') return resource.value;
+	if (resource.kind !== 'llm.apiKey' && resource.kind !== 'identity.apiKey') return resource.value;
 	const value = structuredClone(resource.value) as Record<string, unknown>;
 	if (typeof value.key === 'string') value.key = maskKey(value.key);
 	if (typeof value.keyHash === 'string') value.keyHash = maskKey(value.keyHash);
