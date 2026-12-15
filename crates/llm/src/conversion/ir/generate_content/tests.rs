@@ -4,7 +4,7 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::request::Extras;
+use super::render::Extras;
 use crate::conversion::ir::{self, DropReason, Dropped, ReadIntoIr, ToolArguments, WriteFromIr};
 use crate::types::completions::typed as completions;
 use crate::types::generate_content::typed as generate_content;

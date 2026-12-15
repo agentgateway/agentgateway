@@ -1203,7 +1203,7 @@ fn returns_gemini_thought_signature_through_completions() {
 	let request = types::generate_content::typed::GenerateContentRequest::from_ir(
 		request,
 		(
-			ir::generate_content::request::Extras::default(),
+			ir::generate_content::render::Extras::default(),
 			&mut dropped,
 		),
 	)
