@@ -1228,7 +1228,7 @@ fn splits_cache_from_input() {
 			"output_tokens": 7,
 			"cache_read_input_tokens": 30,
 			"cache_creation_input_tokens": 20,
-			"service_tier": "default",
+			"service_tier": "standard",
 		})
 	);
 }

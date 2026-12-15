@@ -63,7 +63,7 @@ info:
       "output_tokens": 5,
       "cache_creation_input_tokens": 6,
       "cache_read_input_tokens": 4,
-      "service_tier": "default"
+      "service_tier": "standard"
     }
   },
   "parsed": {
