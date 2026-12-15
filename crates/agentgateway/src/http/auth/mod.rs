@@ -20,7 +20,7 @@ pub(crate) use jws::signing_alg_from_proto;
 pub use jwt_sign::JwtSignAuth;
 pub use oauth::{
 	CrossAppAccessAuth, OAuthClientAuth, OAuthClientAuthMethod, OAuthClientCredentialsAuth,
-	OAuthGrantType, OAuthTokenExchangeAuth, PrivateKeyJwt,
+	OAuthGrantType, OAuthTokenExchangeAuth, PrivateKeyJwt, WorkloadAuthorizationGrantAuth,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -108,6 +108,10 @@ pub enum BackendAuthKind {
 	/// Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.
 	#[serde(rename = "crossAppAccess")]
 	CrossAppAccess(Box<CrossAppAccessAuth>),
+	/// Use a Workload Authorization Grant (WAG) to obtain a backend access token for the
+	/// calling workload.
+	#[serde(rename = "workloadAuthorizationGrant")]
+	WorkloadAuthorizationGrant(Box<WorkloadAuthorizationGrantAuth>),
 	/// Configuration that could not be loaded. Requests using it are rejected.
 	Invalid {
 		/// The configured auth kind, such as `oauthTokenExchange`.
@@ -170,6 +174,9 @@ impl BackendAuth {
 		let oauth_token_exchange = match self.kind.as_ref() {
 			Some(BackendAuthKind::OAuthTokenExchange(cfg)) => Some(cfg.cel_expressions()),
 			Some(BackendAuthKind::CrossAppAccess(cfg)) => {
+				Some(cfg.oauth_token_exchange().cel_expressions())
+			},
+			Some(BackendAuthKind::WorkloadAuthorizationGrant(cfg)) => {
 				Some(cfg.oauth_token_exchange().cel_expressions())
 			},
 			_ => None,
@@ -432,6 +439,14 @@ async fn apply_backend_auth_kind(
 				.insert(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::CrossAppAccess(auth) => {
+			let explicit =
+				oauth::apply_authorization_grant(&backend_info.inputs, auth.oauth_token_exchange(), req)
+					.await?;
+			req
+				.extensions_mut()
+				.insert(AppliedBackendAuthLocation { explicit });
+		},
+		BackendAuthKind::WorkloadAuthorizationGrant(auth) => {
 			let explicit =
 				oauth::apply_authorization_grant(&backend_info.inputs, auth.oauth_token_exchange(), req)
 					.await?;

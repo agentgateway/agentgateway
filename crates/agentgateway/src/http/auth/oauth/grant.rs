@@ -30,6 +30,8 @@ pub(super) enum GrantProfile {
 	IdJag,
 	/// OAuth Identity and Authorization Chaining Across Domains, with a JWT authorization grant.
 	IdentityChaining,
+	/// Workload Authorization Grant (WAG).
+	Wag,
 }
 
 impl GrantProfile {
@@ -38,6 +40,7 @@ impl GrantProfile {
 		match self {
 			Self::IdJag => Some(OAuthTokenType::IdJag),
 			Self::IdentityChaining => None,
+			Self::Wag => Some(OAuthTokenType::Wag),
 		}
 	}
 
@@ -46,6 +49,7 @@ impl GrantProfile {
 		match self {
 			Self::IdJag => OAuthTokenType::IdJag,
 			Self::IdentityChaining => OAuthTokenType::Jwt,
+			Self::Wag => OAuthTokenType::Wag,
 		}
 	}
 
@@ -54,16 +58,17 @@ impl GrantProfile {
 		match self {
 			Self::IdJag => "id-jag",
 			Self::IdentityChaining => "identity chaining jwt grant",
+			Self::Wag => "wag",
 		}
 	}
 
 	/// Whether `resource` is sent when redeeming the grant instead of when requesting it. An
 	/// ID-JAG carries the protected resource, so it is named when requesting the grant. Identity
-	/// Chaining names it when the grant is redeemed (draft §2.4.1).
+	/// Chaining (draft §2.4.1) and WAG (section 5) name it when the grant is redeemed.
 	fn resources_on_redemption(self) -> bool {
 		match self {
 			Self::IdJag => false,
-			Self::IdentityChaining => true,
+			Self::IdentityChaining | Self::Wag => true,
 		}
 	}
 
@@ -77,6 +82,7 @@ impl GrantProfile {
 	pub(super) fn for_grant_token_type(token_type: &OAuthTokenType) -> Option<Self> {
 		match token_type {
 			OAuthTokenType::IdJag => Some(Self::IdJag),
+			OAuthTokenType::Wag => Some(Self::Wag),
 			_ => None,
 		}
 	}
@@ -85,6 +91,7 @@ impl GrantProfile {
 	pub(super) fn policy(self) -> &'static str {
 		match self {
 			Self::IdJag | Self::IdentityChaining => "backendAuth.crossAppAccess",
+			Self::Wag => "backendAuth.workloadAuthorizationGrant",
 		}
 	}
 }

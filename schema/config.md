@@ -8017,6 +8017,75 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
 |`<BackendAuth>.crossAppAccess.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
 |`<BackendAuth>.crossAppAccess.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
+|`<BackendAuth>.workloadAuthorizationGrant`|object|Use a Workload Authorization Grant (WAG) to obtain a backend access token for the<br>calling workload.<br>Workload Authorization Grant (WAG). The platform's Workload Identity Provider exchanges the<br>workload's own credential for a WAG, which the resource authorization server then exchanges<br>for the backend access token.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider`|object|The platform's Workload Identity Provider, used for the RFC 8693 token exchange that turns<br>the workload's credential into a Workload Authorization Grant (WAG).<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.service`|object|Service reference. Service must be defined in the top level services list.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.service.port`|integer|Port on the target Service to route to.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.host`|string|Hostname or IP address|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.path`|string|Token endpoint path on the backend; defaults to "/".|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth`|object|Client authentication used when calling the token endpoint. Optional: an authorization<br>server identifies the workload from the WAG and must not require a client registration<br>per workload (WAG section 5). When unset, no client authentication is sent.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientSecret`|object||
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientSecret.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.method`|enum|Possible values: `clientSecretBasic`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.method`|enum|Possible values: `clientSecretPost`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.certificate.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.kid`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.assertionAudience`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.additionalParams`|object|Extra form parameters appended to this endpoint's token request.<br>Values are CEL expressions evaluated against the incoming request.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer`|object|The authorization server, which exchanges the WAG for an access token.<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.service`|object|Service reference. Service must be defined in the top level services list.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.service.port`|integer|Port on the target Service to route to.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.host`|string|Hostname or IP address|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.path`|string|Token endpoint path on the backend; defaults to "/".|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth`|object|Client authentication used when calling the token endpoint. Optional: an authorization<br>server identifies the workload from the WAG and must not require a client registration<br>per workload (WAG section 5). When unset, no client authentication is sent.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientSecret`|object||
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientSecret.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.method`|enum|Possible values: `clientSecretBasic`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.method`|enum|Possible values: `clientSecretPost`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.certificate.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.kid`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.assertionAudience`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.additionalParams`|object|Extra form parameters appended to this endpoint's token request.<br>Values are CEL expressions evaluated against the incoming request.|
+|`<BackendAuth>.workloadAuthorizationGrant.audience`|string|Issuer identifier of the authorization server. The issued WAG is bound to this audience.|
+|`<BackendAuth>.workloadAuthorizationGrant.resources`|[]string|`resource` parameters naming the protected resource APIs, sent when exchanging the WAG for<br>an access token.|
+|`<BackendAuth>.workloadAuthorizationGrant.scopes`|[]string|`scope` values requested when obtaining the WAG from the Workload Identity Provider, sent<br>space-delimited.|
+|`<BackendAuth>.workloadAuthorizationGrant.accessTokenScopes`|[]string|`scope` values requested when exchanging the WAG for an access token. When unset,<br>inherits `scopes`. When empty, omits `scope`.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken`|object|Subject token sent to the Workload Identity Provider: the workload's own credential, such<br>as a Kubernetes service account token or a SPIFFE JWT-SVID. Defaults to a JWT read from the<br>Authorization Bearer header.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source`|object|Where to read the subject token. Defaults to the Authorization Bearer header.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.header`|object|Read the credential from an HTTP header.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.header.name`|string|Header name containing the credential.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.cookie`|object|Read the credential from a request cookie.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.cookie.name`|string|Cookie name containing the credential.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.tokenType`|string|RFC 8693 subject token type URI. Defaults to a JWT.|
+|`<BackendAuth>.workloadAuthorizationGrant.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
+|`<BackendAuth>.workloadAuthorizationGrant.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
+|`<BackendAuth>.workloadAuthorizationGrant.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
 
 ### `<Guardrails>`
 

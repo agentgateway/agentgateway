@@ -14,12 +14,16 @@ use super::cross_app_access::{
 	CrossAppAccessAuthConfig, CrossAppAccessEndpoint, CrossAppAccessProfile,
 	CrossAppAccessSubjectToken,
 };
+use super::workload_authorization_grant::{
+	WorkloadAuthorizationGrantAuthConfig, WorkloadAuthorizationGrantEndpoint,
+	WorkloadAuthorizationGrantSubjectToken,
+};
 use super::*;
 use crate::http::Body;
 use crate::http::auth::JwtSigningAlg;
 use crate::http::oauth::{
 	CLIENT_ASSERTION_TYPE_JWT_BEARER, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
-	TOKEN_TYPE_ACCESS, TOKEN_TYPE_ID, TOKEN_TYPE_ID_JAG, TOKEN_TYPE_JWT,
+	TOKEN_TYPE_ACCESS, TOKEN_TYPE_ID, TOKEN_TYPE_ID_JAG, TOKEN_TYPE_JWT, TOKEN_TYPE_WAG,
 };
 use crate::serdes::FileOrInline;
 use crate::types::agent::{BackendTrafficPolicy, SimpleBackendReference, Target};
@@ -152,6 +156,57 @@ fn cross_app_access_with_resources(
 	let mut config = cross_app_access_config(idp, resource_as);
 	config.resources = resources;
 	config.into()
+}
+
+fn workload_authorization_grant_endpoint(
+	endpoint: Arc<SimpleBackendReference>,
+) -> WorkloadAuthorizationGrantEndpoint {
+	WorkloadAuthorizationGrantEndpoint {
+		target: SimpleBackendReferenceWithPoliciesAndPath {
+			target: SimpleBackendReferenceWithPolicies {
+				target: endpoint,
+				policies: vec![],
+			},
+			path: None,
+		},
+		path: "/token".into(),
+		client_auth: None,
+		additional_params: BTreeMap::new(),
+	}
+}
+
+fn workload_authorization_grant_config(
+	wip: Arc<SimpleBackendReference>,
+	authorization_server: Arc<SimpleBackendReference>,
+) -> WorkloadAuthorizationGrantAuthConfig {
+	WorkloadAuthorizationGrantAuthConfig {
+		workload_identity_provider: workload_authorization_grant_endpoint(wip),
+		authorization_server: workload_authorization_grant_endpoint(authorization_server),
+		audience: "https://as.example".into(),
+		resources: vec!["https://api.example".into()],
+		scopes: vec!["read".into()],
+		access_token_scopes: None,
+		subject_token: None,
+		cache: Some(InMemoryTokenCache::default()),
+	}
+}
+
+fn client_secret_post(client_id: &str, client_secret: &str) -> OAuthClientAuth {
+	OAuthClientAuth {
+		client_id: client_id.into(),
+		method: OAuthClientAuthMethod::ClientSecretPost {
+			client_secret: Some(client_secret.to_string().into()),
+		},
+	}
+}
+
+fn wag_response() -> serde_json::Value {
+	json!({
+		"access_token": "wag-assertion",
+		"token_type": "N_A",
+		"issued_token_type": TOKEN_TYPE_WAG,
+		"expires_in": 60,
+	})
 }
 
 fn exchange_req(subject: &str, token_type: &str) -> ExchangeRequest {
@@ -397,12 +452,15 @@ async fn token_exchange_client_rejects_mismatched_issued_type_without_token_type
 	assert!(error.to_string().contains("expected"), "got: {error}");
 }
 
+#[rstest]
+#[case::id_jag(TOKEN_TYPE_ID_JAG)]
+#[case::wag(TOKEN_TYPE_WAG)]
 #[tokio::test]
-async fn token_exchange_client_rejects_id_jag_requested_type() {
+async fn token_exchange_client_rejects_grant_requested_type(#[case] grant_type: &str) {
 	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
-		"access_token": "id-jag-assertion",
+		"access_token": "grant-assertion",
 		"token_type": "N_A",
-		"issued_token_type": TOKEN_TYPE_ID_JAG,
+		"issued_token_type": grant_type,
 	})))
 	.await;
 	let exchange =
@@ -416,7 +474,7 @@ async fn token_exchange_client_rejects_id_jag_requested_type() {
 				audiences: &[],
 				scopes: &[],
 				resources: &[],
-				requested_token_type: Some(TOKEN_TYPE_ID_JAG),
+				requested_token_type: Some(grant_type),
 				additional_parameters: &[],
 			},
 		)
@@ -429,11 +487,16 @@ async fn token_exchange_client_rejects_id_jag_requested_type() {
 	assert!(endpoint.received_requests().await.unwrap().is_empty());
 }
 
+#[rstest]
+#[case::id_jag(TOKEN_TYPE_ID_JAG)]
+#[case::wag(TOKEN_TYPE_WAG)]
 #[tokio::test]
-async fn token_exchange_client_rejects_issued_id_jag_without_requested_type() {
+async fn token_exchange_client_rejects_issued_grant_without_requested_type(
+	#[case] grant_type: &str,
+) {
 	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
-		"access_token": "id-jag-assertion",
-		"issued_token_type": TOKEN_TYPE_ID_JAG,
+		"access_token": "grant-assertion",
+		"issued_token_type": grant_type,
 	})))
 	.await;
 	let exchange =
@@ -459,12 +522,15 @@ async fn token_exchange_client_rejects_issued_id_jag_without_requested_type() {
 	);
 }
 
+#[rstest]
+#[case::id_jag(TOKEN_TYPE_ID_JAG)]
+#[case::wag(TOKEN_TYPE_WAG)]
 #[tokio::test]
-async fn oauth_token_exchange_rejects_issued_id_jag_labeled_bearer() {
+async fn oauth_token_exchange_rejects_issued_grant_labeled_bearer(#[case] grant_type: &str) {
 	let mock = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
-		"access_token": "id-jag-assertion",
+		"access_token": "grant-assertion",
 		"token_type": "Bearer",
-		"issued_token_type": TOKEN_TYPE_ID_JAG,
+		"issued_token_type": grant_type,
 	})))
 	.await;
 	let error = fetch_token(
@@ -951,6 +1017,122 @@ async fn id_jag_intermediate_rejects_bearer_token_type() {
 		"got: {err}"
 	);
 	assert!(resource_as.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn wag_chain_exchanges_two_legs_and_caches_final_token() {
+	let wip = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(wag_response())).await;
+	let authorization_server = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "resource-access-token",
+		"token_type": "Bearer",
+		"expires_in": 3600,
+	})))
+	.await;
+	let auth = WorkloadAuthorizationGrantAuth::from(workload_authorization_grant_config(
+		endpoint(&wip),
+		endpoint(&authorization_server),
+	));
+	let a = auth.oauth_token_exchange();
+
+	for _ in 0..2 {
+		let tok = fetch_token(
+			&policy_client(),
+			a,
+			exchange_req("workload-jwt", TOKEN_TYPE_JWT),
+		)
+		.await
+		.expect("wag chain succeeds");
+		assert_eq!(tok.expose_secret(), "resource-access-token");
+	}
+
+	let wip_requests = wip.received_requests().await.unwrap();
+	assert_eq!(wip_requests.len(), 1, "root cache stores the final bearer");
+	let wip_pairs = sent_form_params(&wip).await;
+	assert_eq!(wip_pairs["grant_type"], GRANT_TYPE_TOKEN_EXCHANGE);
+	assert_eq!(wip_pairs["requested_token_type"], TOKEN_TYPE_WAG);
+	assert_eq!(wip_pairs["subject_token"], "workload-jwt");
+	assert_eq!(wip_pairs["subject_token_type"], TOKEN_TYPE_JWT);
+	assert_eq!(wip_pairs["audience"], "https://as.example");
+	assert_eq!(wip_pairs["scope"], "read");
+	// WAG sends `resource` to the authorization server, not the Workload Identity Provider.
+	assert!(!wip_pairs.contains_key("resource"));
+	// No client authentication unless configured.
+	assert!(!wip_pairs.contains_key("client_id"));
+	assert!(!wip_requests[0].headers.contains_key("authorization"));
+
+	let as_requests = authorization_server.received_requests().await.unwrap();
+	assert_eq!(as_requests.len(), 1);
+	let as_pairs = sent_form_params(&authorization_server).await;
+	assert_eq!(as_pairs["grant_type"], GRANT_TYPE_JWT_BEARER);
+	assert_eq!(as_pairs["assertion"], "wag-assertion");
+	assert_eq!(as_pairs["resource"], "https://api.example");
+	assert_eq!(as_pairs["scope"], "read");
+	assert!(!as_pairs.contains_key("client_id"));
+	assert!(!as_requests[0].headers.contains_key("authorization"));
+}
+
+#[tokio::test]
+async fn wag_chain_sends_client_auth_only_to_its_endpoint() {
+	let wip = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(wag_response())).await;
+	let authorization_server =
+		mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let mut config =
+		workload_authorization_grant_config(endpoint(&wip), endpoint(&authorization_server));
+	config.workload_identity_provider.client_auth =
+		Some(client_secret_post("gateway-at-wip", "wip-secret"));
+	config.authorization_server.client_auth = Some(client_secret_post("gateway-at-as", "as-secret"));
+	let auth = WorkloadAuthorizationGrantAuth::from(config);
+
+	fetch_token(
+		&policy_client(),
+		auth.oauth_token_exchange(),
+		exchange_req("workload-jwt", TOKEN_TYPE_JWT),
+	)
+	.await
+	.expect("wag chain succeeds");
+
+	let wip_pairs = sent_form_params(&wip).await;
+	assert_eq!(wip_pairs["client_id"], "gateway-at-wip");
+	assert_eq!(wip_pairs["client_secret"], "wip-secret");
+	let as_pairs = sent_form_params(&authorization_server).await;
+	assert_eq!(as_pairs["client_id"], "gateway-at-as");
+	assert_eq!(as_pairs["client_secret"], "as-secret");
+}
+
+#[rstest]
+#[case::id_jag(json!({"access_token": "a", "token_type": "N_A", "issued_token_type": TOKEN_TYPE_ID_JAG}), "expected urn:ietf:params:oauth:token-type:wag")]
+#[case::access_token(json!({"access_token": "a", "token_type": "N_A", "issued_token_type": TOKEN_TYPE_ACCESS}), "expected urn:ietf:params:oauth:token-type:wag")]
+#[case::missing_issued_token_type(json!({"access_token": "a", "token_type": "N_A"}), "missing issued_token_type")]
+#[case::bearer(json!({"access_token": "a", "token_type": "Bearer", "issued_token_type": TOKEN_TYPE_WAG}), "unsupported token_type for wag: Bearer")]
+#[case::missing_token_type(json!({"access_token": "a", "issued_token_type": TOKEN_TYPE_WAG}), "missing token_type for wag")]
+#[tokio::test]
+async fn wag_intermediate_must_be_a_wag(
+	#[case] wip_response: serde_json::Value,
+	#[case] expected: &str,
+) {
+	let wip = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(wip_response)).await;
+	let authorization_server =
+		mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let auth = WorkloadAuthorizationGrantAuth::from(workload_authorization_grant_config(
+		endpoint(&wip),
+		endpoint(&authorization_server),
+	));
+
+	let err = fetch_token(
+		&policy_client(),
+		auth.oauth_token_exchange(),
+		exchange_req("workload-jwt", TOKEN_TYPE_JWT),
+	)
+	.await
+	.unwrap_err();
+	assert!(err.to_string().contains(expected), "got: {err}");
+	assert!(
+		authorization_server
+			.received_requests()
+			.await
+			.unwrap()
+			.is_empty()
+	);
 }
 
 #[tokio::test]
@@ -1788,6 +1970,174 @@ fn cross_app_access_validate_load_preserves_path_prefix() {
 	);
 }
 
+#[test]
+fn workload_authorization_grant_endpoint_rejects_unknown_fields() {
+	let err = serde_json::from_str::<WorkloadAuthorizationGrantAuth>(
+		r#"{
+				"workloadIdentityProvider": { "host": "wip.example.com:443" },
+				"authorizationServer": {
+					"host": "as.example.com:443",
+					"tokenEndpointPat": "/oauth2/token"
+				},
+				"audience": "https://as.example.com"
+			}"#,
+	)
+	.expect_err("unknown endpoint fields must fail during config load");
+	assert!(err.to_string().contains("unknown field"), "got: {err}");
+}
+
+fn workload_authorization_grant_local_config() -> WorkloadAuthorizationGrantAuth {
+	let auth: WorkloadAuthorizationGrantAuth = serde_json::from_str(
+		r#"{
+				"workloadIdentityProvider": {
+					"host": "wip.example.com:443",
+					"path": "/token"
+				},
+				"authorizationServer": {
+					"host": "as.example.com:443",
+					"path": "/oauth2/token",
+					"clientAuth": {
+						"clientId": "gateway-at-as",
+						"method": "clientSecretBasic",
+						"clientSecret": "mock-as-client-secret"
+					}
+				},
+				"audience": "https://as.example.com",
+				"resources": ["https://api.example.com/"],
+				"scopes": ["tickets.read"],
+				"subjectToken": {
+					"source": { "header": { "name": "x-workload-token" } }
+				}
+			}"#,
+	)
+	.unwrap();
+	auth.validate_load().unwrap();
+	auth
+}
+
+#[test]
+fn deserializes_workload_authorization_grant_local_config_shape() {
+	let auth = workload_authorization_grant_local_config();
+	let oauth = auth.oauth_token_exchange();
+	assert_eq!(oauth.requested_token_type, Some(OAuthTokenType::Wag));
+	assert_eq!(oauth.subject_token.token_type, OAuthTokenType::Jwt);
+	assert_eq!(oauth.audiences, ["https://as.example.com"]);
+	assert!(oauth.client_auth.is_none());
+	// The WAG leg carries no `resource`; the jwt-bearer leg carries it (WAG section 5).
+	assert!(oauth.resources.is_empty());
+	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
+	assert_eq!(grant_redemption.resources, ["https://api.example.com/"]);
+	assert_eq!(grant_redemption.scopes, ["tickets.read"]);
+	assert_eq!(
+		grant_redemption
+			.client_auth
+			.as_ref()
+			.map(|c| c.client_id.as_str()),
+		Some("gateway-at-as")
+	);
+}
+
+#[rstest]
+#[case::absent(None, &["read"])]
+#[case::empty(Some(vec![]), &[])]
+#[case::override_scopes(Some(vec!["backend.read".into()]), &["backend.read"])]
+fn workload_authorization_grant_resolves_access_token_scopes(
+	#[case] access_token_scopes: Option<Vec<String>>,
+	#[case] expected: &[&str],
+) {
+	let mut config = workload_authorization_grant_config(
+		Arc::new(SimpleBackendReference::Invalid),
+		Arc::new(SimpleBackendReference::Invalid),
+	);
+	config.access_token_scopes = access_token_scopes;
+
+	let auth = WorkloadAuthorizationGrantAuth::from(config);
+	assert_eq!(
+		auth
+			.oauth_token_exchange()
+			.grant_redemption
+			.as_ref()
+			.expect("grant redemption")
+			.scopes,
+		expected
+	);
+}
+
+#[test]
+fn serializes_workload_authorization_grant_local_config_shape() {
+	let serialized = serde_json::to_value(workload_authorization_grant_local_config()).unwrap();
+	assert_eq!(serialized["workloadIdentityProvider"]["path"], "/token");
+	assert!(
+		serialized["workloadIdentityProvider"]
+			.get("clientAuth")
+			.is_none()
+	);
+	assert_eq!(
+		serialized["authorizationServer"]["clientAuth"]["clientId"],
+		"gateway-at-as"
+	);
+	assert_eq!(serialized["audience"], "https://as.example.com");
+	assert_eq!(serialized["resources"], json!(["https://api.example.com/"]));
+	assert_eq!(serialized["scopes"], json!(["tickets.read"]));
+	assert!(serialized.get("accessTokenScopes").is_none());
+	assert_eq!(
+		serialized["subjectToken"],
+		json!({ "source": { "header": { "name": "x-workload-token" } } })
+	);
+	assert!(serialized.get("cache").is_none());
+}
+
+#[rstest]
+#[case::unset(None, None)]
+#[case::matching(Some(vec!["read".into()]), None)]
+#[case::empty(Some(vec![]), Some(json!([])))]
+#[case::different(Some(vec!["backend.read".into()]), Some(json!(["backend.read"])))]
+fn serializes_workload_authorization_grant_scope_override(
+	#[case] access_token_scopes: Option<Vec<String>>,
+	#[case] expected: Option<serde_json::Value>,
+) {
+	let backend = || Arc::new(SimpleBackendReference::Invalid);
+	let mut config = workload_authorization_grant_config(backend(), backend());
+	config.access_token_scopes = access_token_scopes;
+
+	let serialized = serde_json::to_value(WorkloadAuthorizationGrantAuth::from(config)).unwrap();
+	assert_eq!(serialized.get("accessTokenScopes"), expected.as_ref());
+}
+
+#[rstest]
+#[case::empty_audience(
+	|c: &mut WorkloadAuthorizationGrantAuthConfig| c.audience = String::new(),
+	"workloadAuthorizationGrant audience must not be empty"
+)]
+#[case::wag_subject_token(
+	|c: &mut WorkloadAuthorizationGrantAuthConfig| {
+		c.subject_token = Some(WorkloadAuthorizationGrantSubjectToken {
+			token_type: OAuthTokenType::Wag,
+			..Default::default()
+		})
+	},
+	"subjectToken tokenType wag"
+)]
+#[case::relative_authorization_server_path(
+	|c: &mut WorkloadAuthorizationGrantAuthConfig| c.authorization_server.path = "oauth2/token".into(),
+	"workloadAuthorizationGrant.authorizationServer.path"
+)]
+fn workload_authorization_grant_rejects_invalid_config(
+	#[case] modify: fn(&mut WorkloadAuthorizationGrantAuthConfig),
+	#[case] expected: &str,
+) {
+	let mut config = workload_authorization_grant_config(
+		Arc::new(SimpleBackendReference::Invalid),
+		Arc::new(SimpleBackendReference::Invalid),
+	);
+	modify(&mut config);
+
+	let err = WorkloadAuthorizationGrantAuth::from(config)
+		.validate_load()
+		.expect_err("invalid config should fail");
+	assert!(err.contains(expected), "got: {err}");
+}
+
 #[rstest]
 #[case::default("", OAuthTokenType::IdToken)]
 #[case::access_token(TOKEN_TYPE_ACCESS, OAuthTokenType::AccessToken)]
@@ -2064,6 +2414,30 @@ fn cross_app_access_from_proto_requires_token_endpoint() {
 	.unwrap_err();
 
 	assert!(matches!(err, ProtoError::MissingRequiredField));
+}
+
+#[test]
+fn workload_authorization_grant_registers_cel_expressions() {
+	let auth: WorkloadAuthorizationGrantAuth = serde_json::from_value(json!({
+		"workloadIdentityProvider": {
+			"host": "https://wip.example/token",
+			"additionalParams": {"tenant": "jwt.tenant_id"}
+		},
+		"authorizationServer": {
+			"host": "https://as.example/token",
+			"additionalParams": {"workload": "jwt.sub"}
+		},
+		"audience": "https://as.example",
+		"subjectToken": {"source": {"expression": "request.headers['x-workload-token']"}}
+	}))
+	.unwrap();
+	auth.validate_load().unwrap();
+
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::WorkloadAuthorizationGrant(Box::new(auth)),
+	);
+	// The subject token source and each endpoint's additionalParams.
+	assert_eq!(backend_auth.cel_expressions().count(), 3);
 }
 
 #[rstest]
@@ -2460,6 +2834,14 @@ fn assert_load_err(auth: OAuthTokenExchangeAuth, expected: &str) {
 	},
 	"backendAuth.crossAppAccess"
 )]
+#[case::plain_oauth_wag(
+	OAuthTokenExchangeAuth {
+		requested_token_type: Some(OAuthTokenType::Wag),
+		audiences: vec!["https://as.example".into()],
+		..base_auth(Arc::new(SimpleBackendReference::Invalid))
+	},
+	"backendAuth.workloadAuthorizationGrant"
+)]
 #[case::expression_output_location(
 	OAuthTokenExchangeAuth {
 		authorization_location: AuthorizationLocation::Expression(Arc::new(cel::Expression::new_strict(r#""token""#).unwrap())),
@@ -2558,6 +2940,13 @@ fn private_key_jwt_serialization_omits_unset_optional_headers() {
 		..Default::default()
 	},
 	"only supported by backendAuth.crossAppAccess"
+)]
+#[case::wag_unsupported_over_xds(
+	proto::OAuthTokenExchange {
+		requested_token_type: Some(TOKEN_TYPE_WAG.to_string()),
+		..Default::default()
+	},
+	"only supported by backendAuth.workloadAuthorizationGrant"
 )]
 #[case::invalid_subject_token_type(
 	proto::OAuthTokenExchange {
