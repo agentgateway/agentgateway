@@ -5,9 +5,6 @@ import {
 	ArrowDown,
 	ArrowUp,
 	Braces,
-	Check,
-	ChevronDown,
-	ChevronRight,
 	CornerDownRight,
 	Database,
 	FileOutput,
@@ -16,10 +13,8 @@ import {
 	GitBranch,
 	Plus,
 	ShieldCheck,
-	SlidersHorizontal,
 	Trash2
 } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { CatalogModelSelector } from '@/components/CatalogModelSelector';
@@ -44,6 +39,7 @@ import {
 	Tooltip
 } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
+import { AdvancedStep, SetupStep } from '@/components/SetupStep';
 import {
 	invalidProviderApiKey,
 	isDatabaseConfigResource,
@@ -635,7 +631,7 @@ function ModelEditor(props: {
 		return props.previousId || providerReferenceName(props.initial.provider) ? 3 : 2;
 	});
 	const [singleModelName, setSingleModelName] = useState('');
-	const [advancedOpen, setAdvancedOpen] = useState(false);
+
 	const [reached, setReached] = useState<ModelStepNumber>(step);
 	const incompleteClientCredentials = incompleteOAuthClientCredentials(model.auth);
 	const missingWorkspace =
@@ -991,7 +987,7 @@ function ModelEditor(props: {
 				<UnsupportedInForm supports="either a fixed upstream model or a model transformation" />
 			) : null}
 			<LostFieldsWarning lost={merged.lost} />
-			<ModelStep
+			<SetupStep
 				number={1}
 				title="Provider"
 				open={step === 1}
@@ -1008,8 +1004,8 @@ function ModelEditor(props: {
 				onOpen={() => openStep(1)}
 			>
 				{providerEditor('provider')}
-			</ModelStep>
-			<ModelStep
+			</SetupStep>
+			<SetupStep
 				number={2}
 				title="Connect"
 				open={step === 2}
@@ -1024,8 +1020,8 @@ function ModelEditor(props: {
 						Continue
 					</Button>
 				</div>
-			</ModelStep>
-			<ModelStep
+			</SetupStep>
+			<SetupStep
 				number={3}
 				title="Models"
 				open={step === 3}
@@ -1034,54 +1030,40 @@ function ModelEditor(props: {
 				onOpen={() => openStep(3)}
 			>
 				{modelFields}
-			</ModelStep>
+			</SetupStep>
 			{providerSelected && reached > 2 ? (
-				<section className={advancedOpen ? 'model-step open' : 'model-step'}>
-					<button
-						type="button"
-						className="model-step-header model-advanced-toggle"
-						aria-expanded={advancedOpen}
-						onClick={() => setAdvancedOpen(open => !open)}
-					>
-						<span className="model-step-number">
-							<SlidersHorizontal size={14} />
-						</span>
-						<strong>Advanced</strong>
-						{advancedOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
-					</button>
-					{advancedOpen ? (
-						<div className="model-step-body model-advanced-sections">
-							<ModelMatchesEditor
-								matches={model.matches ?? []}
-								onChange={matches => update({ model: { ...model, matches } })}
-							/>
+				<AdvancedStep>
+					<div className="model-advanced-sections">
+						<ModelMatchesEditor
+							matches={model.matches ?? []}
+							onChange={matches => update({ model: { ...model, matches } })}
+						/>
 
-							<ModelPoliciesInline
-								model={source}
-								help={props.help}
-								transformation={transformation}
-								finalTransformation={finalTransformation}
-								health={health}
-								defaultsText={defaultsText}
-								overridesText={overridesText}
-								requestHeaders={requestHeaders}
-								responseHeaders={responseHeaders}
-								promptCaching={promptCaching}
-								authorization={authorization}
-								authorizationErrors={saveAttempted ? authorizationErrors : {}}
-								setTransformation={value => update({ transformation: value })}
-								setFinalTransformation={value => update({ finalTransformation: value })}
-								setHealth={value => update({ health: value })}
-								setDefaultsText={value => update({ defaultsText: value })}
-								setOverridesText={value => update({ overridesText: value })}
-								setRequestHeaders={value => update({ requestHeaders: value })}
-								setResponseHeaders={value => update({ responseHeaders: value })}
-								setPromptCaching={value => update({ promptCaching: value })}
-								setAuthorization={value => update({ authorization: value })}
-							/>
-						</div>
-					) : null}
-				</section>
+						<ModelPoliciesInline
+							model={source}
+							help={props.help}
+							transformation={transformation}
+							finalTransformation={finalTransformation}
+							health={health}
+							defaultsText={defaultsText}
+							overridesText={overridesText}
+							requestHeaders={requestHeaders}
+							responseHeaders={responseHeaders}
+							promptCaching={promptCaching}
+							authorization={authorization}
+							authorizationErrors={saveAttempted ? authorizationErrors : {}}
+							setTransformation={value => update({ transformation: value })}
+							setFinalTransformation={value => update({ finalTransformation: value })}
+							setHealth={value => update({ health: value })}
+							setDefaultsText={value => update({ defaultsText: value })}
+							setOverridesText={value => update({ overridesText: value })}
+							setRequestHeaders={value => update({ requestHeaders: value })}
+							setResponseHeaders={value => update({ responseHeaders: value })}
+							setPromptCaching={value => update({ promptCaching: value })}
+							setAuthorization={value => update({ authorization: value })}
+						/>
+					</div>
+				</AdvancedStep>
 			) : null}
 
 			{saveAttempted && firstRuleError ? (
@@ -1102,36 +1084,6 @@ function ModelEditor(props: {
 
 type UpstreamModelMode = 'incoming' | 'explicit' | 'strip' | 'custom';
 type ModelStepNumber = 1 | 2 | 3;
-
-function ModelStep(props: {
-	number: ModelStepNumber;
-	title: string;
-	open: boolean;
-	done: boolean;
-	locked?: boolean;
-	summary?: ReactNode;
-	onOpen: () => void;
-	children: ReactNode;
-}) {
-	const folded = !props.open && props.done;
-	return (
-		<section className={['model-step', props.open ? 'open' : null].filter(Boolean).join(' ')}>
-			<div className="model-step-header">
-				<span className={['model-step-number', folded ? 'done' : null].filter(Boolean).join(' ')}>
-					{folded ? <Check size={14} /> : props.number}
-				</span>
-				<h3>{props.title}</h3>
-				{folded ? <span className="model-step-summary">{props.summary}</span> : null}
-				{folded && !props.locked ? (
-					<Button size="small" onClick={props.onOpen}>
-						Edit
-					</Button>
-				) : null}
-			</div>
-			{props.open ? <div className="model-step-body">{props.children}</div> : null}
-		</section>
-	);
-}
 
 function editableAwsSummary(model: LlmModel) {
 	return canonicalProviderName(providerLabel(model.provider)) === 'bedrock'

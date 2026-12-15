@@ -1,6 +1,8 @@
 import { Button } from 'antd';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { type ReactNode, useRef, useState } from 'react';
+
+import { StepFields } from '@/components/Primitives';
 
 export function PolicySection(props: {
 	icon: ReactNode;
@@ -122,14 +124,25 @@ export function AdvancedSettingPanel(props: {
 }
 
 export function PolicySteps(props: {
+	keepMounted?: boolean;
+	guided?: boolean;
 	active: number | null;
 	onChange: (index: number | null) => void;
 	steps: { title: string; summary?: string; content: ReactNode }[];
 }) {
+	const [completed, setCompleted] = useState<number[]>([]);
+	const headers = useRef<(HTMLButtonElement | null)[]>([]);
+	function advance(index: number) {
+		const next = index + 1 < props.steps.length ? index + 1 : null;
+		setCompleted(current => [...current.filter(n => n !== next && n !== index), index]);
+		props.onChange(next);
+		requestAnimationFrame(() => headers.current[next ?? index]?.focus());
+	}
 	return (
 		<div className="policy-steps">
 			{props.steps.map(({ title, summary, content }, index) => {
 				const open = props.active === index;
+				const done = completed.includes(index);
 				return (
 					<section
 						key={title}
@@ -140,16 +153,39 @@ export function PolicySteps(props: {
 							type="button"
 							className="model-step-header model-advanced-toggle"
 							aria-expanded={open}
-							onClick={() => props.onChange(open ? null : index)}
+							ref={el => {
+								headers.current[index] = el;
+							}}
+							onClick={() => {
+								if (done) setCompleted(current => current.filter(n => n !== index));
+								props.onChange(open ? null : index);
+							}}
 						>
-							<span className="model-step-number" aria-hidden="true">
-								{index + 1}
+							<span
+								className={done ? 'model-step-number done' : 'model-step-number'}
+								aria-hidden="true"
+							>
+								{done ? <Check size={14} /> : index + 1}
 							</span>
 							<strong>{title}</strong>
+							{done && <span className="visually-hidden">Completed</span>}
 							{!open && summary && <span className="model-step-summary">{summary}</span>}
 							{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
 						</button>
-						{open && <div className="model-step-body policy-form-section-body">{content}</div>}
+						{(open || props.keepMounted) && (
+							<div hidden={!open} className="model-step-body policy-form-section-body">
+								{props.guided ? (
+									<StepFields
+										last={index === props.steps.length - 1}
+										onComplete={() => advance(index)}
+									>
+										{content}
+									</StepFields>
+								) : (
+									content
+								)}
+							</div>
+						)}
 					</section>
 				);
 			})}

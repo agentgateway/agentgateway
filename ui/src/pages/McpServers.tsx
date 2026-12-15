@@ -4,7 +4,6 @@ import {
 	FileCode2,
 	Globe,
 	Info,
-	KeyRound,
 	Pencil,
 	Plus,
 	RadioTower,
@@ -39,6 +38,7 @@ import {
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
+import { AdvancedStep, SetupStep } from '@/components/SetupStep';
 import { makeEmptyMcpTarget, mcpSettingsFields } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import {
@@ -54,7 +54,8 @@ import {
 	type AuthKind,
 	BackendAuthFields,
 	backendAuthDraft,
-	backendAuthDraftValue
+	backendAuthDraftValue,
+	backendAuthLabel
 } from '@/policies/backendAuth';
 import { OptionCheckbox } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection, PolicySection } from '@/policies/PolicyLayout';
@@ -105,6 +106,7 @@ const mcpAuthMethods: AuthKind[] = [
 	'passthrough',
 	'key',
 	'oauthTokenExchange',
+	'oauthClientCredentials',
 	'crossAppAccess',
 	'jwtSign',
 	'aws',
@@ -906,6 +908,8 @@ function McpServerEditor(props: {
 	onSave: (value: McpTargetResource, previousId?: string) => void;
 }) {
 	const [form, setForm] = useState(() => formFrom(props.initial));
+	const [authOpen, setAuthOpen] = useState(false);
+	const [visitedAuth, setVisitedAuth] = useState(Boolean(props.previousId));
 	const [initialForm] = useState(form);
 	const [endpointText, setEndpointText] = useState(props.initialEndpoint ?? '');
 	// An existing server stays where it is until the endpoint is edited. Otherwise servers for /mcp
@@ -1033,42 +1037,13 @@ function McpServerEditor(props: {
 		props.onSave(resource, props.previousId);
 	}
 
-	return (
-		<Drawer
-			title={props.previousId ? 'Edit MCP server' : 'Add MCP server'}
-			onClose={props.onCancel}
-			error={props.saveError}
-			raw={{
-				schemaPath: ['$defs', 'LocalMcpTarget'],
-				value: () => target ?? undefined,
-				onChange: value => {
-					setForm(formFrom(value as McpTarget));
-					merged.reset(value);
-				},
-				empty: makeEmptyMcpTarget()
-			}}
-			dirty={
-				JSON.stringify(form) !== JSON.stringify(initialForm) ||
-				endpointText !== (props.initialEndpoint ?? '')
-			}
-			saving={props.saving}
-			footer={requestClose => (
-				<ConfigDiffSaveActions
-					allowHybridWrite={props.allowHybridWrite}
-					diffTitle="MCP server resource diff"
-					saveLabel="Save server"
-					saving={props.saving}
-					onCancel={requestClose}
-					onSave={save}
-					beforeDiff={() => Boolean(validTargetPreview())}
-					resourceDiff={{
-						original: props.previousId ? { ...props.initial, endpoint: props.initialEndpoint } : {},
-						modified: resource
-					}}
-				/>
-			)}
-		>
-			<LostFieldsWarning lost={merged.lost} />
+	const supportsPolicies = kind !== 'stdio' && !backendReference;
+	function openAuth() {
+		setVisitedAuth(true);
+		setAuthOpen(true);
+	}
+	const details = (
+		<div className="policy-form-section-body">
 			<div className="form-grid">
 				<Field
 					label="Server name"
@@ -1268,28 +1243,96 @@ function McpServerEditor(props: {
 					) : null}
 				</>
 			)}
-			{kind === 'stdio' || backendReference ? null : (
-				<PolicySection
-					icon={<KeyRound size={17} />}
-					title="Authentication"
-					description="How the gateway authenticates to this server."
-				>
-					<BackendAuthFields
-						draft={auth}
-						help={props.help}
-						methods={mcpAuthMethods}
-						onChange={next => update({ auth: next })}
-					/>
-				</PolicySection>
-			)}
-			{kind === 'stdio' || backendReference ? null : (
-				<TrafficPolicySection
-					title="Advanced policies"
-					schemaRoot="SimpleLocalBackendPolicies"
-					exclude={editedPolicies}
-					policies={policies as Record<string, unknown> | null | undefined}
-					onChange={value => update({ policies: (value ?? undefined) as McpTarget['policies'] })}
+		</div>
+	);
+	return (
+		<Drawer
+			title={props.previousId ? 'Edit MCP server' : 'Add MCP server'}
+			onClose={props.onCancel}
+			error={props.saveError}
+			raw={{
+				schemaPath: ['$defs', 'LocalMcpTarget'],
+				value: () => target ?? undefined,
+				onChange: value => {
+					setForm(formFrom(value as McpTarget));
+					setAuthOpen(false);
+					merged.reset(value);
+				},
+				empty: makeEmptyMcpTarget()
+			}}
+			dirty={
+				JSON.stringify(form) !== JSON.stringify(initialForm) ||
+				endpointText !== (props.initialEndpoint ?? '')
+			}
+			saving={props.saving}
+			footer={requestClose => (
+				<ConfigDiffSaveActions
+					allowHybridWrite={props.allowHybridWrite}
+					diffTitle="MCP server resource diff"
+					saveLabel="Save server"
+					saving={props.saving}
+					onCancel={requestClose}
+					onSave={save}
+					beforeDiff={() => Boolean(validTargetPreview())}
+					resourceDiff={{
+						original: props.previousId ? { ...props.initial, endpoint: props.initialEndpoint } : {},
+						modified: resource
+					}}
 				/>
+			)}
+		>
+			<LostFieldsWarning lost={merged.lost} />
+			{!supportsPolicies ? (
+				<div className="policy-steps">{details}</div>
+			) : (
+				<div className="policy-steps">
+					<SetupStep
+						number={1}
+						title="Server details"
+						open={!authOpen}
+						done={authOpen}
+						keepMounted
+						summary={name.trim() || url}
+						onOpen={() => setAuthOpen(false)}
+					>
+						{details}
+						<div className="model-step-actions">
+							<Button type="primary" onClick={openAuth}>
+								Continue
+							</Button>
+						</div>
+					</SetupStep>
+					<SetupStep
+						number={2}
+						title="Authentication"
+						open={authOpen}
+						done={visitedAuth || auth.kind !== 'none'}
+						keepMounted
+						summary={backendAuthLabel(auth.kind)}
+						onOpen={openAuth}
+					>
+						<div className="policy-form-section-body">
+							<BackendAuthFields
+								draft={auth}
+								help={props.help}
+								methods={mcpAuthMethods}
+								onChange={next => update({ auth: next })}
+							/>
+						</div>
+					</SetupStep>
+					<AdvancedStep>
+						<TrafficPolicySection
+							inline
+							title="Advanced policies"
+							schemaRoot="SimpleLocalBackendPolicies"
+							exclude={editedPolicies}
+							policies={policies as Record<string, unknown> | null | undefined}
+							onChange={value =>
+								update({ policies: (value ?? undefined) as McpTarget['policies'] })
+							}
+						/>
+					</AdvancedStep>
+				</div>
 			)}
 			{error ? (
 				<StatusBanner state="bad" title="Invalid server">

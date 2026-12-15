@@ -5,8 +5,8 @@ import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/componen
 import { FieldGroup } from '@/components/Primitives';
 import type { JWTValidationOptions, LocalJwtConfig } from '@/gateway-config';
 import {
-	Audiences,
-	audienceValues,
+	AuthList,
+	authListValues,
 	IssuerField,
 	useSigningKeys,
 	ValidationMode
@@ -62,7 +62,7 @@ export function JwtPolicyEditor(props: {
 				mode,
 				location: authorizationLocationToValue(location),
 				issuer,
-				audiences: audienceValues(audiences),
+				audiences: authListValues(audiences),
 				jwks: keys.value
 			}) as JwtPolicy),
 			jwtValidationOptions: {
@@ -108,7 +108,9 @@ export function JwtPolicyEditor(props: {
 									onChange={setIssuer}
 									tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'issuer')}
 								/>
-								<Audiences
+								<AuthList
+									label="Audiences"
+									noun="audience"
 									tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'audiences')}
 									values={audiences}
 									placeholder="api://gateway"

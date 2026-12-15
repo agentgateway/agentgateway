@@ -1,5 +1,6 @@
 import { Input } from 'antd';
 import { Equal, Minus, Plus } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { SourceMenu, type SourceOption } from '@/components/SourcedInput';
 import type { HeaderModifier } from '@/gateway-config';
@@ -98,6 +99,7 @@ export function ExpressionFields(props: {
 	value: TransformationRow[];
 	metadata?: boolean;
 	noun?: string;
+	actions?: ReactNode;
 	plain?: boolean;
 	keyPlaceholder?: string;
 	onChange: (value: TransformationRow[]) => void;
@@ -110,6 +112,7 @@ export function ExpressionFields(props: {
 			empty={['', '']}
 			addLabel={`Add ${noun}`}
 			deleteLabel={`Delete ${noun}`}
+			actions={props.actions}
 			onChange={props.onChange}
 		>
 			{([field, expression], update) => (

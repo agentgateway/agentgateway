@@ -203,24 +203,56 @@ function pathsOverlap(error: string, field: string) {
 	);
 }
 
+// Check just the current step without triggering errors elsewhere in the drawer.
+const StepFieldsContext = createContext<{ missing: Set<symbol>; checked: boolean } | null>(null);
+
+export function StepFields(props: { children: ReactNode; last: boolean; onComplete: () => void }) {
+	const [missing] = useState(() => new Set<symbol>());
+	const [checked, setChecked] = useState(false);
+	return (
+		<StepFieldsContext.Provider value={{ missing, checked }}>
+			{props.children}
+			<div>
+				<Button
+					type="primary"
+					htmlType="button"
+					onClick={() => {
+						if (missing.size) {
+							setChecked(true);
+							return;
+						}
+						setChecked(false);
+						props.onComplete();
+					}}
+				>
+					{props.last ? 'Done' : 'Continue'}
+				</Button>
+			</div>
+		</StepFieldsContext.Provider>
+	);
+}
+
 function useFieldError(path: string | undefined, missing: boolean | undefined) {
 	const context = useContext(FieldErrorsContext);
+	const step = useContext(StepFieldsContext);
 	const [id] = useState(() => Symbol('field'));
 	useLayoutEffect(() => (path && context ? context.register(path) : undefined), [context, path]);
 	useLayoutEffect(() => {
 		if (!context || !missing) return;
 		context.missing.add(id);
+		step?.missing.add(id);
 		return () => {
 			context.missing.delete(id);
+			step?.missing.delete(id);
 		};
-	}, [context, missing, id]);
+	}, [context, step?.missing, missing, id]);
 	if (!context) return { required: false, error: undefined };
 	const errors = context.errors();
 	return {
 		required: missing !== undefined || (path ? schemaRequires(context.schemaPath, path) : false),
 		error:
 			(path ? errors?.find(error => pathsOverlap(error.path, path))?.message : undefined) ??
-			(errors && missing ? 'Required' : undefined)
+			((errors || step?.checked) && missing ? 'Required' : undefined)
 	};
 }
 

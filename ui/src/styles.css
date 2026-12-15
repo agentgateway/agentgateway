@@ -4962,6 +4962,18 @@ textarea {
 	font-size: 13px;
 }
 
+.key-expression {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: start;
+	gap: 8px;
+}
+
+.key-expression .source-menu-button.ant-btn {
+	height: 36px;
+	margin: 0;
+}
+
 .credential-row {
 	display: grid;
 	gap: 8px;
@@ -6812,6 +6824,19 @@ textarea {
 	gap: 8px;
 }
 
+.policy-steps .model-step-body[hidden] {
+	display: none;
+}
+
+.policy-steps .model-step:has(.field.invalid) {
+	border-color: var(--bad);
+}
+
+.policy-steps .model-step:has(.field.invalid) > .model-step-header > .model-step-number {
+	color: white;
+	background: var(--bad);
+}
+
 .policy-steps .model-step:last-child,
 .policy-steps .field {
 	margin-bottom: 0;
@@ -6905,7 +6930,7 @@ textarea {
 	font-weight: 700;
 }
 
-.model-step.open .model-step-number {
+.model-step.open > .model-step-header > .model-step-number {
 	background: var(--primary);
 	color: #fff;
 }

@@ -1,23 +1,32 @@
 import { Input, InputNumber } from 'antd';
-import { SlidersHorizontal } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { EnumSelector } from '@/components/EnumSelector';
+import { InputSuggestions } from '@/components/InputSuggestions';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
+import { AuthList } from '@/policies/AuthenticationFields';
 import {
 	type AuthorizationLocationDraft,
 	authorizationLocationFrom,
 	authorizationLocationToValue,
 	CredentialLocationSetting
 } from '@/policies/AuthorizationLocation';
+import { AuthPairs } from '@/policies/backendAuth/AuthFields';
 import {
 	type SecretDraft,
 	SecretField,
 	secretFrom,
 	secretToValue
 } from '@/policies/backendAuth/common';
-import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
+import {
+	type SigningKeyDraft,
+	SigningKeyFields,
+	signingKeyFrom,
+	signingKeyToValue
+} from '@/policies/backendAuth/SigningKeyFields';
 import { isRecord } from '@/policies/policyUtils';
+import type { TransformationRow } from '@/policies/TransformationFields';
 import type { SchemaHelp } from '@/schemaHelp';
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -59,6 +68,7 @@ export function endpointDraftToValue(draft: EndpointDraft) {
 }
 
 export function EndpointFields(props: {
+	children: ReactNode;
 	value: EndpointDraft;
 	help: SchemaHelp;
 	// The path prefix this endpoint has in the policy, such as `oauthTokenExchange`.
@@ -81,6 +91,7 @@ export function EndpointFields(props: {
 					placeholder="https://idp.example.com/oauth2/token"
 				/>
 			</Field>
+			{props.children}
 			<TrafficPolicySection
 				title="Token endpoint policies"
 				schemaRoot="SimpleLocalBackendPolicies"
@@ -94,18 +105,13 @@ export function EndpointFields(props: {
 // -- Client authentication at the token endpoint --
 
 type ClientAuthMethod = 'none' | 'clientSecretBasic' | 'clientSecretPost' | 'privateKeyJwt';
-const signingAlgs = ['RS256', 'RS384', 'RS512', 'PS256', 'ES256', 'ES384'] as const;
-
 export type ClientAuthDraft = PrivateKeyJwtDraft & {
 	method: ClientAuthMethod;
 	clientId: string;
 	clientSecret: SecretDraft;
 };
 
-export type PrivateKeyJwtDraft = {
-	signingKey: SecretDraft;
-	alg: (typeof signingAlgs)[number];
-	kid: string;
+export type PrivateKeyJwtDraft = SigningKeyDraft & {
 	assertionAudience: string;
 	certificate: SecretDraft;
 	certificateHeader: 'x5c' | 'x5t#S256';
@@ -133,9 +139,7 @@ export function clientAuthDraftFrom(
 export function privateKeyJwtFrom(value: unknown): PrivateKeyJwtDraft {
 	const auth = isRecord(value) ? value : undefined;
 	return {
-		signingKey: secretFrom(auth?.signingKey),
-		alg: signingAlgs.find(alg => alg === auth?.alg) ?? 'RS256',
-		kid: str(auth?.kid),
+		...signingKeyFrom(auth),
 		assertionAudience: str(auth?.assertionAudience),
 		certificate: secretFrom(auth?.certificate),
 		certificateHeader:
@@ -157,9 +161,7 @@ export function clientAuthDraftToValue(draft: ClientAuthDraft) {
 export function privateKeyJwtToValue(draft: PrivateKeyJwtDraft) {
 	const certificate = secretToValue(draft.certificate);
 	return {
-		signingKey: secretToValue(draft.signingKey),
-		alg: draft.alg,
-		kid: draft.kid.trim(),
+		...signingKeyToValue(draft),
 		assertionAudience: draft.assertionAudience.trim(),
 		certificate,
 		certificateHeader: certificate ? draft.certificateHeader : undefined
@@ -223,7 +225,7 @@ export function ClientAuthFields(props: {
 				/>
 			</FieldGroup>
 			{draft.method === 'none' ? null : (
-				<Field label="Client ID" path={`${at}.clientId`}>
+				<Field label="Client ID" missing={!draft.clientId.trim()} path={`${at}.clientId`}>
 					<Input
 						value={draft.clientId}
 						onChange={event => patch({ clientId: event.target.value })}
@@ -259,74 +261,44 @@ export function PrivateKeyJwtFields(props: {
 	const { value: draft, at } = props;
 	const patch = (next: Partial<PrivateKeyJwtDraft>) => props.onChange({ ...draft, ...next });
 	return (
-		<>
-			<SecretField
-				label="Signing key"
-				path={`${at}.signingKey`}
-				value={draft.signingKey}
-				onChange={signingKey => patch({ signingKey })}
-				placeholder={'-----BEGIN PRIVATE KEY-----\n...'}
-				filePlaceholder="/etc/agentgateway/client-key.pem"
-				multiline
-				missing={!secretToValue(draft.signingKey)}
-			/>
-			<CollapsiblePolicySection
-				icon={<SlidersHorizontal size={17} />}
-				className="advanced-signing"
-				title="Advanced signing settings"
-				summary={draft.alg}
-				defaultOpen={Boolean(
-					draft.alg !== 'RS256' ||
-						draft.kid ||
-						draft.assertionAudience ||
-						secretToValue(draft.certificate)
-				)}
-			>
-				<div className="form-grid">
-					<Field label="Algorithm">
-						<EnumSelector
-							ariaLabel="Client assertion algorithm"
-							value={draft.alg}
-							options={signingAlgs.map(alg => ({ value: alg, label: alg }))}
-							onChange={alg => patch({ alg })}
-						/>
-					</Field>
-					<Field label="Key ID" path={`${at}.kid`}>
-						<Input value={draft.kid} onChange={event => patch({ kid: event.target.value })} />
-					</Field>
-				</div>
-				<Field label="Assertion audience" path={`${at}.assertionAudience`}>
-					<Input
-						value={draft.assertionAudience}
-						onChange={event => patch({ assertionAudience: event.target.value })}
-						placeholder="https://idp.example.com/oauth2/token"
-					/>
-				</Field>
-				<SecretField
-					label="Certificate"
-					path={`${at}.certificate`}
-					hint="PEM certificate chain, leaf first."
-					value={draft.certificate}
-					onChange={certificate => patch({ certificate })}
-					placeholder={'-----BEGIN CERTIFICATE-----\n...'}
-					filePlaceholder="/etc/agentgateway/client-cert.pem"
-					multiline
+		<SigningKeyFields
+			value={draft}
+			at={at}
+			filePlaceholder="/etc/agentgateway/client-key.pem"
+			showAdvanced={Boolean(draft.assertionAudience || secretToValue(draft.certificate))}
+			onChange={patch}
+		>
+			<Field label="Assertion audience" path={`${at}.assertionAudience`}>
+				<Input
+					value={draft.assertionAudience}
+					onChange={event => patch({ assertionAudience: event.target.value })}
+					placeholder="https://idp.example.com/oauth2/token"
 				/>
-				{secretToValue(draft.certificate) ? (
-					<FieldGroup label="Certificate header">
-						<SegmentedControl<PrivateKeyJwtDraft['certificateHeader']>
-							ariaLabel="Certificate header"
-							value={draft.certificateHeader}
-							options={[
-								{ value: 'x5c', label: 'x5c', description: 'Certificate chain' },
-								{ value: 'x5t#S256', label: 'x5t#S256', description: 'Thumbprint' }
-							]}
-							onChange={certificateHeader => patch({ certificateHeader })}
-						/>
-					</FieldGroup>
-				) : null}
-			</CollapsiblePolicySection>
-		</>
+			</Field>
+			<SecretField
+				label="Certificate"
+				path={`${at}.certificate`}
+				hint="PEM certificate chain, leaf first."
+				value={draft.certificate}
+				onChange={certificate => patch({ certificate })}
+				placeholder={'-----BEGIN CERTIFICATE-----\n...'}
+				filePlaceholder="/etc/agentgateway/client-cert.pem"
+				multiline
+			/>
+			{secretToValue(draft.certificate) ? (
+				<FieldGroup label="Certificate header">
+					<SegmentedControl<PrivateKeyJwtDraft['certificateHeader']>
+						ariaLabel="Certificate header"
+						value={draft.certificateHeader}
+						options={[
+							{ value: 'x5c', label: 'x5c', description: 'Certificate chain' },
+							{ value: 'x5t#S256', label: 'x5t#S256', description: 'Thumbprint' }
+						]}
+						onChange={certificateHeader => patch({ certificateHeader })}
+					/>
+				</FieldGroup>
+			) : null}
+		</SigningKeyFields>
 	);
 }
 
@@ -349,6 +321,12 @@ export function tokenSourceDraftToValue(draft: TokenSourceDraft) {
 	});
 }
 
+const tokenTypeSuggestions = [
+	{ label: 'ID token', value: 'urn:ietf:params:oauth:token-type:id_token' },
+	{ label: 'Access token', value: 'urn:ietf:params:oauth:token-type:access_token' },
+	{ label: 'JWT', value: 'urn:ietf:params:oauth:token-type:jwt' }
+];
+
 export function TokenSourceFields(props: {
 	label: string;
 	tooltip?: string;
@@ -361,22 +339,36 @@ export function TokenSourceFields(props: {
 }) {
 	const patch = (next: Partial<TokenSourceDraft>) => props.onChange({ ...props.value, ...next });
 	return (
-		<FieldGroup label={props.label} tooltip={props.tooltip}>
+		<>
 			<CredentialLocationSetting
+				title={props.label}
 				value={props.value.source}
 				help={props.help}
 				defaultDescription={props.defaultDescription}
 				description="Override where the token is read from."
 				onChange={source => patch({ source })}
 			/>
-			<Field label="Token type" tooltip={props.tokenTypeTooltip}>
-				<Input
-					value={props.value.tokenType}
-					onChange={event => patch({ tokenType: event.target.value })}
-					placeholder={props.tokenTypePlaceholder}
-				/>
+			<Field label={`${props.label} type`} tooltip={props.tokenTypeTooltip ?? props.tooltip}>
+				{(id, describedBy, invalid) => (
+					<>
+						<Input
+							id={id}
+							aria-describedby={describedBy}
+							aria-invalid={invalid}
+							value={props.value.tokenType}
+							onChange={event => patch({ tokenType: event.target.value })}
+							placeholder={props.tokenTypePlaceholder}
+						/>
+						<InputSuggestions
+							inline
+							label={`${props.label} type presets`}
+							suggestions={tokenTypeSuggestions}
+							onPick={tokenType => patch({ tokenType })}
+						/>
+					</>
+				)}
 			</Field>
-		</FieldGroup>
+		</>
 	);
 }
 
@@ -428,5 +420,55 @@ export function CacheFields(props: {
 				/>
 			</Field>
 		</div>
+	);
+}
+
+export function TokenRequestFields(props: {
+	value: {
+		scopes: string[];
+		audiences: string[];
+		resources: string[];
+		additionalParams: TransformationRow[];
+	};
+	tip: (field: string) => string | undefined;
+	children?: ReactNode;
+	onChange: (changes: Partial<typeof props.value>) => void;
+}) {
+	const { value: draft, tip, onChange: patch } = props;
+	return (
+		<>
+			<AuthList
+				label="Scopes"
+				noun="scope"
+				tooltip={tip('scopes')}
+				values={draft.scopes}
+				placeholder="read:data"
+				onChange={scopes => patch({ scopes })}
+			/>
+			<AuthList
+				label="Audiences"
+				noun="audience"
+				tooltip={tip('audiences')}
+				values={draft.audiences}
+				placeholder="https://api.example.com"
+				onChange={audiences => patch({ audiences })}
+			/>
+			<AuthList
+				label="Resources"
+				noun="resource"
+				tooltip={tip('resources')}
+				values={draft.resources}
+				placeholder="https://api.example.com/v1"
+				onChange={resources => patch({ resources })}
+			/>
+			{props.children}
+			<AuthPairs
+				label="Additional parameters"
+				noun="parameter"
+				tooltip={tip('additionalParams')}
+				value={draft.additionalParams}
+				onChange={additionalParams => patch({ additionalParams })}
+			/>
+		</>
 	);
 }

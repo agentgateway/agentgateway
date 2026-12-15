@@ -6,8 +6,8 @@ import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup, StatusBanner } from '@/components/Primitives';
 import type { LocalMcpAuthentication } from '@/gateway-config';
 import {
-	Audiences,
-	audienceValues,
+	AuthList,
+	authListValues,
 	IssuerField,
 	useSigningKeys,
 	ValidationMode
@@ -44,7 +44,7 @@ export function McpAuthenticationPolicyEditor(props: {
 		return cleanEmpty({
 			mode,
 			issuer: issuer.trim(),
-			audiences: audienceValues(audiences),
+			audiences: authListValues(audiences),
 			clientId: clientId.trim() || null,
 			jwks: keys.value,
 			resourceMetadata: resourceMetadata.trim() ? parseYamlText(resourceMetadata) : {}
@@ -112,7 +112,9 @@ export function McpAuthenticationPolicyEditor(props: {
 										'issuer'
 									)}
 								/>
-								<Audiences
+								<AuthList
+									label="Audiences"
+									noun="audience"
 									tooltip={props.help.field<LocalMcpAuthentication>(
 										'LocalMcpAuthentication',
 										'audiences'

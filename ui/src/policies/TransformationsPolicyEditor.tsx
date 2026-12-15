@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { FieldGroup, StatusBanner } from '@/components/Primitives';
-import type { LocalTransform } from '@/gateway-config';
+import type { HeaderModifier, LocalTransform } from '@/gateway-config';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import {
 	buildHeaderModifier,
@@ -15,6 +15,38 @@ import {
 } from '@/policies/TransformationFields';
 import type { TransformationDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
+
+export function HeaderPolicyEditor(props: {
+	formId?: string;
+	direction: 'request' | 'response';
+	headers?: HeaderModifier | null;
+	onSave: (value: HeaderModifier | null) => void;
+}) {
+	const [rows, setRows] = useState(() => headerRows(props.headers));
+	const [submitted, setSubmitted] = useState(false);
+	const errors: string[] = [];
+	const headers = buildHeaderModifier(rows, props.direction, errors);
+	const merged = useMergedEdits(props.headers, headers);
+	return (
+		<form
+			id={props.formId}
+			className="policy-editor-stack"
+			onSubmit={event => {
+				event.preventDefault();
+				setSubmitted(true);
+				if (!errors.length) props.onSave(merged.value);
+			}}
+		>
+			<LostFieldsWarning lost={merged.lost} />
+			<HeaderModifierEditor value={rows} onChange={setRows} />
+			{submitted && errors.length > 0 && (
+				<StatusBanner state="bad" title="Invalid header">
+					{errors[0]}
+				</StatusBanner>
+			)}
+		</form>
+	);
+}
 
 function transformForm(value?: LocalTransform | null) {
 	return {

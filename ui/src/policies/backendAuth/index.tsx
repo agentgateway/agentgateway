@@ -206,6 +206,10 @@ const noneOption: Omit<EnumSelectorOption<AuthKind>, 'description'> & { descript
 	icon: <Ban size={16} />
 };
 
+export function backendAuthLabel(kind: AuthKind) {
+	return kindOptions.find(option => option.value === kind)?.label ?? noneOption.label;
+}
+
 export function BackendAuthPolicyEditor(props: {
 	formId?: string;
 	backendAuth: BackendAuth | null | undefined;
@@ -305,17 +309,17 @@ export function BackendAuthFields(props: {
 	const options = offered.map(option => ({
 		...option,
 		description:
-			option.description ?? firstSentence(props.help.variant('BackendAuth', option.value))
+			option.description ??
+			firstSentence(
+				option.value in methodDefinitions
+					? plainDescription(
+							props.help.definition(
+								methodDefinitions[option.value as keyof typeof methodDefinitions]
+							) ?? ''
+						)
+					: props.help.variant('BackendAuth', option.value)
+			)
 	}));
-	const overview =
-		kind === 'raw' || kind === 'none'
-			? undefined
-			: kind in methodDefinitions
-				? plainDescription(
-						props.help.definition(methodDefinitions[kind as keyof typeof methodDefinitions]) ?? ''
-					)
-				: firstSentence(props.help.variant('BackendAuth', kind));
-
 	return (
 		<>
 			<FieldGroup
@@ -324,7 +328,9 @@ export function BackendAuthFields(props: {
 					'BackendAuth',
 					'Select how the gateway authenticates to the backend.'
 				)}
-				hint={overview}
+				hint={
+					kind === 'copilot' ? firstSentence(props.help.variant('BackendAuth', kind)) : undefined
+				}
 			>
 				<EnumSelector
 					ariaLabel="Auth method"

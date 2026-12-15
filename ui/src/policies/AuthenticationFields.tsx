@@ -84,29 +84,32 @@ export function ValidationMode(
 	);
 }
 
-export function audienceValues(values: string[]) {
+export function authListValues(values: string[]) {
 	return [...new Set(values.map(value => value.trim()).filter(Boolean))];
 }
 
-export function Audiences(props: {
+export function AuthList(props: {
+	label: string;
+	noun: string;
+	hint?: string;
 	values: string[];
 	placeholder: string;
 	tooltip?: string;
 	onChange: (values: string[]) => void;
 }) {
 	return (
-		<FieldGroup label="Audiences" tooltip={props.tooltip}>
+		<FieldGroup label={props.label} tooltip={props.tooltip} hint={props.hint}>
 			<InlineRows
 				value={props.values}
 				empty=""
-				addLabel="Add audience"
-				deleteLabel="Remove audience"
+				addLabel={`Add ${props.noun}`}
+				deleteLabel={`Remove ${props.noun}`}
 				rowClass={() => 'policy-field-row single'}
 				onChange={props.onChange}
 			>
 				{(value, update) => (
 					<Input
-						aria-label="Audience"
+						aria-label={props.noun[0].toUpperCase() + props.noun.slice(1)}
 						value={value}
 						placeholder={props.placeholder}
 						onChange={event => update(event.target.value)}
