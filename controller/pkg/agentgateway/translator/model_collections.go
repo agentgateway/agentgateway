@@ -115,13 +115,19 @@ func extractModelAncestorBackends(ctx RouteContext, model *agentgateway.Agentgat
 		if custom := concrete.Spec.Custom; custom != nil && custom.BackendRef != nil {
 			backends.Insert(backendRefToTypedNamespacedName(concrete.Namespace, custom.BackendRef))
 		}
+		add := func(ref gwv1.BackendObjectReference) {
+			collectBackendRef(concrete, ref)
+		}
 		if policies := modelBackendPolicy(concrete.Spec.Policies); policies != nil {
-			plugins.BackendReferencesFromBackendPolicy(policies, func(ref gwv1.BackendObjectReference) {
-				collectBackendRef(concrete, ref)
-			})
+			plugins.BackendReferencesFromBackendPolicy(policies, add)
+		}
+		if source, ok := ctx.modelSource(modelGVK(concrete).GroupKind()); ok && source.BackendReferences != nil {
+			source.BackendReferences(ctx.Krt, concrete, add)
 		}
 	}
-	collectConcreteModelBackends(model)
+	if model.Spec.Provider != nil {
+		collectConcreteModelBackends(model)
+	}
 
 	if vm := model.Spec.VirtualModel; vm != nil && vm.Callout != nil && vm.Callout.BackendRef != nil {
 		collectBackendRef(model, *vm.Callout.BackendRef)
@@ -723,6 +729,13 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 	inlinePolicies, err := translateModelPolicies(ctx, owner)
 	if err != nil {
 		return nil, err
+	}
+	if source, ok := ctx.modelSource(modelGVK(owner).GroupKind()); ok && source.Policies != nil {
+		extra, err := source.Policies(modelPolicyCtx(ctx, owner), owner)
+		if err != nil {
+			return nil, err
+		}
+		inlinePolicies = append(inlinePolicies, extra...)
 	}
 	provider := &api.AIBackend_Provider{Name: providerName, InlinePolicies: inlinePolicies}
 	if model.BaseURL != nil {
