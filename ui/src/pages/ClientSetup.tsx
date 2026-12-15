@@ -17,6 +17,7 @@ import windsurfIcon from '@/assets/windsurf.svg';
 import { claudeSubscriptionWarning } from '@/claudeSubscription';
 import { CopyButton } from '@/components/CopyButton';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
+import { FlowBanner } from '@/components/NextSteps';
 import {
 	Dropdown,
 	Field,
@@ -172,6 +173,7 @@ export function ClientSetupPage() {
 				title="Client Setup"
 				description="Generate connection settings and snippets for LLM clients."
 			/>
+			<FlowBanner />
 			{configDataError ? (
 				<StatusBanner state="bad" title="Configuration API unavailable">
 					{configDataError.message}
