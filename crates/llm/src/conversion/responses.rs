@@ -229,7 +229,7 @@ pub mod from_messages {
 		let finish_reasons = types::responses::typed_finish_reason(&resp).map(|r| vec![r]);
 		let mut dropped = ir::Drops::logged("responses reply fields not sent to messages");
 		let reply = resp.into_ir(&mut dropped)?;
-		let options = ir::messages::write::ReplyOptions {
+		let options = ir::messages::ReplyOptions {
 			keep_unparsed_tool_input: true,
 		};
 		let Ok(response) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));

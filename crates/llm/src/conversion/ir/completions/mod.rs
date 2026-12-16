@@ -8,11 +8,12 @@ use serde_json::Value;
 use crate::conversion::ir::{self, Speed};
 use crate::types::completions::typed as completions;
 
-pub mod decode;
-pub mod parse;
-pub mod render;
-pub mod write;
+mod decode;
+mod parse;
+mod render;
+mod write;
 
+pub use render::RequestOptions;
 pub use write::write_service_tier;
 
 /// The stop sequence an engine reports on a buffered or streamed choice, if any:

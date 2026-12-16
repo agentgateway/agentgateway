@@ -10,7 +10,7 @@ use crate::conversion::bedrock::helpers::{
 	self, insert_cache_point_on_retained_prefix, maybe_insert_cache_point,
 };
 use crate::conversion::bedrock::{BedrockToolNameMap, CanonicalImage};
-use crate::conversion::ir::messages::render::write_effort;
+use crate::conversion::ir::messages::write_effort;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
 	Location, OutputFormat, Part, Reasoning, ReasoningMode, Role, Side, Source, TextPart, Tool,

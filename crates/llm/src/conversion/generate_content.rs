@@ -319,9 +319,9 @@ pub mod from_completions {
 	fn extras(
 		req: &types::completions::Request,
 		thinking_config: Option<generate_content::ThinkingConfig>,
-	) -> ir::generate_content::render::Extras {
+	) -> ir::generate_content::Extras {
 		let field = |first: &str, second: &str| req.rest.get(first).or_else(|| req.rest.get(second));
-		ir::generate_content::render::Extras {
+		ir::generate_content::Extras {
 			frequency_penalty: req.frequency_penalty,
 			presence_penalty: req.presence_penalty,
 			seed: req.seed,
@@ -388,7 +388,7 @@ pub mod from_completions {
 		if named.contains('/') {
 			return Some(named.to_string());
 		}
-		ir::generate_content::render::extension_media_type(named).map(str::to_string)
+		ir::generate_content::extension_media_type(named).map(str::to_string)
 	}
 
 	/// Calls keep their full IDs, signature included, so calls that share a base ID keep their own

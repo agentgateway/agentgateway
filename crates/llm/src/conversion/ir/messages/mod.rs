@@ -3,12 +3,13 @@
 use crate::conversion::ir::{self, Speed};
 use crate::types::messages::typed as messages;
 
-pub mod decode;
-pub mod parse;
-pub mod render;
-pub mod write;
+mod decode;
+mod parse;
+mod render;
+mod write;
 
-pub use write::write_stop_reason;
+pub(in crate::conversion::ir) use render::write_effort;
+pub use write::{ReplyOptions, write_stop_reason};
 
 impl From<messages::ThinkingEffort> for ir::Effort {
 	fn from(effort: messages::ThinkingEffort) -> Self {

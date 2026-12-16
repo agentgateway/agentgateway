@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::json;
 
 use crate::AIError;
-use crate::conversion::ir::completions::render::RequestOptions;
+use crate::conversion::ir::completions::RequestOptions;
 use crate::conversion::ir::{
 	DropReason, Drops, ReadIntoIr, Request, Tool, ToolChoice, WriteFromIr,
 };

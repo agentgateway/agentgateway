@@ -234,10 +234,7 @@ fn records_responses_to_completions_request_drops() {
 	let request = request.into_ir(&mut dropped).expect("reads");
 	types::completions::typed::Request::from_ir(
 		request,
-		(
-			ir::completions::render::RequestOptions::default(),
-			&mut dropped,
-		),
+		(ir::completions::RequestOptions::default(), &mut dropped),
 	)
 	.expect("writes");
 	assert_eq!(
@@ -269,7 +266,7 @@ fn records_messages_to_bedrock_request_drops() {
 	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
 	types::bedrock::ConverseRequest::from_ir(
 		request,
-		ir::bedrock::render::RequestContext {
+		ir::bedrock::RequestContext {
 			provider: &provider,
 			headers: None,
 			catalog: None,
@@ -938,7 +935,7 @@ fn completions_to_bedrock(request: Value) -> (Value, Vec<Dropped>) {
 	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
 	let request = types::bedrock::ConverseRequest::from_ir(
 		request,
-		ir::bedrock::render::RequestContext {
+		ir::bedrock::RequestContext {
 			provider: &provider,
 			headers: None,
 			catalog: None,
@@ -971,10 +968,7 @@ fn messages_to_completions(
 	let request = request.into_ir(&mut dropped)?;
 	let request = types::completions::typed::Request::from_ir(
 		request,
-		(
-			ir::completions::render::RequestOptions::default(),
-			&mut dropped,
-		),
+		(ir::completions::RequestOptions::default(), &mut dropped),
 	)?;
 	Ok((request, dropped.list))
 }
@@ -1068,10 +1062,8 @@ fn drops_completions_legacy_function_call() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(
-		reply,
-		(ir::messages::write::ReplyOptions::default(), &mut dropped),
-	);
+	let Ok(response) =
+		MessagesResponse::from_ir(reply, (ir::messages::ReplyOptions::default(), &mut dropped));
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");
@@ -1123,10 +1115,8 @@ fn reads_tool_arguments(
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(
-		reply,
-		(ir::messages::write::ReplyOptions::default(), &mut dropped),
-	);
+	let Ok(response) =
+		MessagesResponse::from_ir(reply, (ir::messages::ReplyOptions::default(), &mut dropped));
 	let wire = serde_json::to_value(response).expect("serializes");
 	let dropped = dropped
 		.list
@@ -1163,10 +1153,8 @@ fn drops_gemini_signature_with_its_tool_call() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(
-		reply,
-		(ir::messages::write::ReplyOptions::default(), &mut dropped),
-	);
+	let Ok(response) =
+		MessagesResponse::from_ir(reply, (ir::messages::ReplyOptions::default(), &mut dropped));
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "max_tokens");
@@ -1202,10 +1190,7 @@ fn returns_gemini_thought_signature_through_completions() {
 	let request = request.into_ir(&mut dropped).expect("reads");
 	let request = types::generate_content::typed::GenerateContentRequest::from_ir(
 		request,
-		(
-			ir::generate_content::render::Extras::default(),
-			&mut dropped,
-		),
+		(ir::generate_content::Extras::default(), &mut dropped),
 	)
 	.expect("writes");
 	let request = serde_json::to_value(request).expect("gemini request serializes");
@@ -1230,10 +1215,8 @@ fn skips_empty_completions_text_and_refusal() {
 	]));
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let Ok(response) = MessagesResponse::from_ir(
-		reply,
-		(ir::messages::write::ReplyOptions::default(), &mut dropped),
-	);
+	let Ok(response) =
+		MessagesResponse::from_ir(reply, (ir::messages::ReplyOptions::default(), &mut dropped));
 	let wire = serde_json::to_value(response).expect("serializes");
 	assert_eq!(wire["content"], json!([]));
 	assert_eq!(wire["stop_reason"], "end_turn");
@@ -1271,7 +1254,7 @@ fn splits_cache_from_input() {
 fn responses_reply_to_messages(reply: responses::Response) -> (MessagesResponse, Vec<Dropped>) {
 	let mut dropped = ir::Drops::new(true);
 	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let options = ir::messages::write::ReplyOptions {
+	let options = ir::messages::ReplyOptions {
 		keep_unparsed_tool_input: true,
 	};
 	let Ok(response) = MessagesResponse::from_ir(reply, (options, &mut dropped));
