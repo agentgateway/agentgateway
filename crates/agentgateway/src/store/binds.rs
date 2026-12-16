@@ -1062,6 +1062,31 @@ impl Store {
 		self.policies_for_target_oldest_first(target).rev()
 	}
 
+	/// Returns policies attached to a listener and its parents, most specific level first
+	/// (listener, ListenerSet listener, ListenerSet, Gateway port, Gateway) and oldest first
+	/// within each level.
+	fn listener_policies_oldest_first<'a>(
+		&'a self,
+		name: &'a ListenerName,
+		port: Option<u16>,
+	) -> impl DoubleEndedIterator<Item = &'a Arc<TargetedPolicy>> {
+		[
+			Some(name.as_listener_target_ref()),
+			name.as_listenerset_listener_target_ref(),
+			name.as_listenerset_target_ref(),
+			port.map(|port| PolicyTargetRef::Gateway {
+				gateway_name: name.gateway_name.as_ref(),
+				gateway_namespace: name.gateway_namespace.as_ref(),
+				listener_name: None,
+				port: Some(port),
+			}),
+			Some(name.as_gateway_target_ref()),
+		]
+		.into_iter()
+		.flatten()
+		.flat_map(move |target| self.policies_for_target_oldest_first(&target))
+	}
+
 	pub fn route_policies(&self, path: &RoutePath<'_>) -> RoutePolicies {
 		let listener_name = &path.listener;
 
@@ -1094,20 +1119,8 @@ impl Store {
 
 		let shared_rules =
 			self
-				.policies_for_target_newest_first(&listener_name.as_gateway_target_ref())
-				.chain(
-					listener_name
-						.as_listenerset_target_ref()
-						.into_iter()
-						.flat_map(|target| self.policies_for_target_newest_first(&target)),
-				)
-				.chain(
-					listener_name
-						.as_listenerset_listener_target_ref()
-						.into_iter()
-						.flat_map(|target| self.policies_for_target_newest_first(&target)),
-				)
-				.chain(self.policies_for_target_newest_first(&listener_name.as_listener_target_ref()))
+				.listener_policies_oldest_first(listener_name, None)
+				.rev()
 				.chain(path.service.into_iter().flat_map(|service| {
 					self.policies_for_target_newest_first(&service.as_policy_target_ref())
 				}))
@@ -1270,60 +1283,59 @@ impl Store {
 		let inline = current
 			.as_deref()
 			.map_or(&listener.inline_policies, |l| &l.inline_policies);
-		// Gateway policy fields use first-writer-wins semantics. Visit policies at each
-		// attachment level oldest first so the oldest policy wins. Listener inline policies
-		// take precedence over policies attached to the listener.
+		// Gateway policy fields are merged with last-writer-wins semantics, walking from the least
+		// specific attachment level to the most specific one, and newest first within each level so
+		// the oldest policy wins. Listener inline policies are applied last.
 		let attached = self
-			.policies_for_target_oldest_first(&name.as_listener_target_ref())
-			.chain(
-				name
-					.as_listenerset_listener_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(
-				name
-					.as_listenerset_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(self.policies_for_target_oldest_first(&name.as_gateway_target_ref()))
-			.filter_map(|p| p.policy.as_traffic_gateway_phase());
-		let rules = inline.iter().chain(attached);
+			.listener_policies_oldest_first(name, None)
+			.rev()
+			.filter_map(|p| {
+				p.policy
+					.as_traffic_gateway_phase()
+					.map(|inner| (p.inheritance, inner))
+			});
+		let rules = attached.chain(inline.iter().map(|p| (PolicyInheritance::Default, p)));
 
 		let mut authz = Vec::new();
+		let mut authz_locked = false;
 		let mut pol = GatewayPolicies::default();
-		for rule in rules {
+		for (inheritance, rule) in rules {
+			let lock_inheritance = inheritance == PolicyInheritance::Override;
 			match rule {
 				TrafficPolicy::CORS(p) => {
-					pol.cors.set_if_unset(p);
+					pol.cors.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Oidc(p) => {
-					pol.oidc.set_if_unset(p);
+					pol.oidc.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::JwtAuth(p) => {
-					pol.jwt.set_if_unset(p);
+					pol.jwt.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::BasicAuth(p) => {
-					pol.basic_auth.set_if_unset(p);
+					pol.basic_auth.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::APIKey(p) => {
-					pol.api_key.set_if_unset(p);
+					pol.api_key.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Budget(p) => {
-					pol.budget.set_if_unset(p);
+					pol.budget.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Authorization(p) => {
-					authz.push(p.clone().0);
+					if !authz_locked {
+						authz.push(p.clone().0);
+						authz_locked = lock_inheritance;
+					}
 				},
 				TrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.set_if_unset(p);
+					pol.ext_authz.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::ExtProc(p) => {
-					pol.ext_proc.set_if_unset(p);
+					pol.ext_proc.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Transformation(p) => {
-					pol.transformation.set_if_unset(p);
+					pol
+						.transformation
+						.merge_with_inheritance(p, lock_inheritance);
 				},
 				other => {
 					warn!("unexpected gateway policy: {:?}", other);
@@ -1426,24 +1438,22 @@ impl Store {
 				.extend(self.policies_for_target_oldest_first(&route.as_route_target_ref()));
 		}
 
-		// Route chain (child->parent) > SubBackend > Backend/Service > Gateway
-		let rules =
-			route_based_policies
-				.into_iter()
-				.chain(sub_backend.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
-				}))
-				.chain(backend.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
-				}))
-				.chain(gateway.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&target.as_listener_target_ref())
-				}))
-				.chain(gateway.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&target.as_gateway_target_ref())
-				}))
-				.unique_by(|policy| policy.key.clone())
-				.filter_map(|p| p.policy.as_backend());
+		// Route chain (child->parent) > SubBackend > Backend/Service > Listener and its parents
+		let rules = route_based_policies
+			.into_iter()
+			.chain(sub_backend.into_iter().flat_map(|target| {
+				self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
+			}))
+			.chain(backend.into_iter().flat_map(|target| {
+				self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
+			}))
+			.chain(
+				gateway
+					.into_iter()
+					.flat_map(|name| self.listener_policies_oldest_first(name, None)),
+			)
+			.unique_by(|policy| policy.key.clone())
+			.filter_map(|p| p.policy.as_backend());
 		let rules = inline_policies
 			.iter()
 			.rev()
@@ -1611,34 +1621,10 @@ impl Store {
 		port: Option<u16>,
 		service: Option<PolicyTargetRef>,
 	) -> FrontendPolices {
-		let gateway_port = port.map(|port| PolicyTargetRef::Gateway {
-			gateway_name: name.gateway_name.as_ref(),
-			gateway_namespace: name.gateway_namespace.as_ref(),
-			listener_name: None,
-			port: Some(port),
-		});
 		let rules = service
 			.into_iter()
 			.flat_map(|target| self.policies_for_target_oldest_first(&target))
-			.chain(self.policies_for_target_oldest_first(&name.as_listener_target_ref()))
-			.chain(
-				name
-					.as_listenerset_listener_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(
-				name
-					.as_listenerset_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(
-				gateway_port
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(self.policies_for_target_oldest_first(&name.as_gateway_target_ref()))
+			.chain(self.listener_policies_oldest_first(name, port))
 			.filter_map(|p| p.policy.as_frontend());
 		let mut pol = FrontendPolices::default();
 		rules.for_each(|r| pol.set_if_empty(r));
@@ -4243,6 +4229,126 @@ mod tests {
 
 		assert_eq!(selected_timeout(&listener_a), Some(section_timeout));
 		assert_eq!(selected_timeout(&listener_b), Some(set_timeout));
+	}
+
+	#[test]
+	fn backend_policies_include_listenerset_targets() {
+		let mut store = Store::default();
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("listenerset-authz"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::ListenerSet(ListenerSetTarget {
+				name: strng::new("my-ls"),
+				namespace: strng::new("default"),
+				section: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(BackendTrafficPolicy::Authorization(
+				crate::types::agent::Authorization(Arc::new(crate::http::authorization::RuleSet::new(
+					crate::http::authorization::PolicySet::new(
+						vec![Arc::new(cel::Expression::new_strict("true").unwrap())],
+						vec![],
+						vec![],
+					),
+				))),
+			)),
+		});
+		let in_set = ListenerName {
+			listener_set: Some(ResourceName::new(
+				strng::new("my-ls"),
+				strng::new("default"),
+			)),
+			..listener()
+		};
+		let authorization = |listener| {
+			store
+				.backend_policies(
+					BackendTargetRef::Backend {
+						name: "test-backend",
+						namespace: "test-ns",
+						section: None,
+						kind: None,
+					},
+					&[],
+					Some(RoutePath {
+						listener,
+						service: None,
+						routes: vec![],
+						route_inlines: vec![],
+					}),
+				)
+				.authorization
+				.as_ref()
+				.is_some()
+		};
+
+		assert!(authorization(&in_set));
+		assert!(!authorization(&listener()));
+	}
+
+	#[test]
+	fn gateway_policies_honor_override_inheritance() {
+		let mut store = Store::default();
+		let name = ListenerName {
+			listener_set: Some(ResourceName::new(
+				strng::new("my-ls"),
+				strng::new("default"),
+			)),
+			..listener()
+		};
+		let mut insert = |key: &str, target, inheritance, mode| {
+			store.insert_policy(TargetedPolicy {
+				key: strng::new(key),
+				name: None,
+				creation_timestamp: 0,
+				target,
+				inheritance,
+				policy: (
+					TrafficPolicy::APIKey(RequestPolicy::single(http::apikey::APIKeyAuthentication {
+						users: Default::default(),
+						mode,
+						location: Default::default(),
+					})),
+					agent::PolicyPhase::Gateway,
+				)
+					.into(),
+			});
+		};
+		insert(
+			"gateway",
+			PolicyTarget::Gateway(ListenerTarget {
+				gateway_name: name.gateway_name.clone(),
+				gateway_namespace: name.gateway_namespace.clone(),
+				listener_name: None,
+				port: None,
+			}),
+			PolicyInheritance::Override,
+			http::apikey::Mode::Strict,
+		);
+		insert(
+			"listenerset",
+			PolicyTarget::ListenerSet(ListenerSetTarget {
+				name: strng::new("my-ls"),
+				namespace: strng::new("default"),
+				section: None,
+			}),
+			PolicyInheritance::Default,
+			http::apikey::Mode::Optional,
+		);
+
+		let pol = store.gateway_policies(
+			&strng::literal!("8080/ns/gw"),
+			&Listener {
+				name,
+				..Default::default()
+			},
+		);
+		let selected = pol
+			.api_key
+			.select("apiKey", &request_for_policy_selection())
+			.unwrap();
+		assert!(selected.mode == http::apikey::Mode::Strict);
 	}
 
 	#[test]
