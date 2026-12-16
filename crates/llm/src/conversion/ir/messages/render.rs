@@ -399,9 +399,9 @@ impl Writer<'_> {
 				} => {
 					// Messages requires tool inputs to be JSON objects.
 					let input = if custom {
-						json!({ "input": arguments })
+						json!({ "input": arguments.into_text() })
 					} else {
-						match conversion::tool_arguments_to_input(&arguments) {
+						match arguments.to_json() {
 							input @ Value::Object(_) => input,
 							_ => {
 								self.dropped.unsupported(|| format!("{location}.arguments"));

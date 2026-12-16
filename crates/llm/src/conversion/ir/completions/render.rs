@@ -513,9 +513,9 @@ impl Writer<'_> {
 					}
 					// A custom call goes out as a function call, whose arguments must be JSON.
 					let arguments = if custom {
-						serde_json::Value::String(arguments).to_string()
+						serde_json::Value::String(arguments.into_text()).to_string()
 					} else {
-						arguments
+						arguments.into_text()
 					};
 					tool_calls.push(completions::MessageToolCall {
 						id,

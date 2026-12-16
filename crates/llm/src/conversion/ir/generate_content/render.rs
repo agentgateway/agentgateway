@@ -454,10 +454,10 @@ impl Writer<'_> {
 					cache,
 				} => {
 					self.drop_cache(cache.as_ref(), path);
-					let args = match serde_json::from_str::<Value>(&arguments) {
+					let args = match serde_json::from_str::<Value>(arguments.as_str()) {
 						Ok(args @ Value::Object(_)) => args,
 						_ => {
-							if !arguments.trim().is_empty() {
+							if !arguments.as_str().trim().is_empty() {
 								self.dropped.unsupported(|| format!("{location}.arguments"));
 							}
 							json!({})

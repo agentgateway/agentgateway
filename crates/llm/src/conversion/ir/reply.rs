@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use serde_json::Value;
-
-use super::Speed;
+use super::{Speed, ToolArguments};
 
 /// Information from request rendering needed to interpret the provider's reply.
 #[derive(Clone, Debug, Default)]
@@ -67,39 +65,6 @@ pub enum ReplyPart {
 		name: String,
 		arguments: ToolArguments,
 	},
-}
-
-/// Tool-call arguments as the provider sent them, which may be cut off by the token limit or not
-/// JSON at all. Each writer takes the form its API allows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolArguments(String);
-
-impl From<String> for ToolArguments {
-	fn from(arguments: String) -> Self {
-		Self(arguments)
-	}
-}
-
-impl ToolArguments {
-	pub fn as_str(&self) -> &str {
-		&self.0
-	}
-
-	pub fn into_text(self) -> String {
-		self.0
-	}
-
-	/// The arguments as an object; empty or `null` arguments mean no input.
-	pub fn to_object(&self) -> Option<Value> {
-		if self.0.trim().is_empty() {
-			return Some(Value::Object(serde_json::Map::new()));
-		}
-		match serde_json::from_str::<Value>(&self.0).ok()? {
-			Value::Null => Some(Value::Object(serde_json::Map::new())),
-			input @ Value::Object(_) => Some(input),
-			_ => None,
-		}
-	}
 }
 
 /// A web page the reply text cites.

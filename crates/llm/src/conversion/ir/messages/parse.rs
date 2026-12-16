@@ -176,7 +176,9 @@ impl Reader<'_> {
 				) => ItemKind::ToolCall {
 					id,
 					name,
-					arguments: serde_json::to_string(&input).map_err(AIError::RequestMarshal)?,
+					arguments: serde_json::to_string(&input)
+						.map_err(AIError::RequestMarshal)?
+						.into(),
 					custom: false,
 					cache: cache_control.map(CacheMark::from),
 				},

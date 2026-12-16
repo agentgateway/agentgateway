@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
+use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{self, Drops, ReplyPart, StopReason, WriteFromIr};
-use crate::conversion::{self, GeminiThoughtSignature};
 use crate::types::messages::typed as messages;
 
 /// How the reply is written where its callers differ.
@@ -135,7 +135,7 @@ impl Writer<'_> {
 				name,
 				arguments,
 			} if self.keep_unparsed_tool_input => messages::ContentBlock::ToolUse {
-				input: conversion::tool_arguments_to_input(arguments.as_str()),
+				input: arguments.to_json(),
 				id,
 				name,
 				cache_control: None,

@@ -78,8 +78,7 @@ pub enum ItemKind {
 	ToolCall {
 		id: String,
 		name: String,
-		/// Verbatim arguments may contain truncated JSON or, for custom tools, free-form text.
-		arguments: String,
+		arguments: ToolArguments,
 		custom: bool,
 		cache: Option<CacheMark>,
 	},
@@ -110,6 +109,50 @@ impl ItemKind {
 				role: Role::System | Role::Developer,
 				..
 			} => Side::System,
+		}
+	}
+}
+
+/// Tool-call arguments as they were sent, which may be cut off by the token limit, malformed, or
+/// free-form text for a custom tool. Each writer takes the form its API allows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolArguments(String);
+
+impl From<String> for ToolArguments {
+	fn from(arguments: String) -> Self {
+		Self(arguments)
+	}
+}
+
+impl ToolArguments {
+	pub fn as_str(&self) -> &str {
+		&self.0
+	}
+
+	pub fn into_text(self) -> String {
+		self.0
+	}
+
+	/// The arguments as JSON, for a destination that forwards whatever value was sent. Empty
+	/// arguments, a common encoding of no arguments, become `{}`, and text that is not JSON becomes
+	/// a JSON string.
+	pub fn to_json(&self) -> Value {
+		if self.0.is_empty() {
+			return Value::Object(serde_json::Map::new());
+		}
+		serde_json::from_str(&self.0).unwrap_or_else(|_| Value::String(self.0.clone()))
+	}
+
+	/// The arguments as an object, for a destination that takes nothing else; empty or `null`
+	/// arguments mean no input.
+	pub fn to_object(&self) -> Option<Value> {
+		if self.0.trim().is_empty() {
+			return Some(Value::Object(serde_json::Map::new()));
+		}
+		match serde_json::from_str::<Value>(&self.0).ok()? {
+			Value::Null => Some(Value::Object(serde_json::Map::new())),
+			input @ Value::Object(_) => Some(input),
+			_ => None,
 		}
 	}
 }

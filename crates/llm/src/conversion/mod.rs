@@ -356,22 +356,6 @@ fn chat_completions_tools_require_no_reasoning(model: &str) -> bool {
 	gpt_series_version(model).is_some_and(|version| version >= (5, 3))
 }
 
-/// Translate an OpenAI `tool_calls[].function.arguments` string into an Anthropic
-/// `tool_use.input` value.
-///
-/// A tool call with no arguments is conventionally encoded as the empty string, which is not
-/// valid JSON. Anthropic requires `tool_use.input` to be an object, so that becomes `{}`.
-///
-/// Everything else is parsed and passed through unchanged, including values that are malformed
-/// or not an object (this would avoid changing silently the upstream response).
-pub(crate) fn tool_arguments_to_input(arguments: &str) -> serde_json::Value {
-	if arguments.is_empty() {
-		return serde_json::json!({});
-	}
-	serde_json::from_str::<serde_json::Value>(arguments)
-		.unwrap_or_else(|_| serde_json::Value::String(arguments.to_string()))
-}
-
 // Keep provider state in the client API's opaque reasoning field so long signatures do not alter
 // public tool IDs. The embedded call ID preserves the association across parallel tool calls.
 const GEMINI_THOUGHT_SIGNATURE_PREFIX: &str = "agentgateway.gemini.thought-signature.v1:";
@@ -404,7 +388,7 @@ mod rerank_tests;
 mod tests {
 	use serde_json::json;
 
-	use super::tool_arguments_to_input;
+	use crate::conversion::ir::ToolArguments;
 
 	#[test]
 	fn thinking_budget_buckets() {
@@ -430,28 +414,19 @@ mod tests {
 		}
 	}
 
-	#[test]
-	fn empty_arguments_become_an_empty_object() {
-		assert_eq!(tool_arguments_to_input(""), json!({}));
-	}
-
-	#[test]
-	fn everything_else_passes_through() {
-		// Valid JSON is forwarded as parsed, whatever shape it has.
-		assert_eq!(tool_arguments_to_input("{}"), json!({}));
+	#[rstest::rstest]
+	#[case::empty("", json!({}))]
+	#[case::object("{\"a\":1,\"b\":[2,null]}", json!({"a": 1, "b": [2, null]}))]
+	#[case::array("[]", json!([]))]
+	#[case::null("null", json!(null))]
+	#[case::number("5", json!(5))]
+	#[case::cut_off("{\"location\": \"Par", json!("{\"location\": \"Par"))]
+	#[case::whitespace("  ", json!("  "))]
+	fn tool_arguments_as_json(#[case] arguments: &str, #[case] expected: serde_json::Value) {
 		assert_eq!(
-			tool_arguments_to_input("{\"a\":1,\"b\":[2,null]}"),
-			json!({"a": 1, "b": [2, null]})
+			ToolArguments::from(arguments.to_string()).to_json(),
+			expected
 		);
-		assert_eq!(tool_arguments_to_input("[]"), json!([]));
-		// Non-object JSON is forwarded as parsed; malformed JSON is kept verbatim as a string instead of being degraded to `{}`
-		assert_eq!(tool_arguments_to_input("null"), json!(null));
-		assert_eq!(tool_arguments_to_input("5"), json!(5));
-		assert_eq!(
-			tool_arguments_to_input("{\"location\": \"Par"),
-			json!("{\"location\": \"Par")
-		);
-		assert_eq!(tool_arguments_to_input("  "), json!("  "));
 	}
 
 	#[rstest::rstest]

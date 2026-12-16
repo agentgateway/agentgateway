@@ -411,7 +411,7 @@ impl Reader<'_> {
 				kind: ItemKind::ToolCall {
 					id,
 					name,
-					arguments,
+					arguments: arguments.into(),
 					custom,
 					cache: None,
 				},

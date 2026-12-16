@@ -324,7 +324,7 @@ impl Writer<'_> {
 					"type": "function_call",
 					"call_id": id,
 					"name": name,
-					"arguments": arguments,
+					"arguments": arguments.into_text(),
 					"status": "completed",
 				})));
 			},
