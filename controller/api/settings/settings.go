@@ -202,10 +202,6 @@ type Settings struct {
 
 	DiscoveryResourceNamespaces []string `split_words:"true"`
 
-	// EnableBuiltinDefaultMetrics enables the default builtin controller-runtime metrics and go runtime metrics.
-	// Since these metrics can be numerous, it is disabled by default.
-	EnableBuiltinDefaultMetrics bool `split_words:"true" default:"false"`
-
 	// Controls if leader election is disabled. Defaults to false.
 	DisableLeaderElection bool `split_words:"true" default:"false"`
 

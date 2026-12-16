@@ -1,11 +1,11 @@
 docker.io/kindest/kindnetd:v20260820-69b56db7
 docker.io/kindest/local-path-helper:v20260131-7181c60a
 docker.io/kindest/local-path-provisioner:v20260820-69b56db7
-gcr.io/istio-testing/metallb/controller:v0.14.3
-gcr.io/istio-testing/metallb/speaker:v0.14.3
 gcr.io/k8s-staging-gateway-api/echo-basic:v20251106-v1.3.0-263-g47c3435c
 localhost:5000/agentgateway-controller:*
 localhost:5000/agentgateway:*
+registry.istio.io/testing/metallb/controller:v0.14.3
+registry.istio.io/testing/metallb/speaker:v0.14.3
 registry.k8s.io/coredns/coredns:v1.14.6
 registry.k8s.io/etcd:3.7.0-0
 registry.k8s.io/gateway-api/echo-advanced:v1.5.1

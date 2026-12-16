@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/yaml"
 
@@ -20,8 +19,10 @@ import (
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/envutils"
+	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/test/testutils"
 )
 
@@ -115,14 +116,14 @@ func VerifyAllYAMLFilesReferenced(t *testing.T, testDataDir string, testCases []
 
 // ExtractCommonObjs will return a collection containing only objects necessary for AgwCollections,
 // so we don't add unknown objects to avoid logging from krttest package re: objects not consumed
-func ExtractCommonObjs(t *testing.T, objs []client.Object) ([]client.Object, *gwv1.Gateway) {
-	var commonObjs []client.Object
+func ExtractCommonObjs(t *testing.T, objs []common.KubeObject) ([]common.KubeObject, *gwv1.Gateway) {
+	var commonObjs []common.KubeObject
 	var gtw *gwv1.Gateway
 	for i := range objs {
 		switch obj := objs[i].(type) {
 		case *gwv1.Gateway:
 			if gtw != nil {
-				t.Log("found extraneous Gateway in input manifests", client.ObjectKeyFromObject(obj).String())
+				t.Log("found extraneous Gateway in input manifests", kubeutils.NamespacedNameFrom(obj).String())
 				t.Fail()
 			}
 			gtw = obj
@@ -141,7 +142,7 @@ func (dt DeployerTester) GetObjects(
 	tt HelmTestCase,
 	scheme *runtime.Scheme,
 	dir string,
-) []client.Object {
+) []common.KubeObject {
 	filePath := filepath.Join(dir, "testdata/", tt.InputFile)
 	inputFile := filePath + ".yaml"
 
@@ -153,7 +154,7 @@ func (dt DeployerTester) GetObjects(
 	return objs
 }
 
-func (dt DeployerTester) RunHelmChartTest(t *testing.T, tt HelmTestCase, scheme *runtime.Scheme, dir string, fakeClient apiclient.Client, objs []client.Object) {
+func (dt DeployerTester) RunHelmChartTest(t *testing.T, tt HelmTestCase, scheme *runtime.Scheme, dir string, fakeClient apiclient.Client, objs []common.KubeObject) {
 	filePath := filepath.Join(dir, "testdata/", tt.InputFile)
 	outputFile := filePath + "-out.yaml"
 
@@ -232,8 +233,8 @@ func (dt DeployerTester) RunHelmChartTest(t *testing.T, tt HelmTestCase, scheme 
 	}
 }
 
-// objectsToYAML converts a slice of client.Object to YAML bytes, separated by "---"
-func objectsToYAML(objs []client.Object) ([]byte, error) {
+// objectsToYAML converts a slice of common.KubeObject to YAML bytes, separated by "---"
+func objectsToYAML(objs []common.KubeObject) ([]byte, error) {
 	var result []byte
 	for i, obj := range objs {
 		objYAML, err := yaml.Marshal(obj)

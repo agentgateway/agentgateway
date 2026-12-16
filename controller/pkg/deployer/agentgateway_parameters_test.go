@@ -22,19 +22,19 @@ import (
 	"k8s.io/client-go/kubernetes"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/annotations"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient/fake"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
 	"github.com/agentgateway/agentgateway/controller/pkg/schemes"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
-func newSyncedSecretClient(t *testing.T, objects ...client.Object) kclient.Client[*corev1.Secret] {
+func newSyncedSecretClient(t *testing.T, objects ...common.KubeObject) kclient.Client[*corev1.Secret] {
 	t.Helper()
 
 	fakeClient := fake.NewClient(t, objects...)
@@ -515,7 +515,7 @@ func TestAgentgatewayParametersApplier_ApplyOverlaysToObjects(t *testing.T) {
 			Replicas: ptr.To[int32](1),
 		},
 	}
-	objs := []client.Object{deployment}
+	objs := []common.KubeObject{deployment}
 
 	objs, err := applier.ApplyOverlaysToObjects(objs)
 	require.NoError(t, err)
@@ -536,7 +536,7 @@ func TestAgentgatewayParametersApplier_ApplyOverlaysToObjects_NilParams(t *testi
 			Replicas: ptr.To[int32](1),
 		},
 	}
-	objs := []client.Object{deployment}
+	objs := []common.KubeObject{deployment}
 
 	objs, err := applier.ApplyOverlaysToObjects(objs)
 	require.NoError(t, err)
@@ -815,7 +815,7 @@ const (
 	generatedSessionKey = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
 )
 
-func newTestSessionKeys(t *testing.T, cached []client.Object, kube kubernetes.Interface) *SessionKeys {
+func newTestSessionKeys(t *testing.T, cached []common.KubeObject, kube kubernetes.Interface) *SessionKeys {
 	t.Helper()
 	sessionKeys := NewSessionKeys(newSyncedSecretClient(t, cached...), kube)
 	sessionKeys.SetGenerator(func() (string, error) {
@@ -853,7 +853,7 @@ func TestSessionKeysGet_CachedKey(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			secret := newTestSessionKeySecret(test.cachedKey, "gw-uid")
-			sessionKeys := newTestSessionKeys(t, []client.Object{secret}, k8sfake.NewClientset())
+			sessionKeys := newTestSessionKeys(t, []common.KubeObject{secret}, k8sfake.NewClientset())
 			gw := &gwv1.Gateway{Name: "gw", Namespace: "default", UID: "gw-uid"}
 
 			key, err := sessionKeys.Get(context.Background(), gw)
@@ -913,7 +913,7 @@ func TestSessionKeysGet_StaleCacheKeepsExistingKey(t *testing.T) {
 func TestSessionKeysGet_UpdatesStaleOwner(t *testing.T) {
 	secret := newTestSessionKeySecret(testSessionKey, "old-gw-uid")
 	kube := k8sfake.NewClientset(secret.DeepCopy())
-	sessionKeys := newTestSessionKeys(t, []client.Object{secret}, kube)
+	sessionKeys := newTestSessionKeys(t, []common.KubeObject{secret}, kube)
 	gw := &gwv1.Gateway{Name: "gw", Namespace: "default", UID: "new-gw-uid"}
 
 	key, err := sessionKeys.Get(context.Background(), gw)
@@ -932,7 +932,7 @@ func TestAddSessionKeyChecksum(t *testing.T) {
 	deployment := &appsv1.Deployment{}
 	daemonSet := &appsv1.DaemonSet{}
 
-	AddKeyChecksum([]client.Object{deployment, daemonSet}, sessionKeyChecksumAnnotation, testSessionKey)
+	AddKeyChecksum([]common.KubeObject{deployment, daemonSet}, sessionKeyChecksumAnnotation, testSessionKey)
 	checksum := "2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737"
 	require.NotNil(t, deployment.Spec.Template.Annotations)
 	assert.Equal(t, checksum, deployment.Spec.Template.Annotations[sessionKeyChecksumAnnotation])
@@ -967,7 +967,7 @@ func TestSessionKeysApply_UsesRenderedWorkload(t *testing.T) {
 				}},
 			}}
 
-			err := sessionKeys.Apply(context.Background(), gw, []client.Object{deployment})
+			err := sessionKeys.Apply(context.Background(), gw, []common.KubeObject{deployment})
 			require.NoError(t, err)
 			if !test.wantManaged {
 				assert.Empty(t, kube.Actions())
@@ -983,7 +983,7 @@ func TestSessionKeysApply_UsesRenderedWorkload(t *testing.T) {
 	}
 }
 
-func podDisruptionBudgetsFromDeployObjects(objs []client.Object) []*policyv1.PodDisruptionBudget {
+func podDisruptionBudgetsFromDeployObjects(objs []common.KubeObject) []*policyv1.PodDisruptionBudget {
 	pdbs := make([]*policyv1.PodDisruptionBudget, 0)
 	for _, obj := range objs {
 		pdb, ok := obj.(*policyv1.PodDisruptionBudget)
@@ -994,7 +994,7 @@ func podDisruptionBudgetsFromDeployObjects(objs []client.Object) []*policyv1.Pod
 	return pdbs
 }
 
-func horizontalPodAutoscalersFromDeployObjects(objs []client.Object) []*autoscalingv2.HorizontalPodAutoscaler {
+func horizontalPodAutoscalersFromDeployObjects(objs []common.KubeObject) []*autoscalingv2.HorizontalPodAutoscaler {
 	hpas := make([]*autoscalingv2.HorizontalPodAutoscaler, 0)
 	for _, obj := range objs {
 		hpa, ok := obj.(*autoscalingv2.HorizontalPodAutoscaler)

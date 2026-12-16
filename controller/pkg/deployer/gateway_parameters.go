@@ -14,12 +14,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer/strategicpatch"
 )
 
@@ -91,7 +91,7 @@ func (gp *GatewayParameters) GetAgentgatewayParametersClient() kclient.Client[*a
 	return nil
 }
 
-func (gp *GatewayParameters) GetValues(ctx context.Context, obj client.Object) (map[string]any, error) {
+func (gp *GatewayParameters) GetValues(ctx context.Context, obj common.KubeObject) (map[string]any, error) {
 	generator, err := gp.getHelmValuesGenerator(obj)
 	if err != nil {
 		return nil, err
@@ -116,7 +116,7 @@ func (gp *GatewayParameters) GetCacheSyncHandlers() []cache.InformerSynced {
 // It applies GatewayParameters or AgentgatewayParameters overlays to the rendered objects.
 // When both GatewayClass and Gateway have parameters, the overlays
 // are applied in order: GatewayClass first, then Gateway on top.
-func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj client.Object, rendered []client.Object) ([]client.Object, error) {
+func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj common.KubeObject, rendered []common.KubeObject) ([]common.KubeObject, error) {
 	// Check if override implements ObjectPostProcessor and delegate to it
 	if gp.helmValuesGeneratorOverride != nil {
 		if postProcessor, ok := gp.helmValuesGeneratorOverride.(ObjectPostProcessor); ok {
@@ -177,7 +177,7 @@ func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj client.
 
 // Apply creates the managed key when the rendered workload references it
 // and adds its checksum to the workload pod template.
-func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []client.Object) error {
+func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []common.KubeObject) error {
 	if !referencesManagedKey(rendered, s.envVar, s.secretName(gw.Name)) {
 		return nil
 	}
@@ -191,7 +191,7 @@ func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []cl
 }
 
 // AddKeyChecksum annotates workload pod templates so proxies restart when the key changes.
-func AddKeyChecksum(rendered []client.Object, annotation, key string) {
+func AddKeyChecksum(rendered []common.KubeObject, annotation, key string) {
 	sum := sha256.Sum256([]byte(key))
 	checksum := hex.EncodeToString(sum[:])
 
@@ -212,7 +212,7 @@ func AddKeyChecksum(rendered []client.Object, annotation, key string) {
 	}
 }
 
-func referencesManagedKey(rendered []client.Object, envVar, secretName string) bool {
+func referencesManagedKey(rendered []common.KubeObject, envVar, secretName string) bool {
 	for _, obj := range rendered {
 		var template *corev1.PodTemplateSpec
 		switch workload := obj.(type) {
@@ -235,13 +235,13 @@ func referencesManagedKey(rendered []client.Object, envVar, secretName string) b
 	return false
 }
 
-func GatewayReleaseNameAndNamespace(obj client.Object) (string, string) {
+func GatewayReleaseNameAndNamespace(obj common.KubeObject) (string, string) {
 	// A helm release is never installed, only a template is generated, so the name doesn't matter
 	// Use a hard-coded name to avoid going over the 53 character name limit
 	return "release-name-placeholder", obj.GetNamespace()
 }
 
-func (gp *GatewayParameters) getHelmValuesGenerator(obj client.Object) (HelmValuesGenerator, error) {
+func (gp *GatewayParameters) getHelmValuesGenerator(obj common.KubeObject) (HelmValuesGenerator, error) {
 	gw, ok := obj.(*gwv1.Gateway)
 	if !ok {
 		return nil, fmt.Errorf("expected a Gateway resource, got %s", obj.GetObjectKind().GroupVersionKind().String())
