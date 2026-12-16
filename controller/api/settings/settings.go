@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kelseyhightower/envconfig"
+	"k8s.io/apimachinery/pkg/util/validation"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -199,6 +200,8 @@ type Settings struct {
 	// E.g., [{"matchExpressions":[{"key":"kubernetes.io/metadata.name","operator":"In","values":["infra"]}]},{"matchLabels":{"app":"a"}}]
 	DiscoveryNamespaceSelectors string `split_words:"true" default:"[]"`
 
+	DiscoveryResourceNamespaces []string `split_words:"true"`
+
 	// EnableBuiltinDefaultMetrics enables the default builtin controller-runtime metrics and go runtime metrics.
 	// Since these metrics can be numerous, it is disabled by default.
 	EnableBuiltinDefaultMetrics bool `split_words:"true" default:"false"`
@@ -229,6 +232,11 @@ func BuildSettings() (*Settings, error) {
 	settings := &Settings{}
 	if err := envconfig.Process("AGW", settings); err != nil {
 		return settings, err
+	}
+	for _, ns := range settings.DiscoveryResourceNamespaces {
+		if len(validation.IsDNS1123Label(ns)) != 0 {
+			return settings, fmt.Errorf("invalid resource namespace %q", ns)
+		}
 	}
 	if settings.UnsafeAdminBindAddress != "localhost" && net.ParseIP(settings.UnsafeAdminBindAddress) == nil {
 		return settings, fmt.Errorf("invalid AGW_UNSAFE_ADMIN_BIND_ADDRESS %q: expected an IP address or the literal localhost without a port", settings.UnsafeAdminBindAddress)

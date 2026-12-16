@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"istio.io/istio/pkg/kube/kclient"
+	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/util/smallset"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -261,7 +263,7 @@ func (a *AgentgatewayParametersApplier) ApplyOverlaysToObjects(objs []client.Obj
 type agentgatewayParametersHelmValuesGenerator struct {
 	agwParamClient kclient.Client[*agentgateway.AgentgatewayParameters]
 	gwClassClient  kclient.Client[*gwv1.GatewayClass]
-	secretClient   kclient.Client[*corev1.Secret]
+	secretClient   secretReader
 	inputs         *Inputs
 	sessionKeys    *SessionKeys
 	oidcCookieKeys *SessionKeys
@@ -269,10 +271,16 @@ type agentgatewayParametersHelmValuesGenerator struct {
 
 func newAgentgatewayParametersHelmValuesGenerator(cli apiclient.Client, inputs *Inputs) *agentgatewayParametersHelmValuesGenerator {
 	filter := kclient.Filter{ObjectFilter: cli.ObjectFilter()}
-	secretClient := kclient.NewFiltered[*corev1.Secret](cli, kclient.Filter{
-		FieldSelector: apiclient.SecretsFieldSelector,
-		ObjectFilter:  cli.ObjectFilter(),
-	})
+	var secretClient secretReader
+	if inputs.AgwCollections != nil && inputs.AgwCollections.Secrets != nil {
+		cols := inputs.AgwCollections
+		secretClient = collectionSecrets{cols.Secrets, cols.Settings.DiscoveryResourceNamespaces, cols.SystemNamespace}
+	} else {
+		secretClient = kclient.NewFiltered[*corev1.Secret](cli, kclient.Filter{
+			FieldSelector: apiclient.SecretsFieldSelector,
+			ObjectFilter:  cli.ObjectFilter(),
+		})
+	}
 	return &agentgatewayParametersHelmValuesGenerator{
 		agwParamClient: kclient.NewFilteredDelayed[*agentgateway.AgentgatewayParameters](cli, wellknown.AgentgatewayParametersGVR, filter),
 		gwClassClient:  kclient.NewFilteredDelayed[*gwv1.GatewayClass](cli, wellknown.GatewayClassGVR, filter),
@@ -637,7 +645,7 @@ func validateSessionKey(key string) error {
 // SessionKeys manages a per-Gateway Secret holding a generated key that the proxy reads from an
 // environment variable.
 type SessionKeys struct {
-	secrets            kclient.Client[*corev1.Secret]
+	secrets            secretReader
 	kube               kubernetes.Interface
 	generate           func() (string, error)
 	envVar             string
@@ -646,7 +654,7 @@ type SessionKeys struct {
 }
 
 // NewSessionKeys manages the key the proxy uses to encrypt session IDs.
-func NewSessionKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.Interface) *SessionKeys {
+func NewSessionKeys(secrets secretReader, kube kubernetes.Interface) *SessionKeys {
 	return &SessionKeys{
 		secrets:            secrets,
 		kube:               kube,
@@ -658,7 +666,7 @@ func NewSessionKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.Inte
 }
 
 // NewOIDCCookieKeys manages the key the proxy uses to encrypt OIDC session cookies.
-func NewOIDCCookieKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.Interface) *SessionKeys {
+func NewOIDCCookieKeys(secrets secretReader, kube kubernetes.Interface) *SessionKeys {
 	return &SessionKeys{
 		secrets:            secrets,
 		kube:               kube,
@@ -680,6 +688,9 @@ func (s *SessionKeys) SetGenerator(generate func() (string, error)) {
 // by an earlier reconcile, so on a miss the API server decides which key wins rather
 // than this reconcile overwriting it.
 func (s *SessionKeys) Get(ctx context.Context, gw *gwv1.Gateway) (string, error) {
+	if c, ok := s.secrets.(collectionSecrets); ok && len(c.namespaces) > 0 && gw.Namespace != c.systemNamespace && !slices.Contains(c.namespaces, gw.Namespace) {
+		return "", fmt.Errorf("namespace %q is outside discovery.resourceNamespaces", gw.Namespace)
+	}
 	name := s.secretName(gw.Name)
 	if secret := s.secrets.Get(name, gw.Namespace); secret != nil {
 		return s.sessionKeyFromOwnedSecret(ctx, gw, secret)
@@ -842,4 +853,21 @@ func DeepMergeMaps[keyT comparable, valT any](dst, src map[keyT]valT) map[keyT]v
 
 	maps.Copy(dst, src)
 	return dst
+}
+
+type secretReader interface {
+	Get(name, namespace string) *corev1.Secret
+	HasSynced() bool
+}
+type collectionSecrets struct {
+	krt.Collection[*corev1.Secret]
+	namespaces      []string
+	systemNamespace string
+}
+
+func (c collectionSecrets) Get(name, namespace string) *corev1.Secret {
+	if obj := c.GetKey(namespace + "/" + name); obj != nil {
+		return *obj
+	}
+	return nil
 }

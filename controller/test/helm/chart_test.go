@@ -733,3 +733,27 @@ func filterHelmObjects(output []byte, kinds []string) []byte {
 	}
 	return filtered.Bytes()
 }
+
+func TestScopedResourceReads(t *testing.T) {
+	chart := filepath.Join("..", "..", "install", "helm", "agentgateway")
+	render := func(args ...string) string {
+		t.Helper()
+		out, err := helmCommand(t, append([]string{"template", "test", chart, "-n", "ctrl"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return string(out)
+	}
+	scoped := render("--set", "discovery.resourceNamespaces={a,b,a,ctrl}", "--set", "istio.namespace=mesh")
+	require.Contains(t, scoped, `value: "a,b,ctrl"`)
+	require.Equal(t, 5, strings.Count(scoped, "kind: RoleBinding\n"))
+	for _, doc := range strings.Split(scoped, "\n---\n") {
+		if strings.Contains(doc, "kind: ClusterRole\n") && strings.Contains(doc, "name: agentgateway-ctrl\n") {
+			require.NotContains(t, doc, "- secrets")
+			require.NotContains(t, doc, "- configmaps")
+		}
+		if strings.Contains(doc, "kind: Role\n") && strings.Contains(doc, "name: agentgateway-ctrl-read\n") && !strings.Contains(doc, "kind: RoleBinding") {
+			require.Contains(t, doc, "- configmaps")
+			require.Equal(t, !strings.Contains(doc, `namespace: "mesh"`), strings.Contains(doc, "- secrets"))
+		}
+	}
+	require.NotContains(t, render("--set", "discovery.resourceNamespaces[0]=a", "--set", "rbac.create=false"), "kind: Role\n")
+}

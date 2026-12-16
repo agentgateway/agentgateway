@@ -12,8 +12,10 @@ rules:
   - nodes
   - pods
   - services
+  {{- if not .Values.discovery.resourceNamespaces }}
   - configmaps # Used for reference configs in policies/TLS/API keys, etc
   - secrets # Used for reference configs in policies/TLS/API keys, etc
+  {{- end }}
   verbs:
   - get
   - list
@@ -222,4 +224,41 @@ rules:
 - apiGroups: [""]
   resources: [configmaps]
   verbs: [create, delete, patch, update]
+{{- end }}
+
+{{- if and .Values.rbac.create .Values.discovery.resourceNamespaces }}
+{{- $read := append .Values.discovery.resourceNamespaces .Release.Namespace | uniq }}
+{{- $istio := default "istio-system" .Values.istio.namespace }}
+{{- range $ns := append $read $istio | uniq }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentgateway-{{ $.Release.Namespace }}-read
+  namespace: {{ $ns | quote }}
+rules:
+- apiGroups: [""]
+  resources:
+  - configmaps
+  {{- if has $ns $read }}
+  - secrets
+  {{- end }}
+  verbs: [get, list, watch]
+{{- if $.Values.serviceAccount.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentgateway-{{ $.Release.Namespace }}-read
+  namespace: {{ $ns | quote }}
+subjects:
+- kind: ServiceAccount
+  name: {{ include "agentgateway.serviceAccountName" $ }}
+  namespace: {{ $.Release.Namespace }}
+roleRef:
+  kind: Role
+  name: agentgateway-{{ $.Release.Namespace }}-read
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}
 {{- end }}

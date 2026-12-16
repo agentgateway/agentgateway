@@ -31,7 +31,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
-	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk"
@@ -51,16 +51,15 @@ type gatewayReconciler struct {
 	scheme            *runtime.Scheme
 	agwControllerName string
 
-	gwClient         kclient.Client[*gwv1.Gateway]
-	gwClassClient    kclient.Client[*gwv1.GatewayClass]
-	agwParamClient   kclient.Client[*agentgateway.AgentgatewayParameters]
-	nsClient         kclient.Client[*corev1.Namespace]
-	svcClient        kclient.Client[*corev1.Service]
-	deploymentClient kclient.Client[*appsv1.Deployment]
-	daemonSetClient  kclient.Client[*appsv1.DaemonSet]
-	svcAccountClient kclient.Client[*corev1.ServiceAccount]
-	configMapClient  kclient.Client[*corev1.ConfigMap]
-	secretClient     kclient.Client[*corev1.Secret]
+	gwClient                        kclient.Client[*gwv1.Gateway]
+	gwClassClient                   kclient.Client[*gwv1.GatewayClass]
+	agwParamClient                  kclient.Client[*agentgateway.AgentgatewayParameters]
+	nsClient                        kclient.Client[*corev1.Namespace]
+	svcClient                       kclient.Client[*corev1.Service]
+	deploymentClient                kclient.Client[*appsv1.Deployment]
+	daemonSetClient                 kclient.Client[*appsv1.DaemonSet]
+	svcAccountClient                kclient.Client[*corev1.ServiceAccount]
+	configMapHandler, secretHandler krt.HandlerRegistration
 
 	controllerExtension pluginsdk.GatewayControllerExtension
 
@@ -88,11 +87,6 @@ func NewGatewayReconciler(
 		deploymentClient: kclient.NewFiltered[*appsv1.Deployment](cfg.Client, filter),
 		daemonSetClient:  kclient.NewFiltered[*appsv1.DaemonSet](cfg.Client, filter),
 		svcAccountClient: kclient.NewFiltered[*corev1.ServiceAccount](cfg.Client, filter),
-		configMapClient:  kclient.NewFiltered[*corev1.ConfigMap](cfg.Client, filter),
-		secretClient: kclient.NewFiltered[*corev1.Secret](cfg.Client, kclient.Filter{
-			FieldSelector: apiclient.SecretsFieldSelector,
-			ObjectFilter:  cfg.Client.ObjectFilter(),
-		}),
 	}
 
 	// Reuse the parameter clients from the deployer to avoid duplicate watches
@@ -201,13 +195,14 @@ func NewGatewayReconciler(
 	}
 
 	// Add a handler to reconcile the parent Gateway when child objects (Deployment, DaemonSet, Service, etc.)
-	parentHandler := controllers.ObjectHandler(controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway))
+	enqueueParent := controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway)
+	parentHandler := controllers.ObjectHandler(enqueueParent)
 	r.deploymentClient.AddEventHandler(parentHandler)
 	r.daemonSetClient.AddEventHandler(parentHandler)
 	r.svcAccountClient.AddEventHandler(parentHandler)
 	r.svcClient.AddEventHandler(parentHandler)
-	r.configMapClient.AddEventHandler(parentHandler)
-	r.secretClient.AddEventHandler(parentHandler)
+	r.configMapHandler = cfg.AgwCollections.ConfigMaps.Register(func(e krt.Event[*corev1.ConfigMap]) { enqueueParent(e.Latest()) })
+	r.secretHandler = cfg.AgwCollections.Secrets.Register(func(e krt.Event[*corev1.Secret]) { enqueueParent(e.Latest()) })
 
 	// add handler to reconcile the parent Gateway when the GatewayForDeployer changes
 	// this is necessary for two reasons:
@@ -246,8 +241,8 @@ func (r *gatewayReconciler) Start(ctx context.Context) error {
 		r.daemonSetClient.HasSynced,
 		r.svcAccountClient.HasSynced,
 		r.svcClient.HasSynced,
-		r.configMapClient.HasSynced,
-		r.secretClient.HasSynced,
+		r.configMapHandler.HasSynced,
+		r.secretHandler.HasSynced,
 	}
 	// Add GatewayParameters cache sync handlers (includes both gwParamClient and agwParamClient)
 	hasSynced = append(hasSynced, r.gwParams.GetCacheSyncHandlers()...)
@@ -268,12 +263,12 @@ func (r *gatewayReconciler) Start(ctx context.Context) error {
 		r.daemonSetClient,
 		r.svcAccountClient,
 		r.svcClient,
-		r.configMapClient,
-		r.secretClient,
 	}
 	if r.agwParamClient != nil {
 		clients = append(clients, r.agwParamClient)
 	}
+	r.configMapHandler.UnregisterHandler()
+	r.secretHandler.UnregisterHandler()
 	controllers.ShutdownAll(clients...)
 	if r.controllerExtension != nil {
 		r.controllerExtension.Stop()
