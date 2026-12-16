@@ -4,7 +4,8 @@ import { Menu } from 'antd';
 export const settingsTabs = [
 	{ to: '/settings/ui', label: 'UI' },
 	{ to: '/settings/client-setup', label: 'Client Setup' },
-	{ to: '/settings/observability', label: 'Observability' }
+	{ to: '/settings/observability', label: 'Observability' },
+	{ to: '/settings/about', label: 'About' }
 ] as const;
 
 export function SettingsLayout() {
