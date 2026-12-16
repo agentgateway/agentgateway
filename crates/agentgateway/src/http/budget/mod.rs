@@ -499,6 +499,23 @@ impl BudgetPolicy {
 		Ok(blocked)
 	}
 
+	#[allow(clippy::result_large_err)]
+	pub(crate) fn apply(
+		&self,
+		log: &mut crate::telemetry::log::RequestLog,
+	) -> Result<(), ProxyError> {
+		for budgets in std::mem::take(&mut log.pending_budgets) {
+			if let Some(exceeded) = self.check(&budgets).map_err(ProxyError::Processing)? {
+				return Err(ProxyError::BudgetExceeded(exceeded));
+			}
+			log.budget_settlements.push(BudgetSettlement {
+				policy: self.clone(),
+				budgets,
+			});
+		}
+		Ok(())
+	}
+
 	/// Charges completed response cost or tokens to each in-memory counter and its pending database
 	/// delta. A counter is advanced first if the request crossed a window boundary.
 	fn settle(&self, budgets: &MatchedBudgets, response: &LLMContext) {
@@ -548,32 +565,6 @@ impl BudgetPolicy {
 impl BudgetSettlement {
 	pub fn settle(self, response: &LLMContext) {
 		self.policy.settle(&self.budgets, response);
-	}
-}
-
-impl crate::store::RequestPolicyTrait for BudgetPolicy {
-	async fn apply(
-		&self,
-		_client: &crate::proxy::httpproxy::PolicyClient,
-		log: &mut crate::telemetry::log::RequestLog,
-		req: &mut crate::http::Request,
-	) -> Result<crate::http::PolicyResponse, ProxyError> {
-		let Some(budgets) = req.extensions_mut().remove::<MatchedBudgets>() else {
-			return Ok(crate::http::PolicyResponse::default());
-		};
-
-		if let Some(exceeded) = self
-			.check(&budgets)
-			.map_err(crate::proxy::ProxyError::Processing)?
-		{
-			return Err(crate::proxy::ProxyError::BudgetExceeded(exceeded));
-		}
-
-		log.budgets.push(BudgetSettlement {
-			policy: self.clone(),
-			budgets,
-		});
-		Ok(crate::http::PolicyResponse::default())
 	}
 }
 

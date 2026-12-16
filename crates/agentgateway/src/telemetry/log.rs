@@ -1241,7 +1241,8 @@ impl RequestLog {
 			original_model: None,
 			guardrails: Default::default(),
 			mcp_guardrails: Default::default(),
-			budgets: Vec::new(),
+			pending_budgets: Vec::new(),
+			budget_settlements: Vec::new(),
 			concurrency_permits: Vec::new(),
 			a2a_method: None,
 			a2a_response: None,
@@ -1495,7 +1496,8 @@ pub struct RequestLog {
 	pub original_model: Option<String>,
 	pub guardrails: GuardrailLog,
 	pub mcp_guardrails: McpGuardrailsLog,
-	pub budgets: Vec<crate::http::budget::BudgetSettlement>,
+	pub pending_budgets: Vec<crate::http::budget::MatchedBudgets>,
+	pub budget_settlements: Vec<crate::http::budget::BudgetSettlement>,
 	/// Slots taken by concurrency limits. The log lives until the response body is done, or until an
 	/// upgraded connection or CONNECT tunnel closes, so dropping it releases the slots.
 	pub concurrency_permits: Vec<crate::http::concurrencylimit::Permit>,
@@ -1684,8 +1686,8 @@ impl Drop for DropOnLog {
 				llm_response.set_token_timing(log.start.as_instant(), end_time.as_instant());
 			}
 			if let Some(llm_response) = llm_response.as_ref() {
-				for budgets in std::mem::take(&mut log.budgets) {
-					budgets.settle(llm_response);
+				for settlement in std::mem::take(&mut log.budget_settlements) {
+					settlement.settle(llm_response);
 				}
 			}
 

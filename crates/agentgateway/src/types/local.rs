@@ -6261,9 +6261,6 @@ pub(crate) async fn split_policies_for_target(
 		let api_key = p.compile()?;
 		budget_policy.register(&api_key, database_configured)?;
 		route_policies.push(TrafficPolicy::APIKey(RequestPolicy::single(api_key)));
-		route_policies.push(TrafficPolicy::Budget(RequestPolicy::single_arc(
-			budget_policy,
-		)));
 	}
 	if let Some(p) = transformations {
 		if backend_target {

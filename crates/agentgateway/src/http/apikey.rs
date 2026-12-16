@@ -416,7 +416,7 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 	async fn apply(
 		&self,
 		_client: &crate::proxy::httpproxy::PolicyClient,
-		_log: &mut crate::telemetry::log::RequestLog,
+		log: &mut crate::telemetry::log::RequestLog,
 		req: &mut Request,
 	) -> Result<crate::http::PolicyResponse, ProxyError> {
 		let res = self.verify(req).await?;
@@ -425,9 +425,7 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 			// Insert the claims into extensions so we can reference it later
 			req.extensions_mut().insert(authenticated.claims);
 			req.extensions_mut().insert(authenticated.model_access);
-			if let Some(budgets) = authenticated.budgets {
-				req.extensions_mut().insert(budgets);
-			}
+			log.pending_budgets.extend(authenticated.budgets);
 		}
 		Ok(crate::http::PolicyResponse::default())
 	}
