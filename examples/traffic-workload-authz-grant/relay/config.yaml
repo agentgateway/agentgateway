@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# Workload Authorization Grant (WAG), relay mode. The agent already holds a WAG, which it got
+# from the platform's Workload Identity Provider for the API's authorization server. The
+# gateway presents that WAG to the authorization server (authorization-server.ts, :8702) with
+# the RFC 7523 jwt-bearer grant and calls the API (api.ts, :8703) with the resulting access
+# token. This needs no WAG-specific policy: plain oauthTokenExchange does it.
+#
+# The gateway does not verify the WAG. It is addressed to the authorization server (aud), and
+# the authorization server verifies it. See README.md.
+#
+# Start the services first (examples/traffic-workload-authz-grant/local/start.ts), then from the
+# repository root:
+#   cargo run -- -f examples/traffic-workload-authz-grant/relay/config.yaml
+config:
+  # Not the default ports, so this gateway can run next to the local/ demo's.
+  adminAddr: 127.0.0.1:15100
+  statsAddr: 127.0.0.1:15120
+  readinessAddr: 127.0.0.1:15121
+binds:
+- port: 3041
+  listeners:
+  - name: agents
+    protocol: HTTP
+    routes:
+    # A route whose access token is for an API the authorization server does not serve. The
+    # authorization server rejects the request (invalid_target). In relay mode the WAG is the
+    # caller's credential, so the gateway answers 400.
+    - name: wrong-resource
+      matches:
+      - path:
+          pathPrefix: /wrong-resource
+      policies:
+        backendAuth:
+          oauthTokenExchange:
+            host: http://localhost:8702/token
+            grantType: jwtBearer
+            resources:
+            - http://localhost:9999
+      backends:
+      - host: localhost:8703
+    - name: tickets
+      policies:
+        backendAuth:
+          oauthTokenExchange:
+            # The API's authorization server.
+            host: http://localhost:8702/token
+            # RFC 7523: the WAG from the Authorization header (the default source) is sent as
+            # the assertion.
+            grantType: jwtBearer
+            # RFC 8707 resource: the API the access token is for.
+            resources:
+            - http://localhost:8703
+            # Must be within the WAG's scope claim; the authorization server grants from those.
+            scopes:
+            - tickets:read
+            # No clientAuth: the authorization server identifies the agent from the WAG
+            # (WAG section 5). Set it if your authorization server also authenticates the
+            # gateway as a client.
+      backends:
+      - host: localhost:8703

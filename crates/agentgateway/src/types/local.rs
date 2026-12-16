@@ -2568,6 +2568,10 @@ where
 				auth.validate_load().map_err(serde::de::Error::custom)?;
 				Ok(LocalBackendAuthKind::CrossAppAccess(auth))
 			},
+			LocalBackendAuthKind::WorkloadAuthorizationGrant(auth) => {
+				auth.validate_load().map_err(serde::de::Error::custom)?;
+				Ok(LocalBackendAuthKind::WorkloadAuthorizationGrant(auth))
+			},
 			auth => Ok(auth),
 		}
 	}
@@ -2680,6 +2684,9 @@ impl LocalBackendAuth {
 			Some(LocalBackendAuthKind::CrossAppAccess(auth)) => {
 				Some(BackendAuthKind::CrossAppAccess(auth))
 			},
+			Some(LocalBackendAuthKind::WorkloadAuthorizationGrant(auth)) => {
+				Some(BackendAuthKind::WorkloadAuthorizationGrant(auth))
+			},
 			None => None,
 		};
 		let mut credentials = Vec::with_capacity(self.credentials.len());
@@ -2782,6 +2789,10 @@ enum LocalBackendAuthKind {
 	/// Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.
 	#[serde(rename = "crossAppAccess")]
 	CrossAppAccess(Box<crate::http::auth::CrossAppAccessAuth>),
+	/// Use a Workload Authorization Grant (WAG) to obtain a backend access token for the
+	/// calling workload.
+	#[serde(rename = "workloadAuthorizationGrant")]
+	WorkloadAuthorizationGrant(Box<crate::http::auth::WorkloadAuthorizationGrantAuth>),
 }
 
 #[apply(schema_de!)]

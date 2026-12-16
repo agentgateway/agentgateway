@@ -10,7 +10,9 @@ use tracing::{debug, trace, warn};
 
 use super::{AuthorizationLocation, BackendAuthError};
 use crate::http::jwt::Claims;
-use crate::http::oauth::{TOKEN_TYPE_ACCESS, TOKEN_TYPE_ID, TOKEN_TYPE_ID_JAG, TOKEN_TYPE_JWT};
+use crate::http::oauth::{
+	TOKEN_TYPE_ACCESS, TOKEN_TYPE_ID, TOKEN_TYPE_ID_JAG, TOKEN_TYPE_JWT, TOKEN_TYPE_WAG,
+};
 use crate::http::{Request, jwt};
 use crate::mcp::auth::McpResourceChallenge;
 use crate::proxy::ProxyError;
@@ -32,6 +34,7 @@ mod client_credentials;
 mod cross_app_access;
 mod grant;
 mod transport;
+mod workload_authorization_grant;
 
 use cache::InMemoryTokenCache;
 pub use client_auth::{OAuthClientAuth, OAuthClientAuthMethod, PrivateKeyJwt};
@@ -40,6 +43,7 @@ pub(super) use client_credentials::apply_client_credentials;
 pub use cross_app_access::{CrossAppAccessAuth, CrossAppAccessProfile};
 use grant::GrantProfile;
 pub(crate) use transport::FetchError;
+pub use workload_authorization_grant::WorkloadAuthorizationGrantAuth;
 
 /// Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token
 /// endpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.
@@ -499,6 +503,7 @@ enum OAuthTokenType {
 	Jwt,
 	IdToken,
 	IdJag,
+	Wag,
 	Custom(String),
 }
 
@@ -509,6 +514,7 @@ impl OAuthTokenType {
 			TOKEN_TYPE_JWT => Some(Self::Jwt),
 			TOKEN_TYPE_ID => Some(Self::IdToken),
 			TOKEN_TYPE_ID_JAG => Some(Self::IdJag),
+			TOKEN_TYPE_WAG => Some(Self::Wag),
 			_ if is_oauth_absolute_uri(token_type) => Some(Self::Custom(token_type.into())),
 			_ => None,
 		}
@@ -520,6 +526,7 @@ impl OAuthTokenType {
 			TOKEN_TYPE_JWT => Some(Self::Jwt),
 			TOKEN_TYPE_ID => Some(Self::IdToken),
 			TOKEN_TYPE_ID_JAG => Some(Self::IdJag),
+			TOKEN_TYPE_WAG => Some(Self::Wag),
 			_ => None,
 		}
 	}
@@ -530,6 +537,7 @@ impl OAuthTokenType {
 			Self::Jwt => TOKEN_TYPE_JWT,
 			Self::IdToken => TOKEN_TYPE_ID,
 			Self::IdJag => TOKEN_TYPE_ID_JAG,
+			Self::Wag => TOKEN_TYPE_WAG,
 			Self::Custom(token_type) => token_type,
 		}
 	}

@@ -30,6 +30,8 @@ pub(super) enum GrantProfile {
 	IdJag,
 	/// OAuth Identity and Authorization Chaining Across Domains, with a JWT authorization grant.
 	IdentityChaining,
+	/// Workload Authorization Grant (WAG).
+	Wag,
 }
 
 impl GrantProfile {
@@ -38,6 +40,7 @@ impl GrantProfile {
 		match self {
 			Self::IdJag => Some(OAuthTokenType::IdJag),
 			Self::IdentityChaining => None,
+			Self::Wag => Some(OAuthTokenType::Wag),
 		}
 	}
 
@@ -46,6 +49,7 @@ impl GrantProfile {
 		match self {
 			Self::IdJag => OAuthTokenType::IdJag,
 			Self::IdentityChaining => OAuthTokenType::Jwt,
+			Self::Wag => OAuthTokenType::Wag,
 		}
 	}
 
@@ -54,16 +58,28 @@ impl GrantProfile {
 		match self {
 			Self::IdJag => "id-jag",
 			Self::IdentityChaining => "identity chaining jwt grant",
+			Self::Wag => "wag",
 		}
 	}
 
 	/// Whether `resource` is sent when redeeming the grant instead of when requesting it. An
 	/// ID-JAG carries the protected resource, so it is named when requesting the grant. Identity
-	/// Chaining names it when the grant is redeemed (draft §2.4.1).
+	/// Chaining (draft §2.4.1) and WAG (section 5) name it when the grant is redeemed.
 	fn resources_on_redemption(self) -> bool {
 		match self {
 			Self::IdJag => false,
-			Self::IdentityChaining => true,
+			Self::IdentityChaining | Self::Wag => true,
+		}
+	}
+
+	/// Whether redeeming the grant requests the grant's `scopes` when `accessTokenScopes` is unset.
+	/// A WAG carries the scopes in its `scope` claim and the authorization server grants from them
+	/// (WAG section 5.1), so a WAG is redeemed without `scope` unless `accessTokenScopes` asks for
+	/// one; `scope` is optional at redemption (RFC 7521 section 4.1).
+	fn inherits_scopes_on_redemption(self) -> bool {
+		match self {
+			Self::IdJag | Self::IdentityChaining => true,
+			Self::Wag => false,
 		}
 	}
 
@@ -77,6 +93,7 @@ impl GrantProfile {
 	pub(super) fn for_grant_token_type(token_type: &OAuthTokenType) -> Option<Self> {
 		match token_type {
 			OAuthTokenType::IdJag => Some(Self::IdJag),
+			OAuthTokenType::Wag => Some(Self::Wag),
 			_ => None,
 		}
 	}
@@ -85,6 +102,7 @@ impl GrantProfile {
 	pub(super) fn policy(self) -> &'static str {
 		match self {
 			Self::IdJag | Self::IdentityChaining => "backendAuth.crossAppAccess",
+			Self::Wag => "backendAuth.workloadAuthorizationGrant",
 		}
 	}
 }
@@ -152,7 +170,8 @@ pub(super) struct GrantChain {
 	pub(super) resources: Vec<String>,
 	/// Scopes requested for the grant.
 	pub(super) scopes: Vec<String>,
-	/// Scopes requested when redeeming the grant. `None` inherits `scopes`.
+	/// Scopes requested when redeeming the grant. `None` inherits `scopes`, or omits `scope` for a
+	/// profile that does not inherit them.
 	pub(super) access_token_scopes: Option<Vec<String>>,
 	pub(super) subject_token: TokenSpec,
 	pub(super) cache: Option<InMemoryTokenCache>,
@@ -171,7 +190,13 @@ impl GrantChain {
 			subject_token,
 			cache,
 		} = self;
-		let redemption_scopes = access_token_scopes.unwrap_or_else(|| scopes.clone());
+		let redemption_scopes = access_token_scopes.unwrap_or_else(|| {
+			if profile.inherits_scopes_on_redemption() {
+				scopes.clone()
+			} else {
+				Vec::new()
+			}
+		});
 		let (grant_resources, redemption_resources) = if profile.resources_on_redemption() {
 			(Vec::new(), resources)
 		} else {
@@ -242,7 +267,11 @@ impl GrantChain {
 				oauth.resources.clone()
 			},
 			scopes: oauth.scopes.clone(),
-			access_token_scopes: (redemption.scopes != oauth.scopes).then(|| redemption.scopes.clone()),
+			access_token_scopes: if profile.inherits_scopes_on_redemption() {
+				(redemption.scopes != oauth.scopes).then(|| redemption.scopes.clone())
+			} else {
+				(!redemption.scopes.is_empty()).then(|| redemption.scopes.clone())
+			},
 			subject_token: oauth.subject_token.clone(),
 			cache: oauth.cache.clone(),
 		})

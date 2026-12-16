@@ -218,6 +218,7 @@ function backendAuthSummary(value: unknown) {
 		return target ? `OAuth token exchange to ${target}` : 'OAuth token exchange';
 	}
 	if ('crossAppAccess' in value) return 'Cross App Access';
+	if ('workloadAuthorizationGrant' in value) return 'Workload Authorization Grant';
 	if ('passthrough' in value) return 'Passthrough';
 	if ('key' in value) return 'Static key';
 	if ('gcp' in value) return 'Google Cloud';

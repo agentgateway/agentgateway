@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# Workload Authorization Grant (WAG). The agent sends its own workload credential (a SPIFFE
+# JWT-SVID stand-in). The gateway trades it for a WAG at the platform's Workload Identity
+# Provider (wip.ts, :8701), presents the WAG to the API's authorization server
+# (authorization-server.ts, :8702) with the RFC 7523 jwt-bearer grant, and calls the API
+# (api.ts, :8703) with the resulting access token.
+#
+# Start the services first (examples/traffic-workload-authz-grant/local/start.ts), then from the
+# repository root:
+#   cargo run -- -f examples/traffic-workload-authz-grant/local/config.yaml
+binds:
+- port: 3040
+  listeners:
+  - name: agents
+    protocol: HTTP
+    routes:
+    # A route whose access token is for an API the authorization server does not serve. The
+    # authorization server rejects the request (invalid_target). The workload's credential was
+    # accepted, so this is the gateway's problem, not the caller's: the gateway answers 502.
+    - name: wrong-resource
+      matches:
+      - path:
+          pathPrefix: /wrong-resource
+      policies:
+        backendAuth:
+          workloadAuthorizationGrant:
+            workloadIdentityProvider:
+              host: http://localhost:8701/token
+            authorizationServer:
+              host: http://localhost:8702/token
+            audience: http://localhost:8702
+            resources:
+            - http://localhost:9999
+      backends:
+      - host: localhost:8703
+    - name: tickets
+      policies:
+        backendAuth:
+          workloadAuthorizationGrant:
+            # RFC 8693 at the platform's Workload Identity Provider: the workload credential
+            # from the Authorization header (the default source) in, a WAG out.
+            workloadIdentityProvider:
+              host: http://localhost:8701/token
+            # The API's authorization server. No clientAuth: it identifies the agent from the
+            # WAG and has no client registration for the gateway, so the token request carries
+            # no client_id or secret. clientAuth is optional; set it if your authorization
+            # server also authenticates the gateway as a client.
+            authorizationServer:
+              host: http://localhost:8702/token
+            # The authorization server's issuer. The WIP binds the WAG to it (aud).
+            audience: http://localhost:8702
+            # RFC 8707 resource, sent to the authorization server: the API the access token is for.
+            resources:
+            - http://localhost:8703
+            # Requested from the WIP and asserted in the WAG's scope claim; the authorization
+            # server grants from these. The access token request sends no scope unless
+            # accessTokenScopes is set.
+            scopes:
+            - tickets:read
+      backends:
+      - host: localhost:8703
