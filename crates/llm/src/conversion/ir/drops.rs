@@ -59,35 +59,6 @@ impl Drops {
 	}
 }
 
-#[cfg(test)]
-tokio::task_local! {
-	static CAPTURED: std::cell::RefCell<CapturedDrops>;
-}
-
-#[cfg(test)]
-pub(crate) fn capture_drops<T>(f: impl FnOnce() -> T) -> (T, CapturedDrops) {
-	CAPTURED.sync_scope(Default::default(), || {
-		let result = f();
-		(result, CAPTURED.with(std::cell::RefCell::take))
-	})
-}
-
-#[cfg(test)]
-#[derive(Debug, Default, serde::Serialize)]
-pub(crate) struct CapturedDrops {
-	#[serde(skip_serializing_if = "Vec::is_empty")]
-	unsupported: Vec<String>,
-	#[serde(skip_serializing_if = "Vec::is_empty")]
-	unread: Vec<String>,
-}
-
-#[cfg(test)]
-impl CapturedDrops {
-	pub(crate) fn is_empty(&self) -> bool {
-		self.unsupported.is_empty() && self.unread.is_empty()
-	}
-}
-
 /// The path of a dropped field: a fixed name, or a closure that builds it only while recording.
 pub trait DropPath {
 	fn build(self) -> String;
@@ -119,4 +90,33 @@ pub enum DropReason {
 	Unread,
 	/// The model holds it, but the destination cannot express it.
 	Unsupported,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+	static CAPTURED: std::cell::RefCell<CapturedDrops>;
+}
+
+#[cfg(test)]
+pub(crate) fn capture_drops<T>(f: impl FnOnce() -> T) -> (T, CapturedDrops) {
+	CAPTURED.sync_scope(Default::default(), || {
+		let result = f();
+		(result, CAPTURED.with(std::cell::RefCell::take))
+	})
+}
+
+#[cfg(test)]
+#[derive(Debug, Default, serde::Serialize)]
+pub(crate) struct CapturedDrops {
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	unsupported: Vec<String>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	unread: Vec<String>,
+}
+
+#[cfg(test)]
+impl CapturedDrops {
+	pub(crate) fn is_empty(&self) -> bool {
+		self.unsupported.is_empty() && self.unread.is_empty()
+	}
 }

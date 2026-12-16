@@ -8,7 +8,6 @@ pub struct ReplyContext<'a> {
 	pub id: String,
 	/// Converse does not echo the model.
 	pub model: &'a str,
-	/// Restores the client's tool names where the request had to rename them.
 	pub plan: Option<&'a ReplyPlan>,
 	pub dropped: &'a mut Drops,
 }
@@ -17,7 +16,6 @@ impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 	type Context<'a> = ReplyContext<'a>;
 	type Error = AIError;
 
-	/// Refuses a reply without a message.
 	fn into_ir(self, ctx: Self::Context<'_>) -> Result<ir::Reply, Self::Error> {
 		let ReplyContext {
 			id,

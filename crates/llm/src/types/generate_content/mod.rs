@@ -5,13 +5,9 @@
 //! - <https://ai.google.dev/api/tokens>
 //! - <https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference>
 //!
-//! Native generation requests are passthrough, so those request types are deliberately minimal:
-//! only the fields the gateway reads are typed (prompt guard walks `contents` and
-//! `systemInstruction`; telemetry reads the `generationConfig` sampling params), and
-//! everything else rides a `rest` flatten untouched. A field shape we got slightly wrong
-//! can then never reject a request Google would accept. The complete typed request in
-//! [`typed`] is reserved for conversions, which construct it themselves. The content tree
-//! (`Content`/`Part`) is shared with [`typed`].
+//! Native requests type only fields read by the gateway. Untyped fields pass through
+//! in `rest` so schema differences cannot reject a request Google accepts.
+//! Conversions build the complete request in [`typed`].
 //!
 //! Request metadata the gateway needs (model and streaming) is carried in the URI
 //! (`models/{model}:generateContent` vs `:streamGenerateContent`) rather than the body.
@@ -33,9 +29,7 @@ use crate::{
 	SimpleChatCompletionMessage, logged_response_parsing, webhook,
 };
 
-/// Minimal inbound `generateContent` body; see the module docs for why only read fields
-/// are typed. proto3 JSON accepts snake_case alongside camelCase field names, so the
-/// multi-word fields carry `alias`es; re-serialization normalizes them to camelCase.
+/// Proto3 JSON accepts snake_case aliases and serializes them as camelCase.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -103,11 +97,7 @@ pub struct RequestWithContext {
 
 impl<'de> Deserialize<'de> for RequestWithContext {
 	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-		// `read_body_and_default_model` injects the resolved model into the body JSON — the
-		// URI's, the backend pin, or whatever the operator's body mutations made of it — so keep
-		// it, but take it out of the body: the passthrough `rest` flatten would otherwise forward
-		// it upstream, where the path already carries the model and Vertex rejects the unknown
-		// field.
+		// Keep the injected model out of `rest` because Vertex accepts it only in the URI.
 		let mut body = serde_json::Value::deserialize(deserializer)?;
 		let model = match body.as_object_mut().and_then(|obj| obj.remove("model")) {
 			Some(serde_json::Value::String(model)) => Some(model),
@@ -123,9 +113,7 @@ impl<'de> Deserialize<'de> for RequestWithContext {
 	}
 }
 
-/// Applies `f` to unsigned visible text parts in `content`, scanning
-/// consecutive text parts as one run so guard patterns can span parts — matching how the other
-/// request/response types expose text to prompt guard.
+/// Scan consecutive unsigned visible text parts together so guard patterns can span parts.
 fn visit_content_text(content: &mut typed::Content, f: &mut dyn FnMut(&mut String)) {
 	crate::types::scan_text_runs(
 		&mut content.parts,
@@ -421,15 +409,11 @@ fn normalized_gemini_message(content: &typed::Content, role: Option<Strng>) -> N
 	NormalizedMessage { role, parts }
 }
 
-/// Inbound native Gemini `countTokens` body. Passthrough in both directions, so only the
-/// fields the gateway reads are typed; the alternative `generateContentRequest` form and any
-/// other field ride `rest`.
+/// The alternative `generateContentRequest` form passes through in `rest`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CountTokensRequest {
-	/// Comes from the URI, like the generateContent routes. `read_body_and_default_model`
-	/// injects it into the body JSON, so it is captured by a typed field rather than landing in
-	/// `rest`; it is never serialized back onto the wire, where the upstream path carries it.
+	/// Keep the injected model out of `rest` so it is sent only in the URI.
 	#[serde(default, skip_serializing)]
 	pub model: Option<String>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -786,11 +770,7 @@ fn joined_text(content: &typed::Content, sep: char) -> Strng {
 }
 
 fn set_content_text(content: &mut typed::Content, text: &str) {
-	// Collapse all text parts into one carrying the new text; everything else is untouched.
-	// An empty replacement (a guardrail masking the whole turn away) drops every text part
-	// rather than leaving `{"text":""}`, which Vertex rejects with "empty text parameter". A
-	// content left with no parts at all serializes without a `parts` key, the same shape Google
-	// itself emits for a candidate it blocked.
+	// Drop masked text parts when the replacement is empty because Vertex rejects `{"text":""}`.
 	let mut replaced = false;
 	content.parts.retain_mut(|p| match p {
 		typed::Part::Text(t) => {
@@ -803,9 +783,7 @@ fn set_content_text(content: &mut typed::Content, text: &str) {
 		},
 		_ => true,
 	});
-	// Turns made only of functionCall/functionResponse parts read back as empty text; adding a
-	// part for that would both corrupt the passthrough and make Vertex reject the request
-	// ("empty text parameter").
+	// Tool-only turns can have empty visible text without having a text part to replace.
 	if !replaced && !text.is_empty() {
 		content.parts.push(text_part(text));
 	}
@@ -844,9 +822,6 @@ mod tests {
 
 	#[test]
 	fn deserialize_lifts_the_injected_model_out_of_the_body() {
-		// The gateway injects the resolved model (URI, backend pin, or whatever the operator's body
-		// mutations made of it) so the wrapper is where it must be read back from — but the wire
-		// body has no such field and Vertex rejects unknown ones.
 		let req = request(json!({
 			"model": "gemini-2.5-flash",
 			"contents": [{ "role": "user", "parts": [{ "text": "hi" }] }],
@@ -892,7 +867,6 @@ mod tests {
 		let gc = req.inner.generation_config.as_ref().unwrap();
 		assert_eq!(gc.top_p, Some(0.5));
 		assert_eq!(gc.max_output_tokens, Some(100));
-		// Nothing leaked into the catch-alls.
 		assert_eq!(req.inner.rest, json!({}));
 		assert_eq!(gc.rest, json!({}));
 	}
@@ -932,7 +906,6 @@ mod tests {
 		assert_eq!(msgs[1].content, "hello there");
 		assert_eq!(msgs[2].role, "assistant");
 		assert_eq!(msgs[2].content, "hi!");
-		// Missing role defaults to user.
 		assert_eq!(msgs[3].role, "user");
 	}
 
@@ -1031,10 +1004,6 @@ mod tests {
 
 	#[test]
 	fn masking_a_turn_to_empty_drops_the_text_part() {
-		// A `{"text":""}` part is what Vertex rejects with "empty text parameter", so an empty
-		// mask must remove the part. On a mixed turn the remaining parts keep the turn valid; on
-		// a text-only turn the content is left with no parts at all, which serializes with no
-		// `parts` key.
 		let mut req = request(json!({
 			"contents": [
 				{ "role": "user", "parts": [{ "text": "secret" }] },

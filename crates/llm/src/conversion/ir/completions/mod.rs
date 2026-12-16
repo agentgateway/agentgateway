@@ -16,17 +16,6 @@ mod write;
 pub use render::RequestOptions;
 pub use write::write_service_tier;
 
-/// The stop sequence an engine reports on a buffered or streamed choice, if any:
-/// vLLM uses `stop_reason`; SGLang uses `matched_stop`. Integers (stop token ids)
-/// and empty strings are not stop sequences.
-pub(crate) fn choice_stop_sequence(rest: &Value) -> Option<String> {
-	["stop_reason", "matched_stop"]
-		.into_iter()
-		.filter_map(|field| rest.get(field).and_then(Value::as_str))
-		.find(|sequence| !sequence.is_empty())
-		.map(str::to_owned)
-}
-
 impl From<async_openai::types::chat::ImageDetail> for ir::ImageDetail {
 	fn from(detail: async_openai::types::chat::ImageDetail) -> Self {
 		use async_openai::types::chat::ImageDetail;
@@ -137,6 +126,15 @@ pub const fn read_speed(tier: &completions::ServiceTier) -> Option<Speed> {
 		| completions::ServiceTier::Scale
 		| completions::ServiceTier::Unknown(_) => None,
 	}
+}
+
+/// vLLM reports the matched sequence in `stop_reason` and SGLang uses `matched_stop`.
+pub(crate) fn choice_stop_sequence(rest: &Value) -> Option<String> {
+	["stop_reason", "matched_stop"]
+		.into_iter()
+		.filter_map(|field| rest.get(field).and_then(Value::as_str))
+		.find(|sequence| !sequence.is_empty())
+		.map(str::to_owned)
 }
 
 #[cfg(test)]

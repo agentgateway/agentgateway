@@ -12,7 +12,6 @@ impl ReadIntoIr<ir::Reply> for responses::Response {
 	type Context<'a> = &'a mut Drops;
 	type Error = AIError;
 
-	/// Refuses a failed or unfinished reply.
 	fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Reply, Self::Error> {
 		let mut reader = Reader { dropped };
 		let (speed, service_tier) = read_service_tier(self.service_tier.as_ref());
@@ -164,8 +163,7 @@ pub fn read_incomplete_reason(reason: &str) -> Result<StopReason, AIError> {
 	}
 }
 
-/// Token usage, with cached tokens still counted in `input_tokens`. Responses always sends a
-/// cached count, so zero says nothing and reads as unreported.
+/// Responses always sends a cache count, so zero is treated as unreported.
 impl From<&responses::ResponseUsage> for ir::Usage {
 	fn from(usage: &responses::ResponseUsage) -> Self {
 		let reported = |tokens: u64| (tokens > 0).then_some(tokens);

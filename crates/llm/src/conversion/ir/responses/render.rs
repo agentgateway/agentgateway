@@ -18,7 +18,6 @@ impl WriteFromIr<ir::Request> for PassthroughRequest {
 	type Context<'a> = &'a mut Drops;
 	type Error = AIError;
 
-	/// Writes a Responses request. Refuses parts the destination would misread.
 	fn from_ir(req: ir::Request, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
 		let mut writer = Writer {
 			dropped,
@@ -141,8 +140,7 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-	/// With a usable cache mark, blocks go in a system message so each keeps its breakpoint;
-	/// otherwise they join `instructions`.
+	/// Use system message blocks when the instructions need cache breakpoints.
 	fn instructions(
 		&mut self,
 		instructions: Option<Instructions>,
@@ -467,7 +465,6 @@ impl Writer<'_> {
 		if citations.is_some() {
 			self.dropped.unsupported(|| format!("{}.citations", path()));
 		}
-		// Only inline data carries a filename.
 		if title.is_some() && !matches!(source, Source::Base64 { .. }) {
 			self.dropped.unsupported(|| format!("{}.title", path()));
 		}

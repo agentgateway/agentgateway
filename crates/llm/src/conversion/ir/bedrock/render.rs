@@ -22,7 +22,6 @@ use crate::{AIError, conversion};
 
 /// What a Converse request needs beyond the IR.
 pub struct RequestContext<'a> {
-	/// Supplies the guardrail to apply.
 	pub provider: &'a Provider,
 	/// Supplies `x-bedrock-metadata` and the client's `anthropic-beta` values.
 	pub headers: Option<&'a http::HeaderMap>,
@@ -39,8 +38,7 @@ impl WriteFromIr<ir::Request> for bedrock::ConverseRequest {
 	type Context<'a> = RequestContext<'a>;
 	type Error = AIError;
 
-	/// Writes a Converse request. Cache points are placed in request order (system, history,
-	/// tools, then the request-wide mark) until Converse's limit is reached.
+	/// Cache points fill Converse's limit in system, history, tool, then request order.
 	fn from_ir(req: ir::Request, ctx: Self::Context<'_>) -> Result<Self, Self::Error> {
 		let RequestContext {
 			provider,
@@ -212,16 +210,12 @@ struct Writer<'a> {
 #[derive(Default)]
 struct Thinking {
 	model_field: Option<(&'static str, Value)>,
-	/// Anthropic's `output_config.effort`.
 	effort: Option<messages::ThinkingEffort>,
 	/// Thinking with a token budget, which rules out custom sampling.
 	extended: bool,
 }
 
 impl Writer<'_> {
-	/// Adapts thinking to what the catalog says the model takes: an adaptive model gets
-	/// adaptive thinking for a budget, and a model that cannot turn thinking off gets its
-	/// nearest setting.
 	fn reasoning(
 		&mut self,
 		reasoning: Reasoning,
@@ -263,6 +257,7 @@ impl Writer<'_> {
 			Some(ReasoningMode::Off) => (Some(json!({ "type": "disabled" })), false),
 			Some(ReasoningMode::BetweenTools) => (Some(json!({ "type": "between_tools" })), false),
 			Some(ReasoningMode::Adaptive) => (Some(json!({ "type": "adaptive" })), true),
+			// Adaptive-only Claude models need an effort even when the client sends a budget.
 			Some(ReasoningMode::Budget { tokens, .. })
 				if capabilities.adaptive && !capabilities.legacy =>
 			{
@@ -341,9 +336,7 @@ impl Writer<'_> {
 		maybe_insert_cache_point(blocks, cache, &mut self.cache_points_used);
 	}
 
-	/// Consecutive entries from one side form one message. Converse has no system role in the
-	/// conversation: a system turn before any message joins the system prompt, and a later one
-	/// becomes a reminder in the user's turn, which keeps the cached prefix ahead of it intact.
+	/// Render later system turns as user reminders to preserve the cached prefix.
 	fn history(
 		&mut self,
 		history: Vec<Item>,
@@ -669,8 +662,7 @@ impl Writer<'_> {
 		})
 	}
 
-	/// Converse takes cache points only between top-level blocks, so the result's own mark, or
-	/// else the last one inside it, goes after the whole result.
+	/// Converse cache points cannot go inside a tool result.
 	fn tool_result(
 		&mut self,
 		location: Location,
@@ -738,8 +730,7 @@ impl Writer<'_> {
 		maybe_insert_cache_point(content, cache.or(inner), &mut self.cache_points_used);
 	}
 
-	/// Only function tools reach the model. Converse cannot run a tool the source provider runs
-	/// itself; its cache mark moves to the tool before it so the cached prefix still ends there.
+	/// Move a dropped server tool's cache mark to the preceding tool to retain the cached prefix.
 	fn tools(&mut self, tools: Vec<Tool>) -> Vec<(bedrock::Tool, Option<CacheMark>)> {
 		let mut out: Vec<(bedrock::Tool, Option<CacheMark>)> = Vec::with_capacity(tools.len());
 		for (index, tool) in tools.into_iter().enumerate() {
@@ -780,7 +771,6 @@ impl Writer<'_> {
 		out
 	}
 
-	/// `auto` leaves the choice to Bedrock. A tier Bedrock lacks is served at its default.
 	fn service_tier(&mut self, tier: &str) -> Option<bedrock::ServiceTier> {
 		let tier_type = match tier {
 			"priority" => bedrock::ServiceTierType::Priority,

@@ -33,10 +33,6 @@ impl ReasoningCarrier {
 	}
 }
 
-fn unsupported<T>(reason: &'static str) -> Result<T, AIError> {
-	Err(AIError::UnsupportedConversion(strng::new(reason)))
-}
-
 impl From<Speed> for responses::ServiceTierResponses {
 	fn from(speed: Speed) -> Self {
 		match speed {
@@ -57,6 +53,10 @@ const fn read_speed(tier: &responses::ServiceTierResponses) -> Option<Speed> {
 		| responses::ServiceTierResponses::Flex
 		| responses::ServiceTierResponses::Scale => None,
 	}
+}
+
+fn unsupported<T>(reason: &'static str) -> Result<T, AIError> {
+	Err(AIError::UnsupportedConversion(strng::new(reason)))
 }
 
 #[cfg(test)]

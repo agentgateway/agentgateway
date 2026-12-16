@@ -4,11 +4,9 @@ use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{self, Drops, ReplyPart, StopReason, WriteFromIr};
 use crate::types::messages::typed as messages;
 
-/// How the reply is written where its callers differ.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReplyOptions {
-	/// Send every tool call, passing input that is not an object as parsed JSON or a string,
-	/// instead of leaving the call out.
+	/// Retain tool calls whose inputs are non-object JSON or raw text.
 	pub keep_unparsed_tool_input: bool,
 }
 
@@ -33,10 +31,10 @@ impl WriteFromIr<ir::Reply> for messages::MessagesResponse {
 		let refused = parts
 			.iter()
 			.any(|part| matches!(part, ReplyPart::Refusal(_)));
-		let (content, calls_tool) = writer.content(parts);
+		let (content, emitted_tool_call) = writer.content(parts);
 		let (stop_reason, stop_sequence) = match stop_reason {
 			StopReason::StopSequence(sequence) => (messages::StopReason::StopSequence, sequence),
-			reason => (write_stop_reason(&reason, calls_tool, refused), None),
+			reason => (write_stop_reason(&reason, emitted_tool_call, refused), None),
 		};
 		Ok(Self {
 			content,
@@ -78,8 +76,6 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-	/// Returns the blocks the client receives and whether any of them is a tool call. Only
-	/// delivered tool calls count when inferring the stop reason.
 	fn content(&mut self, parts: Vec<ReplyPart>) -> (Vec<messages::ContentBlock>, bool) {
 		let mut content = Vec::with_capacity(parts.len());
 		let mut has_tool_calls = false;
@@ -97,8 +93,7 @@ impl Writer<'_> {
 			};
 			if matches!(block, messages::ContentBlock::ToolUse { .. }) {
 				has_tool_calls = true;
-				// A Gemini signature rides in a thinking block before its call, and only with a
-				// call the client receives.
+				// Carry the Gemini signature in a thinking block so the client can replay it.
 				if let Some(signature) = carrier {
 					content.push(messages::ContentBlock::Thinking {
 						thinking: String::new(),
@@ -154,8 +149,7 @@ impl Writer<'_> {
 				thought_signature: _,
 			} => {
 				let Some(input) = arguments.to_object() else {
-					// TODO(mk): Record the provider's path, such as `choices[0].message.tool_calls[1]`,
-					// as the reader did before; an id alone is ambiguous when ids repeat.
+					// TODO(mk): Use the provider's tool-call path because call IDs can repeat.
 					self.dropped.unsupported(|| format!("tool call {id}"));
 					return None;
 				};

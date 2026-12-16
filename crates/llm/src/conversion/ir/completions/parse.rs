@@ -83,7 +83,6 @@ impl ReadIntoIr<ir::Request> for completions::Request {
 			("logit_bias", logit_bias.is_some()),
 			("logprobs", logprobs.is_some()),
 			("top_logprobs", top_logprobs.is_some()),
-			// `max_completion_tokens` wins over the deprecated field.
 			(
 				"max_tokens",
 				max_tokens.is_some() && max_completion_tokens.is_some(),
@@ -308,8 +307,7 @@ impl Reader<'_> {
 		history.push(Item { location, kind });
 	}
 
-	/// Splits an assistant message into ordered items: reasoning, then text, then tool calls. A
-	/// refusal is the assistant's own words, so it is read as text.
+	/// Read refusals as assistant text to preserve the model's words across formats.
 	fn read_assistant(
 		&mut self,
 		location: Location,
@@ -431,7 +429,6 @@ impl Reader<'_> {
 			};
 			let part = match part {
 				completions::RequestUserMessageContentPart::Text(text) => Part::Text(text.into()),
-				// A `data:` URL stays a URL here; a writer that needs inline bytes decodes it.
 				completions::RequestUserMessageContentPart::ImageUrl(
 					completions::RequestMessageContentPartImage {
 						image_url: completions::ImageUrl { url, detail },

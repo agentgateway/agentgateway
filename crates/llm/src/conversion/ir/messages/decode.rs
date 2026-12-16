@@ -9,8 +9,7 @@ impl ReadIntoIr<ir::Reply> for messages::MessagesResponse {
 	type Context<'a> = &'a mut Drops;
 	type Error = std::convert::Infallible;
 
-	/// Reads a buffered Messages reply. Server tool blocks are not read: a client of another API
-	/// never offered those tools.
+	/// Cross-format replies omit server tool blocks because the client never offered those tools.
 	fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Reply, Self::Error> {
 		let mut reader = Reader { dropped };
 		let Self {

@@ -50,7 +50,6 @@ impl WriteFromIr<ir::Reply> for responses::Response {
 struct Writer<'a> {
 	dropped: &'a mut Drops,
 	output: Vec<responses::OutputItem>,
-	/// Text and refusals waiting to become one message item.
 	message: Vec<responses::OutputMessageContent>,
 }
 

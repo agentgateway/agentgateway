@@ -1,6 +1,5 @@
-//! Prefer golden tests in `golden_tests.rs` for general coverage of request and reply translations
+//! Prefer golden tests in `golden_tests.rs` for general coverage of request and reply translations.
 //! Keep focused cross-format and shared IR tests here, and test individual readers and writers in their format modules.
-//! Shared IR checks come first, then request conversions, reply conversions and the helpers they share.
 
 use std::fs;
 
@@ -107,7 +106,6 @@ fn records_unmatched_gemini_signature() {
 	);
 }
 
-/// Messages has no place for a Gemini signature, so a signed call goes without it.
 #[test]
 fn drops_gemini_signature_for_messages() {
 	let (request, dropped) = completions_to_messages(json!({

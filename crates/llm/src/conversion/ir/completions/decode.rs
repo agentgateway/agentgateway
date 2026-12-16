@@ -9,9 +9,7 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 	type Context<'a> = &'a mut Drops;
 	type Error = AIError;
 
-	/// Converts a buffered Chat Completions reply to the IR.
-	///
-	/// The first choice becomes the reply. Additional choices are recorded as drops.
+	/// The IR holds one choice, so additional choices are recorded as drops.
 	fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Reply, Self::Error> {
 		let mut reader = Reader { dropped };
 		let Self {
@@ -88,8 +86,7 @@ impl Reader<'_> {
 
 		let mut parts = Vec::new();
 
-		// Engines report reasoning beside the text; Messages puts it first. Reasoning whose text is
-		// withheld keeps its signature, which the next turn must replay.
+		// Replay requires the signature even when the engine withholds the reasoning text.
 		let text = message.reasoning().unwrap_or_default().to_string();
 		let signature = message.reasoning_signature.unwrap_or_default();
 		if !text.is_empty() || !signature.is_empty() {

@@ -48,8 +48,7 @@ pub fn passthrough_stream(
 		b,
 		buffer_limit,
 		move |f| {
-			// Gemini never sends a [DONE] sentinel, so f(None) does not fire; all bookkeeping
-			// happens per-chunk and the guard flushes on drop.
+			// Gemini sends no [DONE] sentinel, so the guard flushes on drop.
 			let Some(Ok(chunk)) = f else {
 				return;
 			};

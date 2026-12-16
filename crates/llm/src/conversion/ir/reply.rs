@@ -2,28 +2,6 @@ use std::collections::HashMap;
 
 use super::{Speed, ToolArguments};
 
-/// Information from request rendering needed to interpret the provider's reply.
-#[derive(Clone, Debug, Default)]
-pub struct ReplyPlan {
-	/// Provider tool name to client tool name. Unchanged names need no entry.
-	tool_names: HashMap<String, String>,
-}
-
-impl ReplyPlan {
-	pub fn is_empty(&self) -> bool {
-		self.tool_names.is_empty()
-	}
-
-	/// Records that the provider knows the client's tool `client` as `provider`.
-	pub fn record_tool_name(&mut self, provider: String, client: String) {
-		self.tool_names.insert(provider, client);
-	}
-
-	pub fn restore_tool_name<'a>(&'a self, name: &'a str) -> &'a str {
-		self.tool_names.get(name).map_or(name, String::as_str)
-	}
-}
-
 /// A finished, non-streamed model reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
@@ -104,4 +82,25 @@ pub struct Usage {
 	pub cache_write_tokens: Option<u64>,
 	pub input_audio_tokens: Option<u64>,
 	pub output_audio_tokens: Option<u64>,
+}
+
+/// Information from request rendering needed to interpret the provider's reply.
+#[derive(Clone, Debug, Default)]
+pub struct ReplyPlan {
+	/// Provider tool name to client tool name. Unchanged names need no entry.
+	tool_names: HashMap<String, String>,
+}
+
+impl ReplyPlan {
+	pub fn is_empty(&self) -> bool {
+		self.tool_names.is_empty()
+	}
+
+	pub fn record_tool_name(&mut self, provider: String, client: String) {
+		self.tool_names.insert(provider, client);
+	}
+
+	pub fn restore_tool_name<'a>(&'a self, name: &'a str) -> &'a str {
+		self.tool_names.get(name).map_or(name, String::as_str)
+	}
 }

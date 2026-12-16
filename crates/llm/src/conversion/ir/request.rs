@@ -171,72 +171,6 @@ pub enum Side {
 	System,
 }
 
-pub(super) struct Turn {
-	pub(super) side: Side,
-	pub(super) items: Vec<Item>,
-}
-
-/// Moves Gemini signatures that the client sent back apart from their calls, such as in a thinking
-/// block, onto the calls. A signature goes to a call with its ID in the same assistant turn: first
-/// to the call right after it, as replies are written, then in order when IDs repeat. One with no
-/// such call is dropped.
-pub(super) fn attach_thought_signatures(history: &mut Vec<Item>, dropped: &mut Drops) {
-	// TODO(mk): Preserve Gemini call signatures across intervening user turns.
-	for turn in history.chunk_by_mut(|a, b| a.kind.side() == b.kind.side()) {
-		let mut carriers: Vec<_> = turn
-			.iter()
-			.enumerate()
-			.filter_map(|(index, item)| match &item.kind {
-				ItemKind::Reasoning { signature, .. } => Some(Some((
-					index,
-					item.location,
-					GeminiThoughtSignature::decode(signature)?,
-				))),
-				_ => None,
-			})
-			.collect();
-		// Calls that share an ID may not all be signed, so a carrier right before a call is its own.
-		for adjacent_only in [true, false] {
-			for (index, item) in turn.iter_mut().enumerate() {
-				if let ItemKind::ToolCall {
-					id,
-					thought_signature: thought_signature @ None,
-					..
-				} = &mut item.kind
-					&& let Some(slot) = carriers.iter_mut().find(|slot| {
-						slot.as_ref().is_some_and(|(carrier_index, _, carrier)| {
-							carrier.call_id == *id && (!adjacent_only || carrier_index + 1 == index)
-						})
-					}) {
-					let (_, location, carrier) = slot.take().expect("the slot was just matched");
-					*thought_signature = Some((location, carrier.signature));
-				}
-			}
-		}
-		for (_, location, _) in carriers.into_iter().flatten() {
-			dropped.unsupported(|| location.to_string());
-		}
-	}
-	history.retain(|item| {
-		!matches!(&item.kind, ItemKind::Reasoning { signature, .. }
-			if GeminiThoughtSignature::decode(signature).is_some())
-	});
-}
-
-/// Groups consecutive history entries from the same side into turns.
-pub(super) fn turns(history: impl IntoIterator<Item = Item>) -> impl Iterator<Item = Turn> {
-	let mut history = history.into_iter().peekable();
-	std::iter::from_fn(move || {
-		let item = history.next()?;
-		let side = item.kind.side();
-		let mut items = vec![item];
-		while let Some(next) = history.next_if(|next| next.kind.side() == side) {
-			items.push(next);
-		}
-		Some(Turn { side, items })
-	})
-}
-
 /// Where a history entry or part sits in the client's request, for drop paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Location {
@@ -515,4 +449,66 @@ pub enum ToolChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CacheMark {
 	pub ttl: Option<String>,
+}
+
+pub(super) struct Turn {
+	pub(super) side: Side,
+	pub(super) items: Vec<Item>,
+}
+
+pub(super) fn attach_thought_signatures(history: &mut Vec<Item>, dropped: &mut Drops) {
+	// TODO(mk): Preserve Gemini call signatures across intervening user turns.
+	for turn in history.chunk_by_mut(|a, b| a.kind.side() == b.kind.side()) {
+		let mut carriers: Vec<_> = turn
+			.iter()
+			.enumerate()
+			.filter_map(|(index, item)| match &item.kind {
+				ItemKind::Reasoning { signature, .. } => Some(Some((
+					index,
+					item.location,
+					GeminiThoughtSignature::decode(signature)?,
+				))),
+				_ => None,
+			})
+			.collect();
+		// Match adjacent calls first because calls can share an ID and only some may be signed.
+		for adjacent_only in [true, false] {
+			for (index, item) in turn.iter_mut().enumerate() {
+				if let ItemKind::ToolCall {
+					id,
+					thought_signature: thought_signature @ None,
+					..
+				} = &mut item.kind
+					&& let Some(slot) = carriers.iter_mut().find(|slot| {
+						slot.as_ref().is_some_and(|(carrier_index, _, carrier)| {
+							carrier.call_id == *id && (!adjacent_only || carrier_index + 1 == index)
+						})
+					}) {
+					let (_, location, carrier) = slot.take().expect("the slot was just matched");
+					*thought_signature = Some((location, carrier.signature));
+				}
+			}
+		}
+		for (_, location, _) in carriers.into_iter().flatten() {
+			dropped.unsupported(|| location.to_string());
+		}
+	}
+	history.retain(|item| {
+		!matches!(&item.kind, ItemKind::Reasoning { signature, .. }
+			if GeminiThoughtSignature::decode(signature).is_some())
+	});
+}
+
+/// Groups consecutive history entries from the same side into turns.
+pub(super) fn turns(history: impl IntoIterator<Item = Item>) -> impl Iterator<Item = Turn> {
+	let mut history = history.into_iter().peekable();
+	std::iter::from_fn(move || {
+		let item = history.next()?;
+		let side = item.kind.side();
+		let mut items = vec![item];
+		while let Some(next) = history.next_if(|next| next.kind.side() == side) {
+			items.push(next);
+		}
+		Some(Turn { side, items })
+	})
 }

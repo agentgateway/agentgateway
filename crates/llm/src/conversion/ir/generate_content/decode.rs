@@ -53,14 +53,12 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-	/// Neighbouring thought or text parts join into one part. A call without a native ID gets one
-	/// from the reply ID and its position.
+	/// The reply ID and part position identify calls without a native ID.
 	fn read_parts(&mut self, parts: Vec<generate_content::Part>, reply_id: &str) -> Vec<ReplyPart> {
 		let mut out = Vec::with_capacity(parts.len());
 		let mut calls = 0;
 		for (index, part) in parts.into_iter().enumerate() {
-			// TODO(mk): The adapter decodes each extra candidate as its own reply, so its drops name
-			// candidate 0.
+			// TODO(mk): Use the original candidate index in drop paths when decoding candidates separately.
 			let path = || format!("candidates[0].content.parts[{index}]");
 			match part {
 				generate_content::Part::Text(generate_content::TextPart {

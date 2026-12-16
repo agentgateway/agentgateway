@@ -7,9 +7,6 @@ impl WriteFromIr<ir::Reply> for completions::Response {
 	type Context<'a> = &'a mut Drops;
 	type Error = std::convert::Infallible;
 
-	/// Converts an IR reply to a buffered Chat Completions reply.
-	///
-	/// Emits one choice and joins text and reasoning into their respective message fields.
 	fn from_ir(reply: ir::Reply, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
 		let mut writer = Writer { dropped };
 		let ir::Reply {

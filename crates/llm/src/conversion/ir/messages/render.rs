@@ -21,8 +21,7 @@ impl WriteFromIr<ir::Request> for messages::Request {
 	type Context<'a> = (Catalog<'a>, &'a mut Drops);
 	type Error = AIError;
 
-	/// Writes a Messages request. System and developer turns join the system prompt, and blank
-	/// text is left out because Messages rejects it.
+	/// Messages requires system and developer instructions in the system prompt.
 	fn from_ir(req: ir::Request, (catalog, dropped): Self::Context<'_>) -> Result<Self, Self::Error> {
 		let mut writer = Writer { dropped };
 		let ir::Request {
@@ -166,7 +165,6 @@ impl Writer<'_> {
 		});
 	}
 
-	/// Consecutive entries from one side form one message.
 	fn messages(&mut self, history: Vec<Item>) -> Result<Vec<messages::Message>, AIError> {
 		let mut out = Vec::new();
 		for Turn { side, items } in turns(history) {
@@ -442,8 +440,7 @@ impl Writer<'_> {
 		}))
 	}
 
-	/// Only function tools reach the model. Fails when the tool choice forces a tool that
-	/// was left out.
+	/// A forced tool choice must still resolve after unsupported tools are dropped.
 	fn tools(
 		&mut self,
 		tools: Vec<Tool>,
@@ -757,8 +754,7 @@ fn url_source(url: String) -> Value {
 	}
 }
 
-/// The media type and payload of a base64 `data:` URL, moving the payload rather than copying
-/// it. Gives the URL back when it is not one.
+/// Returns the original URL when it cannot be converted to inline data.
 fn split_data_url(mut url: String) -> Result<(String, String), String> {
 	let Some((media_type, data)) = conversion::completions::parse_data_url(&url) else {
 		return Err(url);

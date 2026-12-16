@@ -165,7 +165,6 @@ impl Writer<'_> {
 		Ok(out)
 	}
 
-	/// Keeps the client's shape: a string stays a string, blocks stay separate parts.
 	fn instructions(&mut self, instructions: Instructions) -> completions::RequestMessage {
 		let content = match instructions {
 			Instructions::Text(text) => completions::RequestSystemMessageContent::Text(text),
@@ -456,8 +455,7 @@ impl Writer<'_> {
 		out.push(message);
 	}
 
-	/// One assistant message for the whole turn. Chat Completions carries one reasoning text per
-	/// turn, so reasoning parts are joined.
+	/// Chat Completions has one reasoning field per assistant turn.
 	fn assistant_turn(&mut self, turn: Vec<Item>, out: &mut Vec<completions::RequestMessage>) {
 		let mut content = Vec::new();
 		let mut tool_calls = Vec::new();
@@ -741,7 +739,7 @@ impl Writer<'_> {
 	}
 }
 
-/// Responses reasoning belongs with the following message.
+/// A group containing only reasoning joins the next assistant message.
 fn separate_messages(items: Vec<Item>) -> Vec<Vec<Item>> {
 	let mut groups: Vec<Vec<Item>> = Vec::new();
 	let mut joins_previous = false;

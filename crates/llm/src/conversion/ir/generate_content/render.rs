@@ -110,8 +110,7 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 		let (response_mime_type, response_json_schema) = match output_format {
 			None => (None, None),
 			Some(OutputFormat::JsonObject) => (Some("application/json".to_string()), None),
-			// `responseJsonSchema` takes raw JSON Schema ($defs, $ref, anyOf,
-			// additionalProperties) on both the Gemini API and Vertex AI, so it is not normalized.
+			// Both Gemini and Vertex accept raw JSON Schema in `responseJsonSchema`.
 			Some(OutputFormat::JsonSchema { schema, .. }) => {
 				(Some("application/json".to_string()), Some(schema))
 			},
@@ -200,8 +199,7 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-	/// Gemini takes one system instruction, so every system and developer turn joins it, each
-	/// on its own line.
+	/// Gemini has one field for both system and developer instructions.
 	fn contents(
 		&mut self,
 		instructions: Option<Instructions>,
@@ -220,7 +218,6 @@ impl Writer<'_> {
 			system.push(text);
 		}
 		let mut contents = Contents::default();
-		// The name and turn position of each call, by ID, for the results that answer it.
 		let mut calls = HashMap::new();
 		for Turn { side, items } in turns(history) {
 			match side {
@@ -263,8 +260,7 @@ impl Writer<'_> {
 		text
 	}
 
-	/// Function calls carry no ID on Vertex, so results are matched to calls by position: each
-	/// run of results goes in the order of the calls it answers.
+	/// Vertex matches function results to calls by position because calls carry no ID.
 	fn user_turn(
 		&mut self,
 		turn: Vec<Item>,
@@ -662,8 +658,7 @@ impl Writer<'_> {
 	}
 }
 
-/// The `contents` list, which merges neighbouring entries of one role because Gemini expects
-/// user and model turns to alternate.
+/// Gemini expects user and model turns to alternate.
 #[derive(Default)]
 struct Contents(Vec<generate_content::Content>);
 

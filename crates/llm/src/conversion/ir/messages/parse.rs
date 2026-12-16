@@ -24,7 +24,6 @@ impl ReadIntoIr<ir::Request> for messages::Request {
 	type Context<'a> = &'a mut Drops;
 	type Error = AIError;
 
-	/// Reads a Messages request. Fails only on input that cannot be translated at all.
 	fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Request, Self::Error> {
 		let mut reader = Reader { dropped };
 		let Self {
@@ -390,7 +389,6 @@ fn push_message(
 }
 
 /// A source missing a field is kept as incomplete, so only a writer that sends it refuses it.
-/// Takes the source by value to move payloads instead of copying them.
 fn read_image_source(source: Value) -> Source {
 	image_source(source).unwrap_or_else(Source::Incomplete)
 }
