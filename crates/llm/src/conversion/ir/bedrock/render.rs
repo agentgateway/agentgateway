@@ -543,7 +543,7 @@ impl Writer<'_> {
 				if detail.is_some_and(|detail| detail != ImageDetail::Auto) {
 					self.dropped.unsupported(|| format!("{location}.detail"));
 				}
-				content.push(image(source)?.into_bedrock_content_block());
+				content.push(bedrock::ContentBlock::Image(image(source)?));
 				maybe_insert_cache_point(content, cache, &mut self.cache_points_used);
 			},
 			Part::Document(Document {
@@ -617,11 +617,12 @@ impl Writer<'_> {
 			cache,
 		} = file;
 		// Raw base64 without a `data:` wrapper takes its format from the filename.
-		let inline = match data.as_deref() {
+		let inline = match data {
 			Some(raw) if !raw.starts_with("data:") => Some((None, raw)),
 			data => data
+				.as_deref()
 				.and_then(ir::parse_data_url)
-				.map(|(media_type, data)| (Some(media_type), data)),
+				.map(|(media_type, data)| (Some(media_type.to_string()), data.to_string())),
 		};
 		let Some((media_type, data)) = inline else {
 			return Err(match id {
@@ -636,8 +637,8 @@ impl Writer<'_> {
 		if url.is_some() {
 			self.dropped.unsupported(|| format!("{location}.url"));
 		}
-		let format = derive_doc_format(media_type, filename.as_deref())?;
-		let block = self.document(format, filename.as_deref(), data.to_string());
+		let format = derive_doc_format(media_type.as_deref(), filename.as_deref())?;
+		let block = self.document(format, filename.as_deref(), data);
 		Ok((block, cache))
 	}
 
@@ -697,9 +698,7 @@ impl Writer<'_> {
 						ToolResultPart::Image { source, cache } => {
 							inner = cache.or(inner);
 							match image(source).ok() {
-								Some(image) => blocks.push(bedrock::ToolResultContentBlock::Image(
-									image.into_bedrock_image_block(),
-								)),
+								Some(image) => blocks.push(bedrock::ToolResultContentBlock::Image(image)),
 								None => self.dropped.unsupported(path),
 							}
 						},
@@ -956,16 +955,45 @@ fn effort_reasoning(
 }
 
 /// Converse takes only inline image bytes.
-fn image(source: Source) -> Result<CanonicalImage, AIError> {
-	match source {
+fn image(source: Source) -> Result<bedrock::ImageBlock, AIError> {
+	let (format, bytes) = match source {
 		Source::Base64 { media_type, data } => {
-			CanonicalImage::from_media_type_and_base64(&media_type, &data)
+			let Some(format) = image_format(&media_type) else {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"bedrock image inputs must use a non-empty image/* media type"
+				)));
+			};
+			(format.to_string(), data)
 		},
-		Source::Url(url) if url.starts_with("data:") => CanonicalImage::from_data_url(&url),
-		_ => Err(AIError::UnsupportedConversion(strng::literal!(
-			"bedrock image source must be base64 (media_type + data); URL image sources are unsupported"
-		))),
-	}
+		Source::Url(url) if url.starts_with("data:") => {
+			let Some((media_type, data)) = ir::parse_data_url(&url) else {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"bedrock image data URLs must be base64-encoded"
+				)));
+			};
+			let Some(format) = image_format(media_type) else {
+				return Err(AIError::UnsupportedConversion(strng::literal!(
+					"bedrock image data URLs must use a non-empty image/* media type"
+				)));
+			};
+			(format.to_string(), data.to_string())
+		},
+		_ => {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"bedrock image source must be base64 (media_type + data); URL image sources are unsupported"
+			)));
+		},
+	};
+	Ok(bedrock::ImageBlock {
+		format,
+		source: bedrock::ImageSource { bytes },
+	})
+}
+
+fn image_format(media_type: &str) -> Option<&str> {
+	media_type
+		.strip_prefix("image/")
+		.filter(|format| !format.is_empty())
 }
 
 fn guardrail_config(provider: &Provider) -> Option<bedrock::GuardrailConfiguration> {
@@ -979,70 +1007,6 @@ fn guardrail_config(provider: &Provider) -> Option<bedrock::GuardrailConfigurati
 		guardrail_version: version.to_string(),
 		trace: Some("enabled".to_string()),
 	})
-}
-
-struct CanonicalImage {
-	media_type: String,
-	bytes_base64: String,
-}
-
-impl CanonicalImage {
-	fn image_format(media_type: &str) -> Option<&str> {
-		media_type
-			.strip_prefix("image/")
-			.filter(|format| !format.is_empty())
-	}
-
-	fn from_data_url(url: &str) -> Result<Self, AIError> {
-		if !url.starts_with("data:") {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported"
-			)));
-		}
-		let Some((media_type, data)) = crate::conversion::ir::parse_data_url(url) else {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image data URLs must be base64-encoded"
-			)));
-		};
-		let Some(_) = Self::image_format(media_type) else {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image data URLs must use a non-empty image/* media type"
-			)));
-		};
-		Ok(Self {
-			media_type: media_type.to_string(),
-			bytes_base64: data.to_string(),
-		})
-	}
-
-	fn from_media_type_and_base64(media_type: &str, bytes_base64: &str) -> Result<Self, AIError> {
-		let Some(_) = Self::image_format(media_type) else {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image inputs must use a non-empty image/* media type"
-			)));
-		};
-		Ok(Self {
-			media_type: media_type.to_string(),
-			bytes_base64: bytes_base64.to_string(),
-		})
-	}
-
-	fn into_bedrock_image_block(self) -> bedrock::ImageBlock {
-		bedrock::ImageBlock {
-			format: self
-				.media_type
-				.strip_prefix("image/")
-				.unwrap_or(&self.media_type)
-				.to_string(),
-			source: bedrock::ImageSource {
-				bytes: self.bytes_base64,
-			},
-		}
-	}
-
-	fn into_bedrock_content_block(self) -> bedrock::ContentBlock {
-		bedrock::ContentBlock::Image(self.into_bedrock_image_block())
-	}
 }
 
 // Bedrock Converse supported document formats:
@@ -1179,25 +1143,25 @@ fn extract_metadata_from_headers(
 	let header_value = headers?.get(BEDROCK_METADATA_HEADER)?;
 	let json_str = header_value.to_str().ok()?;
 	let json = serde_json::from_str::<serde_json::Value>(json_str).ok()?;
-	Some(extract_flat_metadata(&json))
+	Some(extract_flat_metadata(json))
 }
 
 /// Extract flat key-value pairs from JSON for Bedrock requestMetadata.
 /// Only extracts top-level primitive values (strings, numbers, booleans).
-fn extract_flat_metadata(value: &serde_json::Value) -> HashMap<String, String> {
+fn extract_flat_metadata(value: serde_json::Value) -> HashMap<String, String> {
 	let mut metadata = HashMap::new();
 
 	if let serde_json::Value::Object(obj) = value {
 		for (key, val) in obj {
 			match val {
 				serde_json::Value::String(s) => {
-					metadata.insert(key.clone(), s.clone());
+					metadata.insert(key, s);
 				},
 				serde_json::Value::Number(n) => {
-					metadata.insert(key.clone(), n.to_string());
+					metadata.insert(key, n.to_string());
 				},
 				serde_json::Value::Bool(b) => {
-					metadata.insert(key.clone(), b.to_string());
+					metadata.insert(key, b.to_string());
 				},
 				_ => {}, // Skip nested objects, arrays, null
 			}
