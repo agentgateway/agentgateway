@@ -1,15 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use agent_core::strng;
 use serde_json::{Map, Value, json};
 
 use crate::AIError;
 use crate::bedrock::Provider;
-use crate::conversion::bedrock::from_responses::{derive_doc_format, sanitize_doc_name};
+use crate::conversion::bedrock::BedrockToolNameMap;
 use crate::conversion::bedrock::helpers::{
-	self, insert_cache_point_on_retained_prefix, maybe_insert_cache_point,
+	self, CachePoint, insert_cache_point_on_prefix, maybe_insert_cache_point,
 };
-use crate::conversion::bedrock::{BedrockToolNameMap, CanonicalImage};
 use crate::conversion::ir::messages::write_effort;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, File, ImageDetail, Instructions, Item, ItemKind,
@@ -188,12 +187,12 @@ impl WriteFromIr<ir::Request> for bedrock::ConverseRequest {
 			prompt_variables: None,
 			additional_model_response_field_paths: None,
 			// An operator sets `x-bedrock-metadata`; Bedrock, not the gateway, rejects bad values.
-			request_metadata: helpers::extract_metadata_from_headers(headers)
+			request_metadata: extract_metadata_from_headers(headers)
 				.filter(|metadata| !metadata.is_empty()),
 			performance_config: None,
 			service_tier,
 		};
-		helpers::ensure_tool_config_for_history(&mut request);
+		ensure_tool_config_for_history(&mut request);
 		Ok(request)
 	}
 }
@@ -357,7 +356,7 @@ impl Writer<'_> {
 				self.item(item, &mut content, &mut messages, system.as_mut())?;
 			}
 			if !content.is_empty() {
-				helpers::push_or_merge_message(&mut messages, bedrock::Message { role, content });
+				push_or_merge_message(&mut messages, bedrock::Message { role, content });
 			}
 		}
 		for message in &mut messages {
@@ -406,7 +405,7 @@ impl Writer<'_> {
 			}
 		}
 		if !reminder.is_empty() {
-			helpers::push_or_merge_message(
+			push_or_merge_message(
 				messages,
 				bedrock::Message {
 					role: bedrock::Role::User,
@@ -980,4 +979,244 @@ fn guardrail_config(provider: &Provider) -> Option<bedrock::GuardrailConfigurati
 		guardrail_version: version.to_string(),
 		trace: Some("enabled".to_string()),
 	})
+}
+
+struct CanonicalImage {
+	media_type: String,
+	bytes_base64: String,
+}
+
+impl CanonicalImage {
+	fn image_format(media_type: &str) -> Option<&str> {
+		media_type
+			.strip_prefix("image/")
+			.filter(|format| !format.is_empty())
+	}
+
+	fn from_data_url(url: &str) -> Result<Self, AIError> {
+		if !url.starts_with("data:") {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported"
+			)));
+		}
+		let Some((media_type, data)) = crate::conversion::ir::parse_data_url(url) else {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"bedrock image data URLs must be base64-encoded"
+			)));
+		};
+		let Some(_) = Self::image_format(media_type) else {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"bedrock image data URLs must use a non-empty image/* media type"
+			)));
+		};
+		Ok(Self {
+			media_type: media_type.to_string(),
+			bytes_base64: data.to_string(),
+		})
+	}
+
+	fn from_media_type_and_base64(media_type: &str, bytes_base64: &str) -> Result<Self, AIError> {
+		let Some(_) = Self::image_format(media_type) else {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"bedrock image inputs must use a non-empty image/* media type"
+			)));
+		};
+		Ok(Self {
+			media_type: media_type.to_string(),
+			bytes_base64: bytes_base64.to_string(),
+		})
+	}
+
+	fn into_bedrock_image_block(self) -> bedrock::ImageBlock {
+		bedrock::ImageBlock {
+			format: self
+				.media_type
+				.strip_prefix("image/")
+				.unwrap_or(&self.media_type)
+				.to_string(),
+			source: bedrock::ImageSource {
+				bytes: self.bytes_base64,
+			},
+		}
+	}
+
+	fn into_bedrock_content_block(self) -> bedrock::ContentBlock {
+		bedrock::ContentBlock::Image(self.into_bedrock_image_block())
+	}
+}
+
+// Bedrock Converse supported document formats:
+// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_DocumentBlock.html
+fn media_type_to_doc_format(media_type: &str) -> Option<&'static str> {
+	match media_type {
+		"application/pdf" => Some("pdf"),
+		"text/csv" => Some("csv"),
+		"application/msword" => Some("doc"),
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
+		"application/vnd.ms-excel" => Some("xls"),
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
+		"text/html" => Some("html"),
+		"text/plain" => Some("txt"),
+		"text/markdown" | "text/x-markdown" => Some("md"),
+		_ => None,
+	}
+}
+
+fn derive_doc_format(
+	media_type: Option<&str>,
+	filename: Option<&str>,
+) -> Result<&'static str, AIError> {
+	if let Some(fmt) = media_type.and_then(media_type_to_doc_format).or_else(|| {
+		filename.and_then(|f| {
+			mime_guess::from_path(f)
+				.iter_raw()
+				.find_map(media_type_to_doc_format)
+		})
+	}) {
+		return Ok(fmt);
+	}
+	Err(AIError::UnsupportedConversion(strng::literal!(
+		"bedrock document format could not be determined; provide a filename with a supported extension (pdf, csv, doc, docx, xls, xlsx, html, txt, md)"
+	)))
+}
+
+// Bedrock document names may only contain alphanumerics, whitespace, hyphens,
+// parentheses, and square brackets, with no consecutive whitespace. Notably this
+// excludes periods, so "notes.txt" must be rewritten before sending.
+fn sanitize_doc_name(filename: Option<&str>) -> String {
+	let Some(name) = filename else {
+		return "document".to_string();
+	};
+	// Drop the extension; format is carried separately in the document block.
+	let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
+	let mut out = String::with_capacity(stem.len());
+	let mut last_was_space = false;
+	for c in stem.chars() {
+		let mapped = if c.is_ascii_alphanumeric() || matches!(c, '-' | '(' | ')' | '[' | ']') {
+			last_was_space = false;
+			c
+		} else if last_was_space {
+			continue;
+		} else {
+			last_was_space = true;
+			' '
+		};
+		out.push(mapped);
+	}
+	let out = out.trim().to_string();
+	if out.is_empty() {
+		"document".to_string()
+	} else {
+		out
+	}
+}
+
+/// Bedrock requires `toolConfig` for tool history, so use a placeholder tool.
+fn ensure_tool_config_for_history(req: &mut bedrock::ConverseRequest) {
+	if req.tool_config.is_some() {
+		return;
+	}
+	let has_tool_blocks = req.messages.iter().any(|message| {
+		message.content.iter().any(|block| {
+			matches!(
+				block,
+				bedrock::ContentBlock::ToolUse(_) | bedrock::ContentBlock::ToolResult(_)
+			)
+		})
+	});
+	if has_tool_blocks {
+		req.tool_config = Some(bedrock::ToolConfiguration {
+			tools: vec![bedrock::Tool::ToolSpec(bedrock::ToolSpecification {
+				name: "agentgateway_dummy_do_not_call".to_string(),
+				description: None,
+				input_schema: Some(bedrock::ToolInputSchema::Json(
+					serde_json::json!({ "type": "object" }),
+				)),
+			})],
+			tool_choice: None,
+		});
+	}
+}
+
+/// Place the breakpoint after the last eligible block in the retained prefix.
+fn insert_cache_point_on_retained_prefix(
+	content: &mut Vec<bedrock::ContentBlock>,
+	messages: &mut [bedrock::Message],
+	system: Option<&mut Vec<bedrock::SystemContentBlock>>,
+	breakpoint: impl CachePoint,
+	cache_points_used: &mut usize,
+) {
+	let prefix = std::iter::once(content)
+		.chain(
+			messages
+				.iter_mut()
+				.rev()
+				.map(|message| &mut message.content),
+		)
+		.find(|blocks| {
+			blocks
+				.iter()
+				.any(|block| !matches!(block, bedrock::ContentBlock::ReasoningContent(_)))
+		});
+	if let Some(prefix) = prefix {
+		insert_cache_point_on_prefix(prefix, breakpoint, cache_points_used);
+	} else if let Some(system) = system
+		&& matches!(
+			system.last(),
+			Some(bedrock::SystemContentBlock::Text { .. })
+		) {
+		maybe_insert_cache_point(system, breakpoint, cache_points_used);
+	}
+}
+
+/// Extract metadata from x-bedrock-metadata header.
+/// Gateway operators can use CEL transformation to populate this header with extauthz data.
+fn extract_metadata_from_headers(
+	headers: Option<&http::HeaderMap>,
+) -> Option<HashMap<String, String>> {
+	const BEDROCK_METADATA_HEADER: &str = "x-bedrock-metadata";
+
+	let header_value = headers?.get(BEDROCK_METADATA_HEADER)?;
+	let json_str = header_value.to_str().ok()?;
+	let json = serde_json::from_str::<serde_json::Value>(json_str).ok()?;
+	Some(extract_flat_metadata(&json))
+}
+
+/// Extract flat key-value pairs from JSON for Bedrock requestMetadata.
+/// Only extracts top-level primitive values (strings, numbers, booleans).
+fn extract_flat_metadata(value: &serde_json::Value) -> HashMap<String, String> {
+	let mut metadata = HashMap::new();
+
+	if let serde_json::Value::Object(obj) = value {
+		for (key, val) in obj {
+			match val {
+				serde_json::Value::String(s) => {
+					metadata.insert(key.clone(), s.clone());
+				},
+				serde_json::Value::Number(n) => {
+					metadata.insert(key.clone(), n.to_string());
+				},
+				serde_json::Value::Bool(b) => {
+					metadata.insert(key.clone(), b.to_string());
+				},
+				_ => {}, // Skip nested objects, arrays, null
+			}
+		}
+	}
+
+	metadata
+}
+
+/// Push a message, or merge it into the last message if roles match.
+/// Bedrock's Converse API requires strict user/assistant alternation;
+/// this handles the OpenAI convention where each parallel tool result
+/// is a separate `tool` role message (all mapped to Bedrock `User`).
+fn push_or_merge_message(messages: &mut Vec<bedrock::Message>, msg: bedrock::Message) {
+	if let Some(last) = messages.last_mut()
+		&& last.role == msg.role
+	{
+		last.content.extend(msg.content);
+	} else {
+		messages.push(msg);
+	}
 }
