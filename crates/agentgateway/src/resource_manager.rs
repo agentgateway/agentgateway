@@ -14,7 +14,7 @@ use http::header::EXPIRES;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
-use tracing::{trace, warn};
+use tracing::{info, trace, warn};
 
 use crate::client::Client;
 use crate::{apply, schema};
@@ -665,11 +665,11 @@ impl ResourceManager {
 			.entries
 			.lock()
 			.expect("resource cache mutex poisoned");
+		let previous = entries.get(&resource);
+		let recovered = previous.is_some_and(|entry| entry.content.is_none());
 		// An earlier consumer may have built an empty verifier during this same
 		// config computation. Defer its recovery event until dependencies are retained.
-		let pending_recovery = entries
-			.get(&resource)
-			.is_some_and(|entry| entry.content.is_none() || entry.pending_recovery);
+		let pending_recovery = recovered || previous.is_some_and(|entry| entry.pending_recovery);
 		entries.insert(
 			resource.clone(),
 			Entry {
@@ -679,6 +679,9 @@ impl ResourceManager {
 			},
 		);
 		drop(entries);
+		if recovered {
+			info!(resource = %resource_key(&resource), "JWKS endpoint available; verification keys loaded");
+		}
 		if let Some(at) = next {
 			tracing::debug!(
 				resource = %resource_key(&resource),
@@ -734,18 +737,16 @@ impl ResourceManager {
 			return;
 		}
 
-		let changed = {
+		let (changed, recovered) = {
 			let mut entries = self
 				.inner
 				.entries
 				.lock()
 				.expect("resource cache mutex poisoned");
-			let changed = entries
-				.get(&resource)
-				.is_none_or(|entry| entry.content.as_ref() != Some(&content));
-			let pending_recovery = entries
-				.get(&resource)
-				.is_some_and(|entry| entry.pending_recovery);
+			let previous = entries.get(&resource);
+			let changed = previous.is_none_or(|entry| entry.content.as_ref() != Some(&content));
+			let recovered = previous.is_some_and(|entry| entry.content.is_none());
+			let pending_recovery = previous.is_some_and(|entry| entry.pending_recovery);
 			entries.insert(
 				resource.clone(),
 				Entry {
@@ -754,8 +755,11 @@ impl ResourceManager {
 					pending_recovery,
 				},
 			);
-			changed
+			(changed, recovered)
 		};
+		if recovered {
+			info!(resource = %resource_key(&resource), "JWKS endpoint available; verification keys loaded");
+		}
 		if let Some(at) = next {
 			tracing::debug!(
 				resource = %resource_key(&resource),
@@ -1254,7 +1258,9 @@ mod tests {
 		use crate::http::jwt::LocalJwtConfig;
 		use crate::http::jwt::tests::build_signed_token_with_payload;
 
-		for (accepted, previously_active) in [(false, false), (false, true), (true, false)] {
+		for (accepted, previously_active) in
+			[(false, false), (false, true), (true, false), (true, true)]
+		{
 			let server = MockServer::start().await;
 			Mock::given(method("GET"))
 				.and(path("/jwks"))
@@ -1332,7 +1338,12 @@ mod tests {
 				json!({"iss": "second", "aud": "aud", "exp": 4102444800_u64}),
 			);
 			let initial = result.unwrap();
-			assert!(initial.validate_claims(&first_token).is_err());
+			// The prior config consumed the outage, so this computation loads keys for
+			// both issuers; the running config's empty verifier still needs the event.
+			assert_eq!(
+				initial.validate_claims(&first_token).is_err(),
+				!previously_active
+			);
 			assert!(initial.validate_claims(&second_token).is_ok());
 			assert!(
 				changes.has_changed().unwrap(),

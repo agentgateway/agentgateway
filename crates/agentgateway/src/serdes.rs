@@ -94,7 +94,7 @@ impl FileInlineOrRemote {
 		match resources.fetch(resource).await {
 			Ok(bytes) => serde_json::from_slice(&bytes).map_err(Into::into),
 			Err(e) if is_retryable_jwks_fetch_error(&e) && resources.retries_failed_fetches() => {
-				tracing::warn!(%url, error = %e, "JWKS endpoint unavailable; no verification keys loaded");
+				tracing::warn!(%url, error = %format_args!("{e:#}"), "JWKS endpoint unavailable; no verification keys loaded");
 				Ok(jsonwebtoken::jwk::JwkSet { keys: Vec::new() })
 			},
 			Err(e) => Err(e),
@@ -207,6 +207,45 @@ mod jwks_tests {
 			FileAccess::default(),
 		);
 		assert!(config().try_into(&ui).await.is_ok());
+	}
+
+	#[tokio::test]
+	async fn jwks_dns_and_connection_failures_are_retried() {
+		// No nameservers, so lookups fail at once without touching the network.
+		let client = || {
+			crate::client::Client::new(
+				&crate::client::Config {
+					resolver_cfg: hickory_resolver::config::ResolverConfig::from_parts(None, vec![], vec![]),
+					resolver_opts: hickory_resolver::config::ResolverOpts::default(),
+					max_ttl: None,
+				},
+				None,
+				crate::BackendConfig::default(),
+				None,
+			)
+		};
+		let closed_port = std::net::TcpListener::bind("127.0.0.1:0")
+			.unwrap()
+			.local_addr()
+			.unwrap()
+			.port();
+		for url in [
+			"http://idp.example.invalid/jwks".to_string(),
+			format!("http://127.0.0.1:{closed_port}/jwks"),
+		] {
+			let config = || -> LocalJwtConfig {
+				serde_json::from_value(json!({
+					"mode": "strict", "issuer": "issuer", "jwks": {"url": url}
+				}))
+				.unwrap()
+			};
+			let direct = ResourceFetcher::direct(client());
+			assert!(config().try_into(&direct).await.is_err(), "{url}");
+			let manager = ResourceManager::new(client()).unwrap();
+			let runtime = ResourceFetcher::managed(manager.clone());
+			assert!(config().try_into(&runtime).await.is_ok(), "{url}");
+			assert_eq!(manager.unavailable_jwks(), [url.as_str()]);
+		}
 	}
 
 	#[tokio::test]
