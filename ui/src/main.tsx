@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+	createHashHistory,
 	createRootRoute,
 	createRoute,
 	createRouter,
@@ -277,7 +278,9 @@ function RawConfigRoute() {
 }
 
 const router = createRouter({
-	basepath: routerBasePath(),
+	...(import.meta.env.MODE === 'demo'
+		? { history: createHashHistory() }
+		: { basepath: routerBasePath() }),
 	routeTree: rootRoute.addChildren([
 		loginRoute,
 		appRoute.addChildren([
@@ -327,6 +330,13 @@ const queryClient = new QueryClient({
 	}
 });
 
+const ReviewGuide =
+	import.meta.env.MODE === 'demo' && import.meta.env.PR_REVIEW_GUIDE
+		? React.lazy(() =>
+				import('@/demo/ReviewGuide').then(module => ({ default: module.ReviewGuide }))
+			)
+		: null;
+
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('Missing root element');
 createRoot(rootElement).render(
@@ -334,6 +344,11 @@ createRoot(rootElement).render(
 		<QueryClientProvider client={queryClient}>
 			<ThemeProvider>
 				<RouterProvider router={router} />
+				{ReviewGuide && (
+					<React.Suspense fallback={null}>
+						<ReviewGuide router={router} guide={import.meta.env.PR_REVIEW_GUIDE} />
+					</React.Suspense>
+				)}
 			</ThemeProvider>
 		</QueryClientProvider>
 	</React.StrictMode>

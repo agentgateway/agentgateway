@@ -564,6 +564,12 @@ export function usePolicyRaw(props: {
 		// Saves through the editor's form (and its validation), or, without one, the value.
 		submit() {
 			const current = form();
+			// The PR viewer disallows native form submissions. Validate and collect the draft locally.
+			if (import.meta.env.PR_DEMO && current) {
+				if (current.reportValidity())
+					current.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+				return;
+			}
 			if (current) current.requestSubmit();
 			else props.onSave(value);
 		},

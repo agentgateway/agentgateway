@@ -8,6 +8,8 @@
 	},
 	"scripts": {
 		"build": "node scripts/build.mjs",
+		"build:demo": "npm run generate-schema && vite build --mode demo",
+		"build:pr-demo": "node scripts/pr-demo.mjs",
 		"check": "biome check .",
 		"check:fix": "biome check --write .",
 		"dev": "pnpm build && VITE_AGENTGATEWAY_API=http://localhost:15000 vite",
