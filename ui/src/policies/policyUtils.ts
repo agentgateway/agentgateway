@@ -149,10 +149,6 @@ export function lines(values: string[] | undefined) {
 	return values?.join('\n') ?? '';
 }
 
-export function toText(value: unknown) {
-	return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-}
-
 export function toYamlText(value: unknown) {
 	return dump(value, { noRefs: true, lineWidth: 100 });
 }

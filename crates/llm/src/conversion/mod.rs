@@ -338,26 +338,22 @@ pub(crate) fn supports_reasoning_effort(model: &str) -> bool {
 		.any(|prefix| model.starts_with(prefix))
 }
 
+/// The `(major, minor)` version for a `gpt-<major>[.<minor>][-suffix]` model name, or `None`
+/// for a name outside that scheme (a bare major with no minor parses as `(major, 0)`).
+fn gpt_series_version(model: &str) -> Option<(u32, u32)> {
+	let version = model.strip_prefix("gpt-")?.split('-').next()?;
+	let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+	Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
 pub(crate) fn supports_prompt_cache_breakpoint(model: &str) -> bool {
-	model
-		.strip_prefix("gpt-")
-		.and_then(|model| model.split('-').next())
-		.and_then(|version| {
-			let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
-			Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?))
-		})
-		.is_some_and(|version| version >= (5, 6))
+	gpt_series_version(model).is_some_and(|version| version >= (5, 6))
 }
 
 // OpenAI's Chat Completions refuses function tools beside reasoning for GPT-5 models after
 // GPT-5.2, so those models get a `reasoning_effort` of `none`. Other models are left unchanged.
 fn chat_completions_tools_require_no_reasoning(model: &str) -> bool {
-	let supports_reasoning_with_tools = !model.starts_with("gpt-5")
-		|| model == "gpt-5"
-		|| model.starts_with("gpt-5-")
-		|| model.starts_with("gpt-5.1")
-		|| model.starts_with("gpt-5.2");
-	!supports_reasoning_with_tools
+	gpt_series_version(model).is_some_and(|version| version >= (5, 3))
 }
 
 /// Translate an OpenAI `tool_calls[].function.arguments` string into an Anthropic

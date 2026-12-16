@@ -744,7 +744,12 @@ func applyPostSchemaMarkersForType(
 			continue
 		}
 
-		fieldType, ok := typeIdentForExpr(parser, typ.Package, field.RawField.Type)
+		expr := field.RawField.Type
+		list, isList := expr.(*ast.ArrayType)
+		if isList {
+			expr = list.Elt
+		}
+		fieldType, ok := typeIdentForExpr(parser, typ.Package, expr)
 		if !ok {
 			continue
 		}
@@ -760,7 +765,15 @@ func applyPostSchemaMarkersForType(
 		if !ok {
 			continue
 		}
-		if err := applyPostSchemaMarkersForType(parser, fieldType, &fieldSchema, inProgress); err != nil {
+		// Markers on a list's element type apply to the item schema.
+		target := &fieldSchema
+		if isList {
+			if fieldSchema.Items == nil || fieldSchema.Items.Schema == nil {
+				continue
+			}
+			target = fieldSchema.Items.Schema
+		}
+		if err := applyPostSchemaMarkersForType(parser, fieldType, target, inProgress); err != nil {
 			return err
 		}
 		schema.Properties[fieldName] = fieldSchema

@@ -70,6 +70,7 @@ const keySources: SourceOption<KeyDraft['source']>[] = [
 	},
 	{
 		value: 'expression',
+
 		label: 'CEL',
 		description: 'Compute with a CEL expression',
 		icon: <Braces size={14} />
@@ -102,7 +103,7 @@ export function KeyFields(props: {
 				missing={!props.value[source].trim()}
 			>
 				{source === 'expression' ? (
-					<div className="policy-editor-stack compact">
+					<div className="key-expression">
 						<SourceMenu
 							ariaLabel="Key source"
 							value={source}

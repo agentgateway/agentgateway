@@ -878,16 +878,28 @@ pub mod request {
 						id,
 						name,
 						arguments,
-						custom: _,
+						custom,
 						cache,
-					} => content.push(messages::ContentBlock::ToolUse {
-						id,
-						name,
-						// TODO(mk): Messages refuses an input that is not an object, such as a custom
-						// tool's free text or arguments cut off by the token limit.
-						input: conversion::tool_arguments_to_input(&arguments),
-						cache_control: self.cache(cache, path),
-					}),
+					} => {
+						// Messages requires tool inputs to be JSON objects.
+						let input = if custom {
+							json!({ "input": arguments })
+						} else {
+							match conversion::tool_arguments_to_input(&arguments) {
+								input @ Value::Object(_) => input,
+								_ => {
+									self.dropped.unsupported(|| format!("{location}.arguments"));
+									json!({})
+								},
+							}
+						};
+						content.push(messages::ContentBlock::ToolUse {
+							id,
+							name,
+							input,
+							cache_control: self.cache(cache, path),
+						});
+					},
 					ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
 				}
 			}
@@ -934,19 +946,15 @@ pub mod request {
 						strict,
 						cache,
 					} => {
-						// TODO(mk): Messages supports strict tools; decide whether to send the flag.
-						if strict == Some(true) {
-							self
-								.dropped
-								.unsupported(|| format!("tools[{index}].strict"));
-						}
 						out.push(messages::Tool::Custom(messages::CustomTool {
 							name,
 							description,
-							// Messages requires a schema even for a tool that takes no arguments.
-							input_schema: parameters
-								.unwrap_or_else(|| json!({"type": "object", "properties": {}})),
-							strict: None,
+							// Messages requires a schema even for a tool that takes no arguments, and a strict
+							// tool's schema must forbid additional properties.
+							input_schema: parameters.unwrap_or_else(
+								|| json!({"type": "object", "properties": {}, "additionalProperties": false}),
+							),
+							strict,
 							cache_control: self.cache(cache, || format!("tools[{index}]")),
 						}));
 					},
@@ -1478,7 +1486,7 @@ pub mod reply {
 				stop_reason: Some(stop_reason),
 				stop_sequence,
 				usage: messages::Usage {
-					service_tier,
+					service_tier: service_tier.and_then(|tier| writer.service_tier(&tier)),
 					speed: speed.map(messages::Speed::from),
 					..usage.map_or_default(messages::Usage::from)
 				},
@@ -1513,6 +1521,20 @@ pub mod reply {
 	}
 
 	impl Writer<'_> {
+		/// Messages names only `standard`, `priority` and `batch`; `default` is OpenAI's `standard`.
+		fn service_tier(&mut self, tier: &str) -> Option<String> {
+			let tier = match tier {
+				"standard" | "default" => "standard",
+				"priority" => "priority",
+				"batch" => "batch",
+				_ => {
+					self.dropped.unsupported("service_tier");
+					return None;
+				},
+			};
+			Some(tier.to_string())
+		}
+
 		/// Messages takes tool input only as an object, so a call with cut-off or non-object arguments
 		/// is left out unless `keep_unparsed_tool_input` is set.
 		fn content_block(&mut self, part: ReplyPart) -> Option<messages::ContentBlock> {

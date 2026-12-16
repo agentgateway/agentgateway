@@ -198,19 +198,21 @@ pub(in crate::http::auth) async fn apply_client_credentials(
 			cache
 				.get_or_insert_with(&exchange_req, || async {
 					trace!("oauth client credentials cache miss");
-					transport::request_token_via_backend(
+					transport::request_backend_token(
 						&client,
 						&transport::ConfiguredTokenEndpoint::from(auth),
 						&exchange_req,
+						None,
 					)
 					.await
 				})
 				.await
 		},
-		None => transport::request_token_via_backend(
+		None => transport::request_backend_token(
 			&client,
 			&transport::ConfiguredTokenEndpoint::from(auth),
 			&exchange_req,
+			None,
 		)
 		.await
 		.map(|resp| resp.access_token),

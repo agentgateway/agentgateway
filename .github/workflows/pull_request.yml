@@ -140,7 +140,7 @@ jobs:
         node-version-file: ui/.nvmrc
     - name: Lint
       run: |
-        corepack enable
+        npm install -g "$(node -p 'require("./package.json").packageManager')"
         pnpm install --frozen-lockfile
         pnpm lint
     - name: Get Playwright version

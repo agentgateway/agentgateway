@@ -2,8 +2,9 @@ import { Input } from 'antd';
 import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
-import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { Field } from '@/components/Primitives';
 import type { LocalBasicAuth } from '@/gateway-config';
+import { ValidationMode } from '@/policies/AuthenticationFields';
 import {
 	authorizationLocationFrom,
 	authorizationLocationToValue,
@@ -58,21 +59,7 @@ export function BasicAuthPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<FieldGroup
-				label="Mode"
-				tooltip={tip('mode')}
-				hint={props.help.variant('BasicAuthMode', mode)}
-			>
-				<SegmentedControl<Mode>
-					ariaLabel="Mode"
-					value={mode}
-					options={[
-						{ value: 'strict', label: 'Strict' },
-						{ value: 'optional', label: 'Optional' }
-					]}
-					onChange={setMode}
-				/>
-			</FieldGroup>
+			<ValidationMode basic value={mode} onChange={setMode} tooltip={tip('mode')} />
 			<SecretField
 				label="Users"
 				path="htpasswd"

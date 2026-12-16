@@ -10,7 +10,6 @@ export const routes = [
 	['llm-models', '/llm/models', 'LLM Models'],
 	['llm-playground', '/llm/playground', 'LLM Playground'],
 	['llm-policies', '/llm/policies', 'LLM Policies'],
-	['llm-providers', '/llm/providers', 'LLM Providers'],
 	['mcp-get-started', '/mcp/get-started', 'Enable MCP', 'unconfigured'],
 	['mcp-playground', '/mcp/playground', 'MCP Playground'],
 	['mcp-policies', '/mcp/policies', 'MCP Policies'],

@@ -658,7 +658,7 @@ impl UpstreamGroup {
 			.targets
 			.iter()
 			.find(|t| t.name.as_str() == target_name)
-			.and_then(|t| t.list_cache.as_ref())
+			.map(|t| &t.list_cache)
 	}
 
 	/// Sends `request` to `target_name`, serving list requests from the target's list cache.
@@ -669,7 +669,7 @@ impl UpstreamGroup {
 		request: JsonRpcRequest<ClientRequest>,
 		ctx: &IncomingRequestContext,
 	) -> Result<mergestream::Messages, UpstreamError> {
-		match self.list_cache(target_name) {
+		match self.list_cache(target_name).filter(|cache| cache.enabled) {
 			Some(cache) => cache.stream(target_name, con, request, ctx).await,
 			None => con.generic_stream(target_name, request, ctx).await,
 		}

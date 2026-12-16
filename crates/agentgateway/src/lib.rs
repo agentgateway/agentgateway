@@ -847,11 +847,13 @@ pub struct StorageConfig {
 	pub mode: ConfigStoreMode,
 }
 
-/// Outcome of standalone configuration reloads. `Config` carries this so the
-/// admin API (`/api/runtime`) can report whether the on-disk configuration
-/// was rejected during a reload, mirroring the `config_synchronized` metric.
+type ReloadWaiters = Vec<tokio::sync::oneshot::Sender<Result<(), String>>>;
+
+/// Tracks the latest standalone reload outcome for `/api/runtime` and the
+/// config writes waiting for the next local reload to complete.
 #[derive(Debug, Default)]
 pub struct ConfigReloadStatus {
+	waiters: tokio::sync::Mutex<ReloadWaiters>,
 	/// Error of the most recent failed reload, if any.
 	last_error: std::sync::RwLock<Option<String>>,
 }

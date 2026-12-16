@@ -1,19 +1,21 @@
-import { createLink } from '@tanstack/react-router';
-import { Button, Input, InputNumber, Table, Tag } from 'antd';
+import { Button, Input, InputNumber, Tag } from 'antd';
 import {
 	Activity,
-	Check,
+	ArrowDown,
+	ArrowUp,
+	Boxes,
+	Braces,
 	CornerDownRight,
+	Database,
+	FileOutput,
+	FilePenLine,
 	FileText,
 	GitBranch,
 	Pencil,
-	Play,
 	Plus,
 	ShieldCheck,
-	SlidersHorizontal,
 	Trash2
 } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { CatalogModelSelector } from '@/components/CatalogModelSelector';
@@ -26,7 +28,6 @@ import {
 } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import {
-	ButtonLink,
 	ConfirmDialog,
 	Drawer,
 	EmptyState,
@@ -36,12 +37,14 @@ import {
 	Panel,
 	SegmentedControl,
 	StatusBanner,
+	StepFields,
 	Tooltip
 } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
+import { AdvancedStep, SetupStep } from '@/components/SetupStep';
 import {
-	invalidProviderApiKey,
 	isDatabaseConfigResource,
+	makeEmptyLlmProvider,
 	makeEmptyModel,
 	makeEmptyVirtualModel,
 	modelIdentity,
@@ -69,10 +72,10 @@ import { modelLabel, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import { catalogProviderName, isWildcardModelName } from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
-import { ModelActivity, useModelActivity } from '@/pages/models/ModelActivity';
+import { useModelActivity } from '@/pages/models/ModelActivity';
+import { ModelInventory } from '@/pages/models/ModelInventory';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
 import {
-	HeaderModifierEditor,
 	headerModifierSummary,
 	healthSummary,
 	PromptCachingEditor,
@@ -89,7 +92,12 @@ import {
 	providerFromUrl,
 	setModelHash
 } from '@/pages/models/modelRouteState';
-import { isPassthroughAuth, ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
+import {
+	connectionErrors,
+	isPassthroughAuth,
+	ProviderConfigEditor
+} from '@/pages/models/ProviderConfigEditor';
+import { ProviderEditor } from '@/pages/models/ProviderEditor';
 import {
 	defaultVirtualTargetModel,
 	failoverTargetGroups,
@@ -98,19 +106,31 @@ import {
 	virtualModelSummary
 } from '@/pages/models/virtualModelUtils';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
-import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
+import {
+	AuthorizationRules,
+	type AuthzRule,
+	buildAuthorization,
+	initialRules,
+	validateRules
+} from '@/policies/AuthorizationPolicyEditor';
+import { backendAuthKind, backendAuthLabel } from '@/policies/backendAuth';
 import { awsCredentialSummary } from '@/policies/backendAuth/awsAssumeRole';
 import { HealthFields } from '@/policies/HealthPolicyEditor';
-import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
-import { cleanEmpty, isRecord, parseYamlText, toYamlText } from '@/policies/policyUtils';
-import type { AuthorizationDraft } from '@/policies/types';
+import { cleanEmpty, parseYamlText, toYamlText } from '@/policies/policyUtils';
+import {
+	buildHeaderModifier,
+	buildTransformation,
+	ExpressionFields,
+	HeaderModifierEditor,
+	type HeaderRow,
+	headerRows,
+	type TransformationRow
+} from '@/policies/TransformationFields';
 import { canonicalProviderName } from '@/providerName';
 import { randomUuid } from '@/randomUuid';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { LlmModel, LlmProvider, LlmVirtualModel, ProviderName } from '@/types';
-
-const TagLink = createLink(Tag);
 
 type ModelRow =
 	| { kind: 'model'; model: LlmModel; source: 'file' | 'database' }
@@ -193,7 +213,7 @@ function ModelsEditorPage() {
 		model: LlmVirtualModel;
 	} | null>(null);
 	const [deleting, setDeleting] = useState<{
-		kind: 'model' | 'virtual model';
+		kind: 'model' | 'virtual model' | 'provider';
 		id: string;
 		name: string;
 	} | null>(null);
@@ -220,6 +240,22 @@ function ModelsEditorPage() {
 		(modelHash?.kind === 'add' && modelHash.type === 'virtual'
 			? { model: makeEmptyVirtualModel(defaultVirtualTargetModel(models)) }
 			: null);
+	const providerNameToEdit = modelHash?.kind === 'provider' ? modelHash.name : undefined;
+	const activeProvider =
+		modelHash?.kind === 'provider' && !providerQuery.forbidden
+			? providerNameToEdit
+				? providers.find(provider => provider.name === providerNameToEdit)
+				: makeEmptyLlmProvider()
+			: undefined;
+	const providerRow = useLoadedRow(providerResources, 'llm.provider', providerNameToEdit);
+	const referenced = new Map<string, number>();
+	for (const model of models) {
+		const name = providerReferenceName(model.provider);
+		if (name) referenced.set(name, (referenced.get(name) ?? 0) + 1);
+	}
+	const standaloneProviders = (providerResources ?? []).filter(
+		({ value }) => !referenced.has(value.name)
+	);
 	const editingDatabaseModel = Boolean(
 		hybrid &&
 			activeEditing &&
@@ -242,11 +278,13 @@ function ModelsEditorPage() {
 		'llm.virtualModel',
 		activeVirtualEditing?.previousName
 	);
-	const deletingRow = useLoadedRow(
-		deleting?.kind === 'model' ? modelResources : virtualModelResources,
-		deleting?.kind === 'model' ? 'llm.model' : 'llm.virtualModel',
-		deleting?.id
-	);
+	const deleteTarget = {
+		model: { resources: modelResources, kind: 'llm.model' },
+		'virtual model': { resources: virtualModelResources, kind: 'llm.virtualModel' },
+		provider: { resources: providerResources, kind: 'llm.provider' }
+	} as const;
+	const { resources: deleteResources, kind: deleteKind } = deleteTarget[deleting?.kind ?? 'model'];
+	const deletingRow = useLoadedRow(deleteResources, deleteKind, deleting?.id);
 	const activityModels = useMemo(() => [...models, ...virtualModels], [models, virtualModels]);
 	const activity = useModelActivity(activityModels);
 	const modelRows: ModelRow[] = [
@@ -288,6 +326,24 @@ function ModelsEditorPage() {
 		setModelHash({ kind: 'edit', modelId: modelIdentity(model) }, 'push');
 	}
 
+	function openProvider(name?: string) {
+		resetSaves();
+		clearModelSearch();
+		const hash: ModelHash = { kind: 'provider', name };
+		setModelHashState(hash);
+		setModelHash(hash, 'push');
+	}
+	function closeProvider() {
+		resetSaves();
+		setModelHashState(null);
+		setModelHash(null, 'replace');
+	}
+	function saveProvider(provider: LlmProvider, previousId?: string) {
+		upsertResource.mutate(
+			{ kind: 'llm.provider', value: provider, previousId, row: providerRow },
+			{ onSuccess: closeProvider }
+		);
+	}
 	function openNewModel() {
 		resetSaves();
 		clearModelSearch();
@@ -336,15 +392,6 @@ function ModelsEditorPage() {
 		);
 	}
 
-	function deleteModel(id: string) {
-		deleteResource.mutate(
-			{ kind: 'llm.model', id, row: deletingRow },
-			{
-				onSuccess: () => setDeleting(null)
-			}
-		);
-	}
-
 	function saveVirtualModel(model: LlmVirtualModel, previousName?: string) {
 		upsertResource.mutate(
 			{ kind: 'llm.virtualModel', value: model, previousId: previousName, row: editingVirtualRow },
@@ -352,12 +399,37 @@ function ModelsEditorPage() {
 		);
 	}
 
-	function deleteVirtualModel(name: string) {
+	function confirmDelete() {
+		if (!deleting) return;
 		deleteResource.mutate(
-			{ kind: 'llm.virtualModel', id: name, row: deletingRow },
-			{
-				onSuccess: () => setDeleting(null)
-			}
+			{ kind: deleteKind, id: deleting.id, row: deletingRow },
+			{ onSuccess: () => setDeleting(null) }
+		);
+	}
+
+	function providerButton(provider: LlmProvider) {
+		const count = referenced.get(provider.name) ?? 0;
+		const details = ['Edit provider'];
+		if (hybrid)
+			details.push(
+				isDatabaseConfigResource(providerResources, 'llm.provider', provider.name)
+					? 'Database'
+					: 'File'
+			);
+		if (!modelQuery.forbidden) details.push(count === 1 ? '1 model' : `${count} models`);
+		return (
+			<Tooltip content={details.join(' · ')}>
+				<button
+					type="button"
+					className="provider-badge inventory-provider"
+					aria-label={`Edit provider ${provider.name}`}
+					onClick={() => openProvider(provider.name)}
+				>
+					<ProviderIcon provider={providerLabel(provider.provider) as ProviderName} />
+					<span>{provider.name}</span>
+					<Pencil size={12} />
+				</button>
+			</Tooltip>
 		);
 	}
 
@@ -368,17 +440,26 @@ function ModelsEditorPage() {
 				description="Configure the models callers can request and the providers that serve them."
 				actions={
 					<div className="button-row">
-						<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
-							Add virtual model
-						</Button>
-						<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
-							Add model
-						</Button>
+						{!providerQuery.forbidden && (
+							<Button icon={<Boxes size={16} />} onClick={() => openProvider()}>
+								Add provider
+							</Button>
+						)}
+						{!virtualModelQuery.forbidden && (
+							<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
+								Add virtual model
+							</Button>
+						)}
+						{!modelQuery.forbidden && (
+							<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
+								Add model
+							</Button>
+						)}
 					</div>
 				}
 			/>
 
-			{saveError && !activeEditing && !activeVirtualEditing ? (
+			{saveError && !activeEditing && !activeVirtualEditing && !activeProvider ? (
 				<StatusBanner state="bad" title="Save failed">
 					{saveError}
 				</StatusBanner>
@@ -392,187 +473,173 @@ function ModelsEditorPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : modelQuery.forbidden && virtualModelQuery.forbidden ? (
+				) : modelQuery.forbidden && virtualModelQuery.forbidden && !standaloneProviders.length ? (
 					<EmptyState
 						title="Models are hidden"
 						description="Your access does not include viewing models."
 					/>
-				) : modelRows.length === 0 ? (
+				) : modelRows.length === 0 && !standaloneProviders.length ? (
 					<EmptyState
 						title="No models configured"
 						description="Create the first model to make LLM traffic available through the gateway."
 						action={
 							<div className="button-row">
-								<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
-									Add model
-								</Button>
-								<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
-									Add virtual model
-								</Button>
+								{!modelQuery.forbidden && (
+									<Button type="primary" icon={<Plus size={16} />} onClick={openNewModel}>
+										Add model
+									</Button>
+								)}
+								{!virtualModelQuery.forbidden && (
+									<Button icon={<GitBranch size={16} />} onClick={openNewVirtualModel}>
+										Add virtual model
+									</Button>
+								)}
 							</div>
 						}
 					/>
 				) : (
-					<div className="table-wrap">
-						<Table<ModelRow>
-							size="middle"
-							rowKey={row =>
+					<ModelInventory
+						traffic={Boolean(activity)}
+						unassigned={standaloneProviders.map(({ value: provider, source }) => {
+							const fileOwned = hybrid && source === 'file';
+							return {
+								name: provider.name,
+								badge: providerButton(provider),
+								source: hybrid ? (source === 'database' ? 'Database' : 'File') : undefined,
+								destination: provider.params?.model,
+								add: modelQuery.forbidden ? (
+									'Model usage hidden'
+								) : (
+									<Button
+										type="link"
+										className="inventory-add-model"
+										icon={<Plus size={14} />}
+										aria-label={`Add model using provider ${provider.name}`}
+										onClick={() => {
+											resetSaves();
+											setEditing({ model: modelFromProviderReference(provider.name) });
+										}}
+									>
+										Add model
+									</Button>
+								),
+								remove: (
+									<Tooltip
+										content={
+											modelQuery.forbidden
+												? 'Model usage is hidden'
+												: fileOwned
+													? 'File-owned providers cannot be deleted here'
+													: 'Delete provider'
+										}
+									>
+										<Button
+											type="text"
+											danger
+											aria-label={`Delete provider ${provider.name}`}
+											disabled={modelQuery.forbidden || fileOwned || saving}
+											icon={<Trash2 size={15} />}
+											onClick={() =>
+												setDeleting({ kind: 'provider', id: provider.name, name: provider.name })
+											}
+										/>
+									</Tooltip>
+								)
+							};
+						})}
+						items={modelRows.map(row => {
+							const fileOwned = Boolean(hybrid) && row.source === 'file';
+							const option =
 								row.kind === 'virtual'
-									? `virtual:${row.model.name}`
-									: `model:${row.model.id ?? modelOptionValue(models, models.indexOf(row.model))}`
-							}
-							dataSource={modelRows}
-							pagination={false}
-							columns={[
-								{
-									title: 'Name',
-									key: 'name',
-									className: 'strong',
-									render: (_, row) => {
-										if (row.kind === 'virtual') return row.model.name;
-										const subtitle = modelSubtitle(row.model);
-										return (
-											<>
-												{modelLabel(row.model)}
-												{subtitle ? <div className="model-name-pattern">{subtitle}</div> : null}
-											</>
-										);
-									}
-								},
-								...(hybrid
-									? [
-											{
-												title: 'Source',
-												key: 'source',
-												render: (_: unknown, row: ModelRow) => (
-													<Tag>{row.source === 'database' ? 'Database' : 'File'}</Tag>
-												)
-											}
-										]
-									: []),
-								{
-									title: 'Provider',
-									key: 'provider',
-									render: (_, row) =>
-										row.kind === 'virtual' ? (
-											<Tag className="provider-badge" icon={<GitBranch size={14} />}>
-												Virtual
-											</Tag>
-										) : (
-											<ModelProviderBadge model={row.model} providers={providers} />
-										)
-								},
-								{
-									title: 'Outgoing model',
-									key: 'outgoing',
-									render: (_, row) =>
-										row.kind === 'virtual' ? (
-											virtualModelSummary(row.model)
-										) : (
-											<OutgoingModel model={row.model} providers={providers} />
-										)
-								},
-								{
-									title: 'Policy state',
-									key: 'policy',
-									render: (_, row) =>
-										row.kind === 'virtual' ? (
-											<Tag color="success">{virtualModelStrategy(row.model)}</Tag>
-										) : (
-											<ModelPolicyState
-												model={row.model}
-												warnings={modelWarnings(row.model).length}
-											/>
-										)
-								},
-								...(activity
-									? [
-											{
-												title: 'Last 24h',
-												key: 'activity',
-												render: (_: unknown, row: ModelRow) => (
-													<ModelActivity
-														name={row.model.name}
-														data={activity.get(row.model.name)}
-													/>
-												)
-											}
-										]
-									: []),
-								{
-									key: 'actions',
-									align: 'right',
-									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
-									render: (_, row) => {
-										const fileOwned = hybrid && row.source === 'file';
-										return (
-											<div className="row-actions">
-												<Tooltip content="Open in playground">
-													<ButtonLink
-														color="default"
-														variant="outlined"
-														aria-label="Open in playground"
-														icon={<Play size={16} />}
-														to="/llm/playground"
-														search={{
-															model:
-																row.kind === 'virtual'
-																	? row.model.name
-																	: modelOptionValue(models, models.indexOf(row.model))
-														}}
-													/>
-												</Tooltip>
-												<Tooltip content="Edit model">
-													<Button
-														aria-label="Edit model"
-														icon={<Pencil size={16} />}
-														onClick={() =>
-															row.kind === 'virtual'
-																? setEditingVirtual({
-																		previousName: row.model.name,
-																		model: structuredClone(row.model)
-																	})
-																: openModelEditor(row.model)
-														}
-													/>
-												</Tooltip>
-												<Tooltip
-													content={
-														fileOwned ? 'File-owned models cannot be deleted here' : 'Delete model'
-													}
-												>
-													<Button
-														danger
-														aria-label="Delete model"
-														icon={<Trash2 size={16} />}
-														disabled={saving || fileOwned}
-														onClick={() =>
-															setDeleting(
-																row.kind === 'virtual'
-																	? {
-																			kind: 'virtual model',
-																			id: row.model.name,
-																			name: row.model.name
-																		}
-																	: {
-																			kind: 'model',
-																			id: modelIdentity(row.model),
-																			name: row.model.name
-																		}
-															)
-														}
-													/>
-												</Tooltip>
-											</div>
-										);
-									}
-								}
-							]}
-						/>
-					</div>
+									? row.model.name
+									: modelOptionValue(models, models.indexOf(row.model));
+							const shared =
+								row.kind === 'model' ? providerReferenceName(row.model.provider) : null;
+							const sharedProvider = shared ? providers.find(p => p.name === shared) : undefined;
+							const providerName =
+								row.kind === 'virtual'
+									? 'Virtual'
+									: (shared ?? providerDisplayName(providerLabel(row.model.provider)));
+							const upstream = row.kind === 'model' ? routingUpstream(row.model, providers) : null;
+							const routing = row.kind === 'virtual' ? row.model.routing : null;
+							const targets = (
+								routing?.weighted ??
+								routing?.conditional ??
+								routing?.failover
+							)?.targets?.map(target => target.model);
+							const destination =
+								row.kind === 'virtual' ? (
+									targets?.join(' · ') || virtualModelSummary(row.model)
+								) : upstream?.kind === 'strip' ? (
+									`Strip ${upstream.prefix}`
+								) : (
+									<OutgoingModel key={option} model={row.model} providers={providers} />
+								);
+							const strategy = row.kind === 'virtual' ? virtualModelStrategy(row.model) : undefined;
+							return {
+								key:
+									row.kind === 'virtual' ? `virtual:${option}` : `model:${row.model.id ?? option}`,
+								name: row.kind === 'virtual' ? row.model.name : modelLabel(row.model),
+								subtitle: row.kind === 'model' ? modelSubtitle(row.model) : '',
+								group: shared ? `reference:${shared}` : `${row.kind}:${providerName}`,
+								providerName,
+								match: row.model.name,
+								model: row.kind === 'model' ? row.model : undefined,
+								warnings: row.kind === 'model' ? modelWarnings(row.model) : [],
+								provider:
+									row.kind === 'virtual' ? (
+										<Tag className="provider-badge" icon={<GitBranch size={14} />}>
+											Virtual
+										</Tag>
+									) : sharedProvider ? (
+										providerButton(sharedProvider)
+									) : shared ? (
+										<Tag className="provider-badge">{shared}</Tag>
+									) : (
+										<ProviderBadge provider={providerLabel(row.model.provider) as ProviderName} />
+									),
+								source: hybrid ? (row.source === 'database' ? 'Database' : 'File') : undefined,
+								destination: strategy ? `${strategy} · ${destination}` : destination,
+								option,
+								stats: activity?.get(row.model.name),
+								onEdit: () =>
+									row.kind === 'virtual'
+										? setEditingVirtual({
+												previousName: row.model.name,
+												model: structuredClone(row.model)
+											})
+										: openModelEditor(row.model),
+								onDelete: () =>
+									setDeleting(
+										row.kind === 'virtual'
+											? { kind: 'virtual model', id: row.model.name, name: row.model.name }
+											: { kind: 'model', id: modelIdentity(row.model), name: row.model.name }
+									),
+								fileOwned,
+								saving
+							};
+						})}
+					/>
 				)}
 			</Panel>
 
+			{activeProvider && (
+				<ProviderEditor
+					key={providerNameToEdit ?? 'new'}
+					initial={activeProvider}
+					previousName={providerNameToEdit}
+					databaseBacked={
+						hybrid &&
+						(!providerNameToEdit ||
+							isDatabaseConfigResource(providerResources, 'llm.provider', providerNameToEdit))
+					}
+					help={help}
+					saving={saving}
+					saveError={upsertResource.error?.message}
+					onCancel={closeProvider}
+					onSave={saveProvider}
+				/>
+			)}
 			{activeEditing ? (
 				<ModelEditor
 					key={activeEditing.previousId ?? 'new'}
@@ -617,11 +684,7 @@ function ModelsEditorPage() {
 					confirmLabel={`Delete ${deleting.kind}`}
 					confirmDisabled={saving}
 					onCancel={() => setDeleting(null)}
-					onConfirm={() =>
-						deleting.kind === 'virtual model'
-							? deleteVirtualModel(deleting.id)
-							: deleteModel(deleting.id)
-					}
+					onConfirm={confirmDelete}
 				>
 					<p>
 						Delete <strong>{deleting.name}</strong>? This cannot be undone.
@@ -651,15 +714,17 @@ function modelFormFrom(model: LlmModel) {
 		upstreamMode,
 		explicitModel: model.params?.model ?? '',
 		customModelExpression: model.transformation?.model ?? 'llmRequest.model',
-		transformation: expressionMap(model.transformation),
-		finalTransformation: expressionMap(model.finalTransformation),
+		transformation: Object.entries(model.transformation ?? {}).filter(
+			([field]) => field !== 'model'
+		),
+		finalTransformation: Object.entries(model.finalTransformation ?? {}),
 		health: model.health ?? null,
 		defaultsText: optionalMappingYamlText(model.defaults),
 		overridesText: optionalMappingYamlText(model.overrides),
-		requestHeaders: model.requestHeaders ?? null,
-		responseHeaders: model.responseHeaders ?? null,
+		requestHeaders: headerRows(model.requestHeaders),
+		responseHeaders: headerRows(model.responseHeaders),
 		promptCaching: model.promptCaching ?? null,
-		authorization: (model.authorization as AuthorizationDraft | null) ?? null
+		authorization: model.authorization ? initialRules(model.authorization) : null
 	};
 }
 
@@ -696,31 +761,21 @@ function ModelEditor(props: {
 		promptCaching,
 		authorization
 	} = form;
-	const [policyError, setPolicyError] = useState<string | null>(null);
 	const [saveAttempted, setSaveAttempted] = useState(false);
-	// A new model is set up in steps; an existing one is edited in a single form.
-	const wizard = !props.previousId;
-	const [step, setStep] = useState<ModelStepNumber>(() =>
-		providerReferenceName(props.initial.provider) ? 3 : props.initial.provider ? 2 : 1
-	);
+	const [step, setStep] = useState<ModelStepNumber>(() => {
+		if (!props.initial.provider) return 1;
+		return props.previousId || providerReferenceName(props.initial.provider) ? 3 : 2;
+	});
+	const [singleModelName, setSingleModelName] = useState('');
+
 	const [reached, setReached] = useState<ModelStepNumber>(step);
-	const warnings = modelWarnings(model);
-	const incompleteClientCredentials = incompleteOAuthClientCredentials(model.auth);
-	const missingWorkspace =
-		canonicalProviderName(providerLabel(model.provider)) === 'databricks' &&
-		!model.params?.databricksWorkspace?.trim();
-	const invalidApiKey = invalidProviderApiKey(model.params?.apiKey) || incompleteClientCredentials;
-	const invalidConnection = invalidApiKey || missingWorkspace;
+	const { apiKeyError, workspaceError } = connectionErrors(model);
+	const invalidConnection = !!(apiKeyError || workspaceError);
 	const nameTaken =
 		model.name.trim() !== (props.previousId ? props.initial.name : undefined) &&
 		props.takenNames.includes(model.name.trim());
-	const providerApiKeyError = !saveAttempted
-		? null
-		: incompleteClientCredentials
-			? 'Enter a client ID and client secret.'
-			: invalidApiKey
-				? 'Enter an API key, or choose No API key.'
-				: null;
+	const authorizationErrors = authorization ? validateRules(authorization) : {};
+	const firstRuleError = Object.entries(authorizationErrors)[0];
 	const policyPatch = buildModelPolicyPatch({
 		transformation,
 		finalTransformation,
@@ -730,7 +785,11 @@ function ModelEditor(props: {
 		requestHeaders,
 		responseHeaders,
 		promptCaching,
-		authorization
+		authorization: firstRuleError
+			? source.authorization
+			: authorization
+				? buildAuthorization(authorization)
+				: null
 	});
 	// The gateway applies the transformation to a fixed model, which the form's
 	// single upstream model choice cannot show.
@@ -749,6 +808,12 @@ function ModelEditor(props: {
 					customModelExpression
 				)
 			) as LlmModel | undefined);
+	// Literal headers can intentionally carry empty strings.
+	if (built && !fixedAndTransformed) {
+		if (policyPatch.value.requestHeaders) built.requestHeaders = policyPatch.value.requestHeaders;
+		if (policyPatch.value.responseHeaders)
+			built.responseHeaders = policyPatch.value.responseHeaders;
+	}
 	const merged = useMergedEdits(props.previousId ? props.initial : undefined, built, [
 		'$defs',
 		'LocalLLMModels'
@@ -761,6 +826,7 @@ function ModelEditor(props: {
 	}
 
 	function setExposeMode(next: ExposeMode) {
+		if (exposeMode === 'single') setSingleModelName(model.name);
 		if (next === 'all') {
 			update({
 				exposeMode: next,
@@ -773,7 +839,7 @@ function ModelEditor(props: {
 				exposeMode: next,
 				autoModelMatch: false,
 				upstreamMode: 'incoming',
-				model: { ...model, name: isWildcardModelName(model.name) ? '' : model.name }
+				model: { ...model, name: isWildcardModelName(model.name) ? singleModelName : model.name }
 			});
 		} else {
 			update({ exposeMode: next });
@@ -800,37 +866,18 @@ function ModelEditor(props: {
 		return null;
 	}
 
+	function validateModel() {
+		setSaveAttempted(true);
+		const blocking = blockingStep();
+		if (blocking) openStep(blocking);
+		return !blocking && !policyPatch.error && !firstRuleError;
+	}
+
 	function save() {
-		setSaveAttempted(true);
-		const blocking = blockingStep();
-		if (blocking) {
-			if (wizard) openStep(blocking);
-			return;
-		}
-		if (policyPatch.error) {
-			setPolicyError(policyPatch.error);
-			return;
-		}
-		setPolicyError(null);
-		props.onSave(preview ?? model, props.previousId);
+		if (validateModel()) props.onSave(preview ?? model, props.previousId);
 	}
 
-	function validateBeforeDiff() {
-		setSaveAttempted(true);
-		const blocking = blockingStep();
-		if (blocking) {
-			if (wizard) openStep(blocking);
-			return false;
-		}
-		if (policyPatch.error) {
-			setPolicyError(policyPatch.error);
-			return false;
-		}
-		setPolicyError(null);
-		return true;
-	}
-
-	function providerEditor(section?: 'provider' | 'credentials') {
+	function providerEditor(section: 'provider' | 'credentials') {
 		return (
 			<ProviderConfigEditor
 				section={section}
@@ -839,10 +886,17 @@ function ModelEditor(props: {
 				auth={model.auth}
 				providers={props.providers}
 				help={props.help}
-				apiKeyError={providerApiKeyError}
-				workspaceError={saveAttempted && missingWorkspace ? 'Enter a Databricks workspace.' : null}
+				apiKeyError={saveAttempted ? apiKeyError : null}
+				workspaceError={saveAttempted ? workspaceError : null}
+				onProviderReselect={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
 				onProviderChange={(provider, params) => {
-					if (step === 1) setReached(1);
+					if (section === 'provider') {
+						const next = providerReferenceName(provider) ? 3 : 2;
+						setStep(next);
+						setReached(next);
+						setSaveAttempted(false);
+						setSingleModelName('');
+					}
 					setForm(current => {
 						const currentDefault = defaultIncomingModelMatch(current.model.provider);
 						const nextDefault = defaultIncomingModelMatch(provider);
@@ -907,7 +961,11 @@ function ModelEditor(props: {
 					</StatusBanner>
 				</div>
 			) : null}
-			<FieldGroup label="Models" tooltip="Which models clients can request through this entry.">
+			<FieldGroup
+				className="model-expose-mode"
+				label="Models"
+				tooltip="Which models clients can request through this entry."
+			>
 				<SegmentedControl<ExposeMode>
 					ariaLabel="Models"
 					value={exposeMode}
@@ -1032,6 +1090,7 @@ function ModelEditor(props: {
 				schemaPath: ['$defs', 'LocalLLMModels'],
 				value: () => preview ?? model,
 				onChange: value => {
+					setSingleModelName('');
 					setForm(modelFormFrom(value as LlmModel));
 					merged.reset(value);
 					openStep(3);
@@ -1047,11 +1106,11 @@ function ModelEditor(props: {
 					}}
 					diffTitle="Model resource diff"
 					saveLabel="Save model"
-					saveDisabled={wizard && reached < 3}
+					saveDisabled={reached < 3}
 					saving={props.saving}
 					onCancel={requestClose}
 					onSave={save}
-					beforeDiff={validateBeforeDiff}
+					beforeDiff={validateModel}
 				/>
 			)}
 		>
@@ -1059,75 +1118,59 @@ function ModelEditor(props: {
 				<UnsupportedInForm supports="either a fixed upstream model or a model transformation" />
 			) : null}
 			<LostFieldsWarning lost={merged.lost} />
-			{wizard ? (
-				<>
-					<ModelStep
-						number={1}
-						title="Provider"
-						open={step === 1}
-						done={providerSelected && reached > 1}
-						summary={
-							model.provider ? (
-								<>
-									<ProviderIcon provider={providerLabel(model.provider) as ProviderName} />
-									{providerReferenceName(model.provider) ??
-										providerDisplayName(providerLabel(model.provider))}
-								</>
-							) : null
-						}
-						onOpen={() => openStep(1)}
-					>
-						{providerEditor('provider')}
-						<div className="model-step-actions">
-							<Button
-								type="primary"
-								disabled={!providerSelected}
-								onClick={() => openStep(providerReferenceName(model.provider) ? 3 : 2)}
-							>
-								Continue
-							</Button>
-						</div>
-					</ModelStep>
-					<ModelStep
-						number={2}
-						title="Connect"
-						open={step === 2}
-						done={reached > 2}
-						locked={Boolean(providerReferenceName(model.provider))}
-						summary={credentialSummary(model)}
-						onOpen={() => openStep(2)}
-					>
-						{providerEditor('credentials')}
-						<div className="model-step-actions">
-							<Button type="primary" onClick={continueToModels}>
-								Continue
-							</Button>
-						</div>
-					</ModelStep>
-					<ModelStep
-						number={3}
-						title="Models"
-						open={step === 3}
-						done={reached > 2}
-						summary={<code>{model.name}</code>}
-						onOpen={() => openStep(3)}
-					>
-						{modelFields}
-					</ModelStep>
-				</>
-			) : (
-				<>
-					{providerEditor()}
-					{providerSelected ? modelFields : null}
-				</>
-			)}
-			{providerSelected && (!wizard || reached > 2) ? (
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Advanced"
-					description="Match conditions and model-specific policies"
+			<SetupStep
+				number={1}
+				title="Provider"
+				open={step === 1}
+				done={providerSelected && reached > 1}
+				summary={
+					model.provider ? (
+						<>
+							<ProviderIcon provider={providerLabel(model.provider) as ProviderName} />
+							{providerReferenceName(model.provider) ??
+								providerDisplayName(providerLabel(model.provider))}
+						</>
+					) : null
+				}
+				onOpen={() => openStep(1)}
+			>
+				{providerEditor('provider')}
+			</SetupStep>
+			<SetupStep
+				number={2}
+				title="Connect"
+				keepMounted={reached > 1}
+				open={step === 2}
+				done={reached > 2}
+				locked={Boolean(providerReferenceName(model.provider))}
+				summary={credentialSummary(model)}
+				onOpen={() => openStep(2)}
+			>
+				<StepFields
+					actionLabel={
+						model.auth && backendAuthKind(model.auth) === 'oauthTokenExchange'
+							? 'Continue to models'
+							: undefined
+					}
+					actionClassName="model-step-actions"
+					onComplete={continueToModels}
 				>
-					<div className="policy-editor-stack">
+					{providerEditor('credentials')}
+				</StepFields>
+			</SetupStep>
+			<SetupStep
+				number={3}
+				title="Models"
+				open={step === 3}
+				done={reached > 2}
+				summary={<code>{model.name}</code>}
+				onOpen={() => openStep(3)}
+			>
+				{modelFields}
+			</SetupStep>
+			{providerSelected && reached > 2 ? (
+				<AdvancedStep>
+					<div className="model-advanced-sections">
 						<ModelMatchesEditor
 							matches={model.matches ?? []}
 							onChange={matches => update({ model: { ...model, matches } })}
@@ -1145,6 +1188,7 @@ function ModelEditor(props: {
 							responseHeaders={responseHeaders}
 							promptCaching={promptCaching}
 							authorization={authorization}
+							authorizationErrors={saveAttempted ? authorizationErrors : {}}
 							setTransformation={value => update({ transformation: value })}
 							setFinalTransformation={value => update({ finalTransformation: value })}
 							setHealth={value => update({ health: value })}
@@ -1156,23 +1200,19 @@ function ModelEditor(props: {
 							setAuthorization={value => update({ authorization: value })}
 						/>
 					</div>
-				</CollapsiblePolicySection>
+				</AdvancedStep>
 			) : null}
 
-			{providerSelected && warnings.length && (!wizard || saveAttempted) ? (
-				<div className="model-warning-block">
-					<StatusBanner state="warn" title="Model warnings">
-						<ul>
-							{warnings.map(warning => (
-								<li key={warning}>{warning}</li>
-							))}
-						</ul>
-					</StatusBanner>
-				</div>
+			{saveAttempted && firstRuleError ? (
+				<StatusBanner state="bad" title="Invalid authorization">
+					{authorization?.length
+						? `Rule ${Number(firstRuleError[0]) + 1}: ${firstRuleError[1]}`
+						: 'Add a rule or clear authorization.'}
+				</StatusBanner>
 			) : null}
-			{policyError ? (
+			{saveAttempted && policyPatch.error ? (
 				<StatusBanner state="bad" title="Invalid model policies">
-					{policyError}
+					{policyPatch.error}
 				</StatusBanner>
 			) : null}
 		</Drawer>
@@ -1182,54 +1222,10 @@ function ModelEditor(props: {
 type UpstreamModelMode = 'incoming' | 'explicit' | 'strip' | 'custom';
 type ModelStepNumber = 1 | 2 | 3;
 
-function ModelStep(props: {
-	number: ModelStepNumber;
-	title: string;
-	open: boolean;
-	done: boolean;
-	locked?: boolean;
-	summary?: ReactNode;
-	onOpen: () => void;
-	children: ReactNode;
-}) {
-	const folded = !props.open && props.done;
-	return (
-		<section className={['model-step', props.open ? 'open' : null].filter(Boolean).join(' ')}>
-			<div className="model-step-header">
-				<span className={['model-step-number', folded ? 'done' : null].filter(Boolean).join(' ')}>
-					{folded ? <Check size={14} /> : props.number}
-				</span>
-				<h3>{props.title}</h3>
-				{folded ? <span className="model-step-summary">{props.summary}</span> : null}
-				{folded && !props.locked ? (
-					<Button size="small" onClick={props.onOpen}>
-						Edit
-					</Button>
-				) : null}
-			</div>
-			{props.open ? <div className="model-step-body">{props.children}</div> : null}
-		</section>
-	);
-}
-
 function editableAwsSummary(model: LlmModel) {
 	return canonicalProviderName(providerLabel(model.provider)) === 'bedrock'
 		? awsCredentialSummary(model.auth)
 		: null;
-}
-
-function incompleteOAuthClientCredentials(auth: LlmModel['auth']) {
-	if (typeof auth !== 'object' || !auth || !('oauthClientCredentials' in auth)) return false;
-	const cc = auth.oauthClientCredentials;
-	const clientAuth: Record<string, unknown> =
-		isRecord(cc) && isRecord(cc.clientAuth) ? cc.clientAuth : {};
-	const secret =
-		clientAuth.method === 'privateKeyJwt' ? clientAuth.signingKey : clientAuth.clientSecret;
-	return (
-		typeof clientAuth.clientId !== 'string' ||
-		!clientAuth.clientId.trim() ||
-		!(typeof secret === 'string' ? secret.trim() : isRecord(secret) && secret.file)
-	);
 }
 
 function credentialSummary(model: LlmModel) {
@@ -1240,13 +1236,23 @@ function credentialSummary(model: LlmModel) {
 	if (key && typeof key === 'object' && 'file' in key) return `File ${key.file}`;
 	const aws = editableAwsSummary(model);
 	if (aws) return aws;
-	if (isPassthroughAuth(model.auth)) return 'Passthrough';
+	if (isPassthroughAuth(model.auth)) return 'Forward JWT';
 	if (typeof model.auth === 'object' && model.auth && 'oauthClientCredentials' in model.auth) {
 		return canonicalProviderName(providerLabel(model.provider)) === 'databricks'
 			? 'Service principal'
 			: 'OAuth client credentials';
 	}
-	if (model.auth) return 'Custom credentials';
+	if (model.auth) return backendAuthLabel(backendAuthKind(model.auth));
+	switch (providerLabel(model.provider)) {
+		case 'copilot':
+			return 'Built-in Copilot';
+		case 'vertex':
+			return 'Application Default Credentials';
+		case 'azure':
+			return 'Default Azure credentials';
+		case 'ollama':
+			return 'No authentication';
+	}
 	return 'No API key';
 }
 type ExposeMode = 'all' | 'single' | 'custom';
@@ -1287,6 +1293,7 @@ function UpstreamModelFields(props: {
 			{mode === 'explicit' ? (
 				<Field
 					label="Explicit outgoing model"
+					className="model-explicit-outgoing"
 					tooltip={props.help.field<LocalLLMParams>('LocalLLMParams', 'model')}
 				>
 					<CatalogModelSelector
@@ -1318,225 +1325,172 @@ function UpstreamModelFields(props: {
 function ModelPoliciesInline(props: {
 	model: LlmModel;
 	help: SchemaHelp;
-	transformation: Record<string, string>;
-	finalTransformation: Record<string, string>;
+	transformation: TransformationRow[];
+	finalTransformation: TransformationRow[];
 	health: LlmModel['health'];
 	defaultsText: string;
 	overridesText: string;
-	requestHeaders: LlmModel['requestHeaders'];
-	responseHeaders: LlmModel['responseHeaders'];
+	requestHeaders: HeaderRow[];
+	responseHeaders: HeaderRow[];
 	promptCaching: LlmModel['promptCaching'];
-	authorization: AuthorizationDraft | null;
-	setTransformation: (value: Record<string, string>) => void;
-	setFinalTransformation: (value: Record<string, string>) => void;
+	authorization: AuthzRule[] | null;
+	authorizationErrors: Record<number, string>;
+	setTransformation: (value: TransformationRow[]) => void;
+	setFinalTransformation: (value: TransformationRow[]) => void;
 	setHealth: (value: LlmModel['health'] | null) => void;
 	setDefaultsText: (value: string) => void;
 	setOverridesText: (value: string) => void;
-	setRequestHeaders: (value: LlmModel['requestHeaders'] | null) => void;
-	setResponseHeaders: (value: LlmModel['responseHeaders'] | null) => void;
+	setRequestHeaders: (value: HeaderRow[]) => void;
+	setResponseHeaders: (value: HeaderRow[]) => void;
 	setPromptCaching: (value: LlmModel['promptCaching'] | null) => void;
-	setAuthorization: (value: AuthorizationDraft | null) => void;
+	setAuthorization: (value: AuthzRule[] | null) => void;
 }) {
-	const patch = buildModelPolicyPatch(props);
-	const transformationEnabled = Object.keys(expressionMap(props.model.transformation)).length > 0;
-	const finalTransformationEnabled =
-		Object.keys(expressionMap(props.model.finalTransformation)).length > 0;
 	const defaultsEnabled = Boolean(props.model.defaults && Object.keys(props.model.defaults).length);
 	const overridesEnabled = Boolean(
 		props.model.overrides && Object.keys(props.model.overrides).length
 	);
 	return (
-		<CollapsiblePolicySection
-			icon={<SlidersHorizontal size={17} />}
-			title="Model policies"
-			description={modelPolicySummary({ ...props.model, ...patch.value })}
-		>
-			<div className="policy-editor-stack">
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Transformation"
-					description={
-						Object.keys(props.transformation).length
-							? `${Object.keys(props.transformation).length} fields configured`
-							: 'No fields configured'
-					}
-					defaultOpen={transformationEnabled}
-				>
-					<KeyValueEditor
-						label="LLM request fields"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'transformation')}
-						values={props.transformation}
-						keyPlaceholder="field name"
-						valuePlaceholder="CEL expression"
-						valueKind="cel"
-						onChange={props.setTransformation}
+		<>
+			<CollapsiblePolicySection
+				icon={<Braces size={17} />}
+				title="Transformation"
+				description="LLM request fields before provider conversion"
+				defaultOpen={props.transformation.length > 0}
+			>
+				<ExpressionFields value={props.transformation} onChange={props.setTransformation} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<FileOutput size={17} />}
+				title="Final transformation"
+				description="Provider request fields after conversion"
+				defaultOpen={props.finalTransformation.length > 0}
+			>
+				<ExpressionFields
+					value={props.finalTransformation}
+					onChange={props.setFinalTransformation}
+				/>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<FileText size={17} />}
+				title="Default request values"
+				description={props.defaultsText.trim() ? 'Defaults configured' : undefined}
+				defaultOpen={defaultsEnabled}
+			>
+				<YamlMappingEditor
+					label="Defaults YAML"
+					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'defaults')}
+					value={props.defaultsText}
+					onChange={props.setDefaultsText}
+					placeholder="temperature: 0.2"
+				/>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<FilePenLine size={17} />}
+				title="Override request values"
+				description={props.overridesText.trim() ? 'Overrides configured' : undefined}
+				defaultOpen={overridesEnabled}
+			>
+				<YamlMappingEditor
+					label="Overrides YAML"
+					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'overrides')}
+					value={props.overridesText}
+					onChange={props.setOverridesText}
+					placeholder="stream: false"
+				/>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<ArrowUp size={17} />}
+				title="Request headers"
+				description={headerModifierSummary(props.requestHeaders)}
+				defaultOpen={props.requestHeaders.length > 0}
+			>
+				<HeaderModifierEditor value={props.requestHeaders} onChange={props.setRequestHeaders} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<ArrowDown size={17} />}
+				title="Response headers"
+				description={headerModifierSummary(props.responseHeaders)}
+				defaultOpen={props.responseHeaders.length > 0}
+			>
+				<HeaderModifierEditor value={props.responseHeaders} onChange={props.setResponseHeaders} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<Activity size={17} />}
+				title="Health"
+				description={healthSummary(props.health)}
+				defaultOpen={Boolean(props.model.health)}
+			>
+				<HealthFields health={props.health} help={props.help} onChange={props.setHealth} />
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<ShieldCheck size={17} />}
+				title="Authorization"
+				description={authorizationSummary(props.authorization)}
+				defaultOpen={Boolean(props.authorization)}
+			>
+				<div className="policy-editor-stack compact">
+					<AuthorizationRules
+						rules={props.authorization ?? []}
+						errors={props.authorizationErrors}
+						onChange={rules =>
+							props.setAuthorization(rules.length || props.model.authorization ? rules : null)
+						}
 					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Final transformation"
-					description={
-						Object.keys(props.finalTransformation).length
-							? `${Object.keys(props.finalTransformation).length} fields configured`
-							: 'No fields configured'
-					}
-					defaultOpen={finalTransformationEnabled}
-				>
-					<KeyValueEditor
-						label="Provider request fields"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'finalTransformation')}
-						values={props.finalTransformation}
-						keyPlaceholder="field name"
-						valuePlaceholder="CEL expression"
-						valueKind="cel"
-						onChange={props.setFinalTransformation}
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<FileText size={17} />}
-					title="Default request values"
-					description={props.defaultsText.trim() ? 'Defaults configured' : 'No defaults configured'}
-					defaultOpen={defaultsEnabled}
-				>
-					<YamlMappingEditor
-						label="Defaults YAML"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'defaults')}
-						value={props.defaultsText}
-						onChange={props.setDefaultsText}
-						placeholder="temperature: 0.2"
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<FileText size={17} />}
-					title="Override request values"
-					description={
-						props.overridesText.trim() ? 'Overrides configured' : 'No overrides configured'
-					}
-					defaultOpen={overridesEnabled}
-				>
-					<YamlMappingEditor
-						label="Overrides YAML"
-						tooltip={props.help.field<LlmModel>('LocalLLMModels', 'overrides')}
-						value={props.overridesText}
-						onChange={props.setOverridesText}
-						placeholder="stream: false"
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Request headers"
-					description={headerModifierSummary(props.requestHeaders, 'request')}
-					defaultOpen={Boolean(props.model.requestHeaders)}
-				>
-					<HeaderModifierEditor
-						value={props.requestHeaders}
-						help={props.help}
-						onChange={props.setRequestHeaders}
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Response headers"
-					description={headerModifierSummary(props.responseHeaders, 'response')}
-					defaultOpen={Boolean(props.model.responseHeaders)}
-				>
-					<HeaderModifierEditor
-						value={props.responseHeaders}
-						help={props.help}
-						onChange={props.setResponseHeaders}
-					/>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<Activity size={17} />}
-					title="Health"
-					description={healthSummary(props.health)}
-					defaultOpen={Boolean(props.model.health)}
-				>
-					<HealthFields health={props.health} help={props.help} onChange={props.setHealth} />
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<ShieldCheck size={17} />}
-					title="Authorization"
-					description={authorizationSummary(props.authorization)}
-					defaultOpen={Boolean(props.model.authorization)}
-				>
-					<div className="policy-editor-stack compact">
-						<AuthorizationPolicyEditor
-							key={JSON.stringify(props.authorization ?? null)}
-							authorization={props.authorization}
-							saving={false}
-							onSave={props.setAuthorization}
-						/>
-						{props.authorization ? (
-							<Button onClick={() => props.setAuthorization(null)}>Clear authorization</Button>
-						) : null}
-					</div>
-				</CollapsiblePolicySection>
-				<CollapsiblePolicySection
-					icon={<SlidersHorizontal size={17} />}
-					title="Prompt caching"
-					description={promptCachingSummary(props.promptCaching)}
-					defaultOpen={Boolean(props.model.promptCaching)}
-				>
-					<PromptCachingEditor
-						value={props.promptCaching}
-						help={props.help}
-						onChange={props.setPromptCaching}
-					/>
-				</CollapsiblePolicySection>
-			</div>
-		</CollapsiblePolicySection>
+					{props.authorization ? (
+						<Button onClick={() => props.setAuthorization(null)}>Clear authorization</Button>
+					) : null}
+				</div>
+			</CollapsiblePolicySection>
+			<CollapsiblePolicySection
+				icon={<Database size={17} />}
+				title="Prompt caching"
+				description={promptCachingSummary(props.promptCaching)}
+				defaultOpen={Boolean(props.model.promptCaching)}
+			>
+				<PromptCachingEditor
+					value={props.promptCaching}
+					help={props.help}
+					onChange={props.setPromptCaching}
+				/>
+			</CollapsiblePolicySection>
+		</>
 	);
 }
 
 function buildModelPolicyPatch(args: {
-	transformation: Record<string, string>;
-	finalTransformation: Record<string, string>;
+	transformation: TransformationRow[];
+	finalTransformation: TransformationRow[];
 	health: LlmModel['health'];
 	defaultsText: string;
 	overridesText: string;
-	requestHeaders: LlmModel['requestHeaders'];
-	responseHeaders: LlmModel['responseHeaders'];
+	requestHeaders: HeaderRow[];
+	responseHeaders: HeaderRow[];
 	promptCaching: LlmModel['promptCaching'];
-	authorization: AuthorizationDraft | null;
+	authorization: LlmModel['authorization'];
 }) {
 	try {
+		const errors: string[] = [];
 		const defaults = parseOptionalYamlMapping(args.defaultsText);
 		const overrides = parseOptionalYamlMapping(args.overridesText);
-		const transformation = cleanEmpty(args.transformation) as
-			| LlmModel['transformation']
-			| undefined;
-		const finalTransformation = cleanEmpty(args.finalTransformation) as
-			| LlmModel['finalTransformation']
-			| undefined;
 		const health = cleanEmpty(args.health) as LlmModel['health'] | undefined;
-		const requestHeaders = cleanEmpty(args.requestHeaders) as
-			| LlmModel['requestHeaders']
-			| undefined;
-		const responseHeaders = cleanEmpty(args.responseHeaders) as
-			| LlmModel['responseHeaders']
-			| undefined;
 		const promptCaching = cleanEmpty(args.promptCaching) as LlmModel['promptCaching'] | undefined;
-		const authorization = cleanEmpty(args.authorization) as LlmModel['authorization'] | undefined;
 		return {
 			value: {
 				defaults,
 				overrides,
-				transformation:
-					transformation && Object.keys(transformation).length ? transformation : null,
-				finalTransformation:
-					finalTransformation && Object.keys(finalTransformation).length
-						? finalTransformation
-						: null,
-				requestHeaders:
-					requestHeaders && Object.keys(requestHeaders).length ? requestHeaders : null,
-				responseHeaders:
-					responseHeaders && Object.keys(responseHeaders).length ? responseHeaders : null,
+				transformation: buildTransformation(args.transformation, 'transformation', errors),
+				finalTransformation: buildTransformation(
+					args.finalTransformation,
+					'final transformation',
+					errors
+				),
+				requestHeaders: buildHeaderModifier(args.requestHeaders, 'request', errors, 'literal'),
+				responseHeaders: buildHeaderModifier(args.responseHeaders, 'response', errors, 'literal'),
 				health: health && Object.keys(health).length ? health : null,
 				promptCaching: promptCaching && Object.keys(promptCaching).length ? promptCaching : null,
-				authorization: authorization && Object.keys(authorization).length ? authorization : null
+				authorization: args.authorization
 			} satisfies Partial<LlmModel>,
-			error: null
+			error: errors[0] ?? null
 		};
 	} catch (error) {
 		return {
@@ -1544,23 +1498,6 @@ function buildModelPolicyPatch(args: {
 			error: error instanceof Error ? error.message : 'Invalid policy configuration'
 		};
 	}
-}
-
-function modelPolicySummary(model: Partial<LlmModel>) {
-	const policies = [
-		model.defaults && Object.keys(model.defaults).length ? 'defaults' : null,
-		model.overrides && Object.keys(model.overrides).length ? 'overrides' : null,
-		model.transformation && Object.keys(model.transformation).length ? 'transformation' : null,
-		model.finalTransformation && Object.keys(model.finalTransformation).length
-			? 'final transformation'
-			: null,
-		model.requestHeaders ? 'request headers' : null,
-		model.responseHeaders ? 'response headers' : null,
-		model.health ? 'health' : null,
-		model.authorization ? 'authorization' : null,
-		model.promptCaching ? 'prompt caching' : null
-	].filter(Boolean);
-	return policies.length ? `${policies.length} configured` : 'No model policies configured';
 }
 
 function VirtualModelEditor(props: {
@@ -2099,61 +2036,15 @@ function OutgoingModel(props: { model: LlmModel; providers: LlmProvider[] }) {
 	const outgoing = outgoingModel(props.model, props.providers);
 	if (outgoing?.kind === 'fixed') return <>{outgoing.value}</>;
 	if (outgoing?.kind === 'expression') {
+		const prefix = strippedModelPrefix(outgoing.value);
 		return (
 			<Tooltip content={outgoing.value}>
-				<span className="muted">CEL expression</span>
+				<span className="muted">{prefix ? `Strip ${prefix}` : 'CEL expression'}</span>
 				<span className="visually-hidden">: {outgoing.value}</span>
 			</Tooltip>
 		);
 	}
 	return <span className="muted">Same as requested</span>;
-}
-
-function ModelProviderBadge(props: { model: LlmModel; providers: LlmProvider[] }) {
-	const reference = providerReferenceName(props.model.provider);
-	if (reference) {
-		const shared = props.providers.find(provider => provider.name === reference);
-		const provider = shared ? providerLabel(shared.provider) : 'custom';
-		return (
-			<TagLink
-				className="provider-badge badge-link"
-				icon={<ProviderIcon provider={provider as ProviderName} />}
-				to="/llm/providers"
-				search={{ provider: reference }}
-			>
-				{reference} <span className="muted">reference</span>
-			</TagLink>
-		);
-	}
-	return <ProviderBadge provider={providerLabel(props.model.provider) as ProviderName} />;
-}
-
-function ModelPolicyState(props: { model: LlmModel; warnings: number }) {
-	const policies = [
-		props.model.defaults && Object.keys(props.model.defaults).length ? 'defaults' : null,
-		props.model.overrides && Object.keys(props.model.overrides).length ? 'overrides' : null,
-		props.model.transformation && Object.keys(props.model.transformation).length
-			? 'transformation'
-			: null,
-		props.model.finalTransformation && Object.keys(props.model.finalTransformation).length
-			? 'finalTransformation'
-			: null,
-		props.model.requestHeaders ? 'requestHeaders' : null,
-		props.model.responseHeaders ? 'responseHeaders' : null,
-		props.model.health ? 'health' : null,
-		props.model.authorization ? 'authorization' : null,
-		props.model.promptCaching ? 'promptCaching' : null
-	].filter(Boolean);
-	if (props.warnings > 0) return <Tag color="warning">{props.warnings} warnings</Tag>;
-	if (props.model.auth && !editableAwsSummary(props.model) && !isPassthroughAuth(props.model.auth))
-		return <Tag>Custom auth detected</Tag>;
-	if (policies.length > 0)
-		return (
-			<Tag color="success">
-				{policies.length} {policies.length === 1 ? 'policy' : 'policies'}
-			</Tag>
-		);
-	return <Tag>none</Tag>;
 }
 
 function parseOptionalYamlMapping(text: string) {
@@ -2198,12 +2089,16 @@ function routingUpstream(model: LlmModel, providers: LlmProvider[]): RoutingUpst
 	const source = model.provider ? outgoingModel(model, providers) : null;
 	if (source?.kind === 'fixed') return { kind: 'fixed', model: source.value };
 	if (source?.kind === 'expression') {
-		const prefix = stripPrefixCandidate(model.name);
-		return prefix && source.value === stripPrefixExpression(prefix)
-			? { kind: 'strip', prefix }
-			: { kind: 'expression' };
+		const prefix = strippedModelPrefix(source.value);
+		return prefix ? { kind: 'strip', prefix } : { kind: 'expression' };
 	}
 	return { kind: 'same' };
+}
+
+function strippedModelPrefix(expression: string) {
+	return /^llmRequest\.model\.stripPrefix\(\s*(["'])([^"'\\]+)\1\s*\)$/.exec(
+		expression.trim()
+	)?.[2];
 }
 
 function stripPrefixCandidate(name: string) {
@@ -2258,15 +2153,7 @@ function applyUpstreamMode(
 	return next;
 }
 
-function expressionMap(value: LlmModel['transformation']): Record<string, string> {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-	return Object.fromEntries(
-		Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-	);
-}
-
-function authorizationSummary(value: AuthorizationDraft | null | undefined) {
-	const rules = Array.isArray(value?.rules) ? value.rules : [];
-	if (!rules.length) return 'No authorization rules configured';
+function authorizationSummary(rules: AuthzRule[] | null) {
+	if (!rules?.length) return rules ? 'No authorization rules configured' : undefined;
 	return `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'} configured`;
 }

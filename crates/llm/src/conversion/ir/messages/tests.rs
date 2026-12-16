@@ -2,7 +2,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::conversion::ir::{
-	DropReason, Drops, Effort, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode,
+	DropReason, Drops, Effort, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, WriteFromIr,
 };
 use crate::{AIError, InputFormat, types};
 
@@ -102,4 +102,29 @@ fn reads_reasoning(#[case] fields: Value, #[case] expected: Reasoning) {
 		serde_json::from_value(request).expect("failed to parse request");
 	let read = request.into_ir(&mut Drops::new(false)).expect("reads");
 	assert_eq!(read.reasoning, expected);
+}
+
+/// Messages names only `standard`, `priority` and `batch`.
+#[rstest]
+#[case::openai_default("default", Some("standard"))]
+#[case::standard("standard", Some("standard"))]
+#[case::priority("priority", Some("priority"))]
+#[case::batch("batch", Some("batch"))]
+#[case::flex("flex", None)]
+#[case::scale("scale", None)]
+fn writes_reply_service_tier(#[case] tier: &str, #[case] expected: Option<&str>) {
+	let reply = crate::conversion::ir::Reply {
+		id: "msg_1".to_string(),
+		model: "gemini-3-pro".to_string(),
+		parts: Vec::new(),
+		stop_reason: crate::conversion::ir::StopReason::Completed,
+		usage: None,
+		speed: None,
+		service_tier: Some(tier.to_string()),
+	};
+	let mut dropped = Drops::new(true);
+	let Ok(response) =
+		types::messages::typed::MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+	assert_eq!(response.usage.service_tier.as_deref(), expected);
+	assert_eq!(dropped.list.is_empty(), expected.is_some());
 }

@@ -77,7 +77,7 @@ fn llm_request_with_tokens(input_tokens: Option<u64>) -> LLMRequest {
 }
 
 #[test]
-fn vertex_gemini_uses_native_completions_and_compat_fallbacks() {
+fn vertex_gemini_uses_native_chat_and_compat_streams() {
 	let provider = AIProvider::Vertex(vertex::Provider {
 		project_id: strng::new("test-project"),
 		model_override: None,
@@ -87,19 +87,26 @@ fn vertex_gemini_uses_native_completions_and_compat_fallbacks() {
 
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, model, None)
+			.chat_translation(InputFormat::Completions, model, false, None)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
 	);
+	// Streamed Messages and Responses replies have no native translation yet.
 	for input in [InputFormat::Messages, InputFormat::Responses] {
-		assert_eq!(
-			provider
-				.chat_translation(input, model, None)
-				.unwrap()
-				.output,
-			ChatFormat::OpenAICompletions
-		);
+		for (streaming, output) in [
+			(false, ChatFormat::VertexGemini),
+			(true, ChatFormat::OpenAICompletions),
+		] {
+			assert_eq!(
+				provider
+					.chat_translation(input, model, streaming, None)
+					.unwrap()
+					.output,
+				output,
+				"{input:?} streaming={streaming}"
+			);
+		}
 	}
 }
 
@@ -124,7 +131,12 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	] {
 		assert_eq!(
 			runtime
-				.chat_translation(input, "anthropic.claude-3-5-sonnet-20241022-v2:0", None)
+				.chat_translation(
+					input,
+					"anthropic.claude-3-5-sonnet-20241022-v2:0",
+					false,
+					None
+				)
 				.unwrap()
 				.output,
 			output,
@@ -147,7 +159,7 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	] {
 		assert_eq!(
 			mantle
-				.chat_translation(input, "openai.gpt-oss-120b", catalog)
+				.chat_translation(input, "openai.gpt-oss-120b", false, catalog)
 				.unwrap()
 				.output,
 			expected,
@@ -157,7 +169,12 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	// Claude serves the native Messages API on Mantle.
 	assert_eq!(
 		mantle
-			.chat_translation(InputFormat::Messages, "anthropic.claude-sonnet-5", catalog)
+			.chat_translation(
+				InputFormat::Messages,
+				"anthropic.claude-sonnet-5",
+				false,
+				catalog
+			)
 			.unwrap()
 			.output,
 		ChatFormat::AnthropicMessages,
@@ -259,6 +276,7 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 			.chat_translation(
 				InputFormat::Completions,
 				"anthropic.claude-sonnet-5",
+				false,
 				Some(catalog.as_handle()),
 			)
 			.unwrap()
@@ -270,7 +288,12 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 	// Untagged fallback: the is_anthropic_model heuristic must also keep Completions off completions.
 	assert_eq!(
 		mantle
-			.chat_translation(InputFormat::Completions, "anthropic.claude-opus-4-8", None)
+			.chat_translation(
+				InputFormat::Completions,
+				"anthropic.claude-opus-4-8",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
 		ChatFormat::AnthropicMessages,
@@ -287,7 +310,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -295,7 +318,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	// Vertex with a non-Gemini model has no Gemini-input translation.
 	assert!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", None)
+			.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", false, None)
 			.is_err()
 	);
 
@@ -304,7 +327,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		gemini
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -313,66 +336,72 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	// OpenAI-compat shim, matching Vertex with a Gemini model.
 	assert_eq!(
 		gemini
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", false, None)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
 	);
-	// Messages and Responses clients still ride the compat shim: there is no conversion from
-	// those formats to native Gemini.
+	// Streamed Messages and Responses replies have no native translation yet.
 	for input in [InputFormat::Messages, InputFormat::Responses] {
-		assert_eq!(
-			gemini
-				.chat_translation(input, "gemini-2.5-flash", None)
-				.unwrap()
-				.output,
-			ChatFormat::OpenAICompletions
-		);
+		for (streaming, output) in [
+			(false, ChatFormat::VertexGemini),
+			(true, ChatFormat::OpenAICompletions),
+		] {
+			assert_eq!(
+				gemini
+					.chat_translation(input, "gemini-2.5-flash", streaming, None)
+					.unwrap()
+					.output,
+				output,
+				"{input:?} streaming={streaming}"
+			);
+		}
 	}
 }
 
-#[rstest::rstest]
-#[case::buffered(false, None)]
-#[case::streamed(true, Some("streaming responses to messages"))]
-fn responses_inbound_to_anthropic_renders_messages(
-	#[case] stream: bool,
-	#[case] refusal: Option<&str>,
-) {
+#[test]
+fn responses_inbound_to_anthropic_renders_messages() {
 	let provider = AIProvider::Anthropic(anthropic::Provider {
 		model_override: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Responses, "claude-opus-4", None)
+		.chat_translation(InputFormat::Responses, "claude-opus-4", false, None)
 		.expect("translation");
 	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
 	let request: types::responses::Request = serde_json::from_value(json!({
 		"model": "claude-opus-4",
 		"input": "hello",
-		"stream": stream,
 	}))
 	.expect("valid request");
-	let rendered = translation.render_request(
-		types::ChatRequest::Responses(request),
-		&ChatRequestContext {
-			catalog: None,
-			provider: &provider,
-			headers: &HeaderMap::new(),
-			prompt_caching: None,
-		},
+	let rendered = translation
+		.render_request(
+			types::ChatRequest::Responses(request),
+			&ChatRequestContext {
+				catalog: None,
+				provider: &provider,
+				headers: &HeaderMap::new(),
+				prompt_caching: None,
+			},
+		)
+		.expect("renders");
+	let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
+	assert_eq!(
+		body["messages"],
+		json!([{"role": "user", "content": [{"type": "text", "text": "hello"}]}])
 	);
-	match (rendered, refusal) {
-		(Ok(rendered), None) => {
-			let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
-			assert_eq!(
-				body["messages"],
-				json!([{"role": "user", "content": [{"type": "text", "text": "hello"}]}])
-			);
-		},
-		(Err(AIError::UnsupportedConversion(reason)), Some(expected)) => {
-			assert_eq!(reason.as_str(), expected)
-		},
-		(other, _) => panic!("unexpected render result: {:?}", other.map(|r| r.body)),
-	}
+}
+
+#[test]
+fn streamed_responses_inbound_to_anthropic_is_refused() {
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let Err(AIError::UnsupportedConversion(reason)) =
+		provider.chat_translation(InputFormat::Responses, "claude-opus-4", true, None)
+	else {
+		panic!("a streamed request must find no translation");
+	};
+	assert_eq!(reason.as_str(), "streaming Responses to provider anthropic");
 }
 
 #[rstest::rstest]
@@ -386,7 +415,7 @@ fn responses_inbound_to_anthropic_renders_messages(
 }))]
 fn responses_inbound_to_anthropic_keeps_namespace_aliases(#[case] provider: AIProvider) {
 	let translation = provider
-		.chat_translation(InputFormat::Responses, "claude-opus-4", None)
+		.chat_translation(InputFormat::Responses, "claude-opus-4", false, None)
 		.expect("translation");
 	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
 	let request: types::responses::Request = serde_json::from_value(json!({
@@ -428,7 +457,8 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 	let anthropic = AIProvider::Anthropic(anthropic::Provider {
 		model_override: None,
 	});
-	let Err(err) = anthropic.chat_translation(InputFormat::Gemini, "claude-opus-4", None) else {
+	let Err(err) = anthropic.chat_translation(InputFormat::Gemini, "claude-opus-4", false, None)
+	else {
 		panic!("expected unsupported conversion");
 	};
 	assert!(matches!(err, AIError::UnsupportedConversion(_)));
@@ -440,7 +470,8 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 		model_override: None,
 		region: None,
 	});
-	let Err(err) = vertex.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", None) else {
+	let Err(err) = vertex.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", false, None)
+	else {
 		panic!("expected unsupported conversion");
 	};
 	let msg = err.to_string();
@@ -454,7 +485,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	// Native Gemini input takes the direct passthrough.
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -463,7 +494,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	// Vertex with a Gemini model (the CHAT_TRANSLATIONS quirk).
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", false, None)
 			.unwrap()
 			.output,
 		ChatFormat::VertexGemini
@@ -473,7 +504,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	let undeclared = custom_provider(custom::ProviderFormat::Completions);
 	assert!(
 		undeclared
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
 			.is_err()
 	);
 }
@@ -515,7 +546,7 @@ async fn custom_provider_completions_inbound_renders_native_gemini() {
 	assert_eq!(upstream_route_type, RouteType::GenerateContent);
 	assert!(matches!(
 		llm_request.provider_state,
-		Some(ProviderState::VertexGemini)
+		Some(ProviderState::VertexGemini { .. })
 	));
 
 	provider
@@ -572,7 +603,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
 		.unwrap();
 
 	let raw = json!({
@@ -621,7 +652,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		.expect("render");
 	assert!(matches!(
 		rendered.provider_state,
-		Some(ProviderState::VertexGemini)
+		Some(ProviderState::VertexGemini { .. })
 	));
 	let out: Value = serde_json::from_slice(&rendered.body).expect("valid body");
 	assert_eq!(
@@ -638,7 +669,7 @@ fn gemini_error_passes_google_shape_through() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", false, None)
 		.unwrap();
 	assert!(matches!(
 		provider.chat_error_format(translation, "gemini-2.5-flash"),
@@ -1083,6 +1114,7 @@ fn openai_inline_moderation_injected_after_messages_translation() {
 			let rendered = ChatTranslation {
 				input: InputFormat::Messages,
 				output,
+				streams: true,
 			}
 			.render_request(
 				types::ChatRequest::Messages(request),
@@ -1166,6 +1198,7 @@ fn messages_to_responses_keeps_stream_flag() {
 		let rendered = ChatTranslation {
 			input: InputFormat::Messages,
 			output: ChatFormat::OpenAIResponses,
+			streams: true,
 		}
 		.render_request(
 			types::ChatRequest::Messages(request),
@@ -2996,7 +3029,7 @@ async fn context_overflow_reaches_messages_client_with_status_and_request_id() {
 	] {
 		assert_eq!(
 			provider
-				.chat_translation(InputFormat::Messages, model, None)
+				.chat_translation(InputFormat::Messages, model, false, None)
 				.unwrap()
 				.output,
 			format,
@@ -3524,7 +3557,9 @@ fn setup_request_drops_translated_query_with_host_override() {
 		input_format: InputFormat::Messages,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: "gemini-2.5-flash".into(),
-		provider_state: Some(ProviderState::VertexGemini),
+		provider_state: Some(ProviderState::VertexGemini {
+			namespaces: Default::default(),
+		}),
 		..Default::default()
 	};
 	let mut req = crate::http::tests_common::request(
@@ -3572,7 +3607,9 @@ fn setup_request_custom_generate_content_defaults_to_the_native_path() {
 			cache_convention: CacheTokenConvention::pending(),
 			request_model: "gemini-2.5-flash".into(),
 			streaming,
-			provider_state: Some(ProviderState::VertexGemini),
+			provider_state: Some(ProviderState::VertexGemini {
+				namespaces: Default::default(),
+			}),
 			..Default::default()
 		};
 		let mut req = crate::http::tests_common::request(
@@ -3681,7 +3718,9 @@ fn native_gemini_llm_request(request_model: &str, streaming: bool) -> LLMRequest
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: request_model.into(),
 		streaming,
-		provider_state: Some(ProviderState::VertexGemini),
+		provider_state: Some(ProviderState::VertexGemini {
+			namespaces: Default::default(),
+		}),
 		..Default::default()
 	}
 }
@@ -4114,7 +4153,12 @@ fn copilot_decisions_capability(
 	);
 	assert!(
 		provider
-			.chat_translation(InputFormat::Completions, "microsoft-decision-1", None)
+			.chat_translation(
+				InputFormat::Completions,
+				"microsoft-decision-1",
+				false,
+				None
+			)
 			.is_err()
 	);
 }
@@ -4833,6 +4877,7 @@ fn render_as_completions_part(provider: &AIProvider, part: Value) -> Result<Valu
 	let rendered = ChatTranslation {
 		input: InputFormat::Responses,
 		output: ChatFormat::OpenAICompletions,
+		streams: true,
 	}
 	.render_request(
 		types::ChatRequest::Responses(request),

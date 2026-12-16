@@ -16,7 +16,6 @@ import {
 const pages = [
 	['/', 'Gateway Overview'],
 	['/llm/models', 'LLM Models'],
-	['/llm/providers', 'LLM Providers'],
 	['/llm/policies', 'LLM Policies'],
 	['/llm/guardrails', 'LLM Guardrails'],
 	['/llm/logs', 'Logs'],
@@ -692,28 +691,28 @@ test('dropdown menu stays on screen at the right edge', async ({ page }) => {
 
 test('dropdown menu in a drawer', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
-	await page.goto('/llm/models');
-	await page.getByRole('button', { name: 'Edit model' }).first().click();
-	const provider = page.getByRole('combobox', { name: 'Provider', exact: true });
+	await page.goto('/mcp/servers');
+	await page.getByRole('button', { name: 'Add server' }).first().click();
+	const serverType = page.getByRole('combobox', { name: 'Server type', exact: true });
 	const menu = page.locator('.custom-select-menu:visible');
-	const trigger = page.locator('.custom-select').filter({ has: provider });
+	const trigger = page.locator('.custom-select').filter({ has: serverType });
 	const drawerBody = page.locator('.drawer-body');
 
 	// A full-width form dropdown keeps a menu matching its trigger.
-	await provider.click();
+	await serverType.click();
 	await expect(menu).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
 	await expect(menu).not.toHaveClass(/ant-slide-up-appear/);
 	expect((await menu.boundingBox())?.width).toBe((await trigger.boundingBox())?.width);
-	await provider.press('Escape');
+	await serverType.press('Escape');
 	await expect(menu).toHaveCount(0);
 
 	// A compact one at the drawer's right edge stays inside without adding a horizontal scrollbar.
 	await page.addStyleTag({
 		content:
-			'.drawer-body .custom-select:has(input[aria-label="Provider"]) { width: 64px; margin-left: auto; }'
+			'.drawer-body .custom-select:has(input[aria-label="Server type"]) { width: 64px; margin-left: auto; }'
 	});
-	await provider.click();
+	await serverType.click();
 	await expect(menu).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
 	await expect(menu).not.toHaveClass(/ant-slide-up-appear/);
@@ -733,7 +732,6 @@ test('trims whitespace from a new model name and explicit model', async ({ page 
 
 	await page.getByRole('button', { name: 'Add model' }).first().click();
 	await page.locator('.provider-tile', { hasText: 'openai-shared' }).click();
-	await page.getByRole('button', { name: 'Continue' }).click();
 	await page
 		.locator('label')
 		.filter({ has: page.getByRole('radio', { name: 'Custom', exact: true }) })
@@ -1006,14 +1004,16 @@ test('region composite describes its focused input and label focuses it', async 
 		}
 	];
 	await mockGateway(page, config);
-	await page.goto('/llm/providers');
+	await page.goto('/llm/models');
 	await page
 		.getByRole('row', { name: /vertex-native/ })
 		.getByRole('button', { name: 'Edit provider' })
 		.click();
 
 	const region = page.getByRole('combobox', { name: 'Vertex region' });
-	await expect(region).toHaveAccessibleDescription('Optional. If unset, Vertex uses global.');
+	await expect(region).toHaveAccessibleDescription(
+		'Optional. If unset, Vertex uses global. Google Cloud region to use for the Vertex AI provider.'
+	);
 	await page.getByText('Vertex region', { exact: true }).click();
 	await expect(region).toBeFocused();
 });
@@ -1036,7 +1036,7 @@ test('OIDC empty Issuer validation describes the Issuer input', async ({ page })
 	await page.getByText('OIDC', { exact: true }).click();
 	await page.getByRole('button', { name: 'Save policy' }).click();
 	await expect(page.getByRole('textbox', { name: 'Issuer' })).toHaveAccessibleDescription(
-		'Required'
+		'Required Issuer used for discovery and ID token validation.'
 	);
 });
 
@@ -1259,23 +1259,17 @@ test('creates an OpenAPI MCP target', async ({ page }) => {
 
 	await page.getByRole('button', { name: 'Add server' }).first().click();
 	await page.getByLabel('Server name').fill('weather');
-	await page.getByLabel('Server type').click();
+	await page.getByRole('combobox', { name: 'Server type' }).click();
 	await page
 		.locator('.custom-select-menu .ant-select-item-option')
 		.filter({ hasText: 'OpenAPI' })
 		.click();
 	for (const name of ['URL', 'Schema']) {
-		const formControls = await page.evaluate(text => {
-			const span = [...document.querySelectorAll('.field-label')].find(
-				el => el.textContent?.trim() === text
-			);
-			const label = span?.querySelector('label') ?? span?.closest('label');
-			return (
-				label?.querySelectorAll('button, input, meter, output, progress, select, textarea')
-					.length ?? -1
-			);
-		}, name);
-		expect(formControls, `${name} visible label contains no form controls`).toBe(0);
+		const label = page.locator('.field-label > label').filter({ hasText: new RegExp(`^${name}$`) });
+		await expect(label).toBeVisible();
+		await expect(
+			label.locator('button, input, meter, output, progress, select, textarea')
+		).toHaveCount(0);
 	}
 	await page.getByRole('textbox', { name: 'URL', exact: true }).fill('http://localhost:8101/mcp');
 	await page
@@ -1966,7 +1960,7 @@ test('MCP playground without servers keeps the endpoint URL field', async ({ pag
 });
 
 test('edits top-level MCP policies', async ({ page }) => {
-	const gateway = await mockGateway(page, emptyConfig());
+	const gateway = await mockGateway(page, { ...emptyConfig(), mcp: { targets: [], policies: {} } });
 	await page.goto('/mcp/policies');
 
 	await page.getByRole('button', { name: /CORS/ }).click();

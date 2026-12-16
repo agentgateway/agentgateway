@@ -17,7 +17,7 @@ pub(in crate::tests) fn setup_proxy_test_with_oidc() -> TestBind {
 	setup_proxy_test_with_config(config)
 }
 
-fn test_jwks() -> JwkSet {
+pub(in crate::tests) fn test_jwks() -> JwkSet {
 	serde_json::from_value(json!({
 		"keys": [{
 			"use": "sig",
@@ -119,13 +119,13 @@ pub async fn oidc_backend_mock() -> (MockServer, Arc<StdMutex<Option<String>>>) 
 	(mock, token_response)
 }
 
-const TEST_PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
+pub(in crate::tests) const TEST_PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 7OtwJIZ/dpm8ygE2MBTjPCY3hgahRANCAARYzu50EeBrT0rELmTGroaGtn0zdjxL
 1lOGr9fGw5wOGcXO0+Gn5F5sIxGyTM0FwnUHFNz2SoixZR5dtxhNc+Lo
 -----END PRIVATE KEY-----
 ";
-const TEST_KEY_ID: &str = "kid-1";
+pub(in crate::tests) const TEST_KEY_ID: &str = "kid-1";
 const TEST_ISSUER: &str = "https://issuer.example.com";
 const TEST_CLIENT_ID: &str = "client-id";
 

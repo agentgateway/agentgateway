@@ -16,7 +16,7 @@ import copilotIcon from '@/assets/providers/copilot.svg';
 import googleCloudIcon from '@/assets/providers/googlecloud.svg';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
-import { FieldGroup, StatusBanner } from '@/components/Primitives';
+import { FieldGroup, StatusBanner, useResetDrawerValidation } from '@/components/Primitives';
 import { ProviderOptionIcon } from '@/components/ProviderIcon';
 import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
 import type { BackendAuth } from '@/gateway-config';
@@ -137,7 +137,7 @@ const fits: Partial<Record<Method, (value: unknown) => boolean>> = {
 export type AuthKind = Method | 'raw' | 'none';
 type Drafts = { [M in Method]: ReturnType<(typeof methods)[M]['from']> };
 
-const kindOptions: Array<
+export const backendAuthOptions: Array<
 	Omit<EnumSelectorOption<AuthKind>, 'description'> & { description?: string }
 > = [
 	{
@@ -206,6 +206,10 @@ const noneOption: Omit<EnumSelectorOption<AuthKind>, 'description'> & { descript
 	icon: <Ban size={16} />
 };
 
+export function backendAuthLabel(kind: AuthKind) {
+	return backendAuthOptions.find(option => option.value === kind)?.label ?? noneOption.label;
+}
+
 export function BackendAuthPolicyEditor(props: {
 	formId?: string;
 	backendAuth: BackendAuth | null | undefined;
@@ -269,7 +273,7 @@ export type BackendAuthDraft = { kind: AuthKind; drafts: Drafts; yamlText: strin
 // With `optional`, an unset value opens on "None" rather than passthrough.
 export function backendAuthDraft(value: unknown, optional?: boolean): BackendAuthDraft {
 	return {
-		kind: optional && (value === null || value === undefined) ? 'none' : kindOf(value),
+		kind: optional && (value === null || value === undefined) ? 'none' : backendAuthKind(value),
 		drafts: draftsFrom(value),
 		yamlText: initialYamlText(value)
 	};
@@ -288,34 +292,46 @@ export function BackendAuthFields(props: {
 	draft: BackendAuthDraft;
 	help: SchemaHelp;
 	methods?: AuthKind[];
+	standardLabel?: string;
 	error?: string | null;
 	onSaveRaw?: () => void;
 	onChange: (draft: BackendAuthDraft) => void;
 }) {
 	const { kind, drafts, yamlText } = props.draft;
+	const resetValidation = useResetDrawerValidation();
 	// Validates against the canonical BackendAuth schema, which flags the legacy
 	// `key: <string|{file}>` shorthand the gateway still accepts.
 	const schema = props.help.node(['$defs', 'BackendAuth']);
-	const all = [noneOption, ...kindOptions];
+	const all = [
+		props.standardLabel
+			? {
+					...noneOption,
+					label: props.standardLabel,
+					icon: undefined,
+					description: 'Use the provider’s usual credentials.'
+				}
+			: noneOption,
+		...backendAuthOptions
+	];
 	const offered = props.methods
 		? props.methods
 				.concat(props.methods.includes(kind) ? [] : [kind])
 				.flatMap(method => all.filter(option => option.value === method))
-		: kindOptions;
+		: backendAuthOptions;
 	const options = offered.map(option => ({
 		...option,
 		description:
-			option.description ?? firstSentence(props.help.variant('BackendAuth', option.value))
+			option.description ??
+			firstSentence(
+				option.value in methodDefinitions
+					? plainDescription(
+							props.help.definition(
+								methodDefinitions[option.value as keyof typeof methodDefinitions]
+							) ?? ''
+						)
+					: props.help.variant('BackendAuth', option.value)
+			)
 	}));
-	const overview =
-		kind === 'raw' || kind === 'none'
-			? undefined
-			: kind in methodDefinitions
-				? plainDescription(
-						props.help.definition(methodDefinitions[kind as keyof typeof methodDefinitions]) ?? ''
-					)
-				: firstSentence(props.help.variant('BackendAuth', kind));
-
 	return (
 		<>
 			<FieldGroup
@@ -324,13 +340,18 @@ export function BackendAuthFields(props: {
 					'BackendAuth',
 					'Select how the gateway authenticates to the backend.'
 				)}
-				hint={overview}
+				hint={
+					kind === 'copilot' ? firstSentence(props.help.variant('BackendAuth', kind)) : undefined
+				}
 			>
 				<EnumSelector
 					ariaLabel="Auth method"
 					value={kind}
 					options={options}
-					onChange={next => props.onChange({ ...props.draft, kind: next })}
+					onChange={next => {
+						if (next !== kind) resetValidation();
+						props.onChange({ ...props.draft, kind: next });
+					}}
 				/>
 			</FieldGroup>
 
@@ -388,7 +409,7 @@ function methodOf(value: unknown): string | undefined {
 }
 
 // A new policy opens on passthrough; a method without a form opens as raw YAML.
-function kindOf(value: unknown): AuthKind {
+export function backendAuthKind(value: unknown): AuthKind {
 	if (value === null || value === undefined) return 'passthrough';
 	const method = methodOf(value);
 	if (!method || !(method in methods)) return 'raw';

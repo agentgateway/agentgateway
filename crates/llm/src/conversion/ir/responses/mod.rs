@@ -35,8 +35,7 @@ pub mod request {
 		type Context<'a> = &'a mut Drops;
 		type Error = AIError;
 
-		/// Callers flatten tool namespaces and keep the reply name map. Routes that reject
-		/// stored conversation state must check it before this reader records it as dropped.
+		/// Callers flatten tool namespaces and keep the reply name map.
 		fn into_ir(self, dropped: Self::Context<'_>) -> Result<ir::Request, Self::Error> {
 			let mut reader = Reader { dropped };
 			#[expect(
@@ -76,13 +75,29 @@ pub mod request {
 				moderation,
 				access_programs,
 			} = self;
+			// Only OpenAI can resolve state it stored, and without it the model answers out of context.
+			for (present, refused) in [
+				(
+					previous_response_id.is_some(),
+					"responses previous_response_id refers to a response stored by OpenAI; send the full history in input",
+				),
+				(
+					conversation.is_some(),
+					"responses conversation refers to a conversation stored by OpenAI; send the full history in input",
+				),
+				(
+					prompt.is_some(),
+					"responses prompt refers to a template stored by OpenAI; render it into instructions and input",
+				),
+			] {
+				if present {
+					return Err(AIError::UnsupportedConversion(strng::new(refused)));
+				}
+			}
 			for (field, present) in [
 				("background", background.is_some()),
-				("conversation", conversation.is_some()),
 				("include", include.is_some()),
 				("max_tool_calls", max_tool_calls.is_some()),
-				("previous_response_id", previous_response_id.is_some()),
-				("prompt", prompt.is_some()),
 				("prompt_cache_key", prompt_cache_key.is_some()),
 				("prompt_cache_retention", prompt_cache_retention.is_some()),
 				("store", store.is_some()),
@@ -262,8 +277,13 @@ pub mod request {
 					return Ok(Some(kind));
 				},
 				responses::InputItem::Item(item) => item,
-				responses::InputItem::ItemReference(_)
-				| responses::InputItem::Program(_)
+				responses::InputItem::ItemReference(_) => {
+					// An untyped item with an id also reads as a reference, whatever else it carries.
+					return Err(AIError::UnsupportedConversion(strng::literal!(
+						"responses item_reference refers to an item stored by OpenAI; send the item itself, with its type, in input"
+					)));
+				},
+				responses::InputItem::Program(_)
 				| responses::InputItem::ProgramOutput(_)
 				| responses::InputItem::CompactionTrigger(_) => {
 					self.dropped.unread(|| location.to_string());
@@ -322,6 +342,18 @@ pub mod request {
 					},
 					is_error: None,
 					cache: None,
+				},
+				// Codex sends heartbeats as tool output without a call ID.
+				responses::Item::FunctionCallOutput(responses::FunctionCallOutputItemParam {
+					output,
+					..
+				}) => ItemKind::Message {
+					role: Role::User,
+					parts: match output {
+						responses::FunctionCallOutput::Text(text) => vec![(location, Part::Text(text.into()))],
+						responses::FunctionCallOutput::Content(parts) => self.read_content(parts, location)?,
+					},
+					plain: false,
 				},
 				responses::Item::CustomToolCall(responses::CustomToolCall {
 					call_id,
@@ -1049,7 +1081,7 @@ pub mod request {
 						self.mark(&mut value, file.cache, path);
 						content.push(value);
 					},
-					Part::Unread { .. } => {},
+					Part::Unread { cache } => self.mark_retained_prefix(&mut content, out, cache, path),
 				}
 			}
 			push_input_message("user", content, out);
@@ -1078,7 +1110,7 @@ pub mod request {
 						content.push(value);
 					},
 					Part::Image { .. } | Part::Document(_) | Part::File(_) => self.dropped.unsupported(path),
-					Part::Unread { .. } => {},
+					Part::Unread { cache } => self.mark_retained_prefix(&mut content, out, cache, path),
 				}
 			}
 			push_output_message(content, out);
@@ -1190,9 +1222,9 @@ pub mod request {
 			let requires_array = mark_last
 				|| content.iter().any(|part| match part {
 					ToolResultPart::Text(TextPart { cache, .. })
-					| ToolResultPart::ToolReference { cache, .. } => self.supports_cache && cache.is_some(),
+					| ToolResultPart::ToolReference { cache, .. }
+					| ToolResultPart::Unread { cache } => self.supports_cache && cache.is_some(),
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => true,
-					ToolResultPart::Unread { .. } => false,
 				});
 			if !requires_array {
 				return Ok(Value::String(self.tool_result_text(content, &path)));
@@ -1213,7 +1245,12 @@ pub mod request {
 						values.push(value);
 					},
 					ToolResultPart::Document(document) => values.push(self.document(document, part_path)?),
-					ToolResultPart::Unread { .. } => {},
+					ToolResultPart::Unread { cache } => {
+						if values.is_empty() && self.supports_cache && cache.is_some() {
+							values.push(text_value(String::new()));
+						}
+						self.mark_retained_prefix(&mut values, &mut [], cache, part_path)
+					},
 				}
 			}
 			if mark_last {
@@ -1248,7 +1285,11 @@ pub mod request {
 						(text, cache)
 					},
 					ToolResultPart::ToolReference { tool_name, cache } => (tool_name, cache),
-					ToolResultPart::Unread { .. } => continue,
+					ToolResultPart::Unread { cache } => {
+						let kept = keep_cache(cache, self.supports_cache, self.dropped, part_path);
+						assert!(!kept, "a kept cache mark needs the array form");
+						continue;
+					},
 					ToolResultPart::Image { .. } | ToolResultPart::Document(_) => {
 						unreachable!("media needs the array form")
 					},
@@ -1266,6 +1307,28 @@ pub mod request {
 		fn mark(&mut self, part: &mut Value, cache: Option<CacheMark>, path: impl FnOnce() -> String) {
 			if keep_cache(cache, self.supports_cache, self.dropped, path) {
 				insert_breakpoint(part);
+			}
+		}
+
+		fn mark_retained_prefix(
+			&mut self,
+			content: &mut [Value],
+			out: &mut [RawInputItem],
+			cache: Option<CacheMark>,
+			path: impl Fn() -> String,
+		) {
+			if !keep_cache(cache, self.supports_cache, self.dropped, &path) {
+				return;
+			}
+			let prefix = match content.last_mut() {
+				Some(part) => Some(part),
+				None => out.last_mut().and_then(RawInputItem::last_content_part_mut),
+			};
+			match prefix {
+				Some(part) => insert_breakpoint(part),
+				None => self
+					.dropped
+					.unsupported(|| format!("{}.cache_control", path())),
 			}
 		}
 	}

@@ -315,9 +315,6 @@ pub mod request {
 						is_error,
 						cache,
 					} => {
-						if is_error.is_some() {
-							self.dropped.unsupported(|| format!("{location}.is_error"));
-						}
 						self.drop_cache(cache.as_ref(), || location.to_string());
 						let (name, position) = match calls.get(&call_id) {
 							Some(call) => call.clone(),
@@ -330,13 +327,19 @@ pub mod request {
 							),
 						};
 						let content = self.tool_result(content, location);
+						// Gemini reads an `error` key as a failed call and anything else as its output.
+						let response = if is_error == Some(true) {
+							json!({ "error": content })
+						} else {
+							json!({ "content": content })
+						};
 						responses.push((
 							position,
 							gemini::Part::FunctionResponse(gemini::FunctionResponsePart {
 								function_response: gemini::FunctionResponse {
 									name,
 									id: None,
-									response: json!({ "content": content }),
+									response,
 									rest: Value::default(),
 								},
 								rest: Value::default(),
@@ -389,12 +392,9 @@ pub mod request {
 					detail,
 					cache,
 				} => {
-					if detail.is_some() {
-						self.dropped.unsupported(|| format!("{location}.detail"));
-					}
 					let named_type = named_type();
 					self.drop_cache(cache.as_ref(), path);
-					image(source, named_type)?
+					image(source, named_type, media_resolution(detail))?
 				},
 				Part::Document(Document {
 					source,
@@ -801,28 +801,39 @@ pub mod request {
 		})
 	}
 
-	/// Inline data stays inline; a `gs://` URL is read by Vertex. Vertex cannot fetch a web image.
-	fn image(source: Source, named_type: Option<String>) -> Result<gemini::Part, AIError> {
+	/// Inline data stays inline; Gemini fetches a `gs://` or http(s) URL itself.
+	fn image(
+		source: Source,
+		named_type: Option<String>,
+		resolution: Option<gemini::PartMediaResolution>,
+	) -> Result<gemini::Part, AIError> {
 		match source {
-			Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data)),
+			Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data, resolution)),
 			Source::Url(url) => {
 				if let Some((media_type, data)) = parse_data_url(&url) {
-					return Ok(inline_data(media_type, data.to_string()));
+					return Ok(inline_data(media_type, data.to_string(), resolution));
 				}
-				if !url.starts_with("gs://") {
+				let web = url.starts_with("https://") || url.starts_with("http://");
+				if !web && !url.starts_with("gs://") {
 					return Err(AIError::UnsupportedConversion(strng::format!(
-						"native Gemini path rejects http(s) image_url ({url}); upload to gs:// or send inline data:"
+						"image_url ({url}) is not a data:, gs:// or http(s) URL"
 					)));
 				}
-				// Vertex requires a media type for gs:// objects and does not infer one.
-				let Some(media_type) =
-					named_type.or_else(|| media_type_from_extension(&url).map(str::to_string))
-				else {
+				// A signed URL puts the extension before the query, and the query holds the signature.
+				let path = if web {
+					url.split(['?', '#']).next().unwrap_or(&url)
+				} else {
+					url.as_str()
+				};
+				let media_type = named_type.or_else(|| media_type_from_extension(path).map(str::to_string));
+				// Vertex refuses fileData without a media type. Both APIs read the fetched image's own
+				// format, so any image type serves a web URL that names none.
+				let Some(media_type) = media_type.or_else(|| web.then(|| "image/jpeg".to_string())) else {
 					return Err(AIError::UnsupportedConversion(strng::format!(
 						"gs:// image_url ({url}) has no recognised extension or MIME hint; pass image_url.format (or mime_type/content_type), or use an object with a known extension"
 					)));
 				};
-				Ok(file_data(&media_type, url))
+				Ok(file_data(&media_type, url, resolution))
 			},
 			Source::File(_) | Source::Text(_) | Source::Other(_) => Err(AIError::UnsupportedConversion(
 				strng::literal!("image source cannot be represented by gemini"),
@@ -833,7 +844,7 @@ pub mod request {
 
 	fn document(source: Source) -> Result<gemini::Part, AIError> {
 		match source {
-			Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data)),
+			Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data, None)),
 			Source::Text(text) => Ok(text_part(text)),
 			Source::Url(url) => file(
 				File {
@@ -884,7 +895,7 @@ pub mod request {
 					"data: file_data has no media type; pass file.filename with a known extension (or mime_type/content_type)"
 				)));
 			};
-			return Ok(inline_data(media_type, payload.to_string()));
+			return Ok(inline_data(media_type, payload.to_string(), None));
 		}
 
 		let fetchable = |uri: &str| {
@@ -910,7 +921,7 @@ pub mod request {
 					"file ({path}) has no recognised extension or MIME hint; pass file.filename (or mime_type/content_type), or use a URI with a known extension"
 				)));
 			};
-			return Ok(file_data(media_type, uri.clone()));
+			return Ok(file_data(media_type, uri.clone(), None));
 		}
 
 		// Raw base64 without a data URL. A malformed `data:` value must not get here, or its
@@ -921,7 +932,7 @@ pub mod request {
 					"raw base64 file_data has no MIME source; pass file.filename with a known extension (or mime_type/content_type), or wrap it in a data: URI"
 				)));
 			};
-			return Ok(inline_data(media_type, data));
+			return Ok(inline_data(media_type, data, None));
 		}
 
 		if !id.is_empty() {
@@ -943,26 +954,54 @@ pub mod request {
 		})
 	}
 
-	fn inline_data(media_type: &str, data: String) -> gemini::Part {
+	/// `auto` sends no level, so only a client that asks for a resolution reaches a model that
+	/// cannot take one. Gemini's high level is its closest to OpenAI's unscaled original.
+	fn media_resolution(detail: Option<ir::ImageDetail>) -> Option<gemini::PartMediaResolution> {
+		let level = match detail? {
+			ir::ImageDetail::Auto => return None,
+			ir::ImageDetail::Low => gemini::MediaResolutionLevel::MediaResolutionLow,
+			ir::ImageDetail::High | ir::ImageDetail::Original => {
+				gemini::MediaResolutionLevel::MediaResolutionHigh
+			},
+		};
+		Some(gemini::PartMediaResolution { level })
+	}
+
+	fn inline_data(
+		media_type: &str,
+		data: String,
+		media_resolution: Option<gemini::PartMediaResolution>,
+	) -> gemini::Part {
 		gemini::Part::InlineData(gemini::InlineDataPart {
 			inline_data: gemini::Blob {
 				mime_type: canonical_media_type(media_type).to_string(),
 				data,
 				rest: Value::default(),
 			},
-			rest: Value::default(),
+			rest: data_part_rest(media_resolution),
 		})
 	}
 
-	fn file_data(media_type: &str, uri: String) -> gemini::Part {
+	fn file_data(
+		media_type: &str,
+		uri: String,
+		media_resolution: Option<gemini::PartMediaResolution>,
+	) -> gemini::Part {
 		gemini::Part::FileData(gemini::FileDataPart {
 			file_data: gemini::FileData {
 				mime_type: Some(canonical_media_type(media_type).to_string()),
 				file_uri: uri,
 				rest: Value::default(),
 			},
-			rest: Value::default(),
+			rest: data_part_rest(media_resolution),
 		})
+	}
+
+	fn data_part_rest(media_resolution: Option<gemini::PartMediaResolution>) -> Value {
+		match media_resolution {
+			Some(resolution) => json!({ "mediaResolution": resolution }),
+			None => Value::default(),
+		}
 	}
 
 	fn canonical_media_type(media_type: &str) -> &str {

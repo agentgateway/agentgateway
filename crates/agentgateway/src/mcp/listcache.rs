@@ -55,6 +55,8 @@ impl ListResponses {
 
 #[derive(Debug, Clone, Default)]
 pub struct ListCache {
+	/// Gates reads and writes. Notifications always invalidate pages shared with other routes.
+	pub enabled: bool,
 	pub fallback: Option<McpListCache>,
 	pub responses: ListResponses,
 }

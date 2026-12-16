@@ -1,5 +1,7 @@
 import {
 	Activity,
+	ArrowDown,
+	ArrowUp,
 	Braces,
 	Cable,
 	CircuitBoard,
@@ -55,6 +57,7 @@ export const policyUi: Partial<
 				| 'directResponse'
 				| 'extAuthz'
 				| 'extProc'
+				| 'headerModifier'
 				| 'health'
 				| 'jwtAuth'
 				| 'localRateLimit'
@@ -137,6 +140,16 @@ export const policyUi: Partial<
 	tcp: { title: 'TCP', icon: Plug, customEditor: 'tcp' },
 	timeout: { title: 'Timeout', icon: Clock3, customEditor: 'timeout' },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
+	requestHeaderModifier: {
+		title: 'Request headers',
+		icon: ArrowUp,
+		customEditor: 'headerModifier'
+	},
+	responseHeaderModifier: {
+		title: 'Response headers',
+		icon: ArrowDown,
+		customEditor: 'headerModifier'
+	},
 	transformations: {
 		title: 'Transformations',
 		icon: Wand,

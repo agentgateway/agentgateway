@@ -1,6 +1,8 @@
 import { Button } from 'antd';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { type ReactNode, useRef, useState } from 'react';
+
+import { RevealFields, StepFields } from '@/components/Primitives';
 
 export function PolicySection(props: {
 	icon: ReactNode;
@@ -26,20 +28,20 @@ export function PolicySection(props: {
 export function CollapsiblePolicySection(props: {
 	icon: ReactNode;
 	title: string;
-	description: string;
+	description?: string;
 	children: ReactNode;
 	defaultOpen?: boolean;
+	keepMounted?: boolean;
 	summary?: ReactNode;
+	className?: string;
 	bodyClassName?: string;
 }) {
 	const [open, setOpen] = useState(Boolean(props.defaultOpen));
 	return (
 		<section
-			className={
-				open
-					? 'policy-form-section transform-section open'
-					: 'policy-form-section transform-section'
-			}
+			className={['policy-form-section transform-section', open && 'open', props.className]
+				.filter(Boolean)
+				.join(' ')}
 		>
 			<Button
 				className="policy-form-section-header transform-section-toggle"
@@ -50,22 +52,23 @@ export function CollapsiblePolicySection(props: {
 				<span className="policy-form-section-icon">{props.icon}</span>
 				<div>
 					<h4>{props.title}</h4>
-					<p>{props.description}</p>
+					{props.description ? <p>{props.description}</p> : null}
 				</div>
 				{props.summary != null ? (
 					<span className="policy-form-section-summary">{props.summary}</span>
 				) : null}
 				{open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
 			</Button>
-			{open ? (
+			{open || props.keepMounted ? (
 				<div
+					hidden={!open}
 					className={
 						props.bodyClassName
 							? `policy-form-section-body ${props.bodyClassName}`
 							: 'policy-form-section-body'
 					}
 				>
-					{props.children}
+					<RevealFields onReveal={() => setOpen(true)}>{props.children}</RevealFields>
 				</div>
 			) : null}
 		</section>
@@ -74,7 +77,7 @@ export function CollapsiblePolicySection(props: {
 
 export function AdvancedSettingRow(props: {
 	icon: ReactNode;
-	title: string;
+	title: ReactNode;
 	description: string;
 	action: ReactNode;
 	className?: string;
@@ -97,7 +100,7 @@ export function AdvancedSettingRow(props: {
 
 export function AdvancedSettingPanel(props: {
 	icon: ReactNode;
-	title: string;
+	title: ReactNode;
 	description: string;
 	action: ReactNode;
 	children: ReactNode;
@@ -119,5 +122,81 @@ export function AdvancedSettingPanel(props: {
 			</div>
 			{props.children}
 		</section>
+	);
+}
+
+export function PolicySteps(props: {
+	keepMounted?: boolean;
+	guided?: boolean;
+	active: number | null;
+	onChange: (index: number | null) => void;
+	steps: { title: string; summary?: string; content: ReactNode }[];
+}) {
+	const [completed, setCompleted] = useState<number[]>([]);
+	const headers = useRef<(HTMLButtonElement | null)[]>([]);
+	function advance(index: number) {
+		const next = index + 1 < props.steps.length ? index + 1 : null;
+		setCompleted(current => [...current.filter(n => n !== next && n !== index), index]);
+		props.onChange(next);
+		requestAnimationFrame(() => headers.current[next ?? index]?.focus());
+	}
+	return (
+		<div className="policy-steps">
+			{props.steps.map(({ title, summary, content }, index) => {
+				const open = props.active === index;
+				const done = completed.includes(index);
+				return (
+					<section
+						key={title}
+						aria-label={title}
+						className={open ? 'model-step open' : 'model-step'}
+					>
+						<button
+							type="button"
+							className="model-step-header model-advanced-toggle"
+							aria-expanded={open}
+							ref={el => {
+								headers.current[index] = el;
+							}}
+							onClick={() => {
+								if (done) setCompleted(current => current.filter(n => n !== index));
+								props.onChange(open ? null : index);
+							}}
+						>
+							<span
+								className={done ? 'model-step-number done' : 'model-step-number'}
+								aria-hidden="true"
+							>
+								{done ? <Check size={14} /> : index + 1}
+							</span>
+							<strong>{title}</strong>
+							{done && <span className="visually-hidden">Completed</span>}
+							{!open && summary && <span className="model-step-summary">{summary}</span>}
+							{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+						</button>
+						{(open || props.keepMounted) && (
+							<div hidden={!open} className="model-step-body policy-form-section-body">
+								<RevealFields
+									onReveal={() => {
+										if (!open) props.onChange(index);
+									}}
+								>
+									{props.guided ? (
+										<StepFields
+											last={index === props.steps.length - 1}
+											onComplete={() => advance(index)}
+										>
+											{content}
+										</StepFields>
+									) : (
+										content
+									)}
+								</RevealFields>
+							</div>
+						)}
+					</section>
+				);
+			})}
+		</div>
 	);
 }

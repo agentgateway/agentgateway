@@ -4,7 +4,6 @@ import {
 	BarChart3,
 	Bolt,
 	Bot,
-	Boxes,
 	Braces,
 	Cable,
 	ChevronDown,
@@ -287,7 +286,6 @@ function navigationGroups(options: {
 			items: options.hasLlm
 				? [
 						{ to: '/llm/models', label: 'Models', icon: Bot },
-						{ to: '/llm/providers', label: 'Providers', icon: Boxes },
 
 						{
 							to: '/llm/policies',
