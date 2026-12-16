@@ -253,7 +253,7 @@ impl Reader<'_> {
 					},
 					responses::EasyInputContent::ContentList(parts) => ItemKind::Message {
 						role,
-						parts: self.read_content(parts, location)?,
+						parts: self.read_content(parts, location),
 						plain: false,
 					},
 				};
@@ -286,7 +286,7 @@ impl Reader<'_> {
 				};
 				ItemKind::Message {
 					role,
-					parts: self.read_content(content, location)?,
+					parts: self.read_content(content, location),
 					plain: false,
 				}
 			},
@@ -335,7 +335,7 @@ impl Reader<'_> {
 				role: Role::User,
 				parts: match output {
 					responses::FunctionCallOutput::Text(text) => vec![(location, Part::Text(text.into()))],
-					responses::FunctionCallOutput::Content(parts) => self.read_content(parts, location)?,
+					responses::FunctionCallOutput::Content(parts) => self.read_content(parts, location),
 				},
 				plain: false,
 			},
@@ -378,7 +378,7 @@ impl Reader<'_> {
 		&mut self,
 		content: Vec<responses::InputContent>,
 		location: Location,
-	) -> Result<Vec<(Location, Part)>, AIError> {
+	) -> Vec<(Location, Part)> {
 		let mut parts = Vec::with_capacity(content.len());
 		for (index, part) in content.into_iter().enumerate() {
 			let location = Location {
@@ -431,7 +431,7 @@ impl Reader<'_> {
 			};
 			parts.push((location, part));
 		}
-		Ok(parts)
+		parts
 	}
 
 	fn read_output_content(
@@ -535,9 +535,7 @@ impl Reader<'_> {
 			},
 			None => None,
 		};
-		let effort = self
-			.read_effort(effort)
-			.map(|effort| RequestField::new(effort, "reasoning.effort"));
+		let effort = effort.map(|effort| RequestField::new(effort.into(), "reasoning.effort"));
 		Reasoning {
 			mode: effort
 				.as_ref()
@@ -545,10 +543,6 @@ impl Reader<'_> {
 			effort,
 			display,
 		}
-	}
-
-	fn read_effort(&mut self, effort: Option<responses::ReasoningEffort>) -> Option<ir::Effort> {
-		effort.map(Into::into)
 	}
 
 	fn read_tools(&mut self, tools: Vec<responses::Tool>) -> Result<Vec<Tool>, AIError> {

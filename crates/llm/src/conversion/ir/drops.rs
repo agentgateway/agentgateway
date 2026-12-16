@@ -98,8 +98,8 @@ tokio::task_local! {
 }
 
 #[cfg(test)]
-pub(crate) fn capture_drops<T>(f: impl FnOnce() -> T) -> (T, CapturedDrops) {
-	CAPTURED.sync_scope(Default::default(), || {
+pub fn capture_drops<T>(f: impl FnOnce() -> T) -> (T, CapturedDrops) {
+	CAPTURED.sync_scope(std::cell::RefCell::default(), || {
 		let result = f();
 		(result, CAPTURED.with(std::cell::RefCell::take))
 	})
@@ -107,7 +107,7 @@ pub(crate) fn capture_drops<T>(f: impl FnOnce() -> T) -> (T, CapturedDrops) {
 
 #[cfg(test)]
 #[derive(Debug, Default, serde::Serialize)]
-pub(crate) struct CapturedDrops {
+pub struct CapturedDrops {
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	unsupported: Vec<String>,
 	#[serde(skip_serializing_if = "Vec::is_empty")]
@@ -116,7 +116,7 @@ pub(crate) struct CapturedDrops {
 
 #[cfg(test)]
 impl CapturedDrops {
-	pub(crate) fn is_empty(&self) -> bool {
+	pub fn is_empty(&self) -> bool {
 		self.unsupported.is_empty() && self.unread.is_empty()
 	}
 }

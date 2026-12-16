@@ -547,7 +547,7 @@ impl Writer<'_> {
 					if values.is_empty() && self.supports_cache && cache.is_some() {
 						values.push(text_value(String::new()));
 					}
-					self.mark_retained_prefix(&mut values, &mut [], cache, part_path)
+					self.mark_retained_prefix(&mut values, &mut [], cache, part_path);
 				},
 			}
 		}

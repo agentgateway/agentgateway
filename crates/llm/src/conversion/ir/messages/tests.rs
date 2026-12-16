@@ -124,8 +124,10 @@ fn writes_reply_service_tier(#[case] tier: &str, #[case] expected: Option<&str>)
 		service_tier: Some(tier.to_string()),
 	};
 	let mut dropped = Drops::new(true);
-	let Ok(response) =
-		types::messages::typed::MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
+	let Ok(response) = types::messages::typed::MessagesResponse::from_ir(
+		reply,
+		(super::ReplyOptions::default(), &mut dropped),
+	);
 	assert_eq!(response.usage.service_tier.as_deref(), expected);
 	assert_eq!(dropped.list.is_empty(), expected.is_some());
 }

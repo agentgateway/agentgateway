@@ -1088,7 +1088,7 @@ fn sanitize_doc_name(filename: Option<&str>) -> String {
 		return "document".to_string();
 	};
 	// Drop the extension; format is carried separately in the document block.
-	let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
+	let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
 	let mut out = String::with_capacity(stem.len());
 	let mut last_was_space = false;
 	for c in stem.chars() {

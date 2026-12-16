@@ -129,7 +129,7 @@ pub const fn read_speed(tier: &completions::ServiceTier) -> Option<Speed> {
 }
 
 /// vLLM reports the matched sequence in `stop_reason` and SGLang uses `matched_stop`.
-pub(crate) fn choice_stop_sequence(rest: &Value) -> Option<String> {
+pub fn choice_stop_sequence(rest: &Value) -> Option<String> {
 	["stop_reason", "matched_stop"]
 		.into_iter()
 		.filter_map(|field| rest.get(field).and_then(Value::as_str))
