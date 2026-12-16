@@ -41,6 +41,7 @@ impl Htpasswd<'static> {
 		let hashes = bytes
 			.lines()
 			.rev() // first instance of a user wins
+			.filter(|line| !line.trim_start().starts_with('#'))
 			.filter_map(|line| line.trim_end().split_once(':'))
 			.map(|(username, hash)| (username, Hash::parse(hash)))
 			.collect::<HashMap<_, _>>()
@@ -256,5 +257,20 @@ crypt_test:bGVh02xkuGli2";
 		assert!(htpasswd.check("user", "password"));
 		assert!(!htpasswd.check("user", "zaq1@WSX"));
 		assert!(!htpasswd.check("dave", "password"));
+	}
+
+	#[test]
+	fn comment_lines_are_ignored() {
+		let htpasswd = Htpasswd::new(
+			"#user:$apr1$lZL6V/ci$eIMz/iKDkbtys/uU7LEK00\n\
+			 # user2:$apr1$7/CTEZag$omWmIgXPJYoxB3joyuq4S/\n\
+			 \t#crypt_test:bGVh02xkuGli2\n\
+			 sha1_test:{SHA}W6ph5Mm5Pz8GgiULbPgzG37mj9g=",
+		);
+		assert!(!htpasswd.check("#user", "password"));
+		assert!(!htpasswd.check("# user2", "zaq1@WSX"));
+		assert!(!htpasswd.check("\t#crypt_test", "password"));
+		assert_eq!(htpasswd.0.len(), 1);
+		assert!(htpasswd.check("sha1_test", "password"));
 	}
 }
