@@ -95,8 +95,10 @@ On the second step the gateway sent the authorization server:
 grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer
 assertion=<WAG>
 resource=http://localhost:8703
-scope=tickets:read
 ```
+
+There is no `scope` parameter. The WAG's `scope` claim already says `tickets:read`, and the
+authorization server grants from it (WAG section 5.1). Set `accessTokenScopes` to send one.
 
 There is no `client_id` and no client secret: this configuration sets no `clientAuth`, which is
 optional in WAG. Unlike Cross App Access, `resource` goes on this second request, not the first.
@@ -167,7 +169,7 @@ backendAuth:
     resources:
     - http://localhost:8703             # RFC 8707 resource, sent to the AS; the access token's audience
     scopes: [tickets:read]              # asserted in the WAG's scope claim; the access token
-                                        # request inherits them unless accessTokenScopes is set
+                                        # request sends no scope unless accessTokenScopes is set
     # subjectToken defaults to a JWT from the Authorization Bearer header
 ```
 

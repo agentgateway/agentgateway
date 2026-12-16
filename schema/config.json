@@ -5280,7 +5280,7 @@
           }
         },
         "accessTokenScopes": {
-          "description": "`scope` values requested when exchanging the WAG for an access token. When unset,\ninherits `scopes`. When empty, omits `scope`.",
+          "description": "`scope` values requested when exchanging the WAG for an access token. When unset or empty,\nomits `scope`, and the authorization server grants from the WAG's `scope` claim (WAG\nsection 5.1).",
           "type": [
             "array",
             "null"

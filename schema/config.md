@@ -8071,7 +8071,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.workloadAuthorizationGrant.audience`|string|Issuer identifier of the authorization server. The issued WAG is bound to this audience.|
 |`<BackendAuth>.workloadAuthorizationGrant.resources`|[]string|`resource` parameters naming the protected resource APIs, sent when exchanging the WAG for<br>an access token.|
 |`<BackendAuth>.workloadAuthorizationGrant.scopes`|[]string|`scope` values requested when obtaining the WAG from the Workload Identity Provider, sent<br>space-delimited.|
-|`<BackendAuth>.workloadAuthorizationGrant.accessTokenScopes`|[]string|`scope` values requested when exchanging the WAG for an access token. When unset,<br>inherits `scopes`. When empty, omits `scope`.|
+|`<BackendAuth>.workloadAuthorizationGrant.accessTokenScopes`|[]string|`scope` values requested when exchanging the WAG for an access token. When unset or empty,<br>omits `scope`, and the authorization server grants from the WAG's `scope` claim (WAG<br>section 5.1).|
 |`<BackendAuth>.workloadAuthorizationGrant.subjectToken`|object|Subject token sent to the Workload Identity Provider: the workload's own credential, such<br>as a Kubernetes service account token or a SPIFFE JWT-SVID. Defaults to a JWT read from the<br>Authorization Bearer header.|
 |`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source`|object|Where to read the subject token. Defaults to the Authorization Bearer header.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
 |`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.header`|object|Read the credential from an HTTP header.|

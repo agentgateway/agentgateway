@@ -54,7 +54,7 @@ binds:
             resources:
             - http://localhost:8703
             # Requested from the WIP and asserted in the WAG's scope claim; the authorization
-            # server grants from these. The access token request inherits them unless
+            # server grants from these. The access token request sends no scope unless
             # accessTokenScopes is set.
             scopes:
             - tickets:read

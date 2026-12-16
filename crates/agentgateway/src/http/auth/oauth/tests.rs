@@ -1066,7 +1066,8 @@ async fn wag_chain_exchanges_two_legs_and_caches_final_token() {
 	assert_eq!(as_pairs["grant_type"], GRANT_TYPE_JWT_BEARER);
 	assert_eq!(as_pairs["assertion"], "wag-assertion");
 	assert_eq!(as_pairs["resource"], "https://api.example");
-	assert_eq!(as_pairs["scope"], "read");
+	// The WAG's `scope` claim carries the scopes; redemption omits `scope` by default.
+	assert!(!as_pairs.contains_key("scope"));
 	assert!(!as_pairs.contains_key("client_id"));
 	assert!(!as_requests[0].headers.contains_key("authorization"));
 }
@@ -2027,7 +2028,8 @@ fn deserializes_workload_authorization_grant_local_config_shape() {
 	assert!(oauth.resources.is_empty());
 	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
 	assert_eq!(grant_redemption.resources, ["https://api.example.com/"]);
-	assert_eq!(grant_redemption.scopes, ["tickets.read"]);
+	// The WAG's `scope` claim carries the scopes; redemption omits `scope` by default.
+	assert!(grant_redemption.scopes.is_empty());
 	assert_eq!(
 		grant_redemption
 			.client_auth
@@ -2038,8 +2040,9 @@ fn deserializes_workload_authorization_grant_local_config_shape() {
 }
 
 #[rstest]
-#[case::absent(None, &["read"])]
+#[case::absent(None, &[])]
 #[case::empty(Some(vec![]), &[])]
+#[case::matching(Some(vec!["read".into()]), &["read"])]
 #[case::override_scopes(Some(vec!["backend.read".into()]), &["backend.read"])]
 fn workload_authorization_grant_resolves_access_token_scopes(
 	#[case] access_token_scopes: Option<Vec<String>>,
@@ -2089,8 +2092,8 @@ fn serializes_workload_authorization_grant_local_config_shape() {
 
 #[rstest]
 #[case::unset(None, None)]
-#[case::matching(Some(vec!["read".into()]), None)]
-#[case::empty(Some(vec![]), Some(json!([])))]
+#[case::empty(Some(vec![]), None)]
+#[case::matching(Some(vec!["read".into()]), Some(json!(["read"])))]
 #[case::different(Some(vec!["backend.read".into()]), Some(json!(["backend.read"])))]
 fn serializes_workload_authorization_grant_scope_override(
 	#[case] access_token_scopes: Option<Vec<String>>,

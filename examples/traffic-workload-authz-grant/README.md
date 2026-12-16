@@ -80,13 +80,16 @@ backendAuth:
     resources:
     - https://api.saas.example          # RFC 8707 resource, sent to the AS; the access token's audience
     scopes: [tickets:read]              # optional; asserted in the WAG's scope claim
-    # accessTokenScopes: optional; scopes for the access token request, defaults to scopes
+    # accessTokenScopes: optional; scopes for the access token request, which sends none by default
     # subjectToken:      defaults to a JWT read from the Authorization Bearer header
 ```
 
 The shape matches `crossAppAccess`. As in ID-JAG, the WAG's `scope` claim lists the scopes the
-WIP asserts, and the authorization server grants all or a subset of them (WAG section 5.1). If
-`accessTokenScopes` asks for scopes outside `scopes`, the gateway warns at load time.
+WIP asserts, and the authorization server grants all or a subset of them (WAG section 5.1). So
+the access token request sends no `scope` unless `accessTokenScopes` is set (`scope` is optional
+there, RFC 7521 section 4.1). This differs from `crossAppAccess`, whose access token request
+sends `scopes` by default. If `accessTokenScopes` asks for scopes outside `scopes`, the gateway
+warns at load time.
 
 - **Client authentication at the authorization server is optional and off by default.** WAG
   authorization servers identify the workload from the grant, so usually there is nothing to

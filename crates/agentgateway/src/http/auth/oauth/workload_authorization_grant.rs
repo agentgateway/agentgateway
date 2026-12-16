@@ -71,8 +71,9 @@ pub(super) struct WorkloadAuthorizationGrantAuthConfig {
 	/// space-delimited.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub(super) scopes: Vec<String>,
-	/// `scope` values requested when exchanging the WAG for an access token. When unset,
-	/// inherits `scopes`. When empty, omits `scope`.
+	/// `scope` values requested when exchanging the WAG for an access token. When unset or empty,
+	/// omits `scope`, and the authorization server grants from the WAG's `scope` claim (WAG
+	/// section 5.1).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(super) access_token_scopes: Option<Vec<String>>,
 	/// Subject token sent to the Workload Identity Provider: the workload's own credential, such
