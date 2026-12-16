@@ -54,6 +54,10 @@ response/completions/stream-truncated_tool_call.json
   output_messages[0].finish_reason: "length" (completions-completions) | "max_tokens" (completions-messages) | "incomplete" (completions-responses)
   service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
 
+response/completions/stream-vllm_continuous_usage.json
+  cached_input_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
+  completion[0]: "Hello world!" (completions-completions, completions-responses) | - (completions-messages)
+
 response/completions/stream-vllm_reasoning.json
   completion[0]: "2 + 2 = 4." (completions-completions, completions-responses) | - (completions-messages)
 
