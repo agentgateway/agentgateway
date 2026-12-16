@@ -9,6 +9,7 @@ import {
 	ChevronDown,
 	Coins,
 	FileCode2,
+	GitFork,
 	Globe,
 	Home,
 	KeyRound,
@@ -48,6 +49,11 @@ type NavItemConfig = {
 };
 
 const projectLinks = [
+	{
+		label: 'GitHub',
+		href: 'https://github.com/agentgateway/agentgateway',
+		icon: GitFork
+	},
 	{
 		label: 'Documentation',
 		href: 'https://agentgateway.dev/docs/standalone/latest/',
