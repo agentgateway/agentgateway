@@ -33,7 +33,7 @@ pub struct BedrockToolNameMap {
 
 impl BedrockToolNameMap {
 	pub fn is_empty(&self) -> bool {
-		self.reply.tool_names.is_empty()
+		self.reply.is_empty()
 	}
 
 	/// Return the Bedrock-safe name for `original`, registering a reverse mapping when sanitized.
@@ -56,7 +56,7 @@ impl BedrockToolNameMap {
 		let sanitized = make_valid_bedrock_tool_name(&original, self.forward.values());
 		self.forward.insert(original.clone(), sanitized.clone());
 		if sanitized != original {
-			self.reply.tool_names.insert(sanitized.clone(), original);
+			self.reply.record_tool_name(sanitized.clone(), original);
 		}
 		sanitized
 	}
