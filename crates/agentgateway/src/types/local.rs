@@ -434,7 +434,10 @@ pub struct LocalConfig {
 	#[serde(default)]
 	mcp: Option<LocalSimpleMcpConfig>,
 	/// apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.
-	/// Without an `apiKey` policy they are not checked anywhere.
+	/// Defining keys alone does not enable authentication.
+	/// Each key must be distinct from the keys listed in individual policies.
+	/// When `ui.policies.apiKey` is enabled, these keys also authenticate to the UI and its config API.
+	/// Use `ui.policies.authorization` to restrict access.
 	#[serde(default)]
 	api_keys: Vec<crate::http::apikey::LocalAPIKey>,
 	/// ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`
@@ -3415,9 +3418,14 @@ async fn convert(
 		ui,
 		api_keys,
 	} = i;
+	let global_api_keys =
+		http::apikey::CompiledAPIKeys::compile(api_keys, None).context("invalid global apiKeys")?;
+	config
+		.budget_policy
+		.register(&global_api_keys.users, config.database.is_some())?;
 	let ctx = ConversionContext {
 		config,
-		global_api_keys: &api_keys,
+		global_api_keys: &global_api_keys,
 	};
 	let model_catalog = local_runtime_config
 		.as_ref()
@@ -5984,7 +5992,7 @@ pub(crate) struct ResolvedPolicies {
 #[derive(Clone, Copy)]
 pub struct ConversionContext<'a> {
 	pub config: &'a crate::Config,
-	pub global_api_keys: &'a [crate::http::apikey::LocalAPIKey],
+	pub global_api_keys: &'a http::apikey::CompiledAPIKeys,
 }
 
 impl<'a> ConversionContext<'a> {
@@ -6259,6 +6267,10 @@ pub(crate) async fn split_policies_for_target(
 			},
 		)));
 	}
+	let api_key = api_key
+		.map(|p| p.compile_with_globals(ctx.global_api_keys))
+		.transpose()
+		.with_context(|| format!("invalid apiKey policy on {}", oidc_policy_id.as_str()))?;
 	let compiled_oidc = if let Some(oidc) = oidc_config {
 		let Some(oidc_cookie_encoder) = ctx.config.oidc_cookie_encoder.as_ref() else {
 			return Err(Error::msg(
@@ -6280,10 +6292,9 @@ pub(crate) async fn split_policies_for_target(
 			p.try_into(resources).await?,
 		)));
 	}
-	if let Some(p) = api_key {
-		let api_key = p.compile_with_globals(ctx.global_api_keys)?;
+	if let Some(api_key) = api_key {
 		let budget_policy = &ctx.config.budget_policy;
-		budget_policy.register(&api_key, ctx.config.database.is_some())?;
+		budget_policy.register(&api_key.users, ctx.config.database.is_some())?;
 		route_policies.push(TrafficPolicy::APIKey(RequestPolicy::single(api_key)));
 		route_policies.push(TrafficPolicy::Budget(RequestPolicy::single_arc(
 			Arc::clone(budget_policy),

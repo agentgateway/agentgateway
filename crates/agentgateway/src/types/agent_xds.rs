@@ -3525,6 +3525,7 @@ fn traffic_policy_from_proto(
 				.collect::<Result<Vec<_>, _>>()?;
 			TrafficPolicy::APIKey(RequestPolicy::single(http::apikey::APIKeyAuthentication {
 				users: Arc::new(keys.into_iter().collect()),
+				globals: Default::default(),
 				mode,
 				location: authorization_location(
 					diagnostics,

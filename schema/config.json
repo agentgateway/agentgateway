@@ -109,7 +109,7 @@
       ]
     },
     "apiKeys": {
-      "description": "apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.\nWithout an `apiKey` policy they are not checked anywhere.",
+      "description": "apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.\nDefining keys alone does not enable authentication.\nEach key must be distinct from the keys listed in individual policies.\nWhen `ui.policies.apiKey` is enabled, these keys also authenticate to the UI and its config API.\nUse `ui.policies.authorization` to restrict access.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/LocalAPIKey"

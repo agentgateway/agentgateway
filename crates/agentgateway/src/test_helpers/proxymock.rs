@@ -997,9 +997,11 @@ impl TestBind {
 			.insert_backend(bps.backend.name(), bps)
 	}
 	fn conversion_context(&self) -> local::ConversionContext<'_> {
+		static EMPTY_KEYS: std::sync::LazyLock<crate::http::apikey::CompiledAPIKeys> =
+			std::sync::LazyLock::new(Default::default);
 		local::ConversionContext {
 			config: &self.pi.cfg,
-			global_api_keys: &[],
+			global_api_keys: &EMPTY_KEYS,
 		}
 	}
 

@@ -919,13 +919,7 @@ pub(crate) fn file_config_resources(
 			{
 				file_mcp_resources(config, kind)
 			},
-			None if kind == ConfigResourceKind::LlmApiKey => {
-				array(&["llm", "policies", "apiKey", "keys"])
-					.enumerate()
-					.map(|(index, value)| (file_api_key_id(value, index), value.clone()))
-					.collect()
-			},
-			None if kind == ConfigResourceKind::IdentityApiKey => array(&["apiKeys"])
+			None if let Some(path) = api_key_list(kind) => array(path)
 				.enumerate()
 				.map(|(index, value)| (file_api_key_id(value, index), value.clone()))
 				.collect(),
@@ -1384,7 +1378,7 @@ fn delete_file_model_catalog(config: &mut Value) -> anyhow::Result<bool> {
 	Ok(sources.len() != before)
 }
 
-/// Generates the secret of each `llm.apiKey` resource that has neither `key` nor `keyHash`, setting
+/// Generates the secret of each API key resource that has neither `key` nor `keyHash`, setting
 /// `keyHash` on its value. Returns the generated secret of each resource, in request order.
 pub(crate) fn generate_api_keys(
 	request: &mut ConfigResourceUpsertRequest,
@@ -1416,7 +1410,7 @@ pub(crate) fn generate_api_keys(
 		.collect()
 }
 
-/// Settles the secret an `llm.apiKey` write stores. A value with both `key` and `keyHash` must have
+/// Settles the secret an API key write stores. A value with both `key` and `keyHash` must have
 /// them match, and stores only `keyHash`. A value with neither keeps the secret of `existing`.
 fn resolve_api_key_secret(value: &mut Value, existing: Option<&Value>) -> anyhow::Result<()> {
 	let Some(object) = value.as_object_mut() else {
@@ -1432,7 +1426,7 @@ fn resolve_api_key_secret(value: &mut Value, existing: Option<&Value>) -> anyhow
 			if !matches {
 				return Err(
 					ConfigResourceError::InvalidRequest(
-						"llm.apiKey key and keyHash do not match; send only one".to_string(),
+						"key and keyHash do not match; send only one".to_string(),
 					)
 					.into(),
 				);
@@ -1750,7 +1744,6 @@ fn overlay_config_resources(
 			ConfigResourceKind::LlmVirtualModel,
 			"virtualModels",
 		)?;
-		append_api_keys(llm, resources)?;
 	}
 	if has_mcp_resources {
 		let mcp = root
@@ -1789,19 +1782,6 @@ fn overlay_config_resources(
 			"mcp",
 		)?;
 		append_mcp_endpoints(mcp, scoped)?;
-	}
-	if has_api_keys {
-		root
-			.entry("apiKeys")
-			.or_insert_with(|| Value::Array(Vec::new()))
-			.as_array_mut()
-			.ok_or_else(|| anyhow::anyhow!("local config apiKeys must be an array"))?
-			.extend(
-				resources
-					.iter()
-					.filter(|resource| resource.kind == ConfigResourceKind::IdentityApiKey)
-					.map(|resource| resource.value.clone()),
-			);
 	}
 	if has_traffic_resources {
 		append_traffic_gateways(root, resources)?;
@@ -1846,6 +1826,34 @@ fn overlay_config_resources(
 			ConfigResourceKind::FrontendPolicy,
 			"frontendPolicies",
 		)?;
+	}
+	for kind in [
+		ConfigResourceKind::LlmApiKey,
+		ConfigResourceKind::IdentityApiKey,
+	] {
+		let Some(db_keys) = non_empty_resources(resources, kind) else {
+			continue;
+		};
+		if kind == ConfigResourceKind::LlmApiKey && config.pointer("/llm/policies/apiKey").is_none() {
+			return Err(
+				ConfigResourceError::Conflict("DB-backed API keys require llm.policies.apiKey".to_string())
+					.into(),
+			);
+		}
+		let keys = ensure_file_array(config, api_key_list(kind).expect("API key kind"))?;
+		let db_ids: std::collections::HashSet<_> = db_keys.iter().map(|r| r.id.as_str()).collect();
+		for (index, key) in keys.iter().enumerate() {
+			let id = file_api_key_id(key, index);
+			if db_ids.contains(id.as_str()) {
+				return Err(
+					ConfigResourceError::Conflict(format!(
+						"config resource {kind}/{id} conflicts with file-owned resource"
+					))
+					.into(),
+				);
+			}
+		}
+		keys.extend(db_keys.into_iter().map(|r| r.value.clone()));
 	}
 	Ok(())
 }
@@ -1941,41 +1949,6 @@ fn append_mcp_endpoints(
 			"mcp.endpoints[]",
 		)?;
 	}
-	Ok(())
-}
-
-fn append_api_keys(
-	llm: &mut serde_json::Map<String, Value>,
-	resources: &[ConfigResource],
-) -> anyhow::Result<()> {
-	let Some(db_resources) = non_empty_resources(resources, ConfigResourceKind::LlmApiKey) else {
-		return Ok(());
-	};
-	let policies = llm
-		.get_mut("policies")
-		.ok_or_else(|| {
-			ConfigResourceError::Conflict("DB-backed API keys require llm.policies.apiKey".to_string())
-		})?
-		.as_object_mut()
-		.ok_or_else(|| anyhow::anyhow!("local config llm.policies must be an object"))?;
-	let policy = policies
-		.get_mut("apiKey")
-		.ok_or_else(|| {
-			ConfigResourceError::Conflict("DB-backed API keys require llm.policies.apiKey".to_string())
-		})?
-		.as_object_mut()
-		.ok_or_else(|| anyhow::anyhow!("local config llm.policies.apiKey must be an object"))?;
-	let keys = policy
-		.entry("keys")
-		.or_insert_with(|| Value::Array(Vec::new()))
-		.as_array_mut()
-		.ok_or_else(|| anyhow::anyhow!("local config llm.policies.apiKey.keys must be an array"))?;
-
-	keys.extend(
-		db_resources
-			.into_iter()
-			.map(|resource| resource.value.clone()),
-	);
 	Ok(())
 }
 
@@ -2288,7 +2261,7 @@ fn validate_api_key_metadata(value: &Value) -> anyhow::Result<()> {
 		}) {
 		return Err(
 			ConfigResourceError::InvalidRequest(format!(
-				"llm.apiKey metadata field {field} uses the reserved agentgateway.dev/ prefix"
+				"API key metadata field {field} uses the reserved agentgateway.dev/ prefix"
 			))
 			.into(),
 		);
@@ -2324,7 +2297,7 @@ fn validate_api_key_update_metadata(
 		if metadata.get(&field) != current.as_ref() {
 			return Err(
 				ConfigResourceError::InvalidRequest(format!(
-					"llm.apiKey metadata field {field} cannot be changed"
+					"API key metadata field {field} cannot be changed"
 				))
 				.into(),
 			);
@@ -2341,7 +2314,7 @@ fn set_api_key_managed_metadata(
 ) -> anyhow::Result<()> {
 	let Some(object) = value.as_object_mut() else {
 		return Err(
-			ConfigResourceError::InvalidRequest("llm.apiKey resources must be JSON objects".to_string())
+			ConfigResourceError::InvalidRequest("API key resources must be JSON objects".to_string())
 				.into(),
 		);
 	};
@@ -2351,7 +2324,7 @@ fn set_api_key_managed_metadata(
 	let Some(metadata) = metadata.as_object_mut() else {
 		return Err(
 			ConfigResourceError::InvalidRequest(
-				"llm.apiKey resources require value.metadata to be an object".to_string(),
+				"API key resources require value.metadata to be an object".to_string(),
 			)
 			.into(),
 		);
@@ -3386,6 +3359,20 @@ mod tests {
 		)
 		.expect("parse");
 		assert_eq!(materialized["apiKeys"].as_array().map(Vec::len), Some(2));
+
+		let err = materialize_config(
+			"apiKeys:\n- key: agw_inline\n  metadata: {agentgateway.dev/id: db-key}\n",
+			&[test_resource(
+				ConfigResourceKind::IdentityApiKey,
+				"db-key",
+				json!({"key": "agw_db"}),
+			)],
+		)
+		.unwrap_err();
+		assert!(matches!(
+			err.downcast_ref::<ConfigResourceError>(),
+			Some(ConfigResourceError::Conflict(_))
+		));
 	}
 
 	#[test]

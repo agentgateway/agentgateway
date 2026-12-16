@@ -20,23 +20,39 @@ fn test_apikey_equality() {
 	assert!(!map.contains_key(&APIKey::new("other-key")));
 }
 
-#[test]
-fn policy_keys_override_globals_and_last_duplicate_wins() {
-	let hash = APIKeyHash::from_raw_key("test-api-key");
-	let globals: Vec<LocalAPIKey> = serde_json::from_value(serde_json::json!([
-		{"keyHash": hash, "metadata": {"name": "global"}}
+#[tokio::test]
+async fn shared_api_keys_are_reused_and_reject_local_conflicts() {
+	let globals = CompiledAPIKeys::compile(
+		serde_json::from_value(serde_json::json!([
+			{"keyHash": APIKeyHash::from_raw_key("shared"), "metadata": {"name": "global"}}
+		]))
+		.unwrap(),
+		None,
+	)
+	.unwrap();
+	let policy = |keys| {
+		serde_json::from_value::<LocalAPIKeys>(serde_json::json!({
+			"mode": "strict", "keys": keys
+		}))
+		.unwrap()
+		.compile_with_globals(&globals)
+	};
+	let auth = policy(serde_json::json!([
+		{"key": "local", "metadata": {"name": "first"}},
+		{"key": "local", "metadata": {"name": "last"}}
 	]))
 	.unwrap();
-	let local: LocalAPIKeys = serde_json::from_value(serde_json::json!({
-		"keys": [
-			{"keyHash": hash, "metadata": {"name": "first"}},
-			{"key": "test-api-key", "metadata": {"name": "last"}}
-		]
-	}))
-	.unwrap();
-	let auth = local.compile_with_globals(&globals).unwrap();
-	assert_eq!(auth.users.len(), 1);
-	assert_eq!(auth.users[&hash].metadata["name"], "last");
+	assert!(Arc::ptr_eq(&auth.globals, &globals.users));
+	for (key, name) in [("shared", "global"), ("local", "last")] {
+		let mut req = ::http::Request::builder()
+			.header("authorization", format!("Bearer {key}"))
+			.body(crate::http::Body::empty())
+			.unwrap();
+		let matched = auth.verify(&mut req).await.unwrap().unwrap();
+		assert_eq!(matched.claims.metadata["name"], name);
+	}
+	let err = policy(serde_json::json!([{"key": "shared"}])).unwrap_err();
+	assert!(err.to_string().contains("duplicates a global API key"));
 }
 
 #[test]
