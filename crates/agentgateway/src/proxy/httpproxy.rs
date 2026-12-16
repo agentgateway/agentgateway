@@ -238,6 +238,7 @@ async fn apply_request_policies(
 	c: &PolicyClient,
 	l: &mut RequestLog,
 	req: &mut Request,
+	request_protocol: RequestProtocol,
 	rp: &mut ResponsePolicies,
 ) -> Result<Option<Arc<retry::Policy>>, ProxyError> {
 	// TODO we only need allow policies to be timeout-aware because we odn't have
@@ -286,6 +287,9 @@ async fn apply_request_policies(
 		.authorization
 		.apply_without_response("authorization", c, l, req, rp.headers())
 		.await?;
+	if request_protocol == RequestProtocol::AI {
+		c.inputs.cfg.budget_policy.apply(l)?;
+	}
 	let egress = pol
 		.substrate_egress
 		.apply_selected("substrate egress", c, l, req, rp.headers())
@@ -1119,6 +1123,7 @@ impl HTTPProxy {
 			&policy_client,
 			log,
 			&mut req,
+			request_protocol,
 			response_policies,
 		)
 		.await;
@@ -2797,9 +2802,6 @@ async fn make_backend_call(
 
 	let (backend_call, maybe_inference) = match backend {
 		Backend::AI(n, ai) => {
-			if let Some(log) = log.as_mut() {
-				inputs.cfg.budget_policy.apply(log)?;
-			}
 			let affinity_key = policies
 				.session_affinity
 				.as_ref()
