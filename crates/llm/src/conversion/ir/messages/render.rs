@@ -4,6 +4,7 @@ use agent_core::strng;
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
+use crate::AIError;
 use crate::conversion::ir::{
 	self, CacheMark, Document, DropPath, Drops, Effort, File, ImageDetail, Instructions, Item,
 	ItemKind, Location, Part, Reasoning, ReasoningMode, RequestField, Side, Source, TextPart, Tool,
@@ -12,7 +13,6 @@ use crate::conversion::ir::{
 use crate::model_catalog::{self, Catalog};
 use crate::types::messages::typed as messages;
 use crate::types::thinking_budget_for_anthropic_effort;
-use crate::{AIError, conversion};
 
 /// Messages requires a token limit; this is the one sent when the client gave none.
 const DEFAULT_MAX_TOKENS: usize = 4096;
@@ -616,9 +616,7 @@ impl Writer<'_> {
 		max_tokens: usize,
 		display: Option<String>,
 	) -> Option<messages::ThinkingInput> {
-		let Some(budget_tokens) =
-			conversion::messages::cap_thinking_budget_to_max_tokens(budget_tokens, max_tokens)
-		else {
+		let Some(budget_tokens) = cap_thinking_budget_to_max_tokens(budget_tokens, max_tokens) else {
 			self.dropped.unsupported(path);
 			return None;
 		};
@@ -783,4 +781,16 @@ impl From<ir::OutputFormat> for messages::OutputFormat {
 		};
 		Self::JsonSchema { schema }
 	}
+}
+
+const ANTHROPIC_MIN_THINKING_BUDGET_TOKENS: u64 = 1024;
+
+pub fn cap_thinking_budget_to_max_tokens(budget_tokens: u64, max_tokens: usize) -> Option<u64> {
+	let max_tokens = u64::try_from(max_tokens).unwrap_or(u64::MAX);
+	if budget_tokens < ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
+		|| max_tokens <= ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
+	{
+		return None;
+	}
+	Some(budget_tokens.min(max_tokens - 1))
 }

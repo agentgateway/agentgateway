@@ -1,6 +1,7 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
+use super::render::cap_thinking_budget_to_max_tokens;
 use crate::conversion::ir::{
 	DropReason, Drops, Effort, ReadIntoIr, Reasoning, ReasoningMode, RequestField, WriteFromIr,
 };
@@ -127,4 +128,12 @@ fn writes_reply_service_tier(#[case] tier: &str, #[case] expected: Option<&str>)
 		types::messages::typed::MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
 	assert_eq!(response.usage.service_tier.as_deref(), expected);
 	assert_eq!(dropped.list.is_empty(), expected.is_some());
+}
+
+#[test]
+fn cap_thinking_budget_enforces_anthropic_bounds() {
+	assert_eq!(cap_thinking_budget_to_max_tokens(1, 4096), None);
+	assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1024), None);
+	assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1025), Some(1024));
+	assert_eq!(cap_thinking_budget_to_max_tokens(8192, 4096), Some(4095));
 }
