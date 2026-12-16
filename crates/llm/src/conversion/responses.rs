@@ -871,11 +871,9 @@ pub mod from_messages {
 							.response
 							.incomplete_details
 							.as_ref()
-							.and_then(|details| {
-								ir::responses::decode::read_incomplete_reason(&details.reason).ok()
-							})
+							.and_then(|details| ir::responses::read_incomplete_reason(&details.reason).ok())
 							// Calls and refusals matter only for a completed turn, and this one is incomplete.
-							.map(|reason| ir::messages::write::write_stop_reason(&reason, false, false));
+							.map(|reason| ir::messages::write_stop_reason(&reason, false, false));
 						flush_message_end(
 							&mut state,
 							&mut events,

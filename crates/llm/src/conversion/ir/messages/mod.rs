@@ -8,6 +8,8 @@ pub mod parse;
 pub mod render;
 pub mod write;
 
+pub use write::write_stop_reason;
+
 impl From<messages::ThinkingEffort> for ir::Effort {
 	fn from(effort: messages::ThinkingEffort) -> Self {
 		match effort {

@@ -878,7 +878,7 @@ pub mod from_completions {
 						messages::Role::System => completions::Role::System,
 					});
 					model = message.model.clone();
-					service_tier = ir::completions::write::write_service_tier(
+					service_tier = ir::completions::write_service_tier(
 						ir::messages::read_served_speed(message.usage.speed.as_ref()),
 						message.usage.service_tier.clone(),
 					);

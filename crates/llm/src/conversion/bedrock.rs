@@ -1650,7 +1650,7 @@ pub mod from_responses {
 		let stopped_early = !matches!(response.status, responses::Status::Completed);
 		for item in &mut response.output {
 			if stopped_early {
-				ir::responses::write::mark_incomplete(item);
+				ir::responses::mark_incomplete(item);
 			}
 			if let responses::OutputItem::FunctionCall(call) = item {
 				call.id = Some(call.call_id.clone());

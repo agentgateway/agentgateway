@@ -13,6 +13,8 @@ pub mod parse;
 pub mod render;
 pub mod write;
 
+pub use write::write_service_tier;
+
 /// The stop sequence an engine reports on a buffered or streamed choice, if any:
 /// vLLM uses `stop_reason`; SGLang uses `matched_stop`. Integers (stop token ids)
 /// and empty strings are not stop sequences.

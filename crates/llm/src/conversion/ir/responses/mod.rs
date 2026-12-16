@@ -13,6 +13,9 @@ pub mod parse;
 pub mod render;
 pub mod write;
 
+pub use decode::read_incomplete_reason;
+pub use write::mark_incomplete;
+
 /// Clients may omit `content` on replay, so `encrypted_content` carries the complete
 /// signed or redacted Anthropic thinking blocks.
 #[derive(serde::Serialize, serde::Deserialize)]
