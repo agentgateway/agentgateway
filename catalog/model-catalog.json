@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "generatedAt": "2026-12-15T08:30:15Z"
+    "generatedAt": "2026-12-16T08:26:00Z"
   },
   "providers": {
     "anthropic": {
@@ -5588,6 +5588,26 @@
             "cacheRead": "0.312",
             "cacheWrite": "2.1"
           },
+          "tiers": [
+            {
+              "serviceTier": "flex",
+              "rates": {
+                "input": "0.84",
+                "output": "2.64",
+                "cacheRead": "0.156",
+                "cacheWrite": "1.05"
+              }
+            },
+            {
+              "serviceTier": "priority",
+              "rates": {
+                "input": "2.94",
+                "output": "9.24",
+                "cacheRead": "0.546",
+                "cacheWrite": "3.675"
+              }
+            }
+          ],
           "tags": [
             "runtime"
           ],
@@ -5628,6 +5648,26 @@
             "cacheRead": "0.26",
             "cacheWrite": "1.75"
           },
+          "tiers": [
+            {
+              "serviceTier": "flex",
+              "rates": {
+                "input": "0.7",
+                "output": "2.2",
+                "cacheRead": "0.13",
+                "cacheWrite": "0.875"
+              }
+            },
+            {
+              "serviceTier": "priority",
+              "rates": {
+                "input": "2.45",
+                "output": "7.7",
+                "cacheRead": "0.455",
+                "cacheWrite": "3.0625"
+              }
+            }
+          ],
           "tags": [
             "runtime"
           ],
@@ -11814,6 +11854,26 @@
             "cacheRead": "0.3432",
             "cacheWrite": "2.31"
           },
+          "tiers": [
+            {
+              "serviceTier": "flex",
+              "rates": {
+                "input": "0.924",
+                "output": "2.904",
+                "cacheRead": "0.1716",
+                "cacheWrite": "1.155"
+              }
+            },
+            {
+              "serviceTier": "priority",
+              "rates": {
+                "input": "3.234",
+                "output": "10.164",
+                "cacheRead": "0.6006",
+                "cacheWrite": "4.0425"
+              }
+            }
+          ],
           "tags": [
             "runtime"
           ],
@@ -11854,6 +11914,26 @@
             "cacheRead": "0.286",
             "cacheWrite": "1.925"
           },
+          "tiers": [
+            {
+              "serviceTier": "flex",
+              "rates": {
+                "input": "0.77",
+                "output": "2.42",
+                "cacheRead": "0.143",
+                "cacheWrite": "0.9625"
+              }
+            },
+            {
+              "serviceTier": "priority",
+              "rates": {
+                "input": "2.695",
+                "output": "8.47",
+                "cacheRead": "0.5005",
+                "cacheWrite": "3.36875"
+              }
+            }
+          ],
           "tags": [
             "runtime"
           ],
@@ -13219,6 +13299,42 @@
             ]
           }
         },
+        "deepseek-v4-flash-0731": {
+          "name": "DeepSeek-V4-Flash-0731",
+          "status": "beta",
+          "released": "2026-07-31",
+          "rates": {
+            "input": "0.44",
+            "output": "1.32",
+            "cacheRead": "0.014"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
         "deepseek-v4-pro": {
           "name": "DeepSeek-V4-Pro",
           "released": "2026-04-24",
@@ -13256,7 +13372,7 @@
         },
         "deepseek-v4.1-flash": {
           "name": "DeepSeek-V4.1-Flash",
-          "status": "deprecated",
+          "status": "beta",
           "released": "2026-09-10",
           "rates": {
             "input": "0.3",
@@ -13269,8 +13385,43 @@
           },
           "modalities": {
             "input": [
-              "text",
-              "image"
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        "deepseek-v4.1-flash-1017": {
+          "name": "DeepSeek-V4.1-Flash-1017",
+          "status": "beta",
+          "released": "2026-10-17",
+          "rates": {
+            "input": "0.3",
+            "output": "1.2",
+            "cacheRead": "0.006"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text"
             ],
             "output": [
               "text"
@@ -15784,6 +15935,51 @@
             "temperature": true
           }
         },
+        "grok-4.3": {
+          "name": "Grok 4.3",
+          "status": "beta",
+          "released": "2026-04-17",
+          "rates": {
+            "input": "1.25",
+            "output": "2.5",
+            "cacheRead": "0.2"
+          },
+          "tiers": [
+            {
+              "contextOver": 199999,
+              "rates": {
+                "input": "2.5",
+                "output": "5",
+                "cacheRead": "0.4"
+              }
+            }
+          ],
+          "limits": {
+            "context": 200000,
+            "output": 8192
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          }
+        },
         "grok-4.6": {
           "name": "Grok 4.6",
           "status": "beta",
@@ -16151,6 +16347,104 @@
             "reasoning": false,
             "toolCall": false,
             "temperature": false
+          }
+        },
+        "mistral-large-3": {
+          "name": "Mistral Large 3",
+          "status": "beta",
+          "released": "2025-12-02",
+          "rates": {
+            "input": "0.5",
+            "output": "1.5"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 4096
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "mistral-large-4-latest": {
+          "name": "Mistral Large 4 (latest)",
+          "status": "beta",
+          "released": "2026-10-05",
+          "rates": {
+            "input": "0.7",
+            "output": "2.1",
+            "cacheRead": "0.07"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 4096
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "mistral-medium-3-5": {
+          "name": "Mistral Medium 3.5",
+          "status": "beta",
+          "released": "2026-04-28",
+          "rates": {
+            "input": "1.5",
+            "output": "7.5"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 4096
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": false,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "high"
+            ]
           }
         },
         "mistral-small-2503": {
@@ -16744,6 +17038,43 @@
             "budgetTokens": {}
           }
         },
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.3",
+            "output": "1.2",
+            "cacheRead": "0.007"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ],
+            "budgetTokens": {}
+          }
+        },
         "deepseek-ai/DeepSeek-V4.1-Flash-Fast": {
           "name": "DeepSeek V4.1 Flash Fast",
           "status": "deprecated",
@@ -17281,6 +17612,46 @@
               "low",
               "medium",
               "high"
+            ]
+          }
+        },
+        "inkling-2-small": {
+          "name": "Inkling 2 Small",
+          "status": "beta",
+          "released": "2026-11-05",
+          "rates": {
+            "input": "0.19",
+            "output": "1.5",
+            "cacheRead": "0.19"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 40960
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
             ]
           }
         },
@@ -17826,53 +18197,6 @@
     },
     "copilot": {
       "models": {
-        "claude-fable-5": {
-          "name": "Claude Fable 5",
-          "status": "deprecated",
-          "released": "2026-06-09",
-          "rates": {
-            "input": "10",
-            "output": "50",
-            "cacheRead": "1",
-            "cacheWrite": "12.5",
-            "cacheWriteDetails": {
-              "1h": "20"
-            }
-          },
-          "tags": [
-            "adaptive_thinking",
-            "always_on_thinking"
-          ],
-          "limits": {
-            "context": 1000000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": false
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        },
         "claude-fable-5.1": {
           "name": "Claude Fable 5.1",
           "released": "2026-09-01",
@@ -18295,81 +18619,6 @@
               "high",
               "xhigh",
               "max"
-            ]
-          }
-        },
-        "gemini-3.8-flash": {
-          "name": "Gemini 3.8 Flash",
-          "status": "deprecated",
-          "released": "2026-09-02",
-          "rates": {
-            "input": "0.75",
-            "output": "3.75",
-            "cacheRead": "0.075"
-          },
-          "limits": {
-            "context": 1000000,
-            "input": 936000,
-            "output": 64000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        },
-        "gemini-4-argon": {
-          "name": "Gemini 4 Argon",
-          "status": "deprecated",
-          "released": "2026-10-13",
-          "rates": {
-            "input": "4",
-            "output": "20",
-            "cacheRead": "0.2"
-          },
-          "limits": {
-            "context": 1048576,
-            "output": 65536
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "pdf"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": false
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high"
             ]
           }
         },
@@ -19146,54 +19395,6 @@
             ]
           }
         },
-        "grok-4.6": {
-          "name": "Grok 4.6",
-          "status": "deprecated",
-          "released": "2026-08-12",
-          "rates": {
-            "input": "2",
-            "output": "6",
-            "cacheRead": "0.5"
-          },
-          "tiers": [
-            {
-              "contextOver": 200000,
-              "rates": {
-                "input": "4",
-                "output": "12",
-                "cacheRead": "1"
-              }
-            }
-          ],
-          "limits": {
-            "context": 500000,
-            "input": 372000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "capabilities": {
-            "reasoning": true,
-            "structuredOutput": true,
-            "toolCall": true,
-            "temperature": true
-          },
-          "reasoning": {
-            "effort": [
-              "low",
-              "medium",
-              "high",
-              "xhigh"
-            ]
-          }
-        },
         "grok-4.7": {
           "name": "Grok 4.7",
           "released": "2026-09-21",
@@ -19249,6 +19450,41 @@
             "input": "3",
             "output": "15",
             "cacheRead": "0.3"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": false
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        "kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "released": "2026-10-23",
+          "rates": {
+            "input": "2",
+            "output": "10",
+            "cacheRead": "0.2"
           },
           "limits": {
             "context": 1048576,
@@ -19459,8 +19695,8 @@
           "name": "Qwen3.8 27B",
           "released": "2026-08-14",
           "rates": {
-            "input": "0.4",
-            "output": "3",
+            "input": "0.35",
+            "output": "2.5",
             "cacheRead": "0.15"
           },
           "limits": {
@@ -19519,9 +19755,9 @@
           "name": "DeepSeek V4 Flash 0731",
           "released": "2026-07-31",
           "rates": {
-            "input": "0.13",
-            "output": "0.27",
-            "cacheRead": "0.05"
+            "input": "0.06",
+            "output": "0.18",
+            "cacheRead": "0.015"
           },
           "limits": {
             "context": 262144,
@@ -19549,7 +19785,7 @@
           "name": "DeepSeek V4 Pro 0813",
           "released": "2026-08-13",
           "rates": {
-            "input": "1.31",
+            "input": "1.27",
             "output": "3.96",
             "cacheRead": "0.044"
           },
@@ -19613,6 +19849,37 @@
             "input": "0.3",
             "output": "1.2",
             "cacheRead": "0.006"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true
+          }
+        },
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.15",
+            "output": "0.6",
+            "cacheRead": "0.003"
           },
           "limits": {
             "context": 1048576,
@@ -25282,6 +25549,42 @@
             ]
           }
         },
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.098",
+            "output": "0.294",
+            "cacheRead": "0.00294"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
         "google/embeddinggemma-2": {
           "name": "EmbeddingGemma 2",
           "released": "2026-10-06",
@@ -29121,6 +29424,42 @@
             ]
           }
         },
+        "accounts/fireworks/routers/deepseek-v4p1-flash-1214-spot": {
+          "name": "DeepSeek V4.1 Flash 1214 Spot",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.075",
+            "output": "0.3",
+            "cacheRead": "0.0015"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true,
+            "effort": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
         "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast": {
           "name": "DeepSeek V4.1 Flash 1214 Ultra-fast",
           "released": "2026-12-14",
@@ -29175,6 +29514,42 @@
               }
             }
           ],
+          "limits": {
+            "context": 1048576,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true,
+            "effort": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us-spot": {
+          "name": "DeepSeek V4.1 Flash 1214 Spot (US)",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.09375",
+            "output": "0.375",
+            "cacheRead": "0.001875"
+          },
           "limits": {
             "context": 1048576,
             "output": 384000
@@ -30748,6 +31123,7 @@
       "models": {
         "deep-research-max-preview-04-2026": {
           "name": "Deep Research Max Preview (Apr-21-2026)",
+          "status": "beta",
           "released": "2026-04-21",
           "rates": {
             "input": "2",
@@ -30789,6 +31165,7 @@
         },
         "deep-research-preview-04-2026": {
           "name": "Deep Research Preview (Apr-21-2026)",
+          "status": "beta",
           "released": "2026-04-21",
           "rates": {
             "input": "2",
@@ -31144,6 +31521,7 @@
         },
         "gemini-3-flash-preview": {
           "name": "Gemini 3 Flash Preview",
+          "status": "beta",
           "released": "2025-12-17",
           "rates": {
             "input": "0.5",
@@ -31381,6 +31759,7 @@
         },
         "gemini-3.1-flash-live-preview": {
           "name": "Gemini 3.1 Flash Live Preview",
+          "status": "beta",
           "released": "2026-03-26",
           "endpoints": [],
           "rates": {
@@ -31451,6 +31830,7 @@
         },
         "gemini-3.1-pro-preview": {
           "name": "Gemini 3.1 Pro Preview",
+          "status": "beta",
           "released": "2026-02-19",
           "rates": {
             "input": "2",
@@ -31531,6 +31911,7 @@
         },
         "gemini-3.1-pro-preview-customtools": {
           "name": "Gemini 3.1 Pro Preview Custom Tools",
+          "status": "beta",
           "released": "2026-02-19",
           "rates": {
             "input": "2",
@@ -31712,6 +32093,7 @@
         },
         "gemini-3.5-live-translate-preview": {
           "name": "Gemini 3.5 Live Translate Preview",
+          "status": "beta",
           "released": "2026-06-09",
           "endpoints": [],
           "rates": {
@@ -35460,6 +35842,98 @@
             ]
           }
         },
+        "gemini-robotics-er-2-streaming-preview": {
+          "name": "Gemini Robotics-ER 2 Streaming Preview",
+          "status": "beta",
+          "released": "2026-07-30",
+          "endpoints": [],
+          "rates": {
+            "input": "1",
+            "output": "5",
+            "inputAudio": "1"
+          },
+          "limits": {
+            "context": 131072,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "gemini-transcribe-1": {
+          "name": "Gemini Transcribe 1",
+          "released": "2026-12-10",
+          "endpoints": [
+            "/audio/transcriptions"
+          ],
+          "rates": {
+            "input": "1.25",
+            "output": "7.5",
+            "inputAudio": "1.25"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "gemini-transcribe-live-1": {
+          "name": "Gemini Transcribe Live 1",
+          "released": "2026-12-10",
+          "endpoints": [
+            "/audio/transcriptions"
+          ],
+          "rates": {
+            "input": "2.5",
+            "output": "15",
+            "inputAudio": "2.5"
+          },
+          "limits": {
+            "context": 32768,
+            "output": 8192
+          },
+          "modalities": {
+            "input": [
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
         "google/gemma-4-26b-a4b-it-maas": {
           "name": "Gemma 4 26B A4B IT",
           "status": "alpha",
@@ -35645,24 +36119,23 @@
             ]
           }
         },
-        "muse-spark-1.3": {
-          "name": "Muse Spark 1.3",
+        "muse-ember-1.1": {
+          "name": "Muse Ember 1.1",
           "status": "beta",
-          "released": "2026-09-02",
+          "released": "2026-12-08",
           "rates": {
-            "input": "1.25",
-            "output": "4.25",
-            "cacheRead": "0.15"
+            "input": "0.07",
+            "output": "0.35",
+            "cacheRead": "0.002"
           },
           "limits": {
             "context": 1048576,
-            "output": 131072
+            "output": 524288
           },
           "modalities": {
             "input": [
               "text",
-              "image",
-              "pdf"
+              "image"
             ],
             "output": [
               "text"
@@ -35685,14 +36158,14 @@
             ]
           }
         },
-        "muse-wonder-1.0": {
-          "name": "Muse Wonder",
+        "muse-spark-1.3": {
+          "name": "Muse Spark 1.3",
           "status": "beta",
-          "released": "2026-10-12",
+          "released": "2026-09-02",
           "rates": {
-            "input": "4",
-            "output": "20",
-            "cacheRead": "0.2"
+            "input": "1.25",
+            "output": "4.25",
+            "cacheRead": "0.15"
           },
           "limits": {
             "context": 1048576,
@@ -35701,8 +36174,7 @@
           "modalities": {
             "input": [
               "text",
-              "image",
-              "pdf"
+              "image"
             ],
             "output": [
               "text"
@@ -35720,8 +36192,45 @@
               "low",
               "medium",
               "high",
-              "xhigh",
-              "max"
+              "xhigh"
+            ]
+          }
+        },
+        "muse-wonder-1.0": {
+          "name": "Muse Wonder",
+          "status": "beta",
+          "released": "2026-10-12",
+          "rates": {
+            "input": "4",
+            "output": "20",
+            "cacheRead": "0.2"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
             ]
           }
         },
@@ -36373,9 +36882,9 @@
           "name": "Ergo 1.0",
           "released": "2026-12-01",
           "rates": {
-            "input": "0.75",
-            "output": "2.3",
-            "cacheRead": "0.025"
+            "input": "0.78",
+            "output": "2.34",
+            "cacheRead": "0.02574"
           },
           "limits": {
             "context": 1048576,
@@ -36524,6 +37033,32 @@
           "limits": {
             "context": 256000,
             "output": 8192
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "CohereLabs/c4ai-command-r-08-2024": {
+          "name": "Command R",
+          "released": "2024-08-30",
+          "rates": {
+            "input": "0.15",
+            "output": "0.6"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 4000
           },
           "modalities": {
             "input": [
@@ -38075,9 +38610,9 @@
           "name": "DeepSeek V4 Pro",
           "released": "2026-04-24",
           "rates": {
-            "input": "0.625448",
-            "output": "1.5075",
-            "cacheRead": "0.22"
+            "input": "0.49024",
+            "output": "1.5027",
+            "cacheRead": "0.23"
           },
           "limits": {
             "context": 1048576,
@@ -38385,9 +38920,9 @@
           "name": "Gemma 4 26B A4B IT",
           "released": "2026-04-02",
           "rates": {
-            "input": "0.0765",
-            "output": "0.2295",
-            "cacheRead": "0.03825"
+            "input": "0.08",
+            "output": "0.22",
+            "cacheRead": "0.045"
           },
           "limits": {
             "context": 262144,
@@ -39348,9 +39883,9 @@
           "name": "Beam 1.0 501B A23B",
           "released": "2026-10-05",
           "rates": {
-            "input": "0.25",
-            "output": "1",
-            "cacheRead": "0.05"
+            "input": "0.125",
+            "output": "0.4",
+            "cacheRead": "0.015"
           },
           "limits": {
             "context": 1048576,
@@ -39798,9 +40333,9 @@
           "name": "GLM-5.3-Flash",
           "released": "2026-08-26",
           "rates": {
-            "input": "0.0356",
-            "output": "0.0815",
-            "cacheRead": "0.03"
+            "input": "0.042",
+            "output": "0.184",
+            "cacheRead": "0.041"
           },
           "limits": {
             "context": 1048576,
@@ -40903,6 +41438,7 @@
           "rates": {
             "input": "0.1",
             "output": "0.3",
+            "cacheRead": "0.01",
             "perAudioMinute": "0.004"
           },
           "limits": {
@@ -40932,6 +41468,7 @@
           "rates": {
             "input": "0.1",
             "output": "0.3",
+            "cacheRead": "0.01",
             "perAudioMinute": "0.004"
           },
           "limits": {
@@ -48642,6 +49179,42 @@
             "input": "0.2",
             "output": "0.8",
             "cacheRead": "0.004"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.24",
+            "output": "0.96",
+            "cacheRead": "0.0048"
           },
           "limits": {
             "context": 1048576,
