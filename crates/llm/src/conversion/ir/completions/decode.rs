@@ -49,6 +49,7 @@ fn read_stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> 
 	match reason {
 		Some(completions::FinishReason::Length) => ir::StopReason::Length,
 		Some(completions::FinishReason::ContentFilter) => ir::StopReason::ContentFilter,
+		// TODO(mk): Keep the tool stop and let writers decide once they know which calls survived.
 		Some(completions::FinishReason::ToolCalls | completions::FinishReason::FunctionCall) | None => {
 			ir::StopReason::Completed
 		},

@@ -100,6 +100,7 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 			writer.dropped.unsupported("service_tier");
 		}
 		if user_id.is_some() {
+			// TODO(mk): Name the field the client sent, such as `metadata.user_id` from Messages.
 			writer.dropped.unsupported("user");
 		}
 		for key in metadata.keys() {

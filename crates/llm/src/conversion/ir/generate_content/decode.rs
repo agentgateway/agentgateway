@@ -59,6 +59,8 @@ impl Reader<'_> {
 		let mut out = Vec::with_capacity(parts.len());
 		let mut calls = 0;
 		for (index, part) in parts.into_iter().enumerate() {
+			// TODO(mk): The adapter decodes each extra candidate as its own reply, so its drops name
+			// candidate 0.
 			let path = || format!("candidates[0].content.parts[{index}]");
 			match part {
 				generate_content::Part::Text(generate_content::TextPart {
@@ -151,6 +153,7 @@ fn read_stop_reason(reason: Option<&str>) -> StopReason {
 		) => StopReason::ContentFilter,
 		// STOP, MALFORMED_FUNCTION_CALL, IMAGE_OTHER, NO_IMAGE, OTHER,
 		// FINISH_REASON_UNSPECIFIED, none, and any future value.
+		// TODO(mk): Give MALFORMED_FUNCTION_CALL its own stop reason once a destination can use it.
 		_ => StopReason::Completed,
 	}
 }

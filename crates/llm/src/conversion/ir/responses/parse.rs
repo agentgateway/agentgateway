@@ -654,6 +654,8 @@ fn read_image_source(image_url: Option<String>, file_id: Option<String>) -> Sour
 }
 
 /// Messages tool results accept inline PDFs and cannot resolve OpenAI file IDs.
+///
+/// TODO(mk): Keep the source and let the Messages writer refuse it, so other destinations can send it.
 fn tool_output_file_source(
 	file_data: Option<String>,
 	file_url: Option<String>,
