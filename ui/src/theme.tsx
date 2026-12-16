@@ -264,6 +264,7 @@ export function ThemeProvider(props: { children: ReactNode }) {
 	const [theme, setTheme] = useState(initialTheme);
 	useEffect(() => {
 		document.documentElement.dataset.theme = theme;
+		document.documentElement.style.setProperty('--control-border', palettes[theme].lineStrong);
 	}, [theme]);
 	function toggleTheme() {
 		const next = theme === 'dark' ? 'light' : 'dark';

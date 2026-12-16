@@ -551,21 +551,6 @@ export function PlaygroundPage() {
 					</div>
 					<div className="playground-setup-bar">
 						<div className="playground-control-row">
-							<Field
-								label="Gateway base URL"
-								hint="Requests are sent to /v1/chat/completions under this URL."
-							>
-								<Input
-									value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
-									onChange={event => {
-										setBaseUrlTouched(true);
-										setBaseUrlOverride(event.target.value);
-									}}
-									placeholder={derivedLlmBaseUrl}
-								/>
-							</Field>
-						</div>
-						<div className="playground-control-row">
 							<FieldGroup label="Model">
 								<Dropdown
 									ariaLabel="Model"
@@ -677,7 +662,7 @@ export function PlaygroundPage() {
 						) : null}
 					</div>
 					<details
-						className="system-prompt-details"
+						className="playground-details"
 						open={systemOpen}
 						onToggle={event => setSystemOpen(event.currentTarget.open)}
 					>
@@ -691,6 +676,25 @@ export function PlaygroundPage() {
 								rows={4}
 								value={system}
 								onChange={event => setSystem(event.target.value)}
+							/>
+						</Field>
+					</details>
+					<details className="playground-details">
+						<summary>
+							<span>Advanced</span>
+							<ChevronDown size={16} />
+						</summary>
+						<Field
+							label="Gateway base URL"
+							hint="Requests are sent to /v1/chat/completions under this URL."
+						>
+							<Input
+								value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
+								onChange={event => {
+									setBaseUrlTouched(true);
+									setBaseUrlOverride(event.target.value);
+								}}
+								placeholder={derivedLlmBaseUrl}
 							/>
 						</Field>
 					</details>

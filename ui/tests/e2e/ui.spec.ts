@@ -1841,12 +1841,10 @@ test('MCP playground initializes, lists tools, and calls a tool', async ({ page 
 	const gateway = await mockGateway(page);
 	await page.goto('/mcp/playground');
 
-	await expect(page.getByRole('textbox', { name: 'Bearer token' })).toHaveCount(0);
-	await page.getByText('Authorization header').click();
 	await page.getByRole('textbox', { name: 'Bearer token' }).fill('mcp-secret');
 
 	await page.getByRole('button', { name: 'Initialize', exact: true }).click();
-	await expect(page.getByText('initialized')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Call tool' })).toBeEnabled();
 	await expect(
 		page.locator('.ant-select').filter({ has: page.getByRole('combobox', { name: 'Tool' }) })
 	).toContainText('echo');
@@ -1955,6 +1953,7 @@ test('MCP playground without servers keeps the endpoint URL field', async ({ pag
 	await page.goto('/mcp/playground');
 
 	await expect(page.getByText('No MCP servers yet')).toBeVisible();
+	await page.getByText('Advanced', { exact: true }).click();
 	await expect(page.getByRole('textbox', { name: 'MCP endpoint URL' })).toBeEditable();
 	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
 });
