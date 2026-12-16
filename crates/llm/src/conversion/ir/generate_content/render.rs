@@ -141,7 +141,7 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 
 		let system_instruction = (!system.is_empty()).then(|| generate_content::Content {
 			role: None,
-			parts: vec![text_part(system.join("\n"))],
+			parts: vec![text_part(ir::join_text(system))],
 			rest: Value::default(),
 		});
 		let tools = if declarations.is_empty() {
@@ -249,7 +249,10 @@ impl Writer<'_> {
 		let mut text = String::new();
 		for (location, part) in parts {
 			match part {
-				Part::Text(part) => text.push_str(&self.text(part, || location.to_string())),
+				Part::Text(part) => {
+					let part = self.text(part, || location.to_string());
+					ir::append_text(&mut text, part);
+				},
 				Part::Image { .. } | Part::Document(_) | Part::File(_) => {
 					self.dropped.unsupported(|| location.to_string());
 				},
@@ -301,11 +304,12 @@ impl Writer<'_> {
 					};
 					let content = self.tool_result(content, location);
 					// Gemini reads an `error` key as a failed call and anything else as its output.
-					let response = if is_error == Some(true) {
-						json!({ "error": content })
+					let key = if is_error == Some(true) {
+						"error"
 					} else {
-						json!({ "content": content })
+						"content"
 					};
+					let response = ir::object([(key, content.into())]);
 					responses.push((
 						position,
 						generate_content::Part::FunctionResponse(generate_content::FunctionResponsePart {
@@ -338,10 +342,13 @@ impl Writer<'_> {
 		for (index, part) in parts.into_iter().enumerate() {
 			let path = || format!("{location}.content[{index}]");
 			match part {
-				ToolResultPart::Text(part) => text.push_str(&self.text(part, path)),
+				ToolResultPart::Text(part) => {
+					let part = self.text(part, path);
+					ir::append_text(&mut text, part);
+				},
 				ToolResultPart::ToolReference { tool_name, cache } => {
 					self.drop_cache(cache.as_ref(), path);
-					text.push_str(&tool_name);
+					ir::append_text(&mut text, tool_name);
 				},
 				ToolResultPart::Image { .. } | ToolResultPart::Document(_) => {
 					self.dropped.unsupported(path);
@@ -500,7 +507,6 @@ impl Writer<'_> {
 						name,
 						description,
 						parameters_json_schema: parameters
-							.as_ref()
 							.filter(|v| !v.is_null())
 							.map(super::schema::normalize),
 						rest: Value::default(),
