@@ -1528,6 +1528,9 @@ pub struct LocalRouteGroup {
 pub struct LocalRoute {
 	#[serde(flatten)]
 	name: LocalRouteName,
+	/// Optional human-readable description of this route (e.g. for discovery / admin UIs).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	description: Option<Strng>,
 	/// Can be a wildcard
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	hostnames: Vec<Strng>,
@@ -4499,6 +4502,7 @@ async fn convert_attached_mcp(
 				rule_name: None,
 				kind: None,
 			},
+			description: None,
 			hostnames: vec![],
 			// Legacy SSE clients reach the /mcp endpoint at /sse.
 			matches: [Some(path.as_str()), (path == "/mcp").then_some("/sse")]
@@ -4644,6 +4648,7 @@ async fn convert_attached_ui(
 			rule_name: None,
 			kind: None,
 		},
+		description: None,
 		hostnames: vec![],
 		matches: route_matches,
 		backends: vec![RouteBackendReference {
@@ -5451,6 +5456,7 @@ async fn convert_llm_config(
 			rule_name: None,
 			kind: None,
 		},
+		description: None,
 		hostnames: vec![],
 		matches: vec![RouteMatch {
 			path: PathMatch::PathPrefix(strng::new(if path_prefix.is_empty() {
@@ -5579,6 +5585,7 @@ async fn convert_mcp_config(
 			rule_name: None,
 			kind: None,
 		},
+		description: None,
 		hostnames: vec![],
 		matches: if shared_port {
 			mcp_matches()
@@ -5836,6 +5843,7 @@ pub async fn convert_route(
 ) -> anyhow::Result<(Route, Vec<BackendWithPolicies>)> {
 	let LocalRoute {
 		name,
+		description,
 		hostnames,
 		matches,
 		policies,
@@ -5946,6 +5954,7 @@ pub async fn convert_route(
 			rule_name: None,
 			kind: None,
 		},
+		description,
 		hostnames,
 		matches,
 		backends: backend_refs,

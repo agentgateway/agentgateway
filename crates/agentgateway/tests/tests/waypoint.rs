@@ -44,6 +44,7 @@ async fn waypoint_http_port_selects_distinct_backend() {
 			rule_name: None,
 			kind: None,
 		},
+		description: None,
 		hostnames: vec![],
 		matches: vec![RouteMatch {
 			headers: vec![],

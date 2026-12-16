@@ -109,6 +109,18 @@ impl<'a> From<&'a RouteTarget> for RouteTargetRef<'a> {
 }
 
 #[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpRouteSummary {
+	pub name: Strng,
+	pub port: u16,
+	pub listener: ListenerKey,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub description: Option<Strng>,
+	pub paths: Vec<String>,
+	pub targets: Vec<Strng>,
+}
+
 pub struct Store {
 	ipv6_enabled: bool,
 	core_ids: Option<Vec<core_affinity::CoreId>>,
@@ -922,6 +934,7 @@ impl Store {
 					rule_name: None,
 					kind: None,
 				},
+				description: None,
 				hostnames: vec![],
 				matches: crate::llm::model_router::serving_route_matches(),
 				backends: vec![RouteBackendReference {
@@ -1660,6 +1673,60 @@ impl Store {
 			.get(bind)
 			.cloned()
 			.map(|bind| self.bind_snapshot(bind))
+	}
+
+	/// Returns a deterministic, read-only summary of all configured HTTP routes
+	/// that target at least one MCP backend.
+	pub fn mcp_routes(&self) -> Vec<McpRouteSummary> {
+		let mut out = Vec::new();
+		for (bind_key, bind) in &self.binds {
+			let Some(listeners) = self.listeners.get(bind_key) else {
+				continue;
+			};
+			for listener in listeners.inner.values() {
+				let Some(routes) = self.get_listener_routes(&listener.key) else {
+					continue;
+				};
+				for route in routes.iter() {
+					let mut targets = Vec::new();
+					for br in &route.backends {
+						if let crate::types::agent::RouteBackendTarget::Backend(bk) = &br.target
+							&& let Some(bwp) = self.backends.get(bk)
+							&& let Backend::MCP(_, mcp) = &bwp.backend
+						{
+							for t in &mcp.targets {
+								targets.push(t.name.clone());
+							}
+						}
+					}
+					if targets.is_empty() {
+						continue;
+					}
+					targets.sort();
+					targets.dedup();
+					let paths = route
+						.matches
+						.iter()
+						.filter_map(|m| match &m.path {
+							crate::types::agent::PathMatch::Exact(p)
+							| crate::types::agent::PathMatch::PathPrefix(p) => Some(p.to_string()),
+							crate::types::agent::PathMatch::Regex(r) => Some(r.as_str().to_string()),
+							crate::types::agent::PathMatch::Invalid => None,
+						})
+						.collect();
+					out.push(McpRouteSummary {
+						name: route.name.name.clone(),
+						port: bind.address.port(),
+						listener: listener.key.clone(),
+						description: route.description.clone(),
+						paths,
+						targets,
+					});
+				}
+			}
+		}
+		out.sort_by(|a, b| a.port.cmp(&b.port).then_with(|| a.name.cmp(&b.name)));
+		out
 	}
 
 	pub fn bind_addresses(&self) -> Vec<std::net::SocketAddr> {
@@ -3564,6 +3631,7 @@ mod tests {
 				rule_name: None,
 				kind: None,
 			},
+			description: None,
 			hostnames: vec![],
 			matches: vec![],
 			llm_router: None,
