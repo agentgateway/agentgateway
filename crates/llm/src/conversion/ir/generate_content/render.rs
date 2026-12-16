@@ -4,7 +4,6 @@ use agent_core::strng;
 use serde_json::{Map, Value, json};
 
 use crate::AIError;
-use crate::conversion::completions::parse_data_url;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, File, Instructions, Item, ItemKind, Location,
 	OutputFormat, Part, Reasoning, ReasoningMode, RequestField, Side, Source, TextPart, Tool,
@@ -766,7 +765,7 @@ fn image(
 	match source {
 		Source::Base64 { media_type, data } => Ok(inline_data(&media_type, data, resolution)),
 		Source::Url(url) => {
-			if let Some((media_type, data)) = parse_data_url(&url) {
+			if let Some((media_type, data)) = ir::parse_data_url(&url) {
 				return Ok(inline_data(media_type, data.to_string(), resolution));
 			}
 			let web = url.starts_with("https://") || url.starts_with("http://");
@@ -839,7 +838,7 @@ fn file(file: File, named_type: Option<String>) -> Result<generate_content::Part
 			.map(str::to_string)
 	});
 
-	if let Some((media_type, payload)) = parse_data_url(&data) {
+	if let Some((media_type, payload)) = ir::parse_data_url(&data) {
 		// RFC 2397 allows a data URL without a media type.
 		let media_type = if media_type.is_empty() {
 			named_type.as_deref()

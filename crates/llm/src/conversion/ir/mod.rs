@@ -34,6 +34,20 @@ fn base64_data_url(media_type: &str, data: &str) -> String {
 	format!("data:{media_type};base64,{data}")
 }
 
+pub fn parse_data_url(url: &str) -> Option<(&str, &str)> {
+	let raw = url.strip_prefix("data:")?;
+	let (meta, data) = raw.split_once(',')?;
+	// RFC 2397 allows media-type parameters before the encoding marker:
+	// data:<mediatype>[;param=value]*;base64,<data>
+	let idx = meta.len().checked_sub(";base64".len())?;
+	if !meta.get(idx..)?.eq_ignore_ascii_case(";base64") {
+		return None;
+	}
+	// Parameters such as charset are not part of the media type.
+	let media_type = meta.get(..idx)?.split(';').next().unwrap_or_default();
+	Some((media_type, data))
+}
+
 /// Whether a cache mark becomes a breakpoint, for destinations that take breakpoints without a
 /// lifetime. Records what the destination cannot keep.
 fn keep_cache(

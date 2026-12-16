@@ -661,7 +661,7 @@ fn tool_output_file_source(
 	file_id: Option<String>,
 ) -> Source {
 	match (file_data, file_url, file_id) {
-		(Some(data), _, _) => match crate::conversion::completions::parse_data_url(&data) {
+		(Some(data), _, _) => match ir::parse_data_url(&data) {
 			Some((media_type, _)) if media_type.eq_ignore_ascii_case("application/pdf") => {
 				Source::Url(data)
 			},

@@ -756,7 +756,7 @@ fn url_source(url: String) -> Value {
 
 /// Returns the original URL when it cannot be converted to inline data.
 fn split_data_url(mut url: String) -> Result<(String, String), String> {
-	let Some((media_type, data)) = conversion::completions::parse_data_url(&url) else {
+	let Some((media_type, data)) = ir::parse_data_url(&url) else {
 		return Err(url);
 	};
 	let media_type = media_type.to_string();

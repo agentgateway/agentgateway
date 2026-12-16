@@ -155,7 +155,7 @@ impl CanonicalImage {
 				"bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported"
 			)));
 		}
-		let Some((media_type, data)) = crate::conversion::completions::parse_data_url(url) else {
+		let Some((media_type, data)) = crate::conversion::ir::parse_data_url(url) else {
 			return Err(AIError::UnsupportedConversion(strng::literal!(
 				"bedrock image data URLs must be base64-encoded"
 			)));

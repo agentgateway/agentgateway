@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use agent_core::strng;
 use serde_json::{Map, Value, json};
 
+use crate::AIError;
 use crate::bedrock::Provider;
 use crate::conversion::bedrock::from_responses::{derive_doc_format, sanitize_doc_name};
 use crate::conversion::bedrock::helpers::{
@@ -18,7 +19,6 @@ use crate::conversion::ir::{
 use crate::model_catalog::{self, Catalog};
 use crate::types::messages::typed as messages;
 use crate::types::{bedrock, thinking_budget_for_anthropic_effort};
-use crate::{AIError, conversion};
 
 /// What a Converse request needs beyond the IR.
 pub struct RequestContext<'a> {
@@ -621,7 +621,7 @@ impl Writer<'_> {
 		let inline = match data.as_deref() {
 			Some(raw) if !raw.starts_with("data:") => Some((None, raw)),
 			data => data
-				.and_then(conversion::completions::parse_data_url)
+				.and_then(ir::parse_data_url)
 				.map(|(media_type, data)| (Some(media_type), data)),
 		};
 		let Some((media_type, data)) = inline else {
