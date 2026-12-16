@@ -1,6 +1,4 @@
-//! OpenAI Responses: writes requests and reads buffered replies.
-//!
-//! Responses request parsing and buffered reply rendering are pending.
+//! OpenAI Responses: reads and writes requests and replies.
 
 use agent_core::strng;
 
