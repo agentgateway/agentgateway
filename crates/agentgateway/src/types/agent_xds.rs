@@ -4123,9 +4123,9 @@ fn frontend_policy_from_proto(
 						protocol,
 						path,
 					};
-					config
-						.validate()
-						.map_err(|e| ProtoError::Generic(format!("invalid access log OTLP policy: {e}")))?;
+					if let Err(e) = config.validate() {
+						diagnostics.add_warning(format!("invalid access log OTLP policy: {e}"));
+					}
 					Ok(config)
 				})
 				.transpose()?;
@@ -4151,9 +4151,9 @@ fn frontend_policy_from_proto(
 		Some(fps::Kind::Tracing(t)) => {
 			// Convert protobuf to TracingConfig
 			let tracing_config = tracing_config_from_proto(t, diagnostics)?;
-			tracing_config
-				.validate()
-				.map_err(|e| ProtoError::Generic(format!("invalid tracing policy: {e}")))?;
+			if let Err(e) = tracing_config.validate() {
+				diagnostics.add_warning(format!("invalid tracing policy: {e}"));
+			}
 
 			// Prepare LoggingFields with the CEL attributes from TracingConfig
 			let logging_fields = Arc::new(crate::telemetry::log::LoggingFields {
@@ -7748,14 +7748,15 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 			..Default::default()
 		}
 	))]
-	fn frontend_policy_from_proto_rejects_invalid_otlp_path(
+	fn frontend_policy_from_proto_warns_on_invalid_otlp_path(
 		#[case] kind: proto::agent::frontend_policy_spec::Kind,
 	) {
 		let spec = proto::agent::FrontendPolicySpec { kind: Some(kind) };
-		let err = frontend_policy_from_proto(&spec, &mut Diagnostics::default())
-			.expect_err("an invalid OTLP path must be rejected")
-			.to_string();
-		assert!(err.contains("invalid OTLP path"), "{err}");
+		let mut diagnostics = Diagnostics::default();
+		frontend_policy_from_proto(&spec, &mut diagnostics).expect("policy should still be accepted");
+		let warnings = diagnostics.into_warnings();
+		assert_eq!(warnings.len(), 1, "{warnings:?}");
+		assert!(warnings[0].contains("invalid OTLP path"), "{warnings:?}");
 	}
 
 	#[test]
