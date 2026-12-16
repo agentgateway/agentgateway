@@ -215,6 +215,8 @@ proxy:
     repository: agentgateway
     # -- Set the default image tag.
     tag: ""
+  # -- Mount the controller-managed session key and OIDC cookie key of each Gateway into the proxy as files, instead of passing them as Secret-backed environment variables.
+  mountManagedKeys: false
 
 # -- Configure the default container image for the components that Helm deploys. You can override these settings for each particular component in that component's section, such as 'controller.image' for the agentgateway control plane. If you use your own private registry, make sure to include the imagePullSecrets.
 image:

@@ -183,6 +183,10 @@ spec:
               {{- end }}
             {{- end }}
             {{- end }}
+            {{- if .Values.proxy.mountManagedKeys }}
+            - name: AGW_MOUNT_MANAGED_KEYS
+              value: "true"
+            {{- end }}
             {{- if .Values.inferenceExtension.enabled }}
             - name: AGW_ENABLE_INFER_EXT
               value: "true"

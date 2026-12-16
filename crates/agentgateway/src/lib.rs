@@ -237,6 +237,9 @@ pub struct RawConfig {
 	/// Configuration for stateful session management
 	session: Option<RawSession>,
 
+	/// Gateway-wide settings for browser OIDC authentication.
+	oidc: Option<RawOidc>,
+
 	/// MCP gateway settings.
 	mcp: Option<RawMcpConfig>,
 
@@ -474,9 +477,27 @@ pub struct RawSession {
 	/// If not set, a key is generated when the config file or database is writable.
 	/// Set to `disabled` to leave sessions unencrypted.
 	/// For example, generated via `openssl rand -hex 32`.
-	#[cfg_attr(feature = "schema", schemars(with = "String"))]
-	#[serde(serialize_with = "ser_redact", deserialize_with = "deser_key")]
+	/// The `SESSION_KEY` environment variable takes precedence over this value.
+	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
+	#[serde(
+		serialize_with = "ser_redact",
+		deserialize_with = "crate::serdes::deser_watched_secret"
+	)]
 	key: secrecy::SecretString,
+}
+
+#[apply(schema_de!)]
+pub struct RawOidc {
+	/// The AES-256-GCM key used to protect browser OIDC session cookies. Required when an
+	/// `oidc` policy is configured, unless the `OIDC_COOKIE_SECRET` environment variable is set.
+	/// For example, generated via `openssl rand -hex 32`.
+	/// The `OIDC_COOKIE_SECRET` environment variable takes precedence over this value.
+	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
+	#[serde(
+		serialize_with = "ser_redact",
+		deserialize_with = "crate::serdes::deser_watched_secret"
+	)]
+	cookie_secret: secrecy::SecretString,
 }
 
 #[apply(schema_de!)]

@@ -440,6 +440,15 @@ func TestHelmChartTemplate(t *testing.T) {
 `,
 		},
 		{
+			name: "mount-managed-keys",
+			filterKinds: []string{
+				"Deployment",
+			},
+			valuesYAML: `proxy:
+  mountManagedKeys: true
+`,
+		},
+		{
 			name: "gateway-class-name",
 			filterKinds: []string{
 				"Deployment",

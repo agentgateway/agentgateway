@@ -28,6 +28,7 @@ type Inputs struct {
 	ImageDefaults              *agentgateway.Image
 	ControlPlane               ControlPlaneInfo
 	NoListenersDummyPort       uint16
+	MountManagedKeys           bool
 	AgwCollections             *agwplugins.AgwCollections
 	AgentgatewayClassName      string
 	AgentgatewayControllerName string
@@ -222,6 +223,11 @@ func referencesManagedKey(rendered []common.KubeObject, envVar, secretName strin
 			template = &workload.Spec.Template
 		default:
 			continue
+		}
+		for _, volume := range template.Spec.Volumes {
+			if volume.Secret != nil && volume.Secret.SecretName == secretName {
+				return true
+			}
 		}
 		for _, container := range template.Spec.Containers {
 			for _, env := range container.Env {

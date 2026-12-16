@@ -23,6 +23,14 @@ metadata:
 {{- if $catalogSources }}
 {{- $_ := set $typedRuntimeConfig "modelCatalog" $catalogSources }}
 {{- end }}
+{{- if $gateway.mountManagedKeys }}
+{{- if $gateway.sessionKeySecretName }}
+{{- $_ := set $typedRuntimeConfig "session" (dict "key" (dict "file" "/etc/agentgateway/session-key/key")) }}
+{{- end }}
+{{- if $gateway.oidcCookieKeySecretName }}
+{{- $_ := set $typedRuntimeConfig "oidc" (dict "cookieSecret" (dict "file" "/etc/agentgateway/oidc-cookie-key/key")) }}
+{{- end }}
+{{- end }}
 {{- if $typedRuntimeConfig }}
 {{- $_ := set $typedConfig "config" $typedRuntimeConfig }}
 {{- end }}

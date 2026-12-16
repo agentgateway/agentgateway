@@ -180,6 +180,9 @@ session:
   # -- The name of an existing secret that has the 'key' entry used for the session key.
   secretName: ""
 
+# -- Mount the session key secret ('session.secretName') and the OIDC cookie secret ('oidc.enabled') into the agentgateway proxy as read-only files referenced from 'config.session.key.file' and 'config.oidc.cookieSecret.file', instead of passing them as Secret-backed environment variables. The mounted keys replace any 'session' or 'oidc' section in 'config.config'.
+mountKeys: false
+
 # -- Additional containers to run in the agentgateway proxy pod, such as a sidecar.
 extraContainers: []
 

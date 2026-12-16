@@ -53,6 +53,9 @@ type AgentgatewayHelmGateway struct {
 	SessionKeySecretName *string `json:"sessionKeySecretName,omitempty"`
 	// OIDCCookieKeySecretName is the Secret holding the key that encrypts OIDC session cookies.
 	OIDCCookieKeySecretName *string `json:"oidcCookieKeySecretName,omitempty"`
+	// MountManagedKeys mounts the managed key Secrets as files instead of passing them as
+	// environment variables.
+	MountManagedKeys bool `json:"mountManagedKeys,omitempty"`
 	// naming
 	Name               *string           `json:"name,omitempty"`
 	GatewayClassName   *string           `json:"gatewayClassName,omitempty"`

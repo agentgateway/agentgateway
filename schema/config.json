@@ -358,6 +358,17 @@
             }
           ]
         },
+        "oidc": {
+          "description": "Gateway-wide settings for browser OIDC authentication.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RawOidc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mcp": {
           "description": "MCP gateway settings.",
           "anyOf": [
@@ -1185,13 +1196,45 @@
       "type": "object",
       "properties": {
         "key": {
-          "description": "The AES-256-GCM session protection key to be used for session tokens.\nIf not set, a key is generated when the config file or database is writable.\nSet to `disabled` to leave sessions unencrypted.\nFor example, generated via `openssl rand -hex 32`.",
-          "type": "string"
+          "description": "The AES-256-GCM session protection key to be used for session tokens.\nIf not set, a key is generated when the config file or database is writable.\nSet to `disabled` to leave sessions unencrypted.\nFor example, generated via `openssl rand -hex 32`.\nThe `SESSION_KEY` environment variable takes precedence over this value.",
+          "$ref": "#/$defs/FileOrInline"
         }
       },
       "additionalProperties": false,
       "required": [
         "key"
+      ]
+    },
+    "FileOrInline": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "description": "Path to a file on disk to load the value from.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "RawOidc": {
+      "type": "object",
+      "properties": {
+        "cookieSecret": {
+          "description": "The AES-256-GCM key used to protect browser OIDC session cookies. Required when an\n`oidc` policy is configured, unless the `OIDC_COOKIE_SECRET` environment variable is set.\nFor example, generated via `openssl rand -hex 32`.\nThe `OIDC_COOKIE_SECRET` environment variable takes precedence over this value.",
+          "$ref": "#/$defs/FileOrInline"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cookieSecret"
       ]
     },
     "RawMcpConfig": {
@@ -3853,25 +3896,6 @@
         },
         {
           "$ref": "#/$defs/BackendAuth"
-        }
-      ]
-    },
-    "FileOrInline": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "file": {
-              "description": "Path to a file on disk to load the value from.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "file"
-          ]
-        },
-        {
-          "type": "string"
         }
       ]
     },

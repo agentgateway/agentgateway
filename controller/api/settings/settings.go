@@ -177,6 +177,10 @@ type Settings struct {
 	// This keeps the LoadBalancer provisioned and address stable across transitions to zero listeners.
 	NoListenersDummyPort uint16 `split_words:"true" default:"443"`
 
+	// MountManagedKeys mounts the controller-managed per-Gateway session key and OIDC cookie key
+	// into the proxy as files, instead of passing them as Secret-backed environment variables.
+	MountManagedKeys bool `split_words:"true"`
+
 	// EnableInferExt enables Gateway API Inference Extension support.
 	EnableInferExt bool `split_words:"true"`
 

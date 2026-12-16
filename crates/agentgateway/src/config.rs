@@ -445,12 +445,22 @@ pub fn parse_config(
 		}
 	};
 	// Browser OIDC cookie crypto is core gateway runtime config, not per-policy input.
-	let oidc_cookie_encoder = parse::<String>("OIDC_COOKIE_SECRET")?
-		.map(|key| {
+	// OIDC_COOKIE_SECRET takes precedence over `config.oidc.cookieSecret`.
+	let oidc_cookie_encoder = if let Some(key) = parse::<String>("OIDC_COOKIE_SECRET")? {
+		Some(
 			crate::http::sessionpersistence::Encoder::aes(key.trim())
-				.ctx("invalid OIDC session cookie key OIDC_COOKIE_SECRET")
-		})
-		.transpose()?;
+				.ctx("invalid OIDC session cookie key OIDC_COOKIE_SECRET")?,
+		)
+	} else {
+		raw
+			.oidc
+			.as_ref()
+			.map(|oidc| {
+				crate::http::sessionpersistence::Encoder::aes(oidc.cookie_secret.expose_secret())
+					.ctx("invalid OIDC session cookie key config.oidc.cookieSecret")
+			})
+			.transpose()?
+	};
 	let dynamic_ca_cert_cache =
 		parse_dynamic_ca_cert_cache_config(ecc_curve).ctx("invalid dynamic CA cert cache config")?;
 
@@ -2165,6 +2175,69 @@ config:
 		assert!(matches!(
 			config.session_encoder,
 			crate::http::sessionpersistence::Encoder::Aes(_)
+		));
+	}
+
+	fn encoder_uses_key(encoder: &crate::http::sessionpersistence::Encoder, key: &str) -> bool {
+		use crate::http::sessionpersistence::{Encoder, HTTPSessionState, SessionState};
+		let state = SessionState::HTTP(HTTPSessionState {
+			backend: "127.0.0.1:8080".parse().expect("socket addr"),
+		});
+		let encoded = state.encode(encoder).expect("encode state");
+		SessionState::decode(&encoded, &Encoder::aes(key).expect("encoder")).is_ok()
+	}
+
+	#[test]
+	fn oidc_cookie_secret_env_overrides_config() {
+		let env_key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+		let config_key = "f1e1d1c1b1a1918171615141312111000f0e0d0c0b0a09080706050403020100";
+		let _env = TestEnv::set(&[("OIDC_COOKIE_SECRET", env_key)]);
+		let config = parse_config(
+			format!("config:\n  oidc:\n    cookieSecret: \"{config_key}\"\n"),
+			None,
+		)
+		.expect("config should parse");
+		assert!(encoder_uses_key(
+			config.oidc_cookie_encoder.as_ref().unwrap(),
+			env_key
+		));
+	}
+
+	/// The controller can mount its managed keys as files and point the config at them. Parse the
+	/// config it renders, so its keys cannot drift from the fields read here.
+	#[test]
+	fn deployer_managed_keys_config_parses() {
+		let rendered = include_str!(
+			"../../../controller/test/deployer/testdata/agentgateway-mount-managed-keys-out.yaml"
+		);
+		let config_map = serde_norway::Deserializer::from_str(rendered)
+			.map(|doc| <serde_json::Value as serde::Deserialize>::deserialize(doc).unwrap())
+			.find(|doc| doc["kind"] == "ConfigMap")
+			.expect("rendered ConfigMap");
+		let config_yaml = config_map["data"]["config.yaml"]
+			.as_str()
+			.expect("config.yaml");
+
+		let session_key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+		let cookie_key = "f1e1d1c1b1a1918171615141312111000f0e0d0c0b0a09080706050403020100";
+		let dir = tempfile::tempdir().unwrap();
+		for (path, key) in [
+			("session-key/key", session_key),
+			("oidc-cookie-key/key", cookie_key),
+		] {
+			let path = dir.path().join(path);
+			fs_err::create_dir_all(path.parent().unwrap()).unwrap();
+			fs_err::write(path, format!("{key}\n")).unwrap();
+		}
+		let config_yaml =
+			config_yaml.replace("/etc/agentgateway/", &format!("{}/", dir.path().display()));
+		let _env = TestEnv::set(&[]);
+
+		let config = parse_config(config_yaml, None).expect("the deployer's config should parse");
+		assert!(encoder_uses_key(&config.session_encoder, session_key));
+		assert!(encoder_uses_key(
+			config.oidc_cookie_encoder.as_ref().unwrap(),
+			cookie_key
 		));
 	}
 

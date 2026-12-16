@@ -97,6 +97,14 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 			},
 		},
 		{
+			Name:      "agentgateway with managed keys mounted as files",
+			InputFile: "agentgateway-mount-managed-keys",
+			HelmValuesGeneratorOverride: func(inputs *pkgdeployer.Inputs) pkgdeployer.HelmValuesGenerator {
+				inputs.MountManagedKeys = true
+				return nil
+			},
+		},
+		{
 			// Uses $patch: delete for pod-level and null for container-level securityContext
 			Name:      "agentgateway omit securityContext via $patch:delete and null AGWP via GWC",
 			InputFile: "agentgateway-omitdefaultsecuritycontext",

@@ -54,6 +54,15 @@ func TestStandaloneChartGoldenTemplate(t *testing.T) {
 			valuesYAML: "",
 		},
 		{
+			name: "mount-keys",
+			valuesYAML: `mountKeys: true
+oidc:
+  enabled: true
+session:
+  secretName: platform-session-key
+`,
+		},
+		{
 			name: "service-full-config",
 			valuesYAML: `gateway:
   service:
