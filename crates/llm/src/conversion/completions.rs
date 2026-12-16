@@ -119,25 +119,6 @@ pub mod from_messages {
 		}))
 	}
 
-	/// First string among the candidate extension values, in precedence order.
-	/// Integers (stop token ids) and empty strings are not stop sequences.
-	pub(crate) fn stop_sequence_from_fields<'a>(
-		candidates: impl IntoIterator<Item = Option<&'a Value>>,
-	) -> Option<String> {
-		candidates
-			.into_iter()
-			.flatten()
-			.filter_map(|v| v.as_str())
-			.find(|s| !s.is_empty())
-			.map(str::to_owned)
-	}
-
-	/// The stop sequence an engine reports on a buffered or streamed choice, if
-	/// any: vLLM uses `stop_reason`; SGLang uses `matched_stop`.
-	pub(crate) fn choice_stop_sequence(rest: &Value) -> Option<String> {
-		stop_sequence_from_fields([rest.get("stop_reason"), rest.get("matched_stop")])
-	}
-
 	pub(crate) fn translate_response_internal(
 		resp: completions::Response,
 	) -> Result<messages::MessagesResponse, AIError> {
@@ -611,7 +592,7 @@ pub mod from_messages {
 							// Same contract as the buffered path: a named stop sequence is
 							// `stop_sequence`, not `end_turn`.
 							if stop_reason == messages::StopReason::EndTurn
-								&& let Some(seq) = choice_stop_sequence(&choice.rest)
+								&& let Some(seq) = ir::completions::choice_stop_sequence(&choice.rest)
 							{
 								stop_reason = messages::StopReason::StopSequence;
 								state.pending_stop_sequence = Some(seq);

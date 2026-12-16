@@ -279,7 +279,8 @@ fn messages_stop_sequences_are_forwarded_as_chat_completions_stop() {
 }
 
 mod stop_sequence_reporting {
-	use super::super::from_messages::{choice_stop_sequence, translate_response_internal};
+	use super::super::from_messages::translate_response_internal;
+	use crate::conversion::ir::completions::choice_stop_sequence;
 	use crate::types::completions::typed as completions;
 	use crate::types::messages::typed as messages;
 
@@ -315,6 +316,14 @@ mod stop_sequence_reporting {
 		assert_eq!(seq(r#","stop_reason":"""#), None);
 		assert_eq!(
 			seq(r#","stop_reason":"","matched_stop":"END""#),
+			Some("END".into())
+		);
+		assert_eq!(
+			seq(r#","stop_reason":"FIRST","matched_stop":"SECOND""#),
+			Some("FIRST".into())
+		);
+		assert_eq!(
+			seq(r#","stop_reason":128001,"matched_stop":"END""#),
 			Some("END".into())
 		);
 	}
@@ -384,7 +393,6 @@ fn chat_response_without_choices_is_rejected_for_messages() {
 }
 
 mod stop_sequence_reporting_streaming {
-	use super::super::from_messages::stop_sequence_from_fields;
 	use crate::types::completions::typed as completions;
 
 	#[test]
@@ -406,22 +414,6 @@ mod stop_sequence_reporting_streaming {
 		.unwrap();
 		let out = serde_json::to_value(&plain).unwrap();
 		assert!(out["choices"][0].get("rest").is_none());
-	}
-
-	#[test]
-	fn precedence_and_type_rules_are_shared_with_the_buffered_path() {
-		let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
-		let (a, b, c) = (v(r#""F""#), v("128001"), v(r#""GREEN""#));
-		assert_eq!(
-			stop_sequence_from_fields([Some(&a), None, None]),
-			Some("F".into())
-		);
-		assert_eq!(
-			stop_sequence_from_fields([Some(&b), None, Some(&c)]),
-			Some("GREEN".into())
-		);
-		assert_eq!(stop_sequence_from_fields([Some(&b), None, None]), None);
-		assert_eq!(stop_sequence_from_fields([None, None, None]), None);
 	}
 }
 

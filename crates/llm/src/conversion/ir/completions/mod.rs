@@ -13,22 +13,10 @@ pub mod parse;
 pub mod render;
 pub mod write;
 
-fn stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> ir::StopReason {
-	match reason {
-		Some(completions::FinishReason::Length) => ir::StopReason::Length,
-		Some(completions::FinishReason::ContentFilter) => ir::StopReason::ContentFilter,
-		Some(completions::FinishReason::ToolCalls | completions::FinishReason::FunctionCall) | None => {
-			ir::StopReason::Completed
-		},
-		Some(completions::FinishReason::Stop) => choice_stop_sequence(rest)
-			.map_or(ir::StopReason::Completed, |sequence| {
-				ir::StopReason::StopSequence(Some(sequence))
-			}),
-	}
-}
-
-// vLLM reports `stop_reason`; SGLang reports `matched_stop`.
-fn choice_stop_sequence(rest: &Value) -> Option<String> {
+/// The stop sequence an engine reports on a buffered or streamed choice, if any:
+/// vLLM uses `stop_reason`; SGLang uses `matched_stop`. Integers (stop token ids)
+/// and empty strings are not stop sequences.
+pub(crate) fn choice_stop_sequence(rest: &Value) -> Option<String> {
 	["stop_reason", "matched_stop"]
 		.into_iter()
 		.filter_map(|field| rest.get(field).and_then(Value::as_str))

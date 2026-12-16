@@ -1,6 +1,6 @@
 use agent_core::strng;
+use serde_json::Value;
 
-use super::stop_reason;
 use crate::AIError;
 use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, Speed, ToolArguments, Usage};
@@ -38,11 +38,25 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 			id,
 			model,
 			parts,
-			stop_reason: stop_reason(choice.finish_reason, &choice.rest),
+			stop_reason: read_stop_reason(choice.finish_reason, &choice.rest),
 			speed,
 			service_tier,
 			usage: usage.as_ref().map(Usage::from),
 		})
+	}
+}
+
+fn read_stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> ir::StopReason {
+	match reason {
+		Some(completions::FinishReason::Length) => ir::StopReason::Length,
+		Some(completions::FinishReason::ContentFilter) => ir::StopReason::ContentFilter,
+		Some(completions::FinishReason::ToolCalls | completions::FinishReason::FunctionCall) | None => {
+			ir::StopReason::Completed
+		},
+		Some(completions::FinishReason::Stop) => super::choice_stop_sequence(rest)
+			.map_or(ir::StopReason::Completed, |sequence| {
+				ir::StopReason::StopSequence(Some(sequence))
+			}),
 	}
 }
 
