@@ -431,7 +431,7 @@ async fn legacy_key_hash_usage_is_moved_once_across_proxies() {
 			.initialize(DatabasePool::Postgres(postgres.pool(&database, 2).await))
 			.await
 			.unwrap();
-		policy.register(&authentication, true).unwrap();
+		policy.register(&authentication.users, true).unwrap();
 		policy
 	};
 

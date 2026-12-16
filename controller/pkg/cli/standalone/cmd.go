@@ -24,9 +24,10 @@ import (
 const defaultAddress = "http://localhost:15000"
 
 // kinds is in dependency order; apply writes kinds in this order so that references
-// (e.g. a model's provider, or API keys requiring llm.policy/apiKey) already exist.
+// (e.g. a model's provider, or llm.apiKey requiring llm.policy/apiKey) already exist.
 var kinds = []string{
 	"modelCatalog",
+	"identity.apiKey",
 	"llm.provider",
 	"llm.model",
 	"llm.virtualModel",
@@ -555,7 +556,7 @@ func printResources(w io.Writer, result resourceList, output string) error {
 // identifiedByID reports whether a kind's ID is not derived from its value. Updates to these
 // must target the existing ID; the kind-level PUT would create a new API key.
 func identifiedByID(kind string) bool {
-	return kind == "llm.apiKey" || strings.HasSuffix(kind, ".policy")
+	return kind == "llm.apiKey" || kind == "identity.apiKey" || strings.HasSuffix(kind, ".policy")
 }
 
 func requireKind(input string, allowAll bool) (string, error) {
@@ -627,7 +628,7 @@ func resourceName(r resource) string {
 		if value.ID != "" {
 			return value.ID
 		}
-		// llm.apiKey resources keep their name in metadata.
+		// API key resources keep their name in metadata.
 		if value.Metadata.Name != "" {
 			return value.Metadata.Name
 		}

@@ -21,7 +21,7 @@ import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } 
 import { validateGatewayConfig } from '@/configValidation';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
 import { trafficGatewayMap } from '@/traffic';
-import type { CorsPolicy, GatewayConfig } from '@/types';
+import type { CorsPolicy, GatewayConfig, VirtualApiKey } from '@/types';
 
 let hybridFileWriteOverride = false;
 
@@ -131,6 +131,7 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', options);
 	const providerQuery = useConfigResourcesByKind('llm.provider', options);
 	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', options);
+	const globalApiKeyQuery = useConfigResourcesByKind('identity.apiKey', options);
 	const models = useMemo(
 		() => modelQuery.data?.resources.map(resource => resource.value) ?? [],
 		[modelQuery.data]
@@ -144,10 +145,13 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		[providerQuery.data]
 	);
 	const apiKeys = useMemo(
-		() => apiKeyQuery.data?.resources.map(resource => resource.value) ?? [],
-		[apiKeyQuery.data]
+		(): VirtualApiKey[] =>
+			[...(apiKeyQuery.data?.resources ?? []), ...(globalApiKeyQuery.data?.resources ?? [])].map(
+				resource => resource.value
+			),
+		[apiKeyQuery.data, globalApiKeyQuery.data]
 	);
-	const queries = [modelQuery, virtualModelQuery, providerQuery, apiKeyQuery];
+	const queries = [modelQuery, virtualModelQuery, providerQuery, apiKeyQuery, globalApiKeyQuery];
 	return {
 		models,
 		virtualModels,
