@@ -35,11 +35,7 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_1",
-              "name": "get_weather",
-              "input": {}
-            }
+            "text": "tool call get_weather (id call_1): {}"
           }
         ]
       },
@@ -47,15 +43,7 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_1",
-              "content": [
-                {
-                  "text": "sunny"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_1): sunny"
           },
           {
             "cachePoint": {
@@ -68,13 +56,7 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_2",
-              "name": "shell",
-              "input": {
-                "input": "ls"
-              }
-            }
+            "text": "tool call shell (id call_2): {\"input\":\"ls\"}"
           }
         ]
       },
@@ -82,15 +64,7 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_2",
-              "content": [
-                {
-                  "text": "notes.txt"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_2): notes.txt"
           },
           {
             "cachePoint": {
@@ -102,21 +76,6 @@ info:
     ],
     "inferenceConfig": {
       "maxTokens": 4096
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "parsed": {

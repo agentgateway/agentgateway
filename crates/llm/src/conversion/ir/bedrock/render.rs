@@ -192,7 +192,7 @@ impl WriteFromIr<ir::Request> for bedrock::ConverseRequest {
 			performance_config: None,
 			service_tier,
 		};
-		ensure_tool_config_for_history(&mut request);
+		flatten_tool_history_without_tools(&mut request);
 		Ok(request)
 	}
 }
@@ -1065,8 +1065,9 @@ fn sanitize_doc_name(filename: Option<&str>) -> String {
 	}
 }
 
-/// Bedrock requires `toolConfig` for tool history, so use a placeholder tool.
-fn ensure_tool_config_for_history(req: &mut bedrock::ConverseRequest) {
+/// Bedrock requires `toolConfig` for toolUse/toolResult history. Without tools, render the
+/// tool history as text so the model cannot call a tool the client never defined.
+pub(super) fn flatten_tool_history_without_tools(req: &mut bedrock::ConverseRequest) {
 	if req.tool_config.is_some() {
 		return;
 	}
@@ -1078,17 +1079,45 @@ fn ensure_tool_config_for_history(req: &mut bedrock::ConverseRequest) {
 			)
 		})
 	});
-	if has_tool_blocks {
-		req.tool_config = Some(bedrock::ToolConfiguration {
-			tools: vec![bedrock::Tool::ToolSpec(bedrock::ToolSpecification {
-				name: "agentgateway_dummy_do_not_call".to_string(),
-				description: None,
-				input_schema: Some(bedrock::ToolInputSchema::Json(
-					serde_json::json!({ "type": "object" }),
-				)),
-			})],
-			tool_choice: None,
-		});
+	if !has_tool_blocks {
+		return;
+	}
+	for message in &mut req.messages {
+		let mut content = Vec::with_capacity(message.content.len());
+		for block in message.content.drain(..) {
+			match block {
+				bedrock::ContentBlock::ToolUse(tool_use) => {
+					content.push(bedrock::ContentBlock::Text(format!(
+						"tool call {} (id {}): {}",
+						tool_use.name, tool_use.tool_use_id, tool_use.input
+					)));
+				},
+				bedrock::ContentBlock::ToolResult(tool_result) => {
+					let mut text = format!("tool result (id {})", tool_result.tool_use_id);
+					if tool_result.status == Some(bedrock::ToolResultStatus::Error) {
+						text.push_str(" (error)");
+					}
+					let mut body = Vec::new();
+					let mut images = Vec::new();
+					for part in tool_result.content {
+						match part {
+							bedrock::ToolResultContentBlock::Text(part) => body.push(part),
+							bedrock::ToolResultContentBlock::Json(part)
+							| bedrock::ToolResultContentBlock::Video(part) => body.push(part.to_string()),
+							bedrock::ToolResultContentBlock::Image(image) => images.push(image),
+						}
+					}
+					if !body.is_empty() {
+						text.push_str(": ");
+						text.push_str(&body.join("\n"));
+					}
+					content.push(bedrock::ContentBlock::Text(text));
+					content.extend(images.into_iter().map(bedrock::ContentBlock::Image));
+				},
+				other => content.push(other),
+			}
+		}
+		message.content = content;
 	}
 }
 

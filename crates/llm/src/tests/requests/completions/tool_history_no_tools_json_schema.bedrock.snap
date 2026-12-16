@@ -1,0 +1,110 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/tool_history_no_tools_json_schema.json
+info:
+  model: "anthropic.claude-sonnet-4-20250514-v1:0"
+  max_tokens: 1024
+  messages:
+    - role: user
+      content: What is the weather in Seattle?
+    - role: assistant
+      content: ~
+      tool_calls:
+        - id: call_1
+          type: function
+          function:
+            name: get_weather
+            arguments: "{\"location\":\"Seattle\"}"
+    - role: tool
+      tool_call_id: call_1
+      content: rain
+    - role: user
+      content: Summarize the answer.
+  response_format:
+    type: json_schema
+    json_schema:
+      name: answer
+      schema:
+        type: object
+        properties:
+          summary:
+            type: string
+        required:
+          - summary
+        additionalProperties: false
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "What is the weather in Seattle?"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "text": "tool call get_weather (id call_1): {\"location\":\"Seattle\"}"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "tool result (id call_1): rain"
+          },
+          {
+            "text": "Summarize the answer."
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 1024
+    },
+    "outputConfig": {
+      "textFormat": {
+        "type": "json_schema",
+        "structure": {
+          "jsonSchema": {
+            "schema": "{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"}},\"required\":[\"summary\"],\"additionalProperties\":false}",
+            "name": "answer"
+          }
+        }
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "anthropic.claude-sonnet-4-20250514-v1:0",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "What is the weather in Seattle?"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "tool",
+        "content": "rain"
+      },
+      {
+        "role": "user",
+        "content": "Summarize the answer."
+      }
+    ]
+  }
+}

@@ -30,11 +30,7 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_1",
-              "name": "mcp_long_namespace_long_namespace_long_namespace_long_nam_d28b84",
-              "input": {}
-            }
+            "text": "tool call mcp_long_namespace_long_namespace_long_namespace_long_nam_d28b84 (id call_1): {}"
           }
         ]
       },
@@ -42,36 +38,13 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_1",
-              "content": [
-                {
-                  "text": "2"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_1): 2"
           }
         ]
       }
     ],
     "inferenceConfig": {
       "maxTokens": 4096
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "parsed": {
