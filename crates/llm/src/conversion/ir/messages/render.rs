@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 use crate::AIError;
 use crate::conversion::ir::{
 	self, CacheMark, Document, DropPath, Drops, Effort, File, ImageDetail, Instructions, Item,
-	ItemKind, Location, Part, Reasoning, ReasoningMode, Side, Source, TextPart, Tool, ToolChoice,
-	ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
+	ItemKind, Location, Part, Reasoning, ReasoningMode, RequestField, Side, Source, TextPart, Tool,
+	ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
 };
 use crate::conversion::{self, GeminiThoughtSignature};
 use crate::model_catalog::{self, Catalog};
@@ -501,10 +501,10 @@ impl Writer<'_> {
 	fn tool_choice(
 		&mut self,
 		choice: Option<ToolChoice>,
-		parallel_tool_calls: Option<bool>,
+		parallel_tool_calls: Option<RequestField<bool>>,
 		has_tools: bool,
 	) -> Option<messages::ToolChoice> {
-		let disable_parallel_tool_use = parallel_tool_calls.map(|parallel| !parallel);
+		let disable_parallel_tool_use = parallel_tool_calls.map(|parallel| !parallel.value);
 		Some(match choice {
 			Some(ToolChoice::Auto) => messages::ToolChoice::Auto {
 				disable_parallel_tool_use,
@@ -521,8 +521,8 @@ impl Writer<'_> {
 				disable_parallel_tool_use,
 			},
 			Some(ToolChoice::None) | None => {
-				if parallel_tool_calls.is_some() {
-					self.dropped.unsupported("parallel_tool_calls");
+				if let Some(parallel_tool_calls) = parallel_tool_calls {
+					self.dropped.unsupported(parallel_tool_calls.path);
 				}
 				return choice.map(|_| messages::ToolChoice::None {});
 			},

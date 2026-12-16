@@ -136,7 +136,8 @@ impl ReadIntoIr<ir::Request> for completions::Request {
 			output_format: response_format.and_then(read_output_format),
 			tools,
 			tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
-			parallel_tool_calls,
+			parallel_tool_calls: parallel_tool_calls
+				.map(|allowed| RequestField::new(allowed, "parallel_tool_calls")),
 			user_id: user,
 			metadata: BTreeMap::new(),
 			cache: None,

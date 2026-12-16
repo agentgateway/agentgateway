@@ -229,6 +229,7 @@ fn records_responses_to_completions_request_drops() {
 		"store": true,
 		"text": {"format": {"type": "text"}, "verbosity": "low"},
 		"tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": []},
+		"parallel_tool_calls": false,
 		"input": [
 			{
 				"type": "message",
@@ -267,6 +268,7 @@ fn records_responses_to_completions_request_drops() {
 			("text.verbosity", DropReason::Unread),
 			("tool_choice", DropReason::Unread),
 			("input[3].content[1]", DropReason::Unsupported),
+			("parallel_tool_calls", DropReason::Unsupported),
 		]
 	);
 }
@@ -448,7 +450,10 @@ fn parallel_tool_calls(#[case] disable: Option<bool>, #[case] expected: Option<b
 	let read = (&request)
 		.into_ir(&mut ir::Drops::new(false))
 		.expect("reads");
-	assert_eq!(read.parallel_tool_calls, expected);
+	assert_eq!(
+		read.parallel_tool_calls,
+		expected.map(|allowed| ir::RequestField::new(allowed, "tool_choice.disable_parallel_tool_use"))
+	);
 	let wire = serde_json::to_value(from_messages::translate_request(&request).expect("translates"))
 		.expect("responses request serializes");
 	assert_eq!(wire["tool_choice"], json!("auto"));

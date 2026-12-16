@@ -105,8 +105,8 @@ impl WriteFromIr<ir::Request> for bedrock::ConverseRequest {
 		} else {
 			writer.tool_choice(tool_choice)
 		};
-		if parallel_tool_calls.is_some() {
-			writer.dropped.unsupported("parallel_tool_calls");
+		if let Some(parallel_tool_calls) = parallel_tool_calls {
+			writer.dropped.unsupported(parallel_tool_calls.path);
 		}
 
 		let mut system = writer.system(instructions);

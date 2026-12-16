@@ -95,7 +95,7 @@ impl WriteFromIr<ir::Request> for PassthroughRequest {
 		if let Some(parallel_tool_calls) = parallel_tool_calls {
 			rest.insert(
 				"parallel_tool_calls".to_string(),
-				Value::Bool(parallel_tool_calls),
+				Value::Bool(parallel_tool_calls.value),
 			);
 		}
 		if let Some(speed) = speed {

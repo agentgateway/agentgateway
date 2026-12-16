@@ -27,7 +27,7 @@ pub struct Request {
 	pub metadata: BTreeMap<String, String>,
 	pub tools: Vec<Tool>,
 	pub tool_choice: Option<ToolChoice>,
-	pub parallel_tool_calls: Option<bool>,
+	pub parallel_tool_calls: Option<RequestField<bool>>,
 	/// Request-wide automatic cache mark.
 	pub cache: Option<CacheMark>,
 }

@@ -139,7 +139,8 @@ impl ReadIntoIr<ir::Request> for responses::CreateResponse {
 			metadata: metadata.map_or_default(BTreeMap::from_iter),
 			tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
 			tools,
-			parallel_tool_calls,
+			parallel_tool_calls: parallel_tool_calls
+				.map(|allowed| RequestField::new(allowed, "parallel_tool_calls")),
 			cache: None,
 			speed: service_tier.as_ref().and_then(super::read_speed),
 			service_tier: service_tier.as_ref().map(enum_name),

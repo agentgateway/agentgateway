@@ -82,7 +82,10 @@ fn records_messages_request_drops() {
 			("messages[1].content[1]", DropReason::Unsupported),
 			("tools[0].strict", DropReason::Unsupported),
 			("thinking.display", DropReason::Unsupported),
-			("parallel_tool_calls", DropReason::Unsupported),
+			(
+				"tool_choice.disable_parallel_tool_use",
+				DropReason::Unsupported
+			),
 			("user", DropReason::Unsupported),
 		]
 	);

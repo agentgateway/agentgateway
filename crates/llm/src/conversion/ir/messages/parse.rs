@@ -346,7 +346,7 @@ fn read_reasoning(
 }
 
 /// Messages asks whether to disable parallel calls; the model keeps whether to allow them.
-fn read_tool_choice(choice: messages::ToolChoice) -> (ToolChoice, Option<bool>) {
+fn read_tool_choice(choice: messages::ToolChoice) -> (ToolChoice, Option<RequestField<bool>>) {
 	let (choice, disable_parallel_tool_use) = match choice {
 		messages::ToolChoice::Auto {
 			disable_parallel_tool_use,
@@ -360,7 +360,9 @@ fn read_tool_choice(choice: messages::ToolChoice) -> (ToolChoice, Option<bool>) 
 		} => (ToolChoice::Tool(name), disable_parallel_tool_use),
 		messages::ToolChoice::None {} => (ToolChoice::None, None),
 	};
-	(choice, disable_parallel_tool_use.map(|disable| !disable))
+	let parallel_tool_calls = disable_parallel_tool_use
+		.map(|disable| RequestField::new(!disable, "tool_choice.disable_parallel_tool_use"));
+	(choice, parallel_tool_calls)
 }
 
 fn push_message(

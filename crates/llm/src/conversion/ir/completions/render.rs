@@ -88,14 +88,15 @@ impl WriteFromIr<ir::Request> for completions::Request {
 				},
 				choice => choice,
 			};
-			if parallel_tool_calls.is_some() {
-				writer
-					.dropped
-					.unsupported("tool_choice.disable_parallel_tool_use");
+			if let Some(parallel_tool_calls) = parallel_tool_calls {
+				writer.dropped.unsupported(parallel_tool_calls.path);
 			}
 			(tool_choice, None)
 		} else {
-			(tool_choice, parallel_tool_calls)
+			(
+				tool_choice,
+				parallel_tool_calls.map(|parallel| parallel.value),
+			)
 		};
 
 		if top_k.is_some() {

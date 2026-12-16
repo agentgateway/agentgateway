@@ -45,7 +45,7 @@ info:
   "translation": {
     "unsupported": [
       "tool_choice",
-      "tool_choice.disable_parallel_tool_use"
+      "parallel_tool_calls"
     ]
   }
 }

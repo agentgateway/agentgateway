@@ -91,8 +91,8 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 			None => writer.thinking_config(&model, reasoning),
 		};
 
-		if parallel_tool_calls.is_some() {
-			writer.dropped.unsupported("parallel_tool_calls");
+		if let Some(parallel_tool_calls) = parallel_tool_calls {
+			writer.dropped.unsupported(parallel_tool_calls.path);
 		}
 		if cache.is_some() {
 			writer.dropped.unsupported("cache_control");
