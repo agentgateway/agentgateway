@@ -1527,9 +1527,9 @@ pub mod from_responses {
 		// for models that take an effort, and picks the fallback where neither is given.
 		if let Some(tokens) = explicit_thinking_budget {
 			let effort = request.reasoning.effort.as_ref();
-			request.reasoning.mode = Some(ir::ReasoningField::new(
+			request.reasoning.mode = Some(ir::RequestField::new(
 				ir::ReasoningMode::Budget {
-					tokens: ir::ReasoningField::new(tokens, "thinking_budget_tokens"),
+					tokens: ir::RequestField::new(tokens, "thinking_budget_tokens"),
 					fallback_effort: effort.map_or_else(
 						|| crate::types::anthropic_effort_for_thinking_budget(tokens).into(),
 						|effort| effort.value,
@@ -2317,7 +2317,7 @@ pub(super) mod helpers {
 		model: &str,
 		catalog: crate::model_catalog::Catalog<'_>,
 	) {
-		let Some(ir::ReasoningField {
+		let Some(ir::RequestField {
 			value: ir::ReasoningMode::Budget { .. },
 			..
 		}) = request.reasoning.mode

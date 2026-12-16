@@ -8,7 +8,7 @@ use crate::AIError;
 use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, File, Instructions, Item, ItemKind, Location, OutputFormat,
-	Part, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, Role, Source, TextPart, Tool,
+	Part, ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source, TextPart, Tool,
 	ToolChoice, ToolResultContent, ToolResultPart,
 };
 use crate::types::responses::typed as responses;
@@ -534,11 +534,11 @@ impl Reader<'_> {
 		};
 		let effort = self
 			.read_effort(effort)
-			.map(|effort| ReasoningField::new(effort, "reasoning.effort"));
+			.map(|effort| RequestField::new(effort, "reasoning.effort"));
 		Reasoning {
 			mode: effort
 				.as_ref()
-				.map(|effort| ReasoningField::new(ReasoningMode::Effort, effort.path)),
+				.map(|effort| RequestField::new(ReasoningMode::Effort, effort.path)),
 			effort,
 			display,
 		}

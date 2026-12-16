@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{
 	self, CacheMark, Drops, File, ImageDetail, Instructions, Item, ItemKind, Location, OutputFormat,
-	Part, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, Role, Source, Tool, ToolChoice,
+	Part, ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source, Tool, ToolChoice,
 	ToolResultContent, ToolResultPart,
 };
 use crate::types::completions::typed as completions;
@@ -516,12 +516,12 @@ fn read_reasoning(
 	effort: Option<completions::ReasoningEffort>,
 	budget_tokens: Option<u64>,
 ) -> Reasoning {
-	let effort = effort.map(|effort| ReasoningField::new(effort.into(), "reasoning_effort"));
+	let effort = effort.map(|effort| RequestField::new(effort.into(), "reasoning_effort"));
 	match (budget_tokens, effort) {
 		(Some(tokens), effort) => Reasoning {
-			mode: Some(ReasoningField::new(
+			mode: Some(RequestField::new(
 				ReasoningMode::Budget {
-					tokens: ReasoningField::new(tokens, "thinking_budget_tokens"),
+					tokens: RequestField::new(tokens, "thinking_budget_tokens"),
 					fallback_effort: effort.as_ref().map_or_else(
 						|| types::anthropic_effort_for_thinking_budget(tokens).into(),
 						|effort| effort.value,
@@ -533,7 +533,7 @@ fn read_reasoning(
 			display: None,
 		},
 		(None, Some(effort)) => Reasoning {
-			mode: Some(ReasoningField::new(ReasoningMode::Effort, effort.path)),
+			mode: Some(RequestField::new(ReasoningMode::Effort, effort.path)),
 			effort: Some(effort),
 			display: None,
 		},

@@ -2,13 +2,13 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::conversion::ir::{
-	DropReason, Drops, Effort, ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, WriteFromIr,
+	DropReason, Drops, Effort, ReadIntoIr, Reasoning, ReasoningMode, RequestField, WriteFromIr,
 };
 use crate::{AIError, InputFormat, types};
 
-const BUDGET: ReasoningField<ReasoningMode> = ReasoningField::new(
+const BUDGET: RequestField<ReasoningMode> = RequestField::new(
 	ReasoningMode::Budget {
-		tokens: ReasoningField::new(1024, "thinking.budget_tokens"),
+		tokens: RequestField::new(1024, "thinking.budget_tokens"),
 		fallback_effort: Effort::Low,
 	},
 	"thinking",
@@ -73,15 +73,15 @@ fn skips_misplaced_blocks(#[case] role: &str, #[case] block: Value) {
 	}),
 	Reasoning {
 		mode: Some(BUDGET),
-		effort: Some(ReasoningField::new(Effort::Max, "output_config.effort")),
-		display: Some(ReasoningField::new("summarized".to_string(), "thinking.display")),
+		effort: Some(RequestField::new(Effort::Max, "output_config.effort")),
+		display: Some(RequestField::new("summarized".to_string(), "thinking.display")),
 	}
 )]
 #[case::effort_only(
 	json!({"output_config": {"effort": "medium"}}),
 	Reasoning {
 		mode: None,
-		effort: Some(ReasoningField::new(Effort::Medium, "output_config.effort")),
+		effort: Some(RequestField::new(Effort::Medium, "output_config.effort")),
 		display: None,
 	}
 )]

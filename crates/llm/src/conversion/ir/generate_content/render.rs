@@ -8,7 +8,7 @@ use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::completions::parse_data_url;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, File, Instructions, Item, ItemKind, Location,
-	OutputFormat, Part, Reasoning, ReasoningField, ReasoningMode, Side, Source, TextPart, Tool,
+	OutputFormat, Part, Reasoning, ReasoningMode, RequestField, Side, Source, TextPart, Tool,
 	ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
 };
 use crate::types::generate_content::typed as generate_content;
@@ -578,22 +578,22 @@ impl Writer<'_> {
 		let family = ThinkingFamily::of(model);
 		let effort = match mode {
 			None
-			| Some(ReasoningField {
+			| Some(RequestField {
 				value: ReasoningMode::Effort,
 				..
 			}) => effort?,
 			// Gemini cannot limit thinking to between tool calls, so that mode turns it off.
-			Some(ReasoningField {
+			Some(RequestField {
 				value: ReasoningMode::Off | ReasoningMode::BetweenTools,
 				path,
 			}) => {
 				if let Some(effort) = effort {
 					self.dropped.unsupported(effort.path);
 				}
-				ReasoningField::new(Effort::None, path)
+				RequestField::new(Effort::None, path)
 			},
 			// Dynamic thinking is the default on level models and budget -1 on budget models.
-			Some(ReasoningField {
+			Some(RequestField {
 				value: ReasoningMode::Adaptive,
 				..
 			}) => match effort {
@@ -601,7 +601,7 @@ impl Writer<'_> {
 				None if family == ThinkingFamily::Budget => return Some(thinking(None, Some(-1))),
 				None => return Some(thinking(None, None)),
 			},
-			Some(ReasoningField {
+			Some(RequestField {
 				value: ReasoningMode::Budget {
 					tokens,
 					fallback_effort,
@@ -618,7 +618,7 @@ impl Writer<'_> {
 				if effort.is_some() {
 					self.dropped.unsupported(tokens.path);
 				}
-				effort.unwrap_or_else(|| ReasoningField::new(fallback_effort, tokens.path))
+				effort.unwrap_or_else(|| RequestField::new(fallback_effort, tokens.path))
 			},
 		};
 		let config = match family {

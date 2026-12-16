@@ -5,7 +5,7 @@ use agent_core::strng;
 use crate::AIError;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, File, Instructions, Item, ItemKind, Location, Part,
-	Reasoning, ReasoningField, ReasoningMode, Role, Side, Source, TextPart, Tool, ToolChoice,
+	Reasoning, ReasoningMode, RequestField, Role, Side, Source, TextPart, Tool, ToolChoice,
 	ToolResultContent, ToolResultPart, Turn, WriteFromIr, base64_data_url, keep_cache, turns,
 };
 use crate::conversion::{self, GeminiThoughtSignature, supports_prompt_cache_breakpoint};
@@ -705,7 +705,7 @@ impl Writer<'_> {
 		&mut self,
 		model: &str,
 		reasoning: Reasoning,
-	) -> Option<ReasoningField<Effort>> {
+	) -> Option<RequestField<Effort>> {
 		let Reasoning {
 			mode,
 			effort,
@@ -713,11 +713,11 @@ impl Writer<'_> {
 		} = reasoning;
 		let rendered = match &mode {
 			None
-			| Some(ReasoningField {
+			| Some(RequestField {
 				value: ReasoningMode::Effort,
 				..
 			}) => effort,
-			Some(ReasoningField {
+			Some(RequestField {
 				value: ReasoningMode::Off | ReasoningMode::BetweenTools,
 				..
 			}) => {
@@ -726,11 +726,11 @@ impl Writer<'_> {
 				}
 				return None;
 			},
-			Some(ReasoningField {
+			Some(RequestField {
 				value: ReasoningMode::Adaptive,
 				path,
-			}) => Some(effort.unwrap_or_else(|| ReasoningField::new(Effort::High, path))),
-			Some(ReasoningField {
+			}) => Some(effort.unwrap_or_else(|| RequestField::new(Effort::High, path))),
+			Some(RequestField {
 				value: ReasoningMode::Budget {
 					tokens,
 					fallback_effort,
@@ -740,7 +740,7 @@ impl Writer<'_> {
 				if effort.is_some() {
 					self.dropped.unsupported(tokens.path);
 				}
-				Some(effort.unwrap_or_else(|| ReasoningField::new(*fallback_effort, tokens.path)))
+				Some(effort.unwrap_or_else(|| RequestField::new(*fallback_effort, tokens.path)))
 			},
 		};
 		if !self.keep_reasoning_effort && !conversion::supports_reasoning_effort(model) {

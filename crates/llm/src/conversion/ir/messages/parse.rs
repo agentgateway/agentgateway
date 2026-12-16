@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Instructions, Item, ItemKind, Location, OutputFormat, Part,
-	ReadIntoIr, Reasoning, ReasoningField, ReasoningMode, Role, Source, Speed, TextPart, Tool,
+	ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source, Speed, TextPart, Tool,
 	ToolChoice, ToolResultContent, ToolResultPart,
 };
 use crate::types::anthropic_effort_for_thinking_budget;
@@ -332,16 +332,16 @@ fn read_reasoning(
 			display,
 		}) => (
 			Some(ReasoningMode::Budget {
-				tokens: ReasoningField::new(budget_tokens, "thinking.budget_tokens"),
+				tokens: RequestField::new(budget_tokens, "thinking.budget_tokens"),
 				fallback_effort: anthropic_effort_for_thinking_budget(budget_tokens).into(),
 			}),
 			display,
 		),
 	};
 	Reasoning {
-		mode: mode.map(|mode| ReasoningField::new(mode, "thinking")),
-		effort: effort.map(|effort| ReasoningField::new(effort.into(), "output_config.effort")),
-		display: display.map(|display| ReasoningField::new(display, "thinking.display")),
+		mode: mode.map(|mode| RequestField::new(mode, "thinking")),
+		effort: effort.map(|effort| RequestField::new(effort.into(), "output_config.effort")),
+		display: display.map(|display| RequestField::new(display, "thinking.display")),
 	}
 }
 

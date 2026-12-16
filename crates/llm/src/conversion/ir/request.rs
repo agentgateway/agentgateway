@@ -296,21 +296,21 @@ pub enum Source {
 /// Reasoning controls as the client gave them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reasoning {
-	pub mode: Option<ReasoningField<ReasoningMode>>,
+	pub mode: Option<RequestField<ReasoningMode>>,
 	/// Never derived from a budget.
-	pub effort: Option<ReasoningField<Effort>>,
+	pub effort: Option<RequestField<Effort>>,
 	/// How the client wants reasoning shown, such as `summarized`.
-	pub display: Option<ReasoningField<String>>,
+	pub display: Option<RequestField<String>>,
 }
 
-/// A reasoning setting and its location in the client's request.
+/// A setting and where the client's request put it, so a drop names the field the client sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReasoningField<T> {
+pub struct RequestField<T> {
 	pub value: T,
 	pub path: &'static str,
 }
 
-impl<T> ReasoningField<T> {
+impl<T> RequestField<T> {
 	pub const fn new(value: T, path: &'static str) -> Self {
 		Self { value, path }
 	}
@@ -328,7 +328,7 @@ pub enum ReasoningMode {
 	/// such as adaptive thinking or a token budget. Effort without a mode is only output effort.
 	Effort,
 	Budget {
-		tokens: ReasoningField<u64>,
+		tokens: RequestField<u64>,
 		/// For destinations that take an effort instead of a budget.
 		fallback_effort: Effort,
 	},
