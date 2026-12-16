@@ -206,6 +206,7 @@ mod requests {
 			"multi-turn-tools",
 			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
 		),
+		("tool_history_no_tools_json_schema", &[BEDROCK]),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
 		(
 			"generation-config",

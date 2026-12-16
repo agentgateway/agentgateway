@@ -44,21 +44,10 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_iMGPsr4Xx1u0G5sOzFsTCbQU",
-              "name": "get_weather",
-              "input": {
-                "format": "celsius",
-                "location": "Columbus, OH"
-              }
-            }
+            "text": "tool call get_weather (id call_iMGPsr4Xx1u0G5sOzFsTCbQU): {\"format\":\"celsius\",\"location\":\"Columbus, OH\"}"
           },
           {
-            "toolUse": {
-              "toolUseId": "call_5rQmXtLpZ9wKvNbJhGyDsFcE",
-              "name": "get_time",
-              "input": {}
-            }
+            "text": "tool call get_time (id call_5rQmXtLpZ9wKvNbJhGyDsFcE): {}"
           }
         ]
       },
@@ -66,47 +55,16 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_iMGPsr4Xx1u0G5sOzFsTCbQU",
-              "content": [
-                {
-                  "text": "{ \"temperature\": 15, \"condition\": \"Cloudy\" }"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_iMGPsr4Xx1u0G5sOzFsTCbQU): { \"temperature\": 15, \"condition\": \"Cloudy\" }"
           },
           {
-            "toolResult": {
-              "toolUseId": "call_5rQmXtLpZ9wKvNbJhGyDsFcE",
-              "content": [
-                {
-                  "text": "{ \"time\": \"2026-08-12T12:00:00Z\" }"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_5rQmXtLpZ9wKvNbJhGyDsFcE): { \"time\": \"2026-08-12T12:00:00Z\" }"
           }
         ]
       }
     ],
     "inferenceConfig": {
       "maxTokens": 4096
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "parsed": {
