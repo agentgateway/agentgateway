@@ -3117,7 +3117,8 @@ fn run_apply_regex_scoped(
 			(action, serde_json::to_value(&req).unwrap())
 		},
 		ChatFmt::Gemini => {
-			let mut req: crate::llm::types::gemini::Request = serde_json::from_value(input).unwrap();
+			let mut req: crate::llm::types::generate_content::RequestWithContext =
+				serde_json::from_value(input).unwrap();
 			let action = Policy::apply_regex(&mut req, &rules, &rejection, &scope).unwrap();
 			(action, req.to_value().unwrap())
 		},
@@ -3156,7 +3157,8 @@ fn run_apply_regex_response(
 			(action, serde_json::to_value(&resp).unwrap())
 		},
 		ChatFmt::Gemini => {
-			let mut resp: crate::llm::types::gemini::Response = serde_json::from_value(input).unwrap();
+			let mut resp: crate::llm::types::generate_content::Response =
+				serde_json::from_value(input).unwrap();
 			let action = Policy::apply_regex_response(&mut resp, &rules, &rejection, &scope).unwrap();
 			(action, serde_json::to_value(&resp.0).unwrap())
 		},
@@ -4803,7 +4805,7 @@ mod webhook_mask {
 
 	use super::*;
 	use crate::llm::SimpleChatCompletionMessage;
-	use crate::llm::types::{completions, gemini, messages, responses};
+	use crate::llm::types::{completions, generate_content, messages, responses};
 
 	fn request<R: DeserializeOwned>(body: Value) -> R {
 		serde_json::from_value(body).unwrap()
@@ -5064,7 +5066,7 @@ mod webhook_mask {
 
 	#[test]
 	fn keeps_gemini_function_parts() {
-		let mut req: gemini::Request = request(gemini_tool_history());
+		let mut req: generate_content::RequestWithContext = request(gemini_tool_history());
 		apply_mask(&mut req, &[(2, "my ssn is ***")]);
 		assert_eq!(
 			req.to_value().unwrap(),
@@ -5079,7 +5081,7 @@ mod webhook_mask {
 	// Vertex rejects {"text":""}, so a turn masked away loses its text part
 	#[test]
 	fn gemini_turn_masked_away_drops_text_part() {
-		let mut req: gemini::Request = request(gemini_tool_history());
+		let mut req: generate_content::RequestWithContext = request(gemini_tool_history());
 		apply_mask(&mut req, &[(2, "")]);
 		assert_eq!(
 			req.to_value().unwrap()["contents"][2]["parts"],
@@ -5090,7 +5092,7 @@ mod webhook_mask {
 	// the signed part isn't visited, so patching only the other part would forward the ssn
 	#[test]
 	fn signed_text_is_not_forwarded() {
-		let mut req: gemini::Request = request(json!({
+		let mut req: generate_content::RequestWithContext = request(json!({
 			"contents": [{"role": "model", "parts": [
 				{"text": "my ssn is 123", "thoughtSignature": "sig"},
 				{"text": "thanks"},

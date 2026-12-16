@@ -483,23 +483,37 @@ fn thought_signature_round_trips_through_tool_call_id() {
 	);
 }
 
-#[test]
-fn thought_signatures_stay_with_calls_that_share_a_base_id() {
+#[rstest::rstest]
+#[case::both_signed("a__thought__first", Some("first"))]
+#[case::only_second_signed("a", None)]
+fn thought_signatures_stay_with_calls_that_share_a_base_id(
+	#[case] first_id: &str,
+	#[case] first_signature: Option<&str>,
+) {
 	let g = to_gemini(json!({
 		"model": "gemini-3-pro",
 		"messages": [
 			{ "role": "user", "content": "x" },
 			{ "role": "assistant", "content": null, "tool_calls": [
-				{ "id": "a__thought__first", "type": "function",
+				{ "id": first_id, "type": "function",
 					"function": { "name": "one", "arguments": "{}" } },
 				{ "id": "a__thought__second", "type": "function",
 					"function": { "name": "two", "arguments": "{}" } }
 			]},
+			{ "role": "tool", "tool_call_id": "a__thought__second", "content": "second result" },
+			{ "role": "tool", "tool_call_id": first_id, "content": "first result" }
 		]
 	}));
 	let parts = &g["contents"][1]["parts"];
-	assert_eq!(parts[0]["thoughtSignature"], "first");
+	assert_eq!(parts[0]["thoughtSignature"].as_str(), first_signature);
 	assert_eq!(parts[1]["thoughtSignature"], "second");
+	assert_eq!(
+		g["contents"][2]["parts"],
+		json!([
+			{"functionResponse": {"name": "one", "response": {"content": "first result"}}},
+			{"functionResponse": {"name": "two", "response": {"content": "second result"}}}
+		])
+	);
 }
 
 #[test]
@@ -1271,7 +1285,7 @@ fn reply_keeps_reported_total_tokens() {
 /// Feed one Gemini stream chunk through the per-stream translator and return the
 /// emitted OpenAI chunk as JSON (`None` when the chunk produces nothing).
 fn stream_chunk(state: &mut to_completions::StreamState, v: Value) -> Option<Value> {
-	let chunk: vg::GenerateContentResponse =
+	let chunk: generate_content::GenerateContentResponse =
 		serde_json::from_value(v).expect("valid gemini stream chunk");
 	state
 		.translate(&chunk)
@@ -1463,7 +1477,7 @@ mod passthrough {
 	fn captured_info() -> Arc<Mutex<LLMInfo>> {
 		Arc::new(Mutex::new(LLMInfo {
 			request: LLMRequest {
-				input_format: InputFormat::Gemini,
+				input_format: InputFormat::GenerateContent,
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: "gemini-2.5-flash".into(),
 				provider: "gcp.vertex_ai".into(),
@@ -1819,6 +1833,42 @@ fn responses_signed_call_round_trips() {
 	let call = sent_call(&body);
 	assert_eq!(call["functionCall"]["name"], "lookup");
 	assert_eq!(call["thoughtSignature"], "c2lnbmVk");
+}
+
+/// Gemini may sign only one of two calls that share an ID, and the signature must come back on
+/// that call.
+#[test]
+fn responses_signature_stays_on_its_call_when_ids_repeat() {
+	let reply = gemini_response_bytes(json!({
+		"responseId": "resp-1",
+		"candidates": [{
+			"content": { "role": "model", "parts": [
+				{ "functionCall": { "id": "a", "name": "lookup", "args": {} } },
+				{ "functionCall": { "id": "a", "name": "lookup", "args": {} }, "thoughtSignature": "second" }
+			] },
+			"finishReason": "STOP"
+		}]
+	}));
+	let response = to_responses::translate_response(&reply, None).expect("translates");
+	let reply = client_json(response.as_ref());
+	let mut input = vec![json!({ "role": "user", "content": "Run it twice." })];
+	input.extend(reply["output"].as_array().expect("output").iter().cloned());
+	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "1" }));
+	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "2" }));
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"input": input
+	}))
+	.expect("valid responses request");
+	let (body, _) = from_responses::translate(&request).expect("translates");
+	let body: Value = serde_json::from_slice(&body).expect("valid json");
+	let signatures: Vec<_> = body["contents"][1]["parts"]
+		.as_array()
+		.expect("assistant parts")
+		.iter()
+		.map(|part| part.get("thoughtSignature").cloned())
+		.collect();
+	assert_eq!(signatures, [None, Some(json!("second"))]);
 }
 
 #[rstest::rstest]

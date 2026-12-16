@@ -60,7 +60,7 @@ impl Provider {
 				ChatFormat::OpenAIResponses,
 				ChatFormat::AnthropicMessages,
 				ChatFormat::BedrockConverse,
-				ChatFormat::VertexGemini,
+				ChatFormat::GeminiGenerateContent,
 			]
 			.into_iter()
 			.filter(|f| tags.contains(f.tag()))

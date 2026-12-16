@@ -443,8 +443,7 @@ pub mod from_decisions {
 			};
 			return Ok(google::Content::Image { source, resolution });
 		}
-		let Some((mime_type, data)) = super::super::completions::parse_data_url(&image.image_url)
-		else {
+		let Some((mime_type, data)) = crate::conversion::ir::parse_data_url(&image.image_url) else {
 			return Err(AIError::UnsupportedContent);
 		};
 		let source = google::MediaSource::Data {

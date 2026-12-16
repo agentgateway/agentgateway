@@ -200,7 +200,7 @@ pub enum InputFormat {
 	Decisions,
 	SystemOne,
 	/// Native Gemini generateContent body
-	Gemini,
+	GenerateContent,
 	/// Native Gemini countTokens body
 	GeminiCountTokens,
 }
@@ -212,7 +212,7 @@ impl InputFormat {
 			InputFormat::Completions
 				| InputFormat::Messages
 				| InputFormat::Responses
-				| InputFormat::Gemini
+				| InputFormat::GenerateContent
 		)
 	}
 
@@ -223,7 +223,7 @@ impl InputFormat {
 			InputFormat::Responses => true,
 			InputFormat::Decisions => false,
 			InputFormat::SystemOne => false,
-			InputFormat::Gemini => true,
+			InputFormat::GenerateContent => true,
 			InputFormat::Realtime => false,
 			InputFormat::Embeddings => false,
 			InputFormat::CountTokens => false,
@@ -256,7 +256,7 @@ pub enum ChatFormat {
 	OpenAIResponses,
 	AnthropicMessages,
 	BedrockConverse,
-	VertexGemini,
+	GeminiGenerateContent,
 }
 
 impl ChatFormat {
@@ -267,7 +267,7 @@ impl ChatFormat {
 			ChatFormat::OpenAIResponses => tags::OPENAI_RESPONSES,
 			ChatFormat::AnthropicMessages => tags::ANTHROPIC_MESSAGES,
 			ChatFormat::BedrockConverse => tags::BEDROCK_CONVERSE,
-			ChatFormat::VertexGemini => tags::VERTEX_GEMINI,
+			ChatFormat::GeminiGenerateContent => tags::GEMINI_GENERATE_CONTENT,
 		}
 	}
 }
@@ -308,7 +308,7 @@ pub enum ProviderState {
 	AnthropicMessages {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
-	VertexGemini {
+	GeminiGenerateContent {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
 	VertexBatchEmbedContents,
