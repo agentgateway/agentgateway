@@ -2,34 +2,13 @@ use agent_core::prelude::Strng;
 use agent_core::strng;
 use bytes::Bytes;
 
-use crate::types::{ResponseType, vertex_gemini as vg};
+use crate::types::ResponseType;
+use crate::types::generate_content::typed as generate_content;
 use crate::{AIError, logged_response_parsing, types};
 
 #[cfg(test)]
-#[path = "vertex_gemini_tests.rs"]
+#[path = "generate_content_tests.rs"]
 mod tests;
-
-/// Vertex rejects an `id` on functionCall/functionResponse parts and Gemini 3 hard-400s if a functionCall's signature is
-/// not echoed back, but OpenAI clients drop unknown fields while reliably echoing `tool_call_id`.
-/// So the signature rides inside the id as `<base-id>__thought__<signature>`, recovered before the
-/// outbound Vertex request. Split on the first separator: the synthesized base id never contains it.
-const THOUGHT_SIGNATURE_SEPARATOR: &str = "__thought__";
-
-fn split_tool_call_id(raw: &str) -> (&str, Option<&str>) {
-	match raw.split_once(THOUGHT_SIGNATURE_SEPARATOR) {
-		Some((base, sig)) if !sig.is_empty() => (base, Some(sig)),
-		_ => (raw, None),
-	}
-}
-
-/// Embed an optional thoughtSignature into a tool_call id for the client to echo back. A call with
-/// no signature keeps a plain id (no trailing separator), matching faithful passthrough.
-fn join_tool_call_id(base: String, signature: Option<&str>) -> String {
-	match signature {
-		Some(sig) if !sig.is_empty() => format!("{base}{THOUGHT_SIGNATURE_SEPARATOR}{sig}"),
-		_ => base,
-	}
-}
 
 /// Passthrough for native Gemini inbound: forward the `:streamGenerateContent?alt=sse` SSE
 /// bytes untouched while extracting usage for telemetry. Gemini attaches cumulative
@@ -43,70 +22,76 @@ pub fn passthrough_stream(
 ) -> agent_http::Body {
 	use std::time::Instant;
 	let mut saw_token = false;
-	crate::parse::sse::json_passthrough::<vg::GenerateContentResponse>(b, buffer_limit, move |f| {
-		// Gemini never sends a [DONE] sentinel, so f(None) does not fire; all bookkeeping
-		// happens per-chunk and the guard flushes on drop.
-		let Some(Ok(chunk)) = f else {
-			return;
-		};
-		if !saw_token {
-			saw_token = true;
-			log.update(|r| r.response.first_token = Some(Instant::now()));
-		}
-		if let Some(m) = &chunk.model_version {
-			log.update(|r| {
-				if r.response.provider_model.is_none() {
-					r.response.provider_model = Some(strng::new(m));
-				}
-			});
-		}
-		record_provider_chunk(&log, &chunk);
-		if let Some(um) = &chunk.usage_metadata {
-			let (prompt, completion, total) = um.counts();
-			log.update(|r| {
-				r.response.input_tokens = Some(prompt);
-				r.response.output_tokens = Some(completion);
-				r.response.total_tokens = Some(total);
-				r.response.cached_input_tokens = um.cached_content_token_count;
-				r.response.reasoning_tokens = um.thoughts_token_count;
-				r.response.service_tier = um
-					.service_tier
-					.as_deref()
-					.or(um.traffic_type.as_deref())
-					.map(strng::new);
-			});
-		}
-		if log_content.completion {
-			let text: String = chunk
-				.candidates
-				.first()
-				.and_then(|c| c.content.as_ref())
-				.map(|c| {
-					c.parts
-						.iter()
-						.filter_map(|p| match p {
-							vg::Part::Text(t) if t.thought != Some(true) => Some(t.text.as_str()),
-							_ => None,
-						})
-						.collect()
-				})
-				.unwrap_or_default();
-			if !text.is_empty() {
+	crate::parse::sse::json_passthrough::<generate_content::GenerateContentResponse>(
+		b,
+		buffer_limit,
+		move |f| {
+			// Gemini sends no [DONE] sentinel, so the guard flushes on drop.
+			let Some(Ok(chunk)) = f else {
+				return;
+			};
+			if !saw_token {
+				saw_token = true;
+				log.update(|r| r.response.first_token = Some(Instant::now()));
+			}
+			if let Some(m) = &chunk.model_version {
 				log.update(|r| {
-					let completion = r
-						.response
-						.completion
-						.get_or_insert_with(|| vec![String::new()]);
-					if let Some(first) = completion.first_mut() {
-						first.push_str(&text);
+					if r.response.provider_model.is_none() {
+						r.response.provider_model = Some(strng::new(m));
 					}
 				});
 			}
-		}
-	})
+			record_provider_chunk(&log, &chunk);
+			if let Some(um) = &chunk.usage_metadata {
+				let (prompt, completion, total) = um.counts();
+				log.update(|r| {
+					r.response.input_tokens = Some(prompt);
+					r.response.output_tokens = Some(completion);
+					r.response.total_tokens = Some(total);
+					r.response.cached_input_tokens = um.cached_content_token_count;
+					r.response.reasoning_tokens = um.thoughts_token_count;
+					r.response.service_tier = um
+						.service_tier
+						.as_deref()
+						.or(um.traffic_type.as_deref())
+						.map(strng::new);
+				});
+			}
+			if log_content.completion {
+				let text: String = chunk
+					.candidates
+					.first()
+					.and_then(|c| c.content.as_ref())
+					.map(|c| {
+						c.parts
+							.iter()
+							.filter_map(|p| match p {
+								generate_content::Part::Text(t) if t.thought != Some(true) => Some(t.text.as_str()),
+								_ => None,
+							})
+							.collect()
+					})
+					.unwrap_or_default();
+				if !text.is_empty() {
+					log.update(|r| {
+						let completion = r
+							.response
+							.completion
+							.get_or_insert_with(|| vec![String::new()]);
+						if let Some(first) = completion.first_mut() {
+							first.push_str(&text);
+						}
+					});
+				}
+			}
+		},
+	)
 }
 
-fn record_provider_chunk(log: &crate::StreamingUsageGuard, chunk: &vg::GenerateContentResponse) {
+fn record_provider_chunk(
+	log: &crate::StreamingUsageGuard,
+	chunk: &generate_content::GenerateContentResponse,
+) {
 	if let Some(id) = &chunk.response_id {
 		log.update(|r| r.response.response_id = Some(strng::new(id)));
 	}
@@ -119,19 +104,19 @@ fn record_provider_chunk(log: &crate::StreamingUsageGuard, chunk: &vg::GenerateC
 }
 
 pub mod from_completions {
-	use std::collections::HashMap;
+	use std::collections::{HashMap, HashSet};
 
 	use serde::Deserialize;
 	use serde_json::Value;
 
 	use super::*;
 	use crate::InputFormat;
-	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::completions::typed as completions;
 
 	pub fn translate(req: &types::completions::Request) -> Result<Vec<u8>, AIError> {
-		let mut dropped = ir::Drops::logged("completions request fields not sent to vertex gemini");
+		let mut dropped =
+			ir::Drops::logged("completions request fields not sent to gemini generateContent");
 		let mut value = serde_json::to_value(req)
 			.map_err(|err| AIError::RequestParsing(InputFormat::Completions, err))?;
 		// TODO(mk): Read before the Chat Completions reader, which refuses the `allowed_tools` object
@@ -180,7 +165,7 @@ pub mod from_completions {
 		let thinking_config = read_thinking_config(req, &mut request, &mut dropped);
 		read_id_signatures(&mut request.history);
 		read_function_results(&mut request.history, req);
-		let request = vg::GenerateContentRequest::from_ir(
+		let request = generate_content::GenerateContentRequest::from_ir(
 			request,
 			(extras(req, thinking_config, google_search), &mut dropped),
 		)?;
@@ -301,11 +286,11 @@ pub mod from_completions {
 		req: &types::completions::Request,
 		request: &mut ir::Request,
 		dropped: &mut ir::Drops,
-	) -> Option<vg::ThinkingConfig> {
+	) -> Option<generate_content::ThinkingConfig> {
 		let (key, config) = ["thinking_config", "thinkingConfig"]
 			.into_iter()
 			.find_map(|key| Some((key, req.rest.get(key)?)))?;
-		if let Ok(config) = vg::ThinkingConfig::deserialize(config) {
+		if let Ok(config) = generate_content::ThinkingConfig::deserialize(config) {
 			return Some(config);
 		}
 		dropped.unsupported(key);
@@ -329,11 +314,11 @@ pub mod from_completions {
 
 	fn extras(
 		req: &types::completions::Request,
-		thinking_config: Option<vg::ThinkingConfig>,
+		thinking_config: Option<generate_content::ThinkingConfig>,
 		google_search: bool,
-	) -> ir::gemini::request::Extras {
+	) -> ir::generate_content::Extras {
 		let field = |first: &str, second: &str| req.rest.get(first).or_else(|| req.rest.get(second));
-		ir::gemini::request::Extras {
+		ir::generate_content::Extras {
 			frequency_penalty: req.frequency_penalty,
 			presence_penalty: req.presence_penalty,
 			seed: req.seed,
@@ -347,10 +332,11 @@ pub mod from_completions {
 				.and_then(Value::as_str)
 				.map(str::to_string),
 			safety_settings: match field("safetySettings", "safety_settings") {
-				Some(settings) => Vec::<vg::SafetySetting>::deserialize(settings).unwrap_or_else(|e| {
-					tracing::warn!(error = %e, "ignoring malformed safetySettings");
-					Vec::new()
-				}),
+				Some(settings) => Vec::<generate_content::SafetySetting>::deserialize(settings)
+					.unwrap_or_else(|e| {
+						tracing::warn!(error = %e, "ignoring malformed safetySettings");
+						Vec::new()
+					}),
 				None => Vec::new(),
 			},
 			labels: req.rest.get("labels").and_then(Value::as_object).cloned(),
@@ -400,39 +386,37 @@ pub mod from_completions {
 		if named.contains('/') {
 			return Some(named.to_string());
 		}
-		ir::gemini::request::extension_media_type(named).map(str::to_string)
+		ir::generate_content::extension_media_type(named).map(str::to_string)
 	}
 
-	/// Calls keep their full IDs, signature included, so calls that share a base ID keep their own
-	/// signatures.
-	fn read_id_signatures(history: &mut Vec<ir::Item>) {
-		let mut call_ids = HashMap::new();
-		let mut out = Vec::with_capacity(history.len());
-		for mut item in history.drain(..) {
+	/// Prefer exact IDs because parallel calls can share a base ID.
+	fn read_id_signatures(history: &mut [ir::Item]) {
+		let mut call_ids = HashSet::new();
+		let mut by_base = HashMap::new();
+		for item in history {
 			match &mut item.kind {
-				ir::ItemKind::ToolCall { id, .. } => {
+				ir::ItemKind::ToolCall {
+					id,
+					thought_signature,
+					..
+				} => {
 					let (base, signature) = split_tool_call_id(id);
 					if let Some(signature) = signature {
-						out.push(ir::Item {
-							location: item.location,
-							kind: ir::ItemKind::Reasoning {
-								text: String::new(),
-								signature: GeminiThoughtSignature::encode(id, signature),
-							},
-						});
+						*thought_signature = Some((item.location, signature.to_string()));
 					}
-					call_ids.insert(base.to_string(), id.clone());
+					call_ids.insert(id.as_str());
+					by_base.insert(base, id.as_str());
 				},
 				ir::ItemKind::ToolResult { call_id, .. } => {
-					if let Some(id) = call_ids.get(split_tool_call_id(call_id).0) {
-						*call_id = id.clone();
+					if !call_ids.contains(call_id.as_str())
+						&& let Some(&id) = by_base.get(split_tool_call_id(call_id).0)
+					{
+						id.clone_into(call_id);
 					}
 				},
 				_ => {},
 			}
-			out.push(item);
 		}
-		*history = out;
 	}
 }
 
@@ -445,8 +429,8 @@ pub mod to_completions {
 	use serde_json::Value;
 
 	use super::*;
+	use crate::conversion::ToolCallSource;
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
-	use crate::conversion::{GeminiThoughtSignature, ToolCallSource};
 	use crate::types::completions::typed as completions;
 	use crate::{StreamingUsageGuard, json, parse};
 
@@ -454,7 +438,7 @@ pub mod to_completions {
 	type LoggedToolCalls = HashMap<u32, LoggedToolCall>;
 
 	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
-		let mut resp: vg::GenerateContentResponse =
+		let mut resp: generate_content::GenerateContentResponse =
 			serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
 		let id = resp.response_id.as_deref().map(strng::new);
 		let finish_reasons = resp.finish_reasons();
@@ -462,7 +446,8 @@ pub mod to_completions {
 			.usage_metadata
 			.as_ref()
 			.map(|metadata| metadata.counts().2);
-		let mut dropped = ir::Drops::logged("vertex gemini reply fields not sent to completions");
+		let mut dropped =
+			ir::Drops::logged("gemini generateContent reply fields not sent to completions");
 		// An IR reply holds one candidate, so each further candidate is read on its own and becomes
 		// its own choice. Its call IDs are seeded apart, as every candidate numbers its calls from 0.
 		let mut candidates = std::mem::take(&mut resp.candidates).into_iter();
@@ -479,7 +464,7 @@ pub mod to_completions {
 			.map(|(index, candidate)| (index + 1, candidate))
 		{
 			let grounding = grounding_extra(&candidate);
-			let candidate = vg::GenerateContentResponse {
+			let candidate = generate_content::GenerateContentResponse {
 				candidates: vec![candidate],
 				response_id: Some(format!("{reply_id}_{index}")),
 				..Default::default()
@@ -527,7 +512,7 @@ pub mod to_completions {
 
 	/// Maps Gemini `groundingMetadata` to the message fields Vertex's own OpenAI-compatible endpoint
 	/// returns for the same response. The IR reply has no place for it, so it is read here.
-	fn grounding_extra(candidate: &vg::Candidate) -> Option<Value> {
+	fn grounding_extra(candidate: &generate_content::Candidate) -> Option<Value> {
 		let gm = candidate.rest.get("groundingMetadata")?;
 		// Gemini counts offsets within one part; the message content joins the visible text parts,
 		// so note where each part lands in it.
@@ -535,7 +520,7 @@ pub mod to_completions {
 		let mut spans = Vec::new();
 		for part in candidate.content.iter().flat_map(|content| &content.parts) {
 			spans.push(match part {
-				vg::Part::Text(text) if text.thought != Some(true) => {
+				generate_content::Part::Text(text) if text.thought != Some(true) => {
 					let span = (content.len(), text.text.len());
 					content.push_str(&text.text);
 					Some(span)
@@ -585,12 +570,12 @@ pub mod to_completions {
 		};
 		let chunks: Vec<_> = entries("groundingChunks")
 			.iter()
-			.map(|chunk| vg::GroundingChunk::deserialize(chunk).ok())
+			.map(|chunk| generate_content::GroundingChunk::deserialize(chunk).ok())
 			.collect();
 		let chunks = &chunks;
 		entries("groundingSupports")
 			.iter()
-			.filter_map(|support| vg::GroundingSupport::deserialize(support).ok())
+			.filter_map(|support| generate_content::GroundingSupport::deserialize(support).ok())
 			.filter_map(|support| {
 				let segment = support.segment.as_ref()?;
 				// Offsets stay UTF-8 bytes, matching Vertex's OpenAI-compatible endpoint; OpenAI
@@ -652,35 +637,19 @@ pub mod to_completions {
 		*text = joined;
 	}
 
-	/// Each call's thought signature moves from its reasoning carrier into the call ID, which Chat
-	/// Completions clients echo back. Gemini can repeat a call ID, so a carrier goes to the call
-	/// that follows it.
-	fn write_id_signatures(parts: &mut Vec<ir::ReplyPart>) {
-		let mut carrier = None;
-		parts.retain_mut(|part| match part {
-			ir::ReplyPart::Reasoning { signature, .. } => {
-				let Some(decoded) = GeminiThoughtSignature::decode(signature) else {
-					return true;
-				};
-				carrier = Some(decoded);
-				false
-			},
-			ir::ReplyPart::ToolCall { id, .. } => {
-				if let Some(carrier) = carrier.take() {
-					assert_eq!(
-						carrier.call_id, *id,
-						"the Gemini reader puts each signature before its call"
-					);
-					*id = join_tool_call_id(std::mem::take(id), Some(&carrier.signature));
-				}
-				true
-			},
-			_ => true,
-		});
-		assert!(
-			carrier.is_none(),
-			"the Gemini reader puts each signature before its call"
-		);
+	/// Each call's thought signature moves into its ID, which Chat Completions clients echo back.
+	fn write_id_signatures(parts: &mut [ir::ReplyPart]) {
+		for part in parts {
+			if let ir::ReplyPart::ToolCall {
+				id,
+				thought_signature,
+				..
+			} = part
+				&& let Some(signature) = thought_signature.take()
+			{
+				*id = join_tool_call_id(std::mem::take(id), Some(&signature));
+			}
+		}
 	}
 
 	#[derive(Default)]
@@ -699,16 +668,18 @@ pub mod to_completions {
 		thought_signature: Option<&'a str>,
 	}
 
-	fn decode_parts<'a>(content: Option<&'a vg::Content>) -> DecodedParts<'a> {
+	fn decode_parts<'a>(content: Option<&'a generate_content::Content>) -> DecodedParts<'a> {
 		let mut out = DecodedParts::default();
 		let Some(content) = content else {
 			return out;
 		};
 		for part in &content.parts {
 			match part {
-				vg::Part::Text(t) if t.thought == Some(true) => out.reasoning.push_str(&t.text),
-				vg::Part::Text(t) => out.content.push_str(&t.text),
-				vg::Part::FunctionCall(fc) => out.calls.push(DecodedCall {
+				generate_content::Part::Text(t) if t.thought == Some(true) => {
+					out.reasoning.push_str(&t.text)
+				},
+				generate_content::Part::Text(t) => out.content.push_str(&t.text),
+				generate_content::Part::FunctionCall(fc) => out.calls.push(DecodedCall {
 					id: fc.function_call.id.as_deref(),
 					name: &fc.function_call.name,
 					args: &fc.function_call.args,
@@ -801,7 +772,7 @@ pub mod to_completions {
 		}
 		pub(super) fn translate(
 			&mut self,
-			chunk: &vg::GenerateContentResponse,
+			chunk: &generate_content::GenerateContentResponse,
 		) -> Option<completions::StreamResponse> {
 			let id = self
 				.stream_id
@@ -975,7 +946,7 @@ pub mod to_completions {
 		let mut completion = log_content.completion.then(String::new);
 		let mut tool_calls: Option<LoggedToolCalls> = log_content.tool_calls.then(HashMap::new);
 		let body = parse::sse::json_transform_multi::<
-			vg::GenerateContentResponse,
+			generate_content::GenerateContentResponse,
 			completions::StreamResponse,
 			_,
 		>(b, buffer_limit, move |ev| {
@@ -1088,7 +1059,7 @@ pub mod to_completions {
 	}
 
 	/// Maps Gemini service tiers and Vertex traffic types to OpenAI service tiers.
-	fn openai_service_tier(um: &vg::UsageMetadata) -> Option<completions::ServiceTier> {
+	fn openai_service_tier(um: &generate_content::UsageMetadata) -> Option<completions::ServiceTier> {
 		let tier = match um.service_tier.as_deref().or(um.traffic_type.as_deref())? {
 			"standard" | "ON_DEMAND" => completions::ServiceTier::Default,
 			"flex" | "ON_DEMAND_FLEX" => completions::ServiceTier::Flex,
@@ -1099,7 +1070,7 @@ pub mod to_completions {
 		Some(tier)
 	}
 
-	fn build_usage(um: &vg::UsageMetadata) -> completions::Usage {
+	fn build_usage(um: &generate_content::UsageMetadata) -> completions::Usage {
 		let (prompt, completion, total) = um.counts();
 		completions::Usage {
 			prompt_tokens: prompt as u32,
@@ -1130,7 +1101,10 @@ pub mod from_messages {
 		let mut dropped =
 			ir::Drops::logged("messages request fields not sent to gemini generateContent");
 		let request = req.into_ir(&mut dropped)?;
-		let request = vg::GenerateContentRequest::from_ir(request, (Default::default(), &mut dropped))?;
+		let request = generate_content::GenerateContentRequest::from_ir(
+			request,
+			(Default::default(), &mut dropped),
+		)?;
 		serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
 	}
 }
@@ -1153,7 +1127,10 @@ pub mod from_responses {
 		let mut dropped =
 			ir::Drops::logged("responses request fields not sent to gemini generateContent");
 		let request = typed.into_ir(&mut dropped)?;
-		let request = vg::GenerateContentRequest::from_ir(request, (Default::default(), &mut dropped))?;
+		let request = generate_content::GenerateContentRequest::from_ir(
+			request,
+			(Default::default(), &mut dropped),
+		)?;
 		let body = serde_json::to_vec(&request).map_err(AIError::RequestMarshal)?;
 		Ok((body, namespaces))
 	}
@@ -1248,7 +1225,7 @@ impl ReplyMeta {
 fn read_reply(bytes: &Bytes) -> Result<(crate::conversion::ir::Reply, ReplyMeta), AIError> {
 	use crate::conversion::ir::{self, ReadIntoIr};
 
-	let resp: vg::GenerateContentResponse =
+	let resp: generate_content::GenerateContentResponse =
 		serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
 	let usage = resp.usage_metadata.as_ref();
 	let meta = ReplyMeta {
@@ -1273,4 +1250,23 @@ fn read_reply(bytes: &Bytes) -> Result<(crate::conversion::ir::Reply, ReplyMeta)
 	let mut dropped = ir::Drops::logged("gemini generateContent reply fields not read");
 	let Ok(reply) = resp.into_ir(&mut dropped);
 	Ok((reply, meta))
+}
+
+/// OpenAI clients echo tool IDs, so the ID carries the signature Gemini 3 requires on replay.
+/// Vertex rejects the ID field on function calls and results.
+/// The synthesized base ID cannot contain the separator.
+const THOUGHT_SIGNATURE_SEPARATOR: &str = "__thought__";
+
+fn split_tool_call_id(raw: &str) -> (&str, Option<&str>) {
+	match raw.split_once(THOUGHT_SIGNATURE_SEPARATOR) {
+		Some((base, sig)) if !sig.is_empty() => (base, Some(sig)),
+		_ => (raw, None),
+	}
+}
+
+fn join_tool_call_id(base: String, signature: Option<&str>) -> String {
+	match signature {
+		Some(sig) if !sig.is_empty() => format!("{base}{THOUGHT_SIGNATURE_SEPARATOR}{sig}"),
+		_ => base,
+	}
 }

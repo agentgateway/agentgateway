@@ -86,7 +86,8 @@ fn reasoning_reply(stop_reason: StopReason) -> Reply {
 			ReplyPart::ToolCall {
 				id: "call_1".to_string(),
 				name: "lookup".to_string(),
-				arguments: ToolArguments("{\"city\":".to_string()),
+				arguments: ToolArguments::from("{\"city\":".to_string()),
+				thought_signature: None,
 			},
 		],
 		stop_reason,

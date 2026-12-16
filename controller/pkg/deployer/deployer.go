@@ -19,11 +19,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -72,7 +72,7 @@ type Deployer struct {
 	scheme                               *runtime.Scheme
 	client                               apiclient.Client
 	helmValues                           HelmValuesGenerator
-	helmReleaseNameAndNamespaceGenerator func(obj client.Object) (string, string)
+	helmReleaseNameAndNamespaceGenerator func(obj common.KubeObject) (string, string)
 	gvkToGVRMapper                       map[schema.GroupVersionKind]schema.GroupVersionResource
 	patcher                              Patcher
 }
@@ -98,7 +98,7 @@ func NewDeployerWithMultipleCharts(
 	client apiclient.Client,
 	proxyTemplates *template.Template,
 	hvg HelmValuesGenerator,
-	helmReleaseNameAndNamespaceGenerator func(obj client.Object) (string, string),
+	helmReleaseNameAndNamespaceGenerator func(obj common.KubeObject) (string, string),
 	opts ...Option,
 ) *Deployer {
 	d := &Deployer{
@@ -134,7 +134,7 @@ func JsonConvert(in *HelmConfig, out any) error {
 	return json.Unmarshal(b, out)
 }
 
-func (d *Deployer) RenderChartToObjects(ns, name string, vals map[string]any) ([]client.Object, error) {
+func (d *Deployer) RenderChartToObjects(ns, name string, vals map[string]any) ([]common.KubeObject, error) {
 	objs, err := d.RenderToObjects(ns, name, vals)
 	if err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func (d *Deployer) RenderChartToObjects(ns, name string, vals map[string]any) ([
 }
 
 // RenderToObjects renders the proxy templates and decodes the resulting Kubernetes objects.
-func (d *Deployer) RenderToObjects(ns, name string, vals map[string]any) ([]client.Object, error) {
+func (d *Deployer) RenderToObjects(ns, name string, vals map[string]any) ([]common.KubeObject, error) {
 	manifest, err := d.RenderManifest(ns, name, vals)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func (d *Deployer) RenderToObjects(ns, name string, vals map[string]any) ([]clie
 // obj can currently be a pointer to a Gateway (https://github.com/kubernetes-sigs/gateway-api/blob/main/apis/v1/gateway_types.go#L35) or
 //
 //	a pointer to an InferencePool (https://github.com/kubernetes-sigs/gateway-api-inference-extension/blob/main/api/v1alpha2/inferencepool_types.go#L30)
-func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]client.Object, error) {
+func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj common.KubeObject) ([]common.KubeObject, error) {
 	objectGVK := d.objectGVK(obj)
 	vals, err := d.helmValues.GetValues(ctx, obj)
 	if err != nil {
@@ -229,7 +229,7 @@ func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]cl
 
 // objectGVK returns the object's runtime GVK, falling back to known deployer
 // input types or an unambiguous scheme lookup when TypeMeta is not populated.
-func (d *Deployer) objectGVK(obj client.Object) schema.GroupVersionKind {
+func (d *Deployer) objectGVK(obj common.KubeObject) schema.GroupVersionKind {
 	gvk := obj.GetObjectKind().GroupVersionKind()
 	if !gvk.Empty() {
 		return gvk
@@ -257,12 +257,12 @@ func (d *Deployer) objectGVK(obj client.Object) schema.GroupVersionKind {
 // Deprecated: use SetNamespaceAndOwnerWithGVK
 // Using this without specifying the GVK breaks with client-go clients which do not set the
 // GVK in the TypeMeta after the initial List()
-func (d *Deployer) SetNamespaceAndOwner(owner client.Object, objs []client.Object) []client.Object {
+func (d *Deployer) SetNamespaceAndOwner(owner common.KubeObject, objs []common.KubeObject) []common.KubeObject {
 	return d.SetNamespaceAndOwnerWithGVK(owner, owner.GetObjectKind().GroupVersionKind(), objs)
 }
 
 // SetNamespaceAndOwnerWithGVK sets namespace and ownerRef for rendered objects using the owner GVK
-func (d *Deployer) SetNamespaceAndOwnerWithGVK(owner client.Object, ownerGVK schema.GroupVersionKind, objs []client.Object) []client.Object {
+func (d *Deployer) SetNamespaceAndOwnerWithGVK(owner common.KubeObject, ownerGVK schema.GroupVersionKind, objs []common.KubeObject) []common.KubeObject {
 	// Ensure that each namespaced rendered object has its namespace and ownerRef set.
 	for _, renderedObj := range objs {
 		gvk := renderedObj.GetObjectKind().GroupVersionKind()
@@ -270,7 +270,7 @@ func (d *Deployer) SetNamespaceAndOwnerWithGVK(owner client.Object, ownerGVK sch
 			if renderedObj.GetNamespace() == "" {
 				renderedObj.SetNamespace(owner.GetNamespace())
 			}
-			// here we rely on client.Object interface to retrieve type metadata instead of using hard-coded values
+			// here we rely on common.KubeObject interface to retrieve type metadata instead of using hard-coded values
 			// this works for resources retrieved using kube api,
 			// but these fields won't be set on newly instantiated objects
 			renderedObj.SetOwnerReferences([]metav1.OwnerReference{{
@@ -291,11 +291,11 @@ func (d *Deployer) SetNamespaceAndOwnerWithGVK(owner client.Object, ownerGVK sch
 	return objs
 }
 
-func (d *Deployer) DeployObjs(ctx context.Context, objs []client.Object) error {
+func (d *Deployer) DeployObjs(ctx context.Context, objs []common.KubeObject) error {
 	return d.DeployObjsWithSource(ctx, objs, nil)
 }
 
-func (d *Deployer) DeployObjsWithSource(ctx context.Context, objs []client.Object, sourceObj client.Object) error {
+func (d *Deployer) DeployObjsWithSource(ctx context.Context, objs []common.KubeObject, sourceObj common.KubeObject) error {
 	controllerName := d.agwControllerName
 	var sourceGVK schema.GroupVersionKind
 	if sourceObj != nil {
@@ -385,7 +385,7 @@ func (d *Deployer) DeployObjsWithSource(ctx context.Context, objs []client.Objec
 // PruneRemovedResources deletes generated resources associated with the owner when they are
 // no longer in the desired set. This removes stale workloads after workload-kind switches
 // and stale autoscaling or disruption resources after configuration changes.
-func (d *Deployer) PruneRemovedResources(ctx context.Context, owner client.Object, desiredObjs []client.Object) error {
+func (d *Deployer) PruneRemovedResources(ctx context.Context, owner common.KubeObject, desiredObjs []common.KubeObject) error {
 	ownerNamespace := owner.GetNamespace()
 	labelSelector := fmt.Sprintf("%s=%s", wellknown.GatewayNameLabel, safeLabelValue(owner.GetName()))
 
@@ -473,7 +473,7 @@ func (d *Deployer) PruneRemovedResources(ctx context.Context, owner client.Objec
 	return nil
 }
 
-func hasControllerOwnerRef(owner client.Object, obj client.Object) bool {
+func hasControllerOwnerRef(owner common.KubeObject, obj common.KubeObject) bool {
 	for _, ref := range obj.GetOwnerReferences() {
 		if ref.APIVersion != wellknown.GatewayGVK.GroupVersion().String() ||
 			ref.Kind != wellknown.GatewayGVK.Kind ||
@@ -523,8 +523,8 @@ func (d *Deployer) GetGvksToWatch(ctx context.Context, vals map[string]any) ([]s
 	return ret, nil
 }
 
-func ConvertYAMLToObjects(scheme *runtime.Scheme, yamlData []byte) ([]client.Object, error) {
-	var objs []client.Object
+func ConvertYAMLToObjects(scheme *runtime.Scheme, yamlData []byte) ([]common.KubeObject, error) {
+	var objs []common.KubeObject
 
 	// Split the YAML manifest into separate documents
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(yamlData), 4096)
@@ -539,7 +539,7 @@ func ConvertYAMLToObjects(scheme *runtime.Scheme, yamlData []byte) ([]client.Obj
 		// try to translate to real objects, so they are easier to query later
 		gvk := obj.GetObjectKind().GroupVersionKind()
 		if realObj, err := scheme.New(gvk); err == nil {
-			if realObj, ok := realObj.(client.Object); ok {
+			if realObj, ok := realObj.(common.KubeObject); ok {
 				if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, realObj); err == nil {
 					objs = append(objs, realObj)
 					continue

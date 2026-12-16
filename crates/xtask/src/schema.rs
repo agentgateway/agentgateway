@@ -163,6 +163,11 @@ fn add_resources(config_json: &str) -> Result<(String, String)> {
 				"An item of `llm.policies.apiKey.keys[]`. Metadata prefixed with `agentgateway.dev/` is managed by agentgateway".to_string(),
 				"Generated, and stored in `metadata` under `agentgateway.dev/id`",
 			),
+			ConfigResourceKind::IdentityApiKey => (
+				r("LocalAPIKey"),
+				"An item of the top-level `apiKeys[]`, accepted by every `apiKey` policy. Metadata prefixed with `agentgateway.dev/` is managed by agentgateway".to_string(),
+				"Generated, and stored in `metadata` under `agentgateway.dev/id`",
+			),
 			ConfigResourceKind::LlmPolicy => (
 				policy_values(defs, "LocalLLMPolicy")?,
 				"`llm.policies.<id>`. Manage `apiKey.keys` through `llm.apiKey`".to_string(),
@@ -242,7 +247,9 @@ fn add_resources(config_json: &str) -> Result<(String, String)> {
 			| ConfigResourceKind::McpPolicy
 			| ConfigResourceKind::UiPolicy
 			| ConfigResourceKind::FrontendPolicy => "Use item `PUT`",
-			ConfigResourceKind::LlmApiKey => "Yes. Each request creates a new key.",
+			ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
+				"Yes. Each request creates a new key."
+			},
 			_ => "Yes",
 		};
 		md.push_str(&format!("|`{kind}`|{value}|{id}|{collection_put}|\n"));
@@ -263,10 +270,9 @@ fn policy_values(defs: &serde_json::Map<String, Value>, container: &str) -> Resu
 				.as_object_mut()
 				.context("LocalAPIKeys has no properties")?
 				.remove("keys");
-			value["required"]
-				.as_array_mut()
-				.context("LocalAPIKeys has no required fields")?
-				.retain(|field| field != "keys");
+			if let Some(required) = value.get_mut("required").and_then(Value::as_array_mut) {
+				required.retain(|field| field != "keys");
+			}
 			value["description"] = json!("Manage keys through llm.apiKey resources.");
 			value
 		} else {

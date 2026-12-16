@@ -10,21 +10,6 @@ use crate::types::completions::typed as completions;
 use crate::types::messages::typed as messages;
 use crate::{AIError, StreamingUsageGuard, parse, types};
 
-const ANTHROPIC_MIN_THINKING_BUDGET_TOKENS: u64 = 1024;
-
-pub(crate) fn cap_thinking_budget_to_max_tokens(
-	budget_tokens: u64,
-	max_tokens: usize,
-) -> Option<u64> {
-	let max_tokens = u64::try_from(max_tokens).unwrap_or(u64::MAX);
-	if budget_tokens < ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
-		|| max_tokens <= ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
-	{
-		return None;
-	}
-	Some(budget_tokens.min(max_tokens - 1))
-}
-
 /// Client cache marks take precedence: when the request already has any, the policy adds none, so
 /// it can never place a default TTL mark ahead of a longer client TTL.
 pub fn apply_prompt_caching(
@@ -370,14 +355,6 @@ mod tests {
 			{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
 			{"type": "function_call_output", "call_id": "call_1", "output": output}
 		]})
-	}
-
-	#[test]
-	fn cap_thinking_budget_enforces_anthropic_bounds() {
-		assert_eq!(cap_thinking_budget_to_max_tokens(1, 4096), None);
-		assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1024), None);
-		assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1025), Some(1024));
-		assert_eq!(cap_thinking_budget_to_max_tokens(8192, 4096), Some(4095));
 	}
 
 	fn apply(req: serde_json::Value, caching: &crate::PromptCachingConfig) -> serde_json::Value {
@@ -878,7 +855,7 @@ pub mod from_completions {
 						messages::Role::System => completions::Role::System,
 					});
 					model = message.model.clone();
-					service_tier = ir::completions::reply::write_service_tier(
+					service_tier = ir::completions::write_service_tier(
 						ir::messages::read_served_speed(message.usage.speed.as_ref()),
 						message.usage.service_tier.clone(),
 					);

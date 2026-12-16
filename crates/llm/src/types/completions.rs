@@ -958,6 +958,16 @@ pub mod typed {
 				.as_deref()
 		}
 
+		pub fn take_thought_signature(&mut self) -> Option<String> {
+			self
+				.extra_content
+				.as_mut()?
+				.google
+				.as_mut()?
+				.thought_signature
+				.take()
+		}
+
 		pub fn set_thought_signature(&mut self, signature: String) {
 			self.extra_content = Some(ExtraContent {
 				google: Some(GoogleExtraContent {

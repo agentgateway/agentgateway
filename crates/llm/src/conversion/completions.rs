@@ -38,20 +38,6 @@ pub fn translate_google_error(bytes: &Bytes) -> Result<Bytes, crate::AIError> {
 	))
 }
 
-pub(crate) fn parse_data_url(url: &str) -> Option<(&str, &str)> {
-	let raw = url.strip_prefix("data:")?;
-	let (meta, data) = raw.split_once(',')?;
-	// RFC 2397 allows media-type parameters before the encoding marker:
-	// data:<mediatype>[;param=value]*;base64,<data>
-	let idx = meta.len().checked_sub(";base64".len())?;
-	if !meta.get(idx..)?.eq_ignore_ascii_case(";base64") {
-		return None;
-	}
-	// Parameters such as charset are not part of the media type.
-	let media_type = meta.get(..idx)?.split(';').next().unwrap_or_default();
-	Some((media_type, data))
-}
-
 pub mod from_messages {
 	use std::collections::{HashMap, HashSet};
 	use std::time::Instant;
@@ -117,25 +103,6 @@ pub mod from_messages {
 				finish_reason,
 			},
 		}))
-	}
-
-	/// First string among the candidate extension values, in precedence order.
-	/// Integers (stop token ids) and empty strings are not stop sequences.
-	pub(crate) fn stop_sequence_from_fields<'a>(
-		candidates: impl IntoIterator<Item = Option<&'a Value>>,
-	) -> Option<String> {
-		candidates
-			.into_iter()
-			.flatten()
-			.filter_map(|v| v.as_str())
-			.find(|s| !s.is_empty())
-			.map(str::to_owned)
-	}
-
-	/// The stop sequence an engine reports on a buffered or streamed choice, if
-	/// any: vLLM uses `stop_reason`; SGLang uses `matched_stop`.
-	pub(crate) fn choice_stop_sequence(rest: &Value) -> Option<String> {
-		stop_sequence_from_fields([rest.get("stop_reason"), rest.get("matched_stop")])
 	}
 
 	pub(crate) fn translate_response_internal(
@@ -611,7 +578,7 @@ pub mod from_messages {
 							// Same contract as the buffered path: a named stop sequence is
 							// `stop_sequence`, not `end_turn`.
 							if stop_reason == messages::StopReason::EndTurn
-								&& let Some(seq) = choice_stop_sequence(&choice.rest)
+								&& let Some(seq) = ir::completions::choice_stop_sequence(&choice.rest)
 							{
 								stop_reason = messages::StopReason::StopSequence;
 								state.pending_stop_sequence = Some(seq);

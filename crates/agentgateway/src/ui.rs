@@ -256,7 +256,7 @@ impl AuthorizationContext {
 		_old_id: &str,
 		old: Option<&Value>,
 	) -> Result<(), ErrorResponse> {
-		if prepared.kind == ConfigResourceKind::LlmApiKey {
+		if crate::config_store::is_api_key_kind(prepared.kind) {
 			let owner = match old {
 				Some(old) => old
 					.pointer("/metadata/agentgateway.dev~1owner")
@@ -848,7 +848,7 @@ async fn upsert_config_resources_by_kind(
 	app.ensure_writable()?;
 	let kind = parse_api_kind(&kind)?;
 	let create_only = parse_if_none_match(&headers)?;
-	let generated = if kind == ConfigResourceKind::LlmApiKey {
+	let generated = if crate::config_store::is_api_key_kind(kind) {
 		crate::config_store::generate_api_keys(&mut request).map_err(resource_api_error)?
 	} else {
 		Vec::new()
@@ -1104,13 +1104,16 @@ async fn update_file_config_resource(
 ) -> Result<UiConfigResourcesResponse, ErrorResponse> {
 	let mut config = read_file_config(app).await?;
 	let mut prepared = match kind {
-		ConfigResourceKind::LlmApiKey => crate::config_store::prepare_file_api_key_update(
-			id.to_string(),
-			value,
-			crate::config_store::file_api_key_created_at(&config, id),
-			crate::config_store::file_config_resource(&config, kind, id),
-		)
-		.map_err(resource_api_error)?,
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
+			crate::config_store::prepare_file_api_key_update(
+				kind,
+				id.to_string(),
+				value,
+				crate::config_store::file_api_key_created_at(&config, kind, id),
+				crate::config_store::file_config_resource(&config, kind, id),
+			)
+			.map_err(resource_api_error)?
+		},
 		ConfigResourceKind::LlmPolicy
 		| ConfigResourceKind::McpPolicy
 		| ConfigResourceKind::UiPolicy
@@ -1140,7 +1143,7 @@ fn prepare_stored_update(
 	value: Value,
 ) -> Result<PreparedResource, ErrorResponse> {
 	match kind {
-		ConfigResourceKind::LlmApiKey => {
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
 			let existing = existing.ok_or_else(|| {
 				resource_api_error(ConfigResourceError::NotFound(format!(
 					"config resource not found: {kind}/{id}"
@@ -1149,6 +1152,7 @@ fn prepare_stored_update(
 			let created_at = crate::config_store::api_key_created_at(&existing.value)
 				.or_else(|| Some(existing.created_at.timestamp()));
 			crate::config_store::prepare_api_key_update(
+				kind,
 				id.to_string(),
 				value,
 				created_at,

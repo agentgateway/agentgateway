@@ -1662,8 +1662,8 @@ impl Store {
 			.map(|bind| self.bind_snapshot(bind))
 	}
 
-	pub fn bind_addresses(&self) -> Vec<std::net::SocketAddr> {
-		self.binds.values().map(|b| b.address).collect()
+	pub fn bind_address(&self, key: &str) -> Option<std::net::SocketAddr> {
+		self.binds.get(key).map(|b| b.address)
 	}
 
 	/// find_bind looks up a bind by address. Typically, this is done by the kernel for us, but in some cases
@@ -2393,7 +2393,14 @@ impl StoreUpdater {
 		let mut bind_errors = Vec::new();
 		for snapshot in binds {
 			let BindSnapshot { bind, listeners } = snapshot;
-			let b = Arc::unwrap_or_clone(bind);
+			let mut b = Arc::unwrap_or_clone(bind);
+			// The key keeps the configured port (e.g. bind/0), so reloads can find the assigned port.
+			if b.address.port() == 0
+				&& let Some(old) = s.binds.get(&b.key)
+				&& old.address.ip() == b.address.ip()
+			{
+				b.address.set_port(old.address.port());
+			}
 			let is_new_bind = !prev_bind_keys.contains(&b.key);
 			old_binds.remove(&b.key);
 			next_state.binds.insert(b.key.clone());
@@ -3646,20 +3653,33 @@ mod tests {
 	}
 
 	#[test]
-	fn sync_local_bind_success_returns_ok() {
+	fn sync_local_preserves_ephemeral_listener_on_reload() {
 		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
-		let prev = updater
-			.sync_local(
-				vec![standard_bind("127.0.0.1:0".parse().unwrap())],
-				vec![],
-				vec![],
-				vec![],
-				vec![],
-				vec![],
-				vec![],
-				Default::default(),
-			)
-			.expect("bind on an ephemeral port should succeed");
+		let mut events = updater.write().rx.take().unwrap();
+		let sync = |prev| {
+			updater
+				.sync_local(
+					vec![standard_bind("127.0.0.1:0".parse().unwrap())],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					prev,
+				)
+				.unwrap()
+		};
+		let prev = sync(Default::default());
+		let address = updater.read().binds["bind"].address;
+		assert_ne!(address.port(), 0);
+		let BindEvent::Add(_, _listeners) = events.try_recv().unwrap() else {
+			panic!("expected a new listener");
+		};
+
+		let prev = sync(prev);
+		assert_eq!(updater.read().binds["bind"].address, address);
+		assert!(events.is_empty(), "reload should keep the same listener");
 
 		updater
 			.sync_local(vec![], vec![], vec![], vec![], vec![], vec![], vec![], prev)
@@ -4804,6 +4824,10 @@ mod tests {
 			routes,
 			..Default::default()
 		}));
+		let rules: Arc<Vec<RegexRule>> = vec![RegexRule::Regex {
+			pattern: regex::Regex::new("secret").unwrap(),
+		}]
+		.into();
 		let prompt_guard_policy = BackendTrafficPolicy::AI(Arc::new(llm::Policy {
 			prompt_guard: Some(PromptGuard {
 				streaming: Default::default(),
@@ -4812,9 +4836,7 @@ mod tests {
 					scope: default_content_scope(),
 					kind: RequestGuardKind::Regex(RegexRules {
 						action: Default::default(),
-						rules: vec![RegexRule::Regex {
-							pattern: regex::Regex::new("secret").unwrap(),
-						}],
+						rules: rules.clone(),
 					}),
 				}],
 				response: vec![],
@@ -4839,6 +4861,11 @@ mod tests {
 			policy.prompt_guard.is_some(),
 			"prompt guard config should be preserved"
 		);
+		let RequestGuardKind::Regex(merged) = &policy.prompt_guard.as_ref().unwrap().request[0].kind
+		else {
+			panic!("expected a regex guard");
+		};
+		assert!(Arc::ptr_eq(&merged.rules, &rules));
 		assert_eq!(policy.resolve_route("/v1/messages"), RouteType::Messages);
 		assert_eq!(policy.resolve_route("/v1/models"), RouteType::Passthrough);
 	}
@@ -4863,7 +4890,8 @@ mod tests {
 							action: Default::default(),
 							rules: vec![RegexRule::Regex {
 								pattern: regex::Regex::new("blocked-word").unwrap(),
-							}],
+							}]
+							.into(),
 						}),
 					}],
 					response: vec![],

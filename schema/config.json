@@ -108,6 +108,13 @@
         }
       ]
     },
+    "apiKeys": {
+      "description": "apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.\nDefining keys alone does not enable authentication.\nEach key must be distinct from the keys listed in individual policies.\nWhen `ui.policies.apiKey` is enabled, these keys also authenticate to the UI and its config API.\nUse `ui.policies.authorization` to restrict access.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LocalAPIKey"
+      }
+    },
     "ui": {
       "description": "ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`\nand optionally applying policies to UI traffic.\nIt is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.",
       "anyOf": [
@@ -3818,6 +3825,18 @@
               "required": [
                 "crossAppAccess"
               ]
+            },
+            {
+              "description": "Use a Workload Authorization Grant (WAG) to obtain a backend access token for the\ncalling workload.",
+              "type": "object",
+              "properties": {
+                "workloadAuthorizationGrant": {
+                  "$ref": "#/$defs/WorkloadAuthorizationGrantAuth"
+                }
+              },
+              "required": [
+                "workloadAuthorizationGrant"
+              ]
             }
           ],
           "required": [
@@ -5237,6 +5256,194 @@
       },
       "additionalProperties": false
     },
+    "WorkloadAuthorizationGrantAuth": {
+      "description": "Workload Authorization Grant (WAG). The platform's Workload Identity Provider exchanges the\nworkload's own credential for a WAG, which the resource authorization server then exchanges\nfor the backend access token.",
+      "type": "object",
+      "properties": {
+        "workloadIdentityProvider": {
+          "description": "The platform's Workload Identity Provider, used for the RFC 8693 token exchange that turns\nthe workload's credential into a Workload Authorization Grant (WAG).",
+          "$ref": "#/$defs/WorkloadAuthorizationGrantEndpoint"
+        },
+        "authorizationServer": {
+          "description": "The authorization server, which exchanges the WAG for an access token.",
+          "$ref": "#/$defs/WorkloadAuthorizationGrantEndpoint"
+        },
+        "audience": {
+          "description": "Issuer identifier of the authorization server. The issued WAG is bound to this audience.",
+          "type": "string"
+        },
+        "resources": {
+          "description": "`resource` parameters naming the protected resource APIs, sent when exchanging the WAG for\nan access token.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scopes": {
+          "description": "`scope` values requested when obtaining the WAG from the Workload Identity Provider, sent\nspace-delimited.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "accessTokenScopes": {
+          "description": "`scope` values requested when exchanging the WAG for an access token. When unset or empty,\nomits `scope`, and the authorization server grants from the WAG's `scope` claim (WAG\nsection 5.1).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "subjectToken": {
+          "description": "Subject token sent to the Workload Identity Provider: the workload's own credential, such\nas a Kubernetes service account token or a SPIFFE JWT-SVID. Defaults to a JWT read from the\nAuthorization Bearer header.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkloadAuthorizationGrantSubjectToken"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cache": {
+          "description": "Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s\nTTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenCacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "workloadIdentityProvider",
+        "authorizationServer",
+        "audience"
+      ]
+    },
+    "WorkloadAuthorizationGrantEndpoint": {
+      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
+      "type": "object",
+      "properties": {
+        "policies": {
+          "description": "Backend policies used when connecting to the service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "Token endpoint path on the backend; defaults to \"/\".",
+          "type": "string"
+        },
+        "clientAuth": {
+          "description": "Client authentication used when calling the token endpoint. Optional: an authorization\nserver identifies the workload from the WAG and must not require a client registration\nper workload (WAG section 5). When unset, no client authentication is sent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OAuthClientAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "additionalParams": {
+          "description": "Extra form parameters appended to this endpoint's token request.\nValues are CEL expressions evaluated against the incoming request.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          }
+        }
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "description": "Hostname or IP address",
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ]
+    },
+    "WorkloadAuthorizationGrantSubjectToken": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "Where to read the subject token. Defaults to the Authorization Bearer header.",
+          "$ref": "#/$defs/AuthorizationLocation",
+          "default": {
+            "header": {
+              "name": "authorization",
+              "prefix": "Bearer "
+            }
+          }
+        },
+        "tokenType": {
+          "description": "RFC 8693 subject token type URI. Defaults to a JWT.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "BackendAuth": {
       "oneOf": [
         {
@@ -5409,6 +5616,19 @@
           },
           "required": [
             "crossAppAccess"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Use a Workload Authorization Grant (WAG) to obtain a backend access token for the\ncalling workload.",
+          "type": "object",
+          "properties": {
+            "workloadAuthorizationGrant": {
+              "$ref": "#/$defs/WorkloadAuthorizationGrantAuth"
+            }
+          },
+          "required": [
+            "workloadAuthorizationGrant"
           ],
           "additionalProperties": false
         }
@@ -8015,7 +8235,7 @@
       "type": "object",
       "properties": {
         "keys": {
-          "description": "API keys that are accepted by this policy.",
+          "description": "API keys that are accepted by this policy, in addition to the top-level `apiKeys`.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/LocalAPIKey"
@@ -8037,10 +8257,7 @@
           }
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "keys"
-      ]
+      "additionalProperties": false
     },
     "LocalAPIKey": {
       "anyOf": [
@@ -15307,7 +15524,6 @@
             }
           },
           "additionalProperties": false,
-          "required": [],
           "description": "Manage keys through llm.apiKey resources.",
           "title": "apiKey"
         },
@@ -15747,6 +15963,10 @@
         "name"
       ],
       "description": "`gateways.<id>` with a required `name` field. ID: `name`."
+    },
+    "identity.apiKey": {
+      "$ref": "#/$defs/LocalAPIKey",
+      "description": "An item of the top-level `apiKeys[]`, accepted by every `apiKey` policy. Metadata prefixed with `agentgateway.dev/` is managed by agentgateway. ID: Generated, and stored in `metadata` under `agentgateway.dev/id`."
     },
     "traffic.route": {
       "type": "object",

@@ -131,6 +131,7 @@ impl TryFrom<GrantProfile> for CrossAppAccessProfile {
 		match profile {
 			GrantProfile::IdJag => Ok(Self::IdJag),
 			GrantProfile::IdentityChaining => Ok(Self::IdentityChaining),
+			GrantProfile::Wag => Err("crossAppAccess does not support the wag grant profile".into()),
 		}
 	}
 }

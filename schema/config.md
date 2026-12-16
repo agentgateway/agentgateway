@@ -480,7 +480,7 @@
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`binds[].listeners[].routes[].policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`binds[].listeners[].routes[].policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`binds[].listeners[].routes[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`binds[].listeners[].routes[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`binds[].listeners[].routes[].policies.apiKey.keys[].key`|string|API key value to accept.|
 |`binds[].listeners[].routes[].policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`binds[].listeners[].routes[].policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -1621,7 +1621,7 @@
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`binds[].listeners[].policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`binds[].listeners[].policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`binds[].listeners[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`binds[].listeners[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`binds[].listeners[].policies.apiKey.keys[].key`|string|API key value to accept.|
 |`binds[].listeners[].policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`binds[].listeners[].policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -2123,7 +2123,7 @@
 |`policies[].policy.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`policies[].policy.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`policies[].policy.apiKey`|object|Authenticate incoming requests with API keys.|
-|`policies[].policy.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`policies[].policy.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`policies[].policy.apiKey.keys[].key`|string|API key value to accept.|
 |`policies[].policy.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`policies[].policy.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -3292,7 +3292,7 @@
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`routeGroups[].routes[].policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`routeGroups[].routes[].policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`routeGroups[].routes[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`routeGroups[].routes[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`routeGroups[].routes[].policies.apiKey.keys[].key`|string|API key value to accept.|
 |`routeGroups[].routes[].policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`routeGroups[].routes[].policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -4393,7 +4393,7 @@
 |`gateways.*.listeners[].basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`gateways.*.listeners[].basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`gateways.*.listeners[].apiKey`|object|Authenticate incoming requests with API keys.|
-|`gateways.*.listeners[].apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`gateways.*.listeners[].apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`gateways.*.listeners[].apiKey.keys[].key`|string|API key value to accept.|
 |`gateways.*.listeners[].apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`gateways.*.listeners[].apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -4645,7 +4645,7 @@
 |`gateways.*.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`gateways.*.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`gateways.*.apiKey`|object|Authenticate incoming requests with API keys.|
-|`gateways.*.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`gateways.*.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`gateways.*.apiKey.keys[].key`|string|API key value to accept.|
 |`gateways.*.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`gateways.*.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -4974,7 +4974,7 @@
 |`routes[].policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`routes[].policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`routes[].policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`routes[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`routes[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`routes[].policies.apiKey.keys[].key`|string|API key value to accept.|
 |`routes[].policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`routes[].policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -6356,7 +6356,7 @@
 |`llm.policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`llm.policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`llm.policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`llm.policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`llm.policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`llm.policies.apiKey.keys[].key`|string|API key value to accept.|
 |`llm.policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`llm.policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -6748,7 +6748,7 @@
 |`mcp.policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`mcp.policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`mcp.policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`mcp.policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`mcp.policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`mcp.policies.apiKey.keys[].key`|string|API key value to accept.|
 |`mcp.policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`mcp.policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -7291,7 +7291,7 @@
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`mcp.endpoints[].policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`mcp.endpoints[].policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`mcp.endpoints[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`mcp.endpoints[].policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`mcp.endpoints[].policies.apiKey.keys[].key`|string|API key value to accept.|
 |`mcp.endpoints[].policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`mcp.endpoints[].policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -7502,6 +7502,19 @@
 |`mcp.endpoints[].policies.retry.condition`|string|CEL expression evaluated against each response to decide whether to retry. A response<br>is retried when its status code is in `codes` *or* this expression evaluates to `true`.|
 |`mcp.endpoints[].policies.delay`|object|Inject artificial latency before forwarding requests.|
 |`mcp.endpoints[].policies.delay.duration`|string|Artificial latency injected before the request is forwarded to the backend. Either a duration<br>string such as `2s`, or a CEL expression evaluated against the request that returns a duration<br>(e.g. `duration("500ms")`) or a number interpreted as milliseconds (e.g.<br>`random() < 0.1 ? 500 : 0` for probabilistic delay, or `int(random() * 500)` for jitter). A<br>non-positive result injects no delay.|
+|`apiKeys`|[]object|apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.<br>Defining keys alone does not enable authentication.<br>Each key must be distinct from the keys listed in individual policies.<br>When `ui.policies.apiKey` is enabled, these keys also authenticate to the UI and its config API.<br>Use `ui.policies.authorization` to restrict access.|
+|`apiKeys[].key`|string|API key value to accept.|
+|`apiKeys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
+|`apiKeys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
+|`apiKeys[].budgets`|[]object|Independent budgets charged after LLM responses. A request is not charged when its provider<br>does not report the usage or cost required by the budget unit.|
+|`apiKeys[].budgets[].name`|string|Stable name for this budget within its owning API key.|
+|`apiKeys[].budgets[].limit`|object|Maximum usage allowed during the window.|
+|`apiKeys[].budgets[].limit.unit`|enum|Possible values: `USD`, `Tokens`.|
+|`apiKeys[].budgets[].limit.amount`|number||
+|`apiKeys[].budgets[].window`|object|Rolling window over which usage will be accumulated. If unset, usage accumulates for the<br>lifetime of the budget and is never reset.|
+|`apiKeys[].budgets[].window.rolling`|string|Duration of the fixed usage window, for example `1h`, `24h`, or `30d`.<br>Windows are aligned to the Unix epoch rather than starting with the first request: `1h`<br>follows UTC clock hours, `24h` starts at midnight UTC, and `30d` uses consecutive 30-day<br>periods rather than calendar months.|
+|`apiKeys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
+|`apiKeys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`ui`|object|ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`<br>and optionally applying policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
 |`ui.gateways`|string|gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.<br>When omitted and a gateway named `default` exists, the UI routes attach to it.|
 |`ui.policies`|object|policies defines route-level policies for the UI and required UI API routes.|
@@ -7651,7 +7664,7 @@
 |`ui.policies.basicAuth.authorizationLocation.cookie.name`|string|Cookie name containing the credential.|
 |`ui.policies.basicAuth.authorizationLocation.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
 |`ui.policies.apiKey`|object|Authenticate incoming requests with API keys.|
-|`ui.policies.apiKey.keys`|[]object|API keys that are accepted by this policy.|
+|`ui.policies.apiKey.keys`|[]object|API keys that are accepted by this policy, in addition to the top-level `apiKeys`.|
 |`ui.policies.apiKey.keys[].key`|string|API key value to accept.|
 |`ui.policies.apiKey.keys[].metadata`|any|Optional metadata attached to requests authenticated with this key.|
 |`ui.policies.apiKey.keys[].allowedModels`|[]string|Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.<br>Omitted means no additional constraint; an empty list denies all models.<br>Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.<br>For a virtual model, the virtual model name is checked; the models it routes to are not.<br>Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.|
@@ -8017,6 +8030,75 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.crossAppAccess.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
 |`<BackendAuth>.crossAppAccess.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
 |`<BackendAuth>.crossAppAccess.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
+|`<BackendAuth>.workloadAuthorizationGrant`|object|Use a Workload Authorization Grant (WAG) to obtain a backend access token for the<br>calling workload.<br>Workload Authorization Grant (WAG). The platform's Workload Identity Provider exchanges the<br>workload's own credential for a WAG, which the resource authorization server then exchanges<br>for the backend access token.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider`|object|The platform's Workload Identity Provider, used for the RFC 8693 token exchange that turns<br>the workload's credential into a Workload Authorization Grant (WAG).<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.service`|object|Service reference. Service must be defined in the top level services list.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.service.port`|integer|Port on the target Service to route to.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.host`|string|Hostname or IP address|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.path`|string|Token endpoint path on the backend; defaults to "/".|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth`|object|Client authentication used when calling the token endpoint. Optional: an authorization<br>server identifies the workload from the WAG and must not require a client registration<br>per workload (WAG section 5). When unset, no client authentication is sent.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientSecret`|object||
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientSecret.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.method`|enum|Possible values: `clientSecretBasic`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.method`|enum|Possible values: `clientSecretPost`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.certificate.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.kid`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.assertionAudience`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.workloadIdentityProvider.additionalParams`|object|Extra form parameters appended to this endpoint's token request.<br>Values are CEL expressions evaluated against the incoming request.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer`|object|The authorization server, which exchanges the WAG for an access token.<br>Exactly one of service, host, or backend may be set.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.service`|object|Service reference. Service must be defined in the top level services list.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.service.port`|integer|Port on the target Service to route to.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.host`|string|Hostname or IP address|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.path`|string|Token endpoint path on the backend; defaults to "/".|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth`|object|Client authentication used when calling the token endpoint. Optional: an authorization<br>server identifies the workload from the WAG and must not require a client registration<br>per workload (WAG section 5). When unset, no client authentication is sent.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientSecret`|object||
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientSecret.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.method`|enum|Possible values: `clientSecretBasic`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.method`|enum|Possible values: `clientSecretPost`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.signingKey.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.certificate`|object|PEM-encoded X.509 certificate chain, leaf first. The leaf public key must<br>correspond to `signing_key` for token endpoints to validate assertions.<br>A mismatch or comparison failure is logged and does not prevent loading.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.certificate.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.certificateHeader`|enum|JWS certificate header emitted from `certificate`. Required when `certificate` is set.<br>Possible values: `x5c`, `x5t#S256`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.alg`|enum|Possible values: `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.kid`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.assertionAudience`|string||
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.method`|enum|Possible values: `privateKeyJwt`.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.clientAuth.clientSecret`|object|OAuth 2.0 client secret sent via HTTP Basic auth to the authorization server.|
+|`<BackendAuth>.workloadAuthorizationGrant.authorizationServer.additionalParams`|object|Extra form parameters appended to this endpoint's token request.<br>Values are CEL expressions evaluated against the incoming request.|
+|`<BackendAuth>.workloadAuthorizationGrant.audience`|string|Issuer identifier of the authorization server. The issued WAG is bound to this audience.|
+|`<BackendAuth>.workloadAuthorizationGrant.resources`|[]string|`resource` parameters naming the protected resource APIs, sent when exchanging the WAG for<br>an access token.|
+|`<BackendAuth>.workloadAuthorizationGrant.scopes`|[]string|`scope` values requested when obtaining the WAG from the Workload Identity Provider, sent<br>space-delimited.|
+|`<BackendAuth>.workloadAuthorizationGrant.accessTokenScopes`|[]string|`scope` values requested when exchanging the WAG for an access token. When unset or empty,<br>omits `scope`, and the authorization server grants from the WAG's `scope` claim (WAG<br>section 5.1).|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken`|object|Subject token sent to the Workload Identity Provider: the workload's own credential, such<br>as a Kubernetes service account token or a SPIFFE JWT-SVID. Defaults to a JWT read from the<br>Authorization Bearer header.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source`|object|Where to read the subject token. Defaults to the Authorization Bearer header.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.header`|object|Read the credential from an HTTP header.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.header.name`|string|Header name containing the credential.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.queryParameter`|object|Read the credential from a URL query parameter.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.queryParameter.name`|string|Query parameter name containing the credential.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.cookie`|object|Read the credential from a request cookie.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.cookie.name`|string|Cookie name containing the credential.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.source.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`<BackendAuth>.workloadAuthorizationGrant.subjectToken.tokenType`|string|RFC 8693 subject token type URI. Defaults to a JWT.|
+|`<BackendAuth>.workloadAuthorizationGrant.cache`|object|Response cache configuration. Defaults to an in-memory cache with 8192 entries and a 300s<br>TTL when the token endpoint omits `expires_in`. Set `maxEntries` to 0 to disable.|
+|`<BackendAuth>.workloadAuthorizationGrant.cache.maxEntries`|integer|Maximum number of token exchange responses to keep in the cache. Set to 0 to disable.|
+|`<BackendAuth>.workloadAuthorizationGrant.cache.defaultTtl`|string|TTL used when the token endpoint omits `expires_in`. Defaults to 300s.|
 
 ### `<Guardrails>`
 
@@ -8230,6 +8312,7 @@ Values accepted by the `/api/config/resources/{kind}` API. The JSON schema for e
 |`llm.settings`|`llm.gateways`, `llm.port`, `llm.tls`|`default`|Yes|
 |`mcp.settings`|`mcp.gateways`, `mcp.port`, `mcp.statefulMode`, `mcp.prefixMode`, `mcp.failureMode`, `mcp.sseKeepAlive`, `mcp.dnsRebindingProtection`, `mcp.server`|`default`|Yes|
 |`traffic.gateway`|`gateways.<id>` with a required `name` field|`name`|Yes|
+|`identity.apiKey`|An item of the top-level `apiKeys[]`, accepted by every `apiKey` policy. Metadata prefixed with `agentgateway.dev/` is managed by agentgateway|Generated, and stored in `metadata` under `agentgateway.dev/id`|Yes. Each request creates a new key.|
 |`traffic.route`|An item of `routes[]` with a required `name` field|`name`|Yes|
 |`traffic.tcpRoute`|An item of `tcpRoutes[]` with a required `name` field|`name`|Yes|
 |`ui.policy`|`ui.policies.<id>`|Field name|Use item `PUT`|
