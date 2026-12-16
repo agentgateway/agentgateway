@@ -1041,7 +1041,8 @@ pub struct LocalLLMParams {
 	databricks_workspace: Option<Strng>,
 	/// Base URL for the upstream provider. Expands to hostOverride, pathPrefix, and tls for https URLs.
 	/// The URL path is the upstream base path and defaults to / when omitted.
-	/// Provider-specific endpoint paths are appended to this base path.
+	/// Default endpoint paths and relative custom format paths are appended to this base path.
+	/// Custom format paths starting with / replace the base path.
 	/// For example, `https://api.openai.com/v1` sends completions to `/v1/chat/completions`,
 	/// while `https://api.openai.com` sends them to `/chat/completions`.
 	#[serde(default)]
@@ -1178,13 +1179,13 @@ impl LocalLLMModels {
 		let path = url.path().trim_end_matches('/');
 		if self.params.path_override.is_none() && self.params.path_prefix.is_none() {
 			self.params.path_prefix = Some(strng::new(if path.is_empty() { "/" } else { path }));
-			// Resolve user-specified paths before presets expand to custom providers with host-relative paths.
-			if !path.is_empty()
-				&& let LocalModelAIProvider::Builtin(LocalBuiltinModelAIProvider::Custom(provider)) =
-					&mut self.provider
+			if let LocalModelAIProvider::Builtin(LocalBuiltinModelAIProvider::Custom(provider)) =
+				&mut self.provider
 			{
 				for endpoint in provider.formats.iter_mut().filter_map(|f| f.path.as_mut()) {
-					*endpoint = strng::format!("{path}/{}", endpoint.trim_start_matches('/'));
+					if !endpoint.starts_with('/') {
+						*endpoint = strng::format!("{path}/{endpoint}");
+					}
 				}
 			}
 		}

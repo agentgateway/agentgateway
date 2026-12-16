@@ -1073,55 +1073,46 @@ llm:
 	);
 }
 
+#[rstest::rstest]
+#[case::omitted("/a/b", None, "/a/b/chat/completions")]
+#[case::absolute("/a/b", Some("/v1/chat/completions"), "/v1/chat/completions")]
+#[case::relative("/a/b", Some("v1/chat/completions"), "/a/b/v1/chat/completions")]
+#[case::root("", Some("v1/chat/completions"), "/v1/chat/completions")]
+#[case::trailing_slash("/a/b/", Some("v1/chat/completions"), "/a/b/v1/chat/completions")]
+#[case::repeated_segments("/a/b", Some("a/b/messages"), "/a/b/a/b/messages")]
 #[tokio::test]
-async fn test_llm_custom_format_paths_use_base_url() {
+async fn test_llm_custom_format_paths_use_base_url(
+	#[case] base_path: &str,
+	#[case] path: Option<&str>,
+	#[case] expected: &str,
+) {
 	use crate::llm::RouteType;
 
-	let normalized = normalize_test_config(
-		r#"
-llm:
-  providers:
-  - name: upstream
-    params:
-      baseUrl: http://upstream.example/a/b/
-    provider:
-      custom:
-        formats:
-        - type: completions
-          path: /v1/chat/completions
-        - type: rerank
-          path: /v2/rerank
-        - type: speech
-          path: /custom/tts
-        - type: messages
-          path: /a/b/v1/messages
-        - type: responses
-          path: /a/beta/responses
-        - type: embeddings
-  models:
-  - name: local-custom
-    provider:
-      reference: upstream
-"#,
-	)
-	.await
-	.unwrap();
+	let mut completions = serde_json::json!({"type": "completions"});
+	if let Some(path) = path {
+		completions["path"] = path.into();
+	}
+	let config = serde_json::json!({
+		"llm": {
+			"providers": [{
+				"name": "upstream",
+				"params": {"baseUrl": format!("http://upstream.example{base_path}")},
+				"provider": {"custom": {"formats": [
+					completions,
+					{"type": "rerank", "path": "v2/rerank"},
+					{"type": "speech", "path": "/custom/tts"},
+				]}},
+			}],
+			"models": [{"name": "local-custom", "provider": {"reference": "upstream"}}],
+		},
+	});
+	let normalized = normalize_test_config(&config.to_string()).await.unwrap();
 	let provider = selected_ai_provider(&normalized);
+	let rerank = format!("{}/v2/rerank", base_path.trim_end_matches('/'));
 	for (route, incoming, expected) in [
-		(
-			RouteType::Completions,
-			"/v1/chat/completions",
-			"/a/b/v1/chat/completions",
-		),
-		(RouteType::Rerank, "/v1/rerank", "/a/b/v2/rerank"),
-		(RouteType::Detect, "/v1/audio/speech", "/a/b/custom/tts"),
-		(RouteType::Messages, "/v1/messages", "/a/b/a/b/v1/messages"),
-		(
-			RouteType::Responses,
-			"/v1/responses",
-			"/a/b/a/beta/responses",
-		),
-		(RouteType::Embeddings, "/v1/embeddings", "/a/b/embeddings"),
+		(RouteType::Completions, "/v1/chat/completions", expected),
+		(RouteType::Rerank, "/v1/rerank", rerank.as_str()),
+		(RouteType::Detect, "/v1/audio/speech", "/custom/tts"),
 	] {
 		let mut req = crate::http::tests_common::request(
 			&format!("http://gateway.example{incoming}?trace=1"),
