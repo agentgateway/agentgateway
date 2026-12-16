@@ -414,17 +414,21 @@ pub(super) async fn request_token_at_uri(
 	client: &PolicyClient,
 	spec: &TokenRequestSpec<'_>,
 	req: &ExchangeRequest,
-	timeout: Duration,
-	response_limit: usize,
+	exchange: &super::TokenExchangeClient,
 ) -> Result<BackendAccessToken, FetchError> {
 	let mut req = build_token_request(spec, req)?;
-	req.extensions_mut().insert(BackendRequestTimeout(timeout));
+	req
+		.extensions_mut()
+		.insert(BackendRequestTimeout(exchange.timeout));
 	req.extensions_mut().insert(DynamicBackendAddressValidation);
+	if let Some(tls) = &exchange.tls {
+		req.extensions_mut().insert(tls.as_ref().clone());
+	}
 	let resp = client
 		.simple_call(req)
 		.await
 		.map_err(classify_token_endpoint_call_error)?;
-	decode_token_response(resp, response_limit)
+	decode_token_response(resp, exchange.response_limit)
 		.await?
 		.into_backend_token(spec.requested_token_type.as_ref(), false)
 }

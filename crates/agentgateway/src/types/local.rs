@@ -6341,7 +6341,9 @@ pub(crate) async fn split_policies_for_target(
 		route_policies.push(TrafficPolicy::SubstrateIngress(RequestPolicy::single(p)))
 	}
 	if let Some(p) = substrate_egress {
-		route_policies.push(TrafficPolicy::SubstrateEgress(RequestPolicy::single(p)))
+		route_policies.push(TrafficPolicy::SubstrateEgress(RequestPolicy::single(
+			p.resolve(resources).await?,
+		)))
 	}
 	if let Some(p) = local_rate_limit
 		&& !p.is_empty()

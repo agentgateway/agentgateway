@@ -809,6 +809,7 @@ struct ExchangeRequest {
 
 #[derive(Clone, Debug)]
 pub(crate) struct TokenExchangeClient {
+	pub(crate) tls: Option<Arc<crate::http::backendtls::VersionedBackendTLS>>,
 	cache: InMemoryTokenCache,
 	timeout: Duration,
 	response_limit: usize,
@@ -827,6 +828,7 @@ pub(crate) struct TokenExchangeRequest<'a> {
 impl TokenExchangeClient {
 	pub(crate) fn new(default_ttl: Duration, timeout: Duration, response_limit: usize) -> Self {
 		Self {
+			tls: None,
 			cache: InMemoryTokenCache::new(cache::DEFAULT_CACHE_CAPACITY, default_ttl),
 			timeout,
 			response_limit,
@@ -895,7 +897,7 @@ impl TokenExchangeClient {
 		self
 			.cache
 			.get_or_insert_with(&exchange, || {
-				transport::request_token_at_uri(client, &spec, &exchange, self.timeout, self.response_limit)
+				transport::request_token_at_uri(client, &spec, &exchange, self)
 			})
 			.await
 	}
